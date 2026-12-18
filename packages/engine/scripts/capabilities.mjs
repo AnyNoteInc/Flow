@@ -17,6 +17,25 @@ const launcher = await readFile('runtime/launcher.cjs', 'utf8');
 const home = await mkdtemp(join(tmpdir(), 'flow-capabilities-'));
 const secrets = new Set();
 const instances = [];
+// This standalone experiment must never inherit an outbound proxy, including
+// when Node has --use-env-proxy enabled. Observe every login without logging it.
+process.env.no_proxy = process.env.NO_PROXY = '*';
+const origins = new Set();
+const localFetch = globalThis.fetch;
+let sessions = 0;
+globalThis.fetch = async (url, init) => {
+  const target = new URL(url);
+  if (!origins.has(target.origin) || init?.redirect !== 'error') throw new Error('Non-local request');
+  const result = await localFetch(url, init);
+  for (const cookie of result.headers.getSetCookie()) {
+    const value = cookie.split(';')[0].split('=').slice(1).join('=');
+    if (value.length > 16) {
+      secrets.add(value);
+      if (target.pathname === '/rest/login') sessions++;
+    }
+  }
+  return result;
+};
 let phase = 'startup';
 
 async function checkStorage(folder) {
@@ -51,6 +70,7 @@ async function start(editor) {
   secrets.add(proof);
   const [port, broker] = await Promise.all([freePort(), freePort()]);
   const base = 'http://127.0.0.1:' + port;
+  origins.add(base);
   const env = { ...n8nEnvironment(profile, runtime, 1, port, broker),
     N8N_DISABLE_UI: String(!editor), N8N_MCP_MANAGED_BY_ENV: 'true', N8N_MCP_ACCESS_ENABLED: String(!editor),
     N8N_MCP_PREFERENCES_ENABLED: 'false', N8N_MCP_BUILDER_ENABLED: String(!editor) };
@@ -82,7 +102,6 @@ async function start(editor) {
   const cookie = login.headers.get('set-cookie')?.split(';')[0];
   await login.body?.cancel();
   assert.ok(cookie);
-  secrets.add(cookie.split('=')[1]);
   const rest = async (path, method = 'GET', data) => {
     const reply = await request('/rest/' + path, method, data, { ...headers, cookie });
     assert.equal(reply.status, 200);
@@ -194,12 +213,15 @@ async function probe() {
   assert.equal(original.active, false);
   assert.equal(original.nodes[1].position[0], 360);
   assert.equal((await edit.api.request('GET', 'workflows/' + clone.id)).nodes[1].position[0], 450);
-  assert.equal((await edit.request('/workflow/' + clone.id, 'GET')).status, 200);
+  const page = await edit.request('/workflow/' + clone.id, 'GET');
+  assert.equal(page.status, 200);
+  await page.body?.cancel();
   console.log('Separate editor profile and independent draft round trip OK');
 }
 try {
   console.log('n8n', version);
   await probe();
+  assert.ok(sessions >= 4);
   await checkStorage(home);
   console.log('No plaintext test credentials in either profile');
 } catch (error) {
@@ -208,5 +230,5 @@ try {
   process.exitCode = 1;
 } finally {
   try { await Promise.all(instances.map(close => close())); await checkStorage(home); }
-  finally { await rm(home, { force: true, recursive: true, maxRetries: 3 }); }
+  finally { globalThis.fetch = localFetch; await rm(home, { force: true, recursive: true, maxRetries: 3 }); }
 }
