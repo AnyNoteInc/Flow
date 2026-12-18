@@ -123,12 +123,38 @@
       }
     },
     {
+      "id": "publish",
+      "name": "Тестовый MR",
+      "type": "CUSTOM.flowStep",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "operation": "publish"
+      }
+    },
+    {
+      "id": "draft",
+      "name": "Черновик Mattermost",
+      "type": "CUSTOM.flowStep",
+      "typeVersion": 1,
+      "position": [
+        2200,
+        0
+      ],
+      "parameters": {
+        "operation": "draft"
+      }
+    },
+    {
       "id": "cleanup",
       "name": "Очистка",
       "type": "CUSTOM.flowWorktree",
       "typeVersion": 1,
       "position": [
-        1980,
+        2420,
         0
       ],
       "parameters": {
@@ -225,7 +251,7 @@
       "main": [
         [
           {
-            "node": "Очистка",
+            "node": "Тестовый MR",
             "type": "main",
             "index": 0
           }
@@ -251,6 +277,28 @@
         [
           {
             "node": "Проверка интерфейса",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Тестовый MR": {
+      "main": [
+        [
+          {
+            "node": "Черновик Mattermost",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Черновик Mattermost": {
+      "main": [
+        [
+          {
+            "node": "Очистка",
             "type": "main",
             "index": 0
           }

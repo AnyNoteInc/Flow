@@ -8,6 +8,7 @@ import builtIn from './defaults/sentry-fix.json' with { type: 'json' };
 export const issueWorkflowPath = 'workflows/sentry-fix.json';
 const previous = new Set([
   'bf82ab320d8b3f96e763c0a0a1040f916e3c2fc156ca5cf1d1ce5c089444099e', // Initial replay template
+  '13eb76a6659cef99d9260ac9d7b722aada51ac2190319e4505fe939420501988', // Browser permission gate
 ]);
 const current = JSON.stringify(builtIn, null, 2) + '\n';
 const exclusive = { flag: 'wx', mode: 0o600 };

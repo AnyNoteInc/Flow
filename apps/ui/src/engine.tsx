@@ -3,6 +3,7 @@ import { Button, Card, Chip } from '@flow/design-system'
 import { useEngine } from './engine-status'
 import { Sample } from './sample'
 import type { RunDetail, RunSummary, StepKind } from '@flow/shared'
+import { DeliveryResult } from './delivery'
 import { AgentScreen } from './agent-screen'
 import { ArrowRight, CheckCircle2, CircleDashed, Spline, Square } from './icons'
 import './processes.css'
@@ -153,6 +154,7 @@ export function Processes({ replay, selected }: { replay: boolean; selected?: st
             <Button disabled={pending} onClick={() => void change(detail.id)} variant="text"><Square size={18} />Остановить</Button>}
         </header>
         <p>{detail.event.source === 'sentry' ? 'Sentry' : 'Вручную'} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
+        {detail.delivery && <DeliveryResult result={detail.delivery} />}
         {focused && <ProcessPath detail={detail} />}
         <ol className="run-steps">
           {detail.steps.map(step => <li key={step.id} data-step={step.status}>

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { replayMrTitle, replayTarget } from '@flow/shared';
 import { openStorage, type Storage } from '../src/index.js';
 
 const migrationsFolder = join(import.meta.dirname, '..', 'migrations');
@@ -177,23 +178,27 @@ it('persists a replay cursor across restarts and refuses a stale acknowledgement
   expect(second.read()).toBe('sample:242');
 });
 
-async function approval() {
-  const { runs, inbox } = await start();
-  const event = { source: 'sentry' as const, key: 'demo', project: 'billing', title: 'Sample', time: new Date().toISOString() };
+async function approval(issue = 'PAY-1') {
+  const { runs, inbox, deliveries } = await start();
+  const event = {
+    source: 'sentry' as const, key: 'demo:' + issue, project: 'billing', title: 'Sample', time: new Date().toISOString(),
+    issue: { type: 'issue.created' as const, externalId: '1', shortId: issue,
+      fingerprint: 'a'.repeat(64), link: 'https://sentry.invalid/issues/1/' },
+  };
   const { run } = runs.enqueue('sentry-fix', event);
   runs.claim(1, ['sentry-fix']);
   runs.begin(run.id, 'approval');
   const content = {
-    kind: 'change' as const, project: 'billing', issue: 'PAY-1', round: 1, diff: '+ sample', report: 'Fixed',
+    kind: 'change' as const, project: 'billing', target: replayTarget(run.id), issue, round: 1, diff: '+ sample', report: 'Fixed',
     review: 'Approved', tests: ['Sample test'], verification: { mode: 'skipped' as const, message: 'Skipped', screenshots: [] },
     draft: 'Draft',
   };
   const card = inbox.create(run.id, content);
-  expect(inbox.list()).toEqual([]);
+  expect(inbox.list({ runId: run.id })).toEqual([]);
   expect(() => inbox.decide({ id: card.id, decision: 'approve', version: 1, digest: card.digest })).toThrow();
   expect(() => inbox.create(run.id, content)).toThrow();
   runs.wait(run.id);
-  return { inbox, card, runs, run };
+  return { inbox, card, runs, run, deliveries };
 }
 
 it('records exactly the reviewed version and preserves an immutable, content-free audit', async () => {
@@ -280,4 +285,72 @@ it('keeps permission to view one test window separate from approval of the chang
   expect(() => inbox.granted(run.id, card.id, crypto.randomUUID(), card.digest)).toThrow();
   expect(() => inbox.granted(crypto.randomUUID(), card.id, thread, card.digest)).toThrow();
   expect(() => inbox.latest(run.id)).toThrow('Decision required');
+});
+
+it('requires an explicit decision, the right issue and active step before recording an effect', async () => {
+  let called = 0;
+  const denied = () => { called++; throw new Error('Unexpected action'); };
+  for (const issue of ['PAY-ABC', 'PAY-2', 'PAY-1']) {
+    const { deliveries, inbox, card, run, runs } = await approval(issue);
+    const { id, digest, version } = card;
+    expect(() => deliveries.once(run.id, digest, 'push', denied)).toThrow();
+    inbox.decideAndResume({ id, digest, version, decision: issue === 'PAY-1' ? 'reject' : 'approve' });
+    runs.claim(1, ['sentry-fix']);
+    runs.begin(run.id, 'publish');
+    expect(() => deliveries.approved(run.id)).toThrow();
+    expect(() => deliveries.once(run.id, digest, 'push', denied)).toThrow();
+    expect(deliveries.read(run.id)).toBeUndefined();
+    runs.finish(run.id, 'failed');
+    expect(deliveries.drafts()).toEqual([]);
+  }
+  expect(called).toBe(0);
+});
+
+it('commits a single receipt and audit per run and step, surviving failed retries and reopen', async () => {
+  const { deliveries, inbox, card, run, runs } = await approval();
+  const { id, digest, version, runId } = card;
+  const branch = { mode: 'replay' as const, commit: 'd'.repeat(40), target: replayTarget(runId) };
+  const pushed = { ...branch, stage: 'push' as const };
+  const mr = { iid: 1, title: replayMrTitle('PAY-1'), url: 'https://gitlab.invalid/demo/billing/-/merge_requests/1' };
+  const opened = { ...branch, stage: 'mr' as const, mr };
+  const draft = { ...opened, stage: 'draft' as const, text: 'Draft\n\n' + mr.url };
+  const count = { push: 0, mr: 0, draft: 0 };
+  const push = () => { count.push++; return pushed; };
+  const open = () => { count.mr++; return opened; };
+  const prepare = () => { count.draft++; return draft; };
+  inbox.decideAndResume({ id, digest, version, decision: 'approve' });
+  runs.claim(1, ['sentry-fix']);
+  expect(() => deliveries.once(run.id, digest, 'push', push)).toThrow();
+  const publish = runs.begin(run.id, 'publish');
+  expect(() => deliveries.once(runId, 'f'.repeat(64), 'push', push)).toThrow();
+  expect(() => deliveries.once(runId, digest, 'mr', open)).toThrow();
+  expect(deliveries.once(runId, digest, 'push', push)).toEqual(pushed);
+  expect(() => deliveries.once(runId, digest, 'mr', () => { throw new Error('No reply'); })).toThrow('No reply');
+  expect(() => deliveries.once(runId, digest, 'mr', () => ({ ...opened, mr: { ...mr, title: 'Wrong' } }))).toThrow();
+  expect(deliveries.read(runId)).toEqual(pushed);
+  for (let retry = 0; retry < 3; retry++) {
+    expect(deliveries.once(runId, digest, 'push', push)).toEqual(pushed);
+    expect(deliveries.once(runId, digest, 'mr', open)).toEqual(opened);
+  }
+  expect(() => deliveries.once(runId, digest, 'draft', prepare)).toThrow();
+  runs.complete(publish.id);
+  const step = runs.begin(runId, 'draft');
+  expect(() => deliveries.once(runId, digest, 'draft', () => ({ ...draft, text: 'Different' }))).toThrow();
+  expect(deliveries.once(runId, digest, 'draft', prepare)).toEqual(draft);
+  runs.complete(step.id);
+  runs.finish(runId, 'completed');
+  const again = (await start()).deliveries;
+  expect(again.once(runId, digest, 'push', push)).toEqual(pushed);
+  expect(again.once(runId, digest, 'mr', open)).toEqual(opened);
+  expect(again.once(runId, digest, 'draft', prepare)).toEqual(draft);
+  expect(again.drafts()).toEqual([{ runId, result: draft }]);
+  expect(count).toEqual({ push: 1, mr: 1, draft: 1 });
+  readDb('state/runtime.db', db => {
+    const audit = db.prepare("SELECT action,fields FROM audit_log WHERE action LIKE 'replay.%' ORDER BY id").all();
+    expect(audit).toHaveLength(3);
+    expect(JSON.stringify(audit)).not.toContain('Draft');
+    expect(() => db.exec('UPDATE delivery_steps SET step=step')).toThrow('append-only');
+    expect(() => db.exec('DELETE FROM delivery_steps')).toThrow('append-only');
+    expect(() => db.exec('INSERT OR REPLACE INTO delivery_steps SELECT * FROM delivery_steps')).toThrow('append-only');
+  });
 });

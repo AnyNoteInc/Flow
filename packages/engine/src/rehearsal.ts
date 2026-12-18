@@ -19,14 +19,19 @@ export interface RehearsalOptions {
   permission?: (run: RunSummary, signal: AbortSignal) => Promise<ScreenRequest | undefined>;
   verify?: (run: RunSummary, round: number, permission: ScreenRequest, signal: AbortSignal) => Promise<Verification>;
   approval: (run: RunSummary, work: WorkResult) => Promise<void>;
-  decision: (run: RunSummary) => { choice: 'approved' | 'return' | 'rejected'; comment?: string };
+  decision: (run: RunSummary) => { choice: 'approved' | 'return' | 'rejected'; comment?: string; digest?: string };
+  delivery?: {
+    publish: (run: RunSummary, work: WorkResult, tree: SampleWorktree, digest: string, signal: AbortSignal) => Promise<string>;
+    draft: (run: RunSummary, digest: string) => string;
+  };
   cleanup?: (run: RunSummary) => Promise<void>;
 }
 interface Job {
   tree: SampleWorktree;
   permission?: ScreenRequest;
   work: WorkResult;
-  phase: 'develop' | 'review' | 'return' | 'accepted' | 'verified' | 'waiting' | 'approved' | 'rejected';
+  phase: 'develop' | 'review' | 'return' | 'accepted' | 'verified' | 'waiting' | 'approved' | 'rejected' | 'published' | 'drafted';
+  digest?: string;
   comment?: string;
 }
 
@@ -105,14 +110,30 @@ export function rehearsal(options: RehearsalOptions) {
         return { result };
       case 'decision': {
         if (job.phase !== 'waiting') throw new Error('No pending approval');
-        const { choice, comment } = options.decision(run);
+        const { choice, comment, digest } = options.decision(run);
+        job.digest = choice === 'approved' ? digest : undefined;
         job.comment = comment;
         job.phase = choice;
         result.outcome = choice;
         return { result };
       }
+      case 'publish': {
+        if (!options.delivery || !job.digest || job.phase !== 'approved') throw new Error('Missing approval');
+        const summary = await options.delivery.publish(run, structuredClone(work), tree, job.digest, signal);
+        signal.throwIfAborted();
+        job.phase = 'published';
+        return { result, meta: { summary } };
+      }
+      case 'draft': {
+        if (!options.delivery || !job.digest || job.phase !== 'published') throw new Error('Missing MR');
+        const summary = options.delivery.draft(run, job.digest);
+        job.phase = 'drafted';
+        return { result, meta: { summary } };
+      }
       case 'cleanup':
-        if (!['approved', 'rejected'].includes(job.phase)) throw new Error('Missing decision');
+        if (job.phase !== 'rejected' && job.phase !== (options.delivery ? 'drafted' : 'approved')) {
+          throw new Error('Missing decision or delivery');
+        }
         await tree.close();
         return { result };
       default: throw new Error('Unavailable operation');
@@ -123,7 +144,9 @@ export function rehearsal(options: RehearsalOptions) {
     authorize: ({ run, request }) => {
       const job = jobs.get(run.id);
       if (request.kind === 'decision') return job?.phase === 'waiting';
-      return !['publish', 'draft'].includes(request.kind);
+      if (request.kind === 'publish') return !!options.delivery && job?.phase === 'approved' && !!job.digest;
+      if (request.kind === 'draft') return !!options.delivery && job?.phase === 'published' && !!job.digest;
+      return true;
     },
     validateCompletion: (run, steps) => run.workflowId === 'engine-check' || steps.at(-1)?.kind === 'cleanup',
   } satisfies Pick<RunOptions, 'execute' | 'cleanup' | 'authorize' | 'validateCompletion'>;

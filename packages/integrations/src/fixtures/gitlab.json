@@ -1,0 +1,16 @@
+{
+  "push": {
+    "project": "demo/billing",
+    "ref": "refs/heads/flow/payment-00000000-0000-4000-8000-000000000001",
+    "after": "7d035b7fd2a1ed16ac8a343a6356407b9c766d10"
+  },
+  "mergeRequest": {
+    "iid": 241,
+    "state": "opened",
+    "title": "PAY-241 · Повторная оплата",
+    "source_branch": "flow/payment-00000000-0000-4000-8000-000000000001",
+    "target_branch": "main",
+    "sha": "7d035b7fd2a1ed16ac8a343a6356407b9c766d10",
+    "web_url": "https://gitlab.invalid/demo/billing/-/merge_requests/241"
+  }
+}

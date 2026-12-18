@@ -5,6 +5,7 @@ import {
   maxProcessSlots, requests, sentryCursor, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
 } from '@flow/shared';
 import { backup, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
+import { createDeliveryStore } from './delivery.js';
 import { createInboxStore } from './inbox.js';
 import { createRunStore } from './runs.js';
 export type { RunStore } from './runs.js';
@@ -73,9 +74,11 @@ export async function openStorage(home: string, options: DatabaseOptions) {
     }
 
     const runs = createRunStore(flow);
+    const inbox = createInboxStore(flow, runs);
+    const deliveries = createDeliveryStore(flow, runs, inbox);
     return {
       getSettings, setSettings,
-      runs, inbox: createInboxStore(flow, runs),
+      runs, inbox, deliveries,
       sentry: {
         read() {
           const value = flow.prepare("SELECT cursor FROM runtime.connector_cursors WHERE source='sentry:replay'").pluck().get();

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 
 const id = z.string().min(1).max(256);
 const text = z.string().min(1);
@@ -180,7 +181,7 @@ export const runSummary = z.strictObject({
   id: runId, workflowId, priority: runPriority, status: runStatus, event: processEvent,
   createdAt: timestamp, startedAt: timestamp.nullable(), finishedAt: timestamp.nullable(),
 });
-export const runDetail = runSummary.extend({ steps: z.array(runStep).max(100) });
+export const runDetail = runSummary.extend({ steps: z.array(runStep).max(100), delivery: delivery.optional() });
 export type ProcessEvent = z.infer<typeof processEvent>;
 export type RunStatus = z.infer<typeof runStatus>;
 export type WorkflowId = z.infer<typeof workflowId>;
@@ -212,6 +213,7 @@ export const approvalContent = z.discriminatedUnion('kind', [
     kind: z.literal('change'), issue: id, project: id, round: z.int().min(1).max(3),
     diff: text.max(32768), report: text.max(500), review: text.max(500),
     tests: z.array(text.max(240)).min(1).max(12), verification, draft,
+    target: deliveryTarget.optional(), // Existing pre-delivery cards cannot authorize publication.
   }),
   z.strictObject({ kind: z.literal('computer'), threadId: runId, action: text.max(320) }),
 ]);
@@ -286,6 +288,7 @@ export const requests = {
   'logs.query': { args: z.tuple([logQuery]), result: z.array(logLine) },
   'logs.exportForSupport': { args: byId, result: text },
   'inbox.list': { args: z.tuple([inboxFilter.optional()]), result: z.array(inboxItem) },
+  'inbox.drafts': { args: none, result: z.array(z.strictObject({ runId, result: preparedDraft })).max(100) },
   'inbox.preview': { args: z.tuple([revision.extend({ key: evidence.shape.key })]), result: pngData },
   'inbox.decide': { args: z.tuple([decision]), result: done },
   'runs.start': {

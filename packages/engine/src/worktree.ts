@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, opendir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { simpleGit } from 'simple-git';
 import { runId } from '@flow/shared';
@@ -18,6 +18,33 @@ async function regular(path: string) {
   const stat = await lstat(path);
   if (!stat.isFile() || stat.nlink !== 1 || stat.size > 65536) throw new Error('Untrusted worktree file');
   return readFile(path, 'utf8');
+}
+
+// Only the tiny, freshly created fixture is accepted here. Git can write into
+// several subdirectories, including fan-out object paths and reflogs.
+async function metadata(root: string, initial?: Map<string, Identity>) {
+  const seen = new Map<string, Identity>();
+  let count = 0;
+  async function walk(path: string, depth = 0) {
+    if (depth > 8) throw new Error('Unexpected Git metadata');
+    seen.set(path, await directory(path, initial?.get(path)));
+    for await (const entry of await opendir(path)) {
+      const child = join(path, entry.name);
+      if (++count > 256 || ['alternates', 'http-alternates', 'config.worktree'].includes(entry.name)) {
+        throw new Error('Unexpected Git metadata');
+      }
+      if (entry.isDirectory()) await walk(child, depth + 1);
+      else {
+        const stat = await lstat(child);
+        if (!stat.isFile() || stat.nlink !== 1 || stat.size > 65536) throw new Error('Untrusted Git metadata');
+      }
+    }
+  }
+  await walk(root);
+  if (initial) for (const path of initial.keys()) {
+    if (!seen.has(path)) throw new Error('Missing Git directory');
+  }
+  return seen;
 }
 
 function git(path: string, profile: string) {
@@ -76,18 +103,25 @@ export async function createSampleWorktree(home: string, id: string) {
     await origin.raw(['add', '--', configFile]);
     await origin.raw(['commit', '--quiet', '--no-gpg-sign', '-m', 'Create the sample checkout']);
     await origin.raw(['worktree', 'add', '-q', '-b', branch, path, 'HEAD']);
-    const settings = join(repo, '.git', 'config');
+    const rootGit = join(repo, '.git');
+    const originalDirectories = await metadata(rootGit);
+    const common = join(rootGit, 'worktrees', id, 'commondir');
+    const originalCommon = await regular(common);
+    const settings = join(rootGit, 'config');
     const link = join(path, '.git');
     const originalConfig = await regular(settings);
     const originalLink = await regular(link);
     const local = git(path, repo);
     const file = join(path, configFile);
+    const baseCommit = (await local.raw(['rev-parse', 'HEAD'])).trim();
+    const diffArgs = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', baseCommit];
+    let recorded: { revision: string; diff: string } | undefined;
     let expected = serialize(base);
     async function verify() {
       if (closed) throw new Error('Closed worktree');
       await check();
-      await directory(join(repo, '.git'));
-      if (await regular(settings) !== originalConfig || await regular(link) !== originalLink ||
+      await metadata(rootGit, originalDirectories);
+      if (await regular(common) !== originalCommon || await regular(settings) !== originalConfig || await regular(link) !== originalLink ||
           await regular(file) !== expected || await realpath(file) !== join(await realpath(path), configFile)) {
         throw new Error('Worktree changed outside rehearsal');
       }
@@ -98,20 +132,35 @@ export async function createSampleWorktree(home: string, id: string) {
       expected = serialize(config);
       await writeFile(file, expected);
       await verify();
-      const diff = await local.raw(['diff', '--no-ext-diff', '--no-textconv', '--no-color', 'HEAD', '--', configFile]);
+      const diff = await local.raw([...diffArgs, '--', configFile]);
       if (!diff.includes('+  "preventDuplicateCharge": true') || diff.length > 32768) throw new Error('Missing sample patch');
       const tests = checkPayments(JSON.parse(await regular(file)));
       return { diff, tests };
     }
-    async function commit() {
+    async function commit(approvedDiff: string) {
       await verify();
+      const ref = (await local.raw(['symbolic-ref', '--short', 'HEAD'])).trim();
+      const tip = (await local.raw(['rev-parse', 'HEAD'])).trim();
+      if (ref !== branch || tip !== (recorded?.revision ?? baseCommit)) throw new Error('Unexpected branch or revision');
+      if (recorded) {
+        if (recorded.diff !== approvedDiff) throw new Error('Unapproved diff');
+        return recorded.revision;
+      }
       if ((await local.raw(['diff', '--cached', '--name-only', '--no-ext-diff', 'HEAD'])).trim()) {
         throw new Error('Unexpected staged changes');
       }
+      if (!approvedDiff || await local.raw([...diffArgs, '--']) !== approvedDiff) throw new Error('Unapproved diff');
+      await verify();
       await local.raw(['add', '--', configFile]);
+      await verify();
       await local.raw(['commit', '--quiet', '--no-gpg-sign', '-m', 'Prevent duplicate checkout charges', '--only', '--', configFile]);
       const revision = (await local.raw(['rev-parse', 'HEAD'])).trim();
-      if (!/^[a-f0-9]{40,64}$/.test(revision)) throw new Error('Invalid sample commit');
+      if (!/^[a-f0-9]{40,64}$/.test(revision) ||
+          (await local.raw(['rev-parse', 'HEAD^'])).trim() !== baseCommit ||
+          (await local.raw(['symbolic-ref', '--short', 'HEAD'])).trim() !== branch ||
+          await local.raw([...diffArgs, revision, '--']) !== approvedDiff) throw new Error('Unapproved commit');
+      await verify();
+      recorded = { revision, diff: approvedDiff };
       return revision;
     }
     return { path, branch, apply, commit, close };

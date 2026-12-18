@@ -5,3 +5,5 @@ export * from './connectors.js';
 export * from './files.js';
 export * from './host.js';
 export * from './computer.js';
+
+export * from './delivery.js';

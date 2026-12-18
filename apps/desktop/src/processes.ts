@@ -6,7 +6,8 @@ import { createPlayback, type OpenReplay } from '@flow/screen';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { createVerification } from './verification';
-import type { ComputerUseStatus, EventChannel, FlowEvents } from '@flow/shared';
+import { replayTarget, type ComputerUseStatus, type EventChannel, type FlowEvents } from '@flow/shared';
+import { replayDelivery } from './delivery';
 import { startSentry } from './sentry';
 import { keepRunsAwake } from './power';
 import type { Handlers } from './gateway';
@@ -31,6 +32,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const checks = createVerification(home, db, replay, computer, playback, openReplay);
   const work = rehearsal({
     home, agent, permission: checks.permission, verify: checks.verify,
+    delivery: replay ? replayDelivery(db, checks.checkEvidence) : undefined,
     approval: async (run, result) => {
       if (!replay || !run.event.issue || !result.review || !result.verification) throw new Error('Missing evidence');
       const previous = db.inbox.list({ runId: run.id, status: 'returned' })[0];
@@ -42,7 +44,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       db.inbox.create(run.id, {
         kind: 'change', project: run.event.project, issue: run.event.issue.shortId, round: result.round,
         report: result.report, review: result.review, diff: result.diff, tests: result.tests,
-        verification: result.verification, draft,
+        verification: result.verification, draft, target: replayTarget(run.id),
       });
     },
     decision: run => db.inbox.latest(run.id),
@@ -100,6 +102,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       await playback.release(id);
       return null;
     },
+    'inbox.drafts': () => replay ? db.deliveries.drafts() : [],
     'inbox.preview': checks.preview,
     'inbox.list': filter => replay ? db.inbox.list(filter) : [],
     'inbox.decide': async raw => {
@@ -132,7 +135,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'runs.list': () => replay ? db.runs.list() : [],
     'runs.get': id => {
       if (!replay) throw new Error('Disabled workflow');
-      return db.runs.detail(id);
+      return { ...db.runs.detail(id), delivery: db.deliveries.read(id) };
     },
     'runs.start': async ({ workflowId, priority }) => {
       if (workflowId === 'sentry-fix' && sentry && !shuttingDown) return { runId: await sentry.sample() };

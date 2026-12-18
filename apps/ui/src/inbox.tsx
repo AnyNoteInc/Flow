@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
 import type { InboxDecision, InboxItem, RunSummary, Verification } from '@flow/shared'
 import { Activity, ArrowRight, Check, CheckCircle2, Clock, GitBranch, Inbox as InboxIcon,
-  MessagesSquare, Monitor, SquarePen } from './icons'
+  Monitor, SquarePen } from './icons'
 import { ConfigPanel } from './config'
+import { Drafts } from './delivery'
 import { Sample } from './sample'
 import './inbox.css'
 
@@ -133,6 +134,7 @@ function ChangeCard({ item, onResult }: { item: InboxItem; onResult: (message: s
         else onResult('Доступ отклонён. Проверка в браузере пропущена.')
         return
       }
+      if (command.decision === 'approve' && content.target) window.location.hash = runLink(item.runId)
       onResult({ approve: 'Решение принято. Прогон продолжится.', edit: 'Черновик сохранён.',
         return: 'Комментарий передан разработчику.', reject: 'Изменения отклонены.' }[command.decision])
     } catch { setError(true) } finally { setBusy(false) }
@@ -197,9 +199,11 @@ function ChangeCard({ item, onResult }: { item: InboxItem; onResult: (message: s
       <p className="decision-hint">Разрешение действует один раз. Вы можете продолжить без этой проверки.</p>
     </>}
     {active && !mode && <>
-      {content.kind === 'change' && <p className="decision-hint">
-        {content.round >= 3 && 'Лимит доработок достигнут. '}Решение завершит тестовый прогон. Отправка в GitLab и Mattermost отключена.
-      </p>}
+      {content.kind === 'change' && (content.target ? <details className="decision-target">
+        <summary>{content.round >= 3 && 'Лимит доработок достигнут. '}После одобрения появятся тестовый MR
+          в {content.target.repository} и черновик для #{content.target.channel}. Внешних отправок нет.</summary>
+        <code>{content.target.branch} → {content.target.base}</code>
+      </details> : <p className="decision-hint">Карточка старой версии. Создание MR недоступно.</p>)}
       <footer>
         <Button variant="primary" disabled={busy} onClick={() => void decide({ ...base, decision: 'approve' })}>
           <CheckCircle2 size={18} />{content.kind === 'change' ? 'Принять' : 'Разрешить'}
@@ -240,8 +244,7 @@ export function Inbox({ tab, data, replay }: {
   const [message, setMessage] = useState('')
   const cards = tab === 'pending' ? data.pending : tab === 'history' ? data.history : []
   const active = data.runs.find(run => ['queued', 'running'].includes(run.status) && run.workflowId === 'sentry-fix')
-  const empty = tab === 'messages' ? ['Новых сообщений нет', 'Здесь появятся письма и сообщения из Telegram и Mattermost.'] :
-    tab === 'history' ? ['История пуста', 'Принятые решения появятся здесь.'] :
+  const empty = tab === 'history' ? ['История пуста', 'Принятые решения появятся здесь.'] :
     active ? ['Идёт разбор ошибки', active.event.title] :
       ['Нет запросов на одобрение', 'Здесь появятся изменения кода и черновики ответов, которые нужно проверить.']
   return <div className="inbox">
@@ -256,11 +259,10 @@ export function Inbox({ tab, data, replay }: {
       {message && <p className="inbox-notice" role="status">{message}</p>}
       {data.failed ? <p className="inbox-notice" role="alert">Не удалось загрузить «Входящие».</p> :
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
-          cards.length > 0 ? cards.map(item =>
+          tab === 'messages' ? <Drafts /> : cards.length > 0 ? cards.map(item =>
             <ChangeCard key={item.id + '-' + item.version} item={item} onResult={setMessage} />) :
             <div className="empty">
-              <div className="empty-art">{tab === 'messages' ? <MessagesSquare size={46} /> :
-                active && tab === 'pending' ? <Clock size={44} /> : <InboxIcon size={48} filled />}</div>
+              <div className="empty-art">{active && tab === 'pending' ? <Clock size={44} /> : <InboxIcon size={48} filled />}</div>
               <h2>{empty[0]}</h2><p>{empty[1]}</p>
               {active && tab === 'pending' && <a href={runLink(active.id)}>Смотреть прогон</a>}
             </div>}
