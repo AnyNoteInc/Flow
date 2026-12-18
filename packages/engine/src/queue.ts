@@ -230,7 +230,8 @@ export function createRunQueue(options: RunOptions) {
     const previous = store.detail(id).steps;
     const context = { run, request, signal: lease.controller.signal, previous };
     const last = previous.at(-1);
-    const allowed = run.version ? !!request.nodeId && options.authorize?.(context) === true :
+    const expectedApproval = request.kind === 'approval' && lease.workflow.approvalSteps?.includes(previous.length) === true;
+    const allowed = run.version ? (!!request.nodeId || expectedApproval) && options.authorize?.(context) === true :
       transitions[last?.kind ?? 'dispatch'].includes(request.kind) &&
         (options.authorize?.(context) ?? !['decision', 'publish', 'draft'].includes(request.kind));
     if (!last || last.status !== 'completed' || !allowed) {

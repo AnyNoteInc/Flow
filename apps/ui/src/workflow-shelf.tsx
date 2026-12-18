@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
 import { summaryGraph, type WorkflowSummary } from '@flow/shared'
 import { ArrowRight, Science, Spline } from './icons'
+import { MailTemplate } from './mail-review'
 import { Rules } from './rules'
 import './workflow.css'
 
@@ -63,6 +64,7 @@ export function WorkflowShelf() {
             item.state === 'active' ? 'Активен' : 'Остановлен'}</Chip><ArrowRight size={18} />
         </a>
       </Card>)}
+      <MailTemplate />
     </div>
   </section>
 }

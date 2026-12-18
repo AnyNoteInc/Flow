@@ -16,6 +16,7 @@ const Activity = lazy(() => import('./activity').then(module => ({ default: modu
 const Overview = lazy(() => import('./overview').then(module => ({ default: module.Overview })))
 const Watches = lazy(() => import('./watches').then(module => ({ default: module.Watches })))
 const Schedule = lazy(() => import('./schedule').then(module => ({ default: module.Schedule })))
+const MailPage = lazy(() => import('./mail-page').then(module => ({ default: module.MailPage })))
 const WorkflowPage = lazy(() => import('./workflow-page').then(module => ({ default: module.WorkflowPage })))
 
 function subscribe(listener: () => void) {
@@ -90,7 +91,8 @@ export function App() {
           </Suspense>}
           {route.id === 'processes' && workflow && test &&
             <WorkflowReportPage key={hash} id={workflow} test={test} revision={Number(params.get('revision'))} />}
-          {route.id === 'processes' && workflow && !test && <Suspense fallback={<p>Открываем схему…</p>}><WorkflowPage key={workflow + ':' + params.get('run')} id={workflow} run={params.get('run')} /></Suspense>}
+          {route.id === 'processes' && workflow && !test && <Suspense fallback={<p>Открываем схему…</p>}>{workflow === 'mail-digest' && params.get('template') === '1' ? <MailPage run={params.get('run')} /> :
+            <WorkflowPage key={workflow + ':' + params.get('run')} id={workflow} run={params.get('run')} />}</Suspense>}
           {route.id === 'processes' && !workflow && <Suspense fallback={<p>Открываем процессы…</p>}>
             <Processes selected={params.get('run') ?? undefined} log={params.get('tab') === 'log'}
               step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} />

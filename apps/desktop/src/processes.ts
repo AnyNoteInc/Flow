@@ -32,6 +32,11 @@ import { startSources } from './sources';
 import { keepRunsAwake } from './power';
 import type { Handlers } from './gateway';
 
+import { mailWorkflow } from './mail-workflow';
+import type { MailFixture } from './mailbox';
+import type { ProcessMemories } from './process-memory';
+
+declare const QA_MAIL: MailFixture | null;
 declare const TEST_TRANSCRIPT: string;
 type Publish = <E extends EventChannel>(channel: E, payload: FlowEvents[E]) => void;
 
@@ -39,7 +44,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>,
   openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void,
   assist: (input: AssistantRequest) => Promise<AssistantReply>,
-  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void, account: WatchAccount, revokeTools: () => void) {
+  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void, account: WatchAccount & { sessionId: () => string | undefined }, revokeTools: () => void, memories: ProcessMemories) {
   const replay = db.runs.mode === 'replay';
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
@@ -110,13 +115,16 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     if (!watches) throw new Error('Watch unavailable');
     watches.waits.register(ctx, node);
   }, id => profiles.get(id), db.access.enabled);
-  const queue = createRunQueue({
-    store: db.runs, slots, redactor, canRun: run => runPermitted(db, run), recoveryIds: work.recoveryIds,
-    authorize: ctx => ctx.run.version ? graph.authorize(ctx) :
+  const mail = catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
+    account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
+  const permitted = (run: ReturnType<typeof db.runs.get>) => mail?.matches(run) ? mail.permitted(run) : runPermitted(db, run);
+  const queue: ReturnType<typeof createRunQueue> = createRunQueue({
+    store: db.runs, slots, redactor, canRun: permitted, recoveryIds: work.recoveryIds,
+    authorize: ctx => mail?.matches(ctx.run) ? mail.authorize(ctx) : ctx.run.version ? graph.authorize(ctx) :
       (ctx.request.kind !== 'checkout' || db.access.enabled('sentry')) && work.authorize(ctx),
-    execute: ctx => (ctx.run.version ? graph : work).execute(ctx),
-    cleanup: run => (run.version ? graph : work).cleanup(run),
-    validateCompletion: (run, steps) => (run.version ? graph : work).validateCompletion(run, steps),
+    execute: ctx => mail?.matches(ctx.run) ? mail.execute(ctx) : (ctx.run.version ? graph : work).execute(ctx),
+    cleanup: async run => { if (!mail?.matches(run)) await (run.version ? graph : work).cleanup(run); },
+    validateCompletion: (run, steps) => mail?.matches(run) ? mail.complete(run, steps.length) : (run.version ? graph : work).validateCompletion(run, steps),
   });
   const power = keepRunsAwake(powerSaveBlocker, () => logs.log('warn', 'power.failed', 'Не удалось изменить запрет сна'));
   queue.events.on('capacity', () => publish('runs.capacity', null));
@@ -129,6 +137,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       const snapshot = presets();
       if (snapshot) profiles.set(event.id, snapshot);
     }
+    mail?.changed(event);
     watches?.waits.changed(event);
     power.changed(event);
     publish('runs.changed', event);
@@ -286,7 +295,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       tests?.accessChanged();
     }
     for (const run of [...db.runs.stranded(), ...db.runs.unstarted()]) {
-      if (!runPermitted(db, run)) queue.cancel(run.id);
+      if (!permitted(run)) queue.cancel(run.id);
     }
     reviews?.refresh();
     publish('settings.accessChanged', null);
@@ -294,6 +303,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const handlers: Handlers = {
     ...access && { 'settings.access': access.read, 'settings.editAccess': access.edit },
     ...watches?.handlers,
+    ...mail?.handlers,
     'schedules.list': () => schedules?.list() ?? [],
     'schedules.preview': trigger => nextDates(trigger).map(date => date.toISOString()),
     'schedules.save': ({ id, version, trigger }) => {
@@ -472,7 +482,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         return [{ kind: 'process' as const, id, version: { revision, digest }, name: graph.name }];
       });
     },
-    closeSessionRuns() { if (!shuttingDown) { viewed.clear(); watches?.waits.revoke(); sessions.revoke(queue.cancel); } },
+    closeSessionRuns() { if (!shuttingDown) { viewed.clear(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel); } },
     dispatchMessage({ id, version }: Pick<ChatRouteOption, 'id' | 'version'>, runId: string, current: () => string | undefined) {
       const source = catalog?.get(id).published;
       if (shuttingDown || !current() || !deploy || !source || !sameRevision(source, version) ||
@@ -501,6 +511,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         const check = await installCheck(api);
         if (shuttingDown) return;
         queue.connect(api, [check]);
+        if (mail) {
+          try { await mail.connect(api); }
+          catch { logs.log('warn', 'mail.template.unavailable', 'Учебный почтовый процесс недоступен'); }
+        }
         if (automated) await template.connect(api);
         await deploy?.connect(api);
         if (shuttingDown) return;
@@ -513,6 +527,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         schedules?.connect();
       },
       onDisconnect() {
+        mail?.disconnect();
         schedules?.disconnect();
         deploy?.disconnect();
         template.disconnect();

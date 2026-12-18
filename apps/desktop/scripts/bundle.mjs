@@ -5,6 +5,14 @@ import { build } from 'esbuild';
 import { updateBase } from './installer.mjs';
 
 export async function bundle(outdir, { replayOnly = false, includeReplay = false, updates = '' } = {}) {
+  const sample = includeReplay ? await import('./mail-rehearsal/fixture.mjs') : undefined;
+  const mail = sample && {
+    letters: sample.letters.map(letter => ({ id: letter.id, data: sample.wire(letter) })),
+    lesson: sample.lesson,
+    turns: sample.transcript.turns.map(({ input, answer }) => ({
+      hash: createHash('sha256').update(input).digest('hex'), answer,
+    })),
+  };
   const fixtures = [
     ['TEST_TRANSCRIPT', 'workflow', 'workflow-replay.json'],
     ['TEST_CHAT', 'chat', 'replay.json'],
@@ -14,7 +22,14 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
   const [versions, launcher, recordings] = await Promise.all([
     readFile('../../versions.json', 'utf8'), readFile('../../packages/engine/runtime/launcher.cjs', 'utf8'),
     Promise.all(fixtures.map(async ([name, file, output]) => {
-      const data = includeReplay ? await readFile('../codex-host/test/fixtures/' + file + '.json') : undefined;
+      let data = includeReplay ? await readFile('../codex-host/test/fixtures/' + file + '.json') : undefined;
+      if (file === 'workflow' && data && sample) {
+        const fixture = JSON.parse(data);
+        for (const { input, answer, duration } of sample.transcript.turns) {
+          fixture.turns.push({ input, duration, answer: JSON.stringify({ report: answer }) });
+        }
+        data = Buffer.from(JSON.stringify(fixture));
+      }
       return { name, output, data, digest: JSON.stringify(data ? createHash('sha256').update(data).digest('hex') : '') };
     })),
   ]);
@@ -36,7 +51,7 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
       ...(includeReplay ? { connectors: '../connectors/dist/index.js' } : {}),
     },
     define: {
-      CODEX_VERSION: JSON.stringify(codex), QA_REPLAY: JSON.stringify(replayOnly),
+      QA_MAIL: JSON.stringify(mail ?? null), CODEX_VERSION: JSON.stringify(codex), QA_REPLAY: JSON.stringify(replayOnly),
       ...Object.fromEntries(recordings.map(({ name, digest }) => [name, digest])),
       N8N_VERSION: JSON.stringify(n8n), N8N_NODE: JSON.stringify(node), N8N_LAUNCHER: JSON.stringify(launcher),
       N8N_BASE: JSON.stringify(components), N8N_DIGESTS: JSON.stringify(digests),

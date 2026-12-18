@@ -8,6 +8,7 @@ import {
 
 export function workflowCatalog(home: string, history: Storage['graphs'], redactor: Redactor) {
   const files = graphFiles(home);
+  const mailTemplate = !files.ids().includes('mail-digest') && !history.ids().includes('mail-digest');
   function safe(graph: WorkflowDocument) {
     if (redactor.containsSecret(JSON.stringify(graph))) throw new Error('Sensitive workflow');
     return graph;
@@ -52,6 +53,7 @@ export function workflowCatalog(home: string, history: Storage['graphs'], redact
   function get(id: string) { return read(id).record; }
   function save(raw: { graph: WorkflowDocument; expected: GraphRevision | null }, actor: WorkflowActor = { by: 'user', tool: 'edit' }, damaged?: string) {
     const { graph, expected } = saveDraftInput.parse(raw);
+    if (mailTemplate && graph.id === 'mail-digest') throw new Error('Reserved template');
     safe(graph);
     const { record, hash } = read(graph.id);
     if (record.damagedDraft !== damaged || !sameRevision(expected, record.draft) || record.applied?.status === 'archived') throw new Error('Stale draft');
@@ -68,7 +70,7 @@ export function workflowCatalog(home: string, history: Storage['graphs'], redact
     } catch { return { id, name: id, draft: false, state: 'invalid' }; }
   }
   return {
-    files, get, version, save, summary,
+    files, get, version, save, summary, mailTemplate,
     list: () => [...new Set([...files.ids(), ...history.ids()])].sort().map(summary),
     restore({ id, revision, expected, damagedDraft }: { id: string; revision: number; expected: GraphRevision | null; damagedDraft?: string },
       actor: WorkflowActor = { by: 'user', tool: 'restore' }) {

@@ -311,7 +311,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       agent.computerStatus, agent.openReplay,
       (task, signal, job) => job ? memories.execute(job.runId, task.role, context =>
         agent!.graphAgent({ ...task, context }, signal, job)) : agent!.graphAgent(task, signal),
-      () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear());
+      () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories);
     if (shutdown.exiting()) return;
     upkeep.collect();
     engine = startEngine({

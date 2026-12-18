@@ -32,3 +32,5 @@ export type { LogIndex, IndexedLog, LogOffset } from './log-search.js';
 export * from './activity.js';
 
 export * from './memory.js';
+
+export * from './mail.js';

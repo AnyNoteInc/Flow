@@ -170,7 +170,7 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
         <p>{({ sentry: 'Sentry', jira: 'Jira', gitlab: 'GitLab', manual: 'Вручную', schedule: 'По расписанию', chat: 'Из чата',
           watch: 'Наблюдение' })[detail.event.source]} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
         <nav className="run-tabs" aria-label="Прогон">
-          {detail.workflowId !== 'engine-check' && <a href={workflowLink(detail.workflowId, detail.id)}>Схема</a>}
+          {detail.workflowId !== 'engine-check' && <a href={workflowLink(detail.workflowId, detail.id) + (detail.workflowId === 'mail-digest' && detail.event.project === 'mail' ? '&template=1' : '')}>Схема</a>}
           <a href={'#/processes?run=' + detail.id} aria-current={!journal ? 'page' : undefined}>Шаги</a>
           <a href={'#/processes?run=' + detail.id + '&tab=log'} aria-current={journal ? 'page' : undefined}>Журнал</a>
         </nav>
@@ -182,7 +182,8 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
           {detail.steps.map(step => <li key={step.id} data-step={step.status}
             ref={step.id === target ? highlight : undefined} aria-current={step.id === target ? 'step' : undefined}>
             {step.status === 'completed' ? <CheckCircle2 size={22} /> : <CircleDashed size={22} />}
-            <div><strong>{names[step.kind]}</strong>
+            <div><strong>{detail.workflowId === 'mail-digest' && step.nodeId === 'save' ? 'Запись в память' :
+              detail.workflowId === 'mail-digest' && step.nodeId === 'move' ? 'Перенос в корзину' : names[step.kind]}</strong>
               {step.summary && <p>{step.summary}</p>}
               {replay && step.status === 'completed' && step.summary && <Remember origin={{ kind: 'step', step: step.id, run: detail.id }} text={step.summary} />}
             </div>

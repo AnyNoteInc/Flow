@@ -1,3 +1,4 @@
+import { mailCard, mailDecision, mailState } from './mail.ts';
 import { memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
 import { presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
@@ -306,6 +307,10 @@ export const requests = {
   'inbox.memoryDrafts': { args: z.tuple([memorySession]), result: z.array(memoryProposal).max(100) },
   'memory.used': { args: z.tuple([memorySession.extend({ run: z.uuid() })]), result: z.array(indexedMemory).max(100) },
   'memory.codex.notes': { args: z.tuple([memorySession]), result: z.array(memoryText).max(100) },
+  'mail.status': { args: z.tuple([memorySession]), result: mailState },
+  'mail.start': { args: z.tuple([memorySession.extend({ version: graphRevision })]), result: z.strictObject({ runId }) },
+  'inbox.mail': { args: z.tuple([memorySession]), result: z.array(mailCard).max(100) },
+  'inbox.decideMail': { args: z.tuple([memorySession.extend({ input: mailDecision })]), result: done },
   'memory.codex.status': { args: none, result: memoryStatus },
   'memory.codex.setForThread': { args: z.tuple([id, z.boolean()]), result: done },
   'memory.codex.reset': { args: none, result: done },
@@ -401,6 +406,7 @@ export const events = {
   'settings.changed': z.strictObject({ group: settingsGroup, patch: settingsValues })
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': done,
+  'mail.changed': done,
   'activity.changed': done,
   'log.append': logLine,
   'schedules.changed': done,

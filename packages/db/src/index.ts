@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { mailReviews } from './mail.js';
 import { processMemoryStore } from './memory.js';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -127,7 +128,7 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
       trackSetting(action: 'settings.export', group: SettingsGroup) {
         audit.run(Date.now(), 'user', action, group, '[]');
       },
-      memory: processMemoryStore(flow, mode), chats: conversationStore(flow, mode),
+      mail: mailReviews(flow, runs), memory: processMemoryStore(flow, mode), chats: conversationStore(flow, mode),
       watchRequests: watchProposals(flow, mode, () => publications.rights('watch')),
       notices, watches: watchStore(flow, mode, notices.insert),
       schedules: scheduleStore(flow, mode),

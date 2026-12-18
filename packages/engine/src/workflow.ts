@@ -9,6 +9,7 @@ export interface InstalledWorkflow {
   path: string;
   version?: GraphRevision;
   canStart?: () => boolean;
+  approvalSteps?: readonly number[];
 }
 const engineWorkflowId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const published = z.object({ id: engineWorkflowId, active: z.boolean() });

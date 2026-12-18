@@ -118,7 +118,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
           normalize(line.msg) !== text || account.owner(generation) !== owner) throw new Error('Unknown log line');
       }
       const repo = run.workflowId === 'sentry-fix' ? localProject.id :
-        run.workflowId === 'engine-check' ? undefined : run.event.project;
+        run.workflowId === 'engine-check' || (run.workflowId === 'mail-digest' && run.event.project === 'mail') ? undefined : run.event.project;
       return propose({ text, by: 'user', category: 'lesson', scope: { kind: 'workflow', key: run.workflowId },
         source: { kind: origin.kind, id: origin.run, external: 'yes', internal: false, repo,
           ...(origin.kind === 'step' ? { step: origin.step } : origin.kind === 'log' ? { seq: origin.seq, session: origin.session } : {}) } },
@@ -169,15 +169,15 @@ export function processMemories(home: string, db: Storage, account: Account, red
     const flow = session();
     const run = db.runs.get(runId);
     if (run.event.source === 'chat') db.chats.input(runId, owner);
-    const repo = run.workflowId === 'sentry-fix' ? localProject.id : run.event.project;
-    if (!project(repo)) return work();
+    const repo = run.workflowId === 'mail-digest' && run.event.project === 'mail' ? undefined : run.workflowId === 'sentry-fix' ? localProject.id : run.event.project;
+    if (repo && !project(repo)) return work();
     const context = selectContext(flow.library.list().items, {
       role, repo, workflow: run.workflowId, title: run.event.title, now: Date.now(), budget: flow.index.settings().budget,
     });
     if (!context.length) return work();
     const record = flow.index.capture(context.map(({ id, revision }) => ({ id, revision })));
     const result = await work(context);
-    if (!flow.current() || !project(repo) || account.sessionId() !== sessionId || db.access.epoch() !== rights)
+    if (!flow.current() || (repo && !project(repo)) || account.sessionId() !== sessionId || db.access.epoch() !== rights)
       throw new Error('Memory access expired');
     record(runId, result.threadId);
     changed();

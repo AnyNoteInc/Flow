@@ -58,7 +58,7 @@ export function WorkflowCanvas({ graph, template, run, selected, pick, move }: P
   const layout = useMemo(() => {
     const steps = graph?.nodes ?? template ?? []
     const nodes: Tile[] = steps.map((step, i) => {
-      const recorded = run && recordedStep(run.steps, step.id, !!graph)
+      const recorded = run && (run.version && template ? run.steps[i + 1] : recordedStep(run.steps, step.id, !!graph))
       const x = 'position' in step ? step.position[0] : (i % 3) * 250
       const y = 'position' in step ? step.position[1] : Math.floor(i / 3) * 150
       return {
