@@ -40,18 +40,18 @@ function EventRow({ line, inThread }: { line: LogLine; inThread: boolean }) {
   return <li>
     <time dateTime={line.ts}>{dateTime(line.ts)}</time>
     <span className="log-level" data-level={line.level}>{levels[line.level]}</span>
-    <div>
+    <div className="log-summary">
       {link ? <a href={link} className="log-event">{line.msg}<ArrowRight size={16} /></a> : <strong>{line.msg}</strong>}
       <code>{line.source} · {line.event}</code>
       {line.thread && !inThread && <a className="thread-link" href={'#/logs?thread=' + line.thread}>
         Тред Codex · {line.thread.slice(0, 8)}
       </a>}
-      {line.data && <details><summary>Подробности</summary><pre>{JSON.stringify(line.data, null, 2)}</pre></details>}
     </div>
+    {line.data && <details><summary>Подробности</summary><pre>{JSON.stringify(line.data, null, 2)}</pre></details>}
   </li>
 }
 
-export function Logs({ run, thread }: { run?: string; thread?: string }) {
+export function Logs({ run, thread, finished }: { run?: string; thread?: string; finished?: boolean }) {
   const [selected, choose] = useState(thread ? 'thread:' + thread : 'current')
   const [level, setLevel] = useState<LogLine['level'] | ''>('')
   const [search, setSearch] = useState('')
@@ -67,7 +67,7 @@ export function Logs({ run, thread }: { run?: string; thread?: string }) {
   const kind = run || selected.startsWith('run:') ? 'run' : selected.startsWith('thread:') ? 'thread' : 'session'
   const source = run ?? selected.slice(selected.indexOf(':') + 1)
   const extras = [repo.trim(), workflowId, emitter].filter(Boolean).length
-  const live = source === 'current' || kind !== 'session'
+  const live = source === 'current' || (run && !finished)
   useEffect(() => {
     if (!api) return
     setStatus('loading')
@@ -88,7 +88,8 @@ export function Logs({ run, thread }: { run?: string; thread?: string }) {
       <div className="log-title">
         {run ? <h3>События прогона</h3> : <h2>{kind === 'thread' ? 'Тред Codex' :
           kind === 'run' ? 'События прогона' : 'События приложения'}</h2>}
-        {live && status === 'ready' && <Chip><Activity size={15} aria-hidden />В реальном времени</Chip>}
+        {status === 'ready' && (live ? <Chip data-live><Activity size={15} aria-hidden />В реальном времени</Chip> :
+          <Chip>Событий · {page.lines.length}{page.more && '+'}</Chip>)}
       </div>
       <div className="log-filters">
         {!run && <select aria-label="Журнал" value={selected} onChange={event => { choose(event.target.value); setLimit(300) }}>

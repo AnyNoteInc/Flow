@@ -1,7 +1,7 @@
-.log-book { min-width: 0; container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; font-size: 14px; }
+.log-book { min-width: 0; container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; font-size: 14px; }
 .log-title, .log-filters { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .log-title { justify-content: space-between; }
-.log-title .flow-chip { color: var(--success); }
+.log-title [data-live] { color: var(--success); }
 .log-book p { color: var(--muted); padding: 16px 0; }
 .log-title h3 { font: var(--title-medium); margin: 0; }
 .log-filters > input { min-width: 0; flex: 1 1 164px; }
@@ -16,7 +16,7 @@
 .log-book ol { margin: 0; list-style: none; padding: 0; }
 .log-book li {
   border-top: 1px solid var(--border-light); display: grid; align-items: baseline;
-  grid-template-columns: 154px 134px minmax(0, 1fr); gap: 8px 12px; padding-block: 16px;
+  grid-template-columns: 144px 118px minmax(0, 1fr) auto; gap: 4px 12px; padding-block: 12px;
 }
 .log-book time, .log-book code, .log-book pre { font: 12px/1.5 var(--font-code); color: var(--muted); }
 .log-book strong, .log-event { font-weight: 500; line-height: 1.5; }
@@ -25,15 +25,25 @@
 .thread-link { font: var(--label-medium); margin-top: 6px; display: inline-block; }
 .log-event:hover, .thread-link:hover { color: var(--link); text-decoration: underline; }
 .log-book code { display: block; margin-top: 4px; }
-.log-book li div { min-width: 0; overflow-wrap: anywhere; }
+.log-summary, .log-book details { min-width: 0; overflow-wrap: anywhere; }
+.log-book details[open] { grid-column: 1/-1; }
+.log-book details[open] summary { width: max-content; margin-left: auto; }
 .log-level { color: var(--accent-text); font-size: 13px; font-weight: 500; }
 .log-level[data-level=error], .log-level[data-level=fatal], .log-book [role=alert] p { color: var(--error); }
 .log-level[data-level=warn] { color: var(--warning); }
 .log-level[data-level=trace], .log-level[data-level=debug] { color: var(--muted); }
-.log-book summary { cursor: pointer; margin-top: 8px; color: var(--link); font-size: 13px; }
+.log-book summary { cursor: pointer; padding-block: 4px; color: var(--link); font-size: 13px; }
 .log-book pre { padding: 12px; background: var(--fill); border-radius: var(--radius-control); white-space: pre-wrap; }
-@container (max-width: 660px) {
-  .log-book li { grid-template-columns: auto 1fr; }
-  .log-book li div { grid-column: 1/-1; }
-  .log-level { text-align: right; }
+@container (max-width: 760px) {
+  .log-book li { grid-template-columns: 134px 100px minmax(0, 1fr) auto; padding-block: 10px; }
+  .log-summary { grid-column: 3; }
+}
+@container (max-width: 630px) {
+  .log-book li { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .log-book details:not([open]) { grid-row: 1; grid-column: 3; }
+  .log-summary { grid-row: 2; grid-column: 1/-1; }
+}
+@container (max-width: 410px) {
+  .log-book li { grid-template-columns: auto minmax(0, 1fr); }
+  .log-book details:not([open]) { grid-row: auto; grid-column: 1/-1; }
 }

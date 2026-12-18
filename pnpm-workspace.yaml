@@ -7,6 +7,11 @@ supportedArchitectures:
 allowBuilds:
   # NSIS is used for Windows. Squirrel's installer helper is not shipped.
   electron-winstaller: false
+  # n8n-workflow is a compile-time dependency for the custom nodes. The
+  # isolated runtime builds its native dependencies separately.
+  cpu-features: false
+  isolated-vm: false
+  ssh2: false
   better-sqlite3: true
   electron: true
   esbuild: true

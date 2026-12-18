@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { parse } from 'yaml';
 import { installerConfig, updateBase } from '../installer.mjs';
 import { stageDigest } from '../stage-digest.mjs';
 import { checksums, checkMacRuntime, verifyMacImages, verifyMacSignature } from '../verify-release.mjs';
@@ -155,4 +156,9 @@ test('Turbo hashes bundle inputs and limits signing variables to the non-cacheab
     assert.ok(tasks.package.passThroughEnv.includes(name), name);
     assert.ok(!tasks.build.env.includes(name));
   }
+});
+
+test('a frozen install explicitly declines the transitive n8n build scripts in the workspace', async () => {
+  const { allowBuilds } = parse(await readFile('../../pnpm-workspace.yaml', 'utf8'));
+  for (const name of ['cpu-features', 'isolated-vm', 'ssh2']) assert.equal(allowBuilds[name], false, name);
 });

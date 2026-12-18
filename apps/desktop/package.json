@@ -7,6 +7,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "electron .",
+    "demo": "pnpm run qa:prepare && node scripts/demo.mjs",
     "qa:prepare": "pnpm --dir ../.. exec turbo run build --filter=@flow/desktop... && pnpm --filter @flow/engine run fetch:n8n",
     "e2e": "pnpm run qa:prepare && node scripts/package.mjs --qa --dir",
     "lint": "eslint src",

@@ -175,7 +175,7 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
           <a href={'#/processes?run=' + detail.id} aria-current={!journal ? 'page' : undefined}>Шаги</a>
           <a href={'#/processes?run=' + detail.id + '&tab=log'} aria-current={journal ? 'page' : undefined}>Журнал</a>
         </nav>
-        {journal ? <Logs key={detail.id} run={detail.id} /> : <>
+        {journal ? <Logs key={detail.id} run={detail.id} finished={!!detail.finishedAt} /> : <>
         {detail.delivery && <DeliveryResult result={detail.delivery} />}
         {focused && <ProcessPath detail={detail} />}
         <ol className="run-steps">

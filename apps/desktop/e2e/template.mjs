@@ -57,6 +57,28 @@ test('rejects edited templates, recovers the approved graph without a restart an
     await page.getByRole('combobox', { name: 'Число слотов' }).selectOption('1');
     await page.getByText('Сохранено на этом устройстве', { exact: true }).waitFor();
     assert.equal((await page.evaluate(() => window.flow.engine.status())).slots, 1);
+
+    // The replay runtime and its one-use callback stay in process memory.
+    // An old card must never approve a new execution after closing the app.
+    await app.close();
+    app = undefined;
+    app = await launch(home, { engine: true, sentry: true });
+    const reopened = await app.firstWindow();
+    const trigger = reopened.getByRole('button', { name: 'Подать тестовую ошибку' });
+    await trigger.waitFor({ timeout: 50_000 });
+    const previous = await reopened.evaluate(id => window.flow.runs.get(id), run.id);
+    assert.equal(previous.status, 'interrupted');
+    const pending = () => window.flow.inbox.list({ status: 'pending' });
+    assert.deepEqual(await reopened.evaluate(pending), []);
+    const { id, version, digest } = approval;
+    await assert.rejects(reopened.evaluate(command => window.flow.inbox.decide(command), {
+      id, version, digest, decision: 'approve',
+    }));
+    await trigger.click();
+    await reopened.getByRole('article', { name: 'Повторная оплата' }).waitFor({ timeout: 50_000 });
+    const [fresh] = await reopened.evaluate(pending);
+    assert.notEqual(fresh.runId, run.id);
+    assert.notEqual(fresh.id, id);
   } finally {
     await app?.close();
     await rm(home, { recursive: true, force: true, maxRetries: 3 });
