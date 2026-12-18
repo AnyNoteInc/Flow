@@ -24,6 +24,12 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
     assert.equal(await nav.getByRole('link', { name: 'Входящие' }).getAttribute('aria-current'), 'page');
     await page.keyboard.press('ControlOrMeta+k');
     const search = page.getByRole('textbox', { name: 'Поиск по разделам' });
+    await search.fill('вход');
+    await page.keyboard.press('ControlOrMeta+k');
+    await search.waitFor({ state: 'hidden' });
+    await page.keyboard.press('ControlOrMeta+k');
+    await search.waitFor();
+    assert.equal(await search.inputValue(), '');
     await search.fill('настро');
     await page.keyboard.press('Enter');
     await page.getByRole('button', { name: 'Тёмная' }).waitFor();
@@ -50,6 +56,17 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
       schemes.push(theme.primary);
     }
     assert.notEqual(schemes[0], schemes[1]);
+    await nav.getByRole('link', { name: 'Браузер', exact: true }).click();
+    const notice = page.locator('.connection-notice');
+    await notice.waitFor();
+    assert.ok((await notice.boundingBox()).y > (await page.getByRole('heading', { name: 'Браузер', level: 1 }).boundingBox()).y);
+    await nav.getByRole('link', { name: 'Память', exact: true }).click();
+    const memory = page.getByRole('button', { name: 'Открыть папку' });
+    await memory.waitFor();
+    assert.deepEqual(await memory.evaluate(element => {
+      const style = getComputedStyle(element);
+      return [style.gap, style.paddingRight];
+    }), ['8px', '20px']);
     await page.setViewportSize({ width: 860, height: 600 });
     for (const label of ['Настройки', 'Входящие', 'Журналы', 'Подключения', 'Чат']) {
       await nav.getByRole('link', { name: label, exact: true }).click();

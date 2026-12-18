@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Brain, Check, Database, Download, FolderOpen, Laptop, Moon, Palette, Search, Spline, Sun, Trash2 } from './icons'
 import { Button, Card, Field } from '@flow/design-system'
 import type { AuthStatus, FlowApi, RequestArgs, SettingsValues } from '@flow/shared'
@@ -42,7 +42,7 @@ export function usePreferences() {
   const [error, setError] = useState(false)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    if (window.flow) return observeSettings(window.flow, setValues, () => setError(true))
+    if (window.flow) return observeSettings(window.flow, next => { setValues(next); setError(false) }, () => setError(true))
   }, [attempt])
   useEffect(() => {
     const system = window.matchMedia('(prefers-color-scheme: dark)')
@@ -73,34 +73,39 @@ const themes = [
 export function Settings({ values, error, retry, account, initial }: ReturnType<typeof usePreferences> & { account?: AuthStatus; initial?: Group }) {
   const [selected, select] = useState<Group>(initial ?? 'general')
   const [filter, setFilter] = useState('')
-  const [status, setStatus] = useState<'idle' | 'pending' | 'saved' | 'failed'>('idle')
+  const [status, setStatus] = useState<'idle' | 'pending' | 'saved' | 'failed' | 'memoryFailed'>('idle')
+  const serial = useRef(0)
   const groups = sections.filter(item =>
     (item.title + ' ' + item.terms).toLowerCase().replaceAll('ё', 'е')
       .includes(filter.trim().toLowerCase().replaceAll('ё', 'е')))
   const section = groups.find(item => item.id === selected) ?? groups[0]
+  const group = section?.id
+  const current = group && values?.[group]
+  useEffect(() => {
+    serial.current++
+    setStatus('idle')
+  }, [group, account?.memoryAccess])
+  useEffect(() => {
+    setStatus(value => value === 'failed' || value === 'memoryFailed' ? 'idle' : value)
+  }, [current])
   const api = window.flow
   if (!api) return <Card>Настройки доступны в настольном приложении «Поток».</Card>
   if (error) return <Card><p role="alert">Не удалось прочитать настройки.</p><Button onClick={retry}>Повторить</Button></Card>
   if (!values) return <p role="status">Загружаем настройки…</p>
   const busy = status === 'pending'
-  async function change(...args: Update) {
-    if (!api || busy) return
+  async function perform(action: () => Promise<unknown>, memory = false) {
+    if (busy) return
+    const request = ++serial.current
     setStatus('pending')
     try {
-      await api.settings.set(...args)
-      setStatus('saved')
+      await action()
+      if (request === serial.current) setStatus(memory ? 'idle' : 'saved')
     } catch {
-      setStatus('failed')
+      if (request === serial.current) setStatus(memory ? 'memoryFailed' : 'failed')
     }
   }
-  async function memoryAction(method: 'openFolder' | 'reset') {
-    if (!api || busy) return
-    setStatus('pending')
-    try {
-      await api.memory.codex[method]()
-      setStatus('idle')
-    } catch { setStatus('failed') }
-  }
+  const change = (...args: Update) => perform(() => api.settings.set(...args))
+  const memoryAction = (method: 'openFolder' | 'reset') => perform(() => api.memory.codex[method](), true)
   const retention = values.data.logRetentionDays ?? 30
   const reserve = values.memory.memoryMinRemaining ?? 30
   const smoke = account?.mode === 'smoke'
@@ -117,7 +122,7 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
         <nav aria-label="Группы настроек">
           {groups.map(item => (
             <button key={item.id} aria-current={section?.id === item.id ? 'true' : undefined}
-              onClick={() => { select(item.id); setStatus('idle') }}>
+              onClick={() => select(item.id)}>
               <item.icon size={18} aria-hidden />{item.title}
             </button>
           ))}
@@ -212,6 +217,7 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
             {status === 'idle' && 'Изменения сохраняются автоматически'}
             {status === 'pending' && 'Сохраняем…'}
             {status === 'saved' && <><Check size={16} aria-hidden />Сохранено на этом устройстве</>}
+            {status === 'memoryFailed' && 'Не удалось выполнить действие с памятью Codex. Повторите попытку.'}
             {status === 'failed' && 'Не удалось сохранить изменения. Попробуйте ещё раз.'}
           </footer>
         </Card>

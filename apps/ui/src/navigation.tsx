@@ -62,7 +62,9 @@ export function QuickJump({ account }: { account?: AuthStatus }) {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.code === 'KeyK') {
         event.preventDefault()
-        dialog.current?.showModal()
+        if (event.repeat) return
+        if (dialog.current?.open) dialog.current.close()
+        else dialog.current?.showModal()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -75,7 +77,7 @@ export function QuickJump({ account }: { account?: AuthStatus }) {
         className="quick-jump"
         aria-haspopup="dialog"
         aria-keyshortcuts="Control+K Meta+K"
-        onClick={() => dialog.current?.showModal()}
+        onClick={() => { if (!dialog.current?.open) dialog.current?.showModal() }}
       >
         <Search size={24} aria-hidden="true" />
         Быстрый переход

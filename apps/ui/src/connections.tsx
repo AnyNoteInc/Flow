@@ -67,15 +67,17 @@ function Computer({ account }: AccountControl) {
   useEffect(() => {
     if (!api) return
     const request = ++serial.current
-    let current = true
+    setError(undefined)
+    setStatus(undefined)
     const stop = api.on('computerUse.changed', value => {
-      current = false
+      serial.current++
       setStatus(value)
+      setError(undefined)
     })
     api.computerUse.status().then(value => {
-      if (current && request === serial.current) setStatus(value)
-    }, () => { if (current && request === serial.current) setError('Не удалось получить состояние Computer Use.') })
-    return () => { current = false; stop() }
+      if (request === serial.current) setStatus(value)
+    }, () => { if (request === serial.current) setError('Не удалось получить состояние Computer Use.') })
+    return () => { serial.current++; stop() }
   }, [api, account?.available, account?.method, account?.online])
 
   async function run(method: 'status' | 'install') {
@@ -87,6 +89,7 @@ function Computer({ account }: AccountControl) {
       const value = await api.computerUse[method]()
       if (request === serial.current) setStatus(value)
     } catch {
+      if (request !== serial.current) return
       setError(method === 'install' ? 'Не удалось подключить плагин. Проверьте подпись и версию ChatGPT или Codex.' :
         'Не удалось получить состояние Computer Use.')
     } finally { setWorking(undefined) }

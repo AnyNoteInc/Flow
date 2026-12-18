@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
 import type { InboxDecision, InboxItem, RunSummary, Verification } from '@flow/shared'
 import { Activity, ArrowRight, Check, CheckCircle2, Clock, GitBranch, Inbox as InboxIcon,
@@ -80,7 +80,10 @@ function Screenshot({ item, entry }: { item: InboxItem; entry: Verification['scr
   const anchor = useRef<HTMLDivElement>(null)
   const [url, setUrl] = useState<string>()
   const [error, setError] = useState(false)
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setUrl(undefined)
+    setError(false)
+    if (dialog.current?.open) dialog.current.close()
     const node = anchor.current
     const api = window.flow
     if (!api || !node) return
@@ -166,7 +169,7 @@ function ChangeCard({ item, onResult }: { item: InboxItem; onResult: (message: s
         <Monitor size={18} /><span>{content.verification.message}</span>
       </div>
       {content.verification.screenshots.length > 0 && <div className="evidence">
-        {content.verification.screenshots.map(frame => <Screenshot key={frame.digest} item={item} entry={frame} />)}
+        {content.verification.screenshots.map(frame => <Screenshot key={frame.key} item={item} entry={frame} />)}
       </div>}
       {mode !== 'edit' && <div className="decision-draft">
         <header>

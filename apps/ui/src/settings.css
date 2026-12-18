@@ -9,7 +9,7 @@
 .preferences-search { display: flex; align-items: center; position: relative; margin-bottom: 10px; }
 .preferences-search svg { position: absolute; left: 14px; color: var(--muted); }
 .preferences-search input { width: 100%; padding-left: 40px; }
-.preferences button, .preferences select {
+.preferences-groups nav button, .theme-picker button, .preferences select {
   border-radius: var(--radius-control);
   min-height: 44px;
   padding: 8px 14px;
@@ -18,9 +18,10 @@
   background: transparent;
   font: inherit;
 }
-.preferences button { border-radius: var(--radius-pill); display: flex; align-items: center; gap: 10px; font-weight: 500; }
-.preferences button:hover { background: var(--fill-hover); }
-.preferences button[aria-current], .preferences button[aria-pressed=true] {
+.preferences-groups nav button { border-radius: var(--radius-pill); }
+.preferences-groups nav button, .theme-picker button { display: flex; align-items: center; gap: 10px; font-weight: 500; }
+.preferences-groups nav button:hover, .theme-picker button:hover { background: var(--fill-hover); }
+.preferences-groups nav button[aria-current], .theme-picker button[aria-pressed=true] {
   color: var(--md-sys-color-on-secondary-container);
   background: var(--fill-selected);
 }
@@ -36,7 +37,7 @@
 .preferences-form header small { font-size: 12px; color: var(--muted); }
 .preferences-form footer { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .preferences-form footer[data-state=saved] { color: var(--success); }
-.preferences-form footer[data-state=failed] { color: var(--error); }
+.preferences-form footer[data-state=failed], .preferences-form footer[data-state=memoryFailed] { color: var(--error); }
 .theme-picker, .theme-picker legend { border: 0; margin: 0; padding: 0; min-width: 0; }
 .theme-picker legend, .preference-row span { font-size: 15px; font-weight: 600; }
 .theme-picker p, .preference-row small {

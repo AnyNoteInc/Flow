@@ -61,7 +61,9 @@ function useHistory(requested?: string) {
   const [selected, select] = useState<string | undefined>(requested)
   useEffect(() => { select(requested) }, [requested])
   const [detail, setDetail] = useState<RunDetail>()
-  const [failed, setFailed] = useState(false)
+  const [listFailed, setListFailed] = useState(false)
+  const [detailFailed, setDetailFailed] = useState<string>()
+  const [attempt, setAttempt] = useState(0)
   const current = selected ?? list[0]?.id
 
   useEffect(() => {
@@ -71,13 +73,13 @@ function useHistory(requested?: string) {
     const refresh = () => {
       const token = ++pending
       api.runs.list().then(runs => {
-        if (token === pending) { setList(runs); setFailed(false) }
-      }, () => { if (token === pending) setFailed(true) })
+        if (token === pending) { setList(runs); setListFailed(false) }
+      }, () => { if (token === pending) setListFailed(true) })
     }
     const stop = api.on('runs.changed', refresh)
     refresh()
     return () => { pending++; stop() }
-  }, [])
+  }, [attempt])
   useEffect(() => {
     const api = window.flow
     if (!api || !current) return
@@ -85,23 +87,25 @@ function useHistory(requested?: string) {
     const refresh = () => {
       const token = ++pending
       api.runs.get(current).then(run => {
-        if (token === pending) { setDetail(run); setFailed(false) }
-      }, () => { if (token === pending) setFailed(true) })
+        if (token === pending) { setDetail(run); setDetailFailed(undefined) }
+      }, () => { if (token === pending) { setDetail(undefined); setDetailFailed(current) } })
     }
     const steps = api.on('run.step', event => { if (event.runId === current) refresh() })
     const changes = api.on('runs.changed', run => { if (run.id === current) refresh() })
     refresh()
     return () => { pending++; steps(); changes() }
-  }, [current])
+  }, [current, attempt])
 
-  return { list, current, select, detail: detail?.id === current ? detail : undefined, failed }
+  return { list, current, select, detail: detail?.id === current ? detail : undefined,
+    listFailed, detailFailed: !!current && current === detailFailed, retry: () => setAttempt(n => n + 1) }
 }
 
 export function Processes({ replay, selected }: { replay: boolean; selected?: string }) {
   const engine = useEngine()
-  const { list, current, select, detail, failed } = useHistory(selected)
+  const { list, current, select, detail, listFailed, detailFailed, retry } = useHistory(selected)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState(false)
+  useEffect(() => { setError(false) }, [current])
   async function change(cancel?: string) {
     if (!window.flow) return
     setPending(true)
@@ -136,8 +140,12 @@ export function Processes({ replay, selected }: { replay: boolean; selected?: st
       </Card>
       <EnginePanel {...engine} />
     </div></>}
-    {(failed || error) && <p className="process-error" role="alert">{failed ? 'Не удалось прочитать историю прогонов.' :
-      'Не удалось изменить состояние прогона. Проверьте подключение движка.'}</p>}
+    {(listFailed || detailFailed) && <div className="process-error" role="alert">
+      {listFailed && <p>Не удалось прочитать историю прогонов.</p>}
+      {detailFailed && <p>Не удалось загрузить выбранный прогон.</p>}
+      <Button onClick={retry}>Повторить</Button>
+    </div>}
+    {error && <p className="process-error" role="alert">Не удалось изменить состояние прогона. Проверьте подключение движка.</p>}
     <div className="process-workspace" data-focused={focused}>
       {!focused && <Card className="run-list">
         <h2>Прогоны</h2>
@@ -168,7 +176,7 @@ export function Processes({ replay, selected }: { replay: boolean; selected?: st
         </ol>
       </Card> : <Card className="empty">
         <div className="empty-art"><Spline size={44} /></div>
-        <h2>{focused ? failed ? 'Прогон недоступен' : 'Загружаем прогон…' : 'Пока нет прогонов'}</h2>
+        <h2>{focused ? detailFailed ? 'Прогон недоступен' : 'Загружаем прогон…' : 'Пока нет прогонов'}</h2>
         {!focused && <p>Здесь будут видны шаги, время выполнения и результат.</p>}
       </Card>}
       {focused && detail && <AgentScreen run={detail} key={detail.id} />}

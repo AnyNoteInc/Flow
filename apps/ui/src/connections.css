@@ -4,8 +4,8 @@
   display: flex; gap: 12px; align-items: flex-start; padding: 16px 20px; border-radius: var(--radius-medium);
   color: var(--warning);
   background: color-mix(in srgb, var(--warning-container) 52%, var(--surface)); font-size: 15px; line-height: 1.5;
-  grid-column: 1 / -1; grid-row: 1;
 }
+.connection-grid > .connection-notice { grid-column: 1 / -1; grid-row: 1; }
 .connection-notice strong { font-weight: 600; }
 .connection-notice[data-ready=true] {
   color: var(--success); background: color-mix(in srgb, var(--success-container) 60%, var(--surface));

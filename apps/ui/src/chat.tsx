@@ -8,26 +8,31 @@ export function useAccount() {
   const [account, setAccount] = useState<AuthStatus>()
   const [failed, setFailed] = useState(false)
   const [working, setWorking] = useState(false)
+  const serial = useRef(0)
   const api = window.flow
   useEffect(() => {
     if (!api) return
-    let current = true
+    const request = ++serial.current
     const stop = api.on('auth.changed', next => {
-      current = false
+      serial.current++
       setAccount(next)
+      setFailed(false)
     })
-    api.auth.status().then(value => { if (current) setAccount(value) }, () => { if (current) setFailed(true) })
-    return () => { current = false; stop() }
+    api.auth.status().then(value => {
+      if (request === serial.current) { setAccount(value); setFailed(false) }
+    }, () => { if (request === serial.current) setFailed(true) })
+    return () => { serial.current++; stop() }
   }, [api])
   async function run(action: 'chatgpt' | 'apiKey' | 'logout' | 'refresh') {
     if (!api || working) return
+    const request = ++serial.current
     setWorking(true)
     setFailed(false)
     try {
       const status = action === 'refresh' ? await api.auth.status() :
         action === 'logout' ? await api.auth.signOut() : await api.auth.signIn({ method: action })
-      setAccount(status)
-    } catch { setFailed(true) }
+      if (request === serial.current) setAccount(status)
+    } catch { if (request === serial.current) setFailed(true) }
     finally { setWorking(false) }
   }
   return { account, failed, working, run }
@@ -104,19 +109,29 @@ const errors = {
 export function Chat({ account }: AccountControl) {
   const [state, setState] = useState<ChatState>()
   const [draft, setDraft] = useState('')
-  const [failure, setFailure] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const [error, setError] = useState<'send' | 'cancel' | 'change'>()
+  const serial = useRef(0)
   const [sending, setSending] = useState(false)
   const [changing, setChanging] = useState(false)
-  const [changeError, setChangeError] = useState(false)
   const bottom = useRef<HTMLDivElement>(null)
   const api = window.flow
   useEffect(() => {
     if (!api) return
-    let current = true
-    const stop = api.on('chat.changed', next => { current = false; setState(next) })
-    api.chat.state('main').then(value => { if (current) setState(value) }, () => { if (current) setFailure(true) })
-    return () => { current = false; stop() }
-  }, [api])
+    const request = ++serial.current
+    function receive(next: ChatState) {
+      serial.current++
+      setLoadFailed(false)
+      setError(undefined)
+      setState(next)
+    }
+    const stop = api.on('chat.changed', receive)
+    api.chat.state('main').then(value => {
+      if (request === serial.current) receive(value)
+    }, () => { if (request === serial.current) setLoadFailed(true) })
+    return () => { serial.current++; stop() }
+  }, [api, retry])
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [state])
 
   if (!account?.available) return <Card className="chat-empty">
@@ -127,31 +142,41 @@ export function Chat({ account }: AccountControl) {
     <a href="#/connections">Перейти к подключениям</a>
   </Card>
 
-  if (!state) return <Card><p role={failure ? 'alert' : 'status'}>{failure
-    ? 'Не удалось открыть чат. Проверьте подключение Codex.' : 'Открываем чат…'}</p></Card>
+  if (!state) return <Card><p role={loadFailed ? 'alert' : 'status'}>{loadFailed
+    ? 'Не удалось открыть чат. Проверьте подключение Codex.' : 'Открываем чат…'}</p>
+    {loadFailed && <Button onClick={() => { setLoadFailed(false); setRetry(n => n + 1) }}>Повторить</Button>}
+  </Card>
 
   async function updateConversation(enable?: boolean) {
     if (!api || changing || sending || state?.busy) return
     setChanging(true)
-    setChangeError(false)
+    const request = ++serial.current
+    setError(undefined)
     try {
       if (enable === undefined) {
         await api.chat.new()
         setDraft('')
-        setFailure(false)
       } else await api.memory.codex.setForThread('main', enable)
-    } catch { setChangeError(true) }
+    } catch { if (request === serial.current) setError('change') }
     finally { setChanging(false) }
   }
   async function send() {
     if (!api || !draft.trim() || state?.busy || sending || changing) return
     setSending(true)
-    setFailure(false)
+    const request = ++serial.current
+    setError(undefined)
     try {
       await api.chat.send({ threadId: 'main', text: draft.trim() })
       setDraft('')
-    } catch { setFailure(true) }
+    } catch { if (request === serial.current) setError('send') }
     finally { setSending(false) }
+  }
+  async function cancel() {
+    if (!api || !state?.busy) return
+    const request = ++serial.current
+    setError(undefined)
+    try { await api.chat.cancel('main') }
+    catch { if (request === serial.current) setError('cancel') }
   }
   const smoke = account.mode === 'smoke'
   const replay = account.mode === 'replay'
@@ -189,7 +214,7 @@ export function Chat({ account }: AccountControl) {
             <strong>{message.role === 'user' ? 'Вы' : 'Codex'}</strong>
             <p>{message.text}</p>
           </article>)}
-        {changeError && <p role="alert">Не удалось изменить настройки чата. Повторите попытку.</p>}
+        {error === 'change' && <p role="alert">Не удалось изменить настройки чата. Повторите попытку.</p>}
         {state?.busy && <p className="waiting" role="status">Codex готовит ответ…</p>}
         {state?.error && <p role="alert">{replay && state.error === 'failed' ?
           'Этого сообщения нет в записи. Попробуйте «Проверка связи».' : errors[state.error]}</p>}
@@ -206,14 +231,15 @@ export function Chat({ account }: AccountControl) {
           }} />
         <div>
           <small>{replay ? 'Воспроизведение без сети' : smoke ? 'Только проверочный запрос' : 'Только текст · без доступа к репозиториям'}</small>
-          {state?.busy ? <Button type="button" onClick={() => { void api?.chat.cancel('main').catch(() => setFailure(true)) }}>
+          {state?.busy ? <Button type="button" onClick={() => void cancel()}>
             <Square size={14} aria-hidden />Остановить
           </Button> :
             <Button type="submit" variant="primary" disabled={!draft.trim() || sending || changing || !state} aria-label="Отправить сообщение">
               <ArrowUp size={19} aria-hidden />Отправить
             </Button>}
         </div>
-        {failure && <p role="alert">Не удалось отправить сообщение. Проверьте подключение и уберите возможные секреты.</p>}
+        {error === 'cancel' && <p role="alert">Не удалось подтвердить остановку. Проверьте состояние чата.</p>}
+        {error === 'send' && <p role="alert">Не удалось отправить сообщение. Проверьте подключение и уберите возможные секреты.</p>}
       </form>
     </Card>
   )
