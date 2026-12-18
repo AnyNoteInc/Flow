@@ -1,3 +1,4 @@
+import { toolAuthority } from '@flow/mcp';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -29,7 +30,8 @@ it('serializes authentication, blocks sends during logout, and propagates failed
     kill: vi.fn(),
   });
   fork.mockReturnValue(worker);
-  const agent = startAgent({ home, config, redactor, logs, publish: vi.fn(), readMemory: () => ({}),
+  const tools = toolAuthority({ operations: () => ({}), policy: () => 'deny', audit: vi.fn(), current: () => true, sensitive: () => false });
+  const agent = startAgent({ home, config, redactor, logs, tools, endpoint: { port: 3050, token: 'a'.repeat(64) }, publish: vi.fn(), readMemory: () => ({}),
     vault: { put: vi.fn(), resolve: vi.fn(), remove: vi.fn(), drain: vi.fn() } });
   const handlers = agent.handlers;
   const session = randomUUID();
@@ -84,8 +86,16 @@ it('serializes authentication, blocks sends during logout, and propagates failed
     await expect(logout).rejects.toThrow();
     expect(send()).toBeNull();
     const sent = commands.at(-1)!;
-    expect(sent).toMatchObject({ session });
+    expect(sent).toMatchObject({ session, tools: true });
+    const remote = randomUUID();
+    worker.emit('message', { id: sent.id, type: 'bindTools', session, threadId: remote });
+    const active = commands.at(-1)!;
+    if (active.method !== 'grantTools' || !active.lease) throw new Error('Missing grant');
+    worker.emit('message', { id: sent.id, type: 'bindTools', session, threadId: randomUUID() });
+    expect(commands.at(-1)).toMatchObject({ method: 'grantTools', lease: undefined });
     const cancel = handlers['chat.cancel']!('main');
+    const { grantToken } = active.lease;
+    expect((await tools.respond({ threadId: remote, session, ticket: randomUUID(), grantToken })).type).toBe('refused');
     reply({ type: 'fault', code: 'timeout' });
     await expect(cancel).rejects.toThrow('остановку');
     worker.emit('message', { id: sent.id, type: 'fault', code: 'cancelUnconfirmed' });

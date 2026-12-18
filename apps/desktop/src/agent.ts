@@ -1,3 +1,5 @@
+import type { ToolAuthority } from '@flow/mcp';
+import type { ToolSubject } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,13 +23,14 @@ interface Options {
   config: ReturnType<typeof createConfigService>;
   readMemory: () => SettingsValues;
   endpoint?: McpEndpoint;
+  tools?: ToolAuthority;
   vault: Vault;
   logs: SessionLogger;
   redactor: Redactor;
   publish: <E extends EventChannel>(channel: E, data: FlowEvents[E]) => void;
 }
 
-export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint }: Options) {
+export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint, tools }: Options) {
   const requested = process.env.FLOW_CODEX_MODE;
   const mode = QA_REPLAY ? 'replay' : !app.isPackaged && (requested === 'replay' || requested === 'smoke') ? requested : 'live';
   const smoke = mode === 'smoke';
@@ -58,6 +61,12 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   memory.resetChat();
   const pending = new Map<string, Pending>();
+  type Scope = Pick<ToolSubject, 'role' | 'workflowId' | 'runId'>;
+  const contexts = new Map<string, { session: string; scope: Scope; access?: ReturnType<ToolAuthority['issue']> }>();
+  function activeSubject(subject: ToolSubject) {
+    return !!worker && !closing && !changingAuth && account.available && mode === 'replay' &&
+      subject.session === hostSession && subject.account === currentOwner;
+  }
   const resumes = new Map<string, () => void>();
   let playback: { runId: string; threadId: string; emit: Parameters<OpenReplay>[2]; disconnected: () => void } | undefined;
   let worker: Electron.UtilityProcess | undefined;
@@ -81,6 +90,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     value = { ...value, memoryAccess: !value.available ? 'unavailable' : canUseMemory() ?
       'ready' : currentOwner && !smoke ? 'differentAccount' : 'unavailable' };
     if (changed || reset || (account.available && (!value.available || value.method !== account.method))) {
+      tools?.clear();
       chat.generation = ++generation;
       playback?.disconnected();
       memory.resetChat();
@@ -103,6 +113,19 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if ('id' in message && message.id && !pending.has(message.id)) return;
     if (closing) {
       if ((message.type === 'ok' || message.type === 'fault') && message.id) pending.get(message.id)?.(message);
+      return;
+    }
+    if (message.type === 'bindTools') {
+      const ctx = contexts.get(message.id);
+      try {
+        let lease;
+        if (ctx && !ctx.access && mode === 'replay' && endpoint && tools && message.session === ctx.session && message.session === hostSession) {
+          const access = tools.issue(endpoint, { session: ctx.session, account: currentOwner, threadId: message.threadId, ...ctx.scope });
+          ctx.access = access;
+          lease = access.lease;
+        }
+        worker?.postMessage(hostRequest.parse({ id: message.id, method: 'grantTools', threadId: message.threadId, lease }));
+      } catch { pending.get(message.id)?.({ type: 'fault', code: 'unauthorized' }); }
       return;
     }
     if (message.type === 'screenResumed') {
@@ -158,16 +181,21 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     });
   }
 
-  async function invoke(command: AgentCommand, timeoutMs = 35_000, onResume?: () => void): Promise<HostMessage> {
+  async function invoke(command: AgentCommand, timeoutMs = 35_000, onResume?: () => void, scope?: Scope): Promise<HostMessage> {
     if (closing && command.method !== 'shutdown') return { type: 'fault', code: 'offline' };
     if (!closing) spawnHost();
     const child = worker;
     if (!child) return { type: 'fault', code: 'offline' };
     const id = randomUUID();
-    const raw = hostRequest.parse({ ...command, id });
+    const canBind = !!scope && mode === 'replay' && !!tools && !!endpoint && !!hostSession &&
+      (command.method === 'send' || command.method === 'graphAgent');
+    const raw = hostRequest.parse({ ...command, id, ...(canBind ? { tools: true, session: hostSession } : {}) });
+    if (canBind) contexts.set(id, { scope, session: hostSession! });
     return new Promise(resolve => {
       const timer = setTimeout(() => settle({ type: 'fault', code: 'timeout' }), timeoutMs);
       function settle(reply: HostMessage) {
+        contexts.get(id)?.access?.release();
+        contexts.delete(id);
         pending.delete(id);
         resumes.delete(id);
         clearTimeout(timer);
@@ -281,13 +309,17 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       logs.log('info', 'turn.start', 'Сообщение передано Codex', { source: 'codex-host' });
       const started = generation;
       const settle = (reply: HostMessage) => { if (generation === started) finish(reply); };
-      void invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy }, 205_000).then(settle,
+      void invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy }, 205_000, undefined, { role: 'chat' }).then(settle,
         () => settle({ type: 'fault', code: 'offline' }));
       return null;
     },
     'chat.cancel': async id => {
       ensureThread(id);
       if (chat.busy) {
+        for (const [id, context] of contexts) if (!context.scope.runId) {
+          context.access?.release();
+          contexts.delete(id);
+        }
         const reply = await invoke({ method: 'cancel', threadId: id });
         if (reply.type !== 'ok') throw new Error('Не удалось подтвердить остановку хода.');
       }
@@ -315,6 +347,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   }
   function gatewayLost() {
     if (closing) return;
+    tools?.clear();
     endpoint = undefined;
     worker?.kill();
     rebuild();
@@ -331,13 +364,13 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       return { ...reply.answer, report: redactor.text(reply.answer.report, 500) };
     } finally { signal.removeEventListener('abort', abort); }
   }
-  async function graphAgent(task: GraphAgentTask, signal: AbortSignal) {
+  async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string }) {
     if (mode !== 'replay' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Graph agent disabled');
     signal.throwIfAborted();
     const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000).catch(() => {}); };
     signal.addEventListener('abort', abort, { once: true });
     try {
-      const reply = await invoke({ method: 'graphAgent', task }, 20_000);
+      const reply = await invoke({ method: 'graphAgent', task }, 20_000, undefined, job && { ...job, role: task.role });
       signal.throwIfAborted();
       if (reply.type !== 'graphAgent' || redactor.containsSecret(reply.answer.report)) { abort(); throw new Error('Graph agent failed'); }
       return reply.answer;
@@ -371,5 +404,5 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       },
     };
   };
-  return { handlers, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent };
+  return { handlers, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject };
 }

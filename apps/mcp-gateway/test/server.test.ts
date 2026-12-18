@@ -23,7 +23,7 @@ it('limits the gateway to authenticated local clients, lists no tools and reject
     expect(await hello.json()).toMatchObject({ result: { serverInfo: { name: 'flow' } } });
     expect(await (await request('tools/list')).json()).toMatchObject({ result: { tools: [] } });
     expect(await (await request('tools/call', { name: 'untrusted' })).json()).toMatchObject({ error: { code: -32601 } });
-    expect(denied).toHaveBeenCalledOnce();
+    expect(denied).toHaveBeenCalledTimes(2);
   } finally {
     await server.close();
   }

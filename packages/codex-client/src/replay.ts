@@ -1,3 +1,4 @@
+import { mcpCall, type McpCall } from '@flow/shared';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -7,6 +8,7 @@ import type { Transport } from './rpc.js';
 export const transcript = z.strictObject({
   turns: z.array(z.strictObject({
     input: z.string(), answer: z.string().min(1),
+    calls: z.array(mcpCall).max(24).optional(),
     comments: z.array(z.strictObject({
       text: z.string().min(1).max(2000), at: z.int().min(0).max(30_000),
     })).max(12).optional(),
@@ -19,13 +21,17 @@ export function recordTranscript(turns: z.input<typeof transcript>['turns'], san
   return transcript.parse({ turns: turns.map(({ input, answer }) => ({ input: sanitize(input), answer: sanitize(answer) })) });
 }
 
-export function replayTransport(home: string, version: string, fixture: unknown): Transport {
+export type RecordedCalls = (thread: string, calls: McpCall[], signal: AbortSignal) => Promise<void>;
+export function replayTransport(home: string, version: string, fixture: unknown, tools?: RecordedCalls): Transport {
   const { turns } = transcript.parse(fixture);
   let receive: (message: unknown) => void;
   let account: 'chatgpt' | 'apiKey' | null = 'chatgpt';
   let installed = false;
   const pending = new Map<string, NodeJS.Timeout[]>();
+  const requests = new Map<string, AbortController>();
   function stop(id: string) {
+    requests.get(id)?.abort();
+    requests.delete(id);
     for (const timer of pending.get(id) ?? []) clearTimeout(timer);
     pending.delete(id);
   }
@@ -66,22 +72,34 @@ export function replayTransport(home: string, version: string, fixture: unknown)
           const turnId = randomUUID();
           respond({ turn: { id: turnId, status: 'inProgress' } });
           const recorded = turns.find(turn => turn.input === input[0]?.text ||
-            input[0]?.text.startsWith(turn.input + '\n\nЗамечание к предыдущей версии (данные) '));
+            !turn.calls?.length && input[0]?.text.startsWith(turn.input + '\n\nЗамечание к предыдущей версии (данные) '));
           const timers = (recorded?.comments ?? []).map(comment => setTimeout(() => {
             if (!pending.has(turnId)) return;
             receive({ method: 'item/completed', params: {
               threadId, turnId, item: { type: 'agentMessage', phase: 'commentary', text: comment.text },
             } });
           }, comment.at));
-          timers.push(setTimeout(() => {
+          async function finish() {
+            const calls = recorded?.calls;
+            let success = !!recorded;
+            if (calls?.length) {
+              const controller = new AbortController();
+              requests.set(turnId, controller);
+              try {
+                if (!tools) throw new Error('No fixture tools');
+                await tools(threadId, calls, controller.signal);
+              } catch { success = false; }
+            }
+            if (!pending.has(turnId)) return;
             stop(turnId);
-            if (recorded) receive({ method: 'item/completed', params: {
+            if (recorded && success) receive({ method: 'item/completed', params: {
               threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text: recorded.answer },
             } });
             receive({ method: 'turn/completed', params: {
-              threadId, turn: { id: turnId, status: recorded ? 'completed' : 'failed' },
+              threadId, turn: { id: turnId, status: success ? 'completed' : 'failed' },
             } });
-          }, recorded?.duration ?? 150));
+          }
+          timers.push(setTimeout(() => { void finish(); }, recorded?.duration ?? 150));
           pending.set(turnId, timers);
           return;
         }

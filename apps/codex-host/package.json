@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@flow/codex-client": "workspace:*",
+    "@flow/mcp": "workspace:*",
     "@flow/shared": "workspace:*",
     "@flow/logging": "workspace:*",
     "zod": "4.6.7",

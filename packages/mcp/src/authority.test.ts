@@ -1,0 +1,91 @@
+import { randomUUID } from 'node:crypto';
+import { expect, it, vi } from 'vitest';
+import type { GatewayFrame, InternalTool, ToolPolicy, ToolSubject } from '@flow/shared';
+import { defaultPolicy, toolAuthority, type ToolAudit, type ToolCatalog } from './authority.js';
+
+const endpoint = { port: 3030, token: 'a'.repeat(64) };
+const session = randomUUID();
+function chat(): ToolSubject { return { session, role: 'chat', threadId: randomUUID(), account: 'e'.repeat(64) }; }
+function setup(user = chat()) {
+  let now = 0;
+  let current: string = session;
+  const policies = new Map<InternalTool, ToolPolicy>();
+  const run = vi.fn(() => ({ body: 'local' }));
+  const ask = vi.fn(() => ({ id: randomUUID() }));
+  const audit: ToolAudit[] = [];
+  const tools: ToolCatalog = {};
+  for (const name of ['workflow_update', 'workflow_get', 'workflow_publish', 'execution_get',
+    'execution_retry', 'workflow_list', 'workflow_test'] as const) tools[name] = {
+    description: { name, description: 'Test', inputSchema: { type: 'object' } }, parse: args => args, run,
+    ask: name !== 'workflow_get' ? ask : undefined,
+  };
+  const authority = toolAuthority({ policy: (_, key) => policies.get(key) ?? defaultPolicy(key),
+    operations: () => tools, current: subject => current === subject.session,
+    audit: item => audit.push(item), sensitive: value => value.includes('private-data'), now: () => now });
+  const { lease, release } = authority.issue(endpoint, user);
+  const frame = (name?: string, args: Record<string, unknown> = {}): GatewayFrame => ({
+    ticket: randomUUID(), grantToken: lease.grantToken, session, threadId: user.threadId,
+    ...(name ? { call: { name, arguments: args } } : {}),
+  });
+  return { frame, audit, release, run, ask, policies, tools, authority, issue: authority.issue, invoke: authority.respond,
+    tick: (time: number) => { now += time; }, logout: () => { current = randomUUID(); } };
+}
+
+it('rejects impersonation, stale sessions, nonce reuse and late messages', async () => {
+  const { invoke, issue, frame, run, tick, logout, audit } = setup();
+  const good = frame('workflow_list');
+  expect((await invoke(good)).type).toBe('output');
+  expect((await invoke(good)).type).toBe('refused');
+  for (const request of [
+    { ...frame('workflow_list'), threadId: randomUUID() }, { ...frame('workflow_get'), session: randomUUID() },
+    frame('workflow_update', { threadId: good.threadId }), frame('unknown'), frame('workflow_get', { input: 'private-data' }),
+  ]) expect((await invoke(request)).type).toBe('refused');
+  tick(205_000);
+  expect((await invoke(frame('workflow_list'))).type).toBe('refused');
+  logout();
+  expect(() => issue(endpoint, chat())).toThrow();
+  expect(run).toHaveBeenCalledOnce();
+  expect(JSON.stringify(audit)).not.toMatch(/private-data|grantToken|session|arguments|token/);
+});
+
+it('checks the latest policy and always requires a human for publication', async () => {
+  const { invoke, policies, frame, run, ask, release } = setup();
+  policies.set('workflow_publish', 'allow');
+  await invoke(frame('workflow_publish'));
+  expect(ask).toHaveBeenCalledOnce();
+  policies.set('workflow_get', 'ask');
+  expect((await invoke(frame('workflow_get'))).type).toBe('refused');
+  policies.set('workflow_update', 'deny');
+  expect((await invoke(frame('workflow_update'))).type).toBe('refused');
+  const catalog = await invoke(frame());
+  expect(catalog.type === 'list' && catalog.tools.map(tool => tool.name)).not.toContain('workflow_update');
+  release();
+  expect((await invoke(frame('workflow_list'))).type).toBe('refused');
+  expect(run).not.toHaveBeenCalled();
+});
+
+it('limits a running workflow to proposing a change for its own document', async () => {
+  const subject: ToolSubject = { ...chat(), role: 'analyst', runId: randomUUID(), workflowId: 'this' };
+  const { invoke, frame, ask, run } = setup(subject);
+  for (const request of [frame('workflow_publish', { id: 'this' }), frame('workflow_get', { id: 'other' }),
+    frame('workflow_update', { id: 'this', graph: { id: 'other' } }), frame('execution_get', { id: randomUUID() })])
+    expect((await invoke(request)).type).toBe('refused');
+  expect((await invoke(frame('workflow_update', { id: 'this' }))).type).toBe('output');
+  expect(ask).toHaveBeenCalledOnce();
+  expect(run).not.toHaveBeenCalled();
+});
+
+it('drops the result and revokes a pending tool if its turn has ended', async () => {
+  const { invoke, release, tools, frame } = setup();
+  const apply = vi.fn();
+  tools.workflow_get!.run = async (_args, ctx) => {
+    await Promise.resolve();
+    ctx.check();
+    apply();
+    return { ok: true };
+  };
+  const pending = invoke(frame('workflow_get'));
+  release();
+  expect((await pending).type).toBe('refused');
+  expect(apply).not.toHaveBeenCalled();
+});

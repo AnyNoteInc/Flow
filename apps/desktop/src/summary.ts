@@ -5,7 +5,7 @@ import {
   type WorkflowTestFailure, type WorkflowValidation,
 } from '@flow/shared';
 
-export type GraphAgent = (task: GraphAgentTask, signal: AbortSignal) => Promise<GraphAgentAnswer>;
+export type GraphAgent = (task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string }) => Promise<GraphAgentAnswer>;
 export class TestFailure extends Error {
   constructor(readonly reason: WorkflowTestFailure) { super(reason); }
 }

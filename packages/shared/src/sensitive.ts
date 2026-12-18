@@ -1,5 +1,5 @@
 // Shared lexical checks only. The main process also knows the values in its vault.
-export const sensitiveKey = /password|passwd|(?:^|[-_])pwd(?:$|[-_])|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|authorization|credential|signature|code[-_]?verifier|dsn|(?:database|pg|redis|mongo(?:db)?)[-_]?url|(?:^|[-_])uri(?:$|[-_])|cookie|x[-_]flow[-_](?:node|engine|proof)/i;
+export const sensitiveKey = /password|passwd|(?:^|[-_])pwd(?:$|[-_])|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|authorization|credential|signature|code[-_]?verifier|dsn|(?:database|pg|redis|mongo(?:db)?)[-_]?url|(?:^|[-_])uri(?:$|[-_])|cookie|x[-_]flow[-_](?:node|engine|proof|lease|session|ticket)/i;
 export const tokenPattern = /\b(?:sk-(?:proj-|svcacct-)?|gh[pousr]_|github_pat_|glpat-|xox[baprs]-)[\w-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/;
 export const userInfoPattern = /(\b[\w+.-]{1,64}:\/\/)[^/?#\s<>"]+@/;
 export const privateKeyPattern = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/;

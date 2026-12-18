@@ -26,6 +26,7 @@ const settings = z.object({
 const version = settings.FLOW_CODEX_VERSION;
 const home = settings.CODEX_HOME;
 const cwd = settings.FLOW_CHAT_CWD;
+declare const TEST_CHAT: string;
 declare const TEST_TRANSCRIPT: string;
 function recordedWorkflows() {
   const source = readFileSync(join(__dirname, 'workflow-replay.json'));
@@ -44,8 +45,8 @@ const host = createHost({
     !verifiedComputerPlugin(home),
   verifyPrepared: name => settings.FLOW_CODEX_MODE === 'replay' ||
     (settings.FLOW_CODEX_MODE === 'live' && verifiedComputerCatalog(home) === name),
-  transport: disablePlugins => settings.FLOW_CODEX_MODE === 'replay'
-    ? replayTransport(home, version, JSON.parse(readFileSync(join(__dirname, 'replay.json'), 'utf8')))
+  transport: (disablePlugins, tools) => settings.FLOW_CODEX_MODE === 'replay'
+    ? replayTransport(home, version, parseRecording(readFileSync(join(__dirname, 'replay.json')), TEST_CHAT), tools)
     : stdioTransport({ home, cwd, binary: settings.FLOW_CODEX_BINARY, profile: settings.HOME,
       disablePlugins,
       credentials: settings.FLOW_CODEX_MODE === 'live' ? 'keyring' : 'ephemeral',

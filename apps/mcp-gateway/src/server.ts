@@ -4,12 +4,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
-import { mcpEndpoint } from '@flow/shared';
+import { gatewayAnswer, gatewayFrame, mcpEndpoint, type GatewayFrame, type GatewayAnswer, type McpCall } from '@flow/shared';
 
 const limit = 64 * 1024;
 const host = '127.0.0.1';
 
-export async function startGateway(denied: () => void) {
+export async function startGateway(denied: () => void, forward?: (frame: GatewayFrame) => Promise<GatewayAnswer>) {
   const token = randomBytes(32).toString('hex');
   const expected = Buffer.from('Bearer ' + token);
   const server = createServer({ requestTimeout: 10_000, headersTimeout: 5000 }, (req, res) => {
@@ -19,7 +19,7 @@ export async function startGateway(denied: () => void) {
     });
   });
   server.maxConnections = 16;
-  server.setTimeout(10_000, socket => socket.destroy());
+  server.setTimeout(100_000, socket => socket.destroy());
   server.listen(0, host);
   await once(server, 'listening');
   const address = server.address();
@@ -28,7 +28,7 @@ export async function startGateway(denied: () => void) {
 
   async function handle(req: IncomingMessage, res: ServerResponse) {
     res.setHeader('Cache-Control', 'no-store');
-    if (req.headers.host !== host + ':' + endpoint.port || req.headers.origin !== undefined ||
+    if (req.socket.remoteAddress !== host || req.headers.host !== host + ':' + endpoint.port || req.headers.origin !== undefined ||
         req.headersDistinct.host?.length !== 1 || req.url !== '/mcp') {
       res.writeHead(403).end();
       return;
@@ -55,10 +55,28 @@ export async function startGateway(denied: () => void) {
     }
     const body: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     const mcp = new Server({ name: 'flow', version: '0.1.0' }, { capabilities: { tools: {} } });
-    // Until the user trusts a server, even a direct tools/call must fail closed.
-    mcp.setRequestHandler(ListToolsRequestSchema, () => ({ tools: [] }));
-    mcp.setRequestHandler(CallToolRequestSchema, () => {
-      denied();
+    async function ask(call?: McpCall) {
+      const keys = ['x-flow-lease', 'x-flow-session', 'x-flow-thread', 'x-flow-ticket'] as const;
+      if (!forward || keys.some(key => req.headersDistinct[key]?.length !== 1)) return;
+      const frame = gatewayFrame.safeParse({ grantToken: req.headers['x-flow-lease'], threadId: req.headers['x-flow-thread'],
+        session: req.headers['x-flow-session'], ticket: req.headers['x-flow-ticket'], call });
+      if (!frame.success) return;
+      try {
+        const reply = gatewayAnswer.parse(await forward(frame.data));
+        if (reply.ticket === frame.data.ticket) return reply;
+      } catch { /* Never forward internal errors to the MCP client. */ }
+    }
+    mcp.setRequestHandler(ListToolsRequestSchema, async () => {
+      const reply = await ask();
+      if (!reply) denied();
+      return { tools: reply?.type === 'list' ? reply.tools : [] };
+    });
+    mcp.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+      const reply = await ask({ name: params.name, arguments: params.arguments ?? {} });
+      if (reply?.type === 'output') return {
+        content: [{ type: 'text', text: JSON.stringify(reply.data) }], structuredContent: reply.data,
+      };
+      if (!reply) denied();
       throw new McpError(ErrorCode.MethodNotFound, 'Tool unavailable');
     });
     const transport = new StreamableHTTPServerTransport({

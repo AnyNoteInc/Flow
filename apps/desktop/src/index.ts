@@ -1,3 +1,4 @@
+import { defaultPolicy, toolAuthority } from '@flow/mcp';
 import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -215,14 +216,36 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     if (shutdown.exiting()) return;
     logs.configure(db.getSettings('data'));
     logs.log('info', 'storage.ready', 'Базы данных готовы');
+    const tools = replay ? toolAuthority({
+      policy: (role, name) => db.permissions.policy(role, name) ?? defaultPolicy(name),
+      sensitive: value => redactor.containsSecret(value),
+      current(subject) {
+        if (shutdown.exiting() || !agent?.activeSubject(subject)) return false;
+        if (subject.runId) {
+          const run = db.runs.get(subject.runId);
+          return !!run.version && run.status === 'running' && run.workflowId === subject.workflowId;
+        }
+        return true;
+      },
+      operations: () => processes?.tools ?? {},
+      audit(entry) {
+        db.permissions.audit(entry);
+        const { status, name, subject } = entry;
+        logs.log(status === 'denied' || status === 'failed' ? 'warn' : 'info', 'mcp.' + status, {
+          allowed: 'Вызов инструмента разрешён', asked: 'Запрошено решение человека', completed: 'Инструмент завершил работу',
+          denied: 'Отказ в доступе к инструменту', failed: 'Вызов инструмента завершился ошибкой',
+        }[status], { source: 'mcp-gateway', thread: subject?.threadId, run: subject?.runId,
+          data: { tool: name ?? 'gateway', role: subject?.role ?? null, workflowId: subject?.workflowId ?? null } });
+      },
+    }) : undefined;
     if (app.isPackaged || process.env.FLOW_CODEX_MODE !== 'smoke') {
       gateway = await startMcp(home, logs, redactor, () => {
         try { agent?.gatewayLost(); } catch { logs.log('error', 'profile.failed', 'Не удалось отключить шлюз'); }
-      });
+      }, tools);
     }
     if (shutdown.exiting()) return;
     agent = startAgent({ home, logs, publish, redactor, vault, config,
-      readMemory: () => db.getSettings('memory'), endpoint: gateway?.endpoint });
+      readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint });
     processes = await createProcesses(db, logs, publish, redactor, home, agent.workflow, agent.computerStatus, agent.openReplay,
       agent.graphAgent, () => engine?.testRuntime(), () => engine?.restartTestEngine());
     if (shutdown.exiting()) return;

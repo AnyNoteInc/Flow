@@ -23,6 +23,7 @@
     "e2e:dev": "pnpm run qa:prepare && node --test --test-concurrency=1 \"e2e/*.mjs\"",
     "verify:release": "node scripts/verify-release.mjs",
     "smoke:release": "node scripts/smoke-release.mjs",
+    "test:authority": "node scripts/test-authority.mjs",
     "test:nodes": "node scripts/test-nodes.mjs",
     "test:packaging": "node --test \"scripts/test/*.test.mjs\"",
     "test:updates": "node scripts/test-updates.mjs"
@@ -39,11 +40,13 @@
     "@flow/memory": "workspace:*",
     "@flow/n8n-nodes-flow": "workspace:*",
     "@flow/screen": "workspace:*",
+    "@flow/mcp": "workspace:*",
     "@flow/shared": "workspace:*",
     "@flow/ui": "workspace:*",
     "@flow/watch": "workspace:*"
   },
   "devDependencies": {
+    "@flow/codex-client": "workspace:*",
     "@electron/asar": "4.3.4",
     "@electron/fuses": "2.1.3",
     "@electron/rebuild": "4.2.1",

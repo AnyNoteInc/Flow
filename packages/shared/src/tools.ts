@@ -1,0 +1,50 @@
+import { z } from 'zod';
+import { editableWorkflowId } from './workflows.ts';
+
+export const internalTool = z.enum([
+  'workflow_list', 'workflow_get', 'workflow_history', 'workflow_diff', 'node_search', 'node_describe',
+  'workflow_create', 'workflow_update', 'workflow_validate', 'workflow_restore', 'workflow_test',
+  'workflow_publish', 'workflow_unpublish', 'workflow_archive',
+  'execution_list', 'execution_get', 'execution_logs', 'workflow_run', 'execution_stop', 'execution_retry',
+  'workflow_triggers', 'watch_create', 'watch_list', 'watch_get', 'watch_update', 'watch_cancel',
+]);
+export type InternalTool = z.infer<typeof internalTool>;
+export const toolPolicy = z.enum(['allow', 'ask', 'deny']);
+export type ToolPolicy = z.infer<typeof toolPolicy>;
+export const toolRole = z.enum(['chat', 'assistant', 'analyst', 'developer', 'reviewer']);
+export type ToolRole = z.infer<typeof toolRole>;
+const key = z.string().regex(/^[a-f0-9]{64}$/);
+export const mcpEndpoint = z.strictObject({ port: z.int().min(1).max(65535), token: key });
+export type McpEndpoint = z.infer<typeof mcpEndpoint>;
+const binding = z.strictObject({ session: z.uuid(), threadId: z.uuid() });
+export const toolSubject = binding.extend({
+  account: key.optional(), role: toolRole, runId: z.uuid().optional(), workflowId: editableWorkflowId.optional(),
+}).refine(subject => subject.role === 'chat' ? !subject.runId && !subject.workflowId :
+  subject.role === 'assistant' ? !subject.runId && !!subject.workflowId : !!subject.runId && !!subject.workflowId);
+export type ToolSubject = z.infer<typeof toolSubject>;
+export const toolLease = binding.extend({ grantToken: key, endpoint: mcpEndpoint });
+export type ToolLease = z.infer<typeof toolLease>;
+const name = z.string().regex(/^[a-zA-Z0-9_.-]{1,80}$/);
+export const mcpCall = z.strictObject({ name, arguments: z.record(z.string(), z.unknown()) });
+export type McpCall = z.infer<typeof mcpCall>;
+export const gatewayFrame = binding.extend({ grantToken: key, ticket: z.uuid(), call: mcpCall.optional() });
+export type GatewayFrame = z.infer<typeof gatewayFrame>;
+export const toolDescription = z.strictObject({
+  name: internalTool, description: z.string().min(1).max(500),
+  inputSchema: z.object({ type: z.literal('object') }).catchall(z.unknown()),
+});
+export type ToolDescription = z.infer<typeof toolDescription>;
+export const gatewayAnswer = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('list'), ticket: z.uuid(), tools: z.array(toolDescription).max(26) }),
+  z.strictObject({ type: z.literal('output'), ticket: z.uuid(), data: z.record(z.string(), z.unknown()) }),
+  z.strictObject({ type: z.literal('refused'), ticket: z.uuid() }),
+]);
+export type GatewayAnswer = z.infer<typeof gatewayAnswer>;
+export const gatewayDelivery = z.strictObject({ correlation: z.uuid(), answer: gatewayAnswer });
+export type GatewayDelivery = z.infer<typeof gatewayDelivery>;
+export const gatewayMessage = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('ready'), endpoint: mcpEndpoint }),
+  z.strictObject({ type: z.literal('request'), correlation: z.uuid(), frame: gatewayFrame }),
+  z.strictObject({ type: z.literal('denied') }),
+  z.strictObject({ type: z.literal('error') }),
+]);

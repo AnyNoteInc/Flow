@@ -1,3 +1,4 @@
+import { toolLease } from './tools.js';
 import { plainInstruction, referenceName } from './workflows.js';
 import { computerPlugin } from './computer.js';
 import { z } from 'zod';
@@ -11,16 +12,8 @@ export const threadMemory = z.strictObject({
   minimumRemaining: z.int().min(0).max(100),
 });
 export type ThreadMemory = z.infer<typeof threadMemory>;
-export const mcpEndpoint = z.strictObject({
-  port: z.int().min(1).max(65535),
-  token: z.string().regex(/^[a-f0-9]{64}$/),
-});
-export type McpEndpoint = z.infer<typeof mcpEndpoint>;
-export const gatewayMessage = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('ready'), endpoint: mcpEndpoint }),
-  z.strictObject({ type: z.literal('denied') }),
-  z.strictObject({ type: z.literal('error') }),
-]);
+
+
 export const graphAgentTask = z.strictObject({
   threadId: z.uuid(), model: referenceName, prompt: plainInstruction,
   role: z.enum(['analyst', 'developer', 'reviewer']), input: plainInstruction,
@@ -48,7 +41,8 @@ export type ScreenAction = z.infer<typeof screenAction>;
 const screenKey = { runId: z.uuid(), threadId: z.uuid() };
 export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('status') }),
-  z.strictObject({ id, method: z.literal('graphAgent'), task: graphAgentTask }),
+  z.strictObject({ id, method: z.literal('graphAgent'), task: graphAgentTask,
+    tools: z.literal(true).optional(), session: z.uuid().optional() }),
   z.strictObject({ id, method: z.literal('workflow'), task: workflowTask }),
   z.strictObject({ id, method: z.literal('screenPlay'), ...screenKey,
     resume: z.strictObject({ index: screenAction.shape.index, changed: z.boolean() }).optional() }),
@@ -59,7 +53,8 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('computerReload') }),
   z.strictObject({ id, method: z.literal('login'), auth: method, apiKey: z.string().min(1).optional() }),
   z.strictObject({ id, method: z.literal('logout'), pendingOnly: z.literal(true).optional() }),
-  z.strictObject({ id, method: z.literal('send'), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
+  z.strictObject({ id, method: z.literal('grantTools'), threadId: z.uuid(), lease: toolLease.optional() }),
+  z.strictObject({ id, method: z.literal('send'), tools: z.literal(true).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
   z.strictObject({ id, method: z.literal('memory'), threadId: id, enabled: z.boolean() }),
   z.strictObject({ id, method: z.literal('memoryReset') }),
   z.strictObject({ id, method: z.literal('newThread'), threadId: id }),
@@ -68,6 +63,7 @@ export const hostRequest = z.discriminatedUnion('method', [
 ]);
 
 export const hostMessage = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('bindTools'), id, threadId: z.uuid(), session: z.uuid() }),
   z.strictObject({ type: z.literal('account'), id: id.optional(), session: z.uuid(), method: method.nullable(), pending: z.boolean(),
     loginError: z.enum(['credentials', 'failed']).optional(), reset: z.boolean().optional(), owner: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
   z.strictObject({ type: z.literal('loginUrl'), id, url: z.url({ protocol: /^https$/ }) }),

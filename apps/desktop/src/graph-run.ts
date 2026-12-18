@@ -11,7 +11,8 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
   function resolve({ run, request, previous }: StepContext) {
     if (!run.version || !catalog || previous[0]?.kind !== 'dispatch') throw new Error('Missing graph version');
     const job = jobs.get(run.id) ?? {
-      plan: catalog.version(run.workflowId, run.version.revision), summary: localSummary(agent),
+      plan: catalog.version(run.workflowId, run.version.revision), summary: localSummary((task, signal) =>
+        agent(task, signal, { runId: run.id, workflowId: run.workflowId })),
     };
     if (!jobs.has(run.id) && previous.length !== 1) throw new Error('Lost graph context');
     const node = expectedNode(job.plan, run.version, previous.length - 1, request);

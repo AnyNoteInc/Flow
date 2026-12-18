@@ -1,0 +1,147 @@
+import { randomBytes } from 'node:crypto';
+import {
+  gatewayFrame, internalTool, toolLease, toolSubject,
+  type GatewayAnswer, type GatewayFrame, type InternalTool, type McpCall, type McpEndpoint,
+  type ToolDescription, type ToolPolicy, type ToolSubject,
+} from '@flow/shared';
+
+type Output = Record<string, unknown>;
+type Access = 'allowed' | 'asked' | 'denied' | 'failed' | 'completed';
+export interface ToolContext {
+  subject: ToolSubject;
+  signal: AbortSignal;
+  decision: 'allow' | 'ask';
+  check(): void;
+}
+export interface InternalOperation {
+  description: ToolDescription;
+  // Validate the entire payload, including unknown keys, before choosing an operation.
+  parse(raw: Output): Output;
+  run(args: Output, context: ToolContext): Promise<Output> | Output;
+  ask?(args: Output, context: ToolContext): Promise<Output> | Output;
+}
+export type ToolCatalog = Partial<Record<InternalTool, InternalOperation>>;
+export interface ToolAudit { subject?: Omit<ToolSubject, 'account' | 'session'>; name?: InternalTool; status: Access }
+interface Options {
+  operations: () => ToolCatalog;
+  policy: (role: ToolSubject['role'], name: InternalTool) => ToolPolicy;
+  audit: (value: ToolAudit) => void;
+  sensitive: (value: string) => boolean;
+  current: (subject: ToolSubject) => boolean;
+  now?: () => number;
+}
+interface Grant {
+  subject: ToolSubject;
+  issued: number;
+  controller: AbortController;
+  tickets: Set<string>;
+}
+
+export const decisions = new Set<InternalTool>(['workflow_publish', 'workflow_unpublish', 'workflow_archive']);
+const questions = new Set<InternalTool>(['workflow_run', 'execution_stop', 'execution_retry', 'workflow_triggers']);
+export function defaultPolicy(name: InternalTool): ToolPolicy {
+  return decisions.has(name) || questions.has(name) ? 'ask' : 'allow';
+}
+
+function allowedFor(subject: ToolSubject, name: InternalTool): ToolPolicy {
+  if (subject.role === 'chat') return 'allow';
+  if (subject.role === 'assistant') return ['workflow_list', 'workflow_create'].includes(name) ? 'deny' : 'allow';
+  if (name === 'workflow_update') return 'ask';
+  if (name.startsWith('watch_') || ['workflow_get', 'workflow_history', 'workflow_diff', 'node_search', 'node_describe',
+    'execution_get', 'execution_logs'].includes(name)) return 'allow';
+  return 'deny';
+}
+
+function scoped(subject: ToolSubject, name: InternalTool, value: Output) {
+  if (['role', 'threadId', 'session', 'subject', 'account', 'grant', 'policy', 'actor', 'token'].some(key => Object.hasOwn(value, key)))
+    return false;
+  if (!subject.workflowId) return true;
+  if (name.startsWith('workflow_')) {
+    const id = value.id ?? (value.graph as { id?: string } | undefined)?.id;
+    if (id !== subject.workflowId || (value.graph && (value.graph as { id?: string }).id !== id)) return false;
+  }
+  if (name.startsWith('execution_') && subject.runId && value.id !== subject.runId) return false;
+  return true;
+}
+
+export function toolAuthority(options: Options) {
+  const now = options.now ?? Date.now;
+  const grants = new Map<string, Grant>();
+  function revoke(key: string) {
+    const grant = grants.get(key);
+    grants.delete(key);
+    grant?.controller.abort();
+  }
+  function active(grant: Grant) {
+    return !grant.controller.signal.aborted && now() >= grant.issued && now() - grant.issued < 205_000 &&
+      options.current(grant.subject);
+  }
+  function decision(subject: ToolSubject, name: InternalTool) {
+    const policy = options.policy(subject.role, name);
+    const ceiling = allowedFor(subject, name);
+    if (policy === 'deny' || ceiling === 'deny') return 'deny';
+    return decisions.has(name) || policy === 'ask' || ceiling === 'ask' ? 'ask' : 'allow';
+  }
+  function issue(endpoint: McpEndpoint, raw: ToolSubject) {
+    const subject = Object.freeze(toolSubject.parse(raw));
+    for (const [key, old] of grants) {
+      if (!active(old) || old.subject.threadId === subject.threadId) revoke(key);
+    }
+    if (!options.current(subject) || grants.size >= 80) throw new Error('No active account');
+    const key = randomBytes(32).toString('hex');
+    const grant: Grant = { subject, issued: now(), tickets: new Set(), controller: new AbortController() };
+    grants.set(key, grant);
+    const lease = toolLease.parse({ endpoint, grantToken: key, session: subject.session, threadId: subject.threadId });
+    return { lease, release: () => revoke(key) };
+  }
+  async function respond(raw: GatewayFrame): Promise<GatewayAnswer> {
+    const { ticket, grantToken: key, threadId, session, call } = gatewayFrame.parse(raw);
+    const grant = grants.get(key);
+    const subject = grant?.subject;
+    const name = internalTool.safeParse(call?.name).data;
+    function audit(status: Access) {
+      const source = subject && { threadId: subject.threadId, role: subject.role, runId: subject.runId, workflowId: subject.workflowId };
+      options.audit({ subject: source, name, status });
+    }
+    const refuse = (reason: Access = 'denied'): GatewayAnswer => { audit(reason); return { type: 'refused', ticket }; };
+    if (!grant || !subject || !active(grant) || subject.threadId !== threadId || subject.session !== session ||
+        grant.tickets.has(ticket) || grant.tickets.size >= 128) return refuse();
+    grant.tickets.add(ticket);
+    const tools = options.operations();
+    if (!call) {
+      const available = Object.values(tools).filter(op => {
+        const access = decision(subject, op.description.name);
+        return access === 'allow' || (access === 'ask' && !!op.ask);
+      });
+      audit('allowed');
+      return { type: 'list', ticket, tools: available.map(op => op.description) };
+    }
+    if (!name || !Object.hasOwn(tools, name)) return refuse();
+    const operation = tools[name];
+    const access = decision(subject, name);
+    if (!operation || access === 'deny') return refuse();
+    const execute = access === 'ask' ? operation.ask : operation.run;
+    if (!execute || !safe(call, options.sensitive)) return refuse();
+    let args: Output;
+    try { args = operation.parse(call.arguments); } catch { return refuse(); }
+    if (!scoped(subject, name, args)) return refuse();
+    const check = () => {
+      if (!active(grant) || decision(subject, name) !== access || grants.get(key) !== grant) throw new Error('Revoked tool');
+    };
+    try {
+      audit(access === 'ask' ? 'asked' : 'allowed');
+      check();
+      const result = await execute(args, { subject, decision: access, check, signal: grant.controller.signal });
+      check();
+      if (!safe(result, options.sensitive)) return refuse();
+      audit('completed');
+      return { type: 'output', ticket, data: result };
+    } catch { return refuse('failed'); }
+  }
+  return { issue, respond, denied: () => options.audit({ status: 'denied' }), clear() { for (const key of grants.keys()) revoke(key); } };
+}
+function safe(value: McpCall | Output, sensitive: Options['sensitive']) {
+  const text = JSON.stringify(value);
+  return Buffer.byteLength(text) <= 256 * 1024 && !sensitive(text);
+}
+export type ToolAuthority = ReturnType<typeof toolAuthority>;

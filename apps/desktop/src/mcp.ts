@@ -1,9 +1,10 @@
 import { join } from 'node:path';
 import { utilityProcess } from 'electron';
-import { gatewayMessage, type McpEndpoint } from '@flow/shared';
+import type { ToolAuthority } from '@flow/mcp';
+import { gatewayDelivery, gatewayMessage, type McpEndpoint } from '@flow/shared';
 import type { Redactor, SessionLogger } from '@flow/logging';
 
-export async function startMcp(home: string, logs: SessionLogger, redactor: Redactor, lost: () => void) {
+export async function startMcp(home: string, logs: SessionLogger, redactor: Redactor, lost: () => void, tools?: ToolAuthority) {
   const worker = utilityProcess.fork(join(__dirname, 'mcp-gateway.cjs'), [], {
     serviceName: 'Flow MCP', cwd: home, stdio: 'ignore',
     env: { HOME: home, USERPROFILE: home, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
@@ -20,6 +21,7 @@ export async function startMcp(home: string, logs: SessionLogger, redactor: Reda
     }
     worker.once('exit', () => {
       clearTimeout(timer);
+      tools?.clear();
       if (!stopping && online) {
         logs.log('warn', 'gateway.exit', 'Шлюз MCP остановлен', { source });
         lost();
@@ -28,9 +30,28 @@ export async function startMcp(home: string, logs: SessionLogger, redactor: Reda
       resolve(undefined);
     });
     worker.on('message', raw => {
+      if (stopping) return;
       const result = gatewayMessage.safeParse(raw);
       if (!result.success || result.data.type === 'error') return fail();
+      if (result.data.type === 'request') {
+        if (online && !stopping) {
+          const { frame, correlation } = result.data;
+          const refused = () => {
+            if (!online || stopping) return;
+            try { worker.postMessage({ correlation, answer: { type: 'refused', ticket: frame.ticket } }); } catch { /* Child exited. */ }
+          };
+          if (tools) void tools.respond(frame).then(reply => {
+            if (online && !stopping) worker.postMessage(gatewayDelivery.parse({ correlation, answer: reply }));
+          }).catch(refused);
+          else refused();
+        }
+        return;
+      }
       if (result.data.type === 'denied') {
+        if (tools) {
+          try { tools.denied(); } catch { logs.log('error', 'gateway.audit', 'Не удалось записать отказ инструмента', { source }); }
+          return;
+        }
         logs.log('warn', 'gateway.denied', 'Вызов инструмента отклонён', { source });
         return;
       }
@@ -47,6 +68,7 @@ export async function startMcp(home: string, logs: SessionLogger, redactor: Reda
     endpoint,
     async close() {
       stopping = true;
+      tools?.clear();
       if (!online) return;
       await new Promise<void>(resolve => {
         const timer = setTimeout(() => { worker.kill(); resolve(); }, 2000);

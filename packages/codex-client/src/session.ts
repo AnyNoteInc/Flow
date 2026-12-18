@@ -188,20 +188,21 @@ export class CodexSession {
     }
   }
 
-  async send(local: string, text: string, memory?: ThreadMemory, onStarted?: () => void): Promise<string> {
-    return this.startTurn(local, text, memory, undefined, onStarted);
+  async send(local: string, text: string, memory?: ThreadMemory, onStarted?: () => void,
+    bind?: (threadId: string) => Promise<void>): Promise<string> {
+    return this.startTurn(local, text, memory, undefined, onStarted, bind);
   }
 
-  async workflow(local: string, cwd: string, text: string, profile: WorkflowProfile) {
+  async workflow(local: string, cwd: string, text: string, profile: WorkflowProfile, bind?: (threadId: string) => Promise<void>) {
     if (this.options.smoke || this.threads.has(local)) throw new CodexError('unauthorized');
-    const answer = await this.startTurn(local, text, undefined, { cwd, profile });
+    const answer = await this.startTurn(local, text, undefined, { cwd, profile }, undefined, bind);
     const threadId = this.threads.get(local);
     if (!threadId) throw new CodexError('interrupted');
     return { answer, threadId };
   }
 
   private async startTurn(local: string, text: string, memory?: ThreadMemory,
-    workflow?: { cwd: string; profile: WorkflowProfile }, onStarted?: () => void): Promise<string> {
+    workflow?: { cwd: string; profile: WorkflowProfile }, onStarted?: () => void, bind?: (threadId: string) => Promise<void>): Promise<string> {
     if (this.starting.has(local) || this.active.has(this.threads.get(local) ?? '')) throw new CodexError('busy');
     const starting = new AbortController();
     const epoch = this.accountEpoch;
@@ -226,6 +227,10 @@ export class CodexSession {
         this.threads.set(local, thread);
       }
       checkCancelled();
+      if (bind) {
+        await bind(thread);
+        checkCancelled();
+      }
       return this.runTurn(thread, text, onStarted);
     } finally {
       if (this.starting.get(local) === starting) this.starting.delete(local);

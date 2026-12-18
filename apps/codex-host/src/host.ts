@@ -1,15 +1,16 @@
+import { callGateway } from '@flow/mcp';
 import { createScreenReplay } from './screen.js';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRedactor } from '@flow/logging';
-import { CodexError, CodexSession, replayTransport, type Transport } from '@flow/codex-client';
-import { hostMessage, hostRequest, smokePrompt, workflowAnswer, graphAgentAnswer, type GraphAgentTask, type ComputerPluginName, type HostMessage, type WorkflowTask } from '@flow/shared';
+import { CodexError, CodexSession, replayTransport, type RecordedCalls, type Transport } from '@flow/codex-client';
+import { hostMessage, hostRequest, smokePrompt, workflowAnswer, graphAgentAnswer, type GraphAgentTask, type ToolLease, type ComputerPluginName, type HostMessage, type WorkflowTask } from '@flow/shared';
 
 export interface HostOptions {
   cwd: string;
   home: string;
   version: string;
-  transport: (disablePlugins: boolean) => Transport;
+  transport: (disablePlugins: boolean, tools?: RecordedCalls) => Transport;
   disablePlugins?: () => boolean;
   verifyPrepared?: (name: ComputerPluginName) => boolean;
   smoke?: boolean;
@@ -31,6 +32,35 @@ export function createHost(options: HostOptions) {
   let changingAuth: Promise<void> | undefined;
   const send = (message: HostMessage) => options.post(hostMessage.parse(message));
 
+  const bindings = new Map<string, (lease?: ToolLease) => void>();
+  const grants = new Map<string, ToolLease>();
+  const tools: RecordedCalls = async (thread, calls, signal) => {
+    const lease = grants.get(thread);
+    if (!lease || !options.workflowFixture || closing) throw new Error('No tool context');
+    for (const call of calls) {
+      if (closing || grants.get(thread) !== lease) throw new Error('Tool binding expired');
+      signal.throwIfAborted();
+      await callGateway(lease, call, signal);
+    }
+  };
+  function assign(id: string, session: string, threadId: string) {
+    if (bindings.has(id) || grants.has(threadId) || !options.workflowFixture || options.smoke || closing)
+      throw new CodexError('unauthorized');
+    return new Promise<ToolLease>((resolve, reject) => {
+      const timer = setTimeout(() => complete(), 4000);
+      function complete(lease?: ToolLease) {
+        bindings.delete(id);
+        clearTimeout(timer);
+        if (closing || !lease || lease.session !== session || lease.threadId !== threadId || grants.has(threadId))
+          return reject(new CodexError('unauthorized'));
+        grants.set(threadId, lease);
+        resolve(lease);
+      }
+      bindings.set(id, complete);
+      send({ type: 'bindTools', id, session, threadId });
+    });
+  }
+
   function connect(prepared?: ComputerPluginName): Promise<CodexSession> {
     if (closing) throw new CodexError('offline');
     if (connection) return connection;
@@ -46,7 +76,8 @@ export function createHost(options: HostOptions) {
       if (closing || connection !== pending) throw new CodexError('offline');
       if (prepared && !options.verifyPrepared?.(prepared)) throw new CodexError('unauthorized');
       restricted = !!options.smoke || (!prepared && !!options.disablePlugins?.());
-      const session = new CodexSession(options.transport(restricted), {
+      const transport = options.workflowFixture ? options.transport(restricted, tools) : options.transport(restricted);
+      const session = new CodexSession(transport, {
         smoke: options.smoke, cwd: options.cwd, home: options.home, version: options.version,
         onAccount: status => {
           if (!closing && connection === pending) send({ type: 'account', ...status, session: session.accountRevision });
@@ -168,10 +199,10 @@ export function createHost(options: HostOptions) {
     }
   }
 
-  async function graphAgent(task: GraphAgentTask) {
+  async function graphAgent(task: GraphAgentTask, bind?: (id: string) => Promise<void>) {
     if (!options.workflowFixture || closing || options.smoke || workflows.has(task.threadId)) throw new CodexError('unauthorized');
     const { cwd, home, version } = options;
-    const client = new CodexSession(replayTransport(home, version, options.workflowFixture), { cwd, home, version });
+    const client = new CodexSession(replayTransport(home, version, options.workflowFixture, tools), { cwd, home, version });
     workflows.set(task.threadId, client);
     try {
       await client.initialize();
@@ -179,7 +210,7 @@ export function createHost(options: HostOptions) {
       const { threadId, answer } = await client.workflow(task.threadId, cwd, task.input, {
         model: task.model,
         developerInstructions: task.role + '. ' + task.prompt + '\nВнешние инструменты запрещены.',
-      });
+      }, bind);
       const result = graphAgentAnswer.parse({ ...JSON.parse(answer), threadId, model: task.model });
       if (createRedactor().containsSecret(result.report)) throw new CodexError('failed');
       return result;
@@ -192,6 +223,8 @@ export function createHost(options: HostOptions) {
 
   async function close() {
     closing = true;
+    for (const complete of bindings.values()) complete();
+    grants.clear();
     clearTimeout(retry);
     await screen?.close();
     await Promise.allSettled([...workflows.values()].map(client => client.close()));
@@ -207,6 +240,11 @@ export function createHost(options: HostOptions) {
     const { id } = request;
     let releaseAuth: (() => void) | undefined;
     try {
+      if (request.method === 'grantTools') {
+        const lease = request.lease;
+        bindings.get(id)?.(lease?.threadId === request.threadId ? lease : undefined);
+        return;
+      }
       if (request.method === 'shutdown') {
         await close();
         return send({ id, type: 'ok' });
@@ -221,7 +259,17 @@ export function createHost(options: HostOptions) {
         return send({ type: 'ok', id });
       }
       if (request.method === 'graphAgent') {
-        return send({ id, type: 'graphAgent', answer: await graphAgent(request.task) });
+        let grant: ToolLease | undefined;
+        try {
+          const bind = request.tools ? async (thread: string) => {
+            const session = (await connect()).accountRevision;
+            if (session !== request.session) throw new CodexError('unauthorized');
+            grant = await assign(id, session, thread);
+          } : undefined;
+          return send({ id, type: 'graphAgent', answer: await graphAgent(request.task, bind) });
+        } finally {
+          if (grant && grants.get(grant.threadId) === grant) grants.delete(grant.threadId);
+        }
       }
       if (request.method === 'workflow') {
         const answer = await workflow(request.task);
@@ -265,8 +313,16 @@ export function createHost(options: HostOptions) {
           if (request.session !== client.accountRevision || (options.smoke && request.text !== smokePrompt)) {
             throw new CodexError('unauthorized');
           }
-          const text = await client.send(request.threadId, request.text, request.memory);
-          return send({ id, type: 'answer', text });
+          let grant: ToolLease | undefined;
+          try {
+            const bind = request.tools ? async (thread: string) => {
+              grant = await assign(id, request.session, thread);
+            } : undefined;
+            const text = await client.send(request.threadId, request.text, request.memory, undefined, bind);
+            return send({ id, type: 'answer', text });
+          } finally {
+            if (grant && grants.get(grant.threadId) === grant) grants.delete(grant.threadId);
+          }
         }
         case 'memory':
           await client.setMemory(request.threadId, request.enabled);

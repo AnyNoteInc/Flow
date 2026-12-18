@@ -1,3 +1,4 @@
+import type { ToolCatalog } from '@flow/mcp';
 import { randomUUID } from 'node:crypto';
 import { powerSaveBlocker } from 'electron';
 import type { Runtime } from '@flow/engine';
@@ -15,7 +16,7 @@ import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { createVerification } from './verification';
 import { replayTarget } from '@flow/integrations';
-import type { ComputerUseStatus, EventChannel, FlowEvents } from '@flow/shared';
+import { requests, type ComputerUseStatus, type EventChannel, type FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
 import { startSentry } from './sentry';
 import { keepRunsAwake } from './power';
@@ -178,6 +179,17 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     logs.log('info', 'workflow.draft', 'Сохранён черновик процесса', { data: { workflowId: result.graph.id, revision: result.revision } });
     return result;
   }
+  const tools: ToolCatalog = {
+    workflow_list: {
+      description: { name: 'workflow_list', description: 'Показать локальные процессы',
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
+      parse(raw) {
+        if (Object.keys(raw).length) throw new Error('Unexpected arguments');
+        return raw;
+      },
+      run: () => ({ items: requests['workflows.list'].result.parse(drafts().list().slice(0, 100)) }),
+    },
+  };
   const handlers: Handlers = {
     'workflows.requestPublication': command => {
       if (deploy?.busy(command.id)) throw new Error('Deployment in progress');
@@ -275,7 +287,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
   };
   return {
-    handlers,
+    handlers, tools,
     resize: queue.resize,
     configChanged() {
       reconcileFiles(true);
