@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run src",
     "test:n8n": "node scripts/test-n8n.mjs",
+    "test:capabilities": "node scripts/capabilities.mjs",
     "pack:n8n": "node scripts/component.mjs --pack",
     "fetch:n8n": "node scripts/component.mjs"
   },
