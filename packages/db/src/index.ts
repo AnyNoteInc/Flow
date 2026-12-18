@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import {
-  executionMode, type ExecutionMode, maxLogRetentionDays, maxProcessSlots, requests, sentryCursor, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
+  executionMode, type ExecutionMode, maxLogRetentionDays, maxProcessSlots, requests, connectorCursor, sourceKind, type SourceKind, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
 } from '@flow/shared';
 import { backup, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
 import { createDeliveryStore, type AuthorizeDelivery } from './delivery.js';
@@ -23,7 +23,6 @@ const defaults: Partial<Record<SettingsGroup, SettingsValues>> = settingsDefault
 // The caller must prepare FLOW_HOME before startup. Only the main process owns this handle.
 export async function openStorage(home: string, options: DatabaseOptions & { mode: ExecutionMode; authorizeDelivery?: AuthorizeDelivery }) {
   const mode = executionMode.parse(options.mode);
-  const cursorKey = 'sentry:' + mode;
   const flowFile = join(home, 'flow.db');
   const runtimeFile = join(home, 'state', 'runtime.db');
   const backupFolder = join(home, 'backups');
@@ -84,6 +83,23 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
       }).immediate();
     }
 
+    function cursor(source: SourceKind) {
+      const cursorKey = sourceKind.parse(source) + ':' + mode;
+      return {
+        read() {
+          const value = flow.prepare("SELECT cursor FROM runtime.connector_cursors WHERE source=?").pluck().get(cursorKey);
+          return value === undefined ? null : connectorCursor.parse(value);
+        },
+        save(previous: string | null, current: string) {
+          const next = connectorCursor.parse(current);
+          const change = previous === null ?
+            flow.prepare("INSERT OR IGNORE INTO runtime.connector_cursors(source,cursor,updated_at) VALUES (?,?,?)").run(cursorKey, next, Date.now()) :
+            flow.prepare("UPDATE runtime.connector_cursors SET cursor=?,updated_at=?,revision=revision+1 WHERE source=? AND cursor=?")
+              .run(next, Date.now(), cursorKey, connectorCursor.parse(previous));
+          if (!change.changes) throw new Error('Cursor changed');
+        },
+      };
+    }
     const runs = createRunStore(flow, mode);
     const publications = publicationStore(flow, mode);
     const inbox = createInboxStore(flow, runs);
@@ -94,20 +110,8 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
       schedules: scheduleStore(flow, mode),
       routing: routingStore(flow, mode, publications.rights),
       runs, inbox, deliveries, permissions: toolPermissions(flow), publications, commands: commandStore(flow, mode, publications.rights), graphs: graphHistory(flow, mode),
-      sentry: {
-        read() {
-          const value = flow.prepare("SELECT cursor FROM runtime.connector_cursors WHERE source=?").pluck().get(cursorKey);
-          return value === undefined ? null : sentryCursor.parse(value);
-        },
-        save(previous: string | null, current: string) {
-          const next = sentryCursor.parse(current);
-          const change = previous === null ?
-            flow.prepare("INSERT OR IGNORE INTO runtime.connector_cursors(source,cursor,updated_at) VALUES (?,?,?)").run(cursorKey, next, Date.now()) :
-            flow.prepare("UPDATE runtime.connector_cursors SET cursor=?,updated_at=?,revision=revision+1 WHERE source=? AND cursor=?")
-              .run(next, Date.now(), cursorKey, sentryCursor.parse(previous));
-          if (!change.changes) throw new Error('Cursor changed');
-        },
-      },
+      cursor, sentry: cursor('sentry'),
+
       backup: () => backup(flow, backupFolder, false),
       close: () => { flow.close(); },
     };

@@ -23,7 +23,7 @@ export const routeAction = z.strictObject({
 });
 export type RouteAction = z.infer<typeof routeAction>;
 export function matchesEvent(rule: RouteRule, event: RoutedEvent) {
-  return rule.enabled && rule.project === event.project && rule.source === event.source && rule.eventType === event.eventType &&
+  return !event.change?.baseline && rule.enabled && rule.project === event.project && rule.source === event.source && rule.eventType === event.eventType &&
     (!rule.state || rule.state === event.state) && (!rule.contains || event.title.toLowerCase().includes(rule.contains.toLowerCase())) &&
     (!rule.minimum || (!!event.level && eventLevel.options.indexOf(event.level) >= eventLevel.options.indexOf(rule.minimum)));
 }

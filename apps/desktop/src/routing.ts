@@ -99,10 +99,13 @@ export function eventRouting({ db, commands, redactor, queue, deploy, catalog, b
     }
     return records;
   }
-  function accept(event: RoutedEvent) {
+  function validate(event: RoutedEvent) {
     if (redactor.containsSecret(JSON.stringify(event))) throw new Error('Unsafe event');
     // Filtering an abbreviated or masked title could bypass a stricter inbox rule.
     if (redactor.text(event.title, 320) !== event.title) throw new Error('Unsafe routing title');
+  }
+  function accept(event: RoutedEvent) {
+    validate(event);
     const { id } = store.accept(event, version);
     try { observePending(id); }
     finally { deliver(id); }
@@ -123,7 +126,7 @@ export function eventRouting({ db, commands, redactor, queue, deploy, catalog, b
         throw new Error('Unavailable route');
       return store.save(rule);
     },
-    accept, results, flush: () => deliver(),
+    accept, validate, results, flush: () => deliver(),
     route: (event: RoutedEvent) => results(accept(event)),
 
     recover() {

@@ -1,3 +1,4 @@
+import { sourceExample } from './connectors.ts';
 import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyItem } from './conversations.ts';
 import { z } from 'zod';
 import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
@@ -327,6 +328,7 @@ export const requests = {
   'workflows.edit': { args: z.tuple([workflowTestTarget]), result: editorResult },
   'workflows.assist': { args: z.tuple([assistantRequest]), result: assistantReply },
   'workflows.requestPublication': { args: z.tuple([publishInput]), result: created },
+  'connectors.sample': { args: z.tuple([sourceExample]), result: z.array(z.uuid()).max(100) },
   'rules.sample': { args: none, result: routeResult },
   'rules.list': { args: none, result: z.array(routeRule).max(100) },
   'rules.save': { args: z.tuple([routeRule]), result: routeRule },

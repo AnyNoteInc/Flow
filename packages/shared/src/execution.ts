@@ -1,5 +1,5 @@
 import { inputSource, referenceName } from './workflows.ts';
-import { credentialLiteral } from './sensitive.ts';
+import { credentialLiteral, sensitiveKey } from './sensitive.ts';
 import { z } from 'zod';
 
 export const executionMode = z.enum(['live', 'replay']);
@@ -10,7 +10,14 @@ const timestamp = z.iso.datetime({ offset: true });
 export const runStatus = z.enum(['queued', 'running', 'waiting', 'completed', 'failed', 'cancelled', 'interrupted']);
 export const runPriority = z.int().min(0).max(9);
 export const eventLevel = z.enum(['debug', 'info', 'warning', 'error', 'fatal']);
+export const visibleField = referenceName.refine(key => !sensitiveKey.test(key));
+export const eventChange = z.strictObject({
+  actor: referenceName, revision: z.int().positive(), commentId: referenceName.optional(),
+  field: visibleField.optional(), previous: z.int().nonnegative().optional(), current: z.int().nonnegative().optional(),
+  baseline: z.boolean().optional(),
+});
 export const processEvent = z.strictObject({
+  change: eventChange.optional(),
   state: referenceName.optional(), level: eventLevel.optional(),
   source: inputSource, eventType: referenceName.optional(), externalId: referenceName.optional(),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),

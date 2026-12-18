@@ -67,6 +67,7 @@ export const requestChannels = [
   'workflows.edit',
   'workflows.assist',
   'workflows.requestPublication',
+  'connectors.sample',
   'rules.sample',
   'rules.list',
   'rules.save',

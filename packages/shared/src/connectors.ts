@@ -1,3 +1,5 @@
+import { visibleField } from './execution.ts';
+import { sourceKind, plainInstruction, projectName, referenceName } from './workflows.ts';
 import { z } from 'zod';
 
 // Projected subset of a Sentry issue response. Extra upstream fields never cross the utility process boundary.
@@ -16,13 +18,47 @@ export const sentryCursor = z.string().regex(/^sample:[1-9]\d{2,9}$/);
 export const sentryPage = z.strictObject({
   issues: z.array(sentryIssue).max(100), next: sentryCursor, more: z.boolean(),
 });
-export const connectorRequest = z.strictObject({
-  type: z.literal('readSentry'), id: z.uuid(), after: sentryCursor.nullable(), inject: z.boolean(),
-});
-export const connectorResponse = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('sentryPage'), id: z.uuid(), page: sentryPage }),
-  z.strictObject({ type: z.literal('error'), id: z.uuid() }),
+export const connectorCursor = z.string().regex(/^[a-z0-9-]{1,20}:[1-9][0-9]{0,14}$/);
+export const sourceExample = z.discriminatedUnion('source', [
+  z.strictObject({ source: z.literal('jira'), action: z.enum(['done', 'reopen', 'assign', 'field', 'comment', 'ownComment', 'jql']) }),
+  z.strictObject({ source: z.literal('gitlab'), action: z.enum(['reply', 'ownComment', 'approved', 'merged', 'failed', 'passed']) }),
+  z.strictObject({ source: z.literal('sentry'), action: z.enum(['created', 'regression', 'frequency']) }),
 ]);
+const comment = { id: referenceName, text: plainInstruction.max(300) };
+export const changePayload = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('issue.status'), status: referenceName }),
+  z.strictObject({ kind: z.literal('issue.assignee'), assignee: referenceName }),
+  z.strictObject({ kind: z.literal('issue.field'), field: visibleField, value: referenceName }),
+  z.strictObject({ kind: z.literal('issue.comment'), ...comment }),
+  z.strictObject({ kind: z.literal('jql.added'), issue: referenceName }),
+  z.strictObject({ kind: z.literal('mr.comment'), ...comment }),
+  z.strictObject({ kind: z.literal('mr.review'), status: z.enum(['approved', 'merged', 'changesRequested']) }),
+  z.strictObject({ kind: z.literal('pipeline.status'), status: z.enum(['failed', 'success', 'running']) }),
+  z.strictObject({ kind: z.literal('issue.regression') }),
+  z.strictObject({ kind: z.literal('issue.frequency'), previous: z.int().nonnegative(), current: z.int().positive() })
+    .refine(value => value.current > value.previous),
+]);
+export const sourceChange = z.strictObject({
+  project: projectName, object: referenceName, actor: referenceName, revision: z.int().positive(),
+  at: z.iso.datetime({ offset: true }), payload: changePayload, baseline: z.boolean().optional(),
+});
+export const sourcePage = z.strictObject({
+  source: sourceKind, next: connectorCursor, more: z.boolean(),
+  issues: z.array(sentryIssue).max(100).default([]), changes: z.array(sourceChange).max(100).default([]),
+}).refine(page => page.issues.length + page.changes.length <= 100 && (page.source === 'sentry' || !page.issues.length));
+export const connectorRequest = z.strictObject({
+  type: z.literal('read'), id: z.uuid(), source: sourceKind, after: connectorCursor.nullable(), example: sourceExample.optional(),
+}).refine(value => !value.example || value.example.source === value.source);
+export const connectorResponse = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('page'), id: z.uuid(), page: sourcePage }),
+  z.strictObject({ type: z.literal('error'), id: z.uuid(), retryAfterSeconds: z.int().min(1).max(3600).optional() }),
+]);
+export type SourceKind = z.infer<typeof sourceKind>;
+export type SourceExample = z.infer<typeof sourceExample>;
+export type SourcePage = z.infer<typeof sourcePage>;
+export type SourceChange = z.infer<typeof sourceChange>;
+export type ChangePayload = z.infer<typeof changePayload>;
+
 export type ConnectorRequest = z.infer<typeof connectorRequest>;
 export type SentryIssue = z.infer<typeof sentryIssue>;
 export type SentryPage = z.infer<typeof sentryPage>;

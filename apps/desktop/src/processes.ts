@@ -24,7 +24,7 @@ import { createVerification } from './verification';
 import { replayTarget } from '@flow/integrations';
 import { sameRevision, requests, type ComputerUseStatus, type EventChannel, type FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
-import { startSentry } from './sentry';
+import { startSources } from './sources';
 import { keepRunsAwake } from './power';
 import type { Handlers } from './gateway';
 
@@ -39,7 +39,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const replay = db.runs.mode === 'replay';
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
-  let sentry: ReturnType<typeof startSentry> | undefined;
+  let sentry: { sample: () => Promise<string> } | undefined;
   let shuttingDown = false;
   function context(run: string, fields: Record<string, string | number> = {}) {
     const { workflowId, event } = db.runs.get(run);
@@ -228,6 +228,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     db, redactor, commands, queue, deploy, catalog, builtinReady: () => !shuttingDown && automated &&
       ['active', 'lastValid'].includes(template.summary().state), notify: item => publish('inbox.command', item),
   });
+  const sources = replay && routing ? startSources(home, db, logs, routing.accept,
+    (id, online) => publish('connector.status', { id, status: online ? 'online' : 'offline' }), routing.validate) : undefined;
+  sources?.enable('jira');
+  sources?.enable('gitlab');
   commands?.recover();
   const inspect = replay && catalog ? graphInspection(home, runtime) : undefined;
   const tools = catalog && tests && inspect && commands ?
@@ -248,6 +252,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       schedules.control(input);
       reviews?.refresh(input.workflowId);
       return null;
+    },
+    'connectors.sample': example => {
+      if (!sources || shuttingDown) throw new Error('Unavailable');
+      return sources.sample(example);
     },
     'rules.sample': async () => {
       if (!sentry || shuttingDown || !routing) throw new Error('Unavailable');
@@ -424,9 +432,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         if (automated) await template.connect(api);
         await deploy?.connect(api);
         if (shuttingDown) return;
-        if (automated && routing) {
-          sentry = startSentry(home, db, logs, routing.accept,
-            online => publish('connector.status', { id: 'sentry', status: online ? 'online' : 'offline' }));
+        if (automated && routing && sources) {
+          sources.enable('sentry');
+          sentry = { sample: async () => (await sources.sample({ source: 'sentry', action: 'created' }))[0]! };
           routing.recover();
         }
         commands?.recover('execution');
@@ -436,7 +444,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         schedules?.disconnect();
         deploy?.disconnect();
         template.disconnect();
-        void sentry?.close();
+        sources?.disable('sentry');
         sentry = undefined;
         queue.disconnect();
       },
@@ -449,7 +457,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         schedules.close();
       }
       template.disconnect();
-      const stopping = sentry?.close();
+      const stopping = sources?.close();
       sentry = undefined;
       try { await Promise.allSettled([queue.close(), stopping, tests?.close(), deploy?.close(), inspect?.close(), editor?.close()]); }
       finally {
