@@ -11,12 +11,13 @@
   },
   "scripts": {
     "build": "tsc",
-    "lint": "eslint src",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "lint": "eslint src test",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "vitest run"
   },
   "dependencies": {
-    "@flow/shared": "workspace:*"
+    "@flow/shared": "workspace:*",
+    "pino": "10.4.0"
   },
   "devDependencies": {
     "@flow/tsconfig": "workspace:*",

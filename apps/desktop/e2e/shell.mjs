@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -72,6 +72,25 @@ test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }
     assert.equal(updated.errors[0].path, 'AGENTS.md');
     assert.ok(updated.loaded.includes('AGENTS.md'));
     assert.equal(desktop.windows().length, 1);
+
+    await page.getByRole('link', { name: 'Журналы' }).click();
+    await page.getByText('Ядро «Потока» запущено').waitFor({ timeout: 5000 });
+    await page.evaluate(() => window.flow.settings.set('data', { logLevel: 'debug' }));
+    await page.getByText('Настройки сохранены').waitFor({ timeout: 5000 });
+    await page.getByLabel('Уровень события').selectOption('warn');
+    await page.getByText('Файлы настроек изменились').waitFor({ timeout: 5000 });
+    await page.getByRole('searchbox', { name: 'Поиск по журналу' }).fill('config.changed');
+    await page.getByText('core · config.changed').waitFor({ timeout: 5000 });
+    assert.deepEqual(await page.evaluate(() => window.flow.logs.query({ source: '../flow.db' })), []);
+    await desktop.close();
+    desktop = undefined;
+    const sessions = join(home, 'logs', 'sessions');
+    const files = await readdir(sessions);
+    assert.equal(files.length, 1);
+    const lines = (await readFile(join(sessions, files[0]), 'utf8')).trim().split('\n').map(row => JSON.parse(row));
+    assert.equal(lines[0].event, 'core.start');
+    assert.equal(lines.at(-1).event, 'core.stop');
+    assert.ok(lines.every(row => row.session === lines[0].session));
   } finally {
     await desktop?.close();
     await rm(home, { recursive: true, force: true, maxRetries: 3 });

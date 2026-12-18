@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from 'electron';
 import { createConfigService } from '@flow/config';
+import { createSessionLogger } from '@flow/logging';
 import { openStorage, type Storage } from '@flow/db';
 import { events, type EventChannel, type FlowEvents } from '@flow/shared';
 import { requestChannels } from './channels';
@@ -22,7 +23,19 @@ function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
   if (update.success) contents.send(channel, update.data);
 }
 
-const config = createConfigService(home, () => publish('config.changed', config.report()));
+const config = createConfigService(home, () => {
+  const report = config.report();
+  publish('config.changed', report);
+  logs.log(report.errors.length ? 'warn' : 'info', 'config.changed', 'Файлы настроек изменились', {
+    data: { loaded: report.loaded.length, pending: report.pending.length, errors: report.errors.length },
+  });
+});
+const logs = createSessionLogger(home, {
+  deferRetention: true,
+  onLine: line => publish('log.append', line),
+  onError: () => console.error('Не удалось записать или обработать журнал.'),
+});
+logs.log('info', 'core.start', 'Ядро «Потока» запущено');
 
 const userData = join(home, 'state', 'electron');
 app.setPath('userData', userData);
@@ -36,9 +49,15 @@ protocol.registerSchemesAsPrivileged([
 function createHandlers(db: Storage): Handlers {
   return {
     'auth.status': () => ({ available: false, method: null }),
+    'logs.list': filter => logs.list(filter),
+    'logs.query': filter => logs.query(filter),
     'settings.get': group => db.getSettings(group),
     'settings.set': (...args) => {
       db.setSettings(...args);
+      if (args[0] === 'data') logs.configure(args[1]);
+      logs.log('info', 'settings.changed', 'Настройки сохранены', {
+        data: { group: args[0], fields: Object.keys(args[1]) },
+      });
       publish('settings.changed', { group: args[0], patch: args[1] });
       return null;
     },
@@ -89,10 +108,12 @@ app.whenReady().then(async () => {
     nativeBinding: join(__dirname, 'better_sqlite3.node'),
   });
   storage = db;
+  logs.configure(db.getSettings('data'));
+  logs.log('info', 'storage.ready', 'Базы данных готовы');
   const handlers = createHandlers(db);
   dailyBackup = setInterval(() => {
     pendingBackup ??= db.backup()
-      .catch(() => console.error('Не удалось создать резервную копию настроек.'))
+      .catch(() => logs.log('error', 'backup.failed', 'Не удалось создать резервную копию настроек.'))
       .finally(() => { pendingBackup = undefined; });
   }, 24 * 60 * 60 * 1000);
   dailyBackup.unref();
@@ -103,8 +124,15 @@ app.whenReady().then(async () => {
   renderer.webRequest.onBeforeRequest(({ url }, reply) => reply({ cancel: !uiResource(url) }));
 
   for (const channel of requestChannels) {
-    ipcMain.handle(channel, (event, ...args: unknown[]) =>
-      dispatch(event, mainWindow?.webContents, handlers, channel, args));
+    ipcMain.handle(channel, async (event, ...args: unknown[]) => {
+      const reply = await dispatch(event, mainWindow?.webContents, handlers, channel, args);
+      if (!reply.ok) {
+        logs.log('warn', 'ipc.rejected', 'Запрос отклонён', { data: { channel, code: reply.error.code } });
+      } else if (!channel.startsWith('logs.')) {
+        logs.log('debug', 'ipc.completed', 'Запрос выполнен', { data: { channel } });
+      }
+      return reply;
+    });
   }
 
   openWindow();
@@ -112,6 +140,7 @@ app.whenReady().then(async () => {
     if (!mainWindow) openWindow();
   });
 }).catch(() => {
+  logs.log('error', 'core.failed', 'Ошибка запуска приложения');
   dialog.showErrorBox('Поток', 'Не удалось подготовить приложение. Проверьте доступ к папке и версию базы данных.');
   app.quit();
 });
@@ -122,7 +151,8 @@ app.on('window-all-closed', () => {
 app.once('before-quit', (event) => {
   event.preventDefault();
   clearInterval(dailyBackup);
-  void Promise.allSettled([config.close(), pendingBackup]).then(() => {
+  logs.log('info', 'core.stop', 'Сеанс завершён');
+  void Promise.allSettled([config.close(), pendingBackup, logs.close()]).then(() => {
     storage?.close();
     app.quit();
   });

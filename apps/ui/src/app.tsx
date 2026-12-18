@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Card } from '@flow/design-system'
+import { Logs } from './logs'
 import { Settings, usePreferences } from './settings'
 import { ConfigPanel } from './config'
 import { QuickJump, Sidebar } from './navigation'
@@ -50,6 +51,7 @@ export function App() {
         <div className="page" key={route.id}>
           <h1>{route === messages ? 'Входящие' : route.label}</h1>
           {(route === inbox || route === messages) && <Inbox route={route} />}
+          {route.id === 'logs' && <Logs />}
           {route.id === 'settings' && <Settings {...preferences} />}
           {route.id === 'connections' && <ConfigPanel />}
         </div>

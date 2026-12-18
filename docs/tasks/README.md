@@ -4,7 +4,7 @@
 
 | Этап | Файл | Статус |
 | --- | --- | --- |
-| 0. Каркас | [stage-0-skeleton.md](stage-0-skeleton.md) | текущий, S0-01…06 реализованы. Далее S0-07 |
+| 0. Каркас | [stage-0-skeleton.md](stage-0-skeleton.md) | текущий, S0-01…07 реализованы. Далее S0-08 |
 | 1. Первый процесс | [stage-1-first-process.md](stage-1-first-process.md) | расписан |
 | 2. Процессы и управление | [stage-2-processes.md](stage-2-processes.md) | крупно, расписать через `$stage-plan 2` |
 | 3. Код, инструменты и память процессов | [stage-3-code-tools-memory.md](stage-3-code-tools-memory.md) | крупно |

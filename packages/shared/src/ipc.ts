@@ -88,7 +88,7 @@ const activityReport = z.strictObject({
 });
 
 const logLevel = z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']);
-const logSource = z.strictObject({ id, kind: z.enum(['session', 'run', 'thread', 'process']) });
+const logSource = z.strictObject({ id, updatedAt: timestamp.optional(), kind: z.enum(['session', 'run', 'thread', 'process']) });
 const logListFilter = logSource.pick({ kind: true }).partial();
 const logQuery = z.strictObject({
   source: id,
@@ -99,6 +99,7 @@ const logQuery = z.strictObject({
   cursor: id.optional(),
 });
 const logLine = z.strictObject({
+  seq: z.int().positive().optional(),
   ts: timestamp,
   level: logLevel,
   source: id,
