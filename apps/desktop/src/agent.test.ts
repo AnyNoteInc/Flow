@@ -8,7 +8,10 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { createConfigService } from '@flow/config';
 import { createRedactor, createSessionLogger } from '@flow/logging';
-import type { HostRequest } from '@flow/shared';
+import { prepareWorkspace } from '@flow/engine';
+import { projectWorkspaces } from './project-workspaces';
+import { examples } from './repositories';
+import { sampleQuestion, type HostRequest } from '@flow/shared';
 import { startAgent } from './agent';
 
 const fork = vi.hoisted(() => vi.fn());
@@ -162,3 +165,58 @@ it('retires pending host requests on shutdown before a late child exit can acces
     vi.unstubAllGlobals();
   }
 });
+
+
+it('discards a late project answer and exposes failed host cancellation after dispatch', async () => {
+  vi.stubGlobal('QA_REPLAY', true);
+  vi.stubGlobal('CODEX_VERSION', 'test');
+  const home = await mkdtemp(join(tmpdir(), 'flow-question-race-'));
+  const config = createConfigService(home, vi.fn());
+  const redactor = createRedactor();
+  const logs = createSessionLogger(home, { redactor });
+  const owner = 'a'.repeat(64);
+  const session = randomUUID();
+  const db = await openStorage(home, { migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations'), mode: 'replay' });
+  const projects = projectWorkspaces(home, db);
+  await prepareWorkspace(home, 'workspace');
+  const { id, remote } = examples[0]!;
+  db.repos.save({ id, remote, defaultBranch: 'main', enabled: true, perimeter: false, source: 'local',
+    agents: ['analyst'], setup: '', test: '', links: {}, workflows: [] }, null, db.access.epoch());
+  const project = { id, revision: 1, workspace: 'workspace' as const };
+  db.chats.bind(owner, { kind: 'question', project });
+  let question: HostRequest | undefined;
+  const worker = Object.assign(new EventEmitter(), {
+    postMessage(request: HostRequest) {
+      if (request.method === 'status') worker.emit('message', { type: 'account', id: request.id, session, owner, method: 'chatgpt', pending: false });
+      if (request.method === 'question') question = request;
+      if (request.method === 'cancel') worker.emit('message', { type: 'fault', id: request.id, code: 'timeout' });
+      if (request.method === 'shutdown') worker.emit('message', { id: request.id, type: 'ok' });
+    },
+    kill: vi.fn(),
+  });
+  fork.mockReturnValue(worker);
+  const agent = startAgent({ home, config, redactor, logs, publish: vi.fn(), readMemory: () => ({}),
+    conversations: { projects, history: db.chats, targets: () => [], repo: () => true, disconnect: vi.fn(), dispatch: vi.fn() },
+    vault: { put: vi.fn(), resolve: vi.fn(), remove: vi.fn(), drain: vi.fn() } });
+  try {
+    await agent.status();
+    const state = () => agent.handlers['chat.state']!('main');
+    const { threadId, generation } = await state();
+    await agent.handlers['repos.ask']!({ generation, threadId, text: sampleQuestion, project });
+    await vi.waitFor(() => expect(question).toBeDefined(), { timeout: 6000 });
+    await expect(agent.handlers['chat.cancel']!(threadId)).rejects.toThrow('остановку');
+    worker.emit('message', { type: 'question', id: question!.id, answer: {
+      text: 'Поздний ответ', references: [{ file: 'src/RefundService.ts', line: 4 }],
+    } });
+    await vi.waitFor(() => expect(db.repos.stranded()).toEqual([]));
+    expect(await state()).toMatchObject({ busy: false, error: 'cancelUnconfirmed', messages: [{ role: 'user' }] });
+  } finally {
+    await agent.close();
+    await projects.close();
+    db.close();
+    await config.close();
+    await logs.close();
+    await rm(home, { recursive: true, force: true });
+    vi.unstubAllGlobals();
+  }
+}, 15_000);

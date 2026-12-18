@@ -61,3 +61,6 @@ export const repositorySlot = z.strictObject({
 });
 export type RepositoryBinding = z.infer<typeof repositoryBinding>;
 export type RepositorySlot = z.infer<typeof repositorySlot>;
+
+export const repositoryRef = repositorySlot.pick({ id: true, revision: true, workspace: true });
+export type RepositoryRef = z.infer<typeof repositoryRef>;

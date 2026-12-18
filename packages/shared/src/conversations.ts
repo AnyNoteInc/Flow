@@ -1,10 +1,11 @@
+import { repositoryCommit, repositoryRef } from './repositories.ts';
 import { z } from 'zod';
 import { editableWorkflowId, graphRevision, plainInstruction, workflowLinks } from './workflows.ts';
 
 export const chatRoute = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('personal') }),
   z.strictObject({ kind: z.literal('design') }),
-  z.strictObject({ kind: z.literal('question') }),
+  z.strictObject({ kind: z.literal('question'), project: repositoryRef.optional() }),
   z.strictObject({ kind: z.literal('process'), id: editableWorkflowId, version: graphRevision }),
   z.strictObject({ kind: z.literal('watch') }),
 ]);
@@ -15,7 +16,7 @@ export const citation = z.strictObject({ file: questionFile, line: z.int().min(1
 export const questionAnswer = z.strictObject({ text: plainInstruction, references: z.array(citation).min(1).max(8) });
 export const sourceExcerpt = citation.extend({ start: z.int().positive(), lines: z.array(z.string().max(300)).max(15) });
 export const chatMessage = z.strictObject({ role: z.enum(['user', 'assistant']), text: z.string().min(1).max(256_000),
-  links: workflowLinks.optional(), references: questionAnswer.shape.references.optional() });
+  commit: repositoryCommit.optional(), links: workflowLinks.optional(), references: questionAnswer.shape.references.optional() });
 export const historyItem = z.strictObject({
   id: z.uuid(), route: chatRoute, updatedAt: z.iso.datetime(), title: z.string().max(140),
 });

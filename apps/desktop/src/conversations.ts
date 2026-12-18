@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { prepareQuestionProject, readCitation } from '@flow/config';
+import type { ProjectWorkspaces } from './project-workspaces';
+import { prepareQuestionProject, readCitation, trainingExcerpt } from '@flow/config';
 import type { Storage } from '@flow/db';
 import { sameRevision, sampleQuestion, type ChatRoute, type ChatRouteOption, type ChatState } from '@flow/shared';
 import type { Handlers } from './gateway';
@@ -7,6 +8,7 @@ import type { Handlers } from './gateway';
 type Destination = Extract<ChatRoute, { kind: 'process' }>;
 export interface ChatServices {
   history: Storage['chats'];
+  projects?: ProjectWorkspaces;
   targets: () => ChatRouteOption[];
   repo: () => boolean;
   disconnect: () => void;
@@ -21,8 +23,13 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
       throw new Error('Чат недоступен.');
     return { ...services, user };
   }
+  function readable(route?: ChatRoute, commit?: string) {
+    if (!route || !services) return false;
+    if (route.kind !== 'question') return true;
+    return route.project ? !!services.projects?.allowed(route.project, commit) : !commit && services.repo();
+  }
   function requireTarget(route: ChatRoute) {
-    if (route.kind === 'question' && !services?.repo()) throw new Error('Project disabled');
+    if (route.kind === 'question' && !readable(route)) throw new Error('Project disabled');
     if (route.kind === 'process' && !services?.targets().some(t => t.id === route.id && sameRevision(t.version, route.version)))
       throw new Error('Версия процесса недоступна.');
   }
@@ -57,7 +64,7 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
   }
   function question(text: string) {
     context(chat);
-    if (!services?.repo() || text !== sampleQuestion) throw new Error('Запись не найдена.');
+    if (chat.route?.kind !== 'question' || chat.route.project || !services?.repo() || text !== sampleQuestion) throw new Error('Запись не найдена.');
     prepareQuestionProject(home);
     return randomUUID();
   }
@@ -77,16 +84,24 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     },
     'chat.history': input => {
       const { history, user } = context(input);
-      return history.list(user);
+      return history.list(user).filter(item => readable(item.route));
     },
     'chat.archive': input => {
       const { history, user } = context(input);
-      return history.archive(user, input.id);
+      const archive = history.archive(user, input.id);
+      if (!readable(archive.route) || archive.messages.some(message => !readable(archive.route, message.commit)))
+        throw new Error('Archived project unavailable');
+      return archive;
     },
     'chat.excerpt': input => {
-      context(input);
-      if (!services?.repo()) throw new Error('Project disabled');
-      return readCitation(home, input.citation);
+      const { history, user } = context(input);
+      const view = input.archive ? history.archive(user, input.archive) : chat;
+      const { file, line } = input.citation;
+      if (view.route?.kind !== 'question' || !!view.route.project !== !!input.commit ||
+          !readable(view.route, input.commit) || !view.messages.some(message =>
+            message.role === 'assistant' && message.commit === input.commit &&
+            message.references?.some(ref => ref.file === file && ref.line === line))) throw new Error('Unverified reference');
+      return view.route.project ? trainingExcerpt(view.route.project.id, input.citation) : readCitation(home, input.citation);
     },
   };
   function claimWatch(request: string | undefined, text: string) {
@@ -94,5 +109,5 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     if (!request) throw new Error('No message identity');
     return history.claimWatch(user, conversation, request, text);
   }
-  return { handlers, record, renew, reset, dispatch, question, claimWatch };
+  return { handlers, readable, record, renew, reset, dispatch, question, claimWatch };
 }

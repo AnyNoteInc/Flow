@@ -1,7 +1,7 @@
 import { questionSlot, trainingFiles } from '@flow/config';
 import type { Storage } from '@flow/db';
 import { clearProjectSlot, openProjectSlot, verifiedProject } from '@flow/engine';
-import type { RepositoryRecord } from '@flow/shared';
+import type { RepositoryRecord, RepositoryRef } from '@flow/shared';
 import { repoAvailability } from './repositories';
 
 type Slot = Awaited<ReturnType<typeof openProjectSlot>>;
@@ -54,6 +54,15 @@ export function projectWorkspaces(home: string, db: Storage) {
     pending.add(promise);
     return promise.finally(() => pending.delete(promise));
   }
+  function allowed(target: RepositoryRef, commit?: string) {
+    if (closing || db.runs.mode !== 'replay' || target.workspace !== (db.getSettings('data').workspace ?? 'workspace')) return false;
+    const entry = db.repos.get(target.id);
+    if (!entry || entry.revision !== target.revision || repoAvailability(entry) !== 'available') return false;
+    const binding = db.repos.binding(target.id, target.workspace, entry.source);
+    if (!binding || binding.pending) return !commit;
+    const root = checkedRoot(home, db, entry);
+    return !!root && (!commit || root.binding.commit === commit);
+  }
   function recover() {
     if (db.runs.mode !== 'replay') return;
     for (const row of db.repos.stranded()) {
@@ -67,6 +76,6 @@ export function projectWorkspaces(home: string, db: Storage) {
     pump();
     await Promise.allSettled(pending);
   }
-  return { run, recover, close, resize: pump };
+  return { run, allowed, recover, close, resize: pump };
 }
 export type ProjectWorkspaces = ReturnType<typeof projectWorkspaces>;

@@ -91,6 +91,11 @@ function safeFiles(files: Files, path: string, init = false) {
     if (regular(target).toString() !== expected) throw new Error('Wrong checkout content');
   }
 }
+// A recording update invalidates archived excerpts even if the old .git
+// directory is still intact. Never display newer file text under its commit.
+function projectDigest(input: Input, root: string, destination = root) {
+  return hash(JSON.stringify([treeDigest(join(root, '.git'), join(destination, '.git')), input.files]));
+}
 function gate(input: Input) {
   const { item, workspace, home } = input;
   repositoryRecord.parse(item);
@@ -103,7 +108,7 @@ export function verifiedProject(input: Input, source = input.item.source) {
   const { item, store, workspace } = input;
   const root = pathFor(repos, { ...item, source });
   const binding = store.binding(item.id, workspace, source);
-  if (!binding || binding.pending || identity(root) !== binding.identity || treeDigest(join(root, '.git')) !== binding.metadata)
+  if (!binding || binding.pending || identity(root) !== binding.identity || projectDigest(input, root) !== binding.metadata)
     throw new Error('Unrecognized Git checkout');
   // Ignore dirty files for questions, but never traverse links (even within .flow).
   for (const path of Object.keys(input.files)) {
@@ -121,11 +126,11 @@ async function prepare(input: Input, slot: string, source: RepositoryBinding['so
   function complete(stage: string, binding: RepositoryBinding) {
     gate(input);
     if (!present(root)) {
-      if (identity(stage, root) !== binding.identity || treeDigest(join(stage, '.git'), join(root, '.git')) !== binding.metadata)
+      if (identity(stage, root) !== binding.identity || projectDigest(input, stage, root) !== binding.metadata)
         throw new Error('Changed project seed');
       renameSync(stage, root);
     }
-    if (identity(root) !== binding.identity || treeDigest(join(root, '.git')) !== binding.metadata)
+    if (identity(root) !== binding.identity || projectDigest(input, root) !== binding.metadata)
       throw new Error('Changed project binding');
     store.bind({ id: item.id, source, workspace, identity: binding.identity, metadata: binding.metadata, commit: binding.commit });
     return verifiedProject(input, source);
@@ -155,7 +160,7 @@ async function prepare(input: Input, slot: string, source: RepositoryBinding['so
   safeFiles(files, stage);
   if (gate(input).repos !== repos || present(root)) throw new Error('Checkout changed');
   const binding = { id: item.id, workspace, source, commit, identity: identity(stage, root),
-    metadata: treeDigest(join(stage, '.git'), join(root, '.git')) };
+    metadata: projectDigest(input, stage, root) };
   store.beginBinding(binding, basename(slot).slice('project-'.length));
   return complete(stage, binding);
 }

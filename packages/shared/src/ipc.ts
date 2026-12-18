@@ -1,4 +1,4 @@
-import { repositoryRegistry, repositorySave } from './repositories.ts';
+import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
 import { mailCard, mailDecision, mailState } from './mail.ts';
 import { memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
@@ -348,7 +348,7 @@ export const requests = {
   'chat.route': { args: z.tuple([chatIdentity.extend({ route: chatRoute })]), result: chatState },
   'chat.history': { args: z.tuple([chatIdentity]), result: z.array(historyItem).max(50) },
   'chat.archive': { args: z.tuple([chatIdentity.extend({ id: z.uuid() })]), result: conversation },
-  'chat.excerpt': { args: z.tuple([chatIdentity.extend({ citation })]), result: sourceExcerpt },
+  'chat.excerpt': { args: z.tuple([chatIdentity.extend({ citation, archive: z.uuid().optional(), commit: repositoryCommit.optional() })]), result: sourceExcerpt },
   'chat.send': { args: z.tuple([chatIdentity.extend({ requestId: z.uuid().optional(), text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },
   'chat.state': { args: byId, result: chatState },
   'chat.new': { args: none, result: done },
@@ -390,7 +390,7 @@ export const requests = {
   'repos.list': { args: z.tuple([memorySession]), result: repositoryRegistry },
   'repos.add': { args: z.tuple([repositorySave]), result: repositoryRegistry },
   'repos.update': { args: z.tuple([repositorySave]), result: repositoryRegistry },
-  'repos.ask': { args: z.tuple([id, text]), result: z.strictObject({ threadId: id }) },
+  'repos.ask': { args: z.tuple([chatIdentity.extend({ project: repositoryRef, text: text.max(2000) })]), result: z.strictObject({ threadId: z.uuid() }) },
   'mcp.list': { args: none, result: z.array(namedItem) },
   'agents.list': { args: none, result: z.array(namedItem) },
 };

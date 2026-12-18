@@ -195,7 +195,9 @@ export function Chat({ account }: AccountControl) {
     try {
       const text = draft.trim()
       if (pending.current?.text !== text) pending.current = { text, key: crypto.randomUUID() }
-      await api.chat.send({ threadId: state.threadId, generation: state.generation, text, requestId: pending.current.key })
+      if (state.route?.kind === 'question' && state.route.project) {
+        await api.repos.ask({ threadId: state.threadId, generation: state.generation, text, project: state.route.project })
+      } else await api.chat.send({ threadId: state.threadId, generation: state.generation, text, requestId: pending.current.key })
       if (generation.current === state.generation) { pending.current = undefined; setDraft('') }
     } catch { if (request === serial.current) setError('send') }
     finally { setSending(false) }
@@ -221,7 +223,7 @@ export function Chat({ account }: AccountControl) {
   return (
     <Card className="chat-shell">
       <header>
-        <div>{state.route ? <RouteSelect key={state.generation} route={state.route} disabled={history || changing || sending || state.busy} choose={route => void choose(route)} /> : <h2>Codex</h2>}<Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : account.method === 'chatgpt' ? 'ChatGPT' : 'Ключ API'}</Chip></div>
+        <div>{state.route ? <RouteSelect key={state.generation} generation={state.generation} route={state.route} disabled={history || changing || sending || state.busy} choose={route => void choose(route)} /> : <h2>Codex</h2>}<Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : account.method === 'chatgpt' ? 'ChatGPT' : 'Ключ API'}</Chip></div>
         <div>
           {state.route && <Button onClick={() => showHistory(!history)}>{history ? 'К чату' : 'История'}</Button>}
           {!history && kind === 'personal' && !smoke && <label className="memory-toggle" title={state?.memoryAvailable ?
@@ -291,7 +293,7 @@ export function Chat({ account }: AccountControl) {
             </Button>}
         </div>
         {error === 'cancel' && <p role="alert">Не удалось подтвердить остановку. Проверьте состояние чата.</p>}
-        {error === 'send' && <p role="alert">{kind === 'process' ? 'Проверьте доступность выбранной версии и текст сообщения. Маршрут сохранён.' : kind === 'question' ? 'Для учебного проекта доступен только вопрос из записи.' : 'Не удалось отправить сообщение. Проверьте подключение и уберите возможные секреты.'}</p>}
+        {error === 'send' && <p role="alert">{kind === 'process' ? 'Проверьте доступность выбранной версии и текст сообщения. Маршрут сохранён.' : kind === 'question' ? 'Проверьте доступ к выбранной версии проекта. Доступен только вопрос из записи.' : 'Не удалось отправить сообщение. Проверьте подключение и уберите возможные секреты.'}</p>}
       </form></>}
     </Card>
   )

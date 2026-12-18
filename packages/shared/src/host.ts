@@ -2,6 +2,7 @@ import { memoryPacket, memoryText } from './memory.js';
 import { workspaceLocation } from './access.js';
 import { rolePreset } from './preferences.js';
 import { watchCheck, watchVerdict } from './watches.js';
+import { repositorySlot } from './repositories.ts';
 import { questionAnswer } from './conversations.js';
 import { toolLease } from './tools.js';
 import { workflowLinks, workflowTestTarget, plainInstruction, referenceName } from './workflows.js';
@@ -63,7 +64,7 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('logout'), pendingOnly: z.literal(true).optional() }),
   z.strictObject({ id, method: z.literal('grantTools'), threadId: z.uuid(), lease: toolLease.optional() }),
   z.strictObject({ id, method: z.literal('watchCheck'), threadId: z.uuid(), session: z.uuid(), input: watchCheck }),
-  z.strictObject({ id, method: z.literal('question'), threadId: z.uuid(), session: z.uuid(), text: plainInstruction }),
+  z.strictObject({ id, method: z.literal('question'), slot: repositorySlot.optional(), threadId: z.uuid(), session: z.uuid(), text: plainInstruction }),
   z.strictObject({ id, method: z.literal('send'), focus: workflowTestTarget.optional(), tools: z.literal(true).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
   z.strictObject({ id, method: z.literal('memory'), threadId: id, enabled: z.boolean() }),
   z.strictObject({ id, method: z.literal('memoryReset') }),

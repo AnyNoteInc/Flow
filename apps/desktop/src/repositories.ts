@@ -51,8 +51,9 @@ export function repositoryHandlers(db: Storage, owner: (generation: number) => s
         !validTarget(item) || (!revoking && item.workflows.some(id => !state.workflows.includes(id))) ||
         redactor.containsSecret(JSON.stringify(item))) throw new Error('Invalid repository');
     db.repos.save(item, expected, epoch);
+    const updated = list(command);
     changed();
-    return list(command);
+    return updated;
   }
   return { 'repos.list': list, 'repos.add': input => save(input, true), 'repos.update': input => save(input, false) };
 }

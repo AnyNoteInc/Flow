@@ -5,10 +5,10 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, shell, utilityProcess } from 'electron';
-import { prepareCodex, memoryOwnership, type createConfigService } from '@flow/config';
+import { prepareCodex, memoryOwnership, trainingExcerpt, type createConfigService } from '@flow/config';
 import type { OpenReplay } from '@flow/screen';
 import type { Redactor, SessionLogger } from '@flow/logging';
-import { hostMessage, hostRequest, smokePrompt, type HostMessage,
+import { hostMessage, hostRequest, sampleQuestion, smokePrompt, type HostMessage,
   type AuthStatus, type ChatState, type WorkflowTask, type GraphAgentTask, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
 import { monitorComputer } from './computer';
 import { manageMemory, type AgentCommand } from './agent-memory';
@@ -66,6 +66,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     renewed: () => { routes.renew(); chat.generation = ++generation; },
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   let questionThread: string | undefined;
+  let dispatchedQuestion: string | undefined;
   const routes = chatRoutes(home, chat, mode === 'replay' ? conversations : undefined,
     () => closing || changingAuth || !account.available ? undefined : currentOwner,
     memory.startChat);
@@ -242,11 +243,11 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (id !== chat.threadId) throw new Error('Неизвестный чат.');
   }
 
-  function finish(reply: HostMessage) {
+  function finish(reply: HostMessage, commit?: string) {
     chat.busy = false;
     questionThread = undefined;
-    if (reply.type === 'question' && conversations?.repo()) {
-      chat.messages.push({ role: 'assistant', text: redactor.text(reply.answer.text, 2000), references: reply.answer.references });
+    if (reply.type === 'question' && chat.route?.kind === 'question' && routes.readable(chat.route, commit)) {
+      chat.messages.push({ role: 'assistant', text: redactor.text(reply.answer.text, 2000), references: reply.answer.references, ...(commit && { commit }) });
     } else if (reply.type === 'answer') {
       chat.messages.push({ role: 'assistant', text: redactor.text(reply.text, 256_000), ...(reply.links && { links: reply.links }) });
       logs.log('info', 'turn.completed', 'Ответ Codex получен', { source: 'codex-host' });
@@ -292,7 +293,48 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     try { return await action(); }
     finally { changingAuth = false; watchSession?.(); }
   }
+  function accessChanged() {
+    if (chat.route?.kind !== 'question' || (!chat.busy && !chat.messages.length) ||
+        (routes.readable(chat.route) && chat.messages.every(message => routes.readable(chat.route, message.commit)))) return;
+    if (questionThread && (!chat.route.project || dispatchedQuestion === questionThread)) void invoke({ method: 'cancel', threadId: questionThread }, 4000).catch(() => {});
+    questionThread = undefined;
+    routes.renew();
+    chat.generation = ++generation;
+    memory.resetChat();
+  }
+
   const handlers: Handlers = {
+    'repos.ask': input => {
+      ensureThread(input.threadId);
+      const project = chat.route?.kind === 'question' && chat.route.project;
+      const user = owner(input.generation);
+      const session = hostSession;
+      const projects = conversations?.projects;
+      if (!session || !user || !project || !projects || chat.busy || memory.changing() || computer.installing() ||
+          project.id !== input.project.id || project.revision !== input.project.revision ||
+          project.workspace !== input.project.workspace || !projects.allowed(project) ||
+          input.text !== sampleQuestion || redactor.containsSecret(input.text)) throw new Error('Project unavailable');
+      const threadId = randomUUID();
+      const current = () => questionThread === threadId && session === hostSession && user === owner(input.generation);
+      questionThread = threadId;
+      dispatchedQuestion = undefined;
+      noteMessage?.();
+      chat.busy = true;
+      delete chat.error;
+      chat.messages = [...chat.messages.slice(-98), { role: 'user', text: input.text }];
+      publish('chat.changed', chat);
+      void projects.run(project.id, project.revision, current, async lease => {
+        lease.verify();
+        dispatchedQuestion = threadId;
+        const reply = await invoke({ method: 'question', session, threadId, slot: lease.slot, text: input.text });
+        if (reply.type !== 'question' || redactor.containsSecret(JSON.stringify(reply.answer))) throw new Error('No reference');
+        for (const ref of reply.answer.references) trainingExcerpt(project.id, ref);
+        return { reply, commit: lease.slot.commit };
+      }).then(result => {
+        if (current()) finish(result.reply, result.commit);
+      }, () => { if (current()) finish({ type: 'fault', code: 'failed' }); });
+      return { threadId };
+    },
     ...computer.handlers,
     ...memory.handlers,
     ...routes.handlers,
@@ -324,7 +366,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       memory.resetChat();
       return account;
     }),
-    'chat.state': id => { ensureThread(id); return chat; },
+    'chat.state': id => { ensureThread(id); accessChanged(); return chat; },
     'chat.send': ({ threadId, requestId, text, generation: expected }) => {
       ensureThread(threadId);
       if (expected !== generation || !hostSession) throw new Error('Аккаунт изменился.');
@@ -337,6 +379,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
         publish('chat.changed', chat);
         return null;
       }
+      if (chat.route?.kind === 'question' && chat.route.project) throw new Error('Use the selected project');
       if (!chat.messages.length) rebuild();
       questionThread = chat.route?.kind === 'question' ? routes.question(safe) : undefined;
       const policy = memory.forChat();
@@ -360,6 +403,17 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     'chat.cancel': async id => {
       ensureThread(id);
       if (chat.busy) {
+        if (chat.route?.kind === 'question' && chat.route.project) {
+          if (!questionThread) throw new Error('Остановка уже запрошена.');
+          const cancelled = questionThread;
+          const before = generation;
+          questionThread = undefined;
+          const confirmed = dispatchedQuestion !== cancelled ||
+            (await invoke({ method: 'cancel', threadId: cancelled }, 4000).catch(() => undefined))?.type === 'ok';
+          if (generation === before) finish({ type: 'fault', code: confirmed ? 'interrupted' : 'cancelUnconfirmed' });
+          if (!confirmed) throw new Error('Не удалось подтвердить остановку вопроса.');
+          return null;
+        }
         for (const [id, context] of contexts) if (context.scope.role === 'chat') {
           context.access?.release();
           contexts.delete(id);
@@ -499,5 +553,5 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       },
     };
   };
-  return { handlers, owner, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

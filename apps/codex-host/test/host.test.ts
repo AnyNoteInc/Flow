@@ -258,3 +258,12 @@ it('locks account changes across startup delays and orders a status refresh behi
     expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'refresh', type: 'account', method: 'chatgpt' }));
   } finally { await host.close(); vi.useRealTimers(); }
 });
+
+it('does not confirm cancellation for a thread that has not been admitted', async () => {
+  const home = process.cwd();
+  const post = vi.fn();
+  const host = createHost({ home, cwd: home, version: 'test', post, transport: () => replayTransport(home, 'test', fixture) });
+  await host.handle({ id: 'stop', method: 'cancel', threadId: randomUUID() });
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ id: 'stop', type: 'fault', code: 'cancelUnconfirmed' }));
+  await host.handle({ id: 'end', method: 'shutdown' });
+});

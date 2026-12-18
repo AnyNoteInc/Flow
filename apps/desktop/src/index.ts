@@ -97,6 +97,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
   const system = systemPreferences(replay, kind => publish('settings.notice', kind));
   function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
+    if (channel === 'settings.accessChanged') agent?.accessChanged();
     if (channel === 'agent.screen') activity?.screen(payload as FlowEvents['agent.screen']);
     if (['runs.changed', 'run.step', 'runs.capacity', 'settings.changed', 'settings.accessChanged', 'schedules.changed',
       'agent.screen', 'inbox.changed', 'inbox.publication', 'inbox.command', 'watches.changed', 'chat.changed'].includes(channel)) activity?.schedule();
@@ -309,7 +310,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     if (shutdown.exiting()) return;
     agent = startAgent({ home, logs, publish, redactor, vault, config,
       watchSession: () => processes?.watchSession(), noteMessage: activity?.message,
-      conversations: replay ? { history: db.chats, repo: () => db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
+      conversations: replay ? { history: db.chats, projects, repo: () => db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
         disconnect: () => processes?.closeSessionRuns(),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) } : undefined,
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint });

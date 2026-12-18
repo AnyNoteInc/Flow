@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import type { ChatRoute, ChatRouteOption, ChatMessage, Citation, Conversation, HistoryItem, RunDetail, SourceExcerpt } from '@flow/shared'
+import type { RepositoryRegistry, ChatRoute, ChatRouteOption, ChatMessage, Citation, Conversation, HistoryItem, RunDetail, SourceExcerpt } from '@flow/shared'
 import { WorkflowLinks } from './workflow-links'
 import { names, states } from './run-labels'
 
@@ -9,10 +9,11 @@ function routeId(route: ChatRoute) {
   return route.kind === 'process' ? [route.id, route.version.revision, route.version.digest].join(':') : route.kind
 }
 function label(route: ChatRoute) {
+  if (route.kind === 'question' && route.project) return 'Код · ' + route.project.id + ' · версия ' + route.project.revision
   return route.kind === 'process' ? route.id + ' · версия ' + route.version.revision : choices[route.kind]
 }
-export function RouteSelect({ route, disabled, choose }: {
-  route: ChatRoute; disabled: boolean; choose: (route: ChatRoute) => void
+export function RouteSelect({ route, disabled, choose, generation }: {
+  route: ChatRoute; generation: number; disabled: boolean; choose: (route: ChatRoute) => void
 }) {
   const [targets, setTargets] = useState<ChatRouteOption[]>()
   useEffect(() => {
@@ -29,11 +30,37 @@ export function RouteSelect({ route, disabled, choose }: {
     refresh()
     return () => { serial++; stop.forEach(fn => fn()) }
   }, [])
+  const [sources, load] = useState<{ data: RepositoryRegistry; legacy: boolean }>()
+  useEffect(() => {
+    const api = window.flow
+    if (!api) return
+    let serial = 0
+    const read = () => {
+      const ticket = ++serial
+      void Promise.all([api.repos.list({ generation }), api.settings.access()]).then(([data, access]) => {
+        if (ticket === serial) load({ data, legacy: access.repo })
+      }, () => { if (ticket === serial) load(undefined) })
+    }
+    const stop = api.on('settings.accessChanged', read)
+    read()
+    return () => { serial++; stop() }
+  }, [generation])
   const current = routeId(route)
-  return <select className="flow-field route-choice" aria-label="Маршрут чата" value={current} disabled={disabled}
+  const projects = sources?.data.projects ?? []
+  const choice = route.kind === 'question' ? route.project : undefined
+  const available = projects.find(repo => repo.availability === 'available')
+  function select(id: string) {
+    if (id === 'billing-api' && sources?.legacy) return choose({ kind: 'question' })
+    const target = projects.find(project => project.item.id === id && project.availability === 'available')
+    if (sources && target) choose({ kind: 'question', project: { id, revision: target.item.revision, workspace: sources.data.workspace } })
+  }
+  const expired = choice && (!projects.some(repo => repo.item.id === choice.id && choice.revision === repo.item.revision &&
+    repo.availability === 'available') || sources?.data.workspace !== choice.workspace)
+  return <><select className="flow-field route-choice" aria-label="Маршрут чата" value={current} disabled={disabled}
     onChange={event => {
       const value = event.target.value
-      if (value === 'personal' || value === 'design' || value === 'question' || value === 'watch') choose({ kind: value })
+      if (value === 'question' && sources && !sources.legacy && available) select(available.item.id)
+      else if (value === 'personal' || value === 'design' || value === 'question' || value === 'watch') choose({ kind: value })
       else {
         const target = targets?.find(t => routeId(t) === value)
         if (target) choose({ kind: 'process', id: target.id, version: target.version })
@@ -45,15 +72,26 @@ export function RouteSelect({ route, disabled, choose }: {
     {!!targets?.length && <optgroup label="Запустить процесс">{targets.map(t =>
       <option key={routeId(t)} value={routeId(t)}>{t.name} · версия {t.version.revision}</option>)}</optgroup>}
   </select>
+  {route.kind === 'question' && <select className="flow-field project-choice" aria-label="Репозиторий"
+    disabled={!sources || disabled} value={expired ? 'expired' : choice?.id ?? 'billing-api'}
+    onChange={event => select(event.target.value)}>
+    {expired && <option disabled value="expired">{choice.id} · Выберите версию</option>}
+    <option disabled={!sources?.legacy} value="billing-api">billing-api · main</option>
+    {projects.map(({ item, availability }) => <option key={item.id} value={item.id} disabled={availability !== 'available'}>
+      {item.id} · {availability === 'available' ? item.defaultBranch : availability === 'internal' ? 'Нужен внутренний Codex' : 'Недоступен'}
+    </option>)}
+  </select>}</>
 }
 
-function CitationView({ generation, citation }: { generation: number; citation: Citation }) {
+function CitationView({ generation, citation, archive, commit }: {
+  generation: number; citation: Citation; archive?: string; commit?: string
+}) {
   const [source, show] = useState<SourceExcerpt | null>()
   const fragment = useRef<HTMLPreElement>(null)
   useEffect(() => { if (source) fragment.current?.scrollIntoView({ block: 'nearest' }) }, [source])
   async function load() {
     if (source) return show(undefined)
-    try { show(await window.flow!.chat.excerpt({ threadId: 'main', generation, citation })) }
+    try { show(await window.flow!.chat.excerpt({ threadId: 'main', generation, citation, archive, commit })) }
     catch { show(null) }
   }
   return <div className="chat-citation">
@@ -99,20 +137,22 @@ function ChatRun({ id, archive }: { id: string; archive: boolean }) {
   </div>
 }
 
-export function Transcript({ generation, messages, archive = false }: {
-  generation: number; messages: ChatMessage[]; archive?: boolean
+export function Transcript({ generation, messages, archive }: {
+  generation: number; messages: ChatMessage[]; archive?: string
 }) {
   return messages.map((message, index) =>
     <article key={index} data-role={message.role}>
       <strong>{message.role === 'user' ? 'Вы' : message.links?.some(item => item.kind === 'run') ? 'Поток' : 'Codex'}</strong>
       <p>{message.text}</p>
-      {message.references?.map(citation => <CitationView key={citation.file + citation.line} citation={citation} generation={generation} />)}
-      {message.links?.map(item => item.kind === 'run' && <ChatRun key={item.runId} id={item.runId} archive={archive} />)}
+      {message.commit && <small>Коммит · <code>{message.commit.slice(0, 10)}</code></small>}
+      {message.references?.map(citation => <CitationView key={citation.file + citation.line} citation={citation} generation={generation} archive={archive} commit={message.commit} />)}
+      {message.links?.map(item => item.kind === 'run' && <ChatRun key={item.runId} id={item.runId} archive={!!archive} />)}
       {message.links && <WorkflowLinks links={message.links} />}
     </article>)
 }
 
 export function ChatHistory({ generation }: { generation: number }) {
+  const [refresh, reload] = useState(0)
   const [list, setList] = useState<HistoryItem[]>()
   const [archive, setArchive] = useState<Conversation>()
   const [failed, setFailed] = useState(false)
@@ -123,7 +163,14 @@ export function ChatHistory({ generation }: { generation: number }) {
       if (ticket === serial.current) setList(items)
     }, () => { if (ticket === serial.current) setFailed(true) })
     return () => { serial.current++ }
-  }, [generation])
+  }, [generation, refresh])
+  useEffect(() => window.flow?.on('settings.accessChanged', () => {
+    serial.current++
+    setArchive(undefined)
+    setList(undefined)
+    setFailed(false)
+    reload(value => value + 1)
+  }), [])
   async function open(id: string) {
     const ticket = ++serial.current
     setFailed(false)
@@ -136,7 +183,7 @@ export function ChatHistory({ generation }: { generation: number }) {
     {failed && <p role="alert">Не удалось получить историю чата.</p>}
     {archive ? <>
       <div><Button onClick={() => setArchive(undefined)}>Все чаты</Button> {label(archive.route)} · Только чтение</div>
-      <Transcript generation={generation} messages={archive.messages} archive />
+      <Transcript generation={generation} messages={archive.messages} archive={archive.id} />
     </> : <>
       <h2>История чатов</h2>
       {list?.length === 0 && <p>Здесь появятся ваши диалоги.</p>}
