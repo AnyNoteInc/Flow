@@ -97,3 +97,10 @@
 .workflow-help > button { justify-self: start; }
 .workflow-help form input { flex: 1 1 240px; }
 .workflow-help p[role=status] { color: var(--primary); }
+
+.workflow-external {
+  display: grid; gap: 8px; padding: 14px 18px; border-radius: var(--radius-card);
+  background: var(--fill); font: var(--body-medium); overflow-wrap: anywhere;
+}
+.workflow-external h3 { font: var(--label-large); color: var(--primary); }
+.workflow-external ul { margin: 0; padding-inline-start: 20px; }

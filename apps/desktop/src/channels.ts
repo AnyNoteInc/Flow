@@ -59,6 +59,7 @@ export const requestChannels = [
   'workflows.test',
   'workflows.lastTest',
   'workflows.cancelTest',
+  'workflows.edit',
   'workflows.assist',
   'workflows.requestPublication',
   'schedules.list',

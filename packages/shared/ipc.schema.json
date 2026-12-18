@@ -1978,20 +1978,7 @@
               "type": "array",
               "prefixItems": [
                 {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "$ref": "#/$defs/__schema46"
-                    },
-                    "version": {
-                      "$ref": "#/$defs/__schema61"
-                    }
-                  },
-                  "required": [
-                    "id",
-                    "version"
-                  ],
-                  "additionalProperties": false
+                  "$ref": "#/$defs/__schema136"
                 }
               ],
               "items": false,
@@ -2033,6 +2020,80 @@
             },
             "result": {
               "$ref": "#/$defs/__schema7"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "workflows.edit": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/__schema136"
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "cancelled",
+                        "stale",
+                        "unavailable",
+                        "invalid",
+                        "busy"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "const": "changed"
+                    },
+                    "graph": {
+                      "$ref": "#/$defs/__schema44"
+                    },
+                    "version": {
+                      "$ref": "#/$defs/__schema61"
+                    },
+                    "changes": {
+                      "minItems": 1,
+                      "maxItems": 96,
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/$defs/__schema137"
+                      }
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "graph",
+                    "version",
+                    "changes"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
             }
           },
           "required": [
@@ -2133,7 +2194,7 @@
               "maxItems": 1
             },
             "result": {
-              "$ref": "#/$defs/__schema136"
+              "$ref": "#/$defs/__schema138"
             }
           },
           "required": [
@@ -2151,7 +2212,7 @@
             "result": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/__schema137"
+                "$ref": "#/$defs/__schema139"
               }
             }
           },
@@ -2168,7 +2229,7 @@
               "type": "array",
               "prefixItems": [
                 {
-                  "$ref": "#/$defs/__schema137"
+                  "$ref": "#/$defs/__schema139"
                 }
               ],
               "items": false,
@@ -2206,7 +2267,7 @@
                     "$ref": "#/$defs/__schema27"
                   },
                   "expiresAt": {
-                    "$ref": "#/$defs/__schema138"
+                    "$ref": "#/$defs/__schema140"
                   },
                   "id": {
                     "$ref": "#/$defs/__schema5"
@@ -2257,7 +2318,7 @@
                       "$ref": "#/$defs/__schema27"
                     },
                     "expiresAt": {
-                      "$ref": "#/$defs/__schema138"
+                      "$ref": "#/$defs/__schema140"
                     }
                   },
                   "required": [
@@ -2273,7 +2334,7 @@
               "maxItems": 1
             },
             "result": {
-              "$ref": "#/$defs/__schema136"
+              "$ref": "#/$defs/__schema138"
             }
           },
           "required": [
@@ -2304,7 +2365,7 @@
                       "$ref": "#/$defs/__schema27"
                     },
                     "expiresAt": {
-                      "$ref": "#/$defs/__schema138"
+                      "$ref": "#/$defs/__schema140"
                     }
                   },
                   "additionalProperties": false
@@ -2372,7 +2433,7 @@
               "maxItems": 1
             },
             "result": {
-              "$ref": "#/$defs/__schema136"
+              "$ref": "#/$defs/__schema138"
             }
           },
           "required": [
@@ -2426,7 +2487,7 @@
             "result": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/__schema139"
+                "$ref": "#/$defs/__schema141"
               }
             }
           },
@@ -2445,7 +2506,7 @@
             "result": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/__schema139"
+                "$ref": "#/$defs/__schema141"
               }
             }
           },
@@ -2516,6 +2577,7 @@
         "workflows.test",
         "workflows.lastTest",
         "workflows.cancelTest",
+        "workflows.edit",
         "workflows.assist",
         "workflows.requestPublication",
         "schedules.list",
@@ -2761,10 +2823,10 @@
               "type": "object",
               "properties": {
                 "code": {
-                  "$ref": "#/$defs/__schema140"
+                  "$ref": "#/$defs/__schema142"
                 },
                 "message": {
-                  "$ref": "#/$defs/__schema141"
+                  "$ref": "#/$defs/__schema143"
                 }
               },
               "required": [
@@ -5465,6 +5527,27 @@
       "type": "object",
       "properties": {
         "id": {
+          "$ref": "#/$defs/__schema46"
+        },
+        "version": {
+          "$ref": "#/$defs/__schema61"
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "__schema137": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 320
+    },
+    "__schema138": {
+      "type": "object",
+      "properties": {
+        "id": {
           "$ref": "#/$defs/__schema5"
         }
       },
@@ -5473,7 +5556,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema137": {
+    "__schema139": {
       "type": "object",
       "properties": {
         "id": {
@@ -5497,10 +5580,10 @@
       ],
       "additionalProperties": false
     },
-    "__schema138": {
+    "__schema140": {
       "$ref": "#/$defs/__schema34"
     },
-    "__schema139": {
+    "__schema141": {
       "type": "object",
       "properties": {
         "id": {
@@ -5516,7 +5599,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema140": {
+    "__schema142": {
       "type": "string",
       "enum": [
         "FORBIDDEN",
@@ -5526,7 +5609,7 @@
         "INTERNAL_ERROR"
       ]
     },
-    "__schema141": {
+    "__schema143": {
       "type": "string",
       "enum": [
         "Доступ к действию запрещён.",

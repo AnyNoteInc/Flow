@@ -34,12 +34,13 @@ export async function withLab<T>(runtime: Runtime, root: string, signal: AbortSi
     const stop = latch<never>();
     // The child has its own empty profile, single slot, in-memory credentials
     // and no production queue. It cannot start again after an error.
+    let running = false;
     instance = startSidecar({
       runtime, profile, slots: 1, isolated: purpose, bridge: bridge?.credentials,
       vault: { get: async () => undefined, put: async () => {} },
-      onReady: async api => { ready.resolve(api); },
+      onReady: async api => { running = true; ready.resolve(api); },
       onStatus(status) {
-        if (status.state === 'failed' || status.state === 'unavailable') ready.reject(new Error('Lab startup failed'));
+        if (status.state === 'failed' || status.state === 'unavailable') stop.reject(new Error(running ? 'Lab terminated' : 'Lab startup failed'));
       },
     });
     abort = () => { stop.reject(new Error('Lab cancelled')); };

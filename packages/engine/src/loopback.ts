@@ -6,6 +6,7 @@ interface LocalRequest {
   headers: Record<string, string>;
   signal: AbortSignal;
   body?: string;
+  maxBytes?: number;
 }
 export class EngineTimeout extends Error {
   constructor() { super('Local engine timed out'); }
@@ -28,7 +29,7 @@ export async function loopback(url: string, options: LocalRequest): Promise<Resp
         incoming.on('error', reject);
         incoming.on('data', (data: Buffer) => {
           length += data.length;
-          if (length > 4_194_304) incoming.destroy(new Error('Oversized local response'));
+          if (length > (options.maxBytes ?? 4_194_304)) incoming.destroy(new Error('Oversized local response'));
           else chunks.push(data);
         });
         incoming.once('end', () => {

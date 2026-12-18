@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import { sameRevision, workflowDocument, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
+import { sameRevision, workflowDocument, type EditorResult, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
   type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
 import { ArrowRight, Check } from './icons'
 import { Deployment, PublicationRequest } from './publication'
@@ -46,6 +46,7 @@ export function WorkflowPage({ id, run }: Props) {
   const [busy, setBusy] = useState(false)
   const [helping, setHelping] = useState(false)
   const [testRefresh, reloadTest] = useState(0)
+  const [external, setExternal] = useState<EditorResult>()
   const [message, setMessage] = useState('')
   const { record, version, detail, template } = view ?? {}
   const graph = edited ?? version?.graph
@@ -79,7 +80,20 @@ export function WorkflowPage({ id, run }: Props) {
     return () => { ++seq; stops.forEach(stop => stop()) }
   }, [id, run, attempt, dirty, busy, record?.draft?.revision, record?.draft?.digest])
 
+  async function openEditor() {
+    if (!window.flow || !record?.draft || busy || dirty || helping) return
+    setBusy(true)
+    setMessage('')
+    setExternal({ status: 'busy' })
+    try {
+      const result = await window.flow.workflows.edit({ id, version: revisionOf(record.draft) })
+      setExternal(result.status === 'busy' ? { status: 'unavailable' } : result)
+      if (result.status === 'changed') edit(result.graph)
+    } catch { setExternal({ status: 'unavailable' }) }
+    finally { setBusy(false) }
+  }
   function reset() {
+    setExternal(undefined)
     edit(undefined)
     setMessage('')
     refresh(value => value + 1)
@@ -118,6 +132,8 @@ export function WorkflowPage({ id, run }: Props) {
         </div>
         {detail && <a href={workflowLink(id)}>К текущей схеме</a>}
         {editable && graph && <div className="workflow-actions">
+          {record?.draft && !record.conflict && <Button disabled={busy || dirty || helping}
+            onClick={() => void openEditor()}>Открыть в n8n</Button>}
           <Chip role="status">{dirty ? 'Есть несохранённые изменения' : 'Черновик сохранён'}</Chip>
           {dirty && <Button variant="text" onClick={reset} disabled={busy}>Отменить правки</Button>}
           <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}><Check size={18} />Сохранить</Button>
@@ -125,6 +141,17 @@ export function WorkflowPage({ id, run }: Props) {
       </div>
       {template && detail && <p>Для этого прогона версия шаблона не записана. Показана текущая схема PAY-241.
         Статусы относятся к выполненным шагам. <a href={'#/processes?run=' + detail.id}>Открыть шаги прогона</a></p>}
+      {external && external.status !== 'cancelled' && <section className="workflow-external" aria-live="polite">
+        {external.status === 'changed' ? <>
+          <h3>Правки из n8n · Версия {external.version.revision}</h3>
+          <ul>{external.changes.map((line, i) => <li key={i}>{line}</li>)}</ul>
+          <p>Сохраните черновик или отмените правки. Действующая версия останется прежней.</p>
+        </> : <p role={external.status === 'busy' ? 'status' : 'alert'}>{external.status === 'busy'
+          ? 'Открываем изолированную копию. Измените имена, порядок, связи или позиции шагов, сохраните в n8n и закройте окно.'
+          : external.status === 'stale' ? 'Черновик изменился. Правки из n8n не применены.'
+          : external.status === 'invalid' ? 'Редактор вернул неподдерживаемую схему. Сохраните одну цепочку из исходных шагов.'
+          : 'Изолированный редактор недоступен. Проверьте локальный движок и повторите попытку.'}</p>}
+      </section>}
       {record && <Deployment record={record} disabled={busy || dirty} />}
       {record?.conflict && <p role="alert">Изменён файл опубликованной версии. Новые запуски приостановлены.</p>}
       {record?.damagedDraft && <p role="alert">Черновик повреждён. Откройте «Версии», чтобы восстановить его.</p>}
@@ -136,11 +163,11 @@ export function WorkflowPage({ id, run }: Props) {
       </nav>
       {record?.draft && editable && !dirty && !busy && <WorkflowAssistant draft={record.draft} busy={helping}
         setBusy={setHelping} refreshed={() => { reloadTest(n => n + 1); refresh(n => n + 1) }} />}
-      {record?.draft && editable && !helping && graph && record.deployment !== 'applying' && <WorkflowTest key={record.draft.revision + '-' + testRefresh} draft={record.draft} graph={graph}
+      {record?.draft && editable && !helping && !busy && graph && record.deployment !== 'applying' && <WorkflowTest key={record.draft.revision + '-' + testRefresh} draft={record.draft} graph={graph}
         dirty={dirty} changed={tested} />}
-      {record && !helping && <PublicationRequest record={record} report={report} dirty={dirty} />}
+      {record && !helping && !busy && <PublicationRequest record={record} report={report} dirty={dirty} />}
       {tab === 'graph' && (graph || template ? <WorkflowSteps {...{ graph, template, run: detail, selected, pick }}
-        edit={editable && !busy && !helping ? edit : undefined} /> : <p>Откройте «Версии», чтобы выбрать сохранённую схему.</p>)}
+        edit={editable && !busy && !helping && external?.status !== 'changed' ? edit : undefined} /> : <p>Откройте «Версии», чтобы выбрать сохранённую схему.</p>)}
       {tab === 'history' && record && <Versions record={record} restore={rev => void save(rev)}
         disabled={dirty || busy || record.applied?.status === 'archived'} />}
       {tab === 'runs' && <WorkflowRuns id={id} />}

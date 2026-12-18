@@ -142,6 +142,12 @@ export type TemplateTopology = z.infer<typeof templateTopology>;
 
 
 export const workflowTestTarget = z.strictObject({ id: editableWorkflowId, version: graphRevision });
+export const editorResult = z.union([
+  z.strictObject({ status: z.enum(['cancelled', 'stale', 'unavailable', 'invalid', 'busy']) }),
+  z.strictObject({ status: z.literal('changed'), graph: workflowDocument, version: graphRevision,
+    changes: z.array(z.string().min(1).max(320)).min(1).max(96) }),
+]);
+export type EditorResult = z.infer<typeof editorResult>;
 export const workflowTestInput = workflowTestTarget.extend({ testId: z.uuid() });
 export const workflowTestFailure = z.enum(['unavailable', 'stale', 'missingFixture', 'forbidden', 'cancelled',
   'timeout', 'unexpectedStep', 'engine', 'agent', 'busy']);

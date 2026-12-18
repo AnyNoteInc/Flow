@@ -18,3 +18,5 @@ export { EngineTimeout } from './loopback.js';
 export * from './deploy.js';
 
 export * from './inspect.js';
+
+export * from './editor.js';

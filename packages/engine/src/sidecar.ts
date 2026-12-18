@@ -214,7 +214,7 @@ export function startSidecar(options: SidecarOptions) {
           if (Date.now() >= deadline) throw new Error('Startup timeout');
           await delay(200, undefined, { signal });
         }
-        await api.connect(vault, owner, options.isolated === 'test');
+        await api.connect(vault, owner, options.isolated);
         signal.throwIfAborted();
         let applied = initialSlots;
         while (applied !== slots) {

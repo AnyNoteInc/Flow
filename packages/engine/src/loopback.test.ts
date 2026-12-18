@@ -32,7 +32,7 @@ it('does not give a global proxy any requests, engine headers or MCP calls', asy
   try {
     const api = new N8nApi(service.port, 'gate', 'proof', new AbortController().signal);
     await api.connect({ get: async () => undefined, put: async () => {} },
-      { password: 'sample', encryptionKey: 'sample', apiKey: undefined }, true);
+      { password: 'sample', encryptionKey: 'sample', apiKey: undefined }, 'test');
     await api.allowTestWorkflow('sample');
     expect(calls).toBe(0);
   } finally { reset(); proxy.close(); service.close(); }

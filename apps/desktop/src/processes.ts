@@ -1,3 +1,4 @@
+import { workflowEditor } from './editor';
 import { commandReview } from './command-review';
 import { workflowTools } from './workflow-tools';
 import type { WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
@@ -143,6 +144,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }
     },
   });
+  const editor = catalog && workflowEditor(home, runtime, catalog, redactor);
   const tests = catalog && workflowTests({ home, catalog, history: db.graphs, runtime, agent: graphAgent, transcript: TEST_TRANSCRIPT });
   const deploy = catalog && tests && workflowDeployments(db, catalog, tests, queue, (item, stage) => {
     publish('workflows.changed', item);
@@ -217,6 +219,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (!commands || shuttingDown) throw new Error('Unavailable');
       return commands.decide(input);
     },
+    'workflows.edit': target => editor && !shuttingDown ? editor.open(target) : { status: 'unavailable' },
     'workflows.assist': input => {
       const record = drafts().get(input.id);
       if (!sameRevision(input.version, record.draft) || record.conflict || record.applied?.status === 'archived')
@@ -317,6 +320,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (!shuttingDown && automated) void template.refresh();
     },
     screenClosed() {
+      void editor?.close();
       const run = playback.heldBy();
       if (run && !shuttingDown && db.runs.get(run).status === 'running') queue.cancel(run);
     },
@@ -343,7 +347,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       template.disconnect();
       const stopping = sentry?.close();
       sentry = undefined;
-      try { await Promise.allSettled([queue.close(), stopping, tests?.close(), deploy?.close(), inspect?.close()]); }
+      try { await Promise.allSettled([queue.close(), stopping, tests?.close(), deploy?.close(), inspect?.close(), editor?.close()]); }
       finally {
         power.close();
         await Promise.all([checks.close(), bridge?.close()]);
