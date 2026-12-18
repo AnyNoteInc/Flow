@@ -2,6 +2,7 @@ import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool
 import { serverDecision, serverDirectory } from './trust.ts';
 import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
 import { mailCard, mailDecision, mailState } from './mail.ts';
+import { profileQuery, profileRead, profileAction, profileSave, profileDirectory, profileCard, profileRow } from './profiles.ts';
 import { teamList, teamAction, material } from './packages.ts';
 import { memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
@@ -322,6 +323,10 @@ export const requests = {
   'packages.list': { args: z.tuple([memorySession.extend({ project: workflowKey.optional() })]), result: teamList },
   'packages.decide': { args: z.tuple([teamAction]), result: teamList },
   'packages.draft': { args: z.tuple([memorySession.extend({ project: workflowKey.optional(), item: material })]), result: versionedWorkflow },
+  'profiles.list': { args: z.tuple([profileQuery]), result: profileDirectory },
+  'profiles.get': { args: z.tuple([profileRead]), result: profileCard },
+  'profiles.save': { args: z.tuple([profileSave]), result: profileRow },
+  'profiles.review': { args: z.tuple([profileAction]), result: profileRow },
   'memory.codex.status': { args: none, result: memoryStatus },
   'memory.codex.setForThread': { args: z.tuple([id, z.boolean()]), result: done },
   'memory.codex.reset': { args: none, result: done },

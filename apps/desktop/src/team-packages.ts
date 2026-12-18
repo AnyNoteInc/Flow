@@ -103,11 +103,11 @@ export function teamPackages(home: string, db: Storage, owner: (generation?: num
     const repo = project ? projectLayer(project) : { items: [], errors: [] };
     const result = resolveLayers([...builtinProfiles(), ...found.entries, ...local.items, ...repo.items], project);
     return { items: result.items, teams: found.teams,
-      errors: [...found.errors, ...local.errors, ...repo.errors, ...result.errors].slice(0, 200) };
+      errors: [...found.errors, ...local.errors, ...repo.errors, ...result.errors] };
   }
   function view(actor: string, project?: string) {
     const { items, teams, errors } = sources(actor, project);
-    return teamList.parse({ teams, errors, selected: items.map(item => item.info) });
+    return teamList.parse({ teams, errors: errors.slice(0, 200), selected: items.map(item => item.info) });
   }
   function servers(actor: string) {
     const { entries, errors } = collect(actor);

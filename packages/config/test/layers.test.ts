@@ -61,3 +61,19 @@ it('pins checked package copies and refuses tampered backups or linked files', (
   symlinkSync(join(home, 'backups/package-' + digest + '.json'), link);
   expect(() => teamSnapshot(home, teamFingerprint([]))).toThrow();
 });
+
+it('requires review of nested executable attachments and rejects bidirectional control text', async () => {
+  const { scriptedSkill } = await import('../src/layers.js');
+  const root = make();
+  for (const [path, value] of [['assets/check.sh', 'exit 0'], ['references/Scripts/help.md', 'Demo'],
+    ['assets/data.txt', '#!/bin/sh'], ['references/note.md', 'Demo\u202e!']] as const) {
+    const base = join(root, 'skills/demo');
+    rmSync(base, { recursive: true, force: true });
+    mkdirSync(join(base, path.split('/').slice(0, -1).join('/')), { recursive: true });
+    writeFileSync(join(base, 'SKILL.md'), '---\nname: demo\ndescription: Test\n---\nDemo.');
+    writeFileSync(join(base, path), value);
+    const layer = readLayer(root, { kind: 'user' }, credentialLiteral);
+    if (path.endsWith('note.md')) expect(layer.errors).toHaveLength(1);
+    else expect(scriptedSkill(layer.items[0]!.files)).toBe(true);
+  }
+});

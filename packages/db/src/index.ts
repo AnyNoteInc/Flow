@@ -134,7 +134,7 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
       },
       toolActions: toolActions(flow, mode),
       packages: (owner: string) => teamPackages(flow, mode, owner),
-      confirmations: (owner: string, kind: Parameters<typeof confirmations>[3]) => confirmations(flow, mode, owner, kind),
+      confirmations: (owner: string, kind: Parameters<typeof confirmations>[3], context?: string) => confirmations(flow, mode, owner, kind, context),
       mail: mailReviews(flow, runs), memory: processMemoryStore(flow, mode), chats: conversationStore(flow, mode),
       watchRequests: watchProposals(flow, mode, () => publications.rights('watch')),
       notices, watches: watchStore(flow, mode, notices.insert),

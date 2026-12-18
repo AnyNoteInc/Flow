@@ -27,8 +27,6 @@ export function FileSources({ group, api }: { group: SettingsGroup; api: FlowApi
     {rows.length ? <ul className="settings-files">{rows.map(([name, state]) =>
       <li key={name + ' ' + state}><code>{name}</code><span>{state}</span></li>)}</ul> :
       <p className="preference-caption">В этой группе пока нет пользовательских файлов.</p>}
-    {group !== 'workflows' && <p className="preference-caption">Добавление и подтверждение новых {group === 'agents'
-      ? 'профилей и скиллов' : group === 'packages' ? 'наборов команды' : 'внешних серверов'} запланировано на этап 3.</p>}
   </>
 }
 

@@ -11,7 +11,7 @@ export const layerView = z.strictObject({
   selected: z.array(material).max(4096), errors: z.array(sourceIssue).max(200),
 });
 export const teamFile = z.strictObject({
-  path: sourceKey, text: z.string().max(65536), directory: z.boolean(),
+  path: sourceKey, fingerprint: digest.optional(), executable: z.boolean().optional(), text: z.string().max(65536), directory: z.boolean(),
 });
 export const teamFiles = z.array(teamFile).max(128).refine(rows =>
   new Set(rows.map(row => row.path.toLowerCase())).size === rows.length &&

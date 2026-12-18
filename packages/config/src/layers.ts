@@ -4,6 +4,7 @@ import {
   agentHeader, agentRoles, secretRef, digest, externalServerName, material, serverFile, skillHeader, sourceKey, teamFiles, workflowDocument, workflowKey,
   type Material, type SourceIssue, type SourceOrigin, type TeamFile, type WorkflowDocument,
 } from '@flow/shared';
+import { activeWrites } from './profile-writes.js';
 import { errorLine, parseFile } from './parser.js';
 import { checkedText, sourceDigest, type ServerSource } from './server-sources.js';
 
@@ -20,7 +21,7 @@ export function checkedFolder(path: string) {
 }
 export function listFolder(path: string, max = 128) {
   checkedFolder(path);
-  const children = readdirSync(path).filter(name => name !== '.DS_Store').sort(sort);
+  const children = readdirSync(path).filter(name => name !== '.DS_Store' && !activeWrites.has(join(path, name))).sort(sort);
   if (children.length > max) throw new Error('Directory exceeds limit');
   return children;
 }
@@ -37,16 +38,17 @@ export function readMaterial(root: string, path: string): TeamFile[] {
   function visit(relative: string, depth: number) {
     if (depth > 5 || files.length >= 128) throw new Error('Material exceeds limit');
     const name = join(root, sourceKey.parse(relative));
-    const directory = lstatSync(name).isDirectory();
+    const stat = lstatSync(name);
+    const directory = stat.isDirectory();
     if (directory) {
       if (!relative.startsWith('skills/')) throw new Error('Unexpected directory');
-      files.push({ path: relative, text: '', directory });
+      files.push({ path: relative, text: '', directory, fingerprint: sourceDigest(JSON.stringify([stat.dev, stat.ino, stat.birthtimeMs])) });
       for (const child of listFolder(name)) visit(relative + '/' + child, depth + 1);
     } else {
-      const { text } = checkedText(root, relative);
+      const { text, fingerprint } = checkedText(root, relative);
       bytes += Buffer.byteLength(text);
       if (bytes > 524288) throw new Error('Material exceeds limit');
-      files.push({ path: relative, text, directory });
+      files.push({ path: relative, text, directory, fingerprint, executable: !!(stat.mode & 0o111) });
     }
   }
   visit(path, 0);
@@ -65,10 +67,15 @@ function scrubReferences(value: string) {
   return value.replace(/[\w.-]+[ \t]*=[ \t]*(["'])\$\{secret:[\p{L}\p{N}_.-]+\}\1/gu, 'reference');
 }
 
+export function scriptedSkill(files: TeamFile[]) {
+  return files.some(file => file.path.split('/').slice(2).some(name => name.toLowerCase() === 'scripts') ||
+    !file.directory && (!!file.executable || file.text.trimStart().startsWith('#!') || !/\.(md|txt|csv|json|ya?ml)$/i.test(file.path)));
+}
+
 export function parseMaterial(origin: SourceOrigin, files: TeamFile[], sensitive: (value: string) => boolean, version = ''): LayerItem {
   const first = files[0]!;
   const [area, file] = first.path.split('/');
-  if (!file || files.some(entry => sensitive(entry.path) || entry.text.includes('\0') ||
+  if (!file || files.some(entry => sensitive(entry.path) || /[\0\u202a-\u202e\u2066-\u2069]/u.test(entry.text) ||
     sensitive(area === 'mcp' ? scrubReferences(entry.text) : entry.text)))
     throw new Error('Invalid material');
   const path = layerPath(origin, first.path);

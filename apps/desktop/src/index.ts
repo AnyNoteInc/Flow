@@ -5,6 +5,7 @@ import { serverTrust, type ServerTrust } from './server-trust';
 import { projectWorkspaces, type ProjectWorkspaces } from './project-workspaces';
 import { prepareWorkspace } from '@flow/engine';
 import { maintenance } from './maintenance';
+import { profileService, type ProfileService } from './profiles';
 import { teamPackages, type TeamPackages } from './team-packages';
 import { processMemories } from './process-memory';
 import { localProject } from './access';
@@ -90,6 +91,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   let storage: Storage | undefined;
   let servers: ServerTrust | undefined;
   let teams: TeamPackages | undefined;
+  let profiles: ProfileService | undefined;
   let external: ExternalTools | undefined;
   let projects: ProjectWorkspaces | undefined;
   let processes: Awaited<ReturnType<typeof createProcesses>> | undefined;
@@ -129,13 +131,31 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     const confirmed = new Set(servers.scan(owner).items.filter(item => item.status === 'approved').map(item => item.path));
     for (const team of teams?.collect(owner).teams ?? [])
       if (!team.damaged && team.state === 'approved') confirmed.add('packages/' + team.name);
+    if (profiles) {
+      const { entries, errors } = profiles.catalog(owner);
+      for (const { row } of entries) {
+        if (row.origin.kind === 'built-in') continue;
+        const path = row.kind === 'skill' ? row.path + '/SKILL.md' : row.path;
+        if (row.status === 'plain' || row.status === 'approved') confirmed.add(path);
+        else {
+          report.loaded = report.loaded.filter(item => item !== path);
+          if (!report.pending.includes(path)) report.pending.push(path);
+        }
+      }
+      for (const { path, line, message } of errors) if (!report.errors.some(item => item.path === path))
+        report.errors.push({ path, line, message });
+    }
     report.pending = report.pending.filter(path => !confirmed.has(path));
-    report.loaded.push(...confirmed);
+    report.loaded.push(...[...confirmed].filter(path => !report.loaded.includes(path)));
     report.loaded.sort();
     return report;
   }
   const config = createConfigService(home, () => {
-    const report = configReport();
+    let report;
+    try { report = configReport(); } catch {
+      report = config.report();
+      report.errors.push({ path: '.', message: 'Не удалось повторно проверить источники.' });
+    }
     try { agent?.rebuild(); } catch {
       logs.log('error', 'profile.failed', 'Не удалось обновить профиль Codex');
       report.errors.push({ path: 'state/codex', message: 'Не удалось обновить профиль Codex.' });
@@ -352,6 +372,11 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       publish('mcp.changed', null);
       publish('config.changed', configReport());
     }, gateway?.endpoint ? serverPeer(gateway.upstream, redactor, trainingSecrets) : undefined, teams);
+    if (teams) profiles = profileService(home, db, agent.owner, teams, redactor, () => {
+      processes?.profilesChanged();
+      tools?.refresh();
+      publish('config.changed', configReport());
+    });
     if (servers) external = externalTools({
       home, db, servers, owner: agent.owner, redactor,
       current: subject => !!agent?.activeSubject(subject) && !!gateway?.available() && !shutdown.exiting(),
@@ -374,7 +399,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       home, logs, vault, ...processes.engine,
       publish: status => publish('engine.changed', status),
     });
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...upkeep.handlers, ...teams?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     dailyBackup = setInterval(() => {
       upkeep?.collect();
       activity?.daily();

@@ -6,6 +6,8 @@ import { watch } from 'chokidar';
 import { credentialLiteral, type ConfigReport } from '@flow/shared';
 import { issueWorkflowPath } from './workflows.js';
 import { prepareHome, sources } from './home.js';
+import { readMaterial, scriptedSkill } from './layers.js';
+import { pinnedDirectory } from './server-sources.js';
 import { errorLine, parseFile } from './parser.js';
 
 type Loaded = ReturnType<typeof parseFile>;
@@ -64,8 +66,10 @@ function scan(home: string, previous: ReadonlyMap<string, Loaded>) {
           if (dir === 'packages') pending.push(path);
           if (dir === 'skills') {
             // Even an empty scripts directory requires explicit review.
-            const scripts = readdirSync(join(home, path)).some(name => name.toLowerCase() === 'scripts');
-            read(path + '/SKILL.md', scripts);
+            try {
+              const scripts = scriptedSkill(readMaterial(pinnedDirectory(home)(), path));
+              read(path + '/SKILL.md', scripts);
+            } catch { errors.push({ path, message: 'Проверьте состав скилла и права на его файлы.' }); }
           }
         } else if (dir === 'agents' && path.endsWith('.md')) read(path);
         else if (dir === 'mcp' && path.toLowerCase().endsWith('.toml')) read(path, true);
@@ -151,3 +155,5 @@ export * from './training-project.js';
 export * from './server-sources.js';
 
 export * from './layers.js';
+
+export * from './profile-files.js';

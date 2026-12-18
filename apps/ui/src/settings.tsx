@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, FolderOpen, Laptop, Moon, Search, Sun, Trash2 } from './icons'
 import { Button, Card, Field } from '@flow/design-system'
+import { ProfileEditor } from './profile-editor'
 import { TeamSettings } from './team-settings'
 import { AccessPanel, accessGroups } from './access-settings'
 import { ObservationSettings, DataSettings } from './data-settings'
@@ -106,6 +107,7 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
             </fieldset>
           )}
           {section.id === 'general' && <GeneralSettings value={values.general} {...props} />}
+          {section.id === 'agents' && <ProfileEditor />}
           {(section.id === 'codex' || section.id === 'agents') &&
             <RoleSettings value={values.codex} instructions={section.id === 'agents'} {...props} />}
           {section.id === 'codex' && <>
