@@ -26,3 +26,5 @@ export * from './watches.js';
 export * from './preferences.js';
 
 export * from './access.js';
+
+export type { LogIndex, IndexedLog, LogOffset } from './log-search.js';

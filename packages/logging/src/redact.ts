@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { authPattern, authValue, hasAuthValue, credentialQuery, decodeEscapes, privateKeyPattern, sensitiveKey, tokenPattern, userInfoPattern } from '@flow/shared';
 
 const mask = '[скрыто]';
-const privateKey = /cookie|screenshot|base64/i;
+const privateKey = /cookie|screenshot|base64|^(?:frame|image|thumbnail|resumeUrl)$/i;
 // Do not turn typed declarations in patches into credentials. Keep the colon
 // exception narrow: a quoted value or an assignment is still sensitive.
 const pair = /(["']?\b([\w-]{1,160})["']?[ \t]*(?:=|:(?![ \t]*(?:string|number|boolean|unknown|never|any)(?:\[\])?[ \t]*(?:[;,})]|\r?\n|$)))[ \t]*)(?=\S)/gi;
@@ -31,6 +32,8 @@ function encoded(input: string) {
 
 export function createRedactor() {
   const known = new Set<string>();
+  const listeners = new Set<() => void>();
+  let revision = 'rules-2';
   function protectedValue(input: string) {
     if (!input.includes('%') || !known.size) return false;
     try {
@@ -52,7 +55,7 @@ export function createRedactor() {
   }
 
   function text(input: string, maxLength = 4096) {
-    if (input.length > maxLength || privateUrl(input) || encoded(input)) return mask;
+    if (input.length > maxLength || /iVBORw0KGgo|\/9j\/4AAQSkZJRg/.test(input) || privateUrl(input) || encoded(input)) return mask;
     let result = input;
     for (const value of longestFirst) result = result.replaceAll(value, mask);
     if (protectedValue(result)) return mask;
@@ -81,13 +84,20 @@ export function createRedactor() {
   }
 
   return {
-    text, clean, containsSecret,
+    text, clean, containsSecret, revision: () => revision,
+    onChange(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     protect(value: string) {
-      if (!value) return;
+      if (!value || known.has(value)) return;
       known.add(value);
       known.add(JSON.stringify(value).slice(1, -1));
       try { known.add(encodeURIComponent(value)); } catch { /* Not a valid URL component. */ }
       longestFirst = [...known].sort((a, b) => b.length - a.length);
+      // This stamp enters SQLite. It must neither encode a secret nor collide across vaults.
+      revision = randomUUID();
+      for (const listener of listeners) listener();
     },
   };
 }

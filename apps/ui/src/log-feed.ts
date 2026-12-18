@@ -8,6 +8,8 @@ export const logKey = (line: LogLine) => line.session + ':' + (line.seq ?? line.
 function matches(line: LogLine, filter: LogQuery) {
   if (filter.kind === 'run' && line.run !== filter.source) return false
   if (filter.kind === 'thread' && line.thread !== filter.source) return false
+  if (filter.kind === 'process' && filter.source !== line.source) return false
+  if (filter.seq && filter.seq !== line.seq) return false
   if (filter.run && filter.run !== line.run) return false
   if (filter.thread && filter.thread !== line.thread) return false
   if (filter.emitter && filter.emitter !== line.source) return false
@@ -18,7 +20,7 @@ function matches(line: LogLine, filter: LogQuery) {
 }
 
 async function sources(api: Api) {
-  return (await Promise.all((['session', 'run', 'thread'] as const).map(kind => api.logs.list({ kind })))).flat()
+  return (await Promise.all((['session', 'run', 'thread', 'process'] as const).map(kind => api.logs.list({ kind })))).flat()
 }
 
 // Subscribe before reading. An appended event may already be present in the
@@ -49,7 +51,7 @@ export function observeLog(api: Api, filter: LogQuery, limit: number, includeSou
     }
   }
   const stop = filter.kind === 'run' ? api.on('run.log', append)
-    : filter.kind === 'thread' || filter.source === 'current' ? api.on('log.append', append) : undefined
+    : filter.kind === 'thread' || filter.kind === 'process' || filter.source === 'current' || filter.source === 'all' ? api.on('log.append', append) : undefined
 
   async function read() {
     let cursor: string | undefined

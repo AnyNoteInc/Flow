@@ -67,7 +67,7 @@ export function startEngine(options: Options) {
       recovering: 'Перезапускаем движок процессов', failed: 'Не удалось запустить движок процессов', stopped: 'Движок процессов остановлен',
     };
     logs.log(severity, 'engine.' + next.state, message[next.state], {
-      data: { version: next.version, slots: next.slots, reason: next.reason ?? null },
+      source: 'n8n', data: { version: next.version, slots: next.slots, reason: next.reason ?? null },
     });
   }
 

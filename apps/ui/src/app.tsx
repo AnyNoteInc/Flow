@@ -90,7 +90,8 @@ export function App() {
           {route.id === 'processes' && workflow && !test && <Suspense fallback={<p>Открываем схему…</p>}><WorkflowPage key={workflow + ':' + params.get('run')} id={workflow} run={params.get('run')} /></Suspense>}
           {route.id === 'processes' && !workflow && <Processes selected={params.get('run') ?? undefined}
             log={params.get('tab') === 'log'} step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} />}
-          {route.id === 'logs' && <Logs key={thread} thread={thread} />}
+          {route.id === 'logs' && <Logs key={hash} thread={thread} session={params.get('session') ?? undefined}
+            sequence={Number(params.get('seq')) || undefined} />}
           {route.id === 'settings' && <Settings {...preferences} account={account.account} />}
           {route.id === 'chat' && <Chat {...account} />}
           {route.id === 'connections' && <Connections {...account} />}

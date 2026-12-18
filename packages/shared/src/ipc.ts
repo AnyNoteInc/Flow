@@ -141,11 +141,12 @@ const activityReport = z.strictObject({
 });
 
 const logLevel = z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']);
-const logSource = z.strictObject({ id, updatedAt: timestamp.optional(), kind: z.enum(['session', 'run', 'thread', 'process']) });
+const logSource = z.strictObject({ id, updatedAt: timestamp.optional(), archived: z.boolean().optional(), kind: z.enum(['session', 'run', 'thread', 'process']) });
 const logListFilter = logSource.pick({ kind: true }).partial();
 export const logQuery = z.strictObject({
   source: id,
-  kind: z.enum(['session', 'run', 'thread']).optional(),
+  kind: logSource.shape.kind.optional(),
+  seq: z.int().positive().optional(),
   run: z.uuid().optional(),
   thread: z.uuid().optional(),
   emitter: id.optional(),
@@ -295,7 +296,7 @@ export const requests = {
   'activity.query': { args: z.tuple([activityQuery]), result: activityReport },
   'logs.list': { args: z.tuple([logListFilter.optional()]), result: z.array(logSource) },
   'logs.query': { args: z.tuple([logQuery]), result: z.array(logLine) },
-  'logs.exportForSupport': { args: byId, result: text },
+  'logs.exportForSupport': { args: z.tuple([z.union([z.literal('current'), z.uuid()])]), result: z.string().regex(/^logs\/support\/[0-9a-f-]{36}-[0-9a-f-]{36}\.tar\.gz$/) },
   'inbox.commands': { args: none, result: z.array(commandCard) },
   'inbox.retryCommand': { args: z.tuple([z.uuid()]), result: commandCard },
   'inbox.decideCommand': { args: z.tuple([commandDecision]), result: commandCard },

@@ -47,3 +47,7 @@
   .log-book li { grid-template-columns: auto minmax(0, 1fr); }
   .log-book details:not([open]) { grid-row: auto; grid-column: 1/-1; }
 }
+
+.log-export { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; padding: 12px; background: var(--fill); border-radius: var(--radius-control); }
+.log-book .log-export[role=alert] { color: var(--error); }
+.log-book .thread-link { margin-right: 14px; }

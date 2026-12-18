@@ -100,3 +100,19 @@ describe('log subscriptions', () => {
     expect(f.fail).not.toHaveBeenCalled()
   })
 })
+
+it('streams only the selected service and allows a tail spanning all sessions', async () => {
+  vi.useFakeTimers()
+  try {
+    const scoped = feed({ source: 'engine', kind: 'process' })
+    const all = feed({ source: 'all' })
+    await vi.runAllTimersAsync()
+    for (const f of [scoped, all]) {
+      f.send(row(1))
+      f.send(row(2, { source: 'core' }))
+      f.close()
+    }
+    expect(scoped.publish.mock.lastCall?.[0].lines.map(line => line.seq)).toEqual([1])
+    expect(all.publish.mock.lastCall?.[0].lines.map(line => line.seq)).toEqual([2, 1])
+  } finally { vi.useRealTimers() }
+})

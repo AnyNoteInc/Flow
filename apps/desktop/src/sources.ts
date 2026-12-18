@@ -39,6 +39,9 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
       if (reply.type === 'error') request.accept(undefined, reply.retryAfterSeconds);
       else {
         if (!matchesRecording(request, reply.page)) return stop();
+        logs.log('info', 'connector.checked', 'Получена страница событий', {
+          source: 'connectors', data: { source: request.source, count: reply.page.issues.length + reply.page.changes.length },
+        });
         request.accept(reply.page);
       }
     });

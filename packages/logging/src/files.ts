@@ -1,71 +1,52 @@
-import { constants, type Stats } from 'node:fs';
-import { lstat, mkdir, open, readdir, unlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, rename, unlink, writeFile } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
-import { events, logQuery, runId, type LogLine, type LogQuery, type LogSource } from '@flow/shared';
+import { events, logQuery, runId, type LogIndex, type LogLine, type LogQuery, type LogSource } from '@flow/shared';
+import { directory, regular, unchanged, service, group, segments, readSegment, entries, indexed, decodeAt, stamp,
+  type Kind, type Segment } from './segments.js';
 import type { Redactor } from './redact.js';
 
 const compress = promisify(gzip);
 const dayMs = 86_400_000;
-const sessionName = /^(\d{4}-\d{2}-\d{2})_([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:\.(\d+))?\.jsonl$/;
-const scopeName = /^([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?:\.([1-9][0-9]{0,7}))?\.jsonl$/;
-const group = { session: 'sessions', run: 'runs', thread: 'codex' } as const;
-type Kind = keyof typeof group;
-const processName = /^\d{4}-\d{2}-\d{2}(?:\.\d+)?\.log$/;
-const service = /^[a-z][a-z0-9-]{0,63}$/;
-const maxRead = 16 * 1024 * 1024;
+const kinds = Object.keys(group) as Kind[];
 
-async function directory(home: string, ...segments: string[]) {
-  let path = home;
-  for (const part of ['', 'logs', ...segments]) {
-    path = join(path, part);
-    if (!(await lstat(path)).isDirectory()) throw new Error('Недоступная папка журналов.');
-  }
-  return path;
-}
-
-async function regular(file: string) {
-  const stats = await lstat(file);
-  if (!stats.isFile() || stats.nlink !== 1) throw new Error('Небезопасный файл журнала.');
-  return stats;
-}
-
-function unchanged(before: Stats, after: Stats) {
-  return after.isFile() && after.nlink === 1 && before.dev === after.dev && before.ino === after.ino &&
-    before.size === after.size && before.mtimeMs === after.mtimeMs;
-}
-
-async function append(path: string, value: string) {
+async function append(path: string, content: () => string) {
   const flags = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0);
   const handle = await open(path, flags, 0o600);
   try {
     const stats = await handle.stat();
     if (!stats.isFile() || stats.nlink !== 1) throw new Error('Небезопасный файл журнала.');
+    const value = content();
     await handle.writeFile(value);
-  } finally {
-    await handle.close();
-  }
+    const after = await handle.stat();
+    if (after.nlink !== 1 || after.size !== stats.size + Buffer.byteLength(value)) throw new Error('Журнал изменён.');
+    return { stats, after };
+  } finally { await handle.close(); }
 }
 
 export function logFiles(home: string, session: string, maxBytes: number, redactor: Redactor) {
   const parts = new Map<string, number>();
   const days = new Map<string, string>();
+  let index: LogIndex | undefined;
+
   async function write(line: LogLine, json: string) {
     const day = line.ts.slice(0, 10);
     const folder = await directory(home, 'sessions');
-    await rotate(join(folder, day + '_' + session), 'jsonl', json);
-    if (line.run) await scoped('run', line.run, day, json);
-    if (line.thread) await scoped('thread', line.thread, day, json);
+    await rotate(join(folder, day + '_' + session), 'jsonl', json, line);
+    if (line.run) await scoped('run', line.run, day, json, line);
+    if (line.thread) await scoped('thread', line.thread, day, json, line);
     if (line.source !== 'core' && service.test(line.source)) {
       const root = await directory(home, 'processes');
       await mkdir(join(root, line.source), { recursive: true, mode: 0o700 });
       const dir = await directory(home, 'processes', line.source);
-      await rotate(join(dir, day), 'log', json);
+      await rotate(join(dir, day), 'log', json, line);
     }
   }
 
-  async function scoped(kind: 'run' | 'thread', value: string, day: string, json: string) {
+  async function scoped(kind: 'run' | 'thread', value: string, day: string, json: string, line: LogLine) {
     const id = runId.parse(value);
     const folder = await directory(home, group[kind]);
     const stem = join(folder, id);
@@ -74,20 +55,15 @@ export function logFiles(home: string, session: string, maxBytes: number, redact
       // for each new run or thread keeps its canonical <uuid>.jsonl name.
       let last = parts.get(stem) ?? -1;
       if (last < 0) {
-        for (const name of await readdir(folder)) {
-          const match = scopeName.exec(name);
-          if (match?.[1] !== id) continue;
-          await regular(join(folder, name));
-          last = Math.max(last, Number(match[2] ?? 0));
-        }
+        for (const file of await segments(home, kind, id)) last = Math.max(last, file.part);
       }
       parts.set(stem, last + 1);
       days.set(stem, day);
     }
-    await rotate(stem, 'jsonl', json);
+    await rotate(stem, 'jsonl', json, line);
   }
 
-  async function rotate(stem: string, extension: string, json: string) {
+  async function rotate(stem: string, extension: string, json: string, line: LogLine) {
     let part = parts.get(stem) ?? 0;
     for (;;) {
       const path = stem + (part ? '.' + part : '') + '.' + extension;
@@ -96,7 +72,13 @@ export function logFiles(home: string, session: string, maxBytes: number, redact
         throw error;
       });
       if (!size || size + Buffer.byteLength(json) <= maxBytes) {
-        await append(path, json);
+        const clean = () => events['log.append'].parse(redactor.clean(line));
+        const { stats, after } = await append(path, () => JSON.stringify(clean()) + '\n');
+        if (index) {
+          const key = relative(join(home, 'logs'), path).split(sep).join('/');
+          const revision = redactor.revision();
+          index.append(key, stats.size ? stamp(stats, revision) : undefined, stamp(after, revision), indexed(clean(), stats.size));
+        }
         parts.set(stem, part);
         return;
       }
@@ -104,28 +86,51 @@ export function logFiles(home: string, session: string, maxBytes: number, redact
     }
   }
 
-  async function files(kind: Kind, only?: string) {
-    const folder = await directory(home, group[kind]);
-    const result = [];
-    for (const entry of await readdir(folder, { withFileTypes: true })) {
-      const match = (kind === 'session' ? sessionName : scopeName).exec(entry.name);
-      if (!match || !entry.isFile()) continue;
-      const [, day, id, part] = kind === 'session' ? match : ['', '', match[1], match[2]];
-      if (!id || (only && only !== id) || !runId.safeParse(id).success) continue;
-      const path = join(folder, entry.name);
-      const stat = await regular(path);
-      result.push({ path, id, part: Number(part ?? 0), day: day ?? '', date: stat.mtime });
+  async function list(kind: Kind = 'session'): Promise<LogSource[]> {
+    const latest = new Map<string, LogSource>();
+    for (const { id, stat, archived } of await segments(home, kind)) {
+      const current = latest.get(id);
+      const updatedAt = stat.mtime.toISOString();
+      if (!current || (current.archived && !archived) || (!!current.archived === archived && updatedAt > current.updatedAt!)) {
+        latest.set(id, { id, updatedAt, kind, ...(archived && { archived: true }) });
+      }
     }
-    return result.sort((a, b) => b.day.localeCompare(a.day) || b.part - a.part);
+    return [...latest.values()].sort((a, b) => a.id === session ? -1 : b.id === session ? 1 :
+      Number(!!a.archived) - Number(!!b.archived) || b.updatedAt!.localeCompare(a.updatedAt!));
   }
 
-  async function list(kind: Kind = 'session'): Promise<LogSource[]> {
-    const latest = new Map<string, Date>();
-    for (const { id, date } of await files(kind)) {
-      if ((latest.get(id)?.getTime() ?? 0) < date.getTime()) latest.set(id, date);
+  async function allFiles() {
+    return (await Promise.all(kinds.map(kind => segments(home, kind)))).flat();
+  }
+  async function refresh(file: Segment) {
+    if (!index || index.fresh(file.key, stamp(file.stat, redactor.revision()))) return;
+    const bytes = await readSegment(home, file);
+    const rows = Array.from(entries(bytes, file, redactor), ({ line, offset }) => indexed(line, offset));
+    index.replace(file.key, stamp(file.stat, redactor.revision()), rows);
+    return bytes;
+  }
+  async function rebuild(target: LogIndex | undefined = index) {
+    if (!target) return;
+    index = target;
+    const files = await allFiles();
+    target.keep(new Set(files.map(file => file.key)));
+    for (const file of files) await refresh(file);
+  }
+
+  async function* read(file: Segment, needle?: string) {
+    if (index && needle && [...needle].length >= 3 && !needle.includes('\0')) {
+      const fresh = await refresh(file);
+      const hits = index.matches(file.key, needle);
+      if (!hits.length) return;
+      const bytes = fresh ?? await readSegment(home, file);
+      for (const { offset, digest } of hits) {
+        const line = decodeAt(bytes, offset, file, redactor);
+        if (line && indexed(line, offset).digest === digest) yield line;
+      }
+    } else {
+      // One- and two-character substrings have no trigrams.
+      for (const { line } of entries(await readSegment(home, file), file, redactor)) yield line;
     }
-    return [...latest].sort(([a, x], [b, y]) => a === session ? -1 : b === session ? 1 : y.getTime() - x.getTime())
-      .map(([id, date]) => ({ id, updatedAt: date.toISOString(), kind }));
   }
 
   async function query(input: LogQuery): Promise<LogLine[]> {
@@ -134,82 +139,75 @@ export function logFiles(home: string, session: string, maxBytes: number, redact
     const needle = filter.text?.toLowerCase();
     const kind = filter.kind ?? 'session';
     const id = kind === 'session' && filter.source === 'current' ? session : filter.source;
-    if (!runId.safeParse(id).success) return [];
+    const all = kind === 'session' && id === 'all';
+    if (!all && !(kind === 'process' ? service.test(id) : runId.safeParse(id).success)) return [];
     let seek = filter.cursorSession && filter.cursor ? filter.cursorSession + ':' + filter.cursor : undefined;
     const cursor = !seek && filter.cursor ? Number(filter.cursor) : Infinity;
-    // Look up IDs from the directory listing. Renderer strings are never joined into paths.
-    for (const file of await files(kind, id)) {
-      const handle = await open(file.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-      try {
-        const stats = await handle.stat();
-        if (!stats.isFile() || stats.nlink !== 1 || stats.size > maxRead) continue;
-        for (const raw of (await handle.readFile('utf8')).trimEnd().split('\n').reverse()) {
-          let entry;
-          try { entry = events['log.append'].safeParse(JSON.parse(raw)); } catch { continue; }
-          if (!entry.success) continue;
-          const clean = events['log.append'].safeParse(redactor.clean(entry.data));
-          if (!clean.success) continue;
-          const line = clean.data;
-          if (line[kind] !== id) continue;
-          if (seek) {
-            if (line.session + ':' + line.seq === seek) seek = undefined;
-            continue;
-          }
-          if ((line.seq ?? 0) >= cursor || (filter.level && line.level !== filter.level)) continue;
-          if (filter.run && line.run !== filter.run) continue;
-          if (filter.thread && line.thread !== filter.thread) continue;
-          if (filter.emitter && line.source !== filter.emitter) continue;
-          if (filter.repo && line.data?.repo !== filter.repo) continue;
-          if (filter.workflowId && line.data?.workflowId !== filter.workflowId) continue;
-          if (needle && !JSON.stringify(line).toLowerCase().includes(needle)) continue;
-          rows.push(line);
-          if (rows.length >= 300) return rows;
+    const seen = new Set<string>();
+    for (const file of await segments(home, kind, all ? undefined : id)) {
+      for await (const line of read(file, needle)) {
+        const key = line.session + ':' + line.seq;
+        if (seek) {
+          if (key === seek) seek = undefined;
+          continue;
         }
-      } finally { await handle.close(); }
+        if ((line.seq ?? 0) >= cursor || (filter.level && line.level !== filter.level)) continue;
+        if (filter.seq && line.seq !== filter.seq) continue;
+        if (filter.run && line.run !== filter.run) continue;
+        if (filter.thread && line.thread !== filter.thread) continue;
+        if (filter.emitter && line.source !== filter.emitter) continue;
+        if (filter.repo && line.data?.repo !== filter.repo) continue;
+        if (filter.workflowId && line.data?.workflowId !== filter.workflowId) continue;
+        if (needle && !JSON.stringify(line).toLowerCase().includes(needle)) continue;
+        if (line.seq && seen.has(key)) continue;
+        seen.add(key);
+        rows.push(line);
+        if (rows.length >= 300) return rows;
+      }
     }
     return rows;
   }
 
-  async function prune(now: Date, retentionDays: number) {
-    const archive = await directory(home, 'archive');
-    const cutoff = now.getTime() - retentionDays * dayMs;
-    async function archiveFrom(folder: string, prefix: string, pattern: RegExp) {
-      for (const entry of await readdir(folder, { withFileTypes: true })) {
-        if (!entry.isFile() || !pattern.test(entry.name)) continue;
-        const path = join(folder, entry.name);
-        const stat = await regular(path);
-        if (stat.mtimeMs >= cutoff || stat.size > maxRead) continue;
-        const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-        try {
-          if (!unchanged(stat, await handle.stat())) continue;
-          const compressed = await compress(await handle.readFile());
-          await directory(home, 'archive');
-          await writeFile(join(archive, prefix + entry.name + '.gz'), compressed, { flag: 'wx', mode: 0o600 });
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue;
-          throw error;
-        } finally { await handle.close(); }
-        if (unchanged(stat, await regular(path))) await unlink(path);
-      }
+  async function visit(accept: (line: LogLine) => void, selected?: string) {
+    const revision = redactor.revision();
+    const id = selected === 'current' ? session : selected === undefined ? undefined : runId.parse(selected);
+    for (const file of await segments(home, 'session', id)) {
+      for await (const line of read(file)) accept(line);
     }
-    await archiveFrom(await directory(home, 'sessions'), '', sessionName);
-    await archiveFrom(await directory(home, group.run), 'run_', scopeName);
-    await archiveFrom(await directory(home, group.thread), 'thread_', scopeName);
-    const services = await directory(home, 'processes');
-    for (const entry of await readdir(services, { withFileTypes: true })) {
-      if (entry.isDirectory() && service.test(entry.name)) {
-        await archiveFrom(await directory(home, 'processes', entry.name), entry.name + '_', processName);
-      }
-    }
-    for (const entry of await readdir(archive, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith('.gz')) continue;
-      const name = entry.name.slice(0, -3);
-      const scopedArchive = /^(run|thread)_/.test(name) && scopeName.test(name.slice(name.indexOf('_') + 1));
-      if (!scopedArchive && !sessionName.test(name) && !/^[a-z][a-z0-9-]{0,63}_\d{4}-\d{2}-\d{2}(?:\.\d+)?\.log$/.test(name)) continue;
-      const path = join(archive, entry.name);
-      if ((await regular(path)).mtimeMs < cutoff) await unlink(path);
-    }
+    if (revision !== redactor.revision()) throw new Error('Правила маскирования обновлены.');
   }
 
-  return { write, list, query, prune };
+  async function prune(now: Date, retentionDays: number) {
+    const cutoff = now.getTime() - retentionDays * dayMs;
+    for (const file of await allFiles()) {
+      if (file.stat.mtimeMs >= cutoff) continue;
+      const path = join(home, 'logs', file.key);
+      if (!file.archived) {
+        const bytes = await readSegment(home, file);
+        const safe = Array.from(entries(bytes, file, redactor), ({ line }) => JSON.stringify(line)).reverse();
+        if (!safe.length) continue;
+        const compressed = await compress(safe.join('\n') + '\n');
+        const prefix = file.kind === 'session' ? '' : (file.kind === 'process' ? file.id : file.kind) + '_';
+        const archive = await directory(home, 'archive');
+        const destination = join(archive, prefix + file.key.split('/').at(-1) + '.gz');
+        const temporary = join(archive, randomUUID() + '.tmp');
+        const previous = await lstat(destination).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        if (previous && (!previous.isFile() || previous.nlink !== 1)) continue;
+        // The live segment is authoritative if shutdown interrupted a prior rotation.
+        try {
+          await writeFile(temporary, compressed, { flag: 'wx', mode: 0o600, flush: true });
+          await directory(home, 'archive');
+          if (!unchanged(file.stat, await regular(path))) continue;
+          await rename(temporary, destination);
+        } finally { await unlink(temporary).catch(() => {}); }
+      }
+      await directory(home, ...file.key.split('/').slice(0, -1));
+      if (unchanged(file.stat, await regular(path))) await unlink(path);
+    }
+    await rebuild();
+  }
+
+  return { write, list, query, prune, rebuild, visit };
 }

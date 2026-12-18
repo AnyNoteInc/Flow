@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { pino } from 'pino';
-import { events, type LogLine, type LogListFilter, type LogQuery, type SettingsValues } from '@flow/shared';
+import { events, type LogIndex, type LogLine, type LogListFilter, type LogQuery, type SettingsValues } from '@flow/shared';
 import { logFiles } from './files.js';
 import { createRedactor, type Redactor } from './redact.js';
 
@@ -31,6 +31,13 @@ export function createSessionLogger(home: string, options: Options = {}) {
   function enqueue(job: () => Promise<void>) {
     pending = pending.then(job).catch(() => options.onError?.());
   }
+  // A reader sees a stable file generation even while IPC appends new events.
+  function read<T>(operation: () => Promise<T>) {
+    const result = pending.then(operation);
+    pending = result.then(() => {}, () => {});
+    return result;
+  }
+  const detach = redactor.onChange(() => enqueue(() => files.rebuild()));
   const logger = pino({
     level: options.settings?.logLevel ?? 'info',
     base: null, timestamp: false,
@@ -47,8 +54,9 @@ export function createSessionLogger(home: string, options: Options = {}) {
         enqueue(() => files.prune(new Date(line.ts), keep));
       }
       enqueue(async () => {
-        await files.write(line, json);
-        options.onLine?.(line);
+        const safe = events['log.append'].parse(redactor.clean(line));
+        await files.write(safe, JSON.stringify(safe) + '\n');
+        options.onLine?.(events['log.append'].parse(redactor.clean(safe)));
       });
     },
   });
@@ -66,16 +74,21 @@ export function createSessionLogger(home: string, options: Options = {}) {
       if (values.logLevel) logger.level = values.logLevel;
       if (values.logRetentionDays) retentionDays = values.logRetentionDays;
     },
-    async list(filter?: LogListFilter) {
-      await pending;
-      return filter?.kind === 'process' ? [] : files.list(filter?.kind);
-    },
-    async query(filter: LogQuery) {
-      await pending;
-      return files.query(filter);
-    },
+    attachIndex(index: LogIndex) { enqueue(() => files.rebuild(index)); },
+    list: (filter?: LogListFilter) => read(() => files.list(filter?.kind)),
+    query: (filter: LogQuery) => read(async () => {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const revision = redactor.revision();
+        const rows = await files.query(filter);
+        if (revision === redactor.revision()) return rows;
+      }
+      throw new Error('Правила маскирования обновлены.');
+    }),
+    visit: (accept: (line: LogLine) => void, selected?: string) => read(() => files.visit(accept, selected)),
     async close() {
       closed = true;
+      detach();
+      enqueue(() => files.rebuild());
       await pending;
     },
   };

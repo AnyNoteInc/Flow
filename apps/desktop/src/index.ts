@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, session, shell } from 'electron';
 import { createConfigService, smokeHome } from '@flow/config';
+import { supportArchive } from './support';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { authorizeReplayDelivery } from '@flow/integrations';
 import { openStorage, type Storage } from '@flow/db';
@@ -159,6 +160,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       'engine.status': () => engine!.status(),
       'logs.list': filter => logs.list(filter),
       'logs.query': filter => logs.query(filter),
+      'logs.exportForSupport': session => supportArchive(home, logs, session),
       'settings.get': group => db.getSettings(group),
       'settings.set': async (...args) => {
         if (!replay && (args[0] === 'data' && (args[1].workspace || args[1].runRetentionDays) || args[0] === 'watches' || (args[0] === 'general' && (args[1].tray !== undefined || args[1].launchAtLogin !== undefined)) ||
@@ -254,6 +256,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       setTimeout(() => app.quit(), 250);
     }, () => logs.log('warn', 'storage.retention.failed', 'Не удалось очистить устаревшие снимки'));
     logs.configure(db.getSettings('data'));
+    logs.attachIndex(db.logs);
     logs.log('info', 'storage.ready', 'Базы данных готовы');
     const tools = replay ? toolAuthority({
       policy: (role, name) => db.permissions.policy(role, name) ?? defaultPolicy(name),

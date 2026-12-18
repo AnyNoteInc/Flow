@@ -79,7 +79,55 @@ test('run journal follows approval and links every step, real thread ID and sess
     await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(860, 600));
     await page.waitForFunction(() => window.innerWidth <= 860);
     assert.ok(await book.evaluate(element => element.scrollWidth <= element.clientWidth));
+    await book.locator('li').filter({ hasText: 'core · inbox.approve' }).getByRole('link', { name: 'Решение во «Входящих»' }).click();
+    await page.getByRole('article', { name: 'Повторная оплата' }).waitFor();
+    assert.equal(new URL(page.url()).hash, '#/inbox?item=' + id);
     assert.deepEqual(errors, []);
+  } finally {
+    await desktop?.close();
+    await rm(home, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test('rebuilds old sessions and exports only one selected journal with its service copies', { timeout: 55_000 }, async () => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-logsearch-'));
+  const { gunzipSync } = await import('node:zlib');
+  let desktop;
+  try {
+    desktop = await launch(home);
+    let page = await desktop.firstWindow();
+    await page.locator('h1').waitFor();
+    await page.evaluate(() => window.flow.settings.set('data', { logLevel: 'debug' }));
+    const id = await page.evaluate(async () => (await window.flow.logs.list())[0].id);
+    await desktop.close();
+    desktop = undefined;
+    await rm(join(home, 'state/runtime.db'));
+    desktop = await launch(home);
+    page = await desktop.firstWindow();
+    page.setDefaultTimeout(9_000);
+    await page.getByRole('link', { name: 'Журналы', exact: true }).click();
+    const select = page.getByRole('combobox', { name: 'Журнал' });
+    await select.selectOption('all');
+    const search = page.getByRole('searchbox', { name: 'Поиск по журналу' });
+    await search.fill('потока» запущено');
+    await page.locator('.log-book li').nth(1).waitFor();
+    assert.equal(await page.locator('.log-book li').count(), 2);
+    await search.fill('');
+    await select.selectOption('process:mcp-gateway');
+    await page.getByText('mcp-gateway · gateway.ready').first().waitFor();
+    assert.equal(await page.getByText('core · core.start').count(), 0);
+    await select.selectOption('session:' + id);
+    await page.getByText('core · core.stop').waitFor();
+    await page.getByRole('button', { name: 'Сохранить для поддержки' }).click();
+    const path = await page.locator('.log-export code').innerText();
+    assert.ok(path.startsWith('logs/support/' + id + '-'));
+    const archive = gunzipSync(await readFile(join(home, path))).toString();
+    assert.match(archive, /processes\/mcp-gateway\.jsonl/);
+    assert.ok(archive.includes(id));
+    const current = await page.evaluate(async () => (await window.flow.logs.list())[0].id);
+    assert.ok(!archive.includes(current));
+    await assert.rejects(page.evaluate(() => window.flow.logs.exportForSupport('all')), /INVALID_REQUEST/);
+    await assert.rejects(page.evaluate(() => window.flow.logs.exportForSupport('../state')), /INVALID_REQUEST/);
   } finally {
     await desktop?.close();
     await rm(home, { recursive: true, force: true, maxRetries: 3 });

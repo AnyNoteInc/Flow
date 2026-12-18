@@ -18,6 +18,7 @@ import { watchInbox } from './watch-inbox.js';
 import { watchStore } from './watches.js';
 import { scheduleStore } from './schedules.js';
 import { routingStore } from './routing.js';
+import { logIndex } from './log-index.js';
 import { createRunStore } from './runs.js';
 export type { RunOrigin, RunStore } from './runs.js';
 import { settings } from './schema.js';
@@ -115,7 +116,7 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
     const notices = watchInbox(flow, mode, publications.rights);
     const deliveries = createDeliveryStore(flow, runs, inbox, options.authorizeDelivery);
     return {
-      getSettings, setSettings,
+      getSettings, setSettings, logs: logIndex(flow),
       trackSetting(action: 'settings.export', group: SettingsGroup) {
         audit.run(Date.now(), 'user', action, group, '[]');
       },
