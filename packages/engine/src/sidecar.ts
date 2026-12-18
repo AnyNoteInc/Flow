@@ -269,6 +269,10 @@ export function startSidecar(options: SidecarOptions) {
     status: () => ({ ...status }),
     api: () => connection,
     pid: () => child?.pid,
+    restart() {
+      if (!connection || !invalidate || sizing || lifetime.signal.aborted || options.isolated) throw new Error('Cannot restart');
+      invalidate();
+    },
     async resize(limit: number, commit?: () => void) {
       slotCount.parse(limit);
       if (sizing || lifetime.signal.aborted) throw new Error('Cannot resize');

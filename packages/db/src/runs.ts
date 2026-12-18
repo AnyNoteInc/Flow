@@ -61,6 +61,8 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
     mode, get, binding, activeStep,
     detail: (id: string) => runDetail.parse({ ...get(id), steps: steps(id) }),
     list: () => db.prepare<[string], RunRow>(select + ' ORDER BY r.rowid DESC LIMIT 100').all(mode).map(parseRun),
+    unstarted: () => db.prepare<[string], RunRow>(select +
+      " WHERE r.status='queued' AND r.graph_revision IS NOT NULL AND r.execution_id IS NULL").all(mode).map(parseRun),
     active: () => db.prepare<[string], RunRow>(select + " WHERE r.status IN ('running','waiting')").all(mode).map(parseRun),
     enqueue(workflow: WorkflowId, input: ProcessEvent, priority = 0, binding?: GraphRevision) {
       const version = binding && graphRevision.parse(binding);

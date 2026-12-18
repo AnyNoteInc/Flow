@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { workflowFile, type WorkflowId } from '@flow/shared';
+import { workflowFile, type GraphRevision, type WorkflowId } from '@flow/shared';
 import type { N8nApi } from './api.js';
 
 export interface InstalledWorkflow {
   name: WorkflowId;
   id: string;
   path: string;
+  version?: GraphRevision;
+  canStart?: () => boolean;
 }
 const engineWorkflowId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const published = z.object({ id: engineWorkflowId, active: z.boolean() });

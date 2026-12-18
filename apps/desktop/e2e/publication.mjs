@@ -74,6 +74,48 @@ test('a human reviews exactly one local publication with a verified report and n
     await page.getByText('Одобрено', { exact: true }).waitFor();
     await page.getByText('Отклонено', { exact: true }).waitFor();
     assert.equal((await page.evaluate(() => window.flow.runs.list())).length, 0);
+    await processes();
+    await click('Запустить версию 1');
+    await page.locator('.run-detail > header [data-run=completed]').first().waitFor({ timeout: 25_000 });
+    const detail = await page.evaluate(async () => {
+      const [run] = await window.flow.runs.list();
+      return window.flow.runs.get(run.id);
+    });
+    assert.equal(detail.workflowId, 'morning-digest');
+    assert.equal(detail.version.revision, 1);
+    assert.deepEqual(detail.steps.map(step => step.kind), ['dispatch', 'collect', 'agent', 'compose']);
+    assert.match(detail.steps[2].summary, /3 ошибки/);
+    assert.ok(detail.steps[2].threadId);
+    await page.getByRole('link', { name: 'Схема', exact: true }).click();
+    await page.locator('.workflow-tile[data-state="Выполнено"]').first().waitFor();
+    assert.equal(await page.locator('.workflow-tile[data-state="Выполнено"]').count(), 3);
+    assert.equal(await page.getByRole('button', { name: 'Сохранить', exact: true }).count(), 0);
+    await desktop.close();
+    desktop = undefined;
+    await open();
+    await processes();
+    await page.getByRole('button', { name: 'Запустить версию 1' }).waitFor({ timeout: 75_000 });
+    await page.getByRole('textbox', { name: 'Инструкция' }).fill('Подготовь сводку для повторной проверки.');
+    await click('Сохранить');
+    await page.getByText(/billing-api · Версия 2/).waitFor();
+    await click('Прогоны');
+    await page.locator('.workflow-versions a').first().click();
+    await page.getByText(/billing-api · Версия 1 · Прогон/).waitFor();
+    assert.doesNotMatch(await page.getByRole('textbox', { name: 'Инструкция' }).inputValue(), /повторной проверки/);
+    await page.getByRole('link', { name: 'К текущей схеме' }).click();
+    await click('Запросить снятие');
+    await click('Снять с публикации');
+    await page.getByText(/Решение принято/).waitFor();
+    await processes();
+    await page.getByText('Снят с публикации', { exact: true }).waitFor();
+    const refusedStart = await page.evaluate(async version => window.flow.runs.start({ workflowId: 'morning-digest', version })
+      .then(() => false, () => true), detail.version);
+    assert.equal(refusedStart, true);
+    await click('Запросить архивацию');
+    await click('В архив');
+    await page.getByText(/Решение принято/).waitFor();
+    await processes();
+    await page.getByText('В архиве', { exact: true }).waitFor();
   } finally {
     await desktop?.close();
     await rm(home, { recursive: true, force: true, maxRetries: 4 });

@@ -1,0 +1,39 @@
+import type { RunOptions, StepContext } from '@flow/engine';
+import { graphOperation, type RunSummary, type VersionedWorkflow } from '@flow/shared';
+import type { WorkflowCatalog } from './workflow-catalog';
+import { expectedNode, localSummary, type GraphAgent } from './summary';
+
+// Keep the precise plan with a started run even when the deployment switches.
+// The execution ID and installed n8n workflow are independently bound by the queue.
+export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgent) {
+  type Context = { plan: VersionedWorkflow; summary: ReturnType<typeof localSummary> };
+  const jobs = new Map<string, Context>();
+  function resolve({ run, request, previous }: StepContext) {
+    if (!run.version || !catalog || previous[0]?.kind !== 'dispatch') throw new Error('Missing graph version');
+    const job = jobs.get(run.id) ?? {
+      plan: catalog.version(run.workflowId, run.version.revision), summary: localSummary(agent),
+    };
+    if (!jobs.has(run.id) && previous.length !== 1) throw new Error('Lost graph context');
+    const node = expectedNode(job.plan, run.version, previous.length - 1, request);
+    return { job, node };
+  }
+  return {
+    authorize(ctx) {
+      try { resolve(ctx); return true; } catch { return false; }
+    },
+    async execute(ctx) {
+      const { job, node } = resolve(ctx);
+      jobs.set(ctx.run.id, job);
+      const meta = await job.summary.apply(node, ctx.signal);
+      return { result: { runId: ctx.run.id, outcome: 'next' }, meta };
+    },
+    validateCompletion(run: RunSummary, steps) {
+      const job = jobs.get(run.id);
+      if (!job || steps.length !== job.plan.graph.nodes.length + 1 || !job.plan.graph.nodes.every((node, i) =>
+        steps[i + 1]?.nodeId === node.id && steps[i + 1]?.kind === graphOperation(node) && steps[i + 1]?.status === 'completed'))
+        return false;
+      try { return job.summary.result().sent === 0; } catch { return false; }
+    },
+    async cleanup(run) { jobs.delete(run.id); },
+  } satisfies Pick<RunOptions, 'authorize' | 'execute' | 'validateCompletion' | 'cleanup'>;
+}

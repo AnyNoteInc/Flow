@@ -4,6 +4,8 @@ import type { Runtime } from '@flow/engine';
 import type { GraphAgent } from './summary';
 import { publicationService } from './publication';
 import { workflowTests } from './workflow-tests';
+import { graphRuns } from './graph-run';
+import { workflowDeployments } from './deployments';
 import { workflowCatalog } from './workflow-catalog';
 import { issueTopology } from '@flow/config';
 import { issueTemplate } from './issue-template';
@@ -24,7 +26,7 @@ type Publish = <E extends EventChannel>(channel: E, payload: FlowEvents[E]) => v
 
 export async function createProcesses(db: Storage, logs: SessionLogger, publish: Publish, redactor: Redactor,
   home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>,
-  openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined) {
+  openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void) {
   const replay = db.runs.mode === 'replay';
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
@@ -80,7 +82,15 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     decision: run => db.inbox.latest(run.id),
   });
-  const queue = createRunQueue({ store: db.runs, slots, redactor, ...work });
+  const catalog = replay ? workflowCatalog(home, db.graphs, redactor) : undefined;
+  const graph = graphRuns(catalog, graphAgent);
+  const queue = createRunQueue({
+    store: db.runs, slots, redactor, recoveryIds: work.recoveryIds,
+    authorize: ctx => (ctx.run.version ? graph : work).authorize(ctx),
+    execute: ctx => (ctx.run.version ? graph : work).execute(ctx),
+    cleanup: run => (run.version ? graph : work).cleanup(run),
+    validateCompletion: (run, steps) => (run.version ? graph : work).validateCompletion(run, steps),
+  });
   const power = keepRunsAwake(powerSaveBlocker, () => logs.log('warn', 'power.failed', 'Не удалось изменить запрет сна'));
   queue.events.on('changed', event => {
     power.changed(event);
@@ -109,7 +119,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     const fields = { ...(stepId ? { stepId } : {}), ...(model ? { model } : {}) };
     logs.log(level, event, message, { source: 'engine', ...context(run, fields), thread });
   });
-  if (replay) await queue.recover(['engine-check', 'sentry-fix']);
+  if (replay) await queue.recover(['engine-check', 'sentry-fix', ...db.runs.stranded().map(run => run.workflowId)]);
   const bridge = replay ? await openBridge(queue.perform) : undefined;
   const template = issueTemplate({
     home,
@@ -128,8 +138,14 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }
     },
   });
-  const catalog = replay ? workflowCatalog(home, db.graphs, redactor) : undefined;
   const tests = catalog && workflowTests({ home, catalog, history: db.graphs, runtime, agent: graphAgent, transcript: TEST_TRANSCRIPT });
+  const deploy = catalog && tests && workflowDeployments(db, catalog, tests, queue, (item, stage) => {
+    publish('workflows.changed', item);
+    logs.log(['failed', 'blocked'].includes(stage) ? 'warn' : 'info', 'workflow.' + stage, {
+      ready: 'Версия процесса запущена', inactive: 'Новые запуски отключены', failed: 'Не удалось применить решение',
+      blocked: 'Нужно новое согласование', applying: 'Применяем решение', offline: 'Движок отключён',
+    }[stage], { data: { workflowId: item.id } });
+  });
   const reviews = catalog && tests && publicationService(catalog, tests, db, item => {
     publish('inbox.publication', item);
     logs.log('info', 'publication.' + item.status, 'Обновлено согласование процесса', {
@@ -147,7 +163,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   function reconcileFiles(notify = false) {
     if (!catalog || shuttingDown) return;
     try {
-      for (const item of catalog.list()) if (notify) publish('workflows.changed', item);
+      for (const item of catalog.list()) if (notify) publish('workflows.changed', deploy?.summary(item.id) ?? item);
       reviews?.refresh();
     } catch { logs.log('warn', 'workflow.scan.failed', 'Не удалось прочитать каталог процессов'); }
   }
@@ -158,14 +174,27 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }
   function saved(result: ReturnType<ReturnType<typeof drafts>['save']>) {
     reviews?.refresh(result.graph.id);
-    publish('workflows.changed', drafts().summary(result.graph.id));
+    publish('workflows.changed', deploy?.summary(result.graph.id) ?? drafts().summary(result.graph.id));
     logs.log('info', 'workflow.draft', 'Сохранён черновик процесса', { data: { workflowId: result.graph.id, revision: result.revision } });
     return result;
   }
   const handlers: Handlers = {
-    'workflows.requestPublication': command => publications().request(command),
+    'workflows.requestPublication': command => {
+      if (deploy?.busy(command.id)) throw new Error('Deployment in progress');
+      return publications().request(command);
+    },
+    'workflows.retryDeployment': async id => {
+      if (!deploy || shuttingDown || deploy.state(id) !== 'failed') throw new Error('Not retryable');
+      await deploy.retry(id, restart);
+      return null;
+    },
     'inbox.publications': () => reviews?.list() ?? [],
-    'inbox.decidePublication': command => publications().decide(command),
+    'inbox.decidePublication': async command => {
+      if (!deploy || deploy.busy(db.publications.get(command.id).content.workflowId)) throw new Error('Unavailable');
+      const item = publications().decide(command);
+      if (item.status === 'approved') await deploy.apply(item.content.workflowId);
+      return item;
+    },
     'workflows.validate': graph => testing().validate(graph),
     'workflows.lastTest': target => testing().checked(target),
     'workflows.cancelTest': id => { testing().cancel(id); return null; },
@@ -178,9 +207,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         { data: { workflowId: input.id, revision: input.version.revision, result: result.ok ? 'ok' : result.reason } });
       return result;
     },
-    'workflows.list': () => [...(automated ? [template.summary()] : []), ...(catalog?.list() ?? [])],
+    'workflows.list': () => [...(automated ? [template.summary()] : []), ...(catalog?.list().map(item => deploy?.summary(item.id) ?? item) ?? [])],
     'workflows.builtin': () => replay ? issueTopology() : [],
-    'workflows.get': id => drafts().get(id),
+    'workflows.get': id => ({ ...drafts().get(id), deployment: deploy?.state(id) }),
     'workflows.version': ({ id, revision }) => drafts().version(id, revision),
     'workflows.saveDraft': input => saved(drafts().save(input)),
     'workflows.restore': input => saved(drafts().restore(input)),
@@ -230,7 +259,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (!replay) throw new Error('Disabled workflow');
       return { ...db.runs.detail(id), delivery: db.deliveries.read(id) };
     },
-    'runs.start': async ({ workflowId, priority }) => {
+    'runs.start': async ({ workflowId, priority, version }) => {
+      if (version && deploy && !shuttingDown) return { runId: deploy.enqueue(workflowId, version, undefined, priority).run.id };
       if (workflowId === 'sentry-fix' && sentry && !shuttingDown) return { runId: await sentry.sample() };
       if (!replay || workflowId !== 'engine-check') throw new Error('Disabled workflow');
       const { run } = queue.enqueue(workflowId, {
@@ -263,8 +293,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         if (shuttingDown) return;
         queue.connect(api, [check]);
         if (automated) await template.connect(api);
+        await deploy?.connect(api);
       },
       onDisconnect() {
+        deploy?.disconnect();
         template.disconnect();
         void sentry?.close();
         sentry = undefined;
@@ -276,7 +308,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       template.disconnect();
       const stopping = sentry?.close();
       sentry = undefined;
-      try { await Promise.allSettled([queue.close(), stopping, tests?.close()]); }
+      try { await Promise.allSettled([queue.close(), stopping, tests?.close(), deploy?.close()]); }
       finally {
         power.close();
         await Promise.all([checks.close(), bridge?.close()]);

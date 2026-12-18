@@ -21,9 +21,12 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     const { graph } = selected;
     const report = tests.checked(input);
     if (action === 'publish') {
-      if (!report || !tests.validate(graph).ok || report.steps.length !== graph.nodes.length ||
+      const validation = tests.validate(graph);
+      const previous = store.latest(id);
+      if (!report || !validation.ok || report.fixture !== validation.fixture || report.steps.length !== graph.nodes.length ||
           !report.steps.every((step, index) => graph.nodes[index]?.id === step) ||
-          (applied?.status === 'active' && sameRevision(version, applied))) throw new Error('Fresh test required');
+          (applied?.status === 'active' && sameRevision(version, applied) && previous?.stage === 'applied' &&
+            previous.card.content.rights === store.rights(id) && previous.card.content.report?.fixture === report.fixture)) throw new Error('Fresh test required');
     } else if (!applied || (action === 'unpublish' && applied.status !== 'active')) throw new Error('Not active');
     const author = db.graphs.author(id, version.revision);
     const changes = action === 'publish' ? describeGraphChanges(published?.graph, graph) :

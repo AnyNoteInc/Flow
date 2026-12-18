@@ -102,9 +102,11 @@ export const appliedVersion = graphRevision.extend({ status: lifecycleState });
 export type AppliedVersion = z.infer<typeof appliedVersion>;
 export const workflowChange = graphRevision.extend({ actor: workflowActor, time: z.iso.datetime(),
   summary: z.string().max(500), status: z.enum(['draft', ...lifecycleState.options]) });
+export const workflowDeployment = z.enum(['applying', 'ready', 'failed', 'blocked', 'offline', 'inactive']);
+export type WorkflowDeployment = z.infer<typeof workflowDeployment>;
 export const workflowRecord = z.strictObject({
   id: editableWorkflowId, draft: versionedWorkflow.nullable(), published: versionedWorkflow.nullable(),
-  applied: appliedVersion.nullable(), changes: z.array(workflowChange).max(100),
+  applied: appliedVersion.nullable(), deployment: workflowDeployment.optional(), changes: z.array(workflowChange).max(100),
   conflict: z.boolean(), damagedDraft: digest.optional(),
 });
 export const revisionRef = z.strictObject({ id: editableWorkflowId, revision: z.int().positive() });

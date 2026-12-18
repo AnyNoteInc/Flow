@@ -5,6 +5,7 @@ import {
   type ExecutionMode, type PublicationCard, type PublicationContent, type PublicationDecision,
 } from '@flow/shared';
 
+type Phase = 'approved' | 'written' | 'imported' | 'activating' | 'confirmed' | 'applied' | 'blocked';
 type Row = { id: string; status: string; content: string; version: number; createdAt: number; workflow: string };
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const select = `SELECT id,status,content,created_at AS createdAt,version,workflow_id AS workflow
@@ -80,6 +81,10 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
       if (updated.changes !== 1) throw new Error('Already decided');
       db.prepare(`INSERT INTO runtime.approvals(id,item_id,decision,ts,actor,snapshot,digest,version)
         VALUES (?,?,?,?,'user',?,?,?)`).run(randomUUID(), card.id, command.decision, Date.now(), JSON.stringify(snapshot), digest, card.version);
+      if (command.decision === 'approve') {
+        db.prepare("INSERT INTO runtime.workflow_deployments(item_id,stage,updated_at) VALUES(?,'approved',?)")
+          .run(card.id, Date.now());
+      }
       audit('user', command.decision, card);
       return get(card.id);
     }).immediate();
@@ -96,5 +101,29 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
       throw new Error('Unverified publication receipt');
     return card;
   }
-  return { get, list, rights, create, decide, approved, expire: (id: string) => db.transaction(expire).immediate(id) };
+  function latest(workflow: string) {
+    const row = db.prepare<[string, string], { id: string; stage: Phase }>(
+      "SELECT i.id,coalesce(d.stage,'approved') AS stage FROM runtime.inbox_items i " +
+      "JOIN runtime.approvals a ON a.item_id=i.id LEFT JOIN runtime.workflow_deployments d ON d.item_id=i.id " +
+      "WHERE i.mode=? AND i.workflow_id=? AND i.run_id IS NULL AND i.status='approved' AND a.decision='approve' " +
+      "ORDER BY a.rowid DESC LIMIT 1").get(mode, workflow);
+    return row ? { card: approved(row.id), stage: row.stage } : null;
+  }
+  function checkpoint(itemId: string, stage: Phase, engineId?: string) {
+    db.transaction(() => {
+      const card = approved(itemId);
+      const current = latest(card.content.workflowId);
+      if (current?.card.id !== itemId || current.stage === 'blocked' || (current.stage === 'applied' && stage !== 'applied'))
+        throw new Error('Obsolete deployment');
+      db.prepare(`INSERT INTO runtime.workflow_deployments(item_id,stage,engine_id,updated_at) VALUES(?,?,?,?)
+        ON CONFLICT(item_id) DO UPDATE SET stage=excluded.stage,engine_id=excluded.engine_id,updated_at=excluded.updated_at`)
+        .run(itemId, stage, engineId ?? null, Date.now());
+      audit('system', stage, card);
+    }).immediate();
+  }
+  function workflows() {
+    return db.prepare<[string], string>("SELECT DISTINCT workflow_id FROM runtime.inbox_items WHERE mode=? " +
+      "AND workflow_id IS NOT NULL AND run_id IS NULL AND status='approved'").pluck().all(mode);
+  }
+  return { get, list, rights, create, decide, approved, latest, checkpoint, workflows, expire: (id: string) => db.transaction(expire).immediate(id) };
 }

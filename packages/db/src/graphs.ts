@@ -116,14 +116,18 @@ export function graphHistory(db: Database.Database, mode: ExecutionMode) {
       }).immediate();
     },
     apply(id: string, version: GraphRevision, status: AppliedVersion['status']) {
-      const checked = graphRevision.parse(version);
-      const current = get(id, checked.revision);
-      if (!sameRevision(current, checked)) throw new Error('Revision mismatch');
-      db.prepare(`INSERT INTO config_index(path,digest,status,revision) VALUES(?,?,?,?)
-        ON CONFLICT(path) DO UPDATE SET digest=excluded.digest,status=excluded.status,revision=excluded.revision`)
-        .run(key(id), checked.digest, status, checked.revision);
-      db.prepare('UPDATE runtime.workflow_changes SET status=? WHERE mode=? AND workflow_id=? AND revision=?')
-        .run(status, mode, id, checked.revision);
+      db.transaction(() => {
+        const checked = graphRevision.parse(version);
+        const current = get(id, checked.revision);
+        if (!sameRevision(current, checked)) throw new Error('Revision mismatch');
+        db.prepare(`INSERT INTO config_index(path,digest,status,revision) VALUES(?,?,?,?)
+          ON CONFLICT(path) DO UPDATE SET digest=excluded.digest,status=excluded.status,revision=excluded.revision`)
+          .run(key(id), checked.digest, status, checked.revision);
+        db.prepare("UPDATE runtime.workflow_changes SET status='inactive' WHERE mode=? AND workflow_id=? AND status='active' AND revision<>?")
+          .run(mode, id, checked.revision);
+        db.prepare('UPDATE runtime.workflow_changes SET status=? WHERE mode=? AND workflow_id=? AND revision=?')
+          .run(status, mode, id, checked.revision);
+      }).immediate();
     },
   };
 }

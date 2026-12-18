@@ -123,6 +123,10 @@ export function startEngine(options: Options) {
     testRuntime: () => abort.signal.aborted ? undefined : isolatedRuntime,
     status: () => status,
     api: () => sidecar?.api(),
+    restartTestEngine() {
+      if (!isolatedRuntime || !sidecar || abort.signal.aborted) throw new Error('Unavailable');
+      sidecar.restart();
+    },
     async resize(limit: number, commit: () => void) {
       await startup;
       if (abort.signal.aborted) throw new Error('Engine closed');

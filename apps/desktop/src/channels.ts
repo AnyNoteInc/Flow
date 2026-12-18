@@ -51,6 +51,7 @@ export const requestChannels = [
   'workflows.version',
   'workflows.restore',
   'workflows.saveDraft',
+  'workflows.retryDeployment',
   'workflows.validate',
   'workflows.test',
   'workflows.lastTest',

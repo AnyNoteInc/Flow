@@ -33,9 +33,9 @@ export function PublicationRequest({ record, report, dirty }: {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const { draft, applied, published } = record
-  if (dirty || record.conflict || record.damagedDraft || applied?.status === 'archived') return null
+  if (dirty || record.deployment === 'applying' || record.conflict || record.damagedDraft || applied?.status === 'archived') return null
   const publish = draft && report && report.id === record.id && sameRevision(draft, report.version) &&
-    (applied?.status !== 'active' || !sameRevision(draft, applied))
+    (applied?.status !== 'active' || record.deployment === 'blocked' || !sameRevision(draft, applied))
   if (!publish && !published) return null
   async function request(action: PublishInput['action']) {
     if (!window.flow || busy) return
@@ -104,4 +104,39 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
       <a href={workflowLink(content.workflowId)}>Открыть схему</a>
     </footer>
   </article>
+}
+
+
+export function Deployment({ record, disabled }: { record: WorkflowRecord; disabled: boolean }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+  const { applied, published, deployment } = record
+  if (record.conflict && deployment !== 'failed' && deployment !== 'applying') return null
+  async function act(retry: boolean) {
+    if (busy || disabled || !window.flow) return
+    setBusy(true); setError(false)
+    try {
+      if (retry) await window.flow.workflows.retryDeployment(record.id)
+      else if (published) {
+        const { digest, revision } = published
+        const result = await window.flow.runs.start({ workflowId: record.id, version: { digest, revision } })
+        window.location.hash = '#/processes?run=' + result.runId
+      }
+    } catch { setError(true) } finally { setBusy(false) }
+  }
+  return <div className="workflow-actions">
+    {deployment === 'applying' ? <Chip role="status">Применяем решение…</Chip> :
+      deployment === 'failed' ? <>
+        <p role="alert">Не удалось применить решение в n8n. Повторите после завершения активных прогонов.</p>
+        <Button onClick={() => void act(true)} disabled={busy || disabled}>Повторить применение</Button>
+      </> : deployment === 'blocked' ? <p role="alert">Подтверждение устарело. Нужна повторная проверка.</p> :
+        applied?.status === 'archived' ? <Chip>В архиве</Chip> :
+          applied?.status === 'inactive' ? <Chip>Снят с публикации</Chip> :
+            published && applied?.status === 'active' && (deployment === 'ready' ? <>
+              <Chip>Активна версия {published.revision}</Chip>
+              <Button variant="primary" disabled={busy || disabled} onClick={() => void act(false)}>
+                Запустить версию {published.revision}</Button>
+            </> : <Chip>Ожидаем подключения n8n</Chip>)}
+    {error && <p role="alert">Не удалось выполнить действие. Проверьте актуальную версию.</p>}
+  </div>
 }

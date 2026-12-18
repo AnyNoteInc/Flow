@@ -51,7 +51,9 @@ export function WorkflowShelf() {
           (items.some(other => other.id !== item.id && other.name === item.name) ? ' · ' + item.id : '')}>
           <span className="workflow-symbol"><Spline size={24} /></span>
           <span><strong>{item.name}</strong><small>{item.id === 'sentry-fix' ? 'PAY-241 · Шаблон' : item.id}</small></span>
-          <Chip>{item.state === 'invalid' ? 'Проверить файл' : item.draft ? 'Черновик' :
+          <Chip>{item.state === 'invalid' ? 'Проверить файл' :
+            item.state === 'unavailable' ? 'Недоступен' : item.state === 'loading' ? 'Загрузка…' :
+            item.draft ? item.state === 'active' ? 'Активен · Правки' : 'Черновик' :
             item.state === 'active' ? 'Активен' : 'Остановлен'}</Chip><ArrowRight size={18} />
         </a>
       </Card>)}

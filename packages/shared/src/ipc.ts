@@ -306,7 +306,8 @@ export const requests = {
   'inbox.preview': { args: z.tuple([revision.extend({ key: evidence.shape.key })]), result: pngData },
   'inbox.decide': { args: z.tuple([decision]), result: done },
   'runs.start': {
-    args: z.tuple([z.strictObject({ workflowId, priority: runPriority.optional() })]),
+    args: z.tuple([z.strictObject({ workflowId, priority: runPriority.optional(), version: graphRevision.optional() })
+      .refine(value => ['sentry-fix', 'engine-check'].includes(value.workflowId) === (value.version === undefined))]),
     result: z.strictObject({ runId }),
   },
   'runs.list': { args: none, result: z.array(runSummary).max(100) },
@@ -325,6 +326,7 @@ export const requests = {
   'workflows.version': { args: z.tuple([revisionRef]), result: versionedWorkflow },
   'workflows.restore': { args: z.tuple([restoreDraft]), result: versionedWorkflow },
   'workflows.saveDraft': { args: z.tuple([saveDraftInput]), result: versionedWorkflow },
+  'workflows.retryDeployment': { args: z.tuple([editableWorkflowId]), result: done },
   'workflows.validate': { args: z.tuple([workflowDocument]), result: workflowValidation },
   'workflows.test': { args: z.tuple([workflowTestInput]), result: workflowTestResult },
   'workflows.lastTest': { args: z.tuple([workflowTestTarget]), result: workflowTestReport.nullable() },

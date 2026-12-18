@@ -8,6 +8,7 @@ import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import { summaryGraph, type GraphRevision, type WorkflowTestReport } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
+import { workflowDeployments } from './deployments';
 import { publicationService, revisionOf, type PublicationService } from './publication';
 import { summaryFixture } from './summary';
 
@@ -95,4 +96,192 @@ it('separates rejection, deactivation and archival from editing an unpublished r
   expect(db.publications.get(request.id).status).toBe('expired');
   expect(db.publications.get(other.id).content.previous?.status).toBe('active');
   expect(db.graphs.applied(id)?.status).toBe('active');
+});
+
+
+function setupEngine() {
+  const copies = new Map<string, { id: string; name: string; active: boolean }>();
+  const limit = { max: 0, fail: '', hook: () => {} };
+  const queue = { attach: vi.fn(), detach: vi.fn(), enqueue: vi.fn() };
+  const api = {
+    port: 2314, resume: async () => {}, webhook: async () => {},
+    async request(method: string, path: string, value?: unknown) {
+      const [, engineId, action] = path.split('/');
+      if (method === 'GET' && path.startsWith('workflows?')) return { data: [...copies.values()].filter(c => c.active) };
+      if (!engineId) {
+        const copy = { id: 'engine' + copies.size, name: (value as { name: string }).name, active: false };
+        copies.set(copy.id, copy);
+        if (limit.fail === 'import') throw new Error('Failed after import');
+        return { ...copy };
+      }
+      const copy = copies.get(engineId)!;
+      if (action === 'activate') {
+        if (limit.fail === 'delayed') throw new Error('Confirmation pending');
+        copy.active = true;
+        limit.max = Math.max(limit.max, [...copies.values()].filter(n => n.active).length);
+        limit.hook();
+        if (limit.fail === 'activate') throw new Error('Unknown response');
+      }
+      if (action === 'deactivate') copy.active = false;
+      return { ...copy };
+    },
+  };
+  function create() {
+    return workflowDeployments(db, catalog, {
+      validate: fixtures.validate, checked: input => db.graphs.tested(input.id, input.version),
+    }, queue, vi.fn());
+  }
+  return { api, queue, create, limit, copies };
+}
+
+it.each(['import', 'activate', 'index'])('reconciles after a failed %s without duplicate active routes', async point => {
+  const command = pending();
+  service.decide(command);
+  const { api, queue, create, limit, copies } = setupEngine();
+  const deploy = create();
+  limit.fail = point;
+  if (point === 'index') vi.spyOn(db.graphs, 'apply').mockImplementationOnce(() => { throw new Error('Database'); });
+  await deploy.connect(api);
+  expect(deploy.state(id)).toBe('failed');
+  expect(queue.attach).not.toHaveBeenCalled();
+  expect(() => deploy.enqueue(id, version)).toThrow();
+  expect(catalog.files.read(id, false)?.digest).toBe(version.digest);
+  expect(db.graphs.applied(id)).toBeNull();
+  await deploy.close();
+  limit.fail = '';
+  const fresh = create();
+  await fresh.connect(api);
+  expect(fresh.state(id)).toBe('ready');
+  expect([...copies.values()].filter(copy => copy.active)).toHaveLength(1);
+  expect(limit.max).toBe(1);
+  expect(db.publications.latest(id)?.stage).toBe('applied');
+  expect(queue.attach).toHaveBeenCalledExactlyOnceWith(api, expect.objectContaining({ version }));
+  fresh.enqueue(id, version);
+  expect(queue.enqueue).toHaveBeenCalledExactlyOnceWith(id, expect.objectContaining({ project: 'billing-api' }), 0, version);
+  await fresh.close();
+});
+
+it('blocks changes made after approval and while activation is in flight', async () => {
+  const command = pending();
+  service.decide(command);
+  const { api, queue, create, limit, copies } = setupEngine();
+  limit.hook = () => { change("INSERT INTO permissions VALUES('role','tool','deny')"); };
+  const deploy = create();
+  await deploy.connect(api);
+  expect(deploy.state(id)).toBe('blocked');
+  expect(db.graphs.applied(id)).toBeNull();
+  expect(catalog.files.read(id, false)).toBeUndefined();
+  expect([...copies.values()].every(item => !item.active)).toBe(true);
+  expect(queue.attach).not.toHaveBeenCalled();
+  await deploy.close();
+});
+
+it('disallows a new launch after external replacement of an active file', async () => {
+  const command = pending();
+  service.decide(command);
+  const { api, create, queue } = setupEngine();
+  const deploy = create();
+  await deploy.connect(api);
+  expect(deploy.state(id)).toBe('ready');
+  catalog.files.write({ ...graph, name: 'Не утверждено' }, false, version.digest);
+  expect(() => deploy.enqueue(id, version)).toThrow();
+  expect(queue.enqueue).not.toHaveBeenCalled();
+  await deploy.close();
+});
+
+it('restoring and retesting a former graph requires a new approval', async () => {
+  service.decide(pending());
+  const { api, create, limit } = setupEngine();
+  const deploy = create();
+  await deploy.connect(api);
+  const other = revisionOf(catalog.save({ graph: { ...graph, name: 'Другая сводка' }, expected: version }));
+  function approve(target: GraphRevision) {
+    db.graphs.recordTest({ ...report, version: target, testId: randomUUID() });
+    const { id: card } = service.request({ id, version: target, action: 'publish' });
+    const { version: v, digest } = db.publications.get(card);
+    service.decide({ id: card, version: v, digest, decision: 'approve' });
+  }
+  approve(other);
+  await deploy.apply(id);
+  expect(catalog.get(id).published?.revision).toBe(2);
+  const restored = revisionOf(catalog.restore({ id, revision: 1, expected: other }));
+  expect(restored.digest).toBe(version.digest);
+  expect(() => service.request({ id, version: restored, action: 'publish' })).toThrow('Fresh test');
+  expect(catalog.get(id).published?.revision).toBe(2);
+  approve(restored);
+  await deploy.apply(id);
+  expect(catalog.get(id).published).toMatchObject({ revision: 3, graph });
+  expect(limit.max).toBe(1);
+  await deploy.close();
+});
+
+
+it('waits for an ambiguous prior activation before allowing a second trigger', async () => {
+  service.decide(pending());
+  const { api, create, copies, limit, queue } = setupEngine();
+  const deploy = create();
+  limit.fail = 'delayed';
+  await deploy.connect(api);
+  limit.fail = '';
+  const restart = vi.fn();
+  await deploy.retry(id, restart);
+  expect(restart).toHaveBeenCalledTimes(1);
+  expect(copies.size).toBe(1);
+  expect(queue.attach).not.toHaveBeenCalled();
+  copies.get('engine0')!.active = true;
+  await deploy.apply(id);
+  expect(copies.get('engine0')?.active).toBe(false);
+  expect(deploy.state(id)).toBe('ready');
+  expect(limit.max).toBe(1);
+  await deploy.close();
+});
+
+it('rechecks current permissions at launch and before restoring a previously active workflow', async () => {
+  service.decide(pending());
+  const { api, create, copies, queue } = setupEngine();
+  const deploy = create();
+  await deploy.connect(api);
+  change("INSERT INTO permissions VALUES('role','tool','deny')");
+  expect(deploy.state(id)).toBe('blocked');
+  expect(() => deploy.enqueue(id, version)).toThrow();
+  expect(queue.enqueue).not.toHaveBeenCalled();
+  await deploy.close();
+  const restarted = create();
+  await restarted.connect(api);
+  expect(restarted.state(id)).toBe('blocked');
+  expect([...copies.values()].every(row => !row.active)).toBe(true);
+  await restarted.close();
+});
+
+it('requires a new receipt after changing the test fixture even with the same graph and rights', async () => {
+  const initial = pending();
+  service.decide(initial);
+  const { api, create } = setupEngine();
+  const deploy = create();
+  await deploy.connect(api);
+  await deploy.close();
+  const other = summaryFixture('e'.repeat(64));
+  const approvals = publicationService(catalog, {
+    validate: other.validate, checked: input => db.graphs.tested(input.id, input.version),
+  }, db, vi.fn());
+  expect(() => approvals.request({ id, version, action: 'publish' })).toThrow();
+  db.graphs.recordTest({ ...report, fixture: other.fixture, testId: randomUUID() });
+  const renewed = approvals.request({ id, version, action: 'publish' });
+  expect(renewed.id).not.toBe(initial.id);
+  expect(db.publications.get(renewed.id).status).toBe('pending');
+});
+
+it('repairs the history if the index survived a cross-WAL interruption', async () => {
+  const command = pending();
+  service.decide(command);
+  const { api, create } = setupEngine();
+  catalog.files.write(graph, false, null);
+  db.publications.checkpoint(command.id, 'confirmed');
+  db.graphs.apply(id, version, 'active');
+  change("UPDATE workflow_changes SET status='draft'", true);
+  const deploy = create();
+  await deploy.connect(api);
+  expect(deploy.state(id)).toBe('ready');
+  expect(db.graphs.history(id)[0]?.status).toBe('active');
+  await deploy.close();
 });

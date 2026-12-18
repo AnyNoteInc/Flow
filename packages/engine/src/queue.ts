@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createRedactor, type Redactor } from '@flow/logging';
 import type { RunStore } from '@flow/db';
 import {
-  graphStepLabels, executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
+  graphStepLabels, sameRevision, type GraphRevision, executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
   type RunStep, type RunSummary, type StepKind, type WorkflowId,
 } from '@flow/shared';
 import type { N8nApi } from './api.js';
@@ -69,6 +69,7 @@ async function stopConfirmed(client: Client, execution: string, workflow: string
 }
 
 interface Lease {
+  workflow: InstalledWorkflow;
   controller: AbortController;
   dispatched: Promise<void>;
   handling?: Promise<unknown>;
@@ -115,7 +116,7 @@ export function createRunQueue(options: RunOptions) {
     const binding = store.binding(id);
     const client = api;
     const stop = status !== 'completed' && lease && binding.executionId && client &&
-      binding.workflow && workflows.get(result.run.workflowId)?.id === binding.workflow
+      binding.workflow && lease.workflow.id === binding.workflow
       ? stopConfirmed(client, binding.executionId, binding.workflow).catch(() => undefined)
       : undefined;
     const pending = (async () => {
@@ -129,8 +130,8 @@ export function createRunQueue(options: RunOptions) {
 
   async function dispatch(run: RunSummary, client: Client, lease: Lease) {
     const { id } = run;
-    const installed = workflows.get(run.workflowId);
-    if (!installed) throw new Error('Unknown workflow');
+    const installed = lease.workflow;
+    if (!sameRevision(installed.version, run.version)) throw new Error('Unknown workflow');
     const binding = store.binding(id);
     if (binding.executionId) {
       if (!lease.resumeUrl || binding.workflow !== installed.id) throw new Error('Lost resume state');
@@ -138,6 +139,7 @@ export function createRunQueue(options: RunOptions) {
       lease.resumeUrl = undefined;
       await client.resume(binding.executionId, url, id);
     } else {
+      if (run.version && !installed.canStart?.()) throw new Error('Expired workflow');
       const step = store.begin(id, 'dispatch');
       emitStep(step);
       const response = await client.webhook('webhook/' + installed.path, { runId: id, event: run.event });
@@ -157,10 +159,14 @@ export function createRunQueue(options: RunOptions) {
     pumping = true;
     try {
       for (;;) {
-        const run = store.claim(slots - cleaning.size, [...workflows.keys()]);
+        const ready = new Set([...workflows.keys(), ...[...leases.values()].map(item => item.workflow.name)]);
+        const run = store.claim(slots - cleaning.size, [...ready]);
         if (!run) break;
-        const lease: Lease = leases.get(run.id) ?? {
-          controller: new AbortController(), failures: 0, dispatched: Promise.resolve(),
+        const existing = leases.get(run.id);
+        const workflow = existing?.workflow ?? workflows.get(run.workflowId);
+        if (!workflow || !sameRevision(run.version, workflow.version)) { finish(run.id, 'interrupted'); continue; }
+        const lease: Lease = existing ?? {
+          workflow, controller: new AbortController(), failures: 0, dispatched: Promise.resolve(),
         };
         leases.set(run.id, lease);
         changed(run);
@@ -179,7 +185,9 @@ export function createRunQueue(options: RunOptions) {
     await lease.dispatched;
     lease.controller.signal.throwIfAborted();
     const run = store.get(id);
-    if (lease.handling || run.status !== 'running' || store.binding(id).executionId !== request.executionId ||
+    const binding = store.binding(id);
+    if (lease.handling || run.status !== 'running' || binding.executionId !== request.executionId ||
+        binding.workflow !== lease.workflow.id || !sameRevision(run.version, lease.workflow.version) ||
         run.workflowId === 'engine-check') throw new Error('Unexpected step');
     const human = request.kind === 'approval' || request.kind === 'permission';
     if (human && !request.resumeUrl?.startsWith(
@@ -189,12 +197,14 @@ export function createRunQueue(options: RunOptions) {
     const previous = store.detail(id).steps;
     const context = { run, request, signal: lease.controller.signal, previous };
     const last = previous.at(-1);
-    if (!last || last.status !== 'completed' || !transitions[last.kind].includes(request.kind) ||
-        !(options.authorize?.(context) ?? !['decision', 'publish', 'draft'].includes(request.kind))) {
+    const allowed = run.version ? !!request.nodeId && options.authorize?.(context) === true :
+      transitions[last?.kind ?? 'dispatch'].includes(request.kind) &&
+        (options.authorize?.(context) ?? !['decision', 'publish', 'draft'].includes(request.kind));
+    if (!last || last.status !== 'completed' || !allowed) {
       throw new Error('Transition refused');
     }
     transport?.throwIfAborted();
-    const step = store.begin(id, request.kind);
+    const step = store.begin(id, request.kind, request.nodeId);
     emitStep(step);
     const task = Promise.resolve().then(async () => {
       const { result, meta } = await options.execute(context);
@@ -269,8 +279,8 @@ export function createRunQueue(options: RunOptions) {
   function disconnect() {
     api = undefined;
     clearInterval(timer);
-    for (const run of store.stranded()) {
-      if (workflows.has(run.workflowId)) finish(run.id, 'interrupted');
+    for (const run of [...store.stranded(), ...store.unstarted()]) {
+      if (leases.has(run.id) || workflows.has(run.workflowId)) finish(run.id, 'interrupted');
     }
     workflows.clear();
   }
@@ -279,7 +289,7 @@ export function createRunQueue(options: RunOptions) {
     async recover(allowed: WorkflowId[]) {
       if (api) throw new Error('Already online');
       const stranded = new Set<string>();
-      for (const run of store.stranded()) if (allowed.includes(run.workflowId)) {
+      for (const run of [...store.stranded(), ...store.unstarted()]) if (run.version || allowed.includes(run.workflowId)) {
         stranded.add(run.id);
         finish(run.id, 'interrupted');
       }
@@ -323,12 +333,17 @@ export function createRunQueue(options: RunOptions) {
       pump();
     },
     disconnect,
-    enqueue(workflow: WorkflowId, event: ProcessEvent, priority = 0) {
-      if (closed || !enabled || (api && !workflows.has(workflow))) throw new Error('Unavailable workflow');
+    detach(client: Client, workflow: InstalledWorkflow) {
+      if (api !== client || workflows.get(workflow.name)?.id !== workflow.id) return;
+      workflows.delete(workflow.name);
+      for (const run of store.unstarted()) if (run.workflowId === workflow.name) finish(run.id, 'interrupted');
+    },
+    enqueue(workflow: WorkflowId, event: ProcessEvent, priority = 0, version?: GraphRevision) {
+      if (closed || !enabled || (api && !workflows.has(workflow)) || !sameRevision(version, workflows.get(workflow)?.version)) throw new Error('Unavailable workflow');
       if (redactor.text(event.key) !== event.key || redactor.text(event.project) !== event.project) {
         throw new Error('Unsafe event identifier');
       }
-      const record = store.enqueue(workflow, { ...event, title: redactor.text(event.title, 200) }, priority);
+      const record = store.enqueue(workflow, { ...event, title: redactor.text(event.title, 200) }, priority, version);
       if (record.created) { changed(record.run); pump(); }
       return record;
     },
@@ -339,7 +354,7 @@ export function createRunQueue(options: RunOptions) {
       pump();
     },
     cancel(id: string) {
-      if (closed || !workflows.has(store.get(id).workflowId)) throw new Error('Disabled workflow');
+      if (closed || (!leases.has(id) && !workflows.has(store.get(id).workflowId) && !store.get(id).version)) throw new Error('Disabled workflow');
       finish(id, 'cancelled');
     },
     async close() {

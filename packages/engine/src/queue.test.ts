@@ -307,3 +307,47 @@ it('recovers owned directories without an in-memory job, even after a crash duri
   expect(readdirSync(trees)).toEqual([]);
   expect(readdirSync(repos)).toEqual(['sample-manual']);
 });
+
+
+it('interrupts unstarted work at retirement and rechecks the source before each dispatch', async () => {
+  const version = { revision: 1, digest: 'a'.repeat(64) };
+  const entry = { name: 'daily', path: 'flow-one', id: 'workflow1', version, canStart: () => true };
+  queue.attach(client, entry);
+  queue.enqueue('sentry-fix', input('first'));
+  const pending = queue.enqueue('daily', input('pending'), 0, version).run;
+  expect(storage.runs.get(pending.id).status).toBe('queued');
+  queue.detach(client, entry);
+  expect(storage.runs.get(pending.id).status).toBe('interrupted');
+  let permitted = true;
+  queue.attach(client, { ...entry, canStart: () => permitted });
+  const next = queue.enqueue('daily', input('changed'), 0, version).run;
+  permitted = false;
+  status = 'success';
+  await queue.reconcile();
+  await queue.reconcile();
+  expect(storage.runs.get(next.id).status).toBe('failed');
+  expect(client.webhook).toHaveBeenCalledTimes(1);
+});
+
+it('keeps an active lease bound to its exact graph during a version switch', async () => {
+  await queue.close();
+  queue = createRunQueue({
+    slots: 1, store: storage.runs, interval: 60_000,
+    authorize: ({ run, request }) => run.version?.revision === 1 && request.nodeId === 'analyst',
+    execute: async ({ run }) => ({ result: { runId: run.id, outcome: 'next' } }),
+    validateCompletion: (run, steps) => run.version?.revision === 1 && steps.at(-1)?.nodeId === 'analyst',
+  });
+  const entry = { name: 'daily', path: 'flow-one', id: 'workflow1', version: { revision: 1, digest: 'a'.repeat(64) },
+    canStart: () => true };
+  queue.connect(client, [entry]);
+  const first = queue.enqueue('daily', input('v1'), 0, entry.version).run;
+  await queue.reconcile();
+  queue.detach(client, entry);
+  queue.attach(client, { ...entry, id: 'workflow2', version: { revision: 2, digest: 'b'.repeat(64) } });
+  expect(() => queue.enqueue('daily', input('wrong'), 0, entry.version)).toThrow();
+  await queue.perform({ runId: first.id, nodeId: 'analyst', kind: 'agent', executionId: '1' });
+  status = 'success';
+  await queue.reconcile();
+  expect(storage.runs.get(first.id)).toMatchObject({ status: 'completed', version: entry.version });
+  expect(storage.runs.binding(first.id).workflow).toBe('workflow1');
+});

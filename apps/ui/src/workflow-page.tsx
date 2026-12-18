@@ -3,7 +3,7 @@ import { Button, Chip } from '@flow/design-system'
 import { sameRevision, workflowDocument, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
   type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
 import { ArrowRight, Check } from './icons'
-import { PublicationRequest } from './publication'
+import { Deployment, PublicationRequest } from './publication'
 import { WorkflowTest } from './workflow-test'
 import { WorkflowSteps } from './workflow-steps'
 import { Versions, WorkflowRuns } from './workflow-history'
@@ -122,6 +122,7 @@ export function WorkflowPage({ id, run }: Props) {
       </div>
       {template && detail && <p>Для этого прогона версия шаблона не записана. Показана текущая схема PAY-241.
         Статусы относятся к выполненным шагам. <a href={'#/processes?run=' + detail.id}>Открыть шаги прогона</a></p>}
+      {record && <Deployment record={record} disabled={busy || dirty} />}
       {record?.conflict && <p role="alert">Изменён файл опубликованной версии. Новые запуски приостановлены.</p>}
       {record?.damagedDraft && <p role="alert">Черновик повреждён. Откройте «Версии», чтобы восстановить его.</p>}
       {message && <p role="alert">{message} <Button onClick={reset} disabled={busy}>Загрузить с диска</Button></p>}
@@ -130,7 +131,7 @@ export function WorkflowPage({ id, run }: Props) {
           <Button key={key} variant={key === tab ? 'tonal' : 'text'} aria-pressed={tab === key}
             onClick={() => setTab(key)}>{tabs[key]}</Button> : null)}
       </nav>
-      {record?.draft && editable && graph && <WorkflowTest key={record.draft.revision} draft={record.draft} graph={graph}
+      {record?.draft && editable && graph && record.deployment !== 'applying' && <WorkflowTest key={record.draft.revision} draft={record.draft} graph={graph}
         dirty={dirty} changed={tested} />}
       {record && <PublicationRequest record={record} report={report} dirty={dirty} />}
       {tab === 'graph' && (graph || template ? <WorkflowSteps {...{ graph, template, run: detail, selected, pick }}

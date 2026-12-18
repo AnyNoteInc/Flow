@@ -134,7 +134,8 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
   return <>
     {focused ? <div className="run-path">
       <a href="#/processes">Все прогоны</a><ArrowRight size={17} />
-      <span>{detail?.workflowId === 'sentry-fix' ? 'Разбор ошибок' : 'Проверка движка'}</span>
+      <span>{detail?.version ? detail.workflowId + ' · Версия ' + detail.version.revision :
+        detail?.workflowId === 'sentry-fix' ? 'Разбор ошибок' : 'Проверка движка'}</span>
       {detail?.event.issue && <Chip>{detail.event.issue.shortId}</Chip>}
     </div> : <>
       {replay && <WorkflowShelf />}
@@ -173,7 +174,8 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
           {['queued', 'running', 'waiting'].includes(detail.status) &&
             <Button disabled={pending} onClick={() => void change(detail.id)} variant="text"><Square size={18} />Остановить</Button>}
         </header>
-        <p>{detail.event.source === 'sentry' ? 'Sentry' : 'Вручную'} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
+        <p>{({ sentry: 'Sentry', jira: 'Jira', gitlab: 'GitLab', manual: 'Вручную', schedule: 'По расписанию', chat: 'Из чата',
+          watch: 'Наблюдение' })[detail.event.source]} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
         <nav className="run-tabs" aria-label="Прогон">
           {detail.workflowId !== 'engine-check' && <a href={workflowLink(detail.workflowId, detail.id)}>Схема</a>}
           <a href={'#/processes?run=' + detail.id} aria-current={!journal ? 'page' : undefined}>Шаги</a>
@@ -181,7 +183,7 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
         </nav>
         {journal ? <Logs key={detail.id} run={detail.id} finished={!!detail.finishedAt} /> : <>
         {detail.delivery && <DeliveryResult result={detail.delivery} />}
-        {focused && <ProcessPath detail={detail} />}
+        {focused && detail.workflowId === 'sentry-fix' && <ProcessPath detail={detail} />}
         <ol className="run-steps">
           {detail.steps.map(step => <li key={step.id} data-step={step.status}
             ref={step.id === target ? highlight : undefined} aria-current={step.id === target ? 'step' : undefined}>
@@ -199,7 +201,7 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
         <h2>{focused ? detailFailed ? 'Прогон недоступен' : 'Загружаем прогон…' : 'Пока нет прогонов'}</h2>
         {!focused && <p>Здесь будут видны шаги, время выполнения и результат.</p>}
       </Card>}
-      {screen && detail && <AgentScreen run={detail} key={detail.id} />}
+      {screen && detail && detail.workflowId === 'sentry-fix' && <AgentScreen run={detail} key={detail.id} />}
     </div>
   </>
 }
