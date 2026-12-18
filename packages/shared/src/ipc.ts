@@ -1,3 +1,4 @@
+import { presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
 import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyItem } from './conversations.ts';
@@ -64,7 +65,7 @@ const importReport = z.strictObject({
   errors: z.array(fileError),
 });
 
-const settingsGroup = z.enum([
+export const settingsGroup = z.enum([
   'general', 'codex', 'computerUse', 'agents', 'memory', 'mcp', 'connectors',
   'repos', 'workflows', 'watches', 'permissions', 'packages', 'data', 'updates',
 ]);
@@ -73,7 +74,9 @@ export const maxProcessSlots = 64; // Matches the maximum number of simultaneous
 export const slotCount = z.int().positive().max(maxProcessSlots);
 export const maxLogRetentionDays = 3650;
 const settingsValues = z.strictObject({
-  language: z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/),
+  language: z.enum(['ru', 'system']),
+  layout: z.enum(['auto', 'expanded', 'compact']),
+  shortcuts, tray: z.boolean(), presets,
   theme: z.enum(['system', 'light', 'dark']),
   notifications: z.boolean(),
   launchAtLogin: z.boolean(),
@@ -86,8 +89,9 @@ const settingsValues = z.strictObject({
   memoryMinRemaining: z.int().min(0).max(100),
 }).partial();
 const patches = {
-  general: settingsValues.pick({ language: true, theme: true, notifications: true, launchAtLogin: true }),
-  codex: settingsValues.pick({ slots: true }),
+  general: settingsValues.pick({ language: true, theme: true, notifications: true, launchAtLogin: true,
+    layout: true, shortcuts: true, tray: true }),
+  codex: settingsValues.pick({ slots: true, presets: true }),
   memory: settingsValues.pick({ memoryEnabled: true, memoryDisableOnExternalContext: true, memoryMinRemaining: true }),
   data: settingsValues.pick({ logLevel: true, logRetentionDays: true }),
   updates: settingsValues.pick({ updateChannel: true }),
@@ -102,8 +106,9 @@ const settingsArgs = z.union([
   Object.values(patch).every(value => value !== undefined));
 
 export const settingsDefaults = {
-  general: { language: 'ru', theme: 'light', notifications: true, launchAtLogin: false },
-  codex: { slots: 1 },
+  general: { language: 'ru', theme: 'light', notifications: true, launchAtLogin: false,
+    layout: 'auto', shortcuts: shortcutDefaults, tray: false },
+  codex: { slots: 1, presets: defaultPresets },
   data: { logLevel: 'info', logRetentionDays: 30 },
   // The personal prototype excludes external tool data from all memory generation.
   memory: { memoryEnabled: true, memoryDisableOnExternalContext: true, memoryMinRemaining: 30 },
@@ -261,6 +266,10 @@ export const requests = {
   'updates.check': { args: none, result: updatesStatus },
   'settings.get': { args: z.tuple([settingsGroup]), result: settingsValues },
   'settings.set': { args: settingsArgs, result: done },
+  'settings.system': { args: none, result: systemSettings },
+  'settings.preview': { args: z.tuple([systemPreview]), result: previewResult },
+  'settings.exportGroup': { args: z.tuple([settingsGroup]), result: z.string().regex(/^exports\/[a-zA-Z]+-[a-f0-9-]{36}\.toml$/) },
+  'config.openArea': { args: z.tuple([fileArea]), result: done },
   'settings.export': { args: none, result: text },
   'settings.import': { args: z.tuple([text]), result: importReport },
   'config.report': { args: none, result: configReport },
@@ -353,6 +362,7 @@ export const events = {
   'computerUse.changed': computerUseStatus,
   'chat.changed': chatState,
   'config.changed': configReport,
+  'settings.notice': noticeKind,
   'settings.changed': z.strictObject({ group: settingsGroup, patch: settingsValues })
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': z.strictObject({ scope: memoryScope, id }),

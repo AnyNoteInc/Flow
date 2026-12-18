@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
-import { sameRevision, type VersionedWorkflow, type WorkflowTestFailure, type WorkflowTestReport, type WorkflowDocument } from '@flow/shared'
+import { instructionPresets, sameRevision, type VersionedWorkflow, type WorkflowTestFailure, type WorkflowTestReport, type WorkflowDocument } from '@flow/shared'
 import { CheckCircle2, Science, Square } from './icons'
 
 const reasons: Record<WorkflowTestFailure, string> = {
@@ -24,6 +24,10 @@ export function TestReport({ value }: { value: WorkflowTestReport }) {
       <Chip>Шагов — {value.steps.length}</Chip>{value.channel && <Chip>Черновик для #{value.channel}</Chip>}
       <Chip>Отправлено — {value.sent}</Chip>
     </div>
+    {value.profiles?.map(profile => <p key={profile.id}>
+      {profile.id} · {profile.model} · усилие {{ low: 'низкое', medium: 'среднее', high: 'высокое' }[profile.effort]}
+      {profile.instruction !== 'standard' && ' · ' + instructionPresets[profile.instruction]}
+    </p>)}
     <details><summary>Данные проверки</summary>
       <p>Выполнение n8n № {value.executionId} · {new Date(value.finishedAt).toLocaleString('ru-RU')}</p>
       <p>Схема · <code>{value.version.digest}</code></p>

@@ -1,11 +1,12 @@
+import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
 import { EngineTimeout, confirmLabStep, executeDraft, withLab, type N8nApi, type PerformStep, type Runtime } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
-  sameRevision, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
+  type Presets, sameRevision, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
   type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation,
 } from '@flow/shared';
-import { expectedNode, localSummary, summaryFixture, TestFailure, type GraphAgent } from './summary';
+import { testedProfiles, expectedNode, localSummary, summaryFixture, TestFailure, type GraphAgent } from './summary';
 import type { WorkflowCatalog } from './workflow-catalog';
 
 interface Options {
@@ -14,17 +15,18 @@ interface Options {
   history: Storage['graphs'];
   runtime: () => Runtime | undefined;
   agent: GraphAgent;
+  presets?: () => Presets | undefined;
   transcript: string;
   timeout?: number;
 }
 
-export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, agent: GraphAgent, signal: AbortSignal) {
+export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, agent: GraphAgent, signal: AbortSignal, presets?: Presets) {
   const steps: string[] = [];
   let execution: string | undefined;
   let engine: { api: Pick<N8nApi, 'request'>; id: string } | undefined;
   let running = false;
   let failure: TestFailure | undefined;
-  const summary = localSummary(agent);
+  const summary = localSummary(agent, undefined, presets);
   const perform: PerformStep = async (request, transport) => {
     const cancellation = transport ? AbortSignal.any([signal, transport]) : signal;
     if (running || failure || !engine || input.id !== document.graph.id || request.runId !== input.testId ||
@@ -75,7 +77,9 @@ export function workflowTests(options: Options) {
   }
   function checked(target: WorkflowTestTarget) {
     const saved = history.tested(target.id, target.version);
-    return saved?.fixture === fixtures.fixture ? saved : null;
+    if (saved?.fixture !== fixtures.fixture) return null;
+    const { graph } = catalog.version(target.id, target.version.revision);
+    return isDeepStrictEqual(saved.profiles ?? testedProfiles(graph), testedProfiles(graph, options.presets?.())) ? saved : null;
   }
   function current(input: WorkflowTestInput) {
     const { draft, applied } = catalog.get(input.id);
@@ -93,13 +97,16 @@ export function workflowTests(options: Options) {
       const validation = validate(document.graph);
       if (!validation.ok) return validation;
       history.forgetTest(input.id, input.version);
-      const guard = testPlan(input, document, options.agent, signal);
+      const snapshot = options.presets?.();
+      const profiles = testedProfiles(document.graph, snapshot);
+      const guard = testPlan(input, document, options.agent, signal, snapshot);
       plan = guard;
       const execution = await withLab(runtime, join(options.home, 'state', 'n8n'), signal,
         api => executeDraft(api, document.graph, input.testId, id => guard.bind(api, id)), guard.perform);
       signal.throwIfAborted();
       current(input);
-      const report = workflowTestReport.parse({ ok: true, ...input, ...plan.finish(execution),
+      if (!isDeepStrictEqual(profiles, testedProfiles(document.graph, options.presets?.()))) throw new TestFailure('stale');
+      const report = workflowTestReport.parse({ ok: true, profiles, ...input, ...plan.finish(execution),
         fixture: fixtures.fixture, finishedAt: new Date().toISOString() });
       check?.();
       history.recordTest(report);

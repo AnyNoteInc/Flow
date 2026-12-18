@@ -118,11 +118,12 @@ it('constrains workflow roles and verifies memory before sending any replay inpu
   try {
     await session.initialize();
     const role = { model: 'replay-reviewer', developerInstructions: 'Review this sample without tools' };
-    const { threadId, answer } = await session.workflow('local', cwd, 'hi', role);
+    const { threadId, answer } = await session.workflow('local', cwd, 'hi', { ...role, effort: 'high' });
     expect(answer).toBe('ok');
     const messages = send.mock.calls.map(([value]) => value as { method: string });
     expect(messages).toContainEqual(expect.objectContaining({ method: 'thread/start',
-      params: expect.objectContaining({ ...role, cwd, sandbox: 'read-only', approvalPolicy: 'never' }) }));
+      params: expect.objectContaining({ ...role, cwd, sandbox: 'read-only', approvalPolicy: 'never',
+        config: expect.objectContaining({ model_reasoning_effort: 'high', 'features.memories': false }) }) }));
     expect(messages).toContainEqual(expect.objectContaining({ method: 'thread/memoryMode/set',
       params: { threadId, mode: 'disabled' } }));
     const sequence = messages.map(message => message.method);

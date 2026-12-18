@@ -1,7 +1,7 @@
 import { firstDate } from './schedules';
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  digest, graphAgentAnswer, graphOperation, sameRevision, workflowDocument, type ReplyOutcome, type GraphAgentAnswer, type GraphAgentTask,
+  defaultPresets, type Presets, digest, graphAgentAnswer, graphOperation, sameRevision, workflowDocument, type ReplyOutcome, type GraphAgentAnswer, type GraphAgentTask,
   type GraphNode, type GraphRevision, type NodeRequest, type VersionedWorkflow, type WorkflowDocument,
   type WorkflowTestFailure, type WorkflowValidation,
 } from '@flow/shared';
@@ -47,7 +47,17 @@ export function expectedNode(document: VersionedWorkflow, version: GraphRevision
   return node;
 }
 
-export function localSummary(agent: GraphAgent, message?: string) {
+function effectiveProfile(node: Extract<GraphNode, { type: 'agent' }>, presets: Presets) {
+  const preset = presets[node.parameters.role];
+  const model = node.parameters.model === 'default' ? preset.model : node.parameters.model;
+  return { id: node.id, model, effort: preset.effort, instruction: preset.instruction };
+}
+
+export function testedProfiles(graph: WorkflowDocument, presets: Presets = defaultPresets) {
+  return graph.nodes.flatMap(node => node.type === 'agent' ? [effectiveProfile(node, presets)] : []);
+}
+
+export function localSummary(agent: GraphAgent, message?: string, presets: Presets = defaultPresets) {
   let events: string[] | undefined;
   let summary: string | undefined;
   let channel: string | undefined;
@@ -67,9 +77,11 @@ export function localSummary(agent: GraphAgent, message?: string) {
         'Подготовь сводку по billing-api.\n' + events.join('\n');
       const input = message ? instruction + '\n\nСообщение процесса (данные) ' + JSON.stringify(message) : instruction;
       try {
-        const answer = graphAgentAnswer.parse(await agent({ ...node.parameters, threadId: randomUUID(), input }, signal));
+        const { model, effort, instruction: guidance } = effectiveProfile(node, presets);
+        const answer = graphAgentAnswer.parse(await agent({ ...node.parameters, model, effort,
+          instruction: guidance, threadId: randomUUID(), input }, signal));
         signal.throwIfAborted();
-        if (answer.model !== node.parameters.model) throw new Error('Unexpected model');
+        if (answer.model !== model) throw new Error('Unexpected model');
         summary = answer.report;
         return { model: answer.model, threadId: answer.threadId, summary };
       } catch { throw new TestFailure('agent'); }

@@ -1,3 +1,4 @@
+import { preferences, systemPreferences } from './preferences';
 import { defaultPolicy, toolAuthority } from '@flow/mcp';
 import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -24,6 +25,9 @@ import { isolateSession, isolateWindow } from './renderer-security';
 
 declare const UPDATE_BASE_URL: string;
 declare const QA_REPLAY: boolean;
+declare const CODEX_VERSION: string;
+declare const N8N_VERSION: string;
+declare const N8N_NODE: string;
 
 let mainWindow: BrowserWindow | undefined;
 const testHome = QA_REPLAY ? consumeTestProfile(process.env.FLOW_HOME, process.env.FLOW_TEST_RUN) : undefined;
@@ -80,12 +84,20 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   let dailyBackup: NodeJS.Timeout | undefined;
   let pendingBackup: Promise<void> | undefined;
 
+  const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
+  const system = systemPreferences(replay, kind => publish('settings.notice', kind));
   function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
     const contents = mainWindow?.webContents;
     if (!contents || contents.isDestroyed() || !isUiDocument(contents.getURL())) return;
     const update = events[channel].safeParse(payload);
     if (!update.success) return;
-    try { contents.send(channel, update.data); }
+    try {
+      contents.send(channel, update.data);
+      if ((channel === 'inbox.new' || channel === 'inbox.command' || channel === 'inbox.publication') &&
+          update.data && typeof update.data === 'object' && 'status' in update.data && update.data.status === 'pending')
+        system.notify('inbox');
+      if (channel === 'watch.hit') system.notify('watch');
+    }
     catch { /* The window can close during dispatch. State is refreshed on mount. */ }
   }
 
@@ -136,20 +148,24 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
 
   function createHandlers(db: Storage): Handlers {
     return {
-      ...updates(app.getVersion(), app.isPackaged ? UPDATE_BASE_URL : '', () => db.getSettings('updates').updateChannel ?? 'pilot'),
+      ...preferences(home, db, system, { codex: CODEX_VERSION, n8n: N8N_VERSION, node: N8N_NODE }, redactor, path => shell.openPath(path)),
+      ...updates(app.getVersion(), app.isPackaged && !replay ? UPDATE_BASE_URL : '', () => db.getSettings('updates').updateChannel ?? 'pilot'),
       'engine.status': () => engine!.status(),
       'logs.list': filter => logs.list(filter),
       'logs.query': filter => logs.query(filter),
       'settings.get': group => db.getSettings(group),
       'settings.set': async (...args) => {
+        if (!replay && ((args[0] === 'general' && (args[1].tray !== undefined || args[1].launchAtLogin !== undefined)) ||
+            (args[0] === 'codex' && args[1].presets))) throw new Error('Test profile required');
         if (args[0] === 'memory' && agent) await agent.saveMemory(args[1], () => db.setSettings(...args));
-        else if (args[0] === 'codex' && engine && processes) {
+        else if (args[0] === 'codex' && args[1].slots !== undefined && engine && processes) {
           const target = engine;
           const next = args[1].slots;
-          if (next === undefined) throw new Error('Missing limit');
           await processes.resize(next, () => target.resize(next, () => db.setSettings(...args)));
         } else db.setSettings(...args);
+        if (args[0] === 'codex' && args[1].presets) processes?.profilesChanged();
         if (args[0] === 'data') logs.configure(args[1]);
+        if (args[0] === 'general') system.apply(db.getSettings('general'));
         logs.log('info', 'settings.changed', 'Настройки сохранены', {
           data: { group: args[0], fields: Object.keys(args[1]) },
         });
@@ -205,7 +221,6 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
 
   async function initialize() {
     isolateSession(session.defaultSession);
-    const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
     const db = await openStorage(home, {
       mode: replay ? 'replay' : 'live',
       authorizeDelivery: replay ? authorizeReplayDelivery : undefined,

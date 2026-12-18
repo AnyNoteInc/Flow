@@ -126,3 +126,5 @@ export { issueWorkflowPath, readIssueWorkflow, issueTopology } from './workflows
 export { graphFiles, graphDigest } from './graphs.js';
 
 export * from './sample-project.js';
+
+export { settingsDirectory, writeGroupExport } from './group-export.js';

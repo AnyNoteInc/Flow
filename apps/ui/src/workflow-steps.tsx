@@ -1,6 +1,7 @@
 import { Button, Card, Chip, Field } from '@flow/design-system'
 import { connectSteps, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
 import { ArrowUp, Bot, Clock, Trash2 } from './icons'
+import { roleNames } from './setting-groups'
 import { WorkflowCanvas } from './workflow-canvas'
 
 type Props = {
@@ -75,6 +76,10 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
         </div>
         <h3>{step.name}</h3>
         {step.type === 'agent' && <>
+          <label>Роль<select className="flow-field" value={step.parameters.role} disabled={!edit}
+            onChange={event => update({ ...step, parameters: { ...step.parameters, role: event.target.value as keyof typeof roleNames } })}>
+            {Object.entries(roleNames).map(([role, name]) => <option key={role} value={role}>{name}</option>)}
+          </select></label>
           <label>Модель Codex<Field value={step.parameters.model} maxLength={80} readOnly={!edit}
             onChange={event => update({ ...step, parameters: { ...step.parameters, model: event.target.value } })} /></label>
           <label>Инструкция<textarea rows={4} value={step.parameters.prompt} maxLength={2000} readOnly={!edit}

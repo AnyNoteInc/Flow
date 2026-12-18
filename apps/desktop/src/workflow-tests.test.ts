@@ -7,7 +7,8 @@ import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import { graphOperation, summaryGraph, type GraphAgentTask, type NodeRequest } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
-import { summaryFixture } from './summary';
+import { publicationService } from './publication';
+import { summaryFixture, testedProfiles } from './summary';
 import { testPlan, workflowTests } from './workflow-tests';
 
 const graph = summaryGraph('sample', 'billing-api', 'billing');
@@ -89,4 +90,27 @@ it('times out without accepting late results, releasing the check for a retry', 
   await closing;
   expect(tests.checked(target)).toBeNull();
   expect(catalog.get(graph.id).published).toBeNull();
+});
+
+it('invalidates a pending publication only when an effective profile used in the rehearsal changes', () => {
+  const { revision, digest } = catalog.save({ graph, expected: null });
+  const transcript = 'a'.repeat(64);
+  const presets = () => db.getSettings('codex').presets;
+  const tests = workflowTests({ home, catalog, history: db.graphs, runtime: () => undefined, agent, transcript, presets });
+  const service = publicationService(catalog, tests, db, vi.fn());
+  const target = { id: graph.id, version: { revision, digest } };
+  db.graphs.recordTest({ ...target, testId: randomUUID(), executionId: '1', ok: true, sent: 0, events: 3,
+    finishedAt: new Date().toISOString(), fixture: summaryFixture(transcript).fixture, steps: graph.nodes.map(node => node.id),
+    summary: 'Отчёт', channel: 'billing', profiles: testedProfiles(graph, presets()) });
+  const { id } = service.request({ ...target, action: 'publish' });
+  const card = db.publications.get(id);
+  const settings = presets()!;
+  settings.reviewer.model = 'fast';
+  db.setSettings('codex', { presets: settings });
+  expect(tests.checked(target)).not.toBeNull();
+  settings.analyst.instruction = 'brief';
+  db.setSettings('codex', { presets: settings });
+  expect(tests.checked(target)).toBeNull();
+  expect(service.decide({ id, version: card.version, digest: card.digest, decision: 'approve' }).status).toBe('expired');
+  expect(() => service.request({ ...target, action: 'publish' })).toThrow('Fresh test');
 });

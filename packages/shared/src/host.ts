@@ -1,3 +1,4 @@
+import { rolePreset } from './preferences.js';
 import { watchCheck, watchVerdict } from './watches.js';
 import { questionAnswer } from './conversations.js';
 import { toolLease } from './tools.js';
@@ -18,6 +19,7 @@ export type ThreadMemory = z.infer<typeof threadMemory>;
 
 export const graphAgentTask = z.strictObject({
   threadId: z.uuid(), model: referenceName, prompt: plainInstruction,
+  effort: rolePreset.shape.effort.optional(), instruction: rolePreset.shape.instruction.optional(),
   role: z.enum(['analyst', 'developer', 'reviewer']), input: plainInstruction,
 });
 export type GraphAgentTask = z.infer<typeof graphAgentTask>;

@@ -22,3 +22,5 @@ export * from './schedules.js';
 export * from './conversations.js';
 
 export * from './watches.js';
+
+export * from './preferences.js';

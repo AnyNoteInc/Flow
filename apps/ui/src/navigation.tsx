@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Button, Field, NavigationLink } from '@flow/design-system'
 import { Search, Menu, Account, Science, X } from './icons'
-import type { AuthStatus } from '@flow/shared'
+import { shortcutDefaults, type SettingsValues, type AuthStatus } from '@flow/shared'
 import { groups, inbox, inboxHistory, messages, routes, settings, type Route } from './routes'
 
 export function Sidebar({ route, collapsed = false, toggle, count }: {
@@ -50,7 +50,7 @@ export function Sidebar({ route, collapsed = false, toggle, count }: {
   )
 }
 
-export function QuickJump({ account }: { account?: AuthStatus }) {
+export function QuickJump({ account, shortcuts = shortcutDefaults }: { account?: AuthStatus; shortcuts?: SettingsValues['shortcuts'] }) {
   const replay = account?.mode === 'replay'
   const connection = !window.flow ? 'Предпросмотр' : !account ? 'Проверка Codex' :
     replay ? 'Тестовый режим' : !account.available ? 'Войти в Codex' :
@@ -70,7 +70,12 @@ export function QuickJump({ account }: { account?: AuthStatus }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.code === 'KeyK') {
+      if (event.altKey || event.shiftKey || event.isComposing || event.defaultPrevented || (!event.metaKey && !event.ctrlKey)) return
+      if (event.code === 'Key' + shortcuts.inbox) {
+        event.preventDefault()
+        if (!event.repeat && !document.querySelector('dialog[open]')) location.hash = '#/inbox'
+      }
+      if (event.code === 'Key' + shortcuts.jump) {
         event.preventDefault()
         if (event.repeat) return
         if (dialog.current?.open) dialog.current.close()
@@ -79,19 +84,19 @@ export function QuickJump({ account }: { account?: AuthStatus }) {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [openSearch])
+  }, [openSearch, shortcuts])
 
   return (
     <header className="toolbar">
       <button
         className="quick-jump"
         aria-haspopup="dialog"
-        aria-keyshortcuts="Control+K Meta+K"
+        aria-keyshortcuts={'Control+' + shortcuts.jump + ' Meta+' + shortcuts.jump}
         onClick={openSearch}
       >
         <Search size={24} aria-hidden="true" />
         Быстрый переход
-        <kbd>{navigator.platform.startsWith('Mac') ? '⌘K' : 'Ctrl K'}</kbd>
+        <kbd>{navigator.platform.startsWith('Mac') ? '⌘' + shortcuts.jump : 'Ctrl ' + shortcuts.jump}</kbd>
       </button>
       <a href="#/connections" className="profile" data-mode={account?.mode} title="Состояние Codex и вход">
         {replay ? <Science size={20} /> : <Account />} {connection}

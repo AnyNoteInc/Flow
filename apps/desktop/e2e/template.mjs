@@ -48,7 +48,7 @@ test('rejects edited templates, recovers the approved graph without a restart an
     await page.locator('[data-template=active]').waitFor();
     assert.equal((await page.evaluate(() => window.flow.runs.list())).length, 1);
     await page.getByRole('link', { name: 'Настройки', exact: true }).click();
-    await page.getByRole('button', { name: 'Агенты и процессы' }).click();
+    await page.getByRole('button', { name: 'Codex и модели' }).click();
     await page.getByRole('combobox', { name: 'Число слотов' }).selectOption('2');
     await page.getByText('Сохранено на этом устройстве', { exact: true }).waitFor();
     assert.equal((await page.evaluate(() => window.flow.settings.get('codex'))).slots, 2);

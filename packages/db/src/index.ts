@@ -61,7 +61,7 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
       'INSERT INTO runtime.audit_log (ts, actor, action, target, fields) VALUES (?, ?, ?, ?, ?)',
     );
 
-    function getSettings(group: SettingsGroup): SettingsValues {
+    function readOverrides(group: SettingsGroup): SettingsValues {
       const row = db.select().from(settings).where(eq(settings.name, group)).get();
       // Clamp previously accepted values on read. IPC still rejects new out-of-range input.
       const raw = row?.value;
@@ -71,15 +71,19 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
           { ...raw, slots: maxProcessSlots } :
           group === 'data' && typeof raw?.logRetentionDays === 'number' && raw.logRetentionDays > maxLogRetentionDays ?
             { ...raw, logRetentionDays: maxLogRetentionDays } : raw;
-      const value = row ? requests['settings.set'].args.parse([group, normalized])[1] : {};
-      return { ...defaults[group], ...value };
+      if (group === 'general' && normalized?.language && !['ru', 'system'].includes(normalized.language)) normalized.language = 'ru';
+      return row ? requests['settings.set'].args.parse([group, normalized])[1] : {};
+    }
+
+    function getSettings(group: SettingsGroup): SettingsValues {
+      return structuredClone({ ...defaults[group], ...readOverrides(group) });
     }
 
     function setSettings(...args: RequestArgs<'settings.set'>) {
       const [name, patch] = requests['settings.set'].args.parse(args);
       flow.transaction(() => {
         const updatedAt = Date.now();
-        const value = { ...getSettings(name), ...patch };
+        const value = { ...readOverrides(name), ...patch };
         db.insert(settings).values({ name, value, updatedAt })
           .onConflictDoUpdate({ target: settings.name, set: { value, updatedAt } }).run();
         audit.run(updatedAt, 'user', 'settings.changed', name, JSON.stringify(Object.keys(patch)));
@@ -110,6 +114,9 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
     const deliveries = createDeliveryStore(flow, runs, inbox, options.authorizeDelivery);
     return {
       getSettings, setSettings,
+      trackSetting(action: 'settings.export', group: SettingsGroup) {
+        audit.run(Date.now(), 'user', action, group, '[]');
+      },
       chats: conversationStore(flow, mode),
       watchRequests: watchProposals(flow, mode, () => publications.rights('watch')),
       notices, watches: watchStore(flow, mode, notices.insert),

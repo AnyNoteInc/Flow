@@ -1,5 +1,5 @@
 import { questionProject, readCitation } from '@flow/config';
-import { questionAnswer, watchVerdict } from '@flow/shared';
+import { instructionPresets, questionAnswer, watchVerdict } from '@flow/shared';
 import { playTools, type RecordedTurn } from './recorded-tools.js';
 import { createScreenReplay } from './screen.js';
 import { lstatSync, realpathSync } from 'node:fs';
@@ -212,8 +212,9 @@ export function createHost(options: HostOptions) {
       await client.initialize();
       if (closing || workflows.get(task.threadId) !== client) throw new CodexError('interrupted');
       const { threadId, answer } = await client.workflow(task.threadId, cwd, task.input, {
-        model: task.model,
-        developerInstructions: task.role + '. ' + task.prompt + '\nВнешние инструменты запрещены.',
+        model: task.model, effort: task.effort,
+        developerInstructions: [task.role + '. ' + task.prompt, instructionPresets[task.instruction ?? 'standard'],
+          'Внешние инструменты запрещены.'].filter(Boolean).join('\n'),
       }, bind);
       const result = graphAgentAnswer.parse({ ...JSON.parse(answer), threadId, model: task.model });
       if (createRedactor().containsSecret(result.report)) throw new CodexError('failed');

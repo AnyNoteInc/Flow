@@ -1,8 +1,8 @@
 import { realpathSync } from 'node:fs';
-import type { ThreadMemory } from '@flow/shared';
+import type { RolePreset, ThreadMemory } from '@flow/shared';
 import { CodexError, type RpcClient } from './rpc.js';
 
-export interface WorkflowProfile { model: string; developerInstructions: string }
+export interface WorkflowProfile { model: string; developerInstructions: string; effort?: RolePreset['effort'] }
 export type ThreadKind = 'chat' | 'workflow' | 'smoke';
 
 export async function setThreadMemory(rpc: RpcClient, threadId: string, enabled: boolean) {
@@ -22,9 +22,10 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   const smoke = kind === 'smoke';
   const enabled = kind === 'chat' && memory?.enabled === true;
   const result = await rpc.call('thread/start', {
-    ...(kind === 'workflow' && profile ? profile : {}),
+    ...(kind === 'workflow' && profile ? { model: profile.model, developerInstructions: profile.developerInstructions } : {}),
     cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: smoke,
     config: {
+      ...(kind === 'workflow' && profile?.effort ? { model_reasoning_effort: profile.effort } : {}),
       'web_search': 'disabled', 'features.apps': false, 'features.shell_tool': false,
       'features.unified_exec': false, 'features.hooks': false, 'features.computer_use': false,
       'features.plugins': false,

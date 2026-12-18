@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { Brain, Check, Database, Download, FolderOpen, Laptop, Moon, Palette, Search, Spline, Sun, Trash2 } from './icons'
+import { Check, FolderOpen, Laptop, Moon, Search, Sun, Trash2 } from './icons'
 import { Button, Card, Field } from '@flow/design-system'
-import type { AuthStatus, FlowApi, RequestArgs, SettingsValues } from '@flow/shared'
+import { GeneralSettings, RoleSettings } from './profile-settings'
+import { GroupActions, FileSources, GroupLinks } from './setting-details'
+import { groupsFor, directories } from './setting-groups'
+import { settingsGroup, type SettingsGroup, type SystemSettings, type AuthStatus, type FlowApi, type RequestArgs, type SettingsValues } from '@flow/shared'
 import { UpdateSettings } from './updates'
 import './settings.css'
 
-type Group = 'general' | 'codex' | 'data' | 'memory' | 'updates'
+type Group = SettingsGroup
 type Preferences = Record<Group, SettingsValues>
 type Update = RequestArgs<'settings.set'>
 
@@ -14,23 +17,19 @@ export function observeSettings(api: Pick<FlowApi, 'settings' | 'on'>,
   publish: (values: Preferences) => void, fail: () => void) {
   let active = true
   let ready = false
-  const state: Preferences = { general: {}, data: {}, memory: {}, updates: {}, codex: {} }
+  const state = Object.fromEntries(settingsGroup.options.map(group => [group, {}])) as Preferences
   const stop = api.on('settings.changed', ({ group, patch }) => {
-    if (group !== 'general' && group !== 'data' && group !== 'codex' && group !== 'memory' && group !== 'updates') return
     state[group] = { ...state[group], ...patch }
     if (ready) publish({ ...state })
   })
-  Promise.all([api.settings.get('general'), api.settings.get('data'), api.settings.get('memory'),
-    api.settings.get('updates'), api.settings.get('codex')]).then(([general, data, memory, updates, codex]) => {
-    if (!active) return
-    state.general = { ...general, ...state.general }
-    state.data = { ...data, ...state.data }
-    state.memory = { ...memory, ...state.memory }
-    state.codex = { ...codex, ...state.codex }
-    state.updates = { ...updates, ...state.updates }
-    ready = true
-    publish({ ...state })
-  }, () => { if (active) fail() })
+  Promise.all(settingsGroup.options.map(async group => [group, await api.settings.get(group)] as const))
+    .then(data => {
+      if (!active) return
+      for (const [group, values] of data) state[group] = { ...values, ...state[group] }
+      ready = true
+      publish({ ...state })
+    }, () => { if (active) fail() })
+
   return () => {
     active = false
     stop()
@@ -45,6 +44,11 @@ export function usePreferences() {
     if (window.flow) return observeSettings(window.flow, next => { setValues(next); setError(false) }, () => setError(true))
   }, [attempt])
   useEffect(() => {
+    const systemLanguage = values?.general.language === 'system'
+    document.documentElement.lang = systemLanguage && /^ru(-|$)/i.test(navigator.language) ? navigator.language : 'ru'
+    document.documentElement.dataset.language = values?.general.language ?? 'ru'
+  }, [values?.general.language])
+  useEffect(() => {
     const system = window.matchMedia('(prefers-color-scheme: dark)')
     const theme = values?.general.theme
     function apply() {
@@ -57,13 +61,16 @@ export function usePreferences() {
   return { values, error, retry: () => { setError(false); setAttempt(previous => previous + 1) } }
 }
 
-const sections = [
-  { id: 'general', title: 'Общие', icon: Palette, terms: 'тема оформление светлая тёмная системная' },
-  { id: 'codex', title: 'Агенты и процессы', icon: Spline, terms: 'параллельно количество слотов n8n codex лимит' },
-  { id: 'memory', title: 'Память', icon: Brain, terms: 'память чат запоминать лимиты codex' },
-  { id: 'updates', title: 'Обновления', icon: Download, terms: 'канал стабильный пилот версия' },
-  { id: 'data', title: 'Данные и журналы', icon: Database, terms: 'уровень подробность срок хранение архив' },
-] as const
+function useSystem(group?: SettingsValues) {
+  const [info, set] = useState<SystemSettings>()
+  useEffect(() => {
+    let live = true
+    window.flow?.settings.system().then(next => { if (live) set(next) }, () => { if (live) set(undefined) })
+    return () => { live = false }
+  }, [group])
+  return info
+}
+
 const themes = [
   { id: 'light', icon: Sun, label: 'Светлая' },
   { id: 'dark', icon: Moon, label: 'Тёмная' },
@@ -75,12 +82,12 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
   const [filter, setFilter] = useState('')
   const [status, setStatus] = useState<'idle' | 'pending' | 'saved' | 'failed' | 'memoryFailed'>('idle')
   const serial = useRef(0)
-  const groups = sections.filter(item =>
-    (item.title + ' ' + item.terms).toLowerCase().replaceAll('ё', 'е')
-      .includes(filter.trim().toLowerCase().replaceAll('ё', 'е')))
+  const system = useSystem(values?.general)
+  const groups = groupsFor(filter)
+
   const section = groups.find(item => item.id === selected) ?? groups[0]
   const group = section?.id
-  const current = group && values?.[group]
+  const current = group && values?.[group === 'agents' ? 'codex' : group]
   useEffect(() => {
     serial.current++
     setStatus('idle')
@@ -108,6 +115,7 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
   const memoryAction = (method: 'openFolder' | 'reset') => perform(() => api.memory.codex[method](), true)
   const retention = values.data.logRetentionDays ?? 30
   const reserve = values.memory.memoryMinRemaining ?? 30
+  const props = { busy, change, system, api, account }
   const smoke = account?.mode === 'smoke'
   const available = account?.memoryAccess === 'ready'
   const remember = available && values.memory.memoryEnabled === true
@@ -129,8 +137,8 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
         </nav>
       </div>}
       {section ? (
-        <Card className="preferences-form">
-          <header><h2>{section.id === 'memory' ? 'Память Codex' : section.title}</h2><small>На этом устройстве</small></header>
+        <Card className="preferences-form" key={section.id}>
+          <header><h2>{section.id === 'memory' ? 'Память Codex' : section.title}</h2><small>{section.source}</small></header>
           {section.id === 'general' && (
             <fieldset disabled={busy} className="theme-picker">
               <legend>Тема оформления</legend>
@@ -143,6 +151,9 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
               ))}</div>
             </fieldset>
           )}
+          {section.id === 'general' && <GeneralSettings value={values.general} {...props} />}
+          {(section.id === 'codex' || section.id === 'agents') &&
+            <RoleSettings value={values.codex} instructions={section.id === 'agents'} {...props} />}
           {section.id === 'codex' && <>
             <label className="preference-row">
               <span>Одновременные прогоны<small>На каждый слот выделяется отдельная рабочая копия. Новый лимит действует сразу. Текущие прогоны продолжат работу.</small></span>
@@ -161,6 +172,8 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
               <strong>Выключена</strong>
             </div>
           </>}
+          {section.id === 'updates' && system && <div className="preference-row"><span>Компоненты<small>Версии из сборки приложения</small></span>
+            <strong>Codex {system.codex} · n8n {system.n8n} · Node.js {system.node}</strong></div>}
           {section.id === 'updates' && <UpdateSettings api={api} busy={busy} key={values.updates.updateChannel}
             save={channel => void change('updates', { updateChannel: channel })} />}
           {section.id === 'memory' && (
@@ -216,8 +229,12 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
               </label>
             </>
           )}
+          <GroupLinks group={section.id} />
+          {directories[section.id] && <FileSources group={section.id} api={api} />}
+          {!initial && <GroupActions group={section.id} api={api} />}
           <footer role="status" data-state={status}>
-            {status === 'idle' && 'Изменения сохраняются автоматически'}
+            {status === 'idle' && (['packages', 'workflows', 'mcp', 'connectors', 'repos', 'computerUse', 'permissions', 'watches'].includes(section.id)
+              ? 'Работаем с локальным профилем' : 'Изменения сохраняются автоматически')}
             {status === 'pending' && 'Сохраняем…'}
             {status === 'saved' && <><Check size={16} aria-hidden />Сохранено на этом устройстве</>}
             {status === 'memoryFailed' && 'Не удалось выполнить действие с памятью Codex. Повторите попытку.'}

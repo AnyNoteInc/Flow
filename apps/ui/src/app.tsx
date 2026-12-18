@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { NoticeKind } from '@flow/shared'
 import { Card } from '@flow/design-system'
 import { Connections, BrowserReadiness } from './connections'
 import { WorkflowReportPage } from './workflow-links'
@@ -19,6 +20,22 @@ function subscribe(listener: () => void) {
   return () => window.removeEventListener('hashchange', listener)
 }
 
+function Notice() {
+  const [notice, show] = useState<NoticeKind>()
+  useEffect(() => {
+    let timer: number | undefined
+    const stop = window.flow?.on('settings.notice', kind => {
+      clearTimeout(timer)
+      show(kind)
+      timer = window.setTimeout(() => show(undefined), 4000)
+    })
+    return () => { stop?.(); clearTimeout(timer) }
+  }, [])
+  return notice && <div className="app-notice" role="status">
+    {{ inbox: 'Новое решение во «Входящих»', watch: 'Сработало наблюдение', example: 'Поток · Проверка уведомлений' }[notice]}
+  </div>
+}
+
 export function App() {
   const preferences = usePreferences()
   const decisions = useInbox()
@@ -31,6 +48,9 @@ export function App() {
     media.addEventListener('change', resize)
     return () => media.removeEventListener('change', resize)
   }, [])
+  const layout = preferences.values?.general.layout
+  useEffect(() => setCompact(undefined), [layout])
+  const collapsed = compact ?? (layout === 'compact' || (layout !== 'expanded' && narrow))
   const content = useRef<HTMLElement>(null)
   const hash = useSyncExternalStore(subscribe, () => window.location.hash)
   const route: Route = resolveRoute(hash)
@@ -45,9 +65,10 @@ export function App() {
 
   return (
     <>
-      <Sidebar route={route} count={decisions.pending.length} collapsed={compact ?? narrow} toggle={() => setCompact(!(compact ?? narrow))} />
+      <Sidebar route={route} count={decisions.pending.length} collapsed={collapsed} toggle={() => setCompact(!collapsed)} />
       <main ref={content}>
-        <QuickJump account={account.account} />
+        <QuickJump account={account.account} shortcuts={preferences.values?.general.shortcuts} />
+        <Notice />
         <div className="page" key={route.id}>
           <h1>{route === messages || route === inboxHistory ? 'Входящие' : route.label}</h1>
           {(route === inbox || route === messages || route === inboxHistory) &&

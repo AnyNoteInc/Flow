@@ -1,13 +1,13 @@
 import type { ReplyWaits } from './reply-wait';
 import type { RunOptions, StepContext } from '@flow/engine';
-import { graphOperation, type RunSummary, type VersionedWorkflow } from '@flow/shared';
+import { graphOperation, type Presets, type RunSummary, type VersionedWorkflow } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
 import { expectedNode, localSummary, type GraphAgent } from './summary';
 
 // Keep the precise plan with a started run even when the deployment switches.
 // The execution ID and installed n8n workflow are independently bound by the queue.
 export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgent, privateInput: (run: RunSummary) => string | undefined,
-  registerWait: ReplyWaits['register']) {
+  registerWait: ReplyWaits['register'], profiles: (run: string) => Presets | undefined) {
   type Context = { plan: VersionedWorkflow; summary: ReturnType<typeof localSummary> };
   const jobs = new Map<string, Context>();
   function resolve({ run, request, previous }: StepContext) {
@@ -16,7 +16,7 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
     const job = jobs.get(run.id) ?? {
       plan: catalog.version(run.workflowId, run.version.revision), summary: localSummary((task, signal) =>
         agent(task, signal, { runId: run.id, workflowId: run.workflowId }),
-        message),
+        message, profiles(run.id)),
     };
     if (!jobs.has(run.id) && previous.length !== 1) throw new Error('Lost graph context');
     const node = expectedNode(job.plan, run.version, previous.length - 1, request);

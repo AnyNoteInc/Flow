@@ -1,0 +1,125 @@
+import { useEffect, useState } from 'react'
+import { Button } from '@flow/design-system'
+import {
+  agentRoles, defaultPresets, instructionPresets, shortcutDefaults, shortcutKeys,
+  type AgentRole, type AuthStatus, type FlowApi, type PreviewResult, type RequestArgs, type RolePreset,
+  type SettingsValues, type SystemPreview, type SystemSettings,
+} from '@flow/shared'
+import { roleNames } from './setting-groups'
+
+export type SettingProps = {
+  value: SettingsValues
+  api: FlowApi
+  busy: boolean
+  change: (...args: RequestArgs<'settings.set'>) => Promise<void>
+  system?: SystemSettings
+  account?: AuthStatus
+}
+
+export function Switch({ label, hint, checked, disabled, onChange }: {
+  label: string; hint: string; checked?: boolean; disabled?: boolean; onChange: (value: boolean) => void
+}) {
+  return <label className="preference-row">
+    <span>{label}<small>{hint}</small></span>
+    <input className="flow-switch" type="checkbox" role="switch" aria-label={label} disabled={disabled}
+      checked={checked === true} onChange={event => onChange(event.target.checked)} />
+  </label>
+}
+
+const previews: Record<PreviewResult, string> = {
+  notify: 'Тестовое уведомление доставлено', start: 'Поток откроется после входа', tray: 'Поток продолжит работу в трее',
+  quit: 'Приложение завершит работу', none: 'Действие отключено',
+}
+export function GeneralSettings({ value, busy, change, system, api }: SettingProps) {
+  const [result, show] = useState<string>()
+  useEffect(() => show(undefined), [value])
+  const shortcuts = value.shortcuts ?? shortcutDefaults
+  const os = system?.simulated
+  const modifier = navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl + '
+  async function preview(action: SystemPreview) {
+    try { show(previews[await api.settings.preview(action)]) }
+    catch { show('Не удалось проверить действие') }
+  }
+  return <>
+    <label className="preference-row"><span>Язык<small>Если перевода нет, используется русский.</small></span>
+      <select aria-label="Язык" value={value.language} disabled={busy}
+        onChange={e => void change('general', { language: e.target.value === 'system' ? 'system' : 'ru' })}>
+        <option value="ru">Русский</option><option value="system">Как в системе</option>
+      </select>
+    </label>
+    <label className="preference-row"><span>Боковое меню<small>На небольших экранах автоматический режим оставляет значки.</small></span>
+      <select aria-label="Боковое меню" value={value.layout} disabled={busy}
+        onChange={e => void change('general', { layout: e.target.value as SettingsValues['layout'] })}>
+        <option value="auto">Автоматически</option><option value="expanded">С подписями</option><option value="compact">Только значки</option>
+      </select>
+    </label>
+    <h3>Сочетания клавиш</h3>
+    {(['jump', 'inbox'] as const).map(action => {
+      const title = action === 'jump' ? 'Быстрый переход' : 'Открыть входящие'
+      return <label className="preference-row" key={action}><span>{title}</span>
+        <select aria-label={title} disabled={busy} value={shortcuts[action]}
+          onChange={e => void change('general', { shortcuts: { ...shortcuts, [action]: e.target.value } })}>
+          {shortcutKeys.map(key => {
+            const taken = shortcuts[action === 'jump' ? 'inbox' : 'jump'] === key
+            return <option key={key} value={key} disabled={taken}>{modifier + key}{taken && ' · занято'}</option>
+          })}
+        </select>
+      </label>
+    })}
+    <h3>Уведомления и запуск</h3>
+    <Switch label="Уведомления" hint="Показывать в окне новые решения и события наблюдений." disabled={busy}
+      checked={value.notifications} onChange={notifications => void change('general', { notifications })} />
+    <Switch label="Автозапуск" hint="Открывать «Поток» при входе в систему." disabled={!os || busy}
+      checked={value.launchAtLogin} onChange={launchAtLogin => void change('general', { launchAtLogin })} />
+    <Switch label="Работать из трея" hint="При закрытии окна оставить процессы в работе." disabled={!os || busy}
+      checked={value.tray} onChange={tray => void change('general', { tray })} />
+    <div className="preference-note">
+      {os ? <>
+        <p>В тестовом профиле запуск и трей имитируются. Настройки компьютера сохранятся без изменений.</p>
+        <div className="preference-actions">
+          {([['notification', 'Уведомление'], ['startup', 'Вход в систему'], ['close', 'Закрытие окна']] as const).map(([id, text]) =>
+            <Button key={id} variant="tonal" disabled={busy} onClick={() => void preview(id)}>{text}</Button>)}
+        </div>
+        {result && <p role="status">{result}</p>}
+      </> : 'Автозапуск и работа из трея доступны для проверки в тестовом профиле.'}
+    </div>
+  </>
+}
+
+const choice = {
+  model: { default: 'По умолчанию', fast: 'Быстрая', detailed: 'Подробная' },
+  effort: { low: 'Низкое', medium: 'Среднее', high: 'Высокое' },
+  instruction: { standard: 'Из процесса', brief: 'Краткий итог', evidence: 'С обоснованием' },
+}
+const labels = { model: 'Модель по умолчанию', effort: 'Усилие рассуждения', instruction: 'Инструкция роли' }
+export function RoleSettings({ value, change, busy, system, account, instructions }: SettingProps & { instructions?: boolean }) {
+  const [role, select] = useState<AgentRole>('analyst')
+  const profiles = value.presets ?? defaultPresets
+  const selected = profiles[role]
+  function save(key: keyof RolePreset, next: string) {
+    void change('codex', { presets: { ...profiles, [role]: { ...selected, [key]: next } } })
+  }
+  return <>
+    {!instructions && <div className="preference-row">
+      <span>{account?.available ? account.method === 'chatgpt' ? 'Вход через ChatGPT' : 'Вход по ключу API' : 'Нет подключения Codex'}
+        <small>{system?.simulated ? 'Тестовый профиль · Ответы берутся из записей.' :
+          account?.available && account.method === 'chatgpt' ? 'Проверить разрешения можно в разделе Computer use.' :
+            'Ограниченный режим · Управление компьютером недоступно.'}</small></span>
+      <a href="#/connections">Способ входа</a>
+    </div>}
+    <div className="preference-roles" role="group" aria-label="Роль">
+      {agentRoles.map(item => <Button key={item} aria-pressed={item === role} variant={item === role ? 'tonal' : 'text'}
+        onClick={() => select(item)}>{roleNames[item]}</Button>)}
+    </div>
+    {(Object.keys(labels) as (keyof RolePreset)[]).filter(key => instructions ? key === 'instruction' : key !== 'instruction')
+      .map(key => <label className="preference-row" key={key}>
+        <span>{labels[key]}</span>
+        <select aria-label={labels[key]} disabled={busy || !system?.simulated} value={selected[key]} onChange={e => save(key, e.target.value)}>
+          {Object.entries(choice[key]).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+      </label>)}
+    {instructions && <p className="preference-note">{instructionPresets[selected.instruction] || 'Берём инструкцию из шага процесса без дополнений.'}</p>}
+    <p className="preference-caption">Профиль действует для новых прогонов учебных процессов. Модель из шага имеет приоритет.
+      Встроенный PAY-241 использует фиксированные роли. Источник настроек роли — flow.db.</p>
+  </>
+}

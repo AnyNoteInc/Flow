@@ -6,7 +6,7 @@ import { eventRouting } from './routing';
 import { executionTools } from './execution-tools';
 import { commandReview } from './command-review';
 import { workflowTools } from './workflow-tools';
-import type { ChatRouteOption, WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
+import type { Presets, ChatRouteOption, WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
 import { powerMonitor, powerSaveBlocker } from 'electron';
 import type { Runtime } from '@flow/engine';
@@ -95,6 +95,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   });
   const catalog = replay ? workflowCatalog(home, db.graphs, redactor) : undefined;
   const sessions = sessionRuns();
+  const profiles = new Map<string, Presets>();
+  const presets = () => db.getSettings('codex').presets;
   let watches: ReturnType<typeof watchService> | undefined = undefined;
   const graph = graphRuns(catalog, graphAgent, ({ id, event }) => {
     if (event.source === 'watch') sessions.owner(id);
@@ -102,7 +104,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }, (ctx, node) => {
     if (!watches) throw new Error('Watch unavailable');
     watches.waits.register(ctx, node);
-  });
+  }, id => profiles.get(id));
   const queue = createRunQueue({
     store: db.runs, slots, redactor, recoveryIds: work.recoveryIds,
     authorize: ctx => (ctx.run.version ? graph : work).authorize(ctx),
@@ -112,7 +114,13 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   });
   const power = keepRunsAwake(powerSaveBlocker, () => logs.log('warn', 'power.failed', 'Не удалось изменить запрет сна'));
   queue.events.on('changed', event => {
-    if (event.finishedAt) sessions.finish(event.id);
+    if (event.finishedAt) {
+      sessions.finish(event.id);
+      profiles.delete(event.id);
+    } else if (event.version && event.status === 'queued' && !profiles.has(event.id)) {
+      const snapshot = presets();
+      if (snapshot) profiles.set(event.id, snapshot);
+    }
     watches?.waits.changed(event);
     power.changed(event);
     publish('runs.changed', event);
@@ -162,7 +170,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
   });
   const editor = catalog && workflowEditor(home, runtime, catalog, redactor);
-  const tests = catalog && workflowTests({ home, catalog, history: db.graphs, runtime, agent: graphAgent, transcript: TEST_TRANSCRIPT });
+  const tests = catalog && workflowTests({ home, catalog, history: db.graphs, runtime, presets, agent: graphAgent, transcript: TEST_TRANSCRIPT });
   const deploy = catalog && tests && workflowDeployments(db, catalog, tests, queue, (item, stage) => {
     publish('workflows.changed', item);
     logs.log(['failed', 'blocked'].includes(stage) ? 'warn' : 'info', 'workflow.' + stage, {
@@ -418,6 +426,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }, 0, { id: runId, canStart }).run.id);
     },
     resize: queue.resize,
+    profilesChanged() { reviews?.refresh(); },
     configChanged() {
       reconcileFiles(true);
       if (!shuttingDown && automated) void template.refresh();
