@@ -28,6 +28,7 @@ export function createHost(options: HostOptions) {
   let failures = 0;
   let restricted = false;
   let changingPlugin = false;
+  let changingAuth: Promise<void> | undefined;
   const send = (message: HostMessage) => options.post(hostMessage.parse(message));
 
   function connect(prepared?: ComputerPluginName): Promise<CodexSession> {
@@ -179,6 +180,7 @@ export function createHost(options: HostOptions) {
     if (!parsed.success) return;
     const request = parsed.data;
     const { id } = request;
+    let releaseAuth: (() => void) | undefined;
     try {
       if (request.method === 'shutdown') {
         await close();
@@ -203,10 +205,19 @@ export function createHost(options: HostOptions) {
         await active.close();
         return send({ id, type: 'ok' });
       }
+      if (changingAuth) {
+        if (request.method !== 'status') throw new CodexError('busy');
+        await changingAuth;
+      }
       if (request.method === 'computerInstall' || request.method === 'computerReload') {
         return send({ id, type: 'computer', plugin: await changePlugin(request.method) });
       }
       if (changingPlugin) throw new CodexError('busy');
+      // The caller may time out while the server is still starting. Hold
+      // the mutation lock until the underlying account RPC actually ends.
+      if (request.method === 'login' || request.method === 'logout') {
+        changingAuth = new Promise<void>(done => { releaseAuth = done; });
+      }
       const client = await connect();
       switch (request.method) {
         case 'computerStatus':
@@ -245,6 +256,11 @@ export function createHost(options: HostOptions) {
       send({ type: 'account', id, ...status });
     } catch (error) {
       send({ type: 'fault', id, code: error instanceof CodexError ? error.code : 'failed' });
+    } finally {
+      if (releaseAuth) {
+        changingAuth = undefined;
+        releaseAuth();
+      }
     }
   }
   return { handle, close };

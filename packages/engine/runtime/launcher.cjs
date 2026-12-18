@@ -28,13 +28,14 @@ function createExecutionTransformer() {
     if (write) {
       if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw new Error('Invalid n8n resume token');
       const reference = 'flow:' + sha(token);
+      rows[index] = reference;
+      const safe = JSON.stringify(rows);
+      if (safe.includes(token)) throw new Error('Unexpected token copy');
       if (!pending.has(reference) && pending.size >= 16384) pending.delete(pending.keys().next().value);
       pending.set(reference, token);
-      rows[index] = reference;
-      if (rows.some(value => typeof value === 'string' && value.includes(token))) throw new Error('Unexpected token copy');
-    } else {
-      rows[index] = pending.get(token) ?? randomBytes(32).toString('hex');
+      return safe;
     }
+    rows[index] = pending.get(token) ?? randomBytes(32).toString('hex');
     return JSON.stringify(rows);
   };
   return transformExecution;

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { inspectComputerUse, installComputerUse, marketplaceFile, marketplaceRoot, replayTransport, RpcClient } from '../src/index.js';
+import { CodexSession, inspectComputerUse, installComputerUse, marketplaceFile, marketplaceRoot, replayTransport, RpcClient } from '../src/index.js';
 
 function fixture(name: 'computer-use' | 'unified-computer-use', plugin = {}, server = {}, path = marketplaceFile('/flow')) {
   const id = name + '@openai-bundled';
@@ -52,7 +52,7 @@ it('rejects an untrusted marketplace claiming to be the desktop bundle', async (
 it('respects restrictions without invoking installation', async () => {
   const { rpc } = fixture('computer-use', { availability: 'DISABLED_BY_ADMIN' });
   const prepare = vi.fn();
-  await expect(installComputerUse(rpc, '/flow', { action: 'install', prepare, verifyPrepared: () => true, verify: () => true })).rejects.toMatchObject({ code: 'unauthorized' });
+  await expect(installComputerUse(rpc, '/flow', { action: 'install', authorize: vi.fn(), prepare, verifyPrepared: () => true, verify: () => true })).rejects.toMatchObject({ code: 'unauthorized' });
   expect(prepare).not.toHaveBeenCalled();
   await rpc.close();
 });
@@ -60,7 +60,7 @@ it('respects restrictions without invoking installation', async () => {
 it('will not escalate a reload confirmation into a new installation', async () => {
   const { rpc } = fixture('computer-use', { installed: false, enabled: false });
   const prepare = vi.fn();
-  await expect(installComputerUse(rpc, '/flow', { action: 'reload', prepare, verifyPrepared: () => true, verify: () => true }))
+  await expect(installComputerUse(rpc, '/flow', { action: 'reload', authorize: vi.fn(), prepare, verifyPrepared: () => true, verify: () => true }))
     .rejects.toMatchObject({ code: 'unauthorized' });
   expect(prepare).not.toHaveBeenCalled();
   await rpc.close();
@@ -85,9 +85,38 @@ it('accepts canonical marketplace, plugin and installedRoot paths below a symlin
     const transport = replayTransport(await realpath(home), 'test', { turns: [{ input: 'hi', answer: 'ok' }] });
     const rpc = new RpcClient(transport, () => {}, () => {});
     const result = await installComputerUse(rpc, home, {
-      action: 'install', prepare: async () => 'computer-use', verifyPrepared: () => true, verify: () => true,
+      action: 'install', authorize: vi.fn(), prepare: async () => 'computer-use', verifyPrepared: () => true, verify: () => true,
     });
     expect(result).toMatchObject({ installed: true, enabled: true, mcpReady: true });
     await rpc.close();
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+it.each([
+  ['marketplace/add', 'plugin/install'],
+  ['plugin/install', 'config/mcpServer/reload'],
+])('stops installation on account/updated during %s, before %s', async (boundary, forbidden) => {
+  const home = process.cwd();
+  const fake = replayTransport(home, 'test', { turns: [{ input: 'hi', answer: 'ok' }] });
+  const methods: string[] = [];
+  let receive!: (raw: unknown) => void;
+  const client = new CodexSession({
+    start(listener, closed) { receive = listener; fake.start(listener, closed); },
+    send(raw) {
+      const { method } = raw as { method: string };
+      methods.push(method);
+      if (method === boundary) receive({ method: 'account/updated', params: {} });
+      fake.send(raw);
+    },
+    close: () => fake.close(),
+  }, { cwd: home, home, version: 'test' });
+  try {
+    await client.initialize();
+    await expect(client.computerUse({
+      action: 'install', prepare: async () => 'computer-use', verifyPrepared: () => true, verify: () => true,
+    })).rejects.toMatchObject({ code: 'unauthorized' });
+    expect(methods).toContain(boundary);
+    expect(methods).not.toContain(forbidden);
+  } finally { await client.close(); }
 });

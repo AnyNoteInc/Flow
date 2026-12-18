@@ -205,3 +205,33 @@ it.each([1, 2])('rechecks the prepared catalog before each mutation on first ins
     expect(trace).not.toContain('config/mcpServer/reload');
   } finally { await host.close(); }
 });
+
+
+it('locks account changes across startup delays and orders a status refresh behind the first request', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const home = process.cwd();
+  const transport = replayTransport(home, 'test', fixture);
+  const post = vi.fn();
+  const methods: string[] = [];
+  const host = createHost({ home, cwd: home, version: 'test', post, transport: () => ({
+    ...transport,
+    send(request) {
+      const { method } = request as { method: string };
+      methods.push(method);
+      if (['initialize', 'account/login/start'].includes(method)) setTimeout(() => transport.send(request), 20_000);
+      else transport.send(request);
+    },
+  }) });
+  try {
+    const login = host.handle({ id: 'first', method: 'login', auth: 'chatgpt' });
+    await vi.advanceTimersByTimeAsync(35_000);
+    await host.handle({ id: 'second', method: 'login', auth: 'chatgpt' });
+    const status = host.handle({ id: 'refresh', method: 'status' });
+    expect(post).toHaveBeenCalledWith({ id: 'second', type: 'fault', code: 'busy' });
+    expect(methods).not.toContain('account/read');
+    await vi.advanceTimersByTimeAsync(6_000);
+    await Promise.all([login, status]);
+    expect(methods.filter(method => method === 'account/login/start')).toHaveLength(1);
+    expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'refresh', type: 'account', method: 'chatgpt' }));
+  } finally { await host.close(); vi.useRealTimers(); }
+});

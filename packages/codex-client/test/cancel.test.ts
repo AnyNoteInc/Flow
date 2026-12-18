@@ -6,6 +6,7 @@ async function controlledTurn(cancelTimeout?: number, code = 'interrupted') {
   const cwd = process.cwd();
   const replay = replayTransport(cwd, 'test', { turns: [{ input: 'again', answer: 'ready' }] });
   let receive!: (value: unknown) => void;
+  let disconnect!: () => void;
   let request: { id: number; params: { threadId: string } } | undefined;
   let interruptId: number | undefined;
   const send = vi.fn((raw: object) => {
@@ -15,7 +16,7 @@ async function controlledTurn(cancelTimeout?: number, code = 'interrupted') {
     else replay.send(raw);
   });
   const client = new CodexSession({
-    start(listener, closed) { receive = listener; replay.start(listener, closed); },
+    start(listener, closed) { disconnect = closed; receive = listener; replay.start(listener, closed); },
     send, close: () => replay.close(),
   }, { cwd, home: cwd, version: 'test', cancelTimeout });
   await client.initialize();
@@ -33,7 +34,7 @@ async function controlledTurn(cancelTimeout?: number, code = 'interrupted') {
   } });
   const acknowledge = () => receive({ id: interruptId, result: {} });
   const refuse = (id = interruptId) => receive({ id, error: { code: -1 } });
-  return { client, rejected, start, item, complete, acknowledge, send, onStarted, refuse, failStart: () => refuse(request!.id) };
+  return { client, rejected, start, item, complete, acknowledge, send, onStarted, disconnect, refuse, failStart: () => refuse(request!.id) };
 }
 
 it.each([false, true])('cancellation wins over a late completed event even with a buffered answer (%s)', async buffered => {
@@ -111,5 +112,35 @@ it.each([true, false])('announces a resumed turn only after a successful start (
   } else turn.failStart();
   await turn.rejected;
   expect(turn.onStarted).toHaveBeenCalledTimes(success ? 1 : 0);
+  await turn.client.close();
+});
+
+
+it('refuses to acknowledge a cancellation retired by the start RPC timeout instead of a terminal event', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    const turn = await controlledTurn(undefined, 'timeout');
+    await vi.advanceTimersByTimeAsync(25_000);
+    const cancelling = expect(turn.client.cancel('local')).rejects.toMatchObject({ code: 'offline' });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await Promise.all([turn.rejected, cancelling]);
+    const retry = turn.client.send('local', 'again');
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(retry).resolves.toBe('ready');
+    expect(turn.send.mock.calls.filter(([request]) => 'method' in request && request.method === 'thread/start')).toHaveLength(2);
+    await turn.client.close();
+  } finally { vi.useRealTimers(); }
+});
+
+it('does not signal a successful handover when the transport dies before terminal notification', async () => {
+  const turn = await controlledTurn(undefined, 'offline');
+  turn.start();
+  await tick();
+  const cancelling = turn.client.cancel('local');
+  await tick();
+  turn.disconnect();
+  await expect(cancelling).rejects.toMatchObject({ code: 'offline' });
+  await turn.rejected;
+  await expect(turn.client.send('local', 'again')).rejects.toMatchObject({ code: 'offline' });
   await turn.client.close();
 });

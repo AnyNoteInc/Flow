@@ -64,3 +64,14 @@ it('validates the actual root reference and restores it only within its original
     expect(() => transform(JSON.stringify([{ resumeToken: index }, token, [token], 'short']), true)).toThrow();
   }
 });
+
+
+it('rejects copies in keys and values without registering the rejected token', () => {
+  const token = 'b'.repeat(64);
+  const reference = createExecutionTransformer()(JSON.stringify([{ resumeToken: '1' }, token]), true);
+  for (const copy of [{ [token]: '2' }, 'extra ' + token]) {
+    const transform = createExecutionTransformer();
+    expect(() => transform(JSON.stringify([{ resumeToken: '1' }, token, copy]), true)).toThrow('Unexpected token copy');
+    expect(transform(reference, false)).not.toContain(token);
+  }
+});

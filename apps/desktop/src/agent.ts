@@ -95,6 +95,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     const result = hostMessage.safeParse(raw);
     if (!result.success) return;
     const message = result.data;
+    if ('id' in message && message.id && !pending.has(message.id)) return;
     if (message.type === 'screenResumed') {
       if (mode === 'replay' && playback?.threadId === message.threadId && playback.runId === message.runId) {
         const resume = resumes.get(message.id);
@@ -194,6 +195,17 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     account: () => account, refreshAccount: status, generation: () => generation, invoke, logs,
     busy: () => changingAuth || chat.busy || memory.changing(), publish: state => publish('computerUse.changed', state),
   });
+  async function mutateAccount(command: Extract<AgentCommand, { method: 'login' | 'logout' }>) {
+    const result = await invoke(command);
+    if (result.type === 'fault' && result.code === 'timeout') {
+      // The host serializes this read behind the original request. Late
+      // account replies with an expired id cannot modify the local session.
+      const synced = await invoke({ method: 'status' }, 95_000);
+      if (synced.type !== 'account') updateAccount(offline);
+      return synced;
+    }
+    return result;
+  }
   async function changeAuth(action: () => Promise<AuthStatus>) {
     if (closing || changingAuth || chat.busy || memory.changing() || computer.installing()) throw new Error('Чат занят.');
     changingAuth = true;
@@ -209,12 +221,12 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       if (smoke && method !== 'chatgpt') throw new Error('Для проверки нужен вход через ChatGPT.');
       const key = method === 'apiKey' && mode !== 'replay'
         ? await vault.resolve('${secret:openai}', new Set(['openai'])) : undefined;
-      const reply = await invoke({ method: 'login', auth: method, apiKey: typeof key === 'string' ? key : undefined });
+      const reply = await mutateAccount({ method: 'login', auth: method, apiKey: typeof key === 'string' ? key : undefined });
       if (reply.type === 'loginUrl' && method === 'chatgpt' && mode !== 'replay') {
         try {
           await shell.openExternal(loginUrl(reply.url));
         } catch {
-          await invoke({ method: 'logout' });
+          await mutateAccount({ method: 'logout' });
           throw new Error('Не удалось открыть страницу входа.');
         }
         if (!account.available) updateAccount({ ...offline, online: true, pending: true });
@@ -222,8 +234,8 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       return account;
     }),
     'auth.signOut': () => changeAuth(async () => {
-      const reply = await invoke({ method: 'logout' });
-      if (reply.type !== 'account') throw new Error('Не удалось завершить сеанс.');
+      const reply = await mutateAccount({ method: 'logout' });
+      if (reply.type !== 'account' || reply.method || reply.pending) throw new Error('Не удалось завершить сеанс.');
       memory.resetChat();
       return account;
     }),

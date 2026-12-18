@@ -22,6 +22,7 @@ export interface SessionOptions {
 type ActiveTurn = {
   id?: string;
   cancel: boolean;
+  terminal: boolean;
   started: Promise<void>;
   settled: Promise<void>;
   cancellation?: Promise<void>;
@@ -40,6 +41,7 @@ export class CodexSession {
   private starting = new Map<string, AbortController>();
   private owner?: string;
   private pluginAccount?: string;
+  private accountEpoch = 0;
 
   constructor(transport: Transport, private readonly options: SessionOptions) {
     this.rpc = new RpcClient(transport, message => this.notify(message), () => {
@@ -133,13 +135,14 @@ export class CodexSession {
   async computerUse(command?: ComputerAction) {
     if (this.options.smoke) throw new CodexError('unauthorized');
     if (!command) return inspectComputerUse(this.rpc, this.options.home, this.options.cwd);
+    const epoch = this.accountEpoch;
     const owner = await this.authorizePluginChange();
     return installComputerUse(this.rpc, this.options.home, {
       ...command,
-      prepare: async () => {
-        const name = await command.prepare();
-        if (owner !== await this.authorizePluginChange()) throw new CodexError('unauthorized');
-        return name;
+      authorize: async () => {
+        if (owner !== await this.authorizePluginChange() || this.accountEpoch !== epoch) {
+          throw new CodexError('unauthorized');
+        }
       },
     }, this.options.cwd);
   }
@@ -234,7 +237,7 @@ export class CodexSession {
       let started!: () => void;
       let settled!: () => void;
       const active: ActiveTurn = {
-        cancel: false, early: [],
+        cancel: false, terminal: false, early: [],
         started: new Promise<void>(done => { started = done; }),
         settled: new Promise<void>(done => { settled = done; }),
         finish: error => {
@@ -260,7 +263,10 @@ export class CodexSession {
           if (!active.cancel) onStarted?.();
           for (const message of active.early.splice(0)) this.notify(message);
         })
-        .catch(error => active.finish(error instanceof CodexError ? error : new CodexError('failed')));
+        .catch(error => {
+          if (this.active.get(threadId) === active) this.discardThread(threadId);
+          active.finish(error instanceof CodexError ? error : new CodexError('failed'));
+        });
     });
   }
 
@@ -283,14 +289,18 @@ export class CodexSession {
       });
       try {
         await Promise.race([current.started, timeout]);
-        if (this.active.get(threadId) !== current || !current.id) return;
+        if (current.terminal) return;
+        if (this.active.get(threadId) !== current || !current.id) throw new CodexError('offline');
         // Acknowledging interrupt alone does not prove that the turn has stopped.
         await Promise.race([this.interrupt(threadId, current.id), current.settled, timeout]);
         await Promise.race([current.settled, timeout]);
+        if (!current.terminal) throw new CodexError('offline');
       } catch (error) {
-        if (this.active.get(threadId) !== current) return;
-        this.discardThread(threadId);
-        current.finish(new CodexError('interrupted'));
+        if (current.terminal) return;
+        if (this.active.get(threadId) === current) {
+          this.discardThread(threadId);
+          current.finish(new CodexError('interrupted'));
+        }
         throw error;
       } finally { clearTimeout(timer); }
     })();
@@ -309,6 +319,7 @@ export class CodexSession {
         this.loginError = message.params.success ? undefined : message.params.error ?? 'failed';
         this.loginId = undefined;
       }
+      this.accountEpoch++;
       void this.account().then(status => { if (!status.reset) this.options.onAccount?.(status); }).catch(() => {});
       return;
     }
@@ -324,6 +335,7 @@ export class CodexSession {
       if (item.phase === 'commentary') this.options.onCommentary?.(message.params.threadId, item.text);
       else turn.answer = item.text;
     } else if (turn.id === message.params.turn.id) {
+      turn.terminal = true;
       const status = message.params.turn.status;
       if (turn.cancel) turn.finish(new CodexError('interrupted'));
       else if (status === 'completed') turn.finish();
@@ -333,6 +345,7 @@ export class CodexSession {
 
   private invalidate(detach = false) {
     this.pluginAccount = undefined;
+    this.accountEpoch++;
     for (const pending of this.starting.values()) pending.abort();
     if (detach) for (const threadId of this.threads.values()) {
       const turnId = this.active.get(threadId)?.id;

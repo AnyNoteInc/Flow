@@ -38,8 +38,20 @@ it('serializes authentication, blocks sends during logout, and propagates failed
     await expect(handlers['auth.signIn']!({ method: 'chatgpt' })).rejects.toThrow();
     await expect(handlers['auth.signOut']!()).rejects.toThrow();
     expect(commands.map(c => c.method)).toEqual(['login']);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     reply(signedIn);
     await login;
+    const delayedLogout = handlers['auth.signOut']!();
+    const expiredId = commands.at(-1)!.id;
+    await vi.advanceTimersByTimeAsync(35_000);
+    expect(commands.at(-1)!.method).toBe('status');
+    await expect(handlers['auth.signIn']!({ method: 'chatgpt' })).rejects.toThrow();
+    worker.emit('message', { id: expiredId, type: 'account', method: null, pending: false });
+    expect(await agent.status()).toMatchObject({ available: true });
+    reply(signedIn);
+    await expect(delayedLogout).rejects.toThrow();
+    vi.useRealTimers();
+    commands.splice(1);
     const logout = handlers['auth.signOut']!();
     await expect(handlers['auth.signOut']!()).rejects.toThrow();
     await expect(handlers['auth.signIn']!({ method: 'chatgpt' })).rejects.toThrow();
@@ -56,6 +68,7 @@ it('serializes authentication, blocks sends during logout, and propagates failed
     await expect(cancel).rejects.toThrow('остановку');
     worker.emit('message', { id: sent.id, type: 'fault', code: 'interrupted' });
   } finally {
+    vi.useRealTimers();
     await agent.close();
     await config.close();
     await logs.close();

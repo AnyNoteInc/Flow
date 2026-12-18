@@ -66,7 +66,7 @@ export interface ComputerAction {
   verify: () => boolean;
 }
 
-export async function installComputerUse(rpc: RpcClient, home: string, command: ComputerAction, cwd?: string) {
+export async function installComputerUse(rpc: RpcClient, home: string, command: ComputerAction & { authorize(): Promise<void> }, cwd?: string) {
   if (command.action === 'reload' && !command.verify()) throw new CodexError('unauthorized');
   const before = await inspectComputerUse(rpc, home, undefined, false);
   if (before.blocked) throw new CodexError('unauthorized');
@@ -75,13 +75,16 @@ export async function installComputerUse(rpc: RpcClient, home: string, command: 
   } else {
     const name = await command.prepare();
     const root = marketplaceRoot(home);
+    await command.authorize();
     if (!command.verifyPrepared(name)) throw new CodexError('unauthorized');
     const added = await rpc.call('marketplace/add', { source: root });
     if (!catalogHomes(home).some(prefix => added.installedRoot === marketplaceRoot(prefix))) throw new CodexError('failed');
     const candidate = await inspectComputerUse(rpc, home, undefined, false);
+    await command.authorize();
     if (candidate.name !== name || candidate.blocked || !command.verifyPrepared(name)) throw new CodexError('unauthorized');
     await rpc.call('plugin/install', { marketplacePath: marketplaceFile(home), pluginName: name }, 60_000);
   }
+  await command.authorize();
   if (!command.verify()) throw new CodexError('unauthorized');
   await rpc.call('config/mcpServer/reload', {});
   const after = await inspectComputerUse(rpc, home, cwd);
