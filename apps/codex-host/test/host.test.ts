@@ -65,23 +65,24 @@ it('limits a smoke check to the approved synthetic message', async () => {
   await host.close();
 });
 
-it('accepts only a synthetic linked workspace and never falls back to a live transport', async () => {
+it.each(['workspace', 'workspace-alt'])('accepts only a synthetic %s and never falls back to a live transport', async workspace => {
   const home = await mkdtemp(join(tmpdir(), 'flow-host-'));
   const cwd = join(home, 'workspace/chat');
   const runId = randomUUID();
-  const tree = join(home, 'workspace/worktrees', runId);
+  const tree = join(home, workspace, 'worktrees', runId);
   const post = vi.fn();
   const transport = vi.fn(() => { throw new Error('No live calls'); });
   const options = { home, cwd, version: 'test', post, transport };
   const live = createHost(options);
   const replay = createHost({ ...options, workflowFixture });
-  const request = { id: 'workflow-test', method: 'workflow', task: { runId, threadId: randomUUID(), round: 1, role: 'developer' } };
+  const request = { id: 'workflow-test', method: 'workflow', task: { workspace, runId, threadId: randomUUID(), round: 1, role: 'developer' } };
   try {
     await mkdir(cwd, { recursive: true });
     await mkdir(tree, { recursive: true });
     await live.handle(request);
     expect(post).toHaveBeenLastCalledWith({ id: request.id, type: 'fault', code: 'unauthorized' });
     await replay.handle({ ...request, task: { ...request.task, cwd: '/foreign' } });
+    await replay.handle({ ...request, task: { ...request.task, workspace: '../foreign' } });
     expect(post).toHaveBeenCalledTimes(1);
     await replay.handle(request);
     expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'workflow',

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
 import { pngData, type ScreenAction, type ScreenView } from '@flow/shared';
-import { browserProfile, createPlayback, createScreenLock, readScreenshot, saveEvidence, saveScreenshot } from './index.js';
+import { pruneEvidence, browserProfile, createPlayback, createScreenLock, readScreenshot, saveEvidence, saveScreenshot } from './index.js';
 
 it('serializes three owners, skips aborted waiters and waits through real cleanup', async () => {
   const lock = createScreenLock();
@@ -283,4 +283,19 @@ it('settles both promises if the isolated window fails to open after interruptio
   edge.paused();
   await Promise.all([expect(pause).rejects.toThrow('Window unavailable'), expect(edge.done).rejects.toThrow('Window unavailable')]);
   expect(edge.player.heldBy()).toBeUndefined();
+});
+
+it('prunes only matching evidence and preserves replaced and unregistered files', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'flow-prune-'));
+  const id = randomUUID();
+  const folder = join(home, 'state/runs', id);
+  try {
+    await mkdir(folder, { recursive: true });
+    const before = await saveScreenshot(home, id, 1, 'before', png);
+    const after = await saveScreenshot(home, id, 1, 'after', png);
+    await writeFile(join(folder, '1-before.png'), Buffer.concat([png, Buffer.from('new')]));
+    await writeFile(join(folder, '2-before.png'), png);
+    await expect(pruneEvidence(home, [before, after].map(entry => ({ runId: id, entry, round: 1 })))).rejects.toThrow();
+    expect((await readdir(folder)).sort()).toEqual(['1-before.png', '2-before.png']);
+  } finally { await rm(home, { recursive: true, force: true }); }
 });

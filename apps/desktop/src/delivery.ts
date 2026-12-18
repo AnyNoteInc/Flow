@@ -18,8 +18,10 @@ export function replayDelivery(db: Storage, checkEvidence: (item: InboxItem) => 
           work.branch !== tree.branch || target.branch !== tree.branch) throw new Error('Reviewed changes differ');
       await checkEvidence(db.inbox.get(proof.itemId));
       signal.throwIfAborted();
+      if (!db.access.enabled('gitlab')) throw new Error('Source disabled');
       const commit = await tree.commit(content.diff);
       signal.throwIfAborted();
+      if (!db.access.enabled('gitlab')) throw new Error('Source disabled');
       const request = { runId: run.id, commit, target };
       const pushed = db.deliveries.once(run.id, digest, 'push', () => {
         client.push(request);

@@ -101,3 +101,14 @@
   .preferences-groups nav { display: flex; flex-wrap: nowrap; max-width: 100%; overflow-x: auto; }
   .preferences-groups nav button { white-space: nowrap; }
 }
+
+.preferences-form > * { min-width: 0; }
+.preferences-form .flow-field { max-width: 100%; min-width: 0; }
+.settings-policies { display: grid; max-height: 58vh; overflow: auto; gap: 0; padding-right: 6px; }
+.settings-policies .preference-row { padding-block: 14px; border-top: 1px solid var(--border-light); }
+.settings-policies .preference-row > span { overflow-wrap: anywhere; min-width: 0; flex-basis: 210px; }
+.settings-policies select { min-width: min(152px,100%); }
+.preferences-form select:disabled { opacity: .72; }
+.storage-result { overflow-wrap: anywhere; color: var(--success); }
+.preferences-form .reset-state { justify-self: start; color: var(--error); }
+.preferences-form .preference-note { overflow-wrap: anywhere; }

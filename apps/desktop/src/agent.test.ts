@@ -35,7 +35,7 @@ it('serializes authentication, blocks sends during logout, and propagates failed
   const db = await openStorage(home, { migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations'), mode: 'replay' });
   const owner = '1'.repeat(64);
   db.chats.bind(owner, { kind: 'design' });
-  const agent = startAgent({ home, config, redactor, logs, tools, conversations: { history: db.chats, disconnect: vi.fn(), targets: () => [], dispatch: vi.fn() }, endpoint: { port: 3050, token: 'a'.repeat(64) }, publish: vi.fn(), readMemory: () => ({}),
+  const agent = startAgent({ home, config, redactor, logs, tools, conversations: { history: db.chats, repo: () => true, disconnect: vi.fn(), targets: () => [], dispatch: vi.fn() }, endpoint: { port: 3050, token: 'a'.repeat(64) }, publish: vi.fn(), readMemory: () => ({}),
     vault: { put: vi.fn(), resolve: vi.fn(), remove: vi.fn(), drain: vi.fn() } });
   const handlers = agent.handlers;
   const session = randomUUID();

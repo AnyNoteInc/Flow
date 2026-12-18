@@ -48,10 +48,13 @@ test('requests scoped replay permission, protects the profile and reveals only r
     await first.getByRole('button', { name: 'Отклонить' }).click();
     await first.waitFor({ state: 'detached' });
 
+    await page.evaluate(() => window.flow.settings.set('data', { workspace: 'workspace-alt' }));
     await screen.click();
     await allow.waitFor();
     const [accepted] = await pending();
     assert.equal(accepted.content.kind, 'computer');
+    assert.deepEqual(await readdir(join(home, 'workspace-alt/worktrees')), [accepted.runId]);
+    await page.evaluate(() => window.flow.settings.set('data', { workspace: 'workspace' }));
     const thread = accepted.content.threadId;
     const status = () => page.evaluate(id => window.flow.screen.status(id), accepted.runId);
     await allow.click();

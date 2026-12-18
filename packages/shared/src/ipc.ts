@@ -1,3 +1,4 @@
+import { standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
 import { presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
@@ -76,7 +77,7 @@ export const maxLogRetentionDays = 3650;
 const settingsValues = z.strictObject({
   language: z.enum(['ru', 'system']),
   layout: z.enum(['auto', 'expanded', 'compact']),
-  shortcuts, tray: z.boolean(), presets,
+  shortcuts, tray: z.boolean(), presets, watchLimits, runRetentionDays, workspace: workspaceLocation,
   theme: z.enum(['system', 'light', 'dark']),
   notifications: z.boolean(),
   launchAtLogin: z.boolean(),
@@ -93,7 +94,8 @@ const patches = {
     layout: true, shortcuts: true, tray: true }),
   codex: settingsValues.pick({ slots: true, presets: true }),
   memory: settingsValues.pick({ memoryEnabled: true, memoryDisableOnExternalContext: true, memoryMinRemaining: true }),
-  data: settingsValues.pick({ logLevel: true, logRetentionDays: true }),
+  data: settingsValues.pick({ logLevel: true, logRetentionDays: true, workspace: true, runRetentionDays: true }),
+  watches: settingsValues.pick({ watchLimits: true }),
   updates: settingsValues.pick({ updateChannel: true }),
 };
 const settingsArgs = z.union([
@@ -102,6 +104,7 @@ const settingsArgs = z.union([
   z.tuple([z.literal('memory'), patches.memory]),
   z.tuple([z.literal('data'), patches.data]),
   z.tuple([z.literal('updates'), patches.updates]),
+  z.tuple([z.literal('watches'), patches.watches]),
 ]).refine(([, patch]) => Object.keys(patch).length > 0 &&
   Object.values(patch).every(value => value !== undefined));
 
@@ -109,7 +112,8 @@ export const settingsDefaults = {
   general: { language: 'ru', theme: 'light', notifications: true, launchAtLogin: false,
     layout: 'auto', shortcuts: shortcutDefaults, tray: false },
   codex: { slots: 1, presets: defaultPresets },
-  data: { logLevel: 'info', logRetentionDays: 30 },
+  watches: { watchLimits: standardLimits },
+  data: { logLevel: 'info', logRetentionDays: 30, workspace: 'workspace', runRetentionDays: 30 },
   // The personal prototype excludes external tool data from all memory generation.
   memory: { memoryEnabled: true, memoryDisableOnExternalContext: true, memoryMinRemaining: 30 },
   updates: { updateChannel: 'pilot' },
@@ -266,6 +270,11 @@ export const requests = {
   'updates.check': { args: none, result: updatesStatus },
   'settings.get': { args: z.tuple([settingsGroup]), result: settingsValues },
   'settings.set': { args: settingsArgs, result: done },
+  'settings.access': { args: none, result: accessSettings },
+  'settings.editAccess': { args: z.tuple([accessEdit]), result: accessSettings },
+  'settings.storage': { args: none, result: storageSummary },
+  'settings.backup': { args: none, result: backupFile },
+  'settings.reset': { args: none, result: resetResult },
   'settings.system': { args: none, result: systemSettings },
   'settings.preview': { args: z.tuple([systemPreview]), result: previewResult },
   'settings.exportGroup': { args: z.tuple([settingsGroup]), result: z.string().regex(/^exports\/[a-zA-Z]+-[a-f0-9-]{36}\.toml$/) },
@@ -362,6 +371,7 @@ export const events = {
   'computerUse.changed': computerUseStatus,
   'chat.changed': chatState,
   'config.changed': configReport,
+  'settings.accessChanged': z.null(),
   'settings.notice': noticeKind,
   'settings.changed': z.strictObject({ group: settingsGroup, patch: settingsValues })
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),

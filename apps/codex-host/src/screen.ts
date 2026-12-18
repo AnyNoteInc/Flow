@@ -7,7 +7,7 @@ interface Options {
   home: string;
   version: string;
   fixture: unknown;
-  cwd: (run: string) => string;
+  cwd: (run: string, workspace: Play['workspace']) => string;
   send: (message: HostMessage) => void;
 }
 
@@ -33,7 +33,7 @@ export function createScreenReplay({ home, version, fixture, cwd, send }: Option
   function open(request: Play) {
     if (current || !fixture) throw new CodexError('busy');
     const { runId, threadId } = request;
-    const path = cwd(runId);
+    const path = cwd(runId, request.workspace);
     const client = new CodexSession(replayTransport(home, version, fixture), {
       cwd: path, version, home,
       onCommentary(remote, text) {
@@ -70,7 +70,7 @@ export function createScreenReplay({ home, version, fixture, cwd, send }: Option
       } else {
         await client.initialize();
         if (current !== active) throw new CodexError('interrupted');
-        const answer = await client.workflow(threadId, cwd(runId), 'Проверь повторную оплату в тестовом окне.', {
+        const answer = await client.workflow(threadId, cwd(runId, request.workspace), 'Проверь повторную оплату в тестовом окне.', {
           model: 'replay-tester', developerInstructions: 'Тестировщик. Воспроизведи проверку корзины без внешних инструментов.',
         });
         if (answer.threadId !== active.remote) throw new CodexError('failed');

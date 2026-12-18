@@ -45,7 +45,7 @@ export function GroupActions({ group, api }: { group: SettingsGroup; api: FlowAp
       else saved(await api.settings.exportGroup(group))
     } catch { fail(true) } finally { pending(false) }
   }
-  const exportable = !['packages', 'computerUse', 'watches', 'connectors', 'repos'].includes(group)
+  const exportable = group !== 'packages'
   const areas = directories[group] ?? []
   if (!areas.length && !exportable) return null
   return <div className="settings-tools">

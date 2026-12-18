@@ -1,3 +1,4 @@
+import { settingsDefaults } from '@flow/shared';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,10 +41,10 @@ afterEach(() => {
 
 it('isolates databases and keeps settings across restart and runtime reset', async () => {
   const first = await start();
-  expect(first.getSettings('data')).toEqual({ logLevel: 'info', logRetentionDays: 30 });
+  expect(first.getSettings('data')).toEqual(settingsDefaults.data);
   first.setSettings('data', { logLevel: 'debug' });
   first.setSettings('data', { logRetentionDays: 7 });
-  expect((await start()).getSettings('data')).toEqual({ logLevel: 'debug', logRetentionDays: 7 });
+  expect((await start()).getSettings('data')).toEqual({ ...settingsDefaults.data, logLevel: 'debug', logRetentionDays: 7 });
   for (const name of ['flow.db', 'state/runtime.db']) {
     readDb(name, db => {
       expect(db.pragma('journal_mode', { simple: true })).toBe('wal');
@@ -375,7 +376,7 @@ it('opens profiles with an old unbounded retention setting, without accepting a 
     file.prepare("UPDATE settings SET value=json_set(value, '$.logRetentionDays', 3651) WHERE name='data'").run();
   });
   const updated = await start();
-  expect(updated.getSettings('data')).toEqual({ logLevel: 'debug', logRetentionDays: 3650 });
+  expect(updated.getSettings('data')).toEqual({ ...settingsDefaults.data, logLevel: 'debug', logRetentionDays: 3650 });
   expect(() => updated.setSettings('data', { logRetentionDays: 3651 })).toThrow();
 });
 
@@ -459,4 +460,31 @@ it('separates chat history, route and request identities by owner and conversati
   expect(second.route(owner)).toEqual(route);
   expect(second.list(owner)[0]).toMatchObject({ id: thread, title: 'Сводка за ночь' });
   expect(second.archive(owner, thread).messages).toEqual([{ role: 'user', text: 'Сводка за ночь' }]);
+});
+
+it('removes expired details without resurrecting a delivery, hiding active runs or removing approval receipts', async () => {
+  const { runs, run, inbox, card } = await approval();
+  const cutoff = Date.now() + 2000;
+  expect(runs.prune(cutoff)).toBe(0);
+  inbox.decideAndResume({ id: card.id, version: card.version, digest: card.digest, decision: 'reject' });
+  runs.claim(1, ['sentry-fix']);
+  const step = runs.begin(run.id, 'decision');
+  runs.complete(step.id, { summary: 'private detail' });
+  runs.finish(run.id, 'completed');
+  const other = runs.enqueue('engine-check', { source: 'manual', key: 'other', project: 'billing',
+    title: 'Проверка', time: new Date().toISOString() });
+  expect(runs.prune(0)).toBe(0);
+  expect(runs.prune(cutoff)).toBe(1);
+  expect(runs.prune(cutoff)).toBe(0);
+  expect(runs.list().map(row => row.id)).toEqual([other.run.id]);
+  expect(runs.find(run.id)).toBeUndefined();
+  expect(() => runs.detail(run.id)).toThrow();
+  expect(runs.enqueue(run.workflowId, run.event).created).toBe(false);
+  expect(inbox.get(card.id).status).toBe('rejected');
+  readDb('state/runtime.db', db => {
+    expect(db.prepare('SELECT summary FROM steps WHERE id=?').pluck().get(step.id)).toBeNull();
+    expect(db.prepare('SELECT count(*) FROM approvals').pluck().get()).toBe(1);
+    expect(db.prepare("SELECT count(*) FROM audit_log WHERE action='retention.prune'").pluck().get()).toBe(1);
+  });
+  expect((await start()).runs.recent({})).toHaveLength(1);
 });

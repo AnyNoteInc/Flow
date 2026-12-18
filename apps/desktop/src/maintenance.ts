@@ -1,0 +1,122 @@
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync, mkdtempSync, realpathSync, renameSync, rmSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { pruneEvidence } from '@flow/screen';
+import type { Storage } from '@flow/db';
+import { settingsDefaults, type RequestResult } from '@flow/shared';
+import type { Handlers } from './gateway';
+
+const files = ['runtime.db', 'runtime.db-wal', 'runtime.db-shm', 'runtime.db-journal'];
+const folders = ['runs', 'browser', 'codex', 'codex-profile', 'n8n'];
+
+export function temporaryProfile(home: string) {
+  const path = realpathSync(home);
+  return lstatSync(home).isDirectory() && realpathSync(tmpdir()) === dirname(path) &&
+    /^flow-[a-z0-9]+-[a-zA-Z0-9]{6}$/.test(basename(path));
+}
+
+function identity(path: string) {
+  const info = lstatSync(path);
+  if (!info.isDirectory()) throw new Error('Unsafe directory');
+  return [info.dev, info.ino].join('.');
+}
+
+// Keep the Electron lock in place. Move only owned data after the utility
+// processes, n8n, file streams and both databases have closed successfully.
+function plan(home: string) {
+  const state = join(home, 'state');
+  const rootId = identity(home);
+  const stateId = identity(state);
+  const members = new Map(folders.map(name => {
+    const path = join(state, name);
+    return [name, lstatSync(path, { throwIfNoEntry: false }) ? identity(path) : null];
+  }));
+  function check() {
+    if (identity(home) !== rootId || identity(state) !== stateId || !temporaryProfile(home))
+      throw new Error('Replaced state');
+    for (const name of [...files, ...folders]) {
+      const stat = lstatSync(join(state, name), { throwIfNoEntry: false });
+      if (folders.includes(name) && (stat ? identity(join(state, name)) : null) !== members.get(name))
+        throw new Error('Replaced directory');
+      if (stat && (files.includes(name) ? !stat.isFile() || stat.nlink !== 1 : !stat.isDirectory()))
+        throw new Error('Untrusted state');
+    }
+  }
+  check();
+  const database = lstatSync(join(state, 'runtime.db'));
+  return () => {
+    check();
+    const current = lstatSync(join(state, 'runtime.db'));
+    if (database.dev !== current.dev || database.ino !== current.ino) throw new Error('Database changed');
+    const staging = mkdtempSync(join(state, '.reset-'));
+    const moved: string[] = [];
+    try {
+      for (const name of [...files, ...folders]) {
+        if (!lstatSync(join(state, name), { throwIfNoEntry: false })) continue;
+        renameSync(join(state, name), join(staging, name));
+        moved.push(name);
+      }
+    } catch (error) {
+      for (const name of moved.reverse()) renameSync(join(staging, name), join(state, name));
+      throw error;
+    }
+    rmSync(staging, { recursive: true, maxRetries: 4 });
+  };
+}
+
+function backupSeal(home: string, path: string) {
+  const folder = identity(join(home, 'backups'));
+  const file = join(home, path);
+  const stat = lstatSync(file);
+  if (!stat.isFile() || stat.nlink !== 1) throw new Error('Unsafe snapshot');
+  return [folder, stat.ino, stat.dev, createHash('sha256').update(readFileSync(file)).digest('hex')].join('/');
+}
+
+export function maintenance(home: string, db: Storage, simulated: boolean, confirm: () => Promise<boolean>,
+  close: () => void, failure: () => void) {
+  const allowed = simulated && temporaryProfile(home);
+  let pending: Promise<unknown> | undefined;
+  let cleaning: Promise<void> = Promise.resolve();
+  let commit: (() => void) | undefined;
+  function exclusive<T>(run: () => Promise<T>) {
+    if (pending || commit) throw new Error('Operation in progress');
+    const action = run().finally(() => { pending = undefined; });
+    pending = action;
+    return action;
+  }
+  const handlers: Handlers = {
+    'settings.storage': () => {
+      const data = { ...settingsDefaults.data, ...db.getSettings('data') };
+      return { resetAvailable: allowed, ...db.backups(), workspace: data.workspace, runRetentionDays: data.runRetentionDays };
+    },
+    'settings.backup': () => exclusive(() => db.snapshot('manual')),
+    'settings.reset': () => exclusive(async (): Promise<RequestResult<'settings.reset'>> => {
+      if (!allowed) throw new Error('Only temporary test data can be reset');
+      if (!await confirm()) return { confirmed: false };
+      const reset = plan(home);
+      const backup = await db.snapshot('before-reset');
+      const seal = backupSeal(home, backup);
+      commit = () => {
+        if (seal !== backupSeal(home, backup)) throw new Error('Snapshot missing');
+        reset();
+      };
+      close();
+      return { confirmed: true, backup };
+    }),
+  };
+  return {
+    handlers,
+    resetting: () => !!commit,
+    collect() {
+      if (!simulated || commit) return;
+      const days = db.getSettings('data').runRetentionDays ?? settingsDefaults.data.runRetentionDays;
+      const before = Date.now() - days * 86_400_000;
+      const ids = db.expiredEvidence(before);
+      db.runs.prune(before);
+      cleaning = cleaning.then(() => pruneEvidence(home, ids)).catch(failure);
+    },
+    async drain() { await Promise.allSettled([pending, cleaning]); },
+    finish() { commit?.(); },
+  };
+}

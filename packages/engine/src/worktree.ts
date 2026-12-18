@@ -2,7 +2,7 @@ import { lstat, mkdir, opendir, readFile, readdir, realpath, rm, writeFile } fro
 import { basename, dirname, join, normalize } from 'node:path';
 import { z } from 'zod';
 import { simpleGit } from 'simple-git';
-import { runId } from '@flow/shared';
+import { runId, workspaceLocation, type WorkspaceLocation } from '@flow/shared';
 
 const configFile = 'checkout.json';
 const marker = '.flow-rehearsal';
@@ -69,9 +69,19 @@ function git(path: string, profile: string) {
 
 // This is an isolated local fixture. A configured checkout, remote or user's Git config is never used.
 // TODO(open-question-5): repository provider and authorization for corporate clones.
-export async function createSampleWorktree(home: string, id: string) {
+export async function prepareWorkspace(home: string, location: WorkspaceLocation) {
+  const root = join(home, workspaceLocation.parse(location));
+  await directory(home);
+  for (const folder of [root, join(root, 'repos'), join(root, 'worktrees')]) {
+    try { await mkdir(folder, { mode: 0o700 }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+    await directory(folder);
+  }
+}
+
+export async function createSampleWorktree(home: string, id: string, location: WorkspaceLocation = 'workspace') {
   runId.parse(id);
-  const root = join(home, 'workspace');
+  const root = join(home, workspaceLocation.parse(location));
   const repos = join(root, 'repos');
   const trees = join(root, 'worktrees');
   const homeIdentity = await directory(home);
@@ -205,8 +215,8 @@ function checkPayments(config: typeof base) {
 
 // Recovery never invokes Git or follows a path supplied by a marker or .git.
 // Rebuild every deletion path from the trusted home and the run identifier.
-async function workspace(home: string) {
-  const root = join(home, 'workspace');
+async function workspace(home: string, location: WorkspaceLocation) {
+  const root = join(home, workspaceLocation.parse(location));
   const repos = join(root, 'repos');
   const trees = join(root, 'worktrees');
   const homeId = await directory(home);
@@ -221,8 +231,21 @@ async function workspace(home: string) {
   } };
 }
 
+async function locations(home: string): Promise<WorkspaceLocation[]> {
+  await directory(home);
+  const alt = join(home, 'workspace-alt');
+  if (!await optionalDirectory(alt)) return ['workspace'];
+  if (!await optionalDirectory(join(alt, 'repos')) || !await optionalDirectory(join(alt, 'worktrees'))) return ['workspace'];
+  return ['workspace', 'workspace-alt'];
+}
+
 export async function sampleIds(home: string) {
-  const { repos, trees } = await workspace(home);
+  const areas = await locations(home);
+  return new Set((await Promise.all(areas.map(name => idsInWorkspace(home, name)))).flatMap(ids => [...ids]));
+}
+
+async function idsInWorkspace(home: string, location: WorkspaceLocation) {
+  const { repos, trees } = await workspace(home, location);
   const ids = new Set<string>();
   for (const name of await readdir(repos)) {
     if (name.startsWith('sample-') && runId.safeParse(name.slice(7)).success) ids.add(name.slice(7));
@@ -240,7 +263,10 @@ async function optionalDirectory(path: string) {
 
 export async function removeStrandedSample(home: string, id: string) {
   runId.parse(id);
-  const { repos, trees, check } = await workspace(home);
+  for (const location of await locations(home)) await removeSample(home, location, id);
+}
+async function removeSample(home: string, location: WorkspaceLocation, id: string) {
+  const { repos, trees, check } = await workspace(home, location);
   const path = join(trees, id);
   let repo = join(repos, 'sample-' + id);
   const tree = await optionalDirectory(path);

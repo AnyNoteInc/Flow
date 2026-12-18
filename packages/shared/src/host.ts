@@ -1,3 +1,4 @@
+import { workspaceLocation } from './access.js';
 import { rolePreset } from './preferences.js';
 import { watchCheck, watchVerdict } from './watches.js';
 import { questionAnswer } from './conversations.js';
@@ -27,7 +28,7 @@ export const graphAgentAnswer = z.strictObject({ threadId: z.uuid(), model: refe
 export type GraphAgentAnswer = z.infer<typeof graphAgentAnswer>;
 export const workflowTask = z.strictObject({
   runId: z.uuid(), threadId: z.uuid(), role: z.enum(['developer', 'reviewer']),
-  round: z.int().min(1).max(3),
+  round: z.int().min(1).max(3), workspace: workspaceLocation.optional(),
   comment: z.string().max(1000).optional(),
 });
 export type WorkflowTask = z.infer<typeof workflowTask>;
@@ -48,7 +49,7 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('graphAgent'), task: graphAgentTask,
     tools: z.literal(true).optional(), session: z.uuid().optional() }),
   z.strictObject({ id, method: z.literal('workflow'), task: workflowTask }),
-  z.strictObject({ id, method: z.literal('screenPlay'), ...screenKey,
+  z.strictObject({ id, method: z.literal('screenPlay'), ...screenKey, workspace: workspaceLocation.optional(),
     resume: z.strictObject({ index: screenAction.shape.index, changed: z.boolean() }).optional() }),
   z.strictObject({ id, method: z.literal('screenInterrupt'), ...screenKey }),
   z.strictObject({ id, method: z.literal('screenEnd'), ...screenKey }),

@@ -1,7 +1,8 @@
+import { localProject } from './access';
 import { settingsDirectory, writeGroupExport } from '@flow/config';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
-import { internalTool, toolRole, type NoticeKind, type PreviewResult, type SettingsGroup, type SettingsValues,
+import { sourceKind, internalTool, toolRole, type NoticeKind, type PreviewResult, type SettingsGroup, type SettingsValues,
   type SystemPreview, type SystemSettings } from '@flow/shared';
 import type { Handlers } from './gateway';
 
@@ -38,6 +39,10 @@ export function groupFields(db: Storage, group: SettingsGroup) {
       return policy === undefined ? [] : [{ name, role, policy }];
     }));
   }
+  if (group === 'connectors') values.connections = sourceKind.options.map(db.access.source);
+  if (group === 'repos') values.project = { id: localProject.id, enabled: db.access.repo(localProject.id), perimeter: true };
+  if (group === 'computerUse') values.application = db.access.application() ? 'ask' : 'deny';
+  if (group === 'permissions') values.domains = sourceKind.options.map(source => ({ source, enabled: db.access.domain(source) }));
   if (group === 'workflows') {
     // No rule text, messages, identifiers of private conversations or process inputs.
     values.rules = db.routing.list().map(({ workflowId, source, project, eventType, enabled, priority, windowMinutes, inbox }) =>

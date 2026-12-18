@@ -244,7 +244,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   function finish(reply: HostMessage) {
     chat.busy = false;
     questionThread = undefined;
-    if (reply.type === 'question') {
+    if (reply.type === 'question' && conversations?.repo()) {
       chat.messages.push({ role: 'assistant', text: redactor.text(reply.answer.text, 2000), references: reply.answer.references });
     } else if (reply.type === 'answer') {
       chat.messages.push({ role: 'assistant', text: redactor.text(reply.text, 256_000), ...(reply.links && { links: reply.links }) });
@@ -460,7 +460,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       return reply.answer;
     } finally { signal.removeEventListener('abort', abort); }
   }
-  const openReplay: OpenReplay = (runId, threadId, emit, disconnected) => {
+  const openReplay: OpenReplay = (runId, threadId, emit, disconnected, workspace) => {
     if (mode !== 'replay' || closing || playback) throw new Error('Replay unavailable');
     const key = { runId, threadId };
     const current = { ...key, emit, disconnected };
@@ -468,7 +468,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     return {
       async play(resume, onResume) {
         if (closing || playback !== current) throw new Error('Inactive replay');
-        const result = await invoke({ method: 'screenPlay', ...key, resume }, 45_000, resume ? onResume : undefined);
+        const result = await invoke({ method: 'screenPlay', ...key, resume, workspace }, 45_000, resume ? onResume : undefined);
         if (result.type !== 'screenResult' || result.runId !== runId || result.threadId !== threadId) {
           throw new Error('Unconfirmed replay');
         }

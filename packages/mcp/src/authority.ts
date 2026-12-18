@@ -43,7 +43,7 @@ export function defaultPolicy(name: InternalTool): ToolPolicy {
   return decisions.has(name) || questions.has(name) ? 'ask' : 'allow';
 }
 
-function allowedFor(subject: ToolSubject, name: InternalTool): ToolPolicy {
+function allowedFor(subject: Pick<ToolSubject, 'area' | 'runId' | 'role'>, name: InternalTool): ToolPolicy {
   if (subject.area === 'watch') return name.startsWith('watch_') ? 'allow' : 'deny';
   if (name.startsWith('watch_') && !subject.runId) return 'deny';
   if (subject.role === 'chat') return 'allow';
@@ -66,6 +66,12 @@ function scoped(subject: ToolSubject, name: InternalTool, value: Output) {
   return true;
 }
 
+export function effectivePolicy(subject: Pick<ToolSubject, 'area' | 'runId' | 'role'>, name: InternalTool, policy: ToolPolicy): ToolPolicy {
+  const ceiling = allowedFor(subject, name);
+  if (policy === 'deny' || ceiling === 'deny') return 'deny';
+  return decisions.has(name) || policy === 'ask' || ceiling === 'ask' ? 'ask' : 'allow';
+}
+
 export function toolAuthority(options: Options) {
   const now = options.now ?? Date.now;
   const grants = new Map<string, Grant>();
@@ -79,10 +85,7 @@ export function toolAuthority(options: Options) {
       options.current(grant.subject);
   }
   function decision(subject: ToolSubject, name: InternalTool) {
-    const policy = options.policy(subject.role, name);
-    const ceiling = allowedFor(subject, name);
-    if (policy === 'deny' || ceiling === 'deny') return 'deny';
-    return decisions.has(name) || policy === 'ask' || ceiling === 'ask' ? 'ask' : 'allow';
+    return effectivePolicy(subject, name, options.policy(subject.role, name));
   }
   function issue(endpoint: McpEndpoint, raw: ToolSubject) {
     const subject = Object.freeze(toolSubject.parse(raw));

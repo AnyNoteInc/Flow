@@ -24,3 +24,5 @@ export * from './conversations.js';
 export * from './watches.js';
 
 export * from './preferences.js';
+
+export * from './access.js';

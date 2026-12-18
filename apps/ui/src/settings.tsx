@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, FolderOpen, Laptop, Moon, Search, Sun, Trash2 } from './icons'
 import { Button, Card, Field } from '@flow/design-system'
+import { AccessPanel, accessGroups } from './access-settings'
+import { ObservationSettings, DataSettings } from './data-settings'
 import { GeneralSettings, RoleSettings } from './profile-settings'
 import { GroupActions, FileSources, GroupLinks } from './setting-details'
 import { groupsFor, directories } from './setting-groups'
@@ -229,11 +231,14 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
               </label>
             </>
           )}
+          {accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} {...props} />}
+          {section.id === 'watches' && <ObservationSettings value={values.watches} {...props} />}
+          {section.id === 'data' && <DataSettings value={values.data} {...props} />}
           <GroupLinks group={section.id} />
           {directories[section.id] && <FileSources group={section.id} api={api} />}
           {!initial && <GroupActions group={section.id} api={api} />}
           <footer role="status" data-state={status}>
-            {status === 'idle' && (['packages', 'workflows', 'mcp', 'connectors', 'repos', 'computerUse', 'permissions', 'watches'].includes(section.id)
+            {status === 'idle' && (['packages', 'workflows'].includes(section.id)
               ? 'Работаем с локальным профилем' : 'Изменения сохраняются автоматически')}
             {status === 'pending' && 'Сохраняем…'}
             {status === 'saved' && <><Check size={16} aria-hidden />Сохранено на этом устройстве</>}

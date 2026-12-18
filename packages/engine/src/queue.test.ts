@@ -477,3 +477,30 @@ it('binds a reply to one pause, checks branch, and reacquires capacity before re
   expect(() => queue.resumeWait(ref, 'reply')).toThrow();
   expect(JSON.stringify(store.detail(runId))).not.toContain('signature');
 });
+
+it('rechecks permission when an already approved continuation reaches the front of the queue', async () => {
+  await queue.close();
+  let revoked = '';
+  const store = storage.runs;
+  queue = createRunQueue({
+    slots: 1, store, interval: 60_000, authorize: () => true,
+    canRun: run => run.id !== revoked,
+    execute: async ({ run }) => ({ result: { runId: run.id, outcome: 'next' } }),
+  });
+  const version = { revision: 1, digest: 'c'.repeat(64) };
+  queue.connect(client, [{ name: 'daily', id: 'workflow1', path: 'flow-test', version, canStart: () => true }]);
+  const runId = queue.enqueue('daily', input('waiting'), 0, version).run.id;
+  const blocker = queue.enqueue('daily', input('other'), 0, version).run.id;
+  await queue.perform({ kind: 'wait', nodeId: 'observe', executionId: '1', runId,
+    resumeUrl: 'http://127.0.0.1:4234/webhook-waiting/1?signature=' + '0'.repeat(64) });
+  status = 'waiting';
+  await queue.reconcile();
+  queue.resumeWait({ runId, nodeId: 'observe', executionId: '1', version, stepId: store.activeStep(runId)!.id }, 'reply');
+  expect(store.get(runId).status).toBe('queued');
+  revoked = runId;
+  queue.cancel(blocker);
+  await queue.reconcile();
+  await queue.reconcile();
+  expect(store.get(runId).status).toBe('cancelled');
+  expect(client.resume).not.toHaveBeenCalled();
+});

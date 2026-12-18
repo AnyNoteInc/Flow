@@ -6,9 +6,10 @@ import {
 } from '@flow/shared';
 
 export interface RunOrigin { id: string; retryOf?: string; sourceEventId?: string }
-const select = `SELECT r.id, r.retry_of AS retry, r.workflow_id AS workflowId, r.priority, r.status, r.graph_revision AS revision, r.graph_digest AS digest, e.payload AS event,
+const allRuns = `SELECT r.id, r.retry_of AS retry, r.workflow_id AS workflowId, r.priority, r.status, r.graph_revision AS revision, r.graph_digest AS digest, e.payload AS event,
   r.started_at AS createdAt, r.dispatched_at AS startedAt, r.finished_at AS finishedAt
   FROM runtime.runs r INNER JOIN runtime.events e ON r.event_id = e.id AND r.mode = ?`;
+const select = allRuns + ' AND r.history_pruned_at IS NULL';
 const stepSelect = `SELECT id, run_id AS runId, node_id AS nodeId, kind, status, started_at AS startedAt,
   finished_at AS finishedAt, thread_id AS threadId, model, summary FROM runtime.steps`;
 type RunRow = Omit<RunSummary, 'event' | 'createdAt' | 'startedAt' | 'finishedAt'> & {
@@ -60,6 +61,24 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
   }
   return {
     mode, get, binding, activeStep,
+    // Keep immutable receipts, timing and deduplication identifiers. Never
+    // turn deleted history into an actionable retry or a fresh delivery.
+    prune(before: number) {
+      return db.transaction(() => {
+        const now = Date.now();
+        const ids = db.prepare(`UPDATE runtime.runs SET history_pruned_at=? WHERE mode=? AND finished_at<?
+          AND history_pruned_at IS NULL AND status IN ('completed','failed','cancelled','interrupted')
+          AND NOT EXISTS (SELECT 1 FROM runtime.inbox_items WHERE run_id=runs.id AND status='pending')
+          RETURNING id,event_id`).all(now, mode, before) as { id: string; event_id: string }[];
+        if (!ids.length) return 0;
+        const clear = db.prepare('UPDATE runtime.steps SET summary=NULL WHERE run_id=?');
+        const hide = db.prepare(`UPDATE runtime.events SET payload=json_set(payload,'$.title','История удалена') WHERE id=?`);
+        for (const row of ids) { clear.run(row.id); hide.run(row.event_id); }
+        db.prepare('INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,?,?,?)')
+          .run(now, 'system', 'retention.prune', mode, JSON.stringify([before, ids.length]));
+        return ids.length;
+      }).immediate();
+    },
     find(id: string) {
       const row = db.prepare<[string, string], RunRow>(select + ' WHERE r.id=?').get(mode, runId.parse(id));
       return row && parseRun(row);
@@ -96,7 +115,7 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
               !sameRevision(prior.version, version) || JSON.stringify(prior.event) !== JSON.stringify(event))
             throw new Error('Invalid retry');
         }
-        const existing = db.prepare<[string, string], RunRow>(select + ' WHERE e.dedup_key=?').get(mode, key);
+        const existing = db.prepare<[string, string], RunRow>(allRuns + ' WHERE e.dedup_key=?').get(mode, key);
         if (existing) {
           if (origin && (existing.id !== id || (existing.retry ?? undefined) !== origin.retryOf)) throw new Error('Run conflict');
           return { run: parseRun(existing), created: false };

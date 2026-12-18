@@ -81,7 +81,7 @@ export function createDeliveryStore(db: Database.Database, runs: RunStore, inbox
   }
   function drafts() {
     return db.prepare<[string], { runId: string }>(`SELECT d.run_id AS runId FROM runtime.delivery_steps d
-      JOIN runtime.runs r ON r.id=d.run_id AND r.mode=? WHERE d.step='draft' ORDER BY d.rowid DESC LIMIT 100`)
+      JOIN runtime.runs r ON r.id=d.run_id AND r.mode=? AND r.history_pruned_at IS NULL WHERE d.step='draft' ORDER BY d.rowid DESC LIMIT 100`)
       .all(runs.mode).map(({ runId }) => {
         const result = read(runId);
         if (result?.stage !== 'draft') throw new Error('Missing draft');

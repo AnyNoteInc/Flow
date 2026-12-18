@@ -8,6 +8,7 @@ type Destination = Extract<ChatRoute, { kind: 'process' }>;
 export interface ChatServices {
   history: Storage['chats'];
   targets: () => ChatRouteOption[];
+  repo: () => boolean;
   disconnect: () => void;
   dispatch: (route: Destination, id: string, current: () => string | undefined) => string | undefined;
 }
@@ -21,6 +22,7 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     return { ...services, user };
   }
   function requireTarget(route: ChatRoute) {
+    if (route.kind === 'question' && !services?.repo()) throw new Error('Project disabled');
     if (route.kind === 'process' && !services?.targets().some(t => t.id === route.id && sameRevision(t.version, route.version)))
       throw new Error('Версия процесса недоступна.');
   }
@@ -54,7 +56,7 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
   }
   function question(text: string) {
     context(chat);
-    if (text !== sampleQuestion) throw new Error('Запись не найдена.');
+    if (!services?.repo() || text !== sampleQuestion) throw new Error('Запись не найдена.');
     prepareQuestionProject(home);
     return randomUUID();
   }
@@ -82,6 +84,7 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     },
     'chat.excerpt': input => {
       context(input);
+      if (!services?.repo()) throw new Error('Project disabled');
       return readCitation(home, input.citation);
     },
   };

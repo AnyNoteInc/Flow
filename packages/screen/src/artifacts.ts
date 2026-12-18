@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, rm, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, readdir, rm, rmdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { evidence, runId, type Verification } from '@flow/shared';
 
@@ -99,4 +99,30 @@ export async function saveEvidence(home: string, run: string, round: number, fra
     }
     throw error;
   }
+}
+
+// The DB selects only terminal runs and gives the digest of each reviewed
+// screenshot. Unknown files, even ones named like evidence, stay untouched.
+export async function pruneEvidence(home: string, expired: { runId: string; round: number; entry: Evidence }[]) {
+  let failed = false;
+  const touched = new Set<string>();
+  for (const { runId: run, round, entry } of expired) {
+    try {
+      const path = await pathFor(home, run, round, entry.key);
+      const info = await lstat(path);
+      await readScreenshot(home, run, round, entry);
+      const current = await lstat(await pathFor(home, run, round, entry.key));
+      if (current.ino !== info.ino || current.dev !== info.dev || current.nlink !== 1 || current.ctimeMs !== info.ctimeMs)
+        throw new Error('Replaced evidence');
+      await unlink(path);
+      touched.add(run);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failed = true;
+    }
+  }
+  for (const run of touched) {
+    const folder = await checked(await checked(await checked(home, 'state'), 'runs'), runId.parse(run));
+    if ((await readdir(folder)).length === 0) await rmdir(folder);
+  }
+  if (failed) throw new Error('Unverified evidence retained');
 }

@@ -9,6 +9,7 @@ import { powerMonitor } from 'electron';
 import { createWatcher, type WatchOptions } from '@flow/watch';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
+import { standardLimits } from '@flow/shared';
 import type { EventChannel, FlowEvents, WatchDefinition, WatchInput } from '@flow/shared';
 import type { Handlers } from './gateway';
 
@@ -38,8 +39,8 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
   }
   let replies: ReplyWaits | undefined = undefined;
   const engine = createWatcher({
-    store: db.watches, limits: () => ({ maximum: 100, days: 14, semantic: true }),
-    current: account.owner, permitted: (_, item) => available(item),
+    store: db.watches, limits: () => db.getSettings('watches').watchLimits ?? standardLimits,
+    current: account.owner, permitted: (_, item) => available(item) && db.access.enabled(item.source),
     check: account.checkWatch, sensitive: text => redactor.containsSecret(text),
     failed: () => logs.log('error', 'watch.failed', 'Не удалось проверить наблюдения'),
     notify(owner, hit) {

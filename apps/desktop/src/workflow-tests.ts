@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { EngineTimeout, confirmLabStep, executeDraft, withLab, type N8nApi, type PerformStep, type Runtime } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
-  type Presets, sameRevision, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
+  type Presets, type SourceKind, sameRevision, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
   type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation,
 } from '@flow/shared';
 import { testedProfiles, expectedNode, localSummary, summaryFixture, TestFailure, type GraphAgent } from './summary';
@@ -16,6 +16,7 @@ interface Options {
   runtime: () => Runtime | undefined;
   agent: GraphAgent;
   presets?: () => Presets | undefined;
+  available?: (source: SourceKind) => boolean;
   transcript: string;
   timeout?: number;
 }
@@ -72,7 +73,8 @@ export function workflowTests(options: Options) {
   let pending: { id: string; controller: AbortController; result: Promise<WorkflowTestResult> } | undefined;
   let closed = false;
   function validate(graph: WorkflowDocument): WorkflowValidation {
-    if (closed) return { ok: false, reason: 'unavailable' };
+    if (closed || graph.nodes.some(node => (node.type === 'collect' || node.type === 'wait') &&
+        options.available?.(node.parameters.source) === false)) return { ok: false, reason: 'unavailable' };
     return fixtures.validate(graph);
   }
   function checked(target: WorkflowTestTarget) {
@@ -126,6 +128,7 @@ export function workflowTests(options: Options) {
   }
   return {
     validate, checked, test,
+    accessChanged() { pending?.controller.abort(); },
     cancel(id: string) { if (pending?.id === id) pending.controller.abort(); },
     async close() {
       closed = true;

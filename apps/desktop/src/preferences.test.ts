@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { createRedactor } from '@flow/logging';
 import { openStorage, type Storage } from '@flow/db';
-import { defaultPresets, requests, settingsGroup, summaryGraph, type GraphAgentTask } from '@flow/shared';
+import { connectSteps, type WorkflowDocument, defaultPresets, requests, settingsGroup, summaryGraph, type GraphAgentTask } from '@flow/shared';
 import { afterEach, beforeEach, it, expect, vi } from 'vitest';
 import { preferences, systemPreferences } from './preferences';
+import { runPermitted, localProject } from './access';
+import { workflowCatalog } from './workflow-catalog';
 import { localSummary } from './summary';
 
 let root: string;
@@ -75,4 +77,29 @@ it('checks both shortcut assignments, refuses unsafe profiles and applies per-ro
   expect(agent.mock.calls.map(([task]) => task.model)).toEqual(['default', 'detailed']);
   expect(agent.mock.calls[1]?.[0]).toMatchObject(presets.analyst);
   expect(() => db.setSettings('codex', { presets: { ...presets, analyst: { ...presets.analyst, model: 'unapproved' } } } as never)).toThrow();
+});
+
+it('denies a queued graph continuation after a source is revoked, even after the wait step completed', () => {
+  mkdirSync(join(root, 'workflows'));
+  const graph: WorkflowDocument = summaryGraph('daily', 'billing-api', 'billing');
+  graph.nodes.splice(2, 0, { id: 'reply', name: 'Ответ', type: 'wait', position: [480, 0],
+    parameters: { source: 'gitlab', target: 'mr-17', timeoutMinutes: 1 } });
+  graph.connections = connectSteps(graph.nodes);
+  const { revision, digest } = workflowCatalog(root, db.graphs, createRedactor()).save({ graph, expected: null });
+  const { run } = db.runs.enqueue(graph.id, {
+    source: 'manual', project: graph.project, key: 'respond', time: new Date().toISOString(), title: 'Проверка',
+  }, 0, { revision, digest });
+  db.runs.claim(1, [graph.id]);
+  db.runs.bind(run.id, '12', 'test');
+  const step = db.runs.begin(run.id, 'wait', 'reply');
+  db.runs.wait(run.id);
+  db.runs.resolveWait(run.id, step.id, 'reply');
+  expect(runPermitted(db, db.runs.get(run.id))).toBe(true);
+  const edit = { kind: 'domain', source: 'gitlab', enabled: false, epoch: db.access.epoch() } as const;
+  db.access.change(edit, localProject);
+  expect(() => db.access.change({ ...edit, enabled: true }, localProject)).toThrow('Stale');
+  expect(db.runs.active()).toHaveLength(0);
+  const next = db.runs.stranded().find(item => item.id === run.id)!;
+  expect(next.status).toBe('queued');
+  expect(runPermitted(db, next)).toBe(false);
 });

@@ -42,6 +42,20 @@ it('creates an isolated home and preserves edits on a second startup', async () 
   expect(readFileSync(join(home, '.gitignore'), 'utf8')).toBe('local');
 });
 
+it('extends only the original ignore template on upgrade and never follows a link', async () => {
+  const old = 'flow.db*\nbackups/\nlogs/\nstate/\nworkspace/\n';
+  const path = join(home, '.gitignore');
+  write('.gitignore', old);
+  service = createConfigService(home, changed);
+  expect(readFileSync(path, 'utf8')).toBe(old + 'workspace-alt/\nexports/\n');
+  await service.close();
+  unlinkSync(path);
+  write('custom', old);
+  linkSync(join(home, 'custom'), path);
+  service = createConfigService(home, changed);
+  expect(readFileSync(path, 'utf8')).toBe(old);
+});
+
 it('loads declarative files and keeps servers, script skills and team bundles inactive', () => {
   write('agents/qa.md', '---\nname: qa\nsandbox: read-only\n---\nПроверяй код.');
   write('skills/help/SKILL.md', '---\nname: help\ndescription: Help\n---\nExplain');

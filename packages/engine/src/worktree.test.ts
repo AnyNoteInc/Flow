@@ -4,7 +4,7 @@ import { access, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { createSampleWorktree, removeStrandedSample } from './worktree.js';
+import { createSampleWorktree, prepareWorkspace, sampleIds, removeStrandedSample } from './worktree.js';
 
 let home: string;
 beforeEach(async () => {
@@ -139,4 +139,21 @@ it('does not follow a replacement link at the root of FLOW_HOME during normal or
     await rm(home, { force: true, recursive: true });
     await rename(moved, home);
   }
+});
+
+it('handles an unfinished folder switch, validates the target and recovers both locations', async () => {
+  const alternate = join(home, 'workspace-alt');
+  await mkdir(alternate);
+  expect(await sampleIds(home)).toEqual(new Set());
+  await prepareWorkspace(home, 'workspace-alt');
+  await expect(prepareWorkspace(home, '../outside' as never)).rejects.toThrow();
+  const id = randomUUID();
+  const sample = await createSampleWorktree(home, id, 'workspace-alt');
+  expect(sample.path).toBe(join(alternate, 'worktrees', id));
+  expect(await sampleIds(home)).toEqual(new Set([id]));
+  await removeStrandedSample(home, id);
+  expect(await sampleIds(home)).toEqual(new Set());
+  await rm(alternate, { recursive: true });
+  await symlink(join(home, 'workspace'), alternate, 'junction');
+  await expect(prepareWorkspace(home, 'workspace-alt')).rejects.toThrow();
 });

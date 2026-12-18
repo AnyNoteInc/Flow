@@ -27,7 +27,7 @@ test('settings survive restart, appear immediately and are audited in a separate
     await page.getByLabel('Срок до архивации').selectOption('14');
     await page.getByLabel('Подробность журнала').selectOption('debug');
     await page.getByText('Сохранено на этом устройстве').waitFor();
-    assert.deepEqual(await page.evaluate(() => window.flow.settings.get('data')), { logRetentionDays: 14, logLevel: 'debug' });
+    assert.deepEqual(await page.evaluate(() => window.flow.settings.get('data')), { logRetentionDays: 14, logLevel: 'debug', runRetentionDays: 30, workspace: 'workspace' });
     await page.getByRole('searchbox').clear();
     await page.getByRole('button', { name: 'Обновления', exact: true }).click();
     await page.getByText('Для этой сборки сервер обновлений не задан.').waitFor();

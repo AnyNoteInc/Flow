@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Field } from '@flow/design-system'
-import { sameRevision, watchSource, type SourceExample, type WatchAction, type WatchCondition, type WatchInput, type WatchView } from '@flow/shared'
+import { standardLimits, sameRevision, watchSource, type SourceExample, type WatchAction, type WatchCondition, type WatchInput, type WatchView } from '@flow/shared'
 import { X } from './icons'
 import { actionLabels, watchSources } from './watch-data'
 
@@ -44,6 +44,17 @@ export function WatchForm({ item, generation, finish }: {
   const [scenario, choose] = useState(() => item ? scenarioFor(item) : scenarios[0])
   const [expires, until] = useState(item ? localTime(new Date(item.expiresAt)) : '')
   const [repeat, recurring] = useState(item?.repeat ?? false)
+  const [limits, configure] = useState(standardLimits)
+  useEffect(() => {
+    let fresh = true
+    const stop = window.flow?.on('settings.changed', ({ group, patch }) => {
+      if (group === 'watches' && patch.watchLimits) { fresh = false; configure(patch.watchLimits) }
+    })
+    window.flow?.settings.get('watches').then(value => {
+      if (fresh && value.watchLimits) configure(value.watchLimits)
+    }, () => { if (fresh) fail(true) })
+    return () => { fresh = false; stop?.() }
+  }, [])
   const [meaning, semantic] = useState(!!item?.condition.meaning)
   const [contains, match] = useState(item?.condition.contains ?? '')
   const [author, select] = useState(item?.condition.author ?? '')
@@ -118,8 +129,8 @@ export function WatchForm({ item, generation, finish }: {
         </div>}
       {comment && <>
         <label className="watch-toggle">Проверка Codex · {item?.condition.meaning ?? 'Ответили про кэш'}
-          <input className="flow-switch" type="checkbox" role="switch" checked={meaning} onChange={e => semantic(e.target.checked)} /></label>
-        <small>Только после точного совпадения. В тестовом режиме используется запись без памяти.</small>
+          <input className="flow-switch" type="checkbox" role="switch" disabled={!limits.semantic && !meaning} checked={meaning} onChange={e => semantic(e.target.checked)} /></label>
+        <small>{limits.semantic ? 'Только после точного совпадения. В тестовом режиме используется запись без памяти.' : 'Проверка смысла выключена в настройках.'}</small>
       </>}
       <label>Действие при совпадении<select className="flow-field" value={kind}
         onChange={e => setKind(e.target.value as WatchAction['kind'])}>
@@ -143,7 +154,7 @@ export function WatchForm({ item, generation, finish }: {
           <option value="notify">Уведомить</option><option value="draft">Создать черновик</option>
         </select></label>
       </div>
-      {!expires && <small>По умолчанию — 14 дней.</small>}
+      {!expires && <small>По умолчанию — {limits.days} дн.</small>}
       <label className="watch-toggle">Продолжить после срабатывания
         <input type="checkbox" className="flow-switch" role="switch" checked={repeat} onChange={e => recurring(e.target.checked)} /></label>
       {failed && <p role="alert">Не удалось сохранить. Проверьте срок, права, лимит и текущую версию.</p>}

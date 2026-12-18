@@ -159,8 +159,8 @@ export function createHost(options: HostOptions) {
     } finally { changingPlugin = false; }
   }
 
-  function workingDirectory(run: string) {
-    const workspace = dirname(options.cwd);
+  function workingDirectory(run: string, location: WorkflowTask['workspace'] = 'workspace') {
+    const workspace = join(dirname(dirname(options.cwd)), location);
     const root = join(workspace, 'worktrees');
     const cwd = join(root, run);
     if (![workspace, root, cwd].every(path => lstatSync(path).isDirectory()) ||
@@ -175,7 +175,7 @@ export function createHost(options: HostOptions) {
   // No path, tools, model name or arbitrary input from the renderer enters this client.
   async function workflow(task: WorkflowTask) {
     if (!options.workflowFixture || closing || options.smoke || workflows.has(task.threadId)) throw new CodexError('unauthorized');
-    const cwd = workingDirectory(task.runId);
+    const cwd = workingDirectory(task.runId, task.workspace);
     const client = new CodexSession(replayTransport(options.home, options.version, options.workflowFixture),
       { cwd, home: options.home, version: options.version });
     workflows.set(task.threadId, client);

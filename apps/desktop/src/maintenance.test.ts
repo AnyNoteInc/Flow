@@ -1,0 +1,75 @@
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { openStorage, type Storage } from '@flow/db';
+import { maintenance } from './maintenance';
+
+const close = vi.fn();
+let db: Storage;
+let home: string;
+let manage: ReturnType<typeof maintenance>;
+let confirmation: boolean;
+beforeEach(async () => {
+  home = mkdtempSync(join(tmpdir(), 'flow-reset-'));
+  for (const dir of ['backups', 'logs', 'state/runs', 'state/electron', 'workflows']) mkdirSync(join(home, dir), { recursive: true });
+  db = await openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
+  db.setSettings('general', { theme: 'dark' });
+  writeFileSync(join(home, 'logs/test.log'), 'keep');
+  confirmation = true;
+  close.mockClear();
+  manage = maintenance(home, db, true, async () => confirmation, close, vi.fn());
+});
+afterEach(() => {
+  db.close();
+  rmSync(home, { force: true, recursive: true });
+});
+
+it('verifies a distinct backup with the latest WAL, and removes state only after shutdown', async () => {
+  const name = await manage.handlers['settings.backup']!();
+  db.setSettings('general', { theme: 'light' });
+  const result = await manage.handlers['settings.reset']!();
+  if (!result.confirmed) throw new Error('Confirmation lost');
+  expect(result.backup).not.toEqual(name);
+  expect(close).toHaveBeenCalledOnce();
+  expect(db.getSettings('general').theme).toBe('light');
+  const saved = new Database(join(home, result.backup), { readonly: true });
+  try {
+    expect(JSON.parse(String(saved.prepare('SELECT value FROM settings').pluck().get())).theme).toBe('light');
+    expect(saved.pragma('integrity_check', { simple: true })).toBe('ok');
+  } finally { saved.close(); }
+  await manage.drain();
+  db.close();
+  manage.finish();
+  expect(readdirSync(join(home, 'state'))).toEqual(['electron']);
+  expect(readFileSync(join(home, 'logs/test.log'), 'utf8')).toBe('keep');
+  expect(existsSync(join(home, 'flow.db'))).toBe(true);
+});
+
+it('keeps the state on refusal, missing backup destination and a non-test profile', async () => {
+  confirmation = false;
+  await expect(manage.handlers['settings.reset']!()).resolves.toEqual({ confirmed: false });
+  confirmation = true;
+  rmSync(join(home, 'backups'), { recursive: true });
+  await expect(manage.handlers['settings.reset']!()).rejects.toThrow();
+  await expect(maintenance(home, db, false, async () => true, close, vi.fn()).handlers['settings.reset']!()).rejects.toThrow();
+  expect(close).not.toHaveBeenCalled();
+  manage.finish();
+  expect(db.getSettings('general').theme).toBe('dark');
+  expect(existsSync(join(home, 'state/runtime.db'))).toBe(true);
+});
+
+it.each(['backup', 'directory'])('retains state after a %s substitution between confirmation and cleanup', async target => {
+  const result = await manage.handlers['settings.reset']!();
+  if (!result.confirmed) throw new Error('No backup');
+  db.close();
+  if (target === 'backup') writeFileSync(join(home, result.backup), 'invalid');
+  else {
+    renameSync(join(home, 'state/runs'), join(home, 'old'));
+    mkdirSync(join(home, 'state/runs'));
+  }
+  expect(() => manage.finish()).toThrow();
+  expect(existsSync(join(home, 'state/runtime.db'))).toBe(true);
+  expect(existsSync(join(home, 'state/runs'))).toBe(true);
+});

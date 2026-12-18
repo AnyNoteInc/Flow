@@ -101,9 +101,9 @@ export function createVerification(home: string, db: Storage, replay: boolean, s
   const withScreen = createScreenLock();
   const profiles = replayProfiles(home);
   async function available() {
-    if (!replay) return false;
+    if (!replay || !db.access.application()) return false;
     const current = await status().catch(() => undefined);
-    return current?.simulated && current.reason === 'ready';
+    return db.access.application() && current?.simulated && current.reason === 'ready';
   }
   const permission: NonNullable<RehearsalOptions['permission']> = async (run, signal) => {
     if (!await available()) return;
@@ -115,8 +115,8 @@ export function createVerification(home: string, db: Storage, replay: boolean, s
     });
     return { thread, card: card.id, digest: card.digest };
   };
-  const verify: NonNullable<RehearsalOptions['verify']> = async (run, round, request, signal) => {
-    const allowed = () => replay && db.inbox.granted(run.id, request.card, request.thread, request.digest);
+  const verify: NonNullable<RehearsalOptions['verify']> = async (run, round, request, signal, workspace) => {
+    const allowed = () => replay && db.access.application() && db.inbox.granted(run.id, request.card, request.thread, request.digest);
     if (!allowed()) {
       return skipped('Вы отклонили доступ к окну. Проверка в браузере пропущена.');
     }
@@ -138,7 +138,7 @@ export function createVerification(home: string, db: Storage, replay: boolean, s
           show: () => { window.setSkipTaskbar(false); window.show(); },
           hide: () => { window.hide(); window.setSkipTaskbar(true); },
           snapshot: () => snapshot(window, shopOrigin + current, signal),
-        }, openReplay, signal);
+        }, (id, thread, emit, disconnected) => openReplay(id, thread, emit, disconnected, workspace), signal);
         signal.throwIfAborted();
         const screenshots = await saveEvidence(home, run.id, round, { before, after }, signal);
         return { mode: 'replay', message: 'Тестовая запись · Один заказ после повторного нажатия.', screenshots };

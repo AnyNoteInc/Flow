@@ -28,6 +28,7 @@ export interface RunOptions {
   slots: number;
   interval?: number;
   redactor?: Redactor;
+  canRun?: (run: RunSummary) => boolean;
   authorize?: (context: StepContext) => boolean;
   execute: (ctx: StepContext) => Promise<{ result: NodeResult; meta?: StepMetadata }>;
   cleanup?: (run: RunSummary) => Promise<void>;
@@ -141,6 +142,10 @@ export function createRunQueue(options: RunOptions) {
   async function dispatch(run: RunSummary, client: Client, lease: Lease) {
     const { id } = run;
     const installed = lease.workflow;
+    if (options.canRun?.(run) === false) {
+      finish(id, 'cancelled');
+      return;
+    }
     if (!sameRevision(installed.version, run.version)) throw new Error('Unknown workflow');
     const binding = store.binding(id);
     if (binding.executionId) {

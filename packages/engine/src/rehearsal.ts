@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { workflowAnswer, type Verification, type WorkflowAnswer, type WorkflowTask, type RunSummary, type NodeResult } from '@flow/shared';
+import { workflowAnswer, type WorkspaceLocation, type Verification, type WorkflowAnswer, type WorkflowTask, type RunSummary, type NodeResult } from '@flow/shared';
 import { createSampleWorktree, removeStrandedSample, sampleIds, type SampleWorktree } from './worktree.js';
 import type { RunOptions, StepContext } from './queue.js';
 
@@ -15,9 +15,10 @@ export interface WorkResult {
 export interface ScreenRequest { card: string; thread: string; digest: string }
 export interface RehearsalOptions {
   home: string;
+  workspace?: () => WorkspaceLocation | undefined;
   agent: (task: WorkflowTask, signal: AbortSignal) => Promise<WorkflowAnswer>;
   permission?: (run: RunSummary, signal: AbortSignal) => Promise<ScreenRequest | undefined>;
-  verify?: (run: RunSummary, round: number, permission: ScreenRequest, signal: AbortSignal) => Promise<Verification>;
+  verify?: (run: RunSummary, round: number, permission: ScreenRequest, signal: AbortSignal, workspace: WorkspaceLocation) => Promise<Verification>;
   approval: (run: RunSummary, work: WorkResult) => Promise<void>;
   decision: (run: RunSummary) => { choice: 'approved' | 'return' | 'rejected'; comment?: string; digest?: string };
   delivery?: {
@@ -27,6 +28,7 @@ export interface RehearsalOptions {
   cleanup?: (run: RunSummary) => Promise<void>;
 }
 interface Job {
+  workspace: WorkspaceLocation;
   tree: SampleWorktree;
   permission?: ScreenRequest;
   work: WorkResult;
@@ -55,9 +57,10 @@ export function rehearsal(options: RehearsalOptions) {
     signal.throwIfAborted();
     if (request.kind === 'checkout') {
       if (job) throw new Error('Duplicate checkout');
-      const tree = await createSampleWorktree(options.home, runId);
+      const workspace = options.workspace?.() ?? 'workspace';
+      const tree = await createSampleWorktree(options.home, runId, workspace);
       jobs.set(runId, {
-        tree, phase: 'develop', work: { branch: tree.branch, round: 0, diff: '', tests: [], report: '' },
+        tree, workspace, phase: 'develop', work: { branch: tree.branch, round: 0, diff: '', tests: [], report: '' },
       });
       return { result };
     }
@@ -72,7 +75,7 @@ export function rehearsal(options: RehearsalOptions) {
         if (round > 3) throw new Error('Review round limit');
         const role = writing ? 'developer' : 'reviewer';
         const answer = workflowAnswer.parse(await options.agent({
-          runId, threadId: randomUUID(), role, round, comment: job.comment,
+          runId, threadId: randomUUID(), role, round, comment: job.comment, workspace: job.workspace,
         }, signal));
         signal.throwIfAborted();
         if (answer.model !== 'replay-' + role || writing !== (answer.outcome === 'fix')) throw new Error('Invalid agent answer');
@@ -100,7 +103,7 @@ export function rehearsal(options: RehearsalOptions) {
         if (job.phase !== 'accepted') throw new Error('Review required');
         const permission = job.permission;
         job.permission = undefined;
-        work.verification = permission && options.verify ? await options.verify(run, work.round, permission, signal) :
+        work.verification = permission && options.verify ? await options.verify(run, work.round, permission, signal, job.workspace) :
           { mode: 'skipped', message: 'Computer Use недоступен. Проверка в браузере пропущена.', screenshots: [] };
         job.phase = 'verified';
         if (work.verification.mode === 'skipped') result.outcome = 'skipped';

@@ -195,6 +195,13 @@ export function createWatcher(options: WatchOptions) {
     },
     tick,
     session() { active?.abort.abort(); pump(); },
+    permissions() {
+      checkAlive();
+      active?.abort.abort();
+      store.permissions((owner, item) => permitted(owner, item) && (!item.condition.meaning || options.limits().semantic));
+      notify();
+      pump();
+    },
     suspend() { asleep = true; clearTimeout(timer); active?.abort.abort(); },
     resume() { asleep = false; tick(); pump(); },
     async idle() { while (working) await working; },

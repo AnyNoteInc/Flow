@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, renameSync, unlinkSync } from 'node:fs';
+import { lstatSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -79,5 +79,59 @@ export async function backup(db: Database.Database, folder: string, forMigration
     checkDirectory(dirname(folder));
     checkDirectory(folder);
     if (regularFile(temporary)) unlinkSync(temporary);
+  }
+}
+
+export function backupReport(folder: string) {
+  checkDirectory(dirname(folder));
+  checkDirectory(folder);
+  let newest = 0;
+  let backups = 0;
+  for (const file of readdirSync(folder)) {
+    if (!/^(?:flow|before-migration|manual|before-reset)-[a-f0-9-]+\.db$/.test(file)) continue;
+    const info = regularFile(join(folder, file));
+    if (info?.size) {
+      backups++;
+      newest = Math.max(newest, info.mtimeMs);
+    }
+  }
+  return { backups, lastBackup: newest ? new Date(newest).toISOString() : null };
+}
+
+// A reset must not accept yesterday's daily backup or a partial file.
+export async function verifiedBackup(db: Database.Database, folder: string, purpose: 'manual' | 'before-reset', nativeBinding?: string) {
+  if (purpose !== 'manual' && purpose !== 'before-reset') throw new Error('Unknown backup');
+  function check() {
+    checkDirectory(dirname(folder));
+    checkDirectory(folder);
+  }
+  check();
+  const name = purpose + '-' + randomUUID() + '.db';
+  const destination = join(folder, name);
+  const temporary = join(folder, '.' + randomUUID() + '.tmp');
+  try {
+    if (checkDatabasePath(temporary) || checkDatabasePath(destination)) throw new Error('Duplicate backup');
+    await db.backup(temporary);
+    check();
+    const identity = checkDatabasePath(temporary);
+    if (!identity?.size) throw new Error('Empty backup');
+    const reader = new Database(temporary, { readonly: true, fileMustExist: true, nativeBinding });
+    try {
+      reader.pragma('trusted_schema = OFF');
+      if (reader.pragma('integrity_check', { simple: true }) !== 'ok' ||
+          reader.prepare('PRAGMA foreign_key_check').get() ||
+          !reader.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").get() ||
+          reader.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'").get())
+        throw new Error('Invalid backup');
+    } finally { reader.close(); }
+    check();
+    const verified = checkDatabasePath(temporary);
+    if (verified?.dev !== identity.dev || verified.ino !== identity.ino || verified.size !== identity.size || checkDatabasePath(destination))
+      throw new Error('Backup changed during verification');
+    renameSync(temporary, destination);
+    return 'backups/' + name;
+  } finally {
+    check();
+    for (const suffix of ['', '-wal', '-shm']) if (regularFile(temporary + suffix)) unlinkSync(temporary + suffix);
   }
 }

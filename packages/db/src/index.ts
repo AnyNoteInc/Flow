@@ -4,10 +4,11 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import {
   executionMode, type ExecutionMode, maxLogRetentionDays, maxProcessSlots, requests, connectorCursor, sourceKind, type SourceKind, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
 } from '@flow/shared';
-import { backup, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
+import { backup, backupReport, verifiedBackup, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
 import { createDeliveryStore, type AuthorizeDelivery } from './delivery.js';
 import { createInboxStore } from './inbox.js';
 import { commandStore } from './commands.js';
+import { accessStore } from './access.js';
 import { toolPermissions } from './permissions.js';
 import { publicationStore } from './publications.js';
 import { graphHistory } from './graphs.js';
@@ -109,6 +110,7 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
     }
     const runs = createRunStore(flow, mode);
     const publications = publicationStore(flow, mode);
+    const permissions = toolPermissions(flow);
     const inbox = createInboxStore(flow, runs);
     const notices = watchInbox(flow, mode, publications.rights);
     const deliveries = createDeliveryStore(flow, runs, inbox, options.authorizeDelivery);
@@ -122,10 +124,28 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
       notices, watches: watchStore(flow, mode, notices.insert),
       schedules: scheduleStore(flow, mode),
       routing: routingStore(flow, mode, publications.rights),
-      runs, inbox, deliveries, permissions: toolPermissions(flow), publications, commands: commandStore(flow, mode, publications.rights), graphs: graphHistory(flow, mode),
+      runs, inbox, deliveries, permissions, access: accessStore(flow, permissions), publications, commands: commandStore(flow, mode, publications.rights), graphs: graphHistory(flow, mode),
       cursor, sentry: cursor('sentry'),
 
       backup: () => backup(flow, backupFolder, false),
+      backups: () => backupReport(backupFolder),
+      async snapshot(purpose: 'manual' | 'before-reset') {
+        const path = await verifiedBackup(flow, backupFolder, purpose, options.nativeBinding);
+        audit.run(Date.now(), 'user', 'storage.backup', purpose, '[]');
+        return path;
+      },
+      expiredEvidence(before: number) {
+        const ids = flow.prepare<[string, number], string>(`SELECT item.id FROM runtime.runs r
+          JOIN runtime.inbox_items item ON item.run_id=r.id
+          WHERE r.mode=? AND r.finished_at<? AND json_extract(item.content,'$.kind')='change' AND r.status IN ('completed','interrupted','failed','cancelled')
+          AND NOT EXISTS (SELECT 1 FROM runtime.inbox_items i WHERE i.run_id=r.id AND i.status='pending')`)
+          .pluck().all(mode, before);
+        return ids.flatMap(id => {
+          const { runId, content } = inbox.get(id);
+          if (content.kind !== 'change') return [];
+          return content.verification.screenshots.map(entry => ({ runId, round: content.round, entry }));
+        });
+      },
       close: () => { flow.close(); },
     };
   } catch (error) {

@@ -1,3 +1,6 @@
+import { prepareWorkspace } from '@flow/engine';
+import { maintenance } from './maintenance';
+import { localProject } from './access';
 import { preferences, systemPreferences } from './preferences';
 import { defaultPolicy, toolAuthority } from '@flow/mcp';
 import { lstat } from 'node:fs/promises';
@@ -82,6 +85,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   let agent: ReturnType<typeof startAgent> | undefined;
   let gateway: Awaited<ReturnType<typeof startMcp>> | undefined;
   let dailyBackup: NodeJS.Timeout | undefined;
+  let upkeep: ReturnType<typeof maintenance> | undefined;
   let pendingBackup: Promise<void> | undefined;
 
   const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
@@ -96,7 +100,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       if ((channel === 'inbox.new' || channel === 'inbox.command' || channel === 'inbox.publication') &&
           update.data && typeof update.data === 'object' && 'status' in update.data && update.data.status === 'pending')
         system.notify('inbox');
-      if (channel === 'watch.hit') system.notify('watch');
+      if (channel === 'watch.hit' && storage?.getSettings('watches').watchLimits?.location === 'both') system.notify('watch');
     }
     catch { /* The window can close during dispatch. State is refreshed on mount. */ }
   }
@@ -133,6 +137,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   const shutdown = protectQuit(async () => {
     await starting?.catch(() => {});
     clearInterval(dailyBackup);
+    await upkeep?.drain();
     await finalize([
       [() => config.close(), () => pendingBackup, () => processes?.close(), () => engine?.close(), () => agent?.close()],
       [() => vault.drain(), () => gateway?.close()],
@@ -140,6 +145,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       [() => logs.close()],
       [() => storage?.close()],
     ]);
+    upkeep?.finish();
   }, () => app.quit(), reportShutdownFailure);
   app.on('before-quit', shutdown.beforeQuit);
   app.on('window-all-closed', () => {
@@ -155,16 +161,21 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       'logs.query': filter => logs.query(filter),
       'settings.get': group => db.getSettings(group),
       'settings.set': async (...args) => {
-        if (!replay && ((args[0] === 'general' && (args[1].tray !== undefined || args[1].launchAtLogin !== undefined)) ||
+        if (!replay && (args[0] === 'data' && (args[1].workspace || args[1].runRetentionDays) || args[0] === 'watches' || (args[0] === 'general' && (args[1].tray !== undefined || args[1].launchAtLogin !== undefined)) ||
             (args[0] === 'codex' && args[1].presets))) throw new Error('Test profile required');
+        if (args[0] === 'data' && args[1].workspace) await prepareWorkspace(home, args[1].workspace);
         if (args[0] === 'memory' && agent) await agent.saveMemory(args[1], () => db.setSettings(...args));
         else if (args[0] === 'codex' && args[1].slots !== undefined && engine && processes) {
           const target = engine;
           const next = args[1].slots;
           await processes.resize(next, () => target.resize(next, () => db.setSettings(...args)));
         } else db.setSettings(...args);
+        if (args[0] === 'watches') processes?.configureSources();
         if (args[0] === 'codex' && args[1].presets) processes?.profilesChanged();
-        if (args[0] === 'data') logs.configure(args[1]);
+        if (args[0] === 'data') {
+          logs.configure(args[1]);
+          if (args[1].runRetentionDays) upkeep?.collect();
+        }
         if (args[0] === 'general') system.apply(db.getSettings('general'));
         logs.log('info', 'settings.changed', 'Настройки сохранены', {
           data: { group: args[0], fields: Object.keys(args[1]) },
@@ -229,6 +240,19 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     });
     storage = db;
     if (shutdown.exiting()) return;
+    if (replay) await prepareWorkspace(home, db.getSettings('data').workspace ?? 'workspace');
+    upkeep = maintenance(home, db, replay, async () => {
+      if (shutdown.exiting() || !mainWindow) return false;
+      const { response } = await dialog.showMessageBox(mainWindow, {
+        type: 'warning', message: 'Сбросить временное состояние «Потока»?',
+        detail: 'Остановим прогоны и закроем приложение. Удалятся история чатов, прогоны, решения, снимки и локальная память Codex. Настройки, файлы процессов, журналы и резервная копия сохранятся.',
+        buttons: ['Отмена', 'Сбросить и закрыть'], defaultId: 0, cancelId: 0,
+      });
+      return response === 1 && !shutdown.exiting();
+    }, () => {
+      logs.log('info', 'storage.reset', 'Подтверждён сброс временного состояния');
+      setTimeout(() => app.quit(), 250);
+    }, () => logs.log('warn', 'storage.retention.failed', 'Не удалось очистить устаревшие снимки'));
     logs.configure(db.getSettings('data'));
     logs.log('info', 'storage.ready', 'Базы данных готовы');
     const tools = replay ? toolAuthority({
@@ -261,19 +285,21 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     if (shutdown.exiting()) return;
     agent = startAgent({ home, logs, publish, redactor, vault, config,
       watchSession: () => processes?.watchSession(),
-      conversations: replay ? { history: db.chats, targets: () => processes?.targets() ?? [],
+      conversations: replay ? { history: db.chats, repo: () => db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
         disconnect: () => processes?.closeSessionRuns(),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) } : undefined,
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint });
     processes = await createProcesses(db, logs, publish, redactor, home, agent.workflow, agent.computerStatus, agent.openReplay,
-      agent.graphAgent, () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent);
+      agent.graphAgent, () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear());
     if (shutdown.exiting()) return;
+    upkeep.collect();
     engine = startEngine({
       home, logs, vault, ...processes.engine,
       publish: status => publish('engine.changed', status),
     });
-    const handlers = { ...createHandlers(db), ...agent.handlers, ...processes.handlers };
+    const handlers = { ...createHandlers(db), ...upkeep.handlers, ...agent.handlers, ...processes.handlers };
     dailyBackup = setInterval(() => {
+      upkeep?.collect();
       pendingBackup ??= db.backup()
         .catch(() => logs.log('error', 'backup.failed', 'Не удалось создать резервную копию настроек.'))
         .finally(() => { pendingBackup = undefined; });
@@ -281,7 +307,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     dailyBackup.unref();
     for (const channel of requestChannels) {
       ipcMain.handle(channel, async (event, ...args: unknown[]) => {
-        if (shutdown.exiting()) return ipcFailure('FORBIDDEN');
+        if (shutdown.exiting() || upkeep?.resetting()) return ipcFailure('FORBIDDEN');
         const reply = await dispatch(event, mainWindow?.webContents, handlers, channel, args);
         if (!reply.ok) {
           logs.log('warn', 'ipc.rejected', 'Запрос отклонён', { data: { channel, code: reply.error.code } });

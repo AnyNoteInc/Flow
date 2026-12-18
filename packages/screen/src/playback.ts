@@ -1,4 +1,4 @@
-import { pngData, type ScreenAction, type ScreenCommand, type ScreenView } from '@flow/shared';
+import { pngData, type WorkspaceLocation, type ScreenAction, type ScreenCommand, type ScreenView } from '@flow/shared';
 
 export interface ReplayThread {
   play(resume?: { index: number; changed: boolean }, onResume?: () => void): Promise<'done' | 'interrupted'>;
@@ -6,7 +6,7 @@ export interface ReplayThread {
   end(): Promise<void>;
 }
 export type OpenReplay = (runId: string, threadId: string, emit: (action: ScreenAction) => void,
-  disconnected: () => void) => ReplayThread;
+  disconnected: () => void, workspace?: WorkspaceLocation) => ReplayThread;
 export interface ReplayWindow {
   render: (scene: ScreenAction['scene']) => Promise<Buffer>;
   snapshot: () => Promise<Buffer>;

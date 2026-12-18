@@ -1,3 +1,5 @@
+import { controls, sourceIntervals, runPermitted } from './access';
+import { sourceKind, type SourceKind } from '@flow/shared';
 import { sessionRuns } from './session-runs';
 import { watchService, type WatchAccount } from './watch-service';
 import { workflowEditor } from './editor';
@@ -37,7 +39,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>,
   openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void,
   assist: (input: AssistantRequest) => Promise<AssistantReply>,
-  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void, account: WatchAccount) {
+  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void, account: WatchAccount, revokeTools: () => void) {
   const replay = db.runs.mode === 'replay';
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
@@ -55,7 +57,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   );
   const checks = createVerification(home, db, replay, computer, playback, openReplay);
   const work = rehearsal({
-    home, permission: checks.permission, verify: checks.verify,
+    home, workspace: () => db.getSettings('data').workspace, permission: checks.permission, verify: checks.verify,
     async agent(task, signal) {
       // The cancellation key is local. Only a successful host reply supplies the
       // actual thread identity. Never record prompts, comments, patches or frames.
@@ -104,10 +106,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }, (ctx, node) => {
     if (!watches) throw new Error('Watch unavailable');
     watches.waits.register(ctx, node);
-  }, id => profiles.get(id));
+  }, id => profiles.get(id), db.access.enabled);
   const queue = createRunQueue({
-    store: db.runs, slots, redactor, recoveryIds: work.recoveryIds,
-    authorize: ctx => (ctx.run.version ? graph : work).authorize(ctx),
+    store: db.runs, slots, redactor, canRun: run => runPermitted(db, run), recoveryIds: work.recoveryIds,
+    authorize: ctx => ctx.run.version ? graph.authorize(ctx) :
+      (ctx.request.kind !== 'checkout' || db.access.enabled('sentry')) && work.authorize(ctx),
     execute: ctx => (ctx.run.version ? graph : work).execute(ctx),
     cleanup: run => (run.version ? graph : work).cleanup(run),
     validateCompletion: (run, steps) => (run.version ? graph : work).validateCompletion(run, steps),
@@ -170,7 +173,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
   });
   const editor = catalog && workflowEditor(home, runtime, catalog, redactor);
-  const tests = catalog && workflowTests({ home, catalog, history: db.graphs, runtime, presets, agent: graphAgent, transcript: TEST_TRANSCRIPT });
+  const tests = catalog && workflowTests({ home, catalog, history: db.graphs, runtime, presets, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT });
   const deploy = catalog && tests && workflowDeployments(db, catalog, tests, queue, (item, stage) => {
     publish('workflows.changed', item);
     logs.log(['failed', 'blocked'].includes(stage) ? 'warn' : 'info', 'workflow.' + stage, {
@@ -243,21 +246,48 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     db, redactor, commands, queue, deploy, catalog, observe: watches?.engine.observe, builtinReady: () => !shuttingDown && automated &&
       ['active', 'lastValid'].includes(template.summary().state), notify: item => publish('inbox.command', item),
   });
+  const connected = new Set<SourceKind>();
   const sources = replay && routing ? startSources(home, db, logs, routing.accept,
     (id, online) => {
+      if (online) connected.add(id); else connected.delete(id);
       watches?.engine.checked(id, online);
       publish('connector.status', { id, status: online ? 'online' : 'offline' });
     }, routing.validate) : undefined;
   routing?.recover();
-  sources?.enable('jira');
-  sources?.enable('gitlab');
+  function configureSources() {
+    if (!sources || shuttingDown) return;
+    for (const id of sourceKind.options) {
+      if (db.access.enabled(id) && (id !== 'sentry' || sentry)) {
+        sources.enable(id);
+        sources.interval(id, sourceIntervals(db, id));
+      } else {
+        sources.disable(id);
+        connected.delete(id);
+      }
+    }
+    watches?.engine.permissions();
+  }
+  configureSources();
   commands?.recover();
   const inspect = replay && catalog ? graphInspection(home, runtime) : undefined;
   const tools = catalog && tests && inspect && commands ?
     { ...watches?.tools, ...workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }),
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && !!sentry && template.summary().state === 'active' }) } : {};
+  const access = replay && controls(db, tools, id => connected.has(id), edit => {
+    revokeTools();
+    if (edit.kind === 'domain' || edit.kind === 'source') {
+      configureSources();
+      tests?.accessChanged();
+    }
+    for (const run of [...db.runs.stranded(), ...db.runs.unstarted()]) {
+      if (!runPermitted(db, run)) queue.cancel(run.id);
+    }
+    reviews?.refresh();
+    publish('settings.accessChanged', null);
+  });
   const handlers: Handlers = {
+    ...access && { 'settings.access': access.read, 'settings.editAccess': access.edit },
     ...watches?.handlers,
     'schedules.list': () => schedules?.list() ?? [],
     'schedules.preview': trigger => nextDates(trigger).map(date => date.toISOString()),
@@ -361,6 +391,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
           throw new Error('Stale approval');
         }
         await checks.checkEvidence(pending);
+        if (pending.content.kind === 'computer' ? !db.access.application() : !db.access.enabled('gitlab'))
+          throw new Error('Permission revoked');
         if (shuttingDown || !sentry) throw new Error('Unavailable workflow');
       }
       if (raw.decision === 'edit') db.inbox.decide(raw);
@@ -427,6 +459,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     resize: queue.resize,
     profilesChanged() { reviews?.refresh(); },
+    configureSources,
     configChanged() {
       reconcileFiles(true);
       if (!shuttingDown && automated) void template.refresh();
@@ -447,8 +480,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         await deploy?.connect(api);
         if (shuttingDown) return;
         if (automated && routing && sources) {
-          sources.enable('sentry');
           sentry = { sample: async () => (await sources.sample({ source: 'sentry', action: 'created' }))[0]! };
+          configureSources();
           routing.recover();
         }
         commands?.recover('execution');
@@ -459,6 +492,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         deploy?.disconnect();
         template.disconnect();
         sources?.disable('sentry');
+        connected.delete('sentry');
         sentry = undefined;
         queue.disconnect();
       },

@@ -175,6 +175,18 @@ export function watchStore(db: Database.Database, mode: ExecutionMode, notify: (
       if (typeof result !== 'string' && result.match) return finish(item, now, id, result.summary);
     }).immediate();
   }
+  function permissions(permitted: (owner: string, item: WatchDefinition) => boolean) {
+    db.transaction(() => {
+      for (const { owner, item } of active()) {
+        if (permitted(owner, item)) {
+          db.prepare("UPDATE runtime.watch_state SET error=NULL WHERE watch_id=? AND error='denied'").run(item.id);
+        } else {
+          db.prepare("UPDATE runtime.watch_state SET error='denied' WHERE watch_id=?").run(item.id);
+          db.prepare('DELETE FROM runtime.watch_checks WHERE watch_id=?').run(item.id);
+        }
+      }
+    }).immediate();
+  }
   function checked(source: SourceKind, now: number, online: boolean) {
     const cursor = db.prepare('SELECT cursor FROM runtime.connector_cursors WHERE source=?').pluck().get(source + ':' + mode);
     db.prepare(`UPDATE runtime.watch_state SET updated_at=?,initialized=MAX(initialized,?),cursor=?,
@@ -203,5 +215,5 @@ export function watchStore(db: Database.Database, mode: ExecutionMode, notify: (
       }
     }).immediate();
   }
-  return { create, revise, get, list, active, hits, observe, check, resolve, expire, checked, restore };
+  return { create, revise, get, list, active, hits, permissions, observe, check, resolve, expire, checked, restore };
 }
