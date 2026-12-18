@@ -21,6 +21,9 @@ export interface SessionOptions {
 type ActiveTurn = {
   id?: string;
   cancel: boolean;
+  started: Promise<void>;
+  settled: Promise<void>;
+  cancellation?: Promise<void>;
   answer?: string;
   early: Notification[];
   finish(error?: CodexError): void;
@@ -201,7 +204,7 @@ export class CodexSession {
       }
       return this.runTurn(thread, text);
     } finally {
-      this.starting.delete(local);
+      if (this.starting.get(local) === starting) this.starting.delete(local);
     }
   }
 
@@ -213,12 +216,18 @@ export class CodexSession {
         if (current.id) void this.interrupt(threadId, current.id).catch(() => {});
         current.finish(new CodexError('timeout'));
       }, this.options.turnTimeout ?? 120_000);
+      let started!: () => void;
+      let settled!: () => void;
       const active: ActiveTurn = {
         cancel: false, early: [],
+        started: new Promise<void>(done => { started = done; }),
+        settled: new Promise<void>(done => { settled = done; }),
         finish: error => {
           if (this.active.get(threadId) !== active) return;
           clearTimeout(timer);
           this.active.delete(threadId);
+          started();
+          settled();
           if (error) reject(error);
           else if (active.answer?.trim()) resolve(active.answer);
           else reject(new CodexError('failed'));
@@ -232,21 +241,41 @@ export class CodexSession {
             return;
           }
           active.id = turn.id;
+          started();
           for (const message of active.early.splice(0)) this.notify(message);
-          if (active.cancel && this.active.has(threadId)) return this.interrupt(threadId, turn.id);
         })
         .catch(error => active.finish(error instanceof CodexError ? error : new CodexError('failed')));
     });
   }
 
   async cancel(local: string) {
-    this.starting.get(local)?.abort();
+    const opening = this.starting.get(local);
+    if (opening) {
+      opening.abort();
+      this.starting.delete(local);
+      return true;
+    }
     const threadId = this.threads.get(local);
-    if (!threadId) return;
+    if (!threadId) return false;
     const current = this.active.get(threadId);
-    if (!current) return;
+    if (!current) return false;
     current.cancel = true;
-    if (current.id) await this.interrupt(threadId, current.id);
+    current.cancellation ??= (async () => {
+      await current.started;
+      if (this.active.get(threadId) !== current || !current.id) return;
+      // Completion can win the race against the RPC reply. Either way the
+      // cancelled turn must be retired before its thread is usable again.
+      try {
+        await Promise.race([this.interrupt(threadId, current.id), current.settled]);
+      } catch (error) {
+        if (this.active.get(threadId) !== current) return;
+        current.finish(new CodexError('interrupted'));
+        throw error;
+      }
+      await current.settled;
+    })();
+    await current.cancellation;
+    return true;
   }
 
   private async interrupt(threadId: string, turnId: string) {
@@ -276,7 +305,8 @@ export class CodexSession {
       else turn.answer = item.text;
     } else if (turn.id === message.params.turn.id) {
       const status = message.params.turn.status;
-      if (status === 'completed') turn.finish();
+      if (turn.cancel) turn.finish(new CodexError('interrupted'));
+      else if (status === 'completed') turn.finish();
       else turn.finish(new CodexError(status === 'interrupted' ? 'interrupted' : 'failed'));
     }
   }

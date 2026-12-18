@@ -49,7 +49,11 @@ export function stdioTransport(options: ServerOptions): Transport {
     cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
   });
   let exited = false;
-  const exit = new Promise<void>(resolve => child.once('close', () => { exited = true; resolve(); }));
+  const exit = new Promise<void>(resolve => {
+    const done = () => { exited = true; resolve(); };
+    child.once('close', done);
+    child.once('error', () => { if (!child.pid) done(); });
+  });
 
   return {
     start(receive, closed) {
@@ -78,9 +82,8 @@ export function stdioTransport(options: ServerOptions): Transport {
     async close() {
       if (exited) return;
       child.stdin.end();
-      const kill = setTimeout(() => child.kill('SIGKILL'), 2500);
-      await exit;
-      clearTimeout(kill);
+      const kill = setTimeout(() => { if (child.pid && !exited) child.kill('SIGKILL'); }, 2500);
+      try { await exit; } finally { clearTimeout(kill); }
     },
   };
 }
