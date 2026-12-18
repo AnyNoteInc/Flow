@@ -63,7 +63,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       const draft = previous?.content.kind === 'change' ? previous.content.draft :
         'Исправили повторную оплату. Теперь второй клик не создаёт ещё один платёж. Тесты пройдены.';
       for (const value of [result.report, result.review, result.diff, ...result.tests, draft, result.verification.message]) {
-        if (redactor.text(value, 32768) !== value) throw new Error('Unsafe evidence');
+        if (value.length > 32768 || redactor.containsSecret(value)) throw new Error('Unsafe evidence');
       }
       db.inbox.create(run.id, {
         kind: 'change', project: run.event.project, issue: run.event.issue.shortId, round: result.round,
@@ -139,7 +139,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'inbox.list': filter => replay ? db.inbox.list(filter) : [],
     'inbox.decide': async raw => {
       if (!replay || shuttingDown || !sentry) throw new Error('Unavailable workflow');
-      if ('patch' in raw && redactor.text(raw.patch, 2000) !== raw.patch) throw new Error('Sensitive text');
+      if ('patch' in raw && redactor.containsSecret(raw.patch)) throw new Error('Sensitive text');
       const pending = db.inbox.get(raw.id);
       if (raw.decision === 'approve') {
         if (pending.status !== 'pending' || pending.version !== raw.version || pending.digest !== raw.digest) {

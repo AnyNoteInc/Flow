@@ -213,9 +213,9 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     'chat.send': ({ threadId, text }) => {
       ensureThread(threadId);
       if (chat.busy || memory.changing() || computer.installing() || !account.available) throw new Error('Чат недоступен.');
-      const safe = redactor.text(text.trim(), 16_000);
+      const safe = text.trim();
       if (mode === 'smoke' && safe !== smokePrompt) throw new Error('Допустим только проверочный запрос.');
-      if (safe !== text.trim()) throw new Error('Возможные секретные данные.');
+      if (redactor.containsSecret(safe)) throw new Error('Возможные секретные данные.');
       if (!chat.messages.length) rebuild();
       const policy = memory.forChat();
       chat.busy = true;

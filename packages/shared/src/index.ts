@@ -3,6 +3,7 @@ export * from './ipc.js';
 export * from './process.js';
 export * from './connectors.js';
 export * from './files.js';
+export * from './sensitive.js';
 export * from './host.js';
 export * from './computer.js';
 

@@ -23,6 +23,9 @@ test('replay chat stays offline, preserves a thread across navigation and clears
     await page.keyboard.press('Enter');
     await page.getByText('Второе сообщение получено в том же треде.').waitFor();
     await assert.rejects(page.evaluate(() => window.flow.chat.send({ threadId: 'main', text: 'Authorization: Bearer dummy' })));
+    for (const value of ['postgres://u:p@ss@host', 'Bearer part:second!last', 'a%3Faccess_token%3Dsynthetic']) {
+      await assert.rejects(page.evaluate(text => window.flow.chat.send({ threadId: 'main', text }), value));
+    }
     await assert.rejects(page.evaluate(() => window.flow.chat.state('other')));
     await page.getByRole('link', { name: 'Подключения', exact: true }).click();
     await page.getByRole('button', { name: 'Выйти' }).click();
