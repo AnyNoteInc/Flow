@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { replayTarget } from '@flow/shared';
 import { expect, it, vi } from 'vitest';
-import { gitlabClient, mattermostDraft, recordedGitLab } from './gitlab.js';
+import { replayTarget, gitlabClient, mattermostDraft, recordedGitLab } from './gitlab.js';
 
 const runId = randomUUID();
 const input = { runId, commit: 'e'.repeat(40), target: replayTarget(runId), issue: 'PAY-241' };

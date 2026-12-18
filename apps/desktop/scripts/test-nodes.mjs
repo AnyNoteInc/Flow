@@ -65,7 +65,7 @@ try {
   for (const folder of ['workspace/chat', 'workspace/repos', 'workspace/worktrees', 'state/codex', 'backups']) {
     await mkdir(join(home, folder), { recursive: true });
   }
-  storage = await openStorage(home, { migrationsFolder: join(packages, 'db/migrations') });
+  storage = await openStorage(home, { mode: 'replay', migrationsFolder: join(packages, 'db/migrations') });
   const workflowFixture = JSON.parse(await readFile('../codex-host/test/fixtures/workflow.json', 'utf8'));
   host = createHost({
     cwd: join(home, 'workspace/chat'), home: join(home, 'state/codex'), version: codex,

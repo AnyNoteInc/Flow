@@ -1,7 +1,31 @@
-import { deliveryTarget, gitRevision, gitlabResponse, pushReceipt, replayMergeRequest, replayMrTitle, replayTarget,
-  type DeliveryTarget, type MergeRequest } from '@flow/shared';
+import { deliveryTarget, gitRevision, gitlabResponse, pushReceipt, mergeRequest, runId,
+  type Delivery, type DeliveryTarget, type MergeRequest, type RunSummary } from '@flow/shared';
 import { isDeepStrictEqual } from 'node:util';
 import recorded from './fixtures/gitlab.json' with { type: 'json' };
+
+export function replayTarget(id: string) {
+  return deliveryTarget.parse({ repository: 'demo/billing', branch: 'flow/payment-' + runId.parse(id),
+    base: 'main', channel: 'pay-dev' });
+}
+
+function replayMrTitle(issue: string) {
+  if (!/^PAY-[1-9][0-9]{0,11}$/.test(issue)) throw new Error('Unsupported sample issue');
+  return issue + ' · Повторная оплата';
+}
+
+const replayMergeRequest = mergeRequest.refine(mr =>
+  mr.url === 'https://gitlab.invalid/demo/billing/-/merge_requests/' + mr.iid);
+
+export function authorizeReplayDelivery(run: RunSummary, target: DeliveryTarget, receipt?: Delivery) {
+  const { issue, source, project } = run.event;
+  if (run.workflowId !== 'sentry-fix' || source !== 'sentry' || project !== 'billing' ||
+      !issue || issue.shortId !== 'PAY-' + issue.externalId || !/^PAY-[1-9][0-9]{0,11}$/.test(issue.shortId) ||
+      !isDeepStrictEqual(target, replayTarget(run.id))) throw new Error('Missing delivery authorization');
+  if (!receipt) return;
+  if (receipt.mode !== 'replay' || !isDeepStrictEqual(receipt.target, target) ||
+      (receipt.stage !== 'push' && (!replayMergeRequest.safeParse(receipt.mr).success ||
+        receipt.mr.title !== replayMrTitle(issue.shortId)))) throw new Error('Invalid replay receipt');
+}
 
 interface Branch {
   key: string;

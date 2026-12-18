@@ -7,7 +7,7 @@ import type { RunStore } from './runs.js';
 
 type Row = Omit<InboxItem, 'content' | 'createdAt' | 'digest'> & { content: string; createdAt: number };
 const select = `SELECT i.id, i.run_id AS runId, i.title, i.status, i.content, i.created_at AS createdAt, i.version
-  FROM runtime.inbox_items i INNER JOIN runtime.runs r ON i.run_id=r.id AND r.mode='replay'`;
+  FROM runtime.inbox_items i INNER JOIN runtime.runs r ON i.run_id=r.id AND r.mode=?`;
 function parse(row: Row) {
   const value = inboxSnapshot.parse({ ...row, content: JSON.parse(row.content), createdAt: new Date(row.createdAt).toISOString() });
   return inboxItem.parse({ ...value, digest: digest(JSON.stringify(value)) });
@@ -17,17 +17,17 @@ const outcomes = { approve: 'approved', reject: 'rejected', return: 'returned', 
 
 export function createInboxStore(db: Database.Database, runs: RunStore) {
   function get(id: string) {
-    const row = db.prepare<[string], Row>(select + ' WHERE i.id=?').get(runId.parse(id));
+    const row = db.prepare<[string, string], Row>(select + ' WHERE i.id=?').get(runs.mode, runId.parse(id));
     if (!row) throw new Error('Unknown inbox item');
     return parse(row);
   }
   function list(filter?: InboxFilter) {
     const status = filter?.status ?? null;
     const id = filter?.runId ?? null;
-    return db.prepare<[string | null, string | null, string | null, string | null], Row>(select + `
+    return db.prepare<[string, string | null, string | null, string | null, string | null], Row>(select + `
       WHERE (? IS NULL OR i.status=?) AND (? IS NULL OR i.run_id=?)
       AND (i.status!='pending' OR r.status='waiting')
-      ORDER BY (i.status='pending') DESC,i.rowid DESC LIMIT 100`).all(status, status, id, id).map(parse);
+      ORDER BY (i.status='pending') DESC,i.rowid DESC LIMIT 100`).all(runs.mode, status, status, id, id).map(parse);
   }
   function create(id: string, content: ApprovalContent) {
     const run = runs.get(id);
@@ -118,9 +118,9 @@ export function createInboxStore(db: Database.Database, runs: RunStore) {
     };
   }
   function expire(run: string) {
-    const ids = db.prepare<[string], { id: string }>(`UPDATE runtime.inbox_items SET status='expired',version=version+1
-      WHERE run_id=? AND status='pending' AND run_id IN (SELECT id FROM runtime.runs WHERE mode='replay') RETURNING id`)
-      .all(runId.parse(run));
+    const ids = db.prepare<[string, string], { id: string }>(`UPDATE runtime.inbox_items SET status='expired',version=version+1
+      WHERE run_id=? AND status='pending' AND run_id IN (SELECT id FROM runtime.runs WHERE mode=?) RETURNING id`)
+      .all(runId.parse(run), runs.mode);
     return ids.map(row => get(row.id));
   }
   return { create, list, get, decide, decideAndResume, expire, granted, latest };

@@ -3,8 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openStorage, type Storage } from '@flow/db';
 import type { SampleWorktree } from '@flow/engine';
-import { recordedGitLab } from '@flow/integrations';
-import { replayTarget } from '@flow/shared';
+import { authorizeReplayDelivery, recordedGitLab, replayTarget } from '@flow/integrations';
 import { afterEach, expect, it, vi } from 'vitest';
 import { replayDelivery } from './delivery';
 
@@ -17,10 +16,10 @@ afterEach(async () => {
   await rm(home, { force: true, recursive: true });
 });
 
-async function prepare(shortId = 'PAY-241') {
+async function prepare(shortId = 'PAY-241', destination = {}) {
   home = await mkdtemp(join(tmpdir(), 'flow-receipts-'));
   await Promise.all(['state', 'backups'].map(folder => mkdir(join(home, folder))));
-  const storage = db = await openStorage(home, { migrationsFolder });
+  const storage = db = await openStorage(home, { migrationsFolder, mode: 'replay', authorizeDelivery: authorizeReplayDelivery });
   const { runs, inbox } = storage;
   const { run } = runs.enqueue('sentry-fix', {
     source: 'sentry', key: 'demo', project: 'billing', title: 'Повторная оплата', time: new Date().toISOString(),
@@ -29,7 +28,7 @@ async function prepare(shortId = 'PAY-241') {
   });
   runs.claim(1, ['sentry-fix']);
   runs.begin(run.id, 'approval');
-  const target = replayTarget(run.id);
+  const target = { ...replayTarget(run.id), ...destination };
   const work = {
     round: 2, diff: '+ reviewed', report: 'Updated', tests: ['Single charge'], review: 'OK',
     verification: { mode: 'skipped' as const, message: 'Skipped', screenshots: [] },
@@ -91,3 +90,13 @@ it('stops an unsupported issue before a local commit', async () => {
   expect(push).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
 });
+
+
+it.each([{ repository: 'other/team' }, { channel: 'elsewhere' }, { base: 'release' }, { branch: 'flow/other' }])(
+  'keeps the rehearsal perimeter at the adapter before commit (%o)', async target => {
+    const { publish, commit, push, open } = await prepare('PAY-241', target);
+    await expect(publish()).rejects.toThrow('Missing delivery authorization');
+    expect(commit).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+  });

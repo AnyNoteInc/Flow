@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { executionMode } from './execution.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 
 const id = z.string().min(1).max(256);
@@ -10,7 +11,7 @@ const authStatus = z.strictObject({
   method: authMethod.nullable(),
   provider: z.enum(['openai', 'internal']).optional(),
   version: id.optional(),
-  mode: z.enum(['live', 'replay', 'smoke']).optional(),
+  mode: z.enum([...executionMode.options, 'smoke']).optional(),
   pending: z.boolean().optional(),
   loginError: z.enum(['credentials', 'failed']).optional(),
   memoryAccess: z.enum(['ready', 'unavailable', 'differentAccount']).optional(),

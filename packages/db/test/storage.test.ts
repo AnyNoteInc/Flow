@@ -3,8 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { replayMrTitle, replayTarget } from '@flow/shared';
 import { openStorage, type Storage } from '../src/index.js';
+
+const sampleTarget = (id: string) => ({
+  repository: 'sample/team', branch: 'test/' + id, base: 'release', channel: 'team',
+});
 
 const migrationsFolder = join(import.meta.dirname, '..', 'migrations');
 let home: string;
@@ -17,7 +20,11 @@ function readDb<T>(file: string, fn: (db: Database.Database) => T) {
 async function start(folder = migrationsFolder) {
   store?.close();
   store = undefined;
-  store = await openStorage(home, { migrationsFolder: folder });
+  store = await openStorage(home, { migrationsFolder: folder, mode: 'replay', authorizeDelivery(run, target, receipt) {
+    if (target.branch !== 'test/' + run.id || (receipt && receipt.stage !== 'push' && receipt.mr.title !== 'Reviewed')) {
+      throw new Error('Rejected by adapter');
+    }
+  } });
   return store;
 }
 beforeEach(() => {
@@ -182,14 +189,14 @@ async function approval(issue = 'PAY-1') {
   const { runs, inbox, deliveries } = await start();
   const event = {
     source: 'sentry' as const, key: 'demo:' + issue, project: 'billing', title: 'Sample', time: new Date().toISOString(),
-    issue: { type: 'issue.created' as const, externalId: '1', shortId: issue,
+    issue: { type: 'issue.created' as const, externalId: '1', shortId: 'PAY-1',
       fingerprint: 'a'.repeat(64), link: 'https://sentry.invalid/issues/1/' },
   };
   const { run } = runs.enqueue('sentry-fix', event);
   runs.claim(1, ['sentry-fix']);
   runs.begin(run.id, 'approval');
   const content = {
-    kind: 'change' as const, project: 'billing', target: replayTarget(run.id), issue, round: 1, diff: '+ sample', report: 'Fixed',
+    kind: 'change' as const, project: 'billing', target: sampleTarget(run.id), issue, round: 1, diff: '+ sample', report: 'Fixed',
     review: 'Approved', tests: ['Sample test'], verification: { mode: 'skipped' as const, message: 'Skipped', screenshots: [] },
     draft: 'Draft',
   };
@@ -315,9 +322,9 @@ it('requires an explicit decision, the right issue and active step before record
 it('commits a single receipt and audit per run and step, surviving failed retries and reopen', async () => {
   const { deliveries, inbox, card, run, runs } = await approval();
   const { id, digest, version, runId } = card;
-  const branch = { mode: 'replay' as const, commit: 'd'.repeat(40), target: replayTarget(runId) };
+  const branch = { mode: 'replay' as const, commit: 'd'.repeat(40), target: sampleTarget(runId) };
   const pushed = { ...branch, stage: 'push' as const };
-  const mr = { iid: 1, title: replayMrTitle('PAY-1'), url: 'https://gitlab.invalid/demo/billing/-/merge_requests/1' };
+  const mr = { iid: 1, title: 'Reviewed', url: 'https://gitlab.invalid/sample/team/-/merge_requests/1' };
   const opened = { ...branch, stage: 'mr' as const, mr };
   const draft = { ...opened, stage: 'draft' as const, text: 'Draft\n\n' + mr.url };
   const count = { push: 0, mr: 0, draft: 0 };
@@ -370,4 +377,30 @@ it('opens profiles with an old unbounded retention setting, without accepting a 
   const updated = await start();
   expect(updated.getSettings('data')).toEqual({ logLevel: 'debug', logRetentionDays: 3650 });
   expect(() => updated.setSettings('data', { logRetentionDays: 3651 })).toThrow();
+});
+
+
+it('keeps cursors, step writes, target authorizations and de-duplication scoped by the selected adapter', async () => {
+  const { runs, run, card } = await approval();
+  store!.sentry.save(null, 'sample:241');
+  const step = runs.activeStep(run.id)!;
+  const input = run.event;
+  store!.close();
+  store = await openStorage(home, { mode: 'live', migrationsFolder });
+  expect(store.sentry.read()).toBeNull();
+  expect(store.runs.activeStep(run.id)).toBeUndefined();
+  expect(() => store!.runs.complete(step.id)).toThrow();
+  expect(() => store!.inbox.get(card.id)).toThrow();
+  expect(store.runs.list()).toEqual([]);
+  const second = store.runs.enqueue('sentry-fix', input);
+  expect(second.created).toBe(true);
+  expect(second.run.id).not.toBe(run.id);
+  const original = await start();
+  expect(original.sentry.read()).toBe('sample:241');
+  expect(original.runs.enqueue('sentry-fix', input).created).toBe(false);
+  expect(original.inbox.get(card.id)).toEqual(card);
+  original.inbox.decideAndResume({ id: card.id, version: card.version, digest: card.digest, decision: 'approve' });
+  original.close();
+  store = await openStorage(home, { mode: 'replay', migrationsFolder });
+  expect(() => store!.deliveries.approved(run.id)).toThrow('Missing delivery authorization');
 });

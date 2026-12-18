@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, session, shell } from 'electron';
 import { createConfigService, smokeHome } from '@flow/config';
 import { createRedactor, createSessionLogger } from '@flow/logging';
+import { authorizeReplayDelivery } from '@flow/integrations';
 import { openStorage, type Storage } from '@flow/db';
 import { events, ipcFailure, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
@@ -203,7 +204,10 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
 
   async function initialize() {
     isolateSession(session.defaultSession);
+    const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
     const db = await openStorage(home, {
+      mode: replay ? 'replay' : 'live',
+      authorizeDelivery: replay ? authorizeReplayDelivery : undefined,
       migrationsFolder: join(__dirname, 'migrations'),
       nativeBinding: join(bindings, 'better_sqlite3.node'),
     });

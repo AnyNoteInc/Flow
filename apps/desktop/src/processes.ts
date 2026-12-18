@@ -1,24 +1,24 @@
 import { randomUUID } from 'node:crypto';
-import { app, powerSaveBlocker } from 'electron';
+import { powerSaveBlocker } from 'electron';
 import { issueTemplate } from './issue-template';
 import { createRunQueue, installCheck, openBridge, rehearsal, type RehearsalOptions, type N8nApi } from '@flow/engine';
 import { createPlayback, type OpenReplay } from '@flow/screen';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { createVerification } from './verification';
-import { replayTarget, type ComputerUseStatus, type EventChannel, type FlowEvents } from '@flow/shared';
+import { replayTarget } from '@flow/integrations';
+import type { ComputerUseStatus, EventChannel, FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
 import { startSentry } from './sentry';
 import { keepRunsAwake } from './power';
 import type { Handlers } from './gateway';
 
-declare const QA_REPLAY: boolean;
 type Publish = <E extends EventChannel>(channel: E, payload: FlowEvents[E]) => void;
 
 export async function createProcesses(db: Storage, logs: SessionLogger, publish: Publish, redactor: Redactor,
   home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>,
   openReplay: OpenReplay) {
-  const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
+  const replay = db.runs.mode === 'replay';
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
   let sentry: ReturnType<typeof startSentry> | undefined;

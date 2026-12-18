@@ -7,4 +7,5 @@ export * from './sensitive.js';
 export * from './host.js';
 export * from './computer.js';
 
+export * from './execution.js';
 export * from './delivery.js';

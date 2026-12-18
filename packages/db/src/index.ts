@@ -2,10 +2,10 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import {
-  maxLogRetentionDays, maxProcessSlots, requests, sentryCursor, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
+  executionMode, type ExecutionMode, maxLogRetentionDays, maxProcessSlots, requests, sentryCursor, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
 } from '@flow/shared';
 import { backup, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
-import { createDeliveryStore } from './delivery.js';
+import { createDeliveryStore, type AuthorizeDelivery } from './delivery.js';
 import { createInboxStore } from './inbox.js';
 import { createRunStore } from './runs.js';
 export type { RunStore } from './runs.js';
@@ -14,7 +14,9 @@ import { settings } from './schema.js';
 const defaults: Partial<Record<SettingsGroup, SettingsValues>> = settingsDefaults;
 
 // The caller must prepare FLOW_HOME before startup. Only the main process owns this handle.
-export async function openStorage(home: string, options: DatabaseOptions) {
+export async function openStorage(home: string, options: DatabaseOptions & { mode: ExecutionMode; authorizeDelivery?: AuthorizeDelivery }) {
+  const mode = executionMode.parse(options.mode);
+  const cursorKey = 'sentry:' + mode;
   const flowFile = join(home, 'flow.db');
   const runtimeFile = join(home, 'state', 'runtime.db');
   const backupFolder = join(home, 'backups');
@@ -75,23 +77,23 @@ export async function openStorage(home: string, options: DatabaseOptions) {
       }).immediate();
     }
 
-    const runs = createRunStore(flow);
+    const runs = createRunStore(flow, mode);
     const inbox = createInboxStore(flow, runs);
-    const deliveries = createDeliveryStore(flow, runs, inbox);
+    const deliveries = createDeliveryStore(flow, runs, inbox, options.authorizeDelivery);
     return {
       getSettings, setSettings,
       runs, inbox, deliveries,
       sentry: {
         read() {
-          const value = flow.prepare("SELECT cursor FROM runtime.connector_cursors WHERE source='sentry:replay'").pluck().get();
+          const value = flow.prepare("SELECT cursor FROM runtime.connector_cursors WHERE source=?").pluck().get(cursorKey);
           return value === undefined ? null : sentryCursor.parse(value);
         },
         save(previous: string | null, current: string) {
           const next = sentryCursor.parse(current);
           const change = previous === null ?
-            flow.prepare("INSERT OR IGNORE INTO runtime.connector_cursors VALUES ('sentry:replay',?,?)").run(next, Date.now()) :
-            flow.prepare("UPDATE runtime.connector_cursors SET cursor=?,updated_at=? WHERE source='sentry:replay' AND cursor=?")
-              .run(next, Date.now(), sentryCursor.parse(previous));
+            flow.prepare("INSERT OR IGNORE INTO runtime.connector_cursors VALUES (?,?,?)").run(cursorKey, next, Date.now()) :
+            flow.prepare("UPDATE runtime.connector_cursors SET cursor=?,updated_at=? WHERE source=? AND cursor=?")
+              .run(next, Date.now(), cursorKey, sentryCursor.parse(previous));
           if (!change.changes) throw new Error('Cursor changed');
         },
       },

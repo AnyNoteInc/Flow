@@ -82,7 +82,7 @@ it('contains errors from the OS without returning their private messages', async
 it('keeps a test value out of every FLOW_HOME file, database and log event', async () => {
   const home = await mkdtemp(join(tmpdir(), 'flow-vault-'));
   const config = createConfigService(home, () => {});
-  const db = await openStorage(home, { migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
+  const db = await openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
   const { vault, redactor } = fixture();
   const onLine = vi.fn();
   const logs = createSessionLogger(home, { redactor, onLine });

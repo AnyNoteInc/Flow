@@ -24,7 +24,7 @@ beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'flow-queue-'));
   mkdirSync(join(root, 'state'));
   mkdirSync(join(root, 'backups'));
-  storage = await openStorage(root, { migrationsFolder: join(import.meta.dirname, '../../db/migrations') });
+  storage = await openStorage(root, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../db/migrations') });
   vi.clearAllMocks();
   counter = 0;
   status = 'running';
@@ -298,7 +298,7 @@ it('recovers owned directories without an in-memory job, even after a crash duri
     if (key === 'terminal') storage.runs.finish(run.id, 'failed');
   }
   storage.close();
-  storage = await openStorage(root, { migrationsFolder: join(import.meta.dirname, '../../db/migrations') });
+  storage = await openStorage(root, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../db/migrations') });
   queue = createRunQueue({ store: storage.runs, slots: 1, ...rehearsal({
     home: root, agent: vi.fn(), approval: vi.fn(), decision: vi.fn(),
   }) });
