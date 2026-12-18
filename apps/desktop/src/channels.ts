@@ -39,6 +39,7 @@ export const requestChannels = [
   'chat.state',
   'chat.new',
   'chat.cancel',
+  'screen.status',
   'screen.takeover',
   'screen.release',
   'workflows.list',

@@ -33,7 +33,7 @@ export async function step(ctx: IExecuteFunctions, allowed: NodeRequest['kind'][
   const kind = allowed.length === 1 ? allowed[0] : ctx.getNodeParameter('operation', 0);
   if (!allowed.some(item => item === kind)) throw new Error('Invalid node operation');
   const request = nodeRequest.parse({ runId: inputId(ctx), kind, executionId: ctx.getExecutionId(), resumeUrl });
-  const signals = [AbortSignal.timeout(120_000)];
+  const signals = request.kind === 'verify' ? [] : [AbortSignal.timeout(120_000)];
   const cancel = ctx.getExecutionCancelSignal();
   if (cancel) signals.push(cancel);
   try {

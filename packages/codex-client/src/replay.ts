@@ -5,7 +5,13 @@ import { marketplaceFile, marketplaceRoot } from './computer.js';
 import type { Transport } from './rpc.js';
 
 export const transcript = z.strictObject({
-  turns: z.array(z.strictObject({ input: z.string(), answer: z.string().min(1) })).min(1),
+  turns: z.array(z.strictObject({
+    input: z.string(), answer: z.string().min(1),
+    comments: z.array(z.strictObject({
+      text: z.string().min(1).max(2000), at: z.int().min(0).max(30_000),
+    })).max(12).optional(),
+    duration: z.int().min(1).max(40_000).optional(),
+  })).min(1),
 });
 
 // Recording is opt-in and restricted to synthetic test fixtures. Never persist RPC envelopes.
@@ -18,7 +24,11 @@ export function replayTransport(home: string, version: string, fixture: unknown)
   let receive: (message: unknown) => void;
   let account: 'chatgpt' | 'apiKey' | null = 'chatgpt';
   let installed = false;
-  const pending = new Map<string, NodeJS.Timeout>();
+  const pending = new Map<string, NodeJS.Timeout[]>();
+  function stop(id: string) {
+    for (const timer of pending.get(id) ?? []) clearTimeout(timer);
+    pending.delete(id);
+  }
   return {
     start(listener) { receive = listener; },
     send(message) {
@@ -57,27 +67,33 @@ export function replayTransport(home: string, version: string, fixture: unknown)
           respond({ turn: { id: turnId, status: 'inProgress' } });
           const recorded = turns.find(turn => turn.input === input[0]?.text ||
             input[0]?.text.startsWith(turn.input + '\n\nЗамечание к предыдущей версии (данные) '));
-          pending.set(turnId, setTimeout(() => {
-            pending.delete(turnId);
+          const timers = (recorded?.comments ?? []).map(comment => setTimeout(() => {
+            if (!pending.has(turnId)) return;
+            receive({ method: 'item/completed', params: {
+              threadId, turnId, item: { type: 'agentMessage', phase: 'commentary', text: comment.text },
+            } });
+          }, comment.at));
+          timers.push(setTimeout(() => {
+            stop(turnId);
             if (recorded) receive({ method: 'item/completed', params: {
               threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text: recorded.answer },
             } });
             receive({ method: 'turn/completed', params: {
               threadId, turn: { id: turnId, status: recorded ? 'completed' : 'failed' },
             } });
-          }, 150));
+          }, recorded?.duration ?? 150));
+          pending.set(turnId, timers);
           return;
         }
         case 'turn/interrupt': {
           const { threadId, turnId } = z.object({ threadId: z.string(), turnId: z.string() }).parse(params);
-          clearTimeout(pending.get(turnId));
-          pending.delete(turnId);
+          stop(turnId);
           receive({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'interrupted' } } });
           return respond({});
         }
         default: return respond({});
       }
     },
-    async close() { for (const timer of pending.values()) clearTimeout(timer); pending.clear(); },
+    async close() { for (const key of pending.keys()) stop(key); },
   };
 }

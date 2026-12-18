@@ -1,0 +1,48 @@
+.agent-screen {
+  display: grid;
+  gap: 20px;
+  align-content: start;
+  min-width: 0;
+  position: sticky;
+  top: 16px;
+}
+.agent-screen header, .agent-screen h2, .screen-preview > div, .screen-actions li, .screen-control {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.agent-screen header { justify-content: space-between; flex-wrap: wrap; }
+.agent-screen h2 { font: var(--title-large); }
+.agent-screen h2 svg, .screen-actions .next svg { color: var(--primary); }
+.screen-preview {
+  background: var(--fill);
+  border: 1px solid var(--border-light);
+  border-radius: 20px;
+  overflow: hidden;
+}
+.screen-preview > div { padding: 12px 16px; color: var(--secondary); font: var(--label-large); }
+.screen-preview span { color: var(--primary); margin-left: auto; font: var(--label-medium); }
+.screen-preview button { display: block; width: 100%; padding: 0; border: none; cursor: zoom-in; }
+.screen-preview button:focus-visible { outline-offset: -4px; }
+.screen-preview img, .enlarged img { display: block; width: 100%; }
+.screen-actions { display: grid; padding: 0; margin: 0; gap: 11px; font: var(--body-medium); }
+.screen-actions svg { flex: none; color: var(--success); }
+.screen-actions .next, .screen-control p, .inactive-screen p { color: var(--secondary); }
+.screen-control { flex-direction: column; align-items: stretch; padding-top: 16px; border-top: 1px solid var(--border-light); }
+.screen-control p { font: var(--body-medium); }
+.agent-screen [role=alert] { color: var(--error); font: var(--body-medium); }
+.inactive-screen {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding: 42px 24px;
+  background: var(--fill);
+  text-align: center;
+  border-radius: 20px;
+  color: var(--primary);
+  font: var(--body-medium);
+}
+.enlarged { width: min(932px, 94vw); padding: 16px; max-height: 92vh; }
+.enlarged header { margin: 0 4px 12px 10px; }
+.enlarged img { border-radius: 12px; max-height: 73vh; object-fit: contain; }
+@media (max-width: 990px), (max-height: 680px) { .agent-screen { position: static; } }

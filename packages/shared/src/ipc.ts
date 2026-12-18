@@ -188,6 +188,14 @@ export type RunSummary = z.infer<typeof runSummary>;
 export type RunDetail = z.infer<typeof runDetail>;
 
 export const pngData = z.string().min(34).max(2_800_000).regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/);
+export const screenView = z.strictObject({
+  runId, threadId: runId, mode: z.literal('replay'), state: z.enum(['running', 'pausing', 'paused', 'resuming', 'done', 'stopped']),
+  revision: z.int().positive(), frame: pngData.nullable(),
+  actions: z.array(text.max(180)).max(24), next: text.max(180).nullable(),
+});
+export type ScreenView = z.infer<typeof screenView>;
+const screenCommand = screenView.pick({ runId: true, threadId: true, revision: true });
+export type ScreenCommand = z.infer<typeof screenCommand>;
 export const evidence = z.strictObject({
   key: z.enum(['before', 'after']), label: text.max(100), digest: z.string().regex(/^[a-f0-9]{64}$/),
 });
@@ -285,8 +293,9 @@ export const requests = {
   'chat.state': { args: byId, result: chatState },
   'chat.new': { args: none, result: done },
   'chat.cancel': { args: byId, result: done },
-  'screen.takeover': { args: byId, result: done },
-  'screen.release': { args: byId, result: done },
+  'screen.status': { args: z.tuple([runId]), result: screenView.nullable() },
+  'screen.takeover': { args: z.tuple([screenCommand]), result: done },
+  'screen.release': { args: z.tuple([screenCommand]), result: done },
   'workflows.list': { args: none, result: z.array(workflow) },
   'workflows.saveDraft': { args: z.tuple([id, z.record(z.string(), z.json())]), result: done },
   'workflows.requestPublication': { args: byId, result: created },
@@ -320,7 +329,7 @@ export const events = {
   'run.log': logLine.extend({ run: id }),
   'inbox.new': inboxItem,
   'inbox.changed': inboxItem,
-  'agent.screen': z.strictObject({ threadId: id, frame: text, actions: z.array(text) }),
+  'agent.screen': screenView,
   'connector.status': z.strictObject({ id, status: z.enum(['online', 'offline', 'error']) }),
   'watch.hit': z.strictObject({ watchId: id, expired: z.boolean() }),
 };

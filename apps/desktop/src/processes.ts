@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { app, powerSaveBlocker } from 'electron';
 import { readIssueWorkflow } from '@flow/config';
 import { createRunQueue, installCheck, installWorkflow, openBridge, rehearsal, type RehearsalOptions, type N8nApi } from '@flow/engine';
+import { createPlayback, type OpenReplay } from '@flow/screen';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { createVerification } from './verification';
@@ -14,13 +15,20 @@ declare const QA_REPLAY: boolean;
 type Publish = <E extends EventChannel>(channel: E, payload: FlowEvents[E]) => void;
 
 export async function createProcesses(db: Storage, logs: SessionLogger, publish: Publish, redactor: Redactor,
-  home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>) {
+  home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>,
+  openReplay: OpenReplay) {
   const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
   let sentry: ReturnType<typeof startSentry> | undefined;
   let shuttingDown = false;
-  const checks = createVerification(home, db, replay, computer);
+  const playback = createPlayback(
+    view => publish('agent.screen', view),
+    (view, message) => logs.log('info', 'screen.' + view.state, message, {
+      source: 'codex-host', run: view.runId, thread: view.threadId,
+    }),
+  );
+  const checks = createVerification(home, db, replay, computer, playback, openReplay);
   const work = rehearsal({
     home, agent, permission: checks.permission, verify: checks.verify,
     approval: async (run, result) => {
@@ -48,10 +56,14 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       const [item] = db.inbox.list({ runId: event.id, status: 'pending' });
       if (item) publish('inbox.new', item);
     } else if (['failed', 'interrupted', 'cancelled'].includes(event.status)) {
+      playback.invalidate(event.id);
       for (const item of db.inbox.expire(event.id)) publish('inbox.changed', item);
     }
   });
-  queue.events.on('step', ({ runId, id, status }) => publish('run.step', { runId, stepId: id, status }));
+  queue.events.on('step', ({ runId, id, status, kind }) => {
+    if (kind === 'develop' && status === 'running') playback.discard(runId);
+    publish('run.step', { runId, stepId: id, status });
+  });
   queue.events.on('log', ({ run, event, message, thread }) => {
     const level = event.endsWith('.failed') ? 'error' : event.endsWith('.interrupted') ? 'warn' : 'info';
     logs.log(level, event, message, { source: 'engine', run, thread });
@@ -59,6 +71,17 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   if (replay) queue.recover(['engine-check', 'sentry-fix']);
   const bridge = replay ? await openBridge(queue.perform) : undefined;
   const handlers: Handlers = {
+    'screen.status': id => replay ? playback.status(id) : null,
+    'screen.takeover': async id => {
+      if (!replay || shuttingDown) throw new Error('Inactive');
+      await playback.takeover(id);
+      return null;
+    },
+    'screen.release': async id => {
+      if (!replay || shuttingDown) throw new Error('Inactive');
+      await playback.release(id);
+      return null;
+    },
     'inbox.preview': checks.preview,
     'inbox.list': filter => replay ? db.inbox.list(filter) : [],
     'inbox.decide': async raw => {
@@ -109,6 +132,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   };
   return {
     handlers,
+    screenClosed() {
+      const run = playback.heldBy();
+      if (run && !shuttingDown && db.runs.get(run).status === 'running') queue.cancel(run);
+    },
     engine: {
       slots, bridge: bridge?.credentials,
       async onReady(api: N8nApi) {

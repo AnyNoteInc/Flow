@@ -32,9 +32,19 @@ export const workflowAnswer = z.strictObject({
   outcome: z.enum(['fix', 'accept', 'return']),
 });
 export type WorkflowAnswer = z.infer<typeof workflowAnswer>;
+export const screenAction = z.strictObject({
+  index: z.int().min(0).max(2), scene: z.enum(['cart', 'processing', 'receipt']),
+  text: z.string().min(1).max(180), next: z.string().min(1).max(180).nullable(),
+});
+export type ScreenAction = z.infer<typeof screenAction>;
+const screenKey = { runId: z.uuid(), threadId: z.uuid() };
 export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('status') }),
   z.strictObject({ id, method: z.literal('workflow'), task: workflowTask }),
+  z.strictObject({ id, method: z.literal('screenPlay'), ...screenKey,
+    resume: z.strictObject({ index: screenAction.shape.index, changed: z.boolean() }).optional() }),
+  z.strictObject({ id, method: z.literal('screenInterrupt'), ...screenKey }),
+  z.strictObject({ id, method: z.literal('screenEnd'), ...screenKey }),
   z.strictObject({ id, method: z.literal('computerStatus') }),
   z.strictObject({ id, method: z.literal('computerInstall') }),
   z.strictObject({ id, method: z.literal('computerReload') }),
@@ -53,6 +63,8 @@ export const hostMessage = z.discriminatedUnion('type', [
     loginError: z.enum(['credentials', 'failed']).optional(), reset: z.boolean().optional(), owner: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
   z.strictObject({ type: z.literal('loginUrl'), id, url: z.url({ protocol: /^https$/ }) }),
   z.strictObject({ type: z.literal('workflow'), id, answer: workflowAnswer }),
+  z.strictObject({ type: z.literal('screenAction'), ...screenKey, action: screenAction }),
+  z.strictObject({ type: z.literal('screenResult'), id, ...screenKey, result: z.enum(['done', 'interrupted']) }),
   z.strictObject({ type: z.literal('answer'), id, text: z.string().min(1).max(256_000) }),
   z.strictObject({ type: z.literal('computer'), id, plugin: computerPlugin }),
   z.strictObject({ type: z.literal('ok'), id }),

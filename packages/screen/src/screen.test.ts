@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { copyFile, link, mkdir, mkdtemp, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, link, mkdir, mkdtemp, readdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
-import { expect, it } from 'vitest';
-import { pngData } from '@flow/shared';
-import { browserProfile, createScreenLock, readScreenshot, saveScreenshot } from './index.js';
+import { expect, it, vi } from 'vitest';
+import { pngData, type ScreenAction, type ScreenView } from '@flow/shared';
+import { browserProfile, createPlayback, createScreenLock, readScreenshot, saveEvidence, saveScreenshot } from './index.js';
 
 it('serializes three owners, skips aborted waiters and waits through real cleanup', async () => {
   const lock = createScreenLock();
@@ -86,4 +86,99 @@ it('refuses a replaced FLOW_HOME before writing profiles or evidence', async () 
     await expect(browserProfile(home)).rejects.toThrow('Invalid profile root');
     await expect(saveScreenshot(home, randomUUID(), 1, 'before', png)).rejects.toThrow('Invalid profile root');
   } finally { await rm(base, { recursive: true, force: true }); }
+});
+
+
+const recording: ScreenAction[] = [
+  { index: 0, scene: 'cart', text: 'A', next: 'B' },
+  { index: 1, scene: 'processing', text: 'B', next: 'C' },
+  { index: 2, scene: 'receipt', text: 'C', next: null },
+];
+
+function playback() {
+  const views: ScreenView[] = [];
+  const player = createPlayback(v => views.push(v), () => {});
+  const run = randomUUID();
+  const thread = randomUUID();
+  const signal = new AbortController();
+  const changed = Buffer.concat([png, Buffer.from([8])]);
+  const window = {
+    show: vi.fn(), hide: vi.fn(), render: vi.fn(async (scene: string) => scene === 'cart' ? png : changed),
+    snapshot: vi.fn(async () => changed),
+  };
+  let stop!: (status: 'interrupted') => void;
+  const end = vi.fn(async () => {});
+  const resumed = vi.fn();
+  let disconnect!: () => void;
+  const done = player.play(run, thread, window, (_run, _thread, emit, lost) => {
+    disconnect = lost;
+    return {
+    play: async next => {
+      if (next) {
+        resumed(next);
+        for (const action of recording.slice(1)) emit(action);
+        return 'done';
+      }
+      emit(recording[0]!);
+      return new Promise<'interrupted'>(resolve => { stop = resolve; });
+    },
+    interrupt: async () => stop('interrupted'), end,
+    };
+  }, signal.signal);
+  return { run, thread, player, disconnect, signal, done, views, window, end, resumed };
+}
+
+it('interrupts one replay, takes a fresh snapshot and returns to the same thread', async () => {
+  const { run, thread, player, done, views, window, end, resumed } = playback();
+  await setImmediate();
+  expect(player.status(randomUUID())).toBeNull();
+  expect(() => player.takeover({ runId: run, threadId: randomUUID(), revision: 1 })).toThrow('Inactive screen');
+  await expect(player.release(player.status(run)!)).rejects.toThrow();
+  await player.takeover(player.status(run)!);
+  expect(window.show).toHaveBeenCalledOnce();
+  expect(player.status(run)?.state).toBe('paused');
+  await expect(player.takeover(player.status(run)!)).rejects.toThrow();
+  await player.release(player.status(run)!);
+  await done;
+  expect(resumed).toHaveBeenCalledWith({ index: 0, changed: true });
+  expect(window.snapshot).toHaveBeenCalledOnce();
+  expect(window.hide).toHaveBeenCalledOnce();
+  expect(end).toHaveBeenCalledOnce();
+  expect(views.every(frame => frame.runId === run && frame.threadId === thread)).toBe(true);
+  expect(player.status(run)?.state).toBe('done');
+  expect(() => player.release(player.status(run)!)).toThrow();
+});
+
+it('stops a paused replay without leaking a frame or waiting for release', async () => {
+  const { run, player, done, signal, end, resumed } = playback();
+  await setImmediate();
+  await player.takeover(player.status(run)!);
+  signal.abort();
+  await expect(done).rejects.toThrow();
+  expect(player.status(run)).toMatchObject({ state: 'stopped', frame: null });
+  expect(end).toHaveBeenCalledOnce();
+  expect(resumed).not.toHaveBeenCalled();
+});
+
+
+it('does not keep an interrupted host alive on the manual handoff', async () => {
+  const { run, player, done, end, disconnect } = playback();
+  await setImmediate();
+  await player.takeover(player.status(run)!);
+  disconnect();
+  await expect(done).rejects.toThrow('Screen host disconnected');
+  expect(player.status(run)).toMatchObject({ state: 'stopped', frame: null });
+  expect(player.heldBy()).toBeUndefined();
+  expect(end).toHaveBeenCalledOnce();
+});
+
+it('discards partial evidence if saving the second frame fails', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'flow-pair-'));
+  const id = randomUUID();
+  try {
+    await mkdir(join(root, 'state/runs'), { recursive: true });
+    await expect(saveEvidence(root, id, 2, { before: png, after: Buffer.alloc(3) }, new AbortController().signal))
+      .rejects.toThrow();
+    expect(await readdir(join(root, 'state/runs', id))).toEqual([]);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

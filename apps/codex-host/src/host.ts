@@ -1,3 +1,4 @@
+import { createScreenReplay } from './screen.js';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRedactor } from '@flow/logging';
@@ -56,15 +57,23 @@ export function createHost(options: HostOptions) {
     return pending;
   }
 
+  function workingDirectory(run: string) {
+    const workspace = dirname(options.cwd);
+    const root = join(workspace, 'worktrees');
+    const cwd = join(root, run);
+    if (![workspace, root, cwd].every(path => lstatSync(path).isDirectory()) ||
+        dirname(realpathSync(cwd)) !== realpathSync(root)) throw new CodexError('unauthorized');
+    return cwd;
+  }
+  const screen = options.workflowFixture && !options.smoke ? createScreenReplay({
+    home: options.home, version: options.version, cwd: workingDirectory, send, fixture: options.workflowFixture,
+  }) : undefined;
+
   // TODO(open-question-2): live workflow threads require a repository perimeter decision.
   // No path, tools, model name or arbitrary input from the renderer enters this client.
   async function workflow(task: WorkflowTask) {
     if (!options.workflowFixture || closing || options.smoke || workflows.has(task.threadId)) throw new CodexError('unauthorized');
-    const workspace = dirname(options.cwd);
-    const root = join(workspace, 'worktrees');
-    const cwd = join(root, task.runId);
-    if (![workspace, root, cwd].every(path => lstatSync(path).isDirectory()) ||
-        dirname(realpathSync(cwd)) !== realpathSync(root)) throw new CodexError('unauthorized');
+    const cwd = workingDirectory(task.runId);
     const client = new CodexSession(replayTransport(options.home, options.version, options.workflowFixture),
       { cwd, home: options.home, version: options.version });
     workflows.set(task.threadId, client);
@@ -95,6 +104,7 @@ export function createHost(options: HostOptions) {
   async function close() {
     closing = true;
     clearTimeout(retry);
+    await screen?.close();
     await Promise.allSettled([...workflows.values()].map(client => client.close()));
     workflows.clear();
     const session = await connection?.catch(() => undefined);
@@ -110,6 +120,15 @@ export function createHost(options: HostOptions) {
       if (request.method === 'shutdown') {
         await close();
         return send({ id, type: 'ok' });
+      }
+      if (request.method === 'screenPlay' || request.method === 'screenEnd' || request.method === 'screenInterrupt') {
+        if (!screen || closing) throw new CodexError('unauthorized');
+        if (request.method === 'screenPlay') {
+          const result = await screen.play(request);
+          return send({ type: 'screenResult', id, threadId: request.threadId, runId: request.runId, result });
+        }
+        await screen.stop(request);
+        return send({ type: 'ok', id });
       }
       if (request.method === 'workflow') {
         const answer = await workflow(request.task);

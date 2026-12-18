@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { evidence, runId, type Verification } from '@flow/shared';
 
@@ -62,4 +62,26 @@ export async function readScreenshot(home: string, run: string, round: number, e
     if (bytesRead !== current.size || hashPng(bytes) !== digest) throw new Error('Wrong screenshot');
     return 'data:image/png;base64,' + bytes.toString('base64');
   } finally { await file.close(); }
+}
+
+
+export async function saveEvidence(home: string, run: string, round: number, frames: Record<Evidence['key'], Buffer>,
+  signal: AbortSignal) {
+  const saved: Evidence[] = [];
+  try {
+    for (const key of ['before', 'after'] as const) {
+      signal.throwIfAborted();
+      saved.push(await saveScreenshot(home, run, round, key, frames[key]));
+    }
+    signal.throwIfAborted();
+    return saved;
+  } catch (error) {
+    for (const entry of saved) {
+      try {
+        await readScreenshot(home, run, round, entry);
+        await unlink(await pathFor(home, run, round, entry.key));
+      } catch { /* Never remove a file if its owner or content changed. */ }
+    }
+    throw error;
+  }
 }

@@ -138,7 +138,10 @@ function openWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.on('will-frame-navigate', (event) => event.preventDefault());
-  window.once('closed', () => { mainWindow = undefined; });
+  window.once('closed', () => {
+    mainWindow = undefined;
+    processes?.screenClosed();
+  });
   window.once('ready-to-show', () => {
     window.show();
     logs.log('info', 'window.ready', 'Главное окно открыто');
@@ -174,7 +177,7 @@ app.whenReady().then(async () => {
   }
   agent = startAgent({ home, logs, publish, redactor, vault, config,
     readMemory: () => db.getSettings('memory'), endpoint: gateway?.endpoint });
-  processes = await createProcesses(db, logs, publish, redactor, home, agent.workflow, agent.computerStatus);
+  processes = await createProcesses(db, logs, publish, redactor, home, agent.workflow, agent.computerStatus, agent.openReplay);
   engine = startEngine({
     home, logs, vault, ...processes.engine,
     publish: status => publish('engine.changed', status),

@@ -129,8 +129,8 @@ function ChangeCard({ item, onResult }: { item: InboxItem; onResult: (message: s
       await window.flow.inbox.decide(command)
       setMode(undefined)
       if (content.kind === 'computer') {
-        onResult(command.decision === 'approve' ? 'Доступ разрешён. Снимки тестового окна появятся в карточке.' :
-          'Доступ отклонён. Проверка в браузере пропущена.')
+        if (command.decision === 'approve') window.location.hash = runLink(item.runId)
+        else onResult('Доступ отклонён. Проверка в браузере пропущена.')
         return
       }
       onResult({ approve: 'Решение принято. Прогон продолжится.', edit: 'Черновик сохранён.',

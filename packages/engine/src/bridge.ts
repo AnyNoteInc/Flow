@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { nodeRequest, nodeResult, type NodeRequest, type NodeResult } from '@flow/shared';
 import { secret } from './api.js';
 
-export async function openBridge(perform: (request: NodeRequest) => Promise<NodeResult>) {
+export async function openBridge(perform: (request: NodeRequest, transport?: AbortSignal) => Promise<NodeResult>) {
   const token = secret();
   const expected = Buffer.from(token);
   let port = 0;
@@ -26,12 +26,26 @@ export async function openBridge(perform: (request: NodeRequest) => Promise<Node
       parts.push(piece);
     }
     const request = nodeRequest.parse(JSON.parse(Buffer.concat(parts).toString('utf8')));
-    const result = nodeResult.parse(await perform(request));
-    if (request.runId !== result.runId) throw new Error('Unrelated run');
-    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(result));
+    // A human may hold the screen longer than the node's normal RPC deadline.
+    // Leading JSON whitespace keeps the authenticated response alive until return.
+    const transport = new AbortController();
+    res.once('close', () => { if (!res.writableFinished) transport.abort(); });
+    if (res.destroyed) return;
+    res.setHeader('content-type', 'application/json');
+    const pulse = request.kind === 'verify' ? setInterval(() => {
+      if (!res.destroyed && !res.writableNeedDrain) res.write(' ');
+    }, 25_000) : undefined;
+    try {
+      const result = nodeResult.parse(await perform(request, transport.signal));
+      if (request.runId !== result.runId) throw new Error('Unrelated run');
+      res.end(JSON.stringify(result));
+    } finally { clearInterval(pulse); }
   }
   const server = createServer({ requestTimeout: 5000, headersTimeout: 3000, maxHeaderSize: 4096 }, (req, res) => {
-    void handle(req, res).catch(() => { if (!res.headersSent) res.writeHead(400).end(); });
+    void handle(req, res).catch(() => {
+      if (!res.headersSent) res.writeHead(400).end();
+      else res.destroy();
+    });
   });
   server.maxConnections = 64;
   await new Promise<void>((resolve, reject) => {

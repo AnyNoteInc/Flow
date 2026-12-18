@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BrowserWindow, session } from 'electron';
-import { browserProfile, createScreenLock, readScreenshot, saveScreenshot } from '@flow/screen';
+import { browserProfile, createScreenLock, readScreenshot, saveEvidence, type createPlayback, type OpenReplay } from '@flow/screen';
 import type { Storage } from '@flow/db';
 import type { RehearsalOptions } from '@flow/engine';
 import type { ComputerUseStatus, InboxItem, Verification } from '@flow/shared';
@@ -31,6 +31,10 @@ function createReplayWindow(profile: Electron.Session) {
   window.webContents.on('will-navigate', event => event.preventDefault());
   window.webContents.on('will-redirect', event => event.preventDefault());
   window.webContents.on('will-attach-webview', event => event.preventDefault());
+  window.on('close', event => {
+    event.preventDefault();
+    window.hide();
+  });
   return window;
 }
 
@@ -41,7 +45,12 @@ async function capture(window: BrowserWindow, scene: Scene, signal: AbortSignal)
   signal.throwIfAborted();
   await window.loadURL(url);
   await delay(110, undefined, { signal });
-  if (window.webContents.getURL() !== url) throw new Error('Wrong replay page');
+  return snapshot(window, url, signal);
+}
+
+async function snapshot(window: BrowserWindow, url: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (window.webContents.getURL() !== url || !isSceneResource(url)) throw new Error('Wrong replay page');
   const image = await window.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
   signal.throwIfAborted();
   if (window.webContents.getURL() !== url || image.isEmpty()) throw new Error('Missing replay image');
@@ -49,7 +58,8 @@ async function capture(window: BrowserWindow, scene: Scene, signal: AbortSignal)
 }
 function skipped(message: string): Verification { return { mode: 'skipped', message, screenshots: [] }; }
 
-export function createVerification(home: string, db: Storage, replay: boolean, status: () => Promise<ComputerUseStatus>) {
+export function createVerification(home: string, db: Storage, replay: boolean, status: () => Promise<ComputerUseStatus>,
+  playback: ReturnType<typeof createPlayback>, openReplay: OpenReplay) {
   const withScreen = createScreenLock();
   let profile: ReturnType<typeof isolatedProfile> | undefined;
   async function available() {
@@ -81,13 +91,18 @@ export function createVerification(home: string, db: Storage, replay: boolean, s
       const close = () => { if (!window.isDestroyed()) window.destroy(); };
       signal.addEventListener('abort', close, { once: true });
       try {
-        const before = await capture(window, 'cart', signal);
-        const after = await capture(window, 'receipt', signal);
-        if (before.equals(after)) throw new Error('No change in replay');
-        const screenshots = [
-          await saveScreenshot(home, run.id, round, 'before', before),
-          await saveScreenshot(home, run.id, round, 'after', after),
-        ];
+        let current: Scene = 'cart';
+        const { before, after } = await playback.play(run.id, request.thread, {
+          render(scene) {
+            current = scene;
+            return capture(window, scene, signal);
+          },
+          show: () => { window.setSkipTaskbar(false); window.show(); },
+          hide: () => { window.hide(); window.setSkipTaskbar(true); },
+          snapshot: () => snapshot(window, shopOrigin + current, signal),
+        }, openReplay, signal);
+        signal.throwIfAborted();
+        const screenshots = await saveEvidence(home, run.id, round, { before, after }, signal);
         return { mode: 'replay', message: 'Тестовая запись · Один заказ после повторного нажатия.', screenshots };
       } finally {
         signal.removeEventListener('abort', close);

@@ -14,6 +14,7 @@ export interface SessionOptions {
   version: string;
   onAccount?: (status: Account) => void;
   onExit?: () => void;
+  onCommentary?: (threadId: string, text: string) => void;
   turnTimeout?: number;
   smoke?: boolean;
 }
@@ -270,7 +271,9 @@ export class CodexSession {
     }
     if (message.method === 'item/completed') {
       const { item, turnId } = message.params;
-      if (turn.id === turnId && item.phase !== 'commentary') turn.answer = item.text;
+      if (turn.id !== turnId || turn.cancel) return;
+      if (item.phase === 'commentary') this.options.onCommentary?.(message.params.threadId, item.text);
+      else turn.answer = item.text;
     } else if (turn.id === message.params.turn.id) {
       const status = message.params.turn.status;
       if (status === 'completed') turn.finish();

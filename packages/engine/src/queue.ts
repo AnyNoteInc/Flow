@@ -168,7 +168,7 @@ export function createRunQueue(options: RunOptions) {
     } finally { pumping = false; }
   }
 
-  async function perform(payload: NodeRequest): Promise<NodeResult> {
+  async function perform(payload: NodeRequest, transport?: AbortSignal): Promise<NodeResult> {
     const request = nodeRequest.parse(payload);
     const id = request.runId;
     const lease = leases.get(id);
@@ -190,6 +190,7 @@ export function createRunQueue(options: RunOptions) {
         !(options.authorize?.(context) ?? !['decision', 'publish', 'draft'].includes(request.kind))) {
       throw new Error('Transition refused');
     }
+    transport?.throwIfAborted();
     const step = store.begin(id, request.kind);
     emitStep(step);
     const task = Promise.resolve().then(async () => {
@@ -207,11 +208,16 @@ export function createRunQueue(options: RunOptions) {
       return output;
     });
     lease.handling = task;
+    const lost = () => { if (!lease.controller.signal.aborted) finish(id, 'interrupted'); };
+    transport?.addEventListener('abort', lost, { once: true });
     try { return await task; }
     catch (error) {
       if (!lease.controller.signal.aborted) finish(id, 'failed');
       throw error;
-    } finally { lease.handling = undefined; }
+    } finally {
+      transport?.removeEventListener('abort', lost);
+      lease.handling = undefined;
+    }
   }
 
   async function check(id: string, lease: Lease, client: Client) {

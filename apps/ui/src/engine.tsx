@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
 import type { EngineStatus, RunDetail, RunSummary, StepKind } from '@flow/shared'
+import { AgentScreen } from './agent-screen'
 import { ArrowRight, CheckCircle2, CircleDashed, Spline, Square } from './icons'
 import './processes.css'
 
@@ -125,8 +126,17 @@ export function Processes({ replay, selected }: { replay: boolean; selected?: st
       else select((await window.flow.runs.start({ workflowId: 'engine-check' })).runId)
     } catch { setError(true) } finally { setPending(false) }
   }
+  const focused = !!selected
+  const selectRun = (run: RunSummary) => {
+    if (run.workflowId === 'sentry-fix') window.location.hash = '#/processes?run=' + run.id
+    else select(run.id)
+  }
   return <>
-    <div className="process-overview">
+    {focused ? <div className="run-path">
+      <a href="#/processes">Все прогоны</a><ArrowRight size={17} />
+      <span>{detail?.workflowId === 'sentry-fix' ? 'Разбор ошибок' : 'Проверка движка'}</span>
+      {detail?.event.issue && <Chip>{detail.event.issue.shortId}</Chip>}
+    </div> : <div className="process-overview">
       <Card className="process-start">
         <div>
           <h2>Проверка движка</h2>
@@ -138,18 +148,18 @@ export function Processes({ replay, selected }: { replay: boolean; selected?: st
         </Button>}
       </Card>
       <EnginePanel {...engine} />
-    </div>
+    </div>}
     {(failed || error) && <p className="process-error" role="alert">{failed ? 'Не удалось прочитать историю прогонов.' :
       'Не удалось изменить состояние прогона. Проверьте подключение движка.'}</p>}
-    <div className="process-workspace">
-      <Card className="run-list">
+    <div className="process-workspace" data-focused={focused}>
+      {!focused && <Card className="run-list">
         <h2>Прогоны</h2>
         {!list.length && <p>История появится после первого запуска.</p>}
-        {list.map(run => <button key={run.id} aria-pressed={run.id === current} onClick={() => select(run.id)}>
-          <span>{run.event.title}</span>
+        {list.map(run => <button key={run.id} aria-pressed={run.id === current} onClick={() => selectRun(run)}>
+          <span>{run.event.issue && run.event.issue.shortId + ' · '}{run.event.title}</span>
           <span><time dateTime={run.createdAt}>{time(run.createdAt)}</time><Badge status={run.status} /></span>
         </button>)}
-      </Card>
+      </Card>}
       {detail ? <Card className="run-detail">
         <header>
           <div><h2>{detail.event.title}</h2><Badge status={detail.status} /></div>
@@ -157,6 +167,7 @@ export function Processes({ replay, selected }: { replay: boolean; selected?: st
             <Button disabled={pending} onClick={() => void change(detail.id)} variant="text"><Square size={18} />Остановить</Button>}
         </header>
         <p>{detail.event.source === 'sentry' ? 'Sentry' : 'Вручную'} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
+        {focused && <ProcessPath detail={detail} />}
         <ol className="run-steps">
           {detail.steps.map(step => <li key={step.id} data-step={step.status}>
             {step.status === 'completed' ? <CheckCircle2 size={22} /> : <CircleDashed size={22} />}
@@ -169,9 +180,39 @@ export function Processes({ replay, selected }: { replay: boolean; selected?: st
         </ol>
       </Card> : <Card className="empty">
         <div className="empty-art"><Spline size={44} /></div>
-        <h2>Пока нет прогонов</h2>
-        <p>Здесь будут видны шаги, время выполнения и результат.</p>
+        <h2>{focused ? failed ? 'Прогон недоступен' : 'Загружаем прогон…' : 'Пока нет прогонов'}</h2>
+        {!focused && <p>Здесь будут видны шаги, время выполнения и результат.</p>}
       </Card>}
+      {focused && detail && <AgentScreen run={detail} key={detail.id} />}
     </div>
   </>
+}
+
+
+const stages: { label: string; group: StepKind[] }[] = [
+  { label: 'Sentry', group: ['dispatch', 'checkout'] },
+  { label: 'Код', group: ['develop'] },
+  { label: 'Ревью', group: ['review'] },
+  { label: 'Браузер', group: ['permission', 'verify'] },
+  { label: 'Решение', group: ['approval', 'decision'] },
+  { label: 'Итог', group: ['publish', 'draft', 'cleanup'] },
+]
+function ProcessPath({ detail }: { detail: RunDetail }) {
+  if (detail.workflowId !== 'sentry-fix') return null
+  const last = detail.steps.at(-1)
+  const index = stages.findIndex(stage => last && stage.group.includes(last.kind))
+  return <div className="run-path-view">
+    <ol aria-label="Этапы разбора ошибки">
+      {stages.map(({ label, group }, i) => {
+        const done = (i < index || (detail.status === 'completed' && i === index)) &&
+          detail.steps.some(step => group.includes(step.kind) && step.status === 'completed')
+        const skipped = label === 'Браузер' && detail.steps.some(step =>
+          step.kind === 'verify' && step.summary?.includes('пропущена'))
+        return <li key={label} aria-current={i === index && !done ? 'step' : undefined}
+          data-status={done ? skipped ? 'skipped' : 'done' : undefined}>
+          <span>{done && !skipped ? <CheckCircle2 size={20} /> : skipped ? '–' : i + 1}</span>{label}
+        </li>
+      })}
+    </ol>
+  </div>
 }

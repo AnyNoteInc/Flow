@@ -224,3 +224,27 @@ it('rejects a fabricated approval before a successful review and verification', 
     resumeUrl: 'http://127.0.0.1:4234/webhook-waiting/1?signature=' + '0'.repeat(64) })).rejects.toThrow('Transition');
   expect(requestApproval).not.toHaveBeenCalled();
 });
+
+
+it('interrupts a running operation on authenticated node disconnect and releases its lease', async () => {
+  await queue.close();
+  let started!: () => void;
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  queue = createRunQueue({ slots: 1, store: storage.runs, interval: 60_000,
+    execute: ({ signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('Interrupted')), { once: true });
+      started();
+    }),
+  });
+  queue.connect(client, available);
+  const { run } = queue.enqueue('sentry-fix', input('disconnect'));
+  const connection = new AbortController();
+  const pending = queue.perform({ runId: run.id, executionId: '1', kind: 'checkout' }, connection.signal);
+  await ready;
+  connection.abort();
+  await expect(pending).rejects.toThrow('Interrupted');
+  await queue.reconcile();
+  expect(storage.runs.get(run.id).status).toBe('interrupted');
+  const next = queue.enqueue('sentry-fix', input('next'));
+  expect(storage.runs.get(next.run.id).status).toBe('running');
+});

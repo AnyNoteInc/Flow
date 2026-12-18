@@ -59,3 +59,37 @@
   .process-overview, .process-workspace { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .run-list { max-height: 260px; }
 }
+
+
+.process-workspace[data-focused=true] { grid-template-columns: minmax(0, 1.22fr) minmax(390px, 1fr); }
+.run-path { display: flex; gap: 12px; align-items: center; font: var(--label-large); color: var(--secondary); }
+.run-path-view { margin-top: 24px; padding: 20px 8px 16px; border-radius: 22px; background: var(--fill); }
+.run-path-view ol { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 0; margin: 0; }
+.run-path-view li {
+  display: grid; justify-items: center; gap: 10px; position: relative; text-align: center;
+  font: var(--label-medium); color: var(--secondary);
+}
+.run-path-view li:not(:last-child)::after {
+  content: ''; position: absolute; height: 2px; top: 17px; left: calc(50% + 20px); right: calc(-50% + 20px);
+  background: var(--border);
+}
+.run-path-view li span {
+  display: grid; place-items: center; border-radius: 50%; width: 36px; height: 36px;
+  font: var(--label-large); background: var(--surface); border: 1px solid var(--border);
+}
+.run-path-view li[data-status=done] span { color: var(--success); background: var(--success-container); border-color: transparent; }
+.run-path-view li[aria-current=step] { color: var(--primary); }
+.run-path-view li[aria-current=step] span { color: var(--md-sys-color-on-primary); background: var(--primary); border-color: transparent; }
+@media (max-width: 1230px) {
+  .process-workspace[data-focused=true] { grid-template-columns: minmax(0, 1.1fr) minmax(320px, 1fr); gap: 14px; }
+  .run-path-view { margin-inline: -10px; }
+  .process-workspace[data-focused=true] .run-steps time { display: none; }
+  .process-workspace[data-focused=true] .run-steps li { grid-template-columns: auto 1fr auto; gap: 8px; }
+}
+@media (max-width: 990px) {
+  .process-workspace[data-focused=true] { grid-template-columns: minmax(0, 1fr); }
+  .process-workspace[data-focused=true] .agent-screen { grid-row: 1; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .agent-screen header, .inactive-screen, .screen-control, .agent-screen .run-link { grid-column: 1 / -1; }
+  .screen-control { flex-direction: row; align-items: center; justify-content: space-between; }
+  .screen-control button { flex: none; }
+}

@@ -31,6 +31,9 @@ const stylesheet = `
     font: 600 16px system-ui; border-radius: 25px }
   .receipt button { background: #d6f5e8; color: #106344 }
   .processing button { background: #e6e7fc; color: #393c8d }
+  details { margin-top: 12px; color: #4b5277; font-size: 14px }
+  summary { cursor: pointer; color: #4a4cd9 }
+  details[open] summary { margin-bottom: 5px }
   footer { text-align: center; color: #646981; font-size: 14px; margin-top: 23px }
 `;
 const product = `<svg class="art" viewBox="0 0 150 150" xmlns="http://www.w3.org/2000/svg">
@@ -65,7 +68,8 @@ function page(scene: Scene) {
     <main><h1>${paid ? '<svg width="36" height="36" viewBox="0 0 36 36"><circle cx="18" cy="18" r="17" fill="currentColor"/><path d="M10 18l5 5 11-11" stroke="white" fill="none" stroke-width="3" stroke-linecap="round"/></svg>' : ''}${title}</h1>
     <article><section class="product"><div class="row">${product}
     <div><h2>Наушники Air 02</h2><small>Графит · 1 шт.</small><b>12 900 ₽</b></div></div>
-    <p class="line">${paid ? 'Заказ <b>№ 7148</b>' : 'Способ оплаты <b>Тестовая карта</b>'}</p></section>
+    <p class="line">${paid ? 'Заказ <b>№ 7148</b>' : 'Способ оплаты <b>Тестовая карта</b>'}</p>
+    <details><summary>Условия доставки</summary>Самовывоз из магазина завтра.</details></section>
     <section><h2>${paid ? 'Чек' : 'Ваш заказ'}</h2>
     <p>Товары <b>12 900 ₽</b></p><p>Доставка <b>Бесплатно</b></p>
     <p class="line total">Итого <b>12 900 ₽</b></p><button disabled>${action}</button></section></article>

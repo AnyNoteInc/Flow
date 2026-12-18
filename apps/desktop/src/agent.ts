@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, shell, utilityProcess } from 'electron';
 import { prepareCodex, memoryOwnership, type createConfigService } from '@flow/config';
+import type { OpenReplay } from '@flow/screen';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { hostMessage, hostRequest, smokePrompt, type HostMessage,
   type AuthStatus, type ChatState, type WorkflowTask, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
@@ -55,6 +56,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     publish: () => publish('chat.changed', chat), online: () => account.available && canUseMemory() });
   memory.resetChat();
   const pending = new Map<string, Pending>();
+  let playback: { runId: string; threadId: string; emit: Parameters<OpenReplay>[2]; disconnected: () => void } | undefined;
   let worker: Electron.UtilityProcess | undefined;
   let closing = false;
   let restarts = 0;
@@ -73,6 +75,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       'ready' : currentOwner && !smoke ? 'differentAccount' : 'unavailable' };
     if (changed || reset || (account.available && (!value.available || value.method !== account.method))) {
       generation++;
+      playback?.disconnected();
       memory.resetChat();
     }
     if (!account.online && value.online) {
@@ -82,6 +85,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     publish('auth.changed', account);
   }
   function disconnect() {
+    playback?.disconnected();
     for (const settle of [...pending.values()]) settle({ type: 'fault', code: 'offline' });
     updateAccount(offline);
   }
@@ -89,6 +93,13 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     const result = hostMessage.safeParse(raw);
     if (!result.success) return;
     const message = result.data;
+    if (message.type === 'screenAction') {
+      if (mode === 'replay' && playback?.threadId === message.threadId && playback.runId === message.runId) {
+        const { text, next } = message.action;
+        playback.emit({ ...message.action, text: redactor.text(text, 180), next: next && redactor.text(next, 180) });
+      }
+      return;
+    }
     if (message.type === 'account') {
       updateAccount({ ...offline, online: true, method: message.method, available: !!message.method, pending: message.pending, loginError: message.loginError }, message.reset, message.owner);
     }
@@ -251,5 +262,30 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       return { ...reply.answer, report: redactor.text(reply.answer.report, 500) };
     } finally { signal.removeEventListener('abort', abort); }
   }
-  return { handlers, status, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow };
+  const openReplay: OpenReplay = (runId, threadId, emit, disconnected) => {
+    if (mode !== 'replay' || closing || playback) throw new Error('Replay unavailable');
+    const key = { runId, threadId };
+    const current = { ...key, emit, disconnected };
+    playback = current;
+    return {
+      async play(resume) {
+        if (closing || playback !== current) throw new Error('Inactive replay');
+        const result = await invoke({ method: 'screenPlay', ...key, resume }, 45_000);
+        if (result.type !== 'screenResult' || result.runId !== runId || result.threadId !== threadId) {
+          throw new Error('Unconfirmed replay');
+        }
+        return result.result;
+      },
+      async interrupt() {
+        if (closing || playback !== current ||
+          (await invoke({ method: 'screenInterrupt', ...key }, 6500)).type !== 'ok') throw new Error('Not interrupted');
+      },
+      async end() {
+        if (playback !== current) return;
+        playback = undefined;
+        if (!closing && worker) await invoke({ method: 'screenEnd', ...key }, 6000);
+      },
+    };
+  };
+  return { handlers, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow };
 }

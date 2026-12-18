@@ -11,7 +11,7 @@ function method(channel: RequestChannel) {
     const result = reply.safeParse(await ipcRenderer.invoke(channel, ...args));
     const response = result.success ? result.data : ipcFailure('INVALID_RESPONSE');
     if (!response.ok) throw new Error(response.error.code + ' — ' + response.error.message);
-    return response.value ?? undefined;
+    return requests[channel].result.type === 'null' ? undefined : response.value;
   };
 }
 
