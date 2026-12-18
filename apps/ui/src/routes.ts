@@ -4,6 +4,7 @@ import {
 } from './icons'
 
 export const inbox = { id: 'inbox', label: 'Входящие', icon: Inbox } as const
+export const inboxHistory = { id: 'inbox/history', label: 'История решений', icon: Logs } as const
 export const messages = { id: 'inbox/messages', label: 'Сообщения', icon: MessagesSquare } as const
 export const settings = { id: 'settings', label: 'Настройки', icon: Settings } as const
 
@@ -27,9 +28,9 @@ export const groups = [
   ],
 ] as const
 
-export const routes = [...groups.flat(), settings, messages]
+export const routes = [...groups.flat(), settings, messages, inboxHistory]
 export type Route = (typeof routes)[number]
 
 export function resolveRoute(hash: string): Route {
-  return routes.find(route => hash === `#/${route.id}`) ?? inbox
+  return routes.find(route => hash.split('?')[0] === `#/${route.id}`) ?? inbox
 }

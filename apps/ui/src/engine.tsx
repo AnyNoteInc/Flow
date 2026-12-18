@@ -70,9 +70,10 @@ function Badge({ status }: { status: RunSummary['status'] }) {
   return <Chip data-run={status}>{states[status]}</Chip>
 }
 
-function useHistory() {
+function useHistory(requested?: string) {
   const [list, setList] = useState<RunSummary[]>([])
-  const [selected, select] = useState<string>()
+  const [selected, select] = useState<string | undefined>(requested)
+  useEffect(() => { select(requested) }, [requested])
   const [detail, setDetail] = useState<RunDetail>()
   const [failed, setFailed] = useState(false)
   const current = selected ?? list[0]?.id
@@ -110,9 +111,9 @@ function useHistory() {
   return { list, current, select, detail: detail?.id === current ? detail : undefined, failed }
 }
 
-export function Processes({ replay }: { replay: boolean }) {
+export function Processes({ replay, selected }: { replay: boolean; selected?: string }) {
   const engine = useEngine()
-  const { list, current, select, detail, failed } = useHistory()
+  const { list, current, select, detail, failed } = useHistory(selected)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState(false)
   async function change(cancel?: string) {

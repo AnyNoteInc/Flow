@@ -39,7 +39,9 @@ function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
   const contents = mainWindow?.webContents;
   if (!contents || contents.isDestroyed() || !isUiDocument(contents.getURL())) return;
   const update = events[channel].safeParse(payload);
-  if (update.success) contents.send(channel, update.data);
+  if (!update.success) return;
+  try { contents.send(channel, update.data); }
+  catch { /* The window can close during dispatch. State is refreshed on mount. */ }
 }
 
 const config = createConfigService(home, () => {
@@ -172,7 +174,7 @@ app.whenReady().then(async () => {
   }
   agent = startAgent({ home, logs, publish, redactor, vault, config,
     readMemory: () => db.getSettings('memory'), endpoint: gateway?.endpoint });
-  processes = await createProcesses(db, logs, publish, redactor);
+  processes = await createProcesses(db, logs, publish, redactor, home, agent.workflow);
   engine = startEngine({
     home, logs, vault, ...processes.engine,
     publish: status => publish('engine.changed', status),

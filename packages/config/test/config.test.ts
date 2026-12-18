@@ -1,11 +1,11 @@
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
+  existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { requests } from '@flow/shared';
-import { createConfigService } from '../src/index.js';
+import { createConfigService, readIssueWorkflow } from '../src/index.js';
 
 let home: string;
 let service: ReturnType<typeof createConfigService>;
@@ -133,4 +133,24 @@ it('rejects a symlink as FLOW_HOME before creating any files in its target', () 
   expect(() => createConfigService(alias, changed)).toThrow(/FLOW_HOME/);
   expect(existsSync(join(target, 'state'))).toBe(false);
   expect(existsSync(join(target, 'AGENTS.md'))).toBe(false);
+});
+
+
+it('keeps unpublished changes intact and refuses linked workflow files', () => {
+  service = createConfigService(home, changed);
+  const file = join(home, 'workflows/sentry-fix.json');
+  const copy = join(home, 'original.json');
+  const original = readIssueWorkflow(home);
+  expect(readIssueWorkflow(home)).toEqual(original);
+  const edited = JSON.stringify({ ...original, name: 'Changed' });
+  writeFileSync(file, edited);
+  expect(() => readIssueWorkflow(home)).toThrow();
+  expect(readFileSync(file, 'utf8')).toBe(edited);
+  writeFileSync(copy, JSON.stringify(original));
+  unlinkSync(file);
+  symlinkSync(copy, file);
+  expect(() => readIssueWorkflow(home)).toThrow('Invalid workflow file');
+  unlinkSync(file);
+  linkSync(copy, file);
+  expect(() => readIssueWorkflow(home)).toThrow('Invalid workflow file');
 });

@@ -30,6 +30,11 @@ export async function installWorkflow(api: N8nApi, name: WorkflowId, definition:
     httpMethod: z.literal('POST'), responseMode: z.literal('responseNode'),
     path: z.string().regex(/^flow-[a-z0-9-]{1,80}$/),
   }) }).parse(incoming.length === 1 ? incoming[0] : undefined);
+  // Each connection gets a private trigger. An active copy from a crashed
+  // process must never take over or prevent registration after recovery.
+  trigger.parameters.path = 'flow-' + name + '-' + randomUUID();
+  incoming[0]!.parameters = trigger.parameters;
+  incoming[0]!.webhookId = randomUUID();
   const result = published.parse(await api.request('POST', 'workflows', graph));
   const active = published.parse(await api.request('POST', 'workflows/' + result.id + '/activate', {}));
   if (result.id !== active.id || !active.active) throw new Error('Workflow activation failed');

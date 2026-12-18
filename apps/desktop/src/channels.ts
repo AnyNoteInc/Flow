@@ -68,6 +68,7 @@ export const eventChannels = [
   'run.step',
   'run.log',
   'inbox.new',
+  'inbox.changed',
   'agent.screen',
   'connector.status',
   'watch.hit',

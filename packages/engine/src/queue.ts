@@ -289,9 +289,9 @@ export function createRunQueue(options: RunOptions) {
       if (record.created) { changed(record.run); pump(); }
       return record;
     },
-    resume(id: string) {
+    resume(id: string, commit?: () => RunStep) {
       if (!api || closed || !leases.get(id)?.resumeUrl) throw new Error('Inactive approval');
-      emitStep(store.resume(id));
+      emitStep(commit ? commit() : store.resume(id));
       changed(store.get(id));
       pump();
     },

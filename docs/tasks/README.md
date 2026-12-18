@@ -5,7 +5,7 @@
 | Этап | Файл | Статус |
 | --- | --- | --- |
 | 0. Каркас | [stage-0-skeleton.md](stage-0-skeleton.md) | S0-01…11 реализованы. Выпуск S0-12 отложен по решению пользователя |
-| 1. Первый процесс | [stage-1-first-process.md](stage-1-first-process.md) | текущий, S1-05 — одобрение во «Входящих» |
+| 1. Первый процесс | [stage-1-first-process.md](stage-1-first-process.md) | текущий, S1-06 — проверка интерфейса |
 | 2. Процессы и управление | [stage-2-processes.md](stage-2-processes.md) | крупно, расписать через `$stage-plan 2` |
 | 3. Код, инструменты и память процессов | [stage-3-code-tools-memory.md](stage-3-code-tools-memory.md) | крупно |
 | 4. Связь | [stage-4-comms.md](stage-4-comms.md) | крупно |

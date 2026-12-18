@@ -176,3 +176,85 @@ it('persists a replay cursor across restarts and refuses a stale acknowledgement
   expect(() => second.save('sample:241', 'sample:240')).toThrow('Cursor changed');
   expect(second.read()).toBe('sample:242');
 });
+
+async function approval() {
+  const { runs, inbox } = await start();
+  const event = { source: 'sentry' as const, key: 'demo', project: 'billing', title: 'Sample', time: new Date().toISOString() };
+  const { run } = runs.enqueue('sentry-fix', event);
+  runs.claim(1, ['sentry-fix']);
+  runs.begin(run.id, 'approval');
+  const content = {
+    kind: 'change' as const, project: 'billing', issue: 'PAY-1', round: 1, diff: '+ sample', report: 'Fixed',
+    review: 'Approved', tests: ['Sample test'], verification: { mode: 'skipped' as const, message: 'Skipped', screenshots: [] },
+    draft: 'Draft',
+  };
+  const card = inbox.create(run.id, content);
+  expect(inbox.list()).toEqual([]);
+  expect(() => inbox.decide({ id: card.id, decision: 'approve', version: 1, digest: card.digest })).toThrow();
+  expect(() => inbox.create(run.id, content)).toThrow();
+  runs.wait(run.id);
+  return { inbox, card, runs, run };
+}
+
+it('records exactly the reviewed version and preserves an immutable, content-free audit', async () => {
+  const { inbox, card } = await approval();
+  const id = card.id;
+  expect(inbox.list({ status: 'pending' })).toEqual([card]);
+  expect(() => inbox.latest(card.runId)).toThrow('Decision required');
+  const updated = inbox.decide({ id, version: 1, digest: card.digest, decision: 'edit', patch: 'My revised answer' });
+  expect(() => inbox.decide({ id, version: 1, digest: card.digest, decision: 'approve' })).toThrow('Stale approval');
+  inbox.decide({ id, version: 2, digest: updated.digest, decision: 'approve' });
+  expect(() => inbox.decide({ id, version: 2, digest: updated.digest, decision: 'reject' })).toThrow('Stale approval');
+  const result = inbox.latest(card.runId);
+  expect(result).toMatchObject({ choice: 'approved', content: { draft: 'My revised answer' } });
+  readDb('state/runtime.db', db => {
+    const audit = db.prepare('SELECT actor,action,target,fields FROM audit_log ORDER BY id').all();
+    expect(audit).toHaveLength(2);
+    expect(audit[1]).toMatchObject({ actor: 'user', action: 'inbox.approve', target: id });
+    expect(JSON.stringify(audit)).not.toContain('My revised answer');
+    expect(JSON.stringify(audit)).toContain(result.digest);
+    expect(() => db.exec('DELETE FROM approvals')).toThrow('append-only');
+    expect(() => db.exec("UPDATE approvals SET actor='someone-else'")).toThrow('append-only');
+    db.prepare("UPDATE inbox_items SET title='Changed' WHERE id=?").run(id);
+  });
+  expect(() => inbox.latest(card.runId)).toThrow('Approval mismatch');
+});
+
+it('invalidates open cards on interruption and rejects answers outside their run', async () => {
+  const { runs, run, inbox, card } = await approval();
+  runs.finish(run.id, 'interrupted');
+  expect(inbox.list({ status: 'pending' })).toHaveLength(0);
+  expect(inbox.expire(run.id)[0]?.status).toBe('expired');
+  expect(() => inbox.decide({ id: card.id, version: 1, digest: card.digest, decision: 'approve' })).toThrow('Stale approval');
+  expect(() => inbox.latest(run.id)).toThrow('Decision required');
+});
+
+it('binds a decision to the exact displayed snapshot even if its version is tampered with', async () => {
+  const { inbox, card } = await approval();
+  const [shown] = inbox.list();
+  readDb('state/runtime.db', db => {
+    db.prepare("UPDATE inbox_items SET content=json_set(content,'$.draft','modified') WHERE id=?").run(card.id);
+  });
+  expect(() => inbox.decide({ id: card.id, version: shown!.version, digest: shown!.digest, decision: 'approve' }))
+    .toThrow('Stale approval');
+  readDb('state/runtime.db', db => expect(db.prepare('SELECT count(*) FROM approvals').pluck().get()).toBe(0));
+});
+
+
+it('rolls back the decision and its audit record if the queue cannot resume', async () => {
+  const { inbox, card, runs, run } = await approval();
+  readDb('state/runtime.db', db => db.exec(`CREATE TRIGGER prevent_resume BEFORE UPDATE OF status ON runs
+    WHEN NEW.status='queued' BEGIN SELECT RAISE(ABORT, 'resume failed'); END`));
+  const command = { id: card.id, version: 1, digest: card.digest, decision: 'approve' as const };
+  expect(() => inbox.decideAndResume(command)).toThrow('resume failed');
+  expect(inbox.get(card.id)).toEqual(card);
+  expect(runs.get(run.id).status).toBe('waiting');
+  readDb('state/runtime.db', db => {
+    expect(db.prepare('SELECT count(*) FROM approvals').pluck().get()).toBe(0);
+    expect(db.prepare('SELECT count(*) FROM audit_log').pluck().get()).toBe(0);
+    db.exec('DROP TRIGGER prevent_resume');
+  });
+  expect(inbox.decideAndResume(command).status).toBe('completed');
+  expect(runs.get(run.id).status).toBe('queued');
+  expect(inbox.latest(run.id).choice).toBe('approved');
+});

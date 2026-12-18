@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Field, NavigationLink } from '@flow/design-system'
 import { Search, Menu, Account, Science, X } from './icons'
 import type { AuthStatus } from '@flow/shared'
-import { groups, inbox, messages, routes, settings, type Route } from './routes'
+import { groups, inbox, inboxHistory, messages, routes, settings, type Route } from './routes'
 
 export function Sidebar({ route, collapsed = false, toggle, count }: {
   route: Route; collapsed?: boolean; toggle?: () => void; count?: number
 }) {
   const rail = useRef<HTMLElement>(null)
-  const selected = route === messages ? inbox : route
+  const selected = route === messages || route === inboxHistory ? inbox : route
   useEffect(() => {
     const active = rail.current?.querySelector<HTMLAnchorElement>('[aria-current="page"]')
     if (rail.current?.contains(document.activeElement)) active?.focus()

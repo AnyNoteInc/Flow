@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { workflowAnswer, type WorkflowAnswer, type WorkflowTask, type RunSummary, type NodeResult } from '@flow/shared';
+import { workflowAnswer, type Verification, type WorkflowAnswer, type WorkflowTask, type RunSummary, type NodeResult } from '@flow/shared';
 import { createSampleWorktree, type SampleWorktree } from './worktree.js';
 import type { RunOptions, StepContext } from './queue.js';
 
@@ -9,6 +9,7 @@ export interface WorkResult {
   diff: string;
   tests: string[];
   report: string;
+  verification?: Verification;
   review?: string;
 }
 export interface RehearsalOptions {
@@ -80,6 +81,7 @@ export function rehearsal(options: RehearsalOptions) {
       }
       case 'verify':
         if (job.phase !== 'accepted') throw new Error('Review required');
+        work.verification = { mode: 'skipped', message: 'Computer Use недоступен. Проверка в браузере пропущена.', screenshots: [] };
         job.phase = 'verified';
         return { result: { ...result, outcome: 'skipped' as const },
           meta: { summary: 'Проверка пропущена. Computer Use недоступен.' } };

@@ -32,7 +32,8 @@ type NavigationLinkProps = {
 
 export function NavigationLink({ icon, href, label, active, badge }: NavigationLinkProps) {
   return (
-    <a className="flow-nav-link" href={href} aria-current={active ? 'page' : undefined} title={label}>
+    <a className="flow-nav-link" href={href} aria-current={active ? 'page' : undefined}
+      aria-label={label} aria-description={badge ? 'Ожидают решения ' + badge : undefined} title={label}>
       {icon}
       <span className="flow-nav-label">{label}</span>
       {badge ? <Badge>{badge}</Badge> : null}

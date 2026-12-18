@@ -187,18 +187,39 @@ export type StepKind = z.infer<typeof stepKind>;
 export type RunSummary = z.infer<typeof runSummary>;
 export type RunDetail = z.infer<typeof runDetail>;
 
-const inboxItem = z.strictObject({
-  id,
-  title: text,
-  status: z.enum(['pending', 'approved', 'rejected']),
-  runId: id.optional(),
+export const evidence = z.strictObject({
+  key: z.enum(['before', 'after']), label: text.max(100), digest: z.string().regex(/^[a-f0-9]{64}$/),
 });
+export const verification = z.strictObject({
+  mode: z.enum(['skipped', 'replay', 'passed']),
+  message: text.max(240), screenshots: z.array(evidence).max(2),
+});
+const draft = z.string().trim().min(1).max(2000);
+export const approvalContent = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('change'), issue: id, project: id, round: z.int().min(1).max(3),
+    diff: text.max(32768), report: text.max(500), review: text.max(500),
+    tests: z.array(text.max(240)).min(1).max(12), verification, draft,
+  }),
+  z.strictObject({ kind: z.literal('computer'), threadId: runId, action: text.max(320) }),
+]);
+export const inboxSnapshot = z.strictObject({
+  id: runId, runId, title: text.max(200), createdAt: timestamp, version: z.int().positive(),
+  status: z.enum(['pending', 'approved', 'returned', 'rejected', 'expired']),
+  content: approvalContent,
+});
+export const inboxItem = inboxSnapshot.extend({ digest: z.string().regex(/^[0-9a-f]{64}$/) });
 const inboxFilter = inboxItem.pick({ status: true, runId: true }).partial();
-const decision = z.strictObject({
-  id,
-  decision: z.enum(['approve', 'reject', 'edit']),
-  patch: text.optional(),
-});
+const revision = inboxItem.pick({ id: true, version: true, digest: true });
+export const decision = z.discriminatedUnion('decision', [
+  revision.extend({ decision: z.literal('approve') }),
+  revision.extend({ decision: z.literal('reject') }),
+  revision.extend({ decision: z.literal('return'), patch: z.string().trim().min(1).max(1000) }),
+  revision.extend({ decision: z.literal('edit'), patch: draft }),
+]);
+export type Verification = z.infer<typeof verification>;
+export type ApprovalContent = z.infer<typeof approvalContent>;
+export type InboxDecision = z.infer<typeof decision>;
 const workflow = z.strictObject({ id, name: text, draft: z.boolean() });
 const schedule = z.strictObject({ id, workflowId: id, cron: text, timeZone: text });
 const watchInput = z.strictObject({
@@ -295,6 +316,7 @@ export const events = {
   'run.step': z.strictObject({ runId, stepId: runId, status: runStatus }),
   'run.log': logLine.extend({ run: id }),
   'inbox.new': inboxItem,
+  'inbox.changed': inboxItem,
   'agent.screen': z.strictObject({ threadId: id, frame: text, actions: z.array(text) }),
   'connector.status': z.strictObject({ id, status: z.enum(['online', 'offline', 'error']) }),
   'watch.hit': z.strictObject({ watchId: id, expired: z.boolean() }),
