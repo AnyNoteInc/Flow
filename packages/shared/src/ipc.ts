@@ -191,7 +191,7 @@ export const runSummary = z.strictObject({
   id: runId, workflowId, version: graphRevision.optional(), retryOf: runId.optional(), priority: runPriority, status: runStatus, event: processEvent,
   createdAt: timestamp, startedAt: timestamp.nullable(), finishedAt: timestamp.nullable(),
 }).refine(run => ['sentry-fix', 'engine-check'].includes(run.workflowId) === (run.version === undefined));
-export const runDetail = runSummary.safeExtend({ steps: z.array(runStep).max(100), delivery: delivery.optional() });
+export const runDetail = runSummary.safeExtend({ controlRevision: z.int().nonnegative(), steps: z.array(runStep).max(100), delivery: delivery.optional() });
 export type ProcessEvent = z.infer<typeof processEvent>;
 export type RunStatus = z.infer<typeof runStatus>;
 export type WorkflowId = z.infer<typeof workflowId>;
@@ -199,6 +199,30 @@ export type RunStep = z.infer<typeof runStep>;
 export type StepKind = z.infer<typeof stepKind>;
 export type RunSummary = z.infer<typeof runSummary>;
 export type RunDetail = z.infer<typeof runDetail>;
+
+const counter = z.int().nonnegative();
+export const queueControl = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('pause'), paused: z.boolean(), revision: counter }),
+  z.strictObject({ kind: z.literal('priority'), runId, priority: runPriority, revision: counter }),
+  z.strictObject({ kind: z.literal('cancel'), runId, revision: counter }),
+]);
+const overviewEntry = z.strictObject({
+  id: runId, revision: counter, workflowId, title: text.max(320), source: processEvent.shape.source,
+  project: processEvent.shape.project, version: z.int().positive().nullable(), status: runStatus, priority: runPriority,
+  created: counter, ended: counter.nullable(), step: stepKind.nullable(), card: runId.nullable(),
+});
+export const queueOverview = z.strictObject({
+  slots: slotCount, draining: counter, paused: z.boolean(), revision: counter, now: counter,
+  screen: z.strictObject({ runId, manual: z.boolean() }).nullable(),
+  totals: z.strictObject({ running: counter, waiting: counter, replies: counter, queued: counter, completed: counter, errors: counter }),
+  runs: z.array(overviewEntry).max(400),
+  periods: z.array(z.strictObject({
+    runId, since: counter, until: counter.nullable(), phase: z.enum(['queued', 'running', 'waiting', 'reply']),
+  })).max(5000),
+});
+export type QueueControl = z.infer<typeof queueControl>;
+export type QueueOverview = z.infer<typeof queueOverview>;
+export type OverviewEntry = z.infer<typeof overviewEntry>;
 
 export const pngData = z.string().min(34).max(2_800_000).regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/);
 export const screenView = z.strictObject({
@@ -311,6 +335,8 @@ export const requests = {
       .refine(value => ['sentry-fix', 'engine-check'].includes(value.workflowId) === (value.version === undefined))]),
     result: z.strictObject({ runId }),
   },
+  'runs.overview': { args: none, result: queueOverview },
+  'runs.control': { args: z.tuple([queueControl]), result: done },
   'runs.list': { args: none, result: z.array(runSummary).max(100) },
   'runs.get': { args: z.tuple([runId]), result: runDetail },
   'runs.cancel': { args: z.tuple([runId]), result: done },
@@ -382,6 +408,7 @@ export const events = {
   'rules.changed': routeRule,
   'workflows.changed': workflow,
   'runs.changed': runSummary,
+  'runs.capacity': done,
   'run.step': z.strictObject({ runId, stepId: runId, status: runStatus }),
   'run.log': logLine.extend({ run: z.uuid() }),
   'inbox.command': commandCard,

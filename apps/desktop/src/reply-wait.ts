@@ -13,7 +13,7 @@ type Active = {
 
 export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resumeWait' | 'cancel'>,
   watches: Pick<Watcher, 'create' | 'cancelRun'>, current: () => string | undefined, failed: () => void) {
-  const owners = new Map<string, string>();
+  const owners = new Map<string, string | undefined>();
   const pending = new Map<string, Active>();
   // A receipt may precede n8n's waiting status. Consume it once, only after
   // n8n has committed the pause and the queue has released its slot.
@@ -57,10 +57,9 @@ export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resume
           catch { failed(); }
         }
       } else if (item && run.status === 'waiting') queueMicrotask(() => settle(item));
-      else if (!item && run.status === 'queued') {
-        const user = current();
-        if (user) owners.set(run.id, user);
-      }
+      // Only the initial admission may bind a user, even if an operator
+      // updates the queue after logout and the same account signs in again.
+      else if (!item && run.status === 'queued' && !owners.has(run.id)) owners.set(run.id, current());
     },
     received(owner: string, hit: WatchHit) {
       const item = hit.runId && pending.get(hit.runId);
@@ -73,7 +72,7 @@ export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resume
       if (watch.runId && pending.get(watch.runId)?.watch.id === watch.id) queue.cancel(watch.runId);
     },
     revoke() {
-      owners.clear();
+      for (const id of owners.keys()) owners.set(id, undefined);
       for (const [id, item] of [...pending]) {
         item.consumed = true;
         try { queue.cancel(id); } catch { failed(); }

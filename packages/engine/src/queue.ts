@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createRedactor, type Redactor } from '@flow/logging';
 import type { RunOrigin, RunStore } from '@flow/db';
 import {
-  graphStepLabels, sameRevision, type GraphRevision, executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
+  queueControl, type QueueControl, graphStepLabels, sameRevision, type GraphRevision, executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
   type ReplyOutcome, type RunStep, type RunSummary, type StepKind, type WorkflowId,
 } from '@flow/shared';
 import type { N8nApi } from './api.js';
@@ -13,6 +13,7 @@ type Terminal = 'failed' | 'cancelled' | 'interrupted' | 'completed';
 type Client = Pick<N8nApi, 'request' | 'webhook' | 'resume' | 'port'>;
 type StepMetadata = Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>;
 interface QueueEvents {
+  capacity: [];
   changed: [RunSummary];
   step: [RunStep];
   log: [{ run: string; event: string; message: string; thread?: string; stepId?: string; model?: string }];
@@ -112,8 +113,14 @@ export function createRunQueue(options: RunOptions) {
       thread: step.threadId ?? undefined, message: stepLabels[step.kind] + ' · ' + (step.summary ??
         (step.status === 'waiting' ? 'ожидание' : suffix)) });
   }
-  function finish(id: string, status: Terminal) {
-    const result = store.finish(id, status);
+  function cancel(id: string, revision?: number) {
+    if (closed || (!leases.has(id) && !workflows.has(store.get(id).workflowId) && !store.get(id).version)) {
+      throw new Error('Disabled workflow');
+    }
+    finish(id, 'cancelled', revision);
+  }
+  function finish(id: string, status: Terminal, revision?: number) {
+    const result = store.finish(id, status, revision);
     if (!result) return;
     const lease = leases.get(id);
     admissions.delete(id);
@@ -134,7 +141,12 @@ export function createRunQueue(options: RunOptions) {
       catch { events.emit('log', { run: id, event: 'cleanup.failed', message: 'Не удалось очистить рабочую копию' }); }
     })();
     cleaning.add(pending);
-    void pending.finally(() => { cleaning.delete(pending); draining.delete(id); pump(); });
+    void pending.finally(() => {
+      cleaning.delete(pending);
+      const released = draining.delete(id);
+      pump();
+      if (released && !closed) events.emit('capacity');
+    });
     if (result.step) emitStep(result.step);
     changed(result.run);
   }
@@ -310,6 +322,18 @@ export function createRunQueue(options: RunOptions) {
   }
   return {
     events, perform, reconcile,
+    overview() { return { ...store.overview(), slots, draining: draining.size }; },
+    control(input: QueueControl) {
+      if (closed) throw new Error('Inactive queue');
+      const command = queueControl.parse(input);
+      if (command.kind === 'cancel') {
+        cancel(command.runId, command.revision);
+        return;
+      }
+      store.control(command);
+      pump();
+      events.emit('capacity');
+    },
     occupancy() {
       const active = store.active();
       return { slots, draining: [...draining], queued: store.queued(),
@@ -351,6 +375,7 @@ export function createRunQueue(options: RunOptions) {
       try {
         await apply();
         slots = limit;
+        events.emit('capacity');
       } finally {
         resizing = false;
         pump();
@@ -400,10 +425,7 @@ export function createRunQueue(options: RunOptions) {
       changed(store.get(id));
       pump();
     },
-    cancel(id: string) {
-      if (closed || (!leases.has(id) && !workflows.has(store.get(id).workflowId) && !store.get(id).version)) throw new Error('Disabled workflow');
-      finish(id, 'cancelled');
-    },
+    cancel: (id: string) => cancel(id),
     async close() {
       closed = true;
       disconnect();

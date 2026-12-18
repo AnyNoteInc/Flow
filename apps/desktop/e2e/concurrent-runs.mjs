@@ -45,7 +45,7 @@ test('PAY-241 and a versioned graph share capacity, queued work rechecks priorit
     const threads = details.flatMap(run => run.steps.flatMap(step => step.threadId ? [step.threadId] : []));
     assert.ok(threads.length >= 5);
     assert.equal(threads.length, new Set(threads).size);
-    await page.evaluate(id => window.flow.runs.cancel(id), initial.ids[0]);
+    await page.evaluate(async id => { await window.flow.runs.get(id); await window.flow.runs.cancel(id); }, initial.ids[0]);
     assert.equal((await page.evaluate(id => window.flow.runs.get(id), initial.ids[0])).status, 'cancelled');
 
     await page.getByRole('button', { name: 'Помощник схемы' }).click();

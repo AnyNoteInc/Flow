@@ -97,6 +97,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   });
   const catalog = replay ? workflowCatalog(home, db.graphs, redactor) : undefined;
   const sessions = sessionRuns();
+  // The original one-argument IPC cancellation uses the last detail explicitly
+  // requested by this window. Overview actions carry their own revision.
+  const viewed = new Map<string, number>();
   const profiles = new Map<string, Presets>();
   const presets = () => db.getSettings('codex').presets;
   let watches: ReturnType<typeof watchService> | undefined = undefined;
@@ -116,8 +119,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     validateCompletion: (run, steps) => (run.version ? graph : work).validateCompletion(run, steps),
   });
   const power = keepRunsAwake(powerSaveBlocker, () => logs.log('warn', 'power.failed', 'Не удалось изменить запрет сна'));
+  queue.events.on('capacity', () => publish('runs.capacity', null));
   queue.events.on('changed', event => {
     if (event.finishedAt) {
+      viewed.delete(event.id);
       sessions.finish(event.id);
       profiles.delete(event.id);
     } else if (event.version && event.status === 'queued' && !profiles.has(event.id)) {
@@ -411,10 +416,29 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }[raw.decision], context(item.runId, { itemId: item.id }));
       return null;
     },
+    'runs.overview': () => {
+      if (!replay || shuttingDown) throw new Error('Disabled workflow');
+      const runId = playback.heldBy();
+      const state = runId && playback.status(runId)?.state;
+      return { ...queue.overview(), screen: runId && state && !['done', 'stopped'].includes(state)
+        ? { runId, manual: state === 'paused' || state === 'resuming' } : null };
+    },
+    'runs.control': input => {
+      if (!replay || shuttingDown) throw new Error('Disabled workflow');
+      queue.control(input);
+      if (input.kind === 'priority') publish('runs.changed', db.runs.get(input.runId));
+      if (input.kind === 'pause') logs.log('info', input.paused ? 'queue.paused' : 'queue.resumed',
+        input.paused ? 'Запуск очереди приостановлен' : 'Запуск очереди возобновлён');
+      else logs.log('info', 'queue.' + input.kind, input.kind === 'cancel' ? 'Прогон отменён вручную' : 'Приоритет изменён',
+        context(input.runId, input.kind === 'priority' ? { priority: input.priority } : {}));
+      return null;
+    },
     'runs.list': () => replay ? db.runs.list() : [],
     'runs.get': id => {
       if (!replay) throw new Error('Disabled workflow');
-      return { ...db.runs.detail(id), delivery: db.deliveries.read(id) };
+      const detail = { ...db.runs.detail(id), delivery: db.deliveries.read(id) };
+      if (!detail.finishedAt) viewed.set(id, detail.controlRevision);
+      return detail;
     },
     'runs.start': async ({ workflowId, priority, version }) => {
       if (version && deploy && !shuttingDown) return { runId: deploy.enqueue(workflowId, version, undefined, priority).run.id };
@@ -430,9 +454,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       return { runId: run.id };
     },
     'runs.cancel': id => {
-      if (!replay) throw new Error('Disabled workflow');
-      queue.cancel(id);
-      return null;
+      const revision = viewed.get(id);
+      if (revision === undefined) throw new Error('Read the current run first');
+      return handlers['runs.control']!({ kind: 'cancel', runId: id, revision });
     },
   };
   return {
@@ -448,7 +472,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         return [{ kind: 'process' as const, id, version: { revision, digest }, name: graph.name }];
       });
     },
-    closeSessionRuns() { if (!shuttingDown) { watches?.waits.revoke(); sessions.revoke(queue.cancel); } },
+    closeSessionRuns() { if (!shuttingDown) { viewed.clear(); watches?.waits.revoke(); sessions.revoke(queue.cancel); } },
     dispatchMessage({ id, version }: Pick<ChatRouteOption, 'id' | 'version'>, runId: string, current: () => string | undefined) {
       const source = catalog?.get(id).published;
       if (shuttingDown || !current() || !deploy || !source || !sameRevision(source, version) ||
@@ -465,6 +489,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (!shuttingDown && automated) void template.refresh();
     },
     screenClosed() {
+      viewed.clear();
       void editor?.close();
       const run = playback.heldBy();
       if (run && !shuttingDown && db.runs.get(run).status === 'running') queue.cancel(run);

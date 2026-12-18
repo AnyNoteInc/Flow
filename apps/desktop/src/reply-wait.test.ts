@@ -109,3 +109,25 @@ it('revokes both runs at the deadline before the timer fires without recursively
   expect(resumeWait).not.toHaveBeenCalled();
   expect(failed).not.toHaveBeenCalled();
 });
+
+it.each([owner, 'b'.repeat(64)])('never rebinds an old queued wait after sign-in (%s)', account => {
+  let active = owner;
+  const after = replyWaits(db.runs, { resumeWait, cancel }, engine, () => active, failed);
+  const { run } = db.runs.enqueue('daily', {
+    source: 'manual', key: 'paused', title: 'Проверка', project: 'billing', time: new Date().toISOString(),
+  }, 0, { revision: 1, digest: 'c'.repeat(64) });
+  after.changed(run);
+  after.revoke();
+  active = account;
+  db.runs.control({ kind: 'priority', priority: 8, revision: 0, runId: run.id });
+  // Even a duplicate admission notification must not confer new rights.
+  after.changed(db.runs.get(run.id));
+  const started = db.runs.claim(2, ['daily'])!;
+  db.runs.bind(run.id, '44', 'flow');
+  db.runs.begin(run.id, 'wait', 'response');
+  expect(() => after.register({ run: started, previous: [], signal: new AbortController().signal,
+    request: { runId: run.id, executionId: '44', nodeId: 'response', kind: 'wait' } },
+  { id: 'response', name: 'Ожидание', type: 'wait', position: [0, 0],
+    parameters: { target: 'mr-17', source: 'gitlab', timeoutMinutes: 1 } })).toThrow('Inactive wait');
+  expect(engine.list(owner).some(item => item.runId === run.id)).toBe(false);
+});

@@ -67,6 +67,10 @@ test('n8n pauses on MR !17 and follows exactly one reply or deadline branch, nev
       patch: { revision: watch.revision, repeat: true } }));
     await sample('ownComment');
     assert.equal((await status(first)).status, 'waiting');
+    const overview = await page.evaluate(() => window.flow.runs.overview());
+    assert.equal(overview.totals.replies, 1);
+    assert.equal(overview.totals.running, 0);
+    assert.equal(overview.periods.filter(span => span.runId === first).at(-1).phase, 'reply');
     await checkStorage(home);
     await sample('reply');
     assert.match(await complete(first), /Ответ на MR !17 получен/);

@@ -84,8 +84,9 @@ function ChatRun({ id, archive }: { id: string; archive: boolean }) {
     return () => { serial++; stop.forEach(fn => fn()) }
   }, [id])
   async function cancel() {
+    if (!run || run.id !== id) return
     setPending(true)
-    try { await window.flow!.runs.cancel(id) }
+    try { await window.flow!.runs.control({ kind: 'cancel', runId: id, revision: run.controlRevision }) }
     catch { setFailed(true) }
     finally { setPending(false) }
   }

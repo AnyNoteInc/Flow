@@ -234,7 +234,7 @@ function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: Wat
 function Pulse({ runs, pending }: { runs: RunSummary[]; pending: number }) {
   const count = (status: RunSummary['status']) => runs.filter(run => run.status === status).length
   return <Card className="pulse">
-    <header><h2><Activity size={22} />Прогоны</h2><a href="#/processes">Все <ArrowRight size={16} /></a></header>
+    <header><h2><Activity size={22} />Прогоны</h2><a href="#/overview">Открыть обзор <ArrowRight size={16} /></a></header>
     <dl>
       <div><dt>В работе</dt><dd>{count('running')}</dd></div>
       <div><dt>В очереди</dt><dd>{count('queued')}</dd></div>

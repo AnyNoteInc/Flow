@@ -72,6 +72,7 @@ test('requests scoped replay permission, protects the profile and reveals only r
     await assert.rejects(page.evaluate(id => window.flow.screen.takeover(id), revision(current)));
     const paused = await status();
     assert.equal(paused.state, 'paused');
+    assert.deepEqual((await page.evaluate(() => window.flow.runs.overview())).screen, { runId: accepted.runId, manual: true });
     const config = await app.evaluate(({ BrowserWindow, session }) => {
       const view = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('flow://staging/'));
       const prefs = view.webContents.getLastWebPreferences();
@@ -196,6 +197,9 @@ test('two agent slots never own the screen together and cancellation frees a pau
     await until(page, async key =>
       (await window.flow.runs.get(key)).steps.some(step => step.kind === 'verify' && step.status === 'running'), ids[1]);
     assert.equal((await page.evaluate(id => window.flow.screen.status(id), ids[0])).state, 'paused');
+    const occupied = await page.evaluate(() => window.flow.runs.overview());
+    assert.equal(occupied.totals.running, 2);
+    assert.deepEqual(occupied.screen, { runId: ids[0], manual: true });
     assert.equal(await page.evaluate(id => window.flow.screen.status(id), ids[1]), null);
     assert.equal((await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)), 2);
     const paused = await page.evaluate(id => window.flow.screen.status(id), ids[0]);
@@ -205,11 +209,12 @@ test('two agent slots never own the screen together and cancellation frees a pau
     await page.evaluate(command => window.flow.screen.takeover(command), resumed);
     assert.equal(await page.evaluate(id => window.flow.screen.status(id), ids[1]), null);
     assert.equal((await page.evaluate(id => window.flow.screen.status(id), ids[0])).state, 'paused');
-    await page.evaluate(id => window.flow.runs.cancel(id), ids[0]);
+    await page.evaluate(async id => { await window.flow.runs.get(id); await window.flow.runs.cancel(id); }, ids[0]);
     await ready(ids[1]);
+    assert.deepEqual((await page.evaluate(() => window.flow.runs.overview())).screen, { runId: ids[1], manual: false });
     assert.equal((await page.evaluate(id => window.flow.screen.status(id), ids[1])).threadId, second);
     await assert.rejects(page.evaluate(command => window.flow.screen.release(command), frame));
-    await page.evaluate(id => window.flow.runs.cancel(id), ids[1]);
+    await page.evaluate(async id => { await window.flow.runs.get(id); await window.flow.runs.cancel(id); }, ids[1]);
     await until(page, async key => (await window.flow.screen.status(key))?.state === 'stopped', ids[1]);
     assert.equal((await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)), 1);
     for (const id of ids) {

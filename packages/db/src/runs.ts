@@ -1,3 +1,4 @@
+import { overviewStore } from './overview.js';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
@@ -29,6 +30,7 @@ function parseStep(row: StepRow) {
 }
 
 export function createRunStore(db: Database.Database, mode: ExecutionMode) {
+  const overview = overviewStore(db, mode);
   function get(id: string) {
     const row = db.prepare<[string, string], RunRow>(select + ' WHERE r.id=?').get(mode, runId.parse(id));
     if (!row) throw new Error('Unknown run');
@@ -43,9 +45,10 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
     if (!row) throw new Error('Unknown run');
     return row;
   }
-  function setStatus(id: string, from: string, to: string) {
-    const result = db.prepare('UPDATE runtime.runs SET status=? WHERE id=? AND status=? AND mode=?').run(to, id, from, mode);
+  function setStatus(id: string, from: string, to: 'queued' | 'running' | 'waiting', reply = false) {
+    const result = db.prepare('UPDATE runtime.runs SET status=?,control_revision=control_revision+1 WHERE id=? AND status=? AND mode=?').run(to, id, from, mode);
     if (!result.changes) throw new Error('Unexpected run state');
+    overview.transition(id, reply ? 'reply' : to);
   }
   function activeStep(id: string) {
     const row = db.prepare<[string, string], StepRow>(stepSelect + ` WHERE run_id=? AND status IN ('running','waiting')
@@ -60,7 +63,7 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
     return parseStep(db.prepare<[string], StepRow>(stepSelect + ' WHERE id=?').get(id)!);
   }
   return {
-    mode, get, binding, activeStep,
+    mode, get, binding, activeStep, overview: overview.summary, control: overview.control,
     // Keep immutable receipts, timing and deduplication identifiers. Never
     // turn deleted history into an actionable retry or a fresh delivery.
     prune(before: number) {
@@ -94,7 +97,8 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
         select + ' WHERE (? IS NULL OR r.workflow_id=?) AND (? IS NULL OR r.status=?) ORDER BY r.rowid DESC LIMIT ?');
       return rows.all(mode, workflow ?? null, workflow ?? null, status ?? null, status ?? null, limit).map(parseRun);
     },
-    detail: (id: string) => runDetail.parse({ ...get(id), steps: steps(id) }),
+    detail: (id: string) => runDetail.parse({ ...get(id), steps: steps(id),
+      controlRevision: db.prepare('SELECT control_revision FROM runtime.runs WHERE id=? AND mode=?').pluck().get(id, mode) }),
     list: () => db.prepare<[string], RunRow>(select + ' ORDER BY r.rowid DESC LIMIT 100').all(mode).map(parseRun),
     queued: () => db.prepare<[string], RunRow>(select +
       " WHERE r.status='queued' ORDER BY r.priority DESC,r.started_at,r.rowid LIMIT 100").all(mode).map(parseRun),
@@ -130,6 +134,7 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
           .run(eventId, event.source, key, JSON.stringify(event), origin?.sourceEventId ?? null);
         db.prepare(`INSERT INTO runtime.runs (id,workflow_id,event_id,mode,status,priority,started_at,graph_revision,graph_digest,retry_of)
           VALUES (?,?,?,?,'queued',?,?,?,?,?)`).run(id, workflowId.parse(workflow), eventId, mode, runPriority.parse(priority), Date.now(), version?.revision ?? null, version?.digest ?? null, origin?.retryOf ?? null);
+        overview.transition(id, 'queued');
         return { run: get(id), created: true };
       }).immediate();
     },
@@ -137,6 +142,7 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
       if (!allowed.length) return;
       const workflows = JSON.stringify(allowed.map(name => workflowId.parse(name)));
       return db.transaction(() => {
+        if (overview.state().paused) return;
         const count = db.prepare("SELECT count(*) FROM runtime.runs WHERE status='running' AND mode=?").pluck().get(mode) as number;
         if (count >= slots) return;
         const next = db.prepare<[string, string], { id: string }>(`SELECT id FROM runtime.runs WHERE status='queued'
@@ -159,6 +165,7 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
       return db.transaction(() => {
         if (get(id).status !== 'running' || steps(id).length >= 100) throw new Error('Step rejected');
         const step = randomUUID();
+        db.prepare('UPDATE runtime.runs SET control_revision=control_revision+1 WHERE id=?').run(id);
         db.prepare(`INSERT INTO runtime.steps (id,run_id,kind,status,started_at,node_id) VALUES (?,?,?,'running',?,?)`)
           .run(step, id, kind, Date.now(), node === undefined ? null : workflowKey.parse(node));
         return activeStep(id)!;
@@ -176,7 +183,7 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
       return db.transaction(() => {
         const step = activeStep(id);
         if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'wait') || step.status !== 'running') throw new Error('Missing approval step');
-        setStatus(id, 'running', 'waiting');
+        setStatus(id, 'running', 'waiting', step.kind === 'wait');
         return setStep(step.id, 'waiting');
       }).immediate();
     },
@@ -196,13 +203,20 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
         return setStep(step.id, 'completed');
       }).immediate();
     },
-    finish(id: string, status: 'completed' | 'failed' | 'cancelled' | 'interrupted') {
+    finish(id: string, status: 'completed' | 'failed' | 'cancelled' | 'interrupted', revision?: number) {
       return db.transaction(() => {
         const current = get(id);
+        if (revision !== undefined) {
+          if (status !== 'cancelled' || !db.prepare(`SELECT 1 FROM runtime.runs WHERE id=? AND mode=?
+            AND control_revision=? AND finished_at IS NULL`).get(id, mode, revision)) throw new Error('Stale cancellation');
+          overview.audit('queue.cancelled', id, [revision]);
+        }
         if (!['queued', 'running', 'waiting'].includes(current.status)) return;
         const step = activeStep(id);
         if (status === 'completed' && (step || current.status !== 'running')) throw new Error('Incomplete execution');
-        db.prepare('UPDATE runtime.runs SET status=?,finished_at=? WHERE id=?').run(status, Date.now(), id);
+        const finish = Date.now();
+        db.prepare('UPDATE runtime.runs SET status=?,control_revision=control_revision+1,finished_at=? WHERE id=?').run(status, finish, id);
+        overview.transition(id, undefined, finish);
         return { run: get(id), step: step && setStep(step.id, status), occupied: current.status === 'running' };
       }).immediate();
     },

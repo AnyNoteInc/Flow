@@ -101,12 +101,12 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState(false)
   useEffect(() => { setError(false) }, [current])
-  async function change(cancel?: string) {
+  async function change(cancel?: RunDetail) {
     if (!window.flow) return
     setPending(true)
     setError(false)
     try {
-      if (cancel) await window.flow.runs.cancel(cancel)
+      if (cancel) await window.flow.runs.control({ kind: 'cancel', runId: cancel.id, revision: cancel.controlRevision })
       else select((await window.flow.runs.start({ workflowId: 'engine-check' })).runId)
     } catch { setError(true) } finally { setPending(false) }
   }
@@ -163,7 +163,7 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
         <header>
           <div><h2>{detail.event.title}</h2><Badge status={detail.status} /></div>
           {['queued', 'running', 'waiting'].includes(detail.status) &&
-            <Button disabled={pending} onClick={() => void change(detail.id)} variant="text"><Square size={18} />Остановить</Button>}
+            <Button disabled={pending} onClick={() => void change(detail)} variant="text"><Square size={18} />Остановить</Button>}
         </header>
         <p>{({ sentry: 'Sentry', jira: 'Jira', gitlab: 'GitLab', manual: 'Вручную', schedule: 'По расписанию', chat: 'Из чата',
           watch: 'Наблюдение' })[detail.event.source]} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>

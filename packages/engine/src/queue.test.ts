@@ -96,7 +96,12 @@ it('does not free a slot until n8n confirms waiting, then queues a resume behind
   await queue.reconcile();
   expect(storage.runs.get(first.id).status).toBe('waiting');
   expect(storage.runs.get(next.id).status).toBe('running');
+  const before = queue.overview();
+  expect(before.totals).toMatchObject({ waiting: 1, running: 1, replies: 0 });
+  const revision = before.runs.find(row => row.id === first.id)!.revision;
   queue.resume(first.id);
+  expect(queue.overview().totals).toMatchObject({ waiting: 0, running: 1, queued: 1 });
+  expect(() => queue.control({ kind: 'cancel', runId: first.id, revision })).toThrow();
   expect(storage.runs.get(first.id).status).toBe('queued');
   expect(() => queue.resume(first.id)).toThrow();
   status = 'success';
@@ -104,6 +109,8 @@ it('does not free a slot until n8n confirms waiting, then queues a resume behind
   expect(client.resume).toHaveBeenCalledTimes(1);
   expect(storage.runs.get(first.id).status).toBe('running');
   expect(client.webhook).toHaveBeenCalledTimes(2);
+  const periods = queue.overview().periods.filter(period => period.runId === first.id);
+  expect(periods.map(period => period.phase)).toEqual(['queued', 'running', 'waiting', 'queued', 'running']);
 });
 
 it('cancels pending and in-flight work exactly once and rejects stale callbacks', async () => {
@@ -198,6 +205,7 @@ it('leaves jobs for unavailable workflows alone', async () => {
   const targeted = queue.enqueue('sentry-fix', input('targeted'), 1).run;
   expect(storage.runs.get(targeted.id).status).toBe('running');
   expect(() => queue.cancel(different.id)).toThrow('Disabled workflow');
+  expect(() => queue.control({ kind: 'cancel', runId: different.id, revision: 0 })).toThrow('Disabled workflow');
   expect(storage.runs.get(different.id).status).toBe('queued');
 });
 
@@ -503,4 +511,50 @@ it('rechecks permission when an already approved continuation reaches the front 
   await queue.reconcile();
   expect(store.get(runId).status).toBe('cancelled');
   expect(client.resume).not.toHaveBeenCalled();
+});
+
+it('pauses admissions across a restart, preserves priority, rejects stale changes and counts beyond the page', async () => {
+  queue.control({ kind: 'pause', paused: true, revision: 0 });
+  expect(() => queue.control({ kind: 'pause', paused: false, revision: 0 })).toThrow();
+  const ids = Array.from({ length: 108 }, (_, i) => queue.enqueue('sentry-fix', input('line-' + i)).run.id);
+  expect(client.webhook).not.toHaveBeenCalled();
+  const initial = queue.overview();
+  expect(initial.runs).toHaveLength(100);
+  expect(initial.totals.queued).toBe(108);
+  expect(initial.runs[0]?.id).toBe(ids[0]);
+  const runId = ids[7]!;
+  const admitted = vi.fn();
+  queue.events.on('changed', admitted);
+  queue.control({ kind: 'priority', runId, priority: 8, revision: 0 });
+  expect(admitted).not.toHaveBeenCalled();
+  expect(() => queue.control({ kind: 'priority', runId, priority: 9, revision: 0 })).toThrow();
+  expect(() => queue.control({ kind: 'cancel', runId, revision: 0 })).toThrow();
+  expect(queue.overview().runs[0]).toMatchObject({ id: runId, priority: 8, revision: 1 });
+  await queue.close();
+  storage.close();
+  storage = await openStorage(root, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../db/migrations') });
+  queue = createRunQueue({ store: storage.runs, slots: 2, execute: async () => { throw new Error('Unused'); } });
+  queue.connect(client, available);
+  const reopened = queue.overview();
+  expect(reopened.paused).toBe(true);
+  expect(reopened.runs[0]?.id).toBe(runId);
+  expect(client.webhook).not.toHaveBeenCalled();
+  queue.control({ kind: 'pause', paused: false, revision: reopened.revision });
+  expect(client.webhook).toHaveBeenCalledTimes(2);
+  expect(queue.overview().totals).toMatchObject({ running: 2, queued: 106 });
+  expect(storage.runs.get(runId).status).toBe('running');
+  expect(() => queue.control({ kind: 'cancel', runId, revision: 1 })).toThrow();
+  const started = queue.overview().runs.find(item => item.id === runId)!;
+  expect(() => queue.control({ kind: 'priority', runId, priority: 9, revision: started.revision })).toThrow();
+  queue.control({ kind: 'pause', paused: true, revision: 2 });
+  queue.control({ kind: 'cancel', runId, revision: started.revision });
+  expect(() => queue.control({ kind: 'cancel', runId, revision: started.revision })).toThrow();
+  expect(queue.overview().draining).toBe(1);
+  await vi.waitFor(() => expect(queue.overview().draining).toBe(0));
+  expect(queue.overview().totals).toMatchObject({ running: 1, queued: 106 });
+  expect(client.webhook).toHaveBeenCalledTimes(2);
+  const phases = queue.overview().periods.filter(period => period.runId === runId);
+  expect(phases.map(period => period.phase)).toEqual(['queued', 'running']);
+  expect(phases[0]?.until).toBe(phases[1]?.since);
+  expect(phases[1]?.until).toEqual(expect.any(Number));
 });

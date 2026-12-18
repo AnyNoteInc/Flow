@@ -39,7 +39,7 @@ test('a rule edited in Processes gates a recorded Sentry issue through Inbox', {
     await card.getByRole('button', { name: 'Подтвердить действие' }).click();
     const second = await until(page, async () => (await window.flow.runs.list()).find(run => run.event.issue?.shortId === 'PAY-242'));
     assert.equal(second.priority, 7);
-    await page.evaluate(id => window.flow.runs.cancel(id), second.id);
+    await page.evaluate(async id => { await window.flow.runs.get(id); await window.flow.runs.cancel(id); }, second.id);
     assert.equal((await page.evaluate(() => window.flow.rules.list()))[0].windowMinutes, 90);
     for (const action of ['frequency', 'regression']) {
       assert.equal((await page.evaluate(action => window.flow.connectors.sample({ source: 'sentry', action }), action)).length, 1);
