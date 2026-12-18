@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
 import { useEngine } from './engine-status'
+import { WorkflowShelf, workflowLink } from './workflow-shelf'
 import { Sample } from './sample'
 import type { RunDetail, RunSummary, StepKind } from '@flow/shared'
 import { Logs } from './logs'
@@ -127,7 +128,7 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
     if (stepExists && !journal) highlight.current?.scrollIntoView({ block: 'nearest' })
   }, [target, stepExists, journal])
   const selectRun = (run: RunSummary) => {
-    if (run.workflowId === 'sentry-fix') window.location.hash = '#/processes?run=' + run.id
+    if (run.workflowId !== 'engine-check') window.location.hash = '#/processes?run=' + run.id
     else select(run.id)
   }
   return <>
@@ -136,6 +137,7 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
       <span>{detail?.workflowId === 'sentry-fix' ? 'Разбор ошибок' : 'Проверка движка'}</span>
       {detail?.event.issue && <Chip>{detail.event.issue.shortId}</Chip>}
     </div> : <>
+      {replay && <WorkflowShelf />}
       {replay && <Sample full />}
       <div className="process-overview">
       <Card className="process-start">
@@ -173,6 +175,7 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
         </header>
         <p>{detail.event.source === 'sentry' ? 'Sentry' : 'Вручную'} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
         <nav className="run-tabs" aria-label="Прогон">
+          {detail.workflowId !== 'engine-check' && <a href={workflowLink(detail.workflowId, detail.id)}>Схема</a>}
           <a href={'#/processes?run=' + detail.id} aria-current={!journal ? 'page' : undefined}>Шаги</a>
           <a href={'#/processes?run=' + detail.id + '&tab=log'} aria-current={journal ? 'page' : undefined}>Журнал</a>
         </nav>

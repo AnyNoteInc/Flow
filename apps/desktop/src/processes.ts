@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { powerSaveBlocker } from 'electron';
 import { workflowCatalog } from './workflow-catalog';
+import { issueTopology } from '@flow/config';
 import { issueTemplate } from './issue-template';
 import { createRunQueue, installCheck, openBridge, rehearsal, type RehearsalOptions, type N8nApi } from '@flow/engine';
 import { createPlayback, type OpenReplay } from '@flow/screen';
@@ -141,6 +142,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }
   const handlers: Handlers = {
     'workflows.list': () => [...(automated ? [template.summary()] : []), ...(catalog?.list() ?? [])],
+    'workflows.builtin': () => replay ? issueTopology() : [],
     'workflows.get': id => drafts().get(id),
     'workflows.version': ({ id, revision }) => drafts().version(id, revision),
     'workflows.saveDraft': input => saved(drafts().save(input)),

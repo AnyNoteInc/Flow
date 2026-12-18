@@ -121,6 +121,6 @@ export function createConfigService(home: string, onChange: () => void) {
 export { prepareCodex, chatMemory, memoryFolder, memoryOwnership, smokeHome } from './codex.js';
 export { catalogEntry, desktopSignatureArgs, installedCache, verifiedComputerPlugin, verifiedComputerCatalog } from './installed-plugin.js';
 
-export { issueWorkflowPath, readIssueWorkflow } from './workflows.js';
+export { issueWorkflowPath, readIssueWorkflow, issueTopology } from './workflows.js';
 
 export { graphFiles, graphDigest } from './graphs.js';

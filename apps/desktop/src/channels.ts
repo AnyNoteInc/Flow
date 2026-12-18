@@ -44,6 +44,7 @@ export const requestChannels = [
   'screen.takeover',
   'screen.release',
   'workflows.list',
+  'workflows.builtin',
   'workflows.get',
   'workflows.version',
   'workflows.restore',

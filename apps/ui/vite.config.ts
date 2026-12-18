@@ -9,6 +9,7 @@ export default defineConfig({
     async generateBundle() {
       const resources = {
         'Material Symbols Rounded — Google': 'node_modules/@material-symbols/svg-400/LICENSE',
+        'React Flow and @xyflow/system': 'node_modules/@xyflow/react/LICENSE',
         'Roboto': '../../packages/design-system/node_modules/@fontsource-variable/roboto/LICENSE',
         'JetBrains Mono': '../../packages/design-system/node_modules/@fontsource-variable/jetbrains-mono/LICENSE',
       }

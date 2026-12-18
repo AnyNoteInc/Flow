@@ -1,0 +1,137 @@
+import { useEffect, useState } from 'react'
+import { Button, Chip } from '@flow/design-system'
+import { sameRevision, workflowDocument, type GraphRevision, type RunDetail, type TemplateTopology,
+  type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
+import { ArrowRight, Check } from './icons'
+import { WorkflowSteps } from './workflow-steps'
+import { Versions, WorkflowRuns } from './workflow-history'
+import { workflowLink } from './workflow-shelf'
+
+export function revisionOf(value: GraphRevision): GraphRevision {
+  return { revision: value.revision, digest: value.digest }
+}
+type View = { template?: TemplateTopology; record?: WorkflowRecord; version?: VersionedWorkflow; detail?: RunDetail }
+type Props = { id: string; run: string | null }
+
+async function loadView(api: NonNullable<Window['flow']>, id: string, run: string | null): Promise<View> {
+  const detail = run ? await api.runs.get(run) : undefined
+  if (detail && detail.workflowId !== id) throw new Error('Unexpected workflow')
+  if (id === 'sentry-fix') {
+    const template = await api.workflows.builtin()
+    if (!template.length) throw new Error('Unavailable')
+    return { template, detail }
+  }
+  if (detail) {
+    if (!detail.version) throw new Error('Unversioned run')
+    const version = await api.workflows.version({ id, revision: detail.version.revision })
+    if (!sameRevision(version, detail.version)) throw new Error('Version mismatch')
+    return { version, detail }
+  }
+  const record = await api.workflows.get(id)
+  return { record, version: record.draft ?? record.published ?? undefined }
+}
+
+const tabs = { graph: 'Схема', runs: 'Прогоны', history: 'Версии' }
+export function WorkflowPage({ id, run }: Props) {
+  const [tab, setTab] = useState<keyof typeof tabs>('graph')
+  const [view, setView] = useState<View>()
+  const [edited, edit] = useState<WorkflowDocument>()
+  const [picked, pick] = useState('')
+  const [attempt, refresh] = useState(0)
+  const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const { record, version, detail, template } = view ?? {}
+  const graph = edited ?? version?.graph
+  const dirty = !!edited && JSON.stringify(edited) !== JSON.stringify(version?.graph)
+  const selected = graph?.nodes.find(node => node.id === picked)?.id ??
+    graph?.nodes.find(node => node.type === 'agent')?.id ?? template?.find(node => node.id === picked)?.id ?? template?.[0]?.id ?? ''
+  const editable = !!record && !record.damagedDraft && record.applied?.status !== 'archived'
+  useEffect(() => {
+    const api = window.flow
+    if (!api) return
+    let seq = 0
+    const reload = () => {
+      const ticket = ++seq
+      loadView(api, id, run).then(result => {
+        if (ticket !== seq) return
+        setFailed(false)
+        if (dirty || busy) {
+          if (!sameRevision(result.record?.draft, record?.draft) || result.record?.damagedDraft)
+            setMessage('Черновик изменён в другом окне. Скопируйте свои правки перед обновлением.')
+        } else {
+          setView(result)
+          edit(undefined)
+        }
+      }, () => { if (ticket === seq) setFailed(true) })
+    }
+    const stops = run ? [
+      api.on('runs.changed', row => { if (row.id === run) reload() }),
+      api.on('run.step', row => { if (row.runId === run) reload() }),
+    ] : [api.on('workflows.changed', row => { if (row.id === id) reload() })]
+    if (!dirty && !busy) reload()
+    return () => { ++seq; stops.forEach(stop => stop()) }
+  }, [id, run, attempt, dirty, busy, record?.draft?.revision, record?.draft?.digest])
+
+  function reset() {
+    edit(undefined)
+    setMessage('')
+    refresh(value => value + 1)
+  }
+  async function save(revision?: number) {
+    const api = window.flow
+    if (!api || !record || busy) return
+    const expected = record.draft ? revisionOf(record.draft) : null
+    setMessage('')
+    setBusy(true)
+    try {
+      if (revision !== undefined) {
+        await api.workflows.restore({ id, revision, expected, damagedDraft: record.damagedDraft })
+      } else {
+        const parsed = workflowDocument.safeParse(graph)
+        if (!parsed.success) {
+          setMessage('Проверьте поля. Нужны имя модели и инструкция без ссылок, ключей или выражений.')
+          return
+        }
+        await api.workflows.saveDraft({ graph: parsed.data, expected })
+      }
+      reset()
+      setTab('graph')
+    } catch { setMessage('Не удалось записать черновик. Проверьте поля и обновите версию перед повторной попыткой.') }
+    finally { setBusy(false) }
+  }
+  return <section className="workflow-page">
+    <a className="workflow-back" href="#/processes"><ArrowRight size={18} />Все процессы</a>
+    {failed && <p role="alert">Не удалось открыть эту версию. <Button onClick={() => refresh(n => n + 1)}>Повторить</Button></p>}
+    {!view ? !failed && <p>Открываем схему…</p> : <>
+      <div className="workflow-toolbar">
+        <div><h2>{graph?.name ?? (template ? 'Разбор ошибок' : id)}</h2>
+          <p>{graph?.project ?? (template ? 'PAY-241 · Встроенный процесс' : 'Схема недоступна')}
+            {version && ' · Версия ' + version.revision}
+            {detail && ' · Прогон от ' + new Date(detail.createdAt).toLocaleString('ru-RU')}</p>
+        </div>
+        {detail && <a href={workflowLink(id)}>К текущей схеме</a>}
+        {editable && graph && <div className="workflow-actions">
+          <Chip role="status">{dirty ? 'Есть несохранённые изменения' : 'Черновик сохранён'}</Chip>
+          {dirty && <Button variant="text" onClick={reset} disabled={busy}>Отменить правки</Button>}
+          <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}><Check size={18} />Сохранить</Button>
+        </div>}
+      </div>
+      {template && detail && <p>Для этого прогона версия шаблона не записана. Показана текущая схема PAY-241.
+        Статусы относятся к выполненным шагам. <a href={'#/processes?run=' + detail.id}>Открыть шаги прогона</a></p>}
+      {record?.conflict && <p role="alert">Изменён файл опубликованной версии. Новые запуски приостановлены.</p>}
+      {record?.damagedDraft && <p role="alert">Черновик повреждён. Откройте «Версии», чтобы восстановить его.</p>}
+      {message && <p role="alert">{message} <Button onClick={reset} disabled={busy}>Загрузить с диска</Button></p>}
+      <nav aria-label="Разделы процесса" className="workflow-tabs">
+        {(Object.keys(tabs) as (keyof typeof tabs)[]).map(key => key !== 'history' || record ?
+          <Button key={key} variant={key === tab ? 'tonal' : 'text'} aria-pressed={tab === key}
+            onClick={() => setTab(key)}>{tabs[key]}</Button> : null)}
+      </nav>
+      {tab === 'graph' && (graph || template ? <WorkflowSteps {...{ graph, template, run: detail, selected, pick }}
+        edit={editable && !busy ? edit : undefined} /> : <p>Откройте «Версии», чтобы выбрать сохранённую схему.</p>)}
+      {tab === 'history' && record && <Versions record={record} restore={rev => void save(rev)}
+        disabled={dirty || busy || record.applied?.status === 'archived'} />}
+      {tab === 'runs' && <WorkflowRuns id={id} />}
+    </>}
+  </section>
+}

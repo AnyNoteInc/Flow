@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Card } from '@flow/design-system'
 import { Connections, BrowserReadiness } from './connections'
 import { Chat, useAccount } from './chat'
@@ -8,6 +8,8 @@ import { Settings, usePreferences } from './settings'
 import { Inbox, useInbox } from './inbox'
 import { QuickJump, Sidebar } from './navigation'
 import { inbox, inboxHistory, messages, resolveRoute, type Route } from './routes'
+
+const WorkflowPage = lazy(() => import('./workflow-page').then(module => ({ default: module.WorkflowPage })))
 
 function subscribe(listener: () => void) {
   window.addEventListener('hashchange', listener)
@@ -30,6 +32,7 @@ export function App() {
   const hash = useSyncExternalStore(subscribe, () => window.location.hash)
   const route: Route = resolveRoute(hash)
   const params = new URLSearchParams(hash.split('?')[1])
+  const workflow = params.get('workflow')
   const thread = params.get('thread') ?? undefined
   useEffect(() => {
     document.title = `${route.label} · Поток`
@@ -53,7 +56,8 @@ export function App() {
               <p>В этой версии можно настроить подключение Codex, открыть чат или посмотреть журнал.</p>
               <a href="#/chat">Открыть чат</a>
             </Card>}
-          {route.id === 'processes' && <Processes selected={params.get('run') ?? undefined}
+          {route.id === 'processes' && workflow && <Suspense fallback={<p>Открываем схему…</p>}><WorkflowPage key={workflow + ':' + params.get('run')} id={workflow} run={params.get('run')} /></Suspense>}
+          {route.id === 'processes' && !workflow && <Processes selected={params.get('run') ?? undefined}
             log={params.get('tab') === 'log'} step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} />}
           {route.id === 'logs' && <Logs key={thread} thread={thread} />}
           {route.id === 'settings' && <Settings {...preferences} account={account.account} />}

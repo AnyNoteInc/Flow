@@ -132,3 +132,8 @@ export function describeGraphChanges(old: WorkflowDocument | undefined, graph: W
   }
   return diff;
 }
+
+export const templateTopology = z.array(z.strictObject({
+  id: workflowKey, name: label, next: z.array(workflowKey).max(8),
+})).max(64);
+export type TemplateTopology = z.infer<typeof templateTopology>;

@@ -60,3 +60,13 @@ export function readIssueWorkflow(home: string, seed = true) {
   if (!isDeepStrictEqual(definition, builtIn)) throw new Error('Unpublished changes');
   return definition;
 }
+
+
+// Render only the reviewed template's topology, never its executable parameters.
+export function issueTopology() {
+  const links: Record<string, { main: Array<Array<{ node: string }>> }> = builtIn.connections;
+  return builtIn.nodes.map(node => ({
+    id: node.id, name: node.name,
+    next: (links[node.name]?.main.flat() ?? []).map(edge => builtIn.nodes.find(step => step.name === edge.node)!.id),
+  }));
+}
