@@ -1,0 +1,48 @@
+import { z } from 'zod';
+import { workspaceLocation } from './access.ts';
+import { agentRoles } from './preferences.ts';
+import { workflowKey, referenceName } from './workflows.ts';
+import { credentialLiteral, sensitiveKey } from './sensitive.ts';
+
+const safe = (value: string) => !credentialLiteral(value) && !sensitiveKey.test(value);
+export const repositoryRemote = z.string().max(256)
+  .regex(/^(?:https:\/\/|git@)[a-z0-9][a-z0-9.-]{0,127}(?:\/|:)[a-z0-9_-]+(?:\/[a-z0-9_-]+)+(?:\.git)?$/)
+  .refine(value => !value.includes('..') && safe(value) &&
+    (value.startsWith('https://') ? !value.slice(8).includes(':') : value.includes(':')));
+export const repositoryBranch = z.string().max(80).regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*)*$/)
+  .refine(value => !value.includes('..') && !value.endsWith('.') && !value.split('/').some(part => part.endsWith('.lock')) && safe(value));
+// Descriptive settings only. The renderer cannot submit a program or a path to execute.
+const command = z.string().max(160).regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.-]*(?: [A-Za-z0-9_.-]+)*)?$/)
+  .refine(value => value.split(' ').every(word => safe(word) && !word.includes('..')));
+const unique = (items: string[]) => new Set(items).size === items.length;
+export const repositoryLinks = z.strictObject({
+  sentryProject: referenceName.optional(), jiraProject: referenceName.optional(), mattermostChannel: referenceName.optional(),
+});
+export const repositoryConfig = z.strictObject({
+  id: workflowKey, remote: repositoryRemote, defaultBranch: repositoryBranch,
+  source: z.enum(['local', 'clone']), perimeter: z.boolean().default(true), enabled: z.boolean(),
+  setup: command, test: command, links: repositoryLinks,
+  agents: z.array(z.enum(agentRoles)).max(3).refine(unique),
+  workflows: z.array(workflowKey).max(50).refine(unique),
+});
+export const repositoryRecord = repositoryConfig.extend({ revision: z.int().positive() });
+export const repositoryTarget = repositoryConfig.pick({ id: true, remote: true, links: true }).extend({
+  branches: z.array(repositoryBranch).min(1).max(12),
+});
+export const repositorySummary = z.strictObject({
+  item: repositoryRecord, availability: z.enum(['available', 'disabled', 'internal', 'unavailable']),
+  location: z.string().regex(/^workspace(?:-alt)?\/repos\/[a-z0-9-]{1,64}$/),
+});
+export const repositoryRegistry = z.strictObject({
+  epoch: z.int().nonnegative(), workspace: workspaceLocation, projects: z.array(repositorySummary).max(100),
+  targets: z.array(repositoryTarget).max(100), workflows: z.array(workflowKey).max(100),
+});
+export const repositorySave = z.strictObject({
+  generation: z.int().nonnegative(), epoch: z.int().nonnegative(),
+  expected: z.int().positive().nullable(), item: repositoryConfig,
+});
+export type RepositoryConfig = z.infer<typeof repositoryConfig>;
+export type RepositoryRecord = z.infer<typeof repositoryRecord>;
+export type RepositoryTarget = z.infer<typeof repositoryTarget>;
+export type RepositoryRegistry = z.infer<typeof repositoryRegistry>;
+export type RepositorySave = z.infer<typeof repositorySave>;

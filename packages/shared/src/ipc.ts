@@ -1,3 +1,4 @@
+import { repositoryRegistry, repositorySave } from './repositories.ts';
 import { mailCard, mailDecision, mailState } from './mail.ts';
 import { memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
@@ -386,10 +387,9 @@ export const requests = {
   'watches.create': { args: z.tuple([watchSession.extend({ input: watchInput, runId: z.uuid().optional() })]), result: watchView },
   'watches.update': { args: z.tuple([watchSession.extend({ id: z.uuid(), patch: watchPatch })]), result: watchView },
   'watches.cancel': { args: z.tuple([watchSession.extend(watchRef.shape)]), result: done },
-  'repos.add': {
-    args: z.tuple([z.strictObject({ remote: text, defaultBranch: text, perimeter: z.boolean() })]),
-    result: created,
-  },
+  'repos.list': { args: z.tuple([memorySession]), result: repositoryRegistry },
+  'repos.add': { args: z.tuple([repositorySave]), result: repositoryRegistry },
+  'repos.update': { args: z.tuple([repositorySave]), result: repositoryRegistry },
   'repos.ask': { args: z.tuple([id, text]), result: z.strictObject({ threadId: id }) },
   'mcp.list': { args: none, result: z.array(namedItem) },
   'agents.list': { args: none, result: z.array(namedItem) },

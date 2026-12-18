@@ -10,6 +10,7 @@ import { backup, backupReport, verifiedBackup, checkDatabasePath, checkDirectory
 import { createDeliveryStore, type AuthorizeDelivery } from './delivery.js';
 import { createInboxStore } from './inbox.js';
 import { commandStore } from './commands.js';
+import { repositoryStore } from './repositories.js';
 import { accessStore } from './access.js';
 import { toolPermissions } from './permissions.js';
 import { publicationStore } from './publications.js';
@@ -133,7 +134,7 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
       notices, watches: watchStore(flow, mode, notices.insert),
       schedules: scheduleStore(flow, mode),
       routing: routingStore(flow, mode, publications.rights),
-      runs, inbox, deliveries, permissions, access: accessStore(flow, permissions), publications, commands: commandStore(flow, mode, publications.rights), graphs: graphHistory(flow, mode),
+      runs, inbox, deliveries, permissions, repos: repositoryStore(flow), access: accessStore(flow, permissions), publications, commands: commandStore(flow, mode, publications.rights), graphs: graphHistory(flow, mode),
       cursor, sentry: cursor('sentry'),
 
       backup: () => backup(flow, backupFolder, false),

@@ -67,7 +67,7 @@ export function GroupLinks({ group }: { group: SettingsGroup }) {
     case 'agents': return <a href="#/processes">Выбрать роль в схеме процесса</a>
     case 'computerUse': return <><p>Для проверки доступно отдельное учебное окно. Рабочий стол исключён.</p>
       <a href="#/browser">Проверить готовность и разрешения</a></>
-    case 'repos': return <><p>Вопросы по billing-api используют только подготовленные файлы. Доступ к настоящим репозиториям появится на этапе 3.</p>
+    case 'repos': return <><p>Учебные копии хранятся в профиле «Потока». Удалённые серверы Git не подключены.</p>
       <a href="#/chat">Задать вопрос в чате</a></>
     case 'workflows': return <><p>Условия запуска и правила поступления во «Входящие» задаются в процессах. Изменения расписания требуют одобрения.</p>
       <div className="preference-actions"><a href="#/processes">Процессы и правила</a><a href="#/schedule">Расписание</a>

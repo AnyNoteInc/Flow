@@ -4,6 +4,7 @@ import {
   sourceKind, toolRole, type AccessEdit, type AccessSettings, type ComputerUseStatus, type SettingsGroup,
   type ToolPolicy, type ToolRole, type SourceKind, type SourcePreference,
 } from '@flow/shared'
+import { Repositories } from './repositories'
 import { roleNames } from './setting-groups'
 import { Switch, type SettingProps } from './profile-settings'
 
@@ -137,7 +138,7 @@ export function AccessPanel({ api, group, system }: SettingProps & { group: Sett
     case 'repos': return <>
       <Switch label="billing-api" hint="Ветка main · Чтение трёх учебных файлов в режиме «Вопросы по коду»."
         checked={access.repo} disabled={busy} onChange={enabled => void save({ kind: 'repo', epoch: access.epoch, enabled })} />
-      <p className="preference-note">Код остаётся в локальном профиле. Проект не подключён к удалённому Git-серверу.</p>
+      <Repositories />
     </>
     default: return null
   }

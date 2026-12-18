@@ -112,3 +112,11 @@
 .storage-result { overflow-wrap: anywhere; color: var(--success); }
 .preferences-form .reset-state { justify-self: start; color: var(--error); }
 .preferences-form .preference-note { overflow-wrap: anywhere; }
+
+.repository-list, .repo-fields { display: grid; gap: 16px; min-width: 0; }
+.repo-fields { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); padding: 0; border: 0; }
+.repo-fields label { display: grid; gap: 6px; min-width: 0; font: var(--label-large); }
+.repo-fields .flow-field { width: 100%; min-width: 0; }
+.repo-wide { grid-column: 1 / -1; }
+.repository-list article { border: 1px solid var(--border-light); }
+.repository-list .preference-note { min-width: 0; }

@@ -162,7 +162,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     if (process.platform !== 'darwin') app.quit();
   });
 
-  function createHandlers(db: Storage): Handlers {
+  function createHandlers(db: Storage, revokeTools: () => void): Handlers {
     return {
       ...preferences(home, db, system, { codex: CODEX_VERSION, n8n: N8N_VERSION, node: N8N_NODE }, redactor, path => shell.openPath(path)),
       ...updates(app.getVersion(), app.isPackaged && !replay ? UPDATE_BASE_URL : '', () => db.getSettings('updates').updateChannel ?? 'pilot'),
@@ -191,6 +191,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         logs.log('info', 'settings.changed', 'Настройки сохранены', {
           data: { group: args[0], fields: Object.keys(args[1]) },
         });
+        if (args[0] === 'data' && args[1].workspace) { revokeTools(); publish('settings.accessChanged', null); publish('memory.changed', null); }
         publish('settings.changed', { group: args[0], patch: args[1] });
         return null;
       },
@@ -318,7 +319,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       home, logs, vault, ...processes.engine,
       publish: status => publish('engine.changed', status),
     });
-    const handlers = { ...createHandlers(db), ...upkeep.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...upkeep.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     dailyBackup = setInterval(() => {
       upkeep?.collect();
       activity?.daily();

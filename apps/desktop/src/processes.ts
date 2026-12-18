@@ -32,6 +32,7 @@ import { startSources } from './sources';
 import { keepRunsAwake } from './power';
 import type { Handlers } from './gateway';
 
+import { repositoryHandlers } from './repositories';
 import { mailWorkflow } from './mail-workflow';
 import type { MailFixture } from './mailbox';
 import type { ProcessMemories } from './process-memory';
@@ -301,6 +302,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     publish('settings.accessChanged', null);
   });
   const handlers: Handlers = {
+    ...catalog && repositoryHandlers(db, account.owner, redactor,
+      () => ['sentry-fix', ...catalog.list().filter(row => row.state === 'active').map(row => row.id)].slice(0, 100),
+      () => { revokeTools(); reviews?.refresh(); publish('settings.accessChanged', null); publish('memory.changed', null); }),
     ...access && { 'settings.access': access.read, 'settings.editAccess': access.edit },
     ...watches?.handlers,
     ...mail?.handlers,
