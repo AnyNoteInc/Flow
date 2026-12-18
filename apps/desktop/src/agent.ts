@@ -1,3 +1,4 @@
+import { chatRoutes, type ChatServices } from './conversations';
 import type { ToolAuthority } from '@flow/mcp';
 import type { WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
@@ -24,13 +25,14 @@ interface Options {
   readMemory: () => SettingsValues;
   endpoint?: McpEndpoint;
   tools?: ToolAuthority;
+  conversations?: ChatServices;
   vault: Vault;
   logs: SessionLogger;
   redactor: Redactor;
   publish: <E extends EventChannel>(channel: E, data: FlowEvents[E]) => void;
 }
 
-export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint, tools }: Options) {
+export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint, tools, conversations }: Options) {
   const requested = process.env.FLOW_CODEX_MODE;
   const mode = QA_REPLAY ? 'replay' : !app.isPackaged && (requested === 'replay' || requested === 'smoke') ? requested : 'live';
   const smoke = mode === 'smoke';
@@ -58,7 +60,12 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   let generation = 0;
   const chat: ChatState = { threadId: 'main', generation, busy: false, messages: [], memoryEnabled: false, memoryAvailable: false };
   const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
+    renewed: () => { routes.renew(); chat.generation = ++generation; },
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
+  let questionThread: string | undefined;
+  const routes = chatRoutes(home, chat, mode === 'replay' ? conversations : undefined,
+    () => closing || changingAuth || !account.available ? undefined : currentOwner,
+    memory.startChat);
   memory.resetChat();
   const pending = new Map<string, Pending>();
   const accepted = new Map<string, WorkflowTestTarget>();
@@ -100,6 +107,8 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       accepted.clear();
       chat.generation = ++generation;
       playback?.disconnected();
+      questionThread = undefined;
+      routes.reset(value.available ? currentOwner : undefined);
       memory.resetChat();
     }
     if (!account.online && value.online) {
@@ -231,7 +240,10 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
 
   function finish(reply: HostMessage) {
     chat.busy = false;
-    if (reply.type === 'answer') {
+    questionThread = undefined;
+    if (reply.type === 'question') {
+      chat.messages.push({ role: 'assistant', text: redactor.text(reply.answer.text, 2000), references: reply.answer.references });
+    } else if (reply.type === 'answer') {
       chat.messages.push({ role: 'assistant', text: redactor.text(reply.text, 256_000), ...(reply.links && { links: reply.links }) });
       logs.log('info', 'turn.completed', 'Ответ Codex получен', { source: 'codex-host' });
     } else {
@@ -242,6 +254,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       logs.log('warn', 'turn.failed', 'Запрос Codex прерван', { source: 'codex-host', data: { reason: chat.error } });
     }
     chat.messages = chat.messages.slice(-100);
+    try { routes.record(); } catch { chat.error = 'failed'; }
     publish('chat.changed', chat);
   }
 
@@ -278,10 +291,11 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   const handlers: Handlers = {
     ...computer.handlers,
     ...memory.handlers,
+    ...routes.handlers,
     'auth.status': status,
     'auth.signIn': ({ method }) => changeAuth(async () => {
       if (account.available || account.pending) return account;
-      if (smoke && method !== 'chatgpt') throw new Error('Для проверки нужен вход через ChatGPT.');
+      if ((smoke || mode === 'replay') && method !== 'chatgpt') throw new Error('Для проверки нужен вход через ChatGPT.');
       const key = method === 'apiKey' && mode !== 'replay'
         ? await vault.resolve('${secret:openai}', new Set(['openai'])) : undefined;
       const reply = await mutateAccount({ method: 'login', auth: method, apiKey: typeof key === 'string' ? key : undefined });
@@ -307,14 +321,20 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       return account;
     }),
     'chat.state': id => { ensureThread(id); return chat; },
-    'chat.send': ({ threadId, text, generation: expected }) => {
+    'chat.send': ({ threadId, requestId, text, generation: expected }) => {
       ensureThread(threadId);
       if (expected !== generation || !hostSession) throw new Error('Аккаунт изменился.');
       if (closing || changingAuth || chat.busy || memory.changing() || computer.installing() || !account.available) throw new Error('Чат недоступен.');
       const safe = text.trim();
       if (mode === 'smoke' && safe !== smokePrompt) throw new Error('Допустим только проверочный запрос.');
       if (redactor.containsSecret(safe)) throw new Error('Возможные секретные данные.');
+      if (chat.route?.kind === 'process') {
+        routes.dispatch(chat.route, requestId, safe);
+        publish('chat.changed', chat);
+        return null;
+      }
       if (!chat.messages.length) rebuild();
+      questionThread = chat.route?.kind === 'question' ? routes.question(safe) : undefined;
       const policy = memory.forChat();
       chat.busy = true;
       delete chat.error;
@@ -323,7 +343,11 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       logs.log('info', 'turn.start', 'Сообщение передано Codex', { source: 'codex-host' });
       const started = generation;
       const settle = (reply: HostMessage) => { if (generation === started) finish(reply); };
-      void invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy }, 205_000, undefined, { role: 'chat' }).then(settle,
+      const action = questionThread ?
+        invoke({ method: 'question', session: hostSession, threadId: questionThread, text: safe }) :
+        invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy }, 205_000, undefined,
+          chat.route?.kind === 'design' ? { role: 'chat' } : undefined);
+      void action.then(settle,
         () => settle({ type: 'fault', code: 'offline' }));
       return null;
     },
@@ -334,7 +358,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
           context.access?.release();
           contexts.delete(id);
         }
-        const reply = await invoke({ method: 'cancel', threadId: id });
+        const reply = await invoke({ method: 'cancel', threadId: questionThread ?? id });
         if (reply.type !== 'ok') throw new Error('Не удалось подтвердить остановку хода.');
       }
       return null;

@@ -5,10 +5,11 @@ import { build } from 'esbuild';
 import { updateBase } from './installer.mjs';
 
 export async function bundle(outdir, { replayOnly = false, includeReplay = false, updates = '' } = {}) {
-  const [versions, launcher, transcript, chat] = await Promise.all([
+  const [versions, launcher, transcript, chat, question] = await Promise.all([
     readFile('../../versions.json', 'utf8'), readFile('../../packages/engine/runtime/launcher.cjs', 'utf8'),
     includeReplay ? readFile('../codex-host/test/fixtures/workflow.json') : undefined,
     includeReplay ? readFile('../codex-host/test/fixtures/chat.json') : undefined,
+    includeReplay ? readFile('../codex-host/test/fixtures/question.json') : undefined,
   ]);
   const { codex, n8n, node } = JSON.parse(versions);
   const components = replayOnly ? '' : updateBase(process.env.FLOW_COMPONENTS_BASE_URL);
@@ -28,6 +29,7 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
     },
     define: {
       CODEX_VERSION: JSON.stringify(codex), QA_REPLAY: JSON.stringify(replayOnly),
+      TEST_QUESTION: JSON.stringify(question ? createHash('sha256').update(question).digest('hex') : ''),
       TEST_CHAT: JSON.stringify(chat ? createHash('sha256').update(chat).digest('hex') : ''),
       TEST_TRANSCRIPT: JSON.stringify(transcript ? createHash('sha256').update(transcript).digest('hex') : ''),
       N8N_VERSION: JSON.stringify(n8n), N8N_NODE: JSON.stringify(node), N8N_LAUNCHER: JSON.stringify(launcher),
@@ -46,6 +48,7 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
   await Promise.all([
     cp('../ui/dist', join(outdir, 'ui'), { recursive: true }),
     cp('../../packages/db/migrations', join(outdir, 'migrations'), { recursive: true }),
+    includeReplay ? cp('../codex-host/test/fixtures/question.json', join(outdir, 'question-replay.json')) : undefined,
     includeReplay ? cp('../codex-host/test/fixtures/chat.json', join(outdir, 'replay.json')) : undefined,
     includeReplay ? cp('../codex-host/test/fixtures/workflow.json', join(outdir, 'workflow-replay.json')) : undefined,
   ]);

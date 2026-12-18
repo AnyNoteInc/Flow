@@ -48,6 +48,7 @@ export async function verifyBundle(path, arch, qa) {
   }
   assert.equal(files.includes('dist/replay.json'), qa);
   assert.equal(files.includes('dist/workflow-replay.json'), qa);
+  assert.equal(files.includes('dist/question-replay.json'), qa);
   assert.equal(files.includes('dist/connectors.cjs'), qa);
   assert.ok(!files.some(file => /(^|\/)(node_modules|\.env|auth\.json|\.flow-dev|\.git)(\/|$)|\.(db|log|jsonl)$/.test(file)));
   const native = ['keyring.node', 'better_sqlite3.node'].map(name => join(resources, 'native', name));

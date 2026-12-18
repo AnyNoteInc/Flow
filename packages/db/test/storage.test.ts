@@ -436,3 +436,27 @@ it('upgrades pre-versioned PAY-241 history and keeps queued graph bindings acros
   expect(restarted.begin(one.run.id, 'agent', 'author').nodeId).toBe('author');
   expect(restarted.get(two.run.id)).toMatchObject({ version, status: 'queued' });
 });
+
+it('separates chat history, route and request identities by owner and conversation', async () => {
+  const { chats } = await start();
+  const owner = 'a'.repeat(64);
+  const other = 'b'.repeat(64);
+  const thread = crypto.randomUUID();
+  const route = chats.bind(owner, { kind: 'process', id: 'digest', version: { revision: 1, digest: owner } });
+  chats.store(owner, thread, route, [{ role: 'user', text: 'Сводка за ночь' }]);
+  expect(chats.list(other)).toEqual([]);
+  expect(chats.route(other)).toEqual({ kind: 'personal' });
+  expect(() => chats.archive(other, thread)).toThrow();
+  expect(() => chats.store(other, thread, route, [{ role: 'user', text: 'Замена' }])).toThrow();
+  expect(() => chats.store(owner, thread, { kind: 'personal' }, [{ role: 'user', text: 'Замена' }])).toThrow();
+  const key = crypto.randomUUID();
+  const { id } = chats.reserve(owner, thread, key, route, 'Сводка');
+  expect(() => chats.input(id, owner)).toThrow();
+  expect(() => chats.reserve(owner, thread, key, route, 'Замена')).toThrow();
+  expect(() => chats.reserve(owner, crypto.randomUUID(), key, route, 'Сводка')).toThrow();
+  chats.abandon(id);
+  const second = (await start()).chats;
+  expect(second.route(owner)).toEqual(route);
+  expect(second.list(owner)[0]).toMatchObject({ id: thread, title: 'Сводка за ночь' });
+  expect(second.archive(owner, thread).messages).toEqual([{ role: 'user', text: 'Сводка за ночь' }]);
+});

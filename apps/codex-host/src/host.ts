@@ -1,3 +1,5 @@
+import { questionProject, readCitation } from '@flow/config';
+import { questionAnswer } from '@flow/shared';
 import { playTools, type RecordedTurn } from './recorded-tools.js';
 import { createScreenReplay } from './screen.js';
 import { lstatSync, realpathSync } from 'node:fs';
@@ -15,6 +17,7 @@ export interface HostOptions {
   verifyPrepared?: (name: ComputerPluginName) => boolean;
   smoke?: boolean;
   workflowFixture?: unknown;
+  questionFixture?: unknown;
   verifyComputer?: () => boolean;
   prepareComputer?: () => Promise<ComputerPluginName>;
   post: (message: HostMessage) => void;
@@ -311,6 +314,29 @@ export function createHost(options: HostOptions) {
           break;
         }
         case 'logout': await client.logout(request.pendingOnly); targets.clear(); break;
+        case 'question': {
+          if (!options.questionFixture || !options.workflowFixture || closing || options.smoke || request.session !== client.accountRevision ||
+              workflows.has(request.threadId)) throw new CodexError('unauthorized');
+          const root = dirname(dirname(options.cwd));
+          const cwd = questionProject(root);
+          const { home, version } = options;
+          const isolated = new CodexSession(replayTransport(home, version, options.questionFixture), { cwd, home, version });
+          workflows.set(request.threadId, isolated);
+          try {
+            await isolated.initialize();
+            const turn = await isolated.workflow(request.threadId, cwd, request.text, {
+              model: 'default', developerInstructions: 'Ответь по учебному проекту. Только чтение. Укажи проверенные файлы и строки.',
+            });
+            if (request.session !== client.accountRevision || closing || workflows.get(request.threadId) !== isolated)
+              throw new CodexError('interrupted');
+            const answer = questionAnswer.parse(JSON.parse(turn.answer));
+            for (const ref of answer.references) readCitation(root, ref);
+            return send({ id, type: 'question', answer });
+          } finally {
+            if (workflows.get(request.threadId) === isolated) workflows.delete(request.threadId);
+            await isolated.close();
+          }
+        }
         case 'send': {
           if (request.session !== client.accountRevision || (options.smoke && request.text !== smokePrompt)) {
             throw new CodexError('unauthorized');

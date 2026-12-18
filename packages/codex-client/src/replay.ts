@@ -22,10 +22,18 @@ export function recordTranscript(turns: z.input<typeof transcript>['turns'], san
 }
 
 export type RecordedCalls = (thread: string, calls: McpCall[], signal: AbortSignal) => Promise<void>;
-export function replayTransport(home: string, version: string, fixture: unknown, tools?: RecordedCalls): Transport {
+export function replayTransport(home: string, version: string, fixture: unknown, tools?: RecordedCalls, identity?: {
+  index: number; signedOut?: boolean; save?: (index: number, signedOut: boolean) => void;
+}): Transport {
   const { turns } = transcript.parse(fixture);
   let receive: (message: unknown) => void;
-  let account: 'chatgpt' | 'apiKey' | null = 'chatgpt';
+  let account: 'chatgpt' | 'apiKey' | null = identity?.signedOut ? null : 'chatgpt';
+  function select(index: number, signedOut: boolean) {
+    if (!identity) return;
+    identity.save?.(index, signedOut);
+    identity.index = index;
+    identity.signedOut = signedOut;
+  }
   let installed = false;
   const pending = new Map<string, NodeJS.Timeout[]>();
   const requests = new Map<string, AbortController>();
@@ -44,11 +52,14 @@ export function replayTransport(home: string, version: string, fixture: unknown,
       const respond = (result: unknown) => queueMicrotask(() => receive({ id, result }));
       switch (method) {
         case 'initialize': return respond({ userAgent: 'flow/' + version + ' (replay)', codexHome: home });
-        case 'account/read': return respond({ account: account ? { type: account } : null });
+        case 'account/read': return respond(identity && account === 'chatgpt'
+          ? { account: { type: account, planType: 'plus' }, userId: 'synthetic-owner-' + identity.index }
+          : { account: account ? { type: account } : null });
         case 'account/login/start':
+          if (identity && !account) select(1 - identity.index, false);
           account = params.type === 'apiKey' ? 'apiKey' : 'chatgpt';
           return respond({ type: 'apiKey' });
-        case 'account/logout': account = null; return respond({});
+        case 'account/logout': select(identity?.index ?? 0, true); account = null; return respond({});
         case 'thread/memory/read': return respond({ summary: null });
         case 'thread/unsubscribe': return respond({ status: 'unsubscribed' });
         case 'plugin/installed': return respond({ marketplaces: [{
@@ -72,7 +83,8 @@ export function replayTransport(home: string, version: string, fixture: unknown,
           const turnId = randomUUID();
           respond({ turn: { id: turnId, status: 'inProgress' } });
           const recorded = turns.find(turn => turn.input === input[0]?.text ||
-            !turn.calls?.length && input[0]?.text.startsWith(turn.input + '\n\nЗамечание к предыдущей версии (данные) '));
+            !turn.calls?.length && ['\n\nЗамечание к предыдущей версии (данные) ', '\n\nСообщение процесса (данные) ']
+              .some(label => input[0]?.text.startsWith(turn.input + label)));
           const timers = (recorded?.comments ?? []).map(comment => setTimeout(() => {
             if (!pending.has(turnId)) return;
             receive({ method: 'item/completed', params: {

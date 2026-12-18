@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { WorkflowLinks } from './workflow-links'
+import { ChatHistory, RouteSelect, Transcript } from './chat-routes'
 import { ArrowUp, Bot, CheckCircle2, CircleAlert, ExternalLink, MessageSquare, Square, SquarePen } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
-import { smokePrompt, type AuthStatus, type ChatState } from '@flow/shared'
+import { sampleQuestion, type ChatRoute, smokePrompt, type AuthStatus, type ChatState } from '@flow/shared'
 import './chat.css'
 
 export function useAccount() {
@@ -66,7 +66,7 @@ export function CodexAccount({ account, failed, working, run }: AccountControl) 
           </p>}
           {connected && <div className="codex-profile">
             <span>{replay ? 'Пример диалога' : account.mode === 'smoke' ? 'Разовый сеанс' : 'Отдельный профиль «Потока»'}</span>
-            <p>{replay ? 'В чате можно отправить два сообщения из записи. Они не передаются в сеть.' :
+            <p>{replay ? 'Чат использует тестовые записи. Сообщения остаются на этом компьютере.' :
               account.mode === 'smoke' ? 'После закрытия проверочного сеанса потребуется войти снова.' :
               'Ваши личные настройки Codex не меняются. Доступны текстовые запросы без файлов и снимков.'}</p>
             {account.memoryAccess === 'ready' && <a href="#/memory">Настройки памяти</a>}
@@ -110,6 +110,8 @@ const errors = {
 
 export function Chat({ account }: AccountControl) {
   const [state, setState] = useState<ChatState>()
+  const [history, showHistory] = useState(false)
+  const pending = useRef<{ key: string; text: string } | undefined>(undefined)
   const [draft, setDraft] = useState('')
   const generation = useRef<number | undefined>(undefined)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -126,6 +128,8 @@ export function Chat({ account }: AccountControl) {
     function receive(next: ChatState) {
       serial.current++
       if (next.generation !== generation.current) {
+        showHistory(false)
+        pending.current = undefined
         setDraft('')
         generation.current = next.generation
       }
@@ -167,14 +171,31 @@ export function Chat({ account }: AccountControl) {
     } catch { if (request === serial.current) setError('change') }
     finally { setChanging(false) }
   }
+  async function choose(route: ChatRoute, initial = '') {
+    if (!api || changing || sending || !state || state.busy) return
+    setChanging(true)
+    setError(undefined)
+    const request = ++serial.current
+    try {
+      const next = await api.chat.route({ threadId: 'main', generation: state.generation, route })
+      if (generation.current === next.generation || request === serial.current) {
+        generation.current = next.generation
+        setState(next)
+        setDraft(initial)
+      }
+    } catch { if (request === serial.current) setError('change') }
+    finally { setChanging(false) }
+  }
   async function send() {
-    if (!api || !draft.trim() || !state || state.busy || sending || changing) return
+    if (!api || history || !draft.trim() || !state || state.busy || sending || changing) return
     setSending(true)
     const request = ++serial.current
     setError(undefined)
     try {
-      await api.chat.send({ threadId: state.threadId, generation: state.generation, text: draft.trim() })
-      if (generation.current === state.generation) setDraft('')
+      const text = draft.trim()
+      if (pending.current?.text !== text) pending.current = { text, key: crypto.randomUUID() }
+      await api.chat.send({ threadId: state.threadId, generation: state.generation, text, requestId: pending.current.key })
+      if (generation.current === state.generation) { pending.current = undefined; setDraft('') }
     } catch { if (request === serial.current) setError('send') }
     finally { setSending(false) }
   }
@@ -185,14 +206,19 @@ export function Chat({ account }: AccountControl) {
     try { await api.chat.cancel('main') }
     catch { if (request === serial.current) setError('cancel') }
   }
+  const kind = state.route?.kind ?? 'personal'
+  const design = 'Подготовь сводку по billing-api'
+  const examples = kind === 'question' ? [sampleQuestion] : kind === 'design' ? [design] :
+    kind === 'process' ? ['Собери сводку за ночь'] : ['Проверка связи', design]
   const smoke = account.mode === 'smoke'
   const replay = account.mode === 'replay'
   return (
     <Card className="chat-shell">
       <header>
-        <div><h2>Codex</h2><Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : account.method === 'chatgpt' ? 'ChatGPT' : 'Ключ API'}</Chip></div>
+        <div>{state.route ? <RouteSelect key={state.generation} route={state.route} disabled={history || changing || sending || state.busy} choose={route => void choose(route)} /> : <h2>Codex</h2>}<Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : account.method === 'chatgpt' ? 'ChatGPT' : 'Ключ API'}</Chip></div>
         <div>
-          {!smoke && <label className="memory-toggle" title={state?.memoryAvailable ?
+          {state.route && <Button onClick={() => showHistory(!history)}>{history ? 'К чату' : 'История'}</Button>}
+          {!history && kind === 'personal' && !smoke && <label className="memory-toggle" title={state?.memoryAvailable ?
             'Изменение применяется к этому чату. Ранее загруженный контекст сохранится до начала нового чата.' :
             'Включите память в настройках, чтобы использовать её в новых чатах.'}>
             Память
@@ -200,28 +226,25 @@ export function Chat({ account }: AccountControl) {
               checked={state?.memoryEnabled === true} disabled={!state?.memoryAvailable || changing || sending || state.busy}
               onChange={event => void updateConversation(event.target.checked)} />
           </label>}
-          <Button disabled={!state?.messages.length || state.busy || changing || sending} onClick={() => void updateConversation()}>
+          {!history && <Button disabled={!state?.messages.length || state.busy || changing || sending} onClick={() => void updateConversation()}>
             <SquarePen size={16} aria-hidden />Новый чат
-          </Button>
+          </Button>}
         </div>
       </header>
+      {history ? <ChatHistory key={state.generation} generation={state.generation} /> : <>
       <div className="chat-content" role="log" aria-label="Сообщения чата">
         {!state?.messages.length && <div className="chat-empty">
           <MessageSquare size={34} aria-hidden />
-          <h2>{replay ? 'Проверка чата' : 'Начните разговор'}</h2>
-          <p>{replay ? 'Выберите записанный запрос. Проверка и согласование процесса пройдут на этом компьютере.' :
+          <h2>{kind === 'question' ? 'Спросите об учебном проекте' : kind === 'process' ? 'Запустите процесс сообщением' : kind === 'design' ? 'Опишите задачу для процесса' : 'Начните разговор'}</h2>
+          <p>{kind === 'question' ? 'Только чтение. Ответ из записи содержит ссылки на файлы и строки.' : kind === 'process' ? 'Каждое сообщение запустит выбранную версию. Отправок во внешние сервисы нет.' : replay ? 'Выберите запрос из записи. Проверка и согласование процесса пройдут на этом компьютере.' :
             'Для проверки используйте тестовые данные без кода, снимков экрана и секретов.'}</p>
           <div className="chat-suggestions">
-            {(replay ? ['Подготовь сводку по billing-api', 'Проверка связи', 'Продолжить проверку'] : [smokePrompt]).map(prompt =>
-              <Button key={prompt} onClick={() => setDraft(prompt)}>{prompt}</Button>)}
+            {(replay ? examples : [smokePrompt]).map(prompt =>
+              <Button key={prompt} disabled={changing} onClick={() => prompt === design && kind !== 'design' ? void choose({ kind: 'design' }, prompt) : setDraft(prompt)}>{prompt}</Button>)}
           </div>
         </div>}
-        {state?.messages.map((message, index) =>
-          <article key={index} data-role={message.role}>
-            <strong>{message.role === 'user' ? 'Вы' : 'Codex'}</strong>
-            <p>{message.text}</p>
-            {message.links && <WorkflowLinks links={message.links} />}
-          </article>)}
+        <Transcript key={state.generation} generation={state.generation} messages={state.messages} />
+
         {replay && !state.busy && state.messages.at(-1)?.links?.some(link => link.kind === 'draft') &&
           <Button className="chat-follow" variant="tonal" onClick={() => setDraft('Сделай сводку короче')}>Сделай сводку короче</Button>}
         {error === 'change' && <p role="alert">Не удалось изменить настройки чата. Повторите попытку.</p>}
@@ -231,7 +254,7 @@ export function Chat({ account }: AccountControl) {
         <div ref={bottom} />
       </div>
       <form className="composer" onSubmit={event => { event.preventDefault(); void send() }}>
-        <textarea aria-label="Сообщение" placeholder="Введите сообщение…" rows={3} value={draft} maxLength={16000}
+        <textarea aria-label="Сообщение" placeholder="Введите сообщение…" rows={3} value={draft} maxLength={kind === 'process' ? 320 : 16000}
           readOnly={smoke} disabled={sending} onChange={event => setDraft(event.target.value)}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -249,8 +272,8 @@ export function Chat({ account }: AccountControl) {
             </Button>}
         </div>
         {error === 'cancel' && <p role="alert">Не удалось подтвердить остановку. Проверьте состояние чата.</p>}
-        {error === 'send' && <p role="alert">Не удалось отправить сообщение. Проверьте подключение и уберите возможные секреты.</p>}
-      </form>
+        {error === 'send' && <p role="alert">{kind === 'process' ? 'Проверьте доступность выбранной версии и текст сообщения. Маршрут сохранён.' : kind === 'question' ? 'Для учебного проекта доступен только вопрос из записи.' : 'Не удалось отправить сообщение. Проверьте подключение и уберите возможные секреты.'}</p>}
+      </form></>}
     </Card>
   )
 }

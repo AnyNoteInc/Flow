@@ -1,8 +1,9 @@
+import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyItem } from './conversations.ts';
 import { z } from 'zod';
 import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
-import { editorResult, workflowLinks, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
+import { editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 
@@ -26,7 +27,8 @@ const chatState = chatIdentity.extend({
   busy: z.boolean(),
   memoryEnabled: z.boolean(),
   memoryAvailable: z.boolean(),
-  messages: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), text, links: workflowLinks.optional() })).max(100),
+  messages: z.array(chatMessage).max(100),
+  route: chatRoute.optional(),
   error: z.enum(['failed', 'interrupted', 'cancelUnconfirmed', 'timeout', 'offline', 'unauthorized']).optional(),
 });
 const computerUseStatus = z.strictObject({
@@ -299,7 +301,12 @@ export const requests = {
   'runs.list': { args: none, result: z.array(runSummary).max(100) },
   'runs.get': { args: z.tuple([runId]), result: runDetail },
   'runs.cancel': { args: z.tuple([runId]), result: done },
-  'chat.send': { args: z.tuple([chatIdentity.extend({ text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },
+  'chat.targets': { args: none, result: z.array(chatRouteOption) },
+  'chat.route': { args: z.tuple([chatIdentity.extend({ route: chatRoute })]), result: chatState },
+  'chat.history': { args: z.tuple([chatIdentity]), result: z.array(historyItem).max(50) },
+  'chat.archive': { args: z.tuple([chatIdentity.extend({ id: z.uuid() })]), result: conversation },
+  'chat.excerpt': { args: z.tuple([chatIdentity.extend({ citation })]), result: sourceExcerpt },
+  'chat.send': { args: z.tuple([chatIdentity.extend({ requestId: z.uuid().optional(), text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },
   'chat.state': { args: byId, result: chatState },
   'chat.new': { args: none, result: done },
   'chat.cancel': { args: byId, result: done },

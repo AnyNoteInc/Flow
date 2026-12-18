@@ -16,16 +16,18 @@ interface Options {
   publish: () => void;
   online: () => boolean;
   busy?: () => boolean;
+  renewed?: () => void;
   generation: () => number;
 }
 
-export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish, online, generation, busy }: Options) {
+export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish, online, generation, busy, renewed }: Options) {
   let changing = false;
+  const personal = () => !chat.route || chat.route.kind === 'personal';
   function resetChat() {
     chat.messages = [];
     chat.busy = false;
     delete chat.error;
-    chat.memoryEnabled = chat.memoryAvailable = chatMemory(read(), smoke).enabled;
+    chat.memoryEnabled = chat.memoryAvailable = personal() && chatMemory(read(), smoke).enabled;
     publish();
   }
 
@@ -48,7 +50,7 @@ export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish
       const epoch = generation();
       const previous = read();
       const updated = { ...previous, ...patch };
-      const enabled = chatMemory(updated).enabled;
+      const enabled = personal() && chatMemory(updated).enabled;
       if (!enabled && chat.memoryEnabled && chat.messages.length) {
         await apply({ method: 'memory', threadId: chat.threadId, enabled: false });
         chat.memoryEnabled = false;
@@ -68,11 +70,18 @@ export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish
     });
   }
 
-  const handlers: Handlers = {
-    'chat.new': () => exclusive(async () => {
+  function startChat(beforeReset?: () => void) {
+    return exclusive(async () => {
+      const epoch = generation();
       if (chat.messages.length) await apply({ method: 'newThread', threadId: chat.threadId });
+      if (epoch !== generation()) throw new Error('Аккаунт изменился.');
+      beforeReset?.();
+      renewed?.();
       resetChat();
-    }),
+    });
+  }
+  const handlers: Handlers = {
+    'chat.new': () => startChat(),
     'memory.codex.openFolder': async () => {
       if (!online()) throw new Error('Папка недоступна.');
       if (await shell.openPath(memoryFolder(home))) throw new Error('Папка недоступна.');
@@ -97,13 +106,15 @@ export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish
       });
       if (response !== 1 || epoch !== generation() || !online()) return;
       await apply({ method: 'memoryReset' });
+      if (epoch !== generation()) throw new Error('Аккаунт изменился.');
+      renewed?.();
       resetChat();
     }),
   };
-  return { handlers, save, resetChat, changing: () => changing,
+  return { handlers, save, resetChat, startChat, changing: () => changing,
     forChat() {
       const memory = chatMemory(read(), smoke);
       if (chat.memoryEnabled && (!memory.enabled || !online())) throw new Error('Память профиля недоступна.');
-      return { ...memory, enabled: chat.memoryEnabled };
+      return { ...memory, enabled: personal() && chat.memoryEnabled };
     } };
 }

@@ -1,3 +1,4 @@
+import { names, states } from './run-labels'
 import { useEffect, useRef, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
 import { useEngine } from './engine-status'
@@ -44,16 +45,6 @@ export function EnginePanel({ status, failed }: ReturnType<typeof useEngine>) {
   )
 }
 
-const states = {
-  queued: 'В очереди', running: 'В работе', waiting: 'Нужно решение', completed: 'Завершён',
-  failed: 'Ошибка', cancelled: 'Отменён', interrupted: 'Прерван',
-}
-const names: Record<StepKind, string> = {
-  collect: 'Сбор событий', agent: 'Агент Codex', compose: 'Черновик', wait: 'Ожидание ответа',
-  dispatch: 'Запуск процесса', checkout: 'Рабочая копия', develop: 'Разработка', review: 'Ревью',
-  permission: 'Доступ к браузеру', verify: 'Проверка интерфейса', approval: 'Одобрение', decision: 'Решение', publish: 'Создание MR',
-  draft: 'Черновик ответа', cleanup: 'Удаление рабочей копии',
-}
 const time = (value: string) => new Date(value).toLocaleTimeString('ru-RU')
 function Badge({ status }: { status: RunSummary['status'] }) {
   return <Chip data-run={status}>{states[status]}</Chip>

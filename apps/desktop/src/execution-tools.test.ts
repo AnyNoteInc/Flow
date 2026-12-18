@@ -230,3 +230,17 @@ it.each(['capacity', 'restart'])('prevents an approved but revoked built-in retr
   expect(webhook).toHaveBeenCalledTimes(1);
   expect(db.runs.binding(pending.id).executionId).toBeNull();
 });
+
+it.each(['ask', 'allow'] as const)('never copies private chat requests to execution_retry under %s', async policy => {
+  const { run } = db.runs.enqueue(id, {
+    source: 'chat', key: randomUUID(), project: 'billing-api', title: 'Сообщение из чата', time: new Date().toISOString(),
+  }, 0, version);
+  db.runs.claim(1, [id]);
+  db.runs.finish(run.id, 'failed');
+  db.permissions.set('chat', 'execution_retry', policy);
+  for (const account of ['1', '2']) {
+    await expect(connect({ account: account.repeat(64) }).invoke('execution_retry', { id: run.id })).rejects.toThrow();
+  }
+  expect(db.runs.list()).toHaveLength(1);
+  expect(db.commands.list()).toHaveLength(0);
+});

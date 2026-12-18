@@ -1,3 +1,4 @@
+import { openStorage } from '@flow/db';
 import { toolAuthority } from '@flow/mcp';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -31,14 +32,17 @@ it('serializes authentication, blocks sends during logout, and propagates failed
   });
   fork.mockReturnValue(worker);
   const tools = toolAuthority({ operations: () => ({}), policy: () => 'deny', audit: vi.fn(), current: () => true, sensitive: () => false });
-  const agent = startAgent({ home, config, redactor, logs, tools, endpoint: { port: 3050, token: 'a'.repeat(64) }, publish: vi.fn(), readMemory: () => ({}),
+  const db = await openStorage(home, { migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations'), mode: 'replay' });
+  const owner = '1'.repeat(64);
+  db.chats.bind(owner, { kind: 'design' });
+  const agent = startAgent({ home, config, redactor, logs, tools, conversations: { history: db.chats, disconnect: vi.fn(), targets: () => [], dispatch: vi.fn() }, endpoint: { port: 3050, token: 'a'.repeat(64) }, publish: vi.fn(), readMemory: () => ({}),
     vault: { put: vi.fn(), resolve: vi.fn(), remove: vi.fn(), drain: vi.fn() } });
   const handlers = agent.handlers;
   const session = randomUUID();
   const reply = (result: { type: string } & Record<string, unknown>) => worker.emit('message', {
     id: commands.at(-1)!.id, ...(result.type === 'account' ? { session } : {}), ...result,
   });
-  const signedIn = { type: 'account', method: 'chatgpt', pending: false, session };
+  const signedIn = { type: 'account', owner, method: 'chatgpt', pending: false, session };
   const logoutAccount = () => handlers['auth.signOut']!({ pendingOnly: false });
   try {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -79,14 +83,14 @@ it('serializes authentication, blocks sends during logout, and propagates failed
     await expect(logoutAccount()).rejects.toThrow();
     await expect(handlers['auth.signIn']!({ method: 'chatgpt' })).rejects.toThrow();
     await expect(handlers['chat.new']!()).rejects.toThrow();
-    const send = () => handlers['chat.send']!({ threadId: 'main', generation: 0, text: 'basic test' });
+    const send = () => handlers['chat.send']!({ threadId: 'main', generation: 1, text: 'basic test' });
     expect(send).toThrow();
     expect(commands.map(c => c.method)).toEqual(['login', 'logout']);
     reply({ type: 'fault', code: 'failed' });
     await expect(logout).rejects.toThrow();
     expect(send()).toBeNull();
     const sent = commands.at(-1)!;
-    expect(sent).toMatchObject({ session, tools: true });
+    expect(sent).toMatchObject({ session, tools: true, memory: { enabled: false } });
     const remote = randomUUID();
     worker.emit('message', { id: sent.id, type: 'bindTools', session, threadId: remote });
     const active = commands.at(-1)!;
@@ -102,10 +106,11 @@ it('serializes authentication, blocks sends during logout, and propagates failed
     await vi.waitFor(async () => expect(await handlers['chat.state']!('main')).toMatchObject({ busy: false, error: 'cancelUnconfirmed' }));
     worker.emit('message', { ...signedIn, reset: true });
     expect(send).toThrow('Аккаунт изменился');
-    expect(await handlers['chat.state']!('main')).toMatchObject({ generation: 1, messages: [] });
+    expect(await handlers['chat.state']!('main')).toMatchObject({ generation: 2, messages: [] });
   } finally {
     vi.useRealTimers();
     await agent.close();
+    db.close();
     await config.close();
     await logs.close();
     await rm(home, { recursive: true, force: true });

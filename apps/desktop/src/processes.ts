@@ -4,7 +4,7 @@ import { eventRouting } from './routing';
 import { executionTools } from './execution-tools';
 import { commandReview } from './command-review';
 import { workflowTools } from './workflow-tools';
-import type { WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
+import type { ChatRouteOption, WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
 import { powerMonitor, powerSaveBlocker } from 'electron';
 import type { Runtime } from '@flow/engine';
@@ -92,7 +92,12 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     decision: run => db.inbox.latest(run.id),
   });
   const catalog = replay ? workflowCatalog(home, db.graphs, redactor) : undefined;
-  const graph = graphRuns(catalog, graphAgent);
+  const chatAccess = new Map<string, () => string | undefined>();
+  const graph = graphRuns(catalog, graphAgent, id => {
+    const user = chatAccess.get(id)?.();
+    if (!user) throw new Error('Chat closed');
+    return db.chats.input(id, user);
+  });
   const queue = createRunQueue({
     store: db.runs, slots, redactor, recoveryIds: work.recoveryIds,
     authorize: ctx => (ctx.run.version ? graph : work).authorize(ctx),
@@ -102,6 +107,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   });
   const power = keepRunsAwake(powerSaveBlocker, () => logs.log('warn', 'power.failed', 'Не удалось изменить запрет сна'));
   queue.events.on('changed', event => {
+    if (event.finishedAt) chatAccess.delete(event.id);
     power.changed(event);
     publish('runs.changed', event);
     if (event.status === 'waiting') {
@@ -371,6 +377,33 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   };
   return {
     handlers, tools,
+    targets(): ChatRouteOption[] {
+      if (!catalog || !deploy || shuttingDown) return [];
+      return catalog.list().flatMap(({ id, state }) => {
+        if (state !== 'active' || deploy.state(id) !== 'ready') return [];
+        const { published } = catalog.get(id);
+        if (!published || published.graph.trigger.kind !== 'chat') return [];
+        const { revision, digest, graph } = published;
+        return [{ kind: 'process' as const, id, version: { revision, digest }, name: graph.name }];
+      });
+    },
+    closeChatRuns() {
+      for (const id of [...chatAccess.keys()]) {
+        chatAccess.delete(id);
+        queue.cancel(id);
+      }
+    },
+    dispatchMessage({ id, version }: Pick<ChatRouteOption, 'id' | 'version'>, runId: string, current: () => string | undefined) {
+      const source = catalog?.get(id).published;
+      if (shuttingDown || !current() || !deploy || !source || !sameRevision(source, version) ||
+          source.graph.trigger.kind !== 'chat') throw new Error('Chat workflow unavailable');
+      chatAccess.set(runId, current);
+      try {
+        return deploy.enqueue(id, version, {
+          source: 'chat', key: runId, project: source.graph.project, time: new Date().toISOString(), title: 'Сообщение из чата',
+        }, 0, { id: runId, canStart: () => !!chatAccess.get(runId)?.() }).run.id;
+      } catch (error) { chatAccess.delete(runId); throw error; }
+    },
     resize: queue.resize,
     configChanged() {
       reconcileFiles(true);

@@ -46,7 +46,7 @@ export function expectedNode(document: VersionedWorkflow, version: GraphRevision
   return node;
 }
 
-export function localSummary(agent: GraphAgent) {
+export function localSummary(agent: GraphAgent, message?: string) {
   let events: string[] | undefined;
   let summary: string | undefined;
   let channel: string | undefined;
@@ -62,8 +62,9 @@ export function localSummary(agent: GraphAgent) {
     }
     if (!events) throw new TestFailure('unexpectedStep');
     if (node.type === 'agent') {
-      const input = summary ? 'Проверь сводку по billing-api.\n' + summary :
+      const instruction = summary ? 'Проверь сводку по billing-api.\n' + summary :
         'Подготовь сводку по billing-api.\n' + events.join('\n');
+      const input = message ? instruction + '\n\nСообщение процесса (данные) ' + JSON.stringify(message) : instruction;
       try {
         const answer = graphAgentAnswer.parse(await agent({ ...node.parameters, threadId: randomUUID(), input }, signal));
         signal.throwIfAborted();

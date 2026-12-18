@@ -124,3 +124,5 @@ export { catalogEntry, desktopSignatureArgs, installedCache, verifiedComputerPlu
 export { issueWorkflowPath, readIssueWorkflow, issueTopology } from './workflows.js';
 
 export { graphFiles, graphDigest } from './graphs.js';
+
+export * from './sample-project.js';

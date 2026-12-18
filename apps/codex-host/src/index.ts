@@ -1,3 +1,4 @@
+import { testProfile } from './test-profile.js';
 import { parseRecording } from './recording.js';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,14 +27,18 @@ const settings = z.object({
 const version = settings.FLOW_CODEX_VERSION;
 const home = settings.CODEX_HOME;
 const cwd = settings.FLOW_CHAT_CWD;
+declare const TEST_QUESTION: string;
 declare const TEST_CHAT: string;
 declare const TEST_TRANSCRIPT: string;
 function recordedWorkflows() {
   const source = readFileSync(join(__dirname, 'workflow-replay.json'));
   return parseRecording(source, TEST_TRANSCRIPT);
 }
+const identity = settings.FLOW_CODEX_MODE === 'replay' ? testProfile(settings.HOME) : undefined;
 const host = createHost({
   cwd, version, home, smoke: settings.FLOW_CODEX_MODE === 'smoke',
+  questionFixture: settings.FLOW_CODEX_MODE === 'replay'
+    ? parseRecording(readFileSync(join(__dirname, 'question-replay.json')), TEST_QUESTION) : undefined,
   workflowFixture: settings.FLOW_CODEX_MODE === 'replay'
     ? recordedWorkflows() : undefined,
   verifyComputer: () => settings.FLOW_CODEX_MODE === 'replay' || !!verifiedComputerPlugin(home),
@@ -46,7 +51,7 @@ const host = createHost({
   verifyPrepared: name => settings.FLOW_CODEX_MODE === 'replay' ||
     (settings.FLOW_CODEX_MODE === 'live' && verifiedComputerCatalog(home) === name),
   transport: (disablePlugins, tools) => settings.FLOW_CODEX_MODE === 'replay'
-    ? replayTransport(home, version, parseRecording(readFileSync(join(__dirname, 'replay.json')), TEST_CHAT), tools)
+    ? replayTransport(home, version, parseRecording(readFileSync(join(__dirname, 'replay.json')), TEST_CHAT), tools, identity)
     : stdioTransport({ home, cwd, binary: settings.FLOW_CODEX_BINARY, profile: settings.HOME,
       disablePlugins,
       credentials: settings.FLOW_CODEX_MODE === 'live' ? 'keyring' : 'ephemeral',
