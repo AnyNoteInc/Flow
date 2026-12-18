@@ -45,3 +45,17 @@ export type ProfileCard = z.infer<typeof profileCard>;
 export type ProfileInfo = z.infer<typeof profileInfo>;
 export type SkillInfo = z.infer<typeof skillInfo>;
 export type ProfileDocument = z.infer<typeof profileDocument>;
+
+
+// Private boundary between the core and codex-host. No caller-provided file
+// paths, script bodies, credentials or attachment bytes travel in this packet.
+export const boundProfile = z.strictObject({
+  slot: z.uuid(), seal: digest, revision: digest, name: workflowKey, model: rolePreset.shape.model,
+  effort: rolePreset.shape.effort, sandbox: z.enum(['read-only', 'workspace-write']),
+  computerUse: z.boolean(), instructions: documentText, common: documentText,
+  servers: z.array(externalServerName).max(24),
+  skills: z.array(skillInfo.pick({ name: true, description: true }).extend({
+    revision: digest, requested: z.boolean(),
+  })).max(20),
+});
+export type BoundProfile = z.infer<typeof boundProfile>;

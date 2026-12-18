@@ -2,7 +2,8 @@ import type { ThreadMemory } from '@flow/shared';
 import { createHash, randomUUID } from 'node:crypto';
 import { inspectComputerUse, installComputerUse, type ComputerAction } from './computer.js';
 import { openThread, setThreadMemory, type WorkflowProfile } from './thread.js';
-import { realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Notification } from './protocol.js';
 import { RpcClient, CodexError, type Transport } from './rpc.js';
 
@@ -248,7 +249,18 @@ export class CodexSession {
         await bind(thread);
         checkCancelled();
       }
-      return this.runTurn(thread, text, onStarted);
+      const selected = workflow?.profile.skills ?? [];
+      if (selected.length > 20 || new Set(selected.map(skill => skill.name)).size !== selected.length)
+        throw new CodexError('unauthorized');
+      const skills = selected.map(({ name, path, digest }) => {
+        if (!/^[a-z][a-z0-9-]{0,39}$/.test(name) || path !== join(realpathSync(this.options.home), 'skills', name, 'SKILL.md') ||
+            realpathSync(path) !== path) throw new CodexError('unauthorized');
+        const file = lstatSync(path);
+        if (!file.isFile() || file.size > 65536 || file.nlink !== 1 ||
+            createHash('sha256').update(readFileSync(path)).digest('hex') !== digest) throw new CodexError('unauthorized');
+        return { name, type: 'skill' as const, path };
+      });
+      return this.runTurn(thread, text, skills, onStarted);
     } finally {
       if (this.starting.get(local) === starting) this.starting.delete(local);
     }
@@ -260,7 +272,7 @@ export class CodexSession {
     void this.rpc.call('thread/unsubscribe', { threadId }, 2500).catch(() => {});
   }
 
-  private runTurn(threadId: string, text: string, onStarted?: () => void) {
+  private runTurn(threadId: string, text: string, skills: { type: 'skill'; path: string; name: string }[], onStarted?: () => void) {
     return new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
         const current = this.active.get(threadId);
@@ -287,7 +299,7 @@ export class CodexSession {
         },
       };
       this.active.set(threadId, active);
-      void this.rpc.call('turn/start', { threadId, input: [{ type: 'text', text, text_elements: [] }] })
+      void this.rpc.call('turn/start', { threadId, input: [{ type: 'text', text, text_elements: [] }, ...skills] })
         .then(({ turn }) => {
           if (this.active.get(threadId) !== active) {
             void this.interrupt(threadId, turn.id).catch(() => {});

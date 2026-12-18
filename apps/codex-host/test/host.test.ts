@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import workflowFixture from './fixtures/workflow.json' with { type: 'json' };
@@ -266,4 +266,34 @@ it('does not confirm cancellation for a thread that has not been admitted', asyn
   await host.handle({ id: 'stop', method: 'cancel', threadId: randomUUID() });
   expect(post).toHaveBeenCalledWith(expect.objectContaining({ id: 'stop', type: 'fault', code: 'cancelUnconfirmed' }));
   await host.handle({ id: 'end', method: 'shutdown' });
+});
+
+it('passes a checked skill to a workflow turn only if explicitly requested by the role', async () => {
+  const { stageThreadSkills } = await import('@flow/config');
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-role-host-'));
+  const post = vi.fn();
+  const host = createHost({ home, cwd: home, version: 'test', post, transport: () => replayTransport(home, 'test', fixture),
+    workflowFixture: { turns: [{ input: 'Пример', answer: '{"report":"Без скилла"}',
+      withSkill: { name: 'check', answer: '{"report":"Прочитан скилл"}' } }] } });
+  try {
+    for (const requested of [true, false]) {
+      const slot = randomUUID();
+      const staged = stageThreadSkills(home, slot, [[
+        { path: 'skills/check', text: '', directory: true },
+        { path: 'skills/check/SKILL.md', text: '---\nname: check\ndescription: Example\n---\nPrivate instructions.', directory: false }]]);
+      const binding = { slot, seal: staged.seal, revision: '1'.repeat(64), name: 'analyst', model: 'fast',
+        effort: 'medium', sandbox: 'read-only', computerUse: false, instructions: 'Use approved inputs.', common: 'Check facts.',
+        servers: [], skills: [{ name: 'check', description: 'Example', revision: '2'.repeat(64), requested }] };
+      const task = { threadId: slot, role: 'analyst', model: 'fast', input: 'Пример', prompt: 'Сверь итог.', binding };
+      await host.handle({ method: 'graphAgent', id: slot, task });
+      expect(post.mock.lastCall![0]).toMatchObject({ type: 'graphAgent',
+        answer: { report: requested ? 'Прочитан скилл' : 'Без скилла', model: 'fast' } });
+      await host.handle({ method: 'graphAgent', id: slot, task: { ...task, role: 'developer' } });
+      expect(post.mock.lastCall![0]).toMatchObject({ type: 'fault' });
+      await host.handle({ method: 'graphAgent', id: slot, task: { ...task, effort: 'high' } });
+      expect(post.mock.lastCall![0]).toMatchObject({ type: 'fault' });
+      expect(JSON.stringify(post.mock.calls)).not.toContain('Private instructions');
+      staged.close();
+    }
+  } finally { await host.close(); await rm(home, { recursive: true, force: true }); }
 });

@@ -5,6 +5,7 @@ import { serverTrust, type ServerTrust } from './server-trust';
 import { projectWorkspaces, type ProjectWorkspaces } from './project-workspaces';
 import { prepareWorkspace } from '@flow/engine';
 import { maintenance } from './maintenance';
+import { roleBindings, type RoleBindings } from './role-bindings';
 import { profileService, type ProfileService } from './profiles';
 import { teamPackages, type TeamPackages } from './team-packages';
 import { processMemories } from './process-memory';
@@ -92,6 +93,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   let servers: ServerTrust | undefined;
   let teams: TeamPackages | undefined;
   let profiles: ProfileService | undefined;
+  let bindingsForRoles: RoleBindings | undefined;
   let external: ExternalTools | undefined;
   let projects: ProjectWorkspaces | undefined;
   let processes: Awaited<ReturnType<typeof createProcesses>> | undefined;
@@ -326,7 +328,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       policy: (role, name) => db.permissions.policy(role, name) ?? defaultPolicy(name),
       sensitive: value => redactor.containsSecret(value),
       current(subject) {
-        if (shutdown.exiting() || !agent?.activeSubject(subject)) return false;
+        if (shutdown.exiting() || !agent?.activeSubject(subject) || (subject.profileSlot && !bindingsForRoles?.live(subject))) return false;
         if (subject.runId) {
           const run = db.runs.get(subject.runId);
           return !!run.version && run.status === 'running' && run.workflowId === subject.workflowId;
@@ -377,7 +379,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       tools?.refresh();
       publish('config.changed', configReport());
     });
+    if (profiles && servers) bindingsForRoles = roleBindings(home, db, profiles, servers, redactor);
     if (servers) external = externalTools({
+      permits: bindingsForRoles?.permits,
       home, db, servers, owner: agent.owner, redactor,
       current: subject => !!agent?.activeSubject(subject) && !!gateway?.available() && !shutdown.exiting(),
       reviewed: ({ id, threadId, runId, role }, status) => logs.log('info', 'mcp.review.' + status, {
@@ -392,7 +396,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       agent.computerStatus, agent.openReplay,
       (task, signal, job) => job ? memories.execute(job.runId, task.role, context =>
         agent!.graphAgent({ ...task, context }, signal, job)) : agent!.graphAgent(task, signal),
-      () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories);
+      () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories, bindingsForRoles);
     if (shutdown.exiting()) return;
     upkeep.collect();
     engine = startEngine({

@@ -11,6 +11,7 @@ export const transcript = z.strictObject({
   turns: z.array(z.strictObject({
     input: z.string(), answer: z.string().min(1),
     memory: recordedMemory.optional(),
+    withSkill: z.strictObject({ name: z.string(), answer: z.string() }).optional(),
     withNote: z.strictObject({ text: z.string().min(1), answer: z.string().min(1) }).optional(),
     calls: z.array(mcpCall).max(24).optional(),
     comments: z.array(z.strictObject({
@@ -92,7 +93,8 @@ export function replayTransport(home: string, version: string, fixture: unknown,
         }
         case 'turn/start': {
           const { threadId, input } = z.object({
-            threadId: z.string(), input: z.array(z.object({ text: z.string() })),
+            threadId: z.string(), input: z.tuple([z.object({ text: z.string() })])
+              .rest(z.object({ type: z.literal('skill'), name: z.string(), path: z.string() })),
           }).parse(params);
           const turnId = randomUUID();
           respond({ turn: { id: turnId, status: 'inProgress' } });
@@ -125,7 +127,8 @@ export function replayTransport(home: string, version: string, fixture: unknown,
             stop(turnId);
             if (recorded && success) receive({ method: 'item/completed', params: {
               threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text: preferences.answer(threadId,
-                recorded.withNote && context.some(note => note.text === recorded.withNote!.text)
+                recorded.withSkill && input.some(item => 'name' in item && item.name === recorded.withSkill!.name)
+                  ? recorded.withSkill.answer : recorded.withNote && context.some(note => note.text === recorded.withNote!.text)
                   ? recorded.withNote.answer : recorded.answer, recorded.memory) },
             } });
             receive({ method: 'turn/completed', params: {

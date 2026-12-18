@@ -36,6 +36,7 @@ import { repositoryHandlers } from './repositories';
 import { mailWorkflow } from './mail-workflow';
 import type { MailFixture } from './mailbox';
 import { memoryTools } from './memory-tools';
+import type { RoleBindings } from './role-bindings';
 import type { ProcessMemories } from './process-memory';
 
 declare const QA_MAIL: MailFixture | null;
@@ -46,7 +47,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>,
   openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void,
   assist: (input: AssistantRequest) => Promise<AssistantReply>,
-  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void, account: WatchAccount & { sessionId: () => string | undefined }, revokeTools: () => void, memories: ProcessMemories) {
+  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void, account: WatchAccount & { sessionId: () => string | undefined }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings) {
   const replay = db.runs.mode === 'replay';
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
@@ -116,7 +117,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }, (ctx, node) => {
     if (!watches) throw new Error('Watch unavailable');
     watches.waits.register(ctx, node);
-  }, id => profiles.get(id), db.access.enabled);
+  }, id => profiles.get(id), db.access.enabled, bindings);
   const mail = catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
   const permitted = (run: ReturnType<typeof db.runs.get>) => mail?.matches(run) ? mail.permitted(run) : runPermitted(db, run);
@@ -189,7 +190,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
   });
   const editor = catalog && workflowEditor(home, runtime, catalog, redactor);
-  const tests = catalog && workflowTests({ home, catalog, history: db.graphs, runtime, presets, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT });
+  const tests = catalog && workflowTests({ home, catalog, history: db.graphs, runtime, presets, bindings, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT });
   const deploy = catalog && tests && workflowDeployments(db, catalog, tests, queue, (item, stage) => {
     publish('workflows.changed', item);
     logs.log(['failed', 'blocked'].includes(stage) ? 'warn' : 'info', 'workflow.' + stage, {

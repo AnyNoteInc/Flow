@@ -175,6 +175,7 @@ export const workflowValidation = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(false), reason: workflowTestFailure }),
 ]);
 export const workflowTestReport = workflowTestInput.extend({
+  profileRevision: digest.optional(),
   profiles: z.array(rolePreset.extend({ id: workflowKey, model: referenceName })).max(24).optional(),
   ok: z.literal(true), fixture: digest, finishedAt: z.iso.datetime(),
   executionId: z.string().regex(/^[1-9][0-9]{0,18}$/),

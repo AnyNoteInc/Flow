@@ -10091,6 +10091,9 @@
         "testId": {
           "$ref": "#/$defs/__schema243"
         },
+        "profileRevision": {
+          "$ref": "#/$defs/__schema77"
+        },
         "profiles": {
           "maxItems": 24,
           "type": "array",

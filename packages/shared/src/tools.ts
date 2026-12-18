@@ -20,7 +20,7 @@ export const mcpEndpoint = z.strictObject({ port: z.int().min(1).max(65535), tok
 export type McpEndpoint = z.infer<typeof mcpEndpoint>;
 const binding = z.strictObject({ session: z.uuid(), threadId: z.uuid() });
 export const toolSubject = binding.extend({
-  externalContext: z.boolean().optional(), area: z.literal('watch').optional(), account: key.optional(), role: toolRole, runId: z.uuid().optional(), workflowId: editableWorkflowId.optional(),
+  profileSlot: z.uuid().optional(), externalContext: z.boolean().optional(), area: z.literal('watch').optional(), account: key.optional(), role: toolRole, runId: z.uuid().optional(), workflowId: editableWorkflowId.optional(),
 }).refine(subject => !subject.area || (subject.role === 'chat' && !!subject.account))
   .refine(subject => subject.role === 'chat' ? !subject.runId && !subject.workflowId :
   subject.role === 'assistant' ? !subject.runId && !!subject.workflowId : !!subject.runId && !!subject.workflowId);

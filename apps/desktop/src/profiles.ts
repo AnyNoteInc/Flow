@@ -21,6 +21,7 @@ export function profileService(home: string, db: Storage, owner: (generation?: n
   teams: TeamPackages, redactor: Redactor, changed: () => void) {
   const pin = pinnedDirectory(home);
   const sensitive = redactor.containsSecret;
+  let damagedSlot = false;
   function user(generation?: number) {
     const value = owner(generation);
     if (!value || db.runs.mode !== 'replay') throw new Error('No training session');
@@ -49,6 +50,17 @@ export function profileService(home: string, db: Storage, owner: (generation?: n
       items.push({ files: [], info: { path: issue.path, origin, name, digest: fingerprint, kind } });
     }
 
+    // A whole unreadable directory can hide overrides of any name. Do not
+    // activate a broader definition until the source is safe to enumerate.
+    for (const issue of errors) {
+      const area = /^(?:repo\/([a-z0-9-]+)\/)?(agents|skills)$/.exec(issue.path);
+      if (!area) continue;
+      const blocked = area[2] === 'agents' ? 'profile' : 'skill';
+      for (const item of items) if (item.info.kind === blocked && (area[1] || item.info.origin.kind !== 'repo')) {
+        item.files = [];
+        item.info = { ...item.info, digest: sourceDigest('blocked/' + item.info.path) };
+      }
+    }
     const entries: Candidate[] = [];
     for (const kind of ['profile', 'skill'] as const) {
       const store = db.confirmations(actor, kind, project);
@@ -70,6 +82,14 @@ export function profileService(home: string, db: Storage, owner: (generation?: n
         entries.push({ item, row, ...parsed, saved: binding.saved });
       }
     }
+    const approved = new Set(entries.filter(item => item.row.kind === 'skill' &&
+      ['approved', 'plain'].includes(item.row.status)).map(item => item.row.name));
+    for (const entry of entries) if (entry.details?.kind === 'profile') {
+      const unavailable = entry.details.skills.filter(name => !approved.has(name));
+      if (unavailable.length) entry.row.note = 'Нет подтверждённого скилла · ' + unavailable.join(', ').slice(0, 250);
+    }
+    if (damagedSlot) errors.unshift({ path: 'state/codex/flow-threads', line: 1, retained: false,
+      message: 'Обнаружены лишние или изменённые файлы треда. Они изолированы и сохранены для проверки.' });
     return { errors: errors.slice(0, 200), entries };
   }
   function selected(input: ProfileRead) {
@@ -138,6 +158,6 @@ export function profileService(home: string, db: Storage, owner: (generation?: n
     'profiles.save': save,
     'profiles.review': decide,
   };
-  return { handlers, catalog, read, save, decide, user };
+  return { handlers, catalog, read, save, decide, user, damaged: () => { damagedSlot = true; } };
 }
 export type ProfileService = ReturnType<typeof profileService>;

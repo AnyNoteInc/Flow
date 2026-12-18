@@ -7,6 +7,7 @@ import {
   type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation,
 } from '@flow/shared';
 import { testedProfiles, expectedNode, localSummary, summaryFixture, TestFailure, type GraphAgent } from './summary';
+import type { RoleBindings } from './role-bindings';
 import type { WorkflowCatalog } from './workflow-catalog';
 
 interface Options {
@@ -16,6 +17,7 @@ interface Options {
   runtime: () => Runtime | undefined;
   agent: GraphAgent;
   presets?: () => Presets | undefined;
+  bindings?: RoleBindings;
   available?: (source: SourceKind) => boolean;
   transcript: string;
   timeout?: number;
@@ -77,11 +79,19 @@ export function workflowTests(options: Options) {
         options.available?.(node.parameters.source) === false)) return { ok: false, reason: 'unavailable' };
     return fixtures.validate(graph);
   }
+  function configuration(graph: WorkflowDocument) {
+    const settings = options.presets?.();
+    return options.bindings?.configuration(graph, settings) ?? { presets: settings, revision: undefined };
+  }
   function checked(target: WorkflowTestTarget) {
     const saved = history.tested(target.id, target.version);
     if (saved?.fixture !== fixtures.fixture) return null;
     const { graph } = catalog.version(target.id, target.version.revision);
-    return isDeepStrictEqual(saved.profiles ?? testedProfiles(graph), testedProfiles(graph, options.presets?.())) ? saved : null;
+    try {
+      const next = configuration(graph);
+      return saved.profileRevision === next.revision &&
+        isDeepStrictEqual(saved.profiles ?? testedProfiles(graph), testedProfiles(graph, next.presets)) ? saved : null;
+    } catch { return null; }
   }
   function current(input: WorkflowTestInput) {
     const { draft, applied } = catalog.get(input.id);
@@ -99,16 +109,19 @@ export function workflowTests(options: Options) {
       const validation = validate(document.graph);
       if (!validation.ok) return validation;
       history.forgetTest(input.id, input.version);
-      const snapshot = options.presets?.();
+      const { presets: snapshot, revision: profileRevision } = configuration(document.graph);
       const profiles = testedProfiles(document.graph, snapshot);
-      const guard = testPlan(input, document, options.agent, signal, snapshot);
+      const agent = options.bindings?.forGraph(options.agent, document.graph, profileRevision) ?? options.agent;
+      const guard = testPlan(input, document, agent, signal, snapshot);
       plan = guard;
       const execution = await withLab(runtime, join(options.home, 'state', 'n8n'), signal,
         api => executeDraft(api, document.graph, input.testId, id => guard.bind(api, id)), guard.perform);
       signal.throwIfAborted();
       current(input);
-      if (!isDeepStrictEqual(profiles, testedProfiles(document.graph, options.presets?.()))) throw new TestFailure('stale');
-      const report = workflowTestReport.parse({ ok: true, profiles, ...input, ...plan.finish(execution),
+      const final = configuration(document.graph);
+      if (profileRevision !== final.revision || !isDeepStrictEqual(profiles, testedProfiles(document.graph, final.presets)))
+        throw new TestFailure('stale');
+      const report = workflowTestReport.parse({ ok: true, profiles, ...(profileRevision && { profileRevision }), ...input, ...plan.finish(execution),
         fixture: fixtures.fixture, finishedAt: new Date().toISOString() });
       check?.();
       history.recordTest(report);

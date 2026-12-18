@@ -78,7 +78,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (accepted.size >= 100) accepted.clear();
     accepted.set(thread, target);
   }
-  type Scope = Pick<ToolSubject, 'role' | 'workflowId' | 'runId' | 'area' | 'externalContext'>;
+  type Scope = Pick<ToolSubject, 'role' | 'workflowId' | 'runId' | 'area' | 'externalContext' | 'profileSlot'>;
   const contexts = new Map<string, { session: string; scope: Scope; access?: ReturnType<ToolAuthority['issue']> }>();
   function activeSubject(subject: ToolSubject) {
     return !!worker && !closing && !changingAuth && account.available && mode === 'replay' &&
@@ -521,7 +521,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     signal.addEventListener('abort', abort, { once: true });
     try {
       const reply = await invoke({ method: 'graphAgent', task }, job ? 100_000 : 20_000, undefined, job && {
-        ...job, role: task.role, externalContext: task.context?.some(row => row.source.external === 'yes'),
+        ...job, role: task.role, profileSlot: task.binding?.slot, externalContext: task.context?.some(row => row.source.external === 'yes'),
       });
       signal.throwIfAborted();
       if (reply.type !== 'graphAgent' || redactor.containsSecret(reply.answer.report)) { abort(); throw new Error('Graph agent failed'); }

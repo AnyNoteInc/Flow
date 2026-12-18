@@ -57,7 +57,7 @@ export function testedProfiles(graph: WorkflowDocument, presets: Presets = defau
   return graph.nodes.flatMap(node => node.type === 'agent' ? [effectiveProfile(node, presets)] : []);
 }
 
-export function localSummary(agent: GraphAgent, message?: string, presets: Presets = defaultPresets) {
+export function localSummary(agent: GraphAgent, message?: string, presets: Presets = defaultPresets, atStart?: () => Presets) {
   let events: string[] | undefined;
   let summary: string | undefined;
   let channel: string | undefined;
@@ -77,7 +77,7 @@ export function localSummary(agent: GraphAgent, message?: string, presets: Prese
         'Подготовь сводку по billing-api.\n' + events.join('\n');
       const input = message ? instruction + '\n\nСообщение процесса (данные) ' + JSON.stringify(message) : instruction;
       try {
-        const { model, effort, instruction: guidance } = effectiveProfile(node, presets);
+        const { model, effort, instruction: guidance } = effectiveProfile(node, atStart?.() ?? presets);
         const answer = graphAgentAnswer.parse(await agent({ ...node.parameters, model, effort,
           instruction: guidance, threadId: randomUUID(), input }, signal));
         signal.throwIfAborted();

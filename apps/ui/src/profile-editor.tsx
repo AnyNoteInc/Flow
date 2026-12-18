@@ -113,7 +113,7 @@ function Browser({ generation, project }: { generation: number; project?: string
       {!project && !draft && <><Button disabled={busy} onClick={() => create('profile')}>Новый профиль</Button>
         <Button disabled={busy} onClick={() => create('skill')}>Новый скилл</Button></>}
     </div>
-    {list?.errors.filter(row => /(?:agents|skills)\//.test(row.path)).map((row, i) =>
+    {list?.errors.filter(row => /(?:agents|skills)\//.test(row.path) || row.path === 'state/codex/flow-threads').map((row, i) =>
       <p key={i} role="alert"><code>{row.path}</code> · Строка {row.line}. {row.message}</p>)}
     {error && <p role="alert">{error} <Button variant="text" onClick={() => { fail(''); refresh(n => n + 1) }}>Обновить</Button></p>}
     {message && <p role="status">{message}</p>}

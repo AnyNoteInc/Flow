@@ -2,7 +2,10 @@ import { realpathSync } from 'node:fs';
 import type { RolePreset, ThreadMemory } from '@flow/shared';
 import { CodexError, type RpcClient } from './rpc.js';
 
-export interface WorkflowProfile { model: string; developerInstructions: string; effort?: RolePreset['effort'] }
+export interface WorkflowProfile {
+  model: string; developerInstructions: string; effort?: RolePreset['effort'];
+  skills?: { name: string; path: string; digest: string }[];
+}
 export type ThreadKind = 'chat' | 'workflow' | 'smoke';
 
 export async function setThreadMemory(rpc: RpcClient, threadId: string, enabled: boolean) {

@@ -88,7 +88,8 @@ export const protocol = {
   'turn/start': {
     input: z.strictObject({
       threadId: id,
-      input: z.array(z.strictObject({ type: z.literal('text'), text: id, text_elements: z.array(z.never()) })).length(1),
+      input: z.tuple([z.strictObject({ type: z.literal('text'), text: id, text_elements: z.array(z.never()) })])
+        .rest(z.strictObject({ type: z.literal('skill'), name: id, path: id })).refine(items => items.length <= 21),
     }),
     output: z.object({ turn }),
   },

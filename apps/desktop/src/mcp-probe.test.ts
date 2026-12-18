@@ -71,6 +71,8 @@ it('checks pinned app-server messages and isolates two recorded threads through 
   const experimental = ajv.compile(memory.request);
   const control = (method: string, params?: unknown) => validate({ id: 1, method, ...(params !== undefined ? { params } : {}) });
   expect(control('config/mcpServer/reload')).toBe(true);
+  expect(control('turn/start', { threadId: randomUUID(), input: [{ type: 'text', text: 'Test', text_elements: [] },
+    { type: 'skill', name: 'example', path: join(home, 'skills/example/SKILL.md') }] })).toBe(true);
   expect(control('mcpServer/tool/call', { server: 'flow', tool: 'search' })).toBe(false);
   const [left, right] = await Promise.all([upstream('docs'), upstream('tasks')]);
   let docs = true, extra = false, supported = true;

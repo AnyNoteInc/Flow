@@ -16,6 +16,7 @@ interface Options {
   home: string; db: Storage; servers: ServerTrust; redactor: Redactor;
   owner: (generation?: number) => string | undefined;
   current: (subject: ToolSubject) => boolean;
+  permits?: (subject: ToolSubject, card: ServerCard) => boolean;
   reviewed: (entry: { id: string; threadId: string; runId?: string; role: ToolRole },
     status: 'approved' | 'rejected' | 'expired') => void;
   changed: () => void;
@@ -85,6 +86,7 @@ export function externalTools(options: Options) {
     const actor = subject.account;
     if (!actor || db.runs.mode !== 'replay' || actor !== owner() || !current(subject)) return 'deny';
     const id = project(subject);
+    if (options.permits && !options.permits(subject, card)) return 'deny';
     const currentCard = selected(servers.scan(actor).items, id).find(row => row.path === card.path);
     if (!currentCard || currentCard.status !== 'approved' || !isDeepStrictEqual(currentCard, card)) return 'deny';
     if ((card.server.projects.length && (!id || !card.server.projects.includes(id))) ||
