@@ -90,6 +90,28 @@ test('UI prefers fresh notifications, scopes errors to the matching request and 
     await page.getByText('Не удалось загрузить выбранный прогон.').waitFor();
     await page.getByText('Не удалось прочитать историю прогонов.').waitFor({ state: 'hidden' });
     assert.equal(await page.locator('.run-detail').count(), 0);
+
+    const line = {
+      session: randomUUID(), seq: 1, ts: now, source: 'core', level: 'info', run: run.id,
+      msg: 'Новое событие', event: 'test.recovered', data: { stepId: '\ud800' },
+    };
+    await desktop.evaluate(({ ipcMain }, line) => {
+      ipcMain.removeHandler('logs.query');
+      let fail = true;
+      ipcMain.handle('logs.query', () => {
+        if (!fail) return { ok: true, value: [line] };
+        fail = false;
+        return { ok: false };
+      });
+    }, line);
+    await go('Журналы');
+    await page.getByText('Не удалось прочитать журнал.').waitFor();
+    await notify('log.append', { ...line, msg: 'Запоздалое событие', seq: 2 });
+    await page.getByRole('button', { name: 'Повторить', exact: true }).click();
+    const event = page.getByRole('link', { name: line.msg });
+    await event.waitFor();
+    assert.equal(await event.getAttribute('href'), '#/processes?run=' + run.id);
+    assert.equal(await page.getByText('Запоздалое событие').count(), 0);
   } finally {
     await desktop?.close();
     await rm(home, { recursive: true, force: true, maxRetries: 3 });

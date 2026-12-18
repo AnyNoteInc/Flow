@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
 import type { InboxDecision, InboxItem, RunSummary, Verification } from '@flow/shared'
-import { Activity, ArrowRight, Check, CheckCircle2, Clock, GitBranch, Inbox as InboxIcon,
+import { Activity, ArrowRight, Check, CheckCircle2, Clock, GitBranch, Inbox as InboxIcon, Logs,
   Monitor, SquarePen } from './icons'
 import { ConfigPanel } from './config'
 import { Drafts } from './delivery'
@@ -217,7 +217,10 @@ function ChangeCard({ item, onResult }: { item: InboxItem; onResult: (message: s
       </footer>
     </>}
     {error && <p role="alert">Не удалось сохранить решение. Обновите карточку, проверьте снимки и удалите из текста ключи доступа.</p>}
-    <a className="run-link" href={runLink(item.runId)}>Открыть прогон <ArrowRight size={16} /></a>
+    <div className="run-links">
+      <a className="run-link" href={runLink(item.runId)}>Открыть прогон <ArrowRight size={16} /></a>
+      <a className="run-link" href={runLink(item.runId) + '&tab=log'}><Logs size={18} />Журнал</a>
+    </div>
   </article>
 }
 

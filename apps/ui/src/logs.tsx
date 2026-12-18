@@ -1,85 +1,99 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, Chip, Field } from '@flow/design-system'
 import type { LogLine, LogSource } from '@flow/shared'
-import { Activity, Search } from './icons'
+import { Activity, ArrowRight, Search, Tune } from './icons'
+import { logKey, observeLog, type LogPage } from './log-feed'
 import './logs.css'
 
 const levels = {
   trace: 'Трассировка', debug: 'Отладка', info: 'Информация',
   warn: 'Предупреждение', error: 'Ошибка', fatal: 'Критическая ошибка',
 } as const
+const groups = { session: 'Прошлые сеансы', run: 'Прогоны', thread: 'Треды Codex' }
+const emitters = {
+  core: 'Ядро', engine: 'Движок', 'codex-host': 'Codex', n8n: 'n8n',
+  connectors: 'Подключения', 'mcp-gateway': 'Сервер MCP',
+}
 
 function dateTime(ts: string) {
   return new Date(ts).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'medium' })
 }
 
-function merge(first: LogLine[], second: LogLine[]) {
-  const rows = new Map([...first, ...second].map(line => [line.seq ?? line.ts + line.event, line]))
-  return [...rows.values()].sort((a, b) => (b.seq ?? 0) - (a.seq ?? 0))
+function JournalOptions({ entries }: { entries: LogSource[] }) {
+  return <>
+    <option value="current">Текущий сеанс</option>
+    {Object.entries(groups).map(([kind, title]) => {
+      const items = entries.filter(item => item.kind === kind).slice(kind === 'session' ? 1 : 0)
+      return items.length > 0 && <optgroup key={kind} label={title}>
+        {items.map(item => <option key={item.id} value={kind + ':' + item.id}>
+          {item.updatedAt && dateTime(item.updatedAt)} · {item.id.slice(0, 8)}
+        </option>)}
+      </optgroup>
+    })}
+  </>
 }
 
-export function Logs() {
-  const [sessions, setSessions] = useState<LogSource[]>([])
-  const [source, setSource] = useState('current')
+function EventRow({ line, inThread }: { line: LogLine; inThread: boolean }) {
+  const step = line.data?.stepId
+  const validStep = typeof step === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(step)
+  const link = line.run && '#/processes?run=' + line.run + (validStep ? '&step=' + step : '')
+  return <li>
+    <time dateTime={line.ts}>{dateTime(line.ts)}</time>
+    <span className="log-level" data-level={line.level}>{levels[line.level]}</span>
+    <div>
+      {link ? <a href={link} className="log-event">{line.msg}<ArrowRight size={16} /></a> : <strong>{line.msg}</strong>}
+      <code>{line.source} · {line.event}</code>
+      {line.thread && !inThread && <a className="thread-link" href={'#/logs?thread=' + line.thread}>
+        Тред Codex · {line.thread.slice(0, 8)}
+      </a>}
+      {line.data && <details><summary>Подробности</summary><pre>{JSON.stringify(line.data, null, 2)}</pre></details>}
+    </div>
+  </li>
+}
+
+export function Logs({ run, thread }: { run?: string; thread?: string }) {
+  const [selected, choose] = useState(thread ? 'thread:' + thread : 'current')
   const [level, setLevel] = useState<LogLine['level'] | ''>('')
   const [search, setSearch] = useState('')
+  const [expanded, expand] = useState(false)
+  const [repo, setRepo] = useState('')
+  const [workflowId, setWorkflow] = useState('')
+  const [emitter, setEmitter] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [lines, setLines] = useState<LogLine[]>([])
+  const [page, setPage] = useState<LogPage>({ lines: [], more: false, sources: [] })
   const [limit, setLimit] = useState(300)
   const api = window.flow
+  const kind = run || selected.startsWith('run:') ? 'run' : selected.startsWith('thread:') ? 'thread' : 'session'
+  const source = run ?? selected.slice(selected.indexOf(':') + 1)
+  const extras = [repo.trim(), workflowId, emitter].filter(Boolean).length
+  const live = source === 'current' || kind !== 'session'
   useEffect(() => {
     if (!api) return
-    let active = true
     setStatus('loading')
-    setLines([])
-    const live: LogLine[] = []
-    const needle = search.trim().toLowerCase()
-    let loading = true
-    const stop = source === 'current' ? api.on('log.append', line => {
-      if (level && line.level !== level) return
-      if (needle && !JSON.stringify(line).toLowerCase().includes(needle)) return
-      if (loading) live.push(line)
-      else setLines(previous => merge([line], previous).slice(0, limit))
-    }) : undefined
-    const timer = setTimeout(async () => {
-      try {
-        const list = await api.logs.list({ kind: 'session' })
-        const batch: LogLine[] = []
-        while (active && batch.length < limit) {
-          const last = batch.at(-1)?.seq
-          const rows = await api.logs.query({
-            source, text: needle || undefined, level: level || undefined, cursor: last ? String(last) : undefined,
-          })
-          batch.push(...rows)
-          if (rows.length < 300 || !rows.at(-1)?.seq || last === rows.at(-1)?.seq) break
-        }
-        if (!active) return
-        setSessions(list)
-        setLines(merge(live, batch).slice(0, limit))
-        setStatus('ready')
-      } catch {
-        if (active) setStatus('error')
-      } finally {
-        loading = false
-      }
-    }, needle ? 150 : 0)
-    return () => { active = false; clearTimeout(timer); stop?.() }
-  }, [api, source, level, search, attempt, limit])
+    return observeLog(api, {
+      kind, source, level: level || undefined, emitter: emitter || undefined, text: search.trim() || undefined,
+      repo: repo.trim() || undefined, workflowId: workflowId || undefined,
+    }, limit, !run, result => { setPage(result); setStatus('ready') }, () => setStatus('error'))
+  }, [api, kind, source, run, level, emitter, search, repo, workflowId, attempt, limit])
+
+  function resetFilters() {
+    setSearch(''); setLevel(''); setRepo(''); setWorkflow(''); setEmitter(''); setLimit(300)
+  }
 
   if (!api) return <Card>Журналы доступны в настольном приложении «Поток».</Card>
+  const Frame = run ? 'section' : Card
   return (
-    <Card className="log-book">
-      <header>
-        <h2>События приложения</h2>
-        {source === 'current' && status === 'ready' && <Chip><Activity size={14} aria-hidden />В реальном времени</Chip>}
-      </header>
+    <Frame className="log-book" aria-label={run ? 'Журнал прогона' : 'Журналы приложения'}>
+      <div className="log-title">
+        {run ? <h3>События прогона</h3> : <h2>{kind === 'thread' ? 'Тред Codex' :
+          kind === 'run' ? 'События прогона' : 'События приложения'}</h2>}
+        {live && status === 'ready' && <Chip><Activity size={15} aria-hidden />В реальном времени</Chip>}
+      </div>
       <div className="log-filters">
-        <select aria-label="Сеанс" value={source} onChange={event => { setSource(event.target.value); setLimit(300) }}>
-          <option value="current">Текущий сеанс</option>
-          {sessions.slice(1).map(item =>
-            <option key={item.id} value={item.id}>{item.updatedAt && dateTime(item.updatedAt)} · {item.id.slice(0, 6)}</option>)}
-        </select>
+        {!run && <select aria-label="Журнал" value={selected} onChange={event => { choose(event.target.value); setLimit(300) }}>
+          <JournalOptions entries={page.sources} />
+        </select>}
         <select aria-label="Уровень события" value={level} onChange={event => {
           setLevel(event.target.value as LogLine['level'] | ''); setLimit(300)
         }}>
@@ -87,29 +101,38 @@ export function Logs() {
           {Object.entries(levels).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
         </select>
         <label>
-          <Search size={17} aria-hidden />
-          <Field type="search" aria-label="Поиск по журналу" placeholder="Поиск по журналу" value={search}
+          <Search size={18} aria-hidden />
+          <Field type="search" aria-label="Поиск по журналу" placeholder="Поиск по журналу" value={search} maxLength={512}
             onChange={event => { setSearch(event.target.value); setLimit(300) }} />
         </label>
+        <Button variant={expanded || extras ? 'tonal' : 'secondary'} aria-expanded={expanded} onClick={() => expand(!expanded)}>
+          <Tune size={20} />Фильтры{extras > 0 && ' · ' + extras}
+        </Button>
       </div>
+      {expanded && <div className="log-filters">
+        <select aria-label="Источник события" value={emitter} onChange={event => { setEmitter(event.target.value); setLimit(300) }}>
+          <option value="">Все источники</option>
+          {Object.entries(emitters).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+        </select>
+        {!run && <select aria-label="Процесс" value={workflowId} onChange={event => { setWorkflow(event.target.value); setLimit(300) }}>
+          <option value="">Все процессы</option>
+          <option value="sentry-fix">Разбор ошибок</option>
+          <option value="engine-check">Проверка движка</option>
+        </select>}
+        <Field aria-label="Репозиторий" placeholder="Репозиторий" value={repo} maxLength={256}
+          onChange={event => { setRepo(event.target.value); setLimit(300) }} />
+        <Button variant="text" onClick={resetFilters}>Сбросить</Button>
+      </div>}
       {status === 'loading' && <p role="status">Загружаем события…</p>}
       {status === 'error' && <div role="alert">
         <p>Не удалось прочитать журнал.</p><Button onClick={() => setAttempt(attempt + 1)}>Повторить</Button>
       </div>}
-      {status === 'ready' && (!lines.length ? <p role="status">Нет событий по выбранным фильтрам.</p> : (
+      {status === 'ready' && (!page.lines.length ? <p role="status">Нет событий по выбранным фильтрам.</p> : (
         <ol>
-          {lines.map(line =>
-            <li key={line.seq ?? line.ts + line.event}>
-              <time dateTime={line.ts}>{dateTime(line.ts)}</time>
-              <span className="log-level" data-level={line.level}>{levels[line.level]}</span>
-              <div>
-                <strong>{line.msg}</strong><code>{line.source} · {line.event}</code>
-                {line.data && <details><summary>Подробности</summary><pre>{JSON.stringify(line.data, null, 2)}</pre></details>}
-              </div>
-            </li>)}
+          {page.lines.map(line => <EventRow key={logKey(line)} line={line} inThread={kind === 'thread'} />)}
         </ol>
       ))}
-      {lines.length >= limit && <Button onClick={() => setLimit(limit + 300)}>Показать более ранние события</Button>}
-    </Card>
+      {status === 'ready' && page.more && <Button onClick={() => setLimit(limit + 300)}>Показать более ранние события</Button>}
+    </Frame>
   )
 }

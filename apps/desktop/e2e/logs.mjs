@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { launch } from './support/launch.mjs';
+
+async function persisted(home, folder, id) {
+  const text = await readFile(join(home, 'logs', folder, id + '.jsonl'), 'utf8');
+  assert.ok(!/Bearer |"signature"|resumeToken|preventDuplicateCharge|data:image|iVBORw0KGgo|"\[скрыто\]"(?=,"event")/i.test(text));
+  return text.trimEnd().split('\n').map(line => JSON.parse(line));
+}
+
+test('run journal follows approval and links every step, real thread ID and session without leaking the evidence', {
+  timeout: 135_000,
+}, async () => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-journal-'));
+  let desktop;
+  try {
+    desktop = await launch(home, { engine: true, sentry: true });
+    const page = await desktop.firstWindow();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.name));
+    page.setDefaultTimeout(12_000);
+    const card = page.getByRole('article', { name: 'Повторная оплата' });
+    await card.waitFor({ timeout: 60_000 });
+    const [{ runId, id, version, digest }] = await page.evaluate(() => window.flow.inbox.list({ status: 'pending' }));
+    await card.getByRole('link', { name: 'Журнал' }).click();
+    const book = page.getByRole('region', { name: 'Журнал прогона' });
+    await book.getByText('core · inbox.new', { exact: true }).waitFor();
+    await book.getByText('engine · step.develop.completed', { exact: true }).first().waitFor();
+    await book.getByText('В реальном времени').waitFor();
+    assert.equal(await book.getByText('Прогон завершён', { exact: true }).count(), 0);
+    await page.evaluate(command => window.flow.inbox.decide(command), { id, version, digest, decision: 'approve' });
+    await book.getByText('engine · run.completed', { exact: true }).waitFor({ timeout: 45_000 });
+    const detail = await page.evaluate(key => window.flow.runs.get(key), runId);
+    assert.equal(detail.status, 'completed');
+    const events = await page.evaluate(run => window.flow.logs.query({ kind: 'run', source: run, run }), runId);
+    const lines = await persisted(home, 'runs', runId);
+    assert.equal(events.length, lines.length);
+    assert.equal(events.length, await book.locator('li').count());
+    assert.ok(events.every(line => line.run === runId && line.thread !== '[скрыто]'));
+    assert.ok(lines.some(line => !Object.hasOwn(line, 'thread')));
+    for (const step of detail.steps) {
+      assert.ok(events.some(line => line.data?.stepId === step.id && line.event === 'step.' + step.kind + '.' + step.status),
+        'Missing final event for ' + step.kind);
+      if (!['develop', 'review'].includes(step.kind)) continue;
+      assert.ok(step.threadId);
+      const thread = await persisted(home, 'codex', step.threadId);
+      assert.ok(thread.every(line => line.thread === step.threadId && line.run === runId));
+      assert.ok(thread.some(line => line.event === 'codex.turn.completed'));
+      assert.ok(thread.some(line => line.data?.stepId === step.id));
+    }
+
+    await book.getByRole('button', { name: 'Фильтры' }).click();
+    await book.getByLabel('Источник события').selectOption('codex-host');
+    await book.getByLabel('Репозиторий').fill(detail.event.project);
+    await book.getByRole('searchbox').fill('turn.completed');
+    await book.getByText('codex-host · codex.turn.completed').first().waitFor();
+    assert.equal(await book.locator('li').count(), events.filter(line => line.event === 'codex.turn.completed').length);
+    await book.getByLabel('Уровень события').selectOption('fatal');
+    await book.getByText('Нет событий по выбранным фильтрам.').waitFor();
+    await book.getByRole('button', { name: 'Сбросить' }).click();
+    const row = book.locator('li').filter({ hasText: 'engine · step.review.completed' }).first();
+    await row.getByRole('link', { name: /Тред Codex/ }).click();
+    const select = page.getByRole('combobox', { name: 'Журнал' });
+    await page.getByRole('heading', { name: 'Тред Codex', exact: true }).waitFor();
+    await page.getByText('engine · step.review.completed').first().waitFor();
+    const last = detail.steps.filter(step => step.kind === 'review').at(-1);
+    assert.equal(await select.inputValue(), 'thread:' + last.threadId);
+    await select.selectOption('run:' + runId);
+    await page.getByText('engine · run.completed').waitFor();
+    await page.locator('.log-book li').filter({ hasText: 'engine · step.review.completed' })
+      .first().locator('.log-event').click();
+    await page.locator('.run-steps li[aria-current=step]').getByText('Ревью', { exact: true }).waitFor();
+    assert.equal(new URL(page.url()).hash, '#/processes?run=' + runId + '&step=' + last.id);
+    await page.getByRole('navigation', { name: 'Прогон' }).getByRole('link', { name: 'Журнал' }).click();
+    await book.getByText('engine · run.completed').waitFor();
+    await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(860, 600));
+    await page.waitForFunction(() => window.innerWidth <= 860);
+    assert.ok(await book.evaluate(element => element.scrollWidth <= element.clientWidth));
+    assert.deepEqual(errors, []);
+  } finally {
+    await desktop?.close();
+    await rm(home, { recursive: true, force: true, maxRetries: 3 });
+  }
+});

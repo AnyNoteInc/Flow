@@ -15,6 +15,7 @@ import HouseSvg from '@material-symbols/svg-400/rounded/home.svg?raw'
 import HouseFillSvg from '@material-symbols/svg-400/rounded/home-fill.svg?raw'
 import InboxSvg from '@material-symbols/svg-400/rounded/inbox.svg?raw'
 import InboxFillSvg from '@material-symbols/svg-400/rounded/inbox-fill.svg?raw'
+import TuneSvg from '@material-symbols/svg-400/rounded/tune.svg?raw'
 import LogsSvg from '@material-symbols/svg-400/rounded/article.svg?raw'
 import LogsFillSvg from '@material-symbols/svg-400/rounded/article-fill.svg?raw'
 import MessageSquareSvg from '@material-symbols/svg-400/rounded/chat_bubble.svg?raw'
@@ -89,6 +90,7 @@ export const GitBranch = symbol(GitBranchSvg, GitBranchFillSvg)
 export const House = symbol(HouseSvg, HouseFillSvg)
 export const Inbox = symbol(InboxSvg, InboxFillSvg)
 export const Logs = symbol(LogsSvg, LogsFillSvg)
+export const Tune = symbol(TuneSvg)
 export const MessageSquare = symbol(MessageSquareSvg, MessageSquareFillSvg)
 export const MessagesSquare = symbol(MessagesSquareSvg, MessagesSquareFillSvg)
 export const Plug = symbol(PlugSvg, PlugFillSvg)

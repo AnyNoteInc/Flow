@@ -94,3 +94,17 @@
   .screen-control { flex-direction: row; align-items: center; justify-content: space-between; }
   .screen-control button { flex: none; }
 }
+
+.process-workspace[data-journal=true] { grid-template-columns: minmax(0, 1fr); }
+.run-tabs { display: flex; gap: 4px; margin-block: 12px 20px; border-bottom: 1px solid var(--border-light); }
+.run-tabs a {
+  display: grid; place-items: center; padding: 0 20px; min-height: 46px; position: relative;
+  color: var(--secondary); font: var(--label-large); text-decoration: none; border-radius: 12px 12px 0 0;
+}
+.run-tabs a:hover { background: var(--fill-hover); }
+.run-tabs a[aria-current] { color: var(--accent-text); }
+.run-tabs a[aria-current]::after {
+  content: ""; position: absolute; bottom: -1px; inset-inline: 12px; background: currentColor;
+  height: 3px; border-radius: 4px 4px 0 0;
+}
+.run-steps li[aria-current] { background: var(--fill-selected); border-radius: var(--radius-medium); padding-inline: 10px; }

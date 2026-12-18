@@ -30,10 +30,11 @@ export function App() {
   const hash = useSyncExternalStore(subscribe, () => window.location.hash)
   const route: Route = resolveRoute(hash)
   const params = new URLSearchParams(hash.split('?')[1])
+  const thread = params.get('thread') ?? undefined
   useEffect(() => {
     document.title = `${route.label} · Поток`
     content.current?.scrollTo(0, 0)
-  }, [route])
+  }, [route, hash])
 
   return (
     <>
@@ -52,8 +53,9 @@ export function App() {
               <p>В этой версии можно настроить подключение Codex, открыть чат или посмотреть журнал.</p>
               <a href="#/chat">Открыть чат</a>
             </Card>}
-          {route.id === 'processes' && <Processes selected={params.get('run') ?? undefined} replay={account.account?.mode === 'replay'} />}
-          {route.id === 'logs' && <Logs />}
+          {route.id === 'processes' && <Processes selected={params.get('run') ?? undefined}
+            log={params.get('tab') === 'log'} step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} />}
+          {route.id === 'logs' && <Logs key={thread} thread={thread} />}
           {route.id === 'settings' && <Settings {...preferences} account={account.account} />}
           {route.id === 'chat' && <Chat {...account} />}
           {route.id === 'connections' && <Connections {...account} />}

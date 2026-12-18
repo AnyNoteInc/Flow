@@ -119,3 +119,7 @@
   .sample-start[data-full=true] { grid-template-columns: minmax(0, 1fr); }
   .sample-start[data-full=true] > div:nth-child(2) { display: flex; flex-wrap: wrap; }
 }
+
+
+.run-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; }
+.run-links .run-link { min-height: 40px; }

@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
 import { useEngine } from './engine-status'
 import { Sample } from './sample'
 import type { RunDetail, RunSummary, StepKind } from '@flow/shared'
+import { Logs } from './logs'
 import { DeliveryResult } from './delivery'
 import { AgentScreen } from './agent-screen'
 import { ArrowRight, CheckCircle2, CircleDashed, Spline, Square } from './icons'
@@ -100,7 +101,8 @@ function useHistory(requested?: string) {
     listFailed, detailFailed: !!current && current === detailFailed, retry: () => setAttempt(n => n + 1) }
 }
 
-export function Processes({ replay, selected }: { replay: boolean; selected?: string }) {
+interface ProcessProps { replay: boolean; selected?: string; log?: boolean; step?: string }
+export function Processes({ replay, selected, log, step: target }: ProcessProps) {
   const engine = useEngine()
   const { list, current, select, detail, listFailed, detailFailed, retry } = useHistory(selected)
   const [pending, setPending] = useState(false)
@@ -116,6 +118,13 @@ export function Processes({ replay, selected }: { replay: boolean; selected?: st
     } catch { setError(true) } finally { setPending(false) }
   }
   const focused = !!selected
+  const journal = focused && !!log
+  const screen = focused && detail && (!journal || detail.status === 'running')
+  const highlight = useRef<HTMLLIElement>(null)
+  const stepExists = detail?.steps.some(step => step.id === target)
+  useEffect(() => {
+    if (stepExists && !journal) highlight.current?.scrollIntoView({ block: 'nearest' })
+  }, [target, stepExists, journal])
   const selectRun = (run: RunSummary) => {
     if (run.workflowId === 'sentry-fix') window.location.hash = '#/processes?run=' + run.id
     else select(run.id)
@@ -146,7 +155,7 @@ export function Processes({ replay, selected }: { replay: boolean; selected?: st
       <Button onClick={retry}>Повторить</Button>
     </div>}
     {error && <p className="process-error" role="alert">Не удалось изменить состояние прогона. Проверьте подключение движка.</p>}
-    <div className="process-workspace" data-focused={focused}>
+    <div className="process-workspace" data-focused={focused} data-journal={journal && !screen}>
       {!focused && <Card className="run-list">
         <h2>Прогоны</h2>
         {!list.length && <p>История появится после первого запуска.</p>}
@@ -162,10 +171,16 @@ export function Processes({ replay, selected }: { replay: boolean; selected?: st
             <Button disabled={pending} onClick={() => void change(detail.id)} variant="text"><Square size={18} />Остановить</Button>}
         </header>
         <p>{detail.event.source === 'sentry' ? 'Sentry' : 'Вручную'} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
+        <nav className="run-tabs" aria-label="Прогон">
+          <a href={'#/processes?run=' + detail.id} aria-current={!journal ? 'page' : undefined}>Шаги</a>
+          <a href={'#/processes?run=' + detail.id + '&tab=log'} aria-current={journal ? 'page' : undefined}>Журнал</a>
+        </nav>
+        {journal ? <Logs key={detail.id} run={detail.id} /> : <>
         {detail.delivery && <DeliveryResult result={detail.delivery} />}
         {focused && <ProcessPath detail={detail} />}
         <ol className="run-steps">
-          {detail.steps.map(step => <li key={step.id} data-step={step.status}>
+          {detail.steps.map(step => <li key={step.id} data-step={step.status}
+            ref={step.id === target ? highlight : undefined} aria-current={step.id === target ? 'step' : undefined}>
             {step.status === 'completed' ? <CheckCircle2 size={22} /> : <CircleDashed size={22} />}
             <div><strong>{names[step.kind]}</strong>
               {step.summary && <p>{step.summary}</p>}
@@ -174,12 +189,13 @@ export function Processes({ replay, selected }: { replay: boolean; selected?: st
             <Badge status={step.status} />
           </li>)}
         </ol>
+        </>}
       </Card> : <Card className="empty">
         <div className="empty-art"><Spline size={44} /></div>
         <h2>{focused ? detailFailed ? 'Прогон недоступен' : 'Загружаем прогон…' : 'Пока нет прогонов'}</h2>
         {!focused && <p>Здесь будут видны шаги, время выполнения и результат.</p>}
       </Card>}
-      {focused && detail && <AgentScreen run={detail} key={detail.id} />}
+      {screen && detail && <AgentScreen run={detail} key={detail.id} />}
     </div>
   </>
 }
