@@ -30,13 +30,14 @@ interface Options {
   db: Storage;
   deploy: Pick<WorkflowDeployments, 'state' | 'enqueue'>;
   now?: () => number;
+  maintenance?: (time: number) => number | undefined;
   changed: () => void;
   failed: (workflowId: string) => void;
 }
 
 // Croner computes instants. A single wake-up in the core coordinates local
 // plans and never leaves a background timer for a stopped version.
-export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, failed }: Options) {
+export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, failed, maintenance }: Options) {
   const store = db.schedules;
   let timer: NodeJS.Timeout | undefined;
   let online = false;
@@ -66,11 +67,17 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, fa
   }
   function tick(woke = false) {
     clearTimeout(timer);
-    if (closed || asleep || !online) return;
+    if (closed || asleep || (!online && !maintenance)) return;
     const time = now();
     let delay = 60_000;
     let updated = false;
-    for (const plan of store.list()) {
+    if (maintenance) {
+      try {
+        const next = maintenance(time);
+        if (next !== undefined && next > time) delay = Math.min(delay, next - time);
+      } catch { failed('memory-cleanup'); }
+    }
+    for (const plan of online ? store.list() : []) {
       if (!plan.enabled || plan.nextAt === null) continue;
       if (plan.nextAt > time) { delay = Math.min(delay, plan.nextAt - time); continue; }
       try {
@@ -84,7 +91,7 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, fa
       } catch { failed(plan.workflowId); }
     }
     if (updated) changed();
-    if (!closed && !asleep && online) {
+    if (!closed && !asleep && (online || maintenance)) {
       timer = setTimeout(() => tick(), Math.max(10, delay));
       timer.unref();
     }
@@ -109,7 +116,7 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, fa
       tick();
     },
     connect() { online = true; tick(true); changed(); },
-    disconnect() { online = false; clearTimeout(timer); },
+    disconnect() { online = false; clearTimeout(timer); if (maintenance) tick(); },
     suspend() { asleep = true; clearTimeout(timer); },
     resume() { asleep = false; tick(true); },
     close() { closed = true; clearTimeout(timer); },

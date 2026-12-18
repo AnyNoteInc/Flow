@@ -47,10 +47,24 @@ export const memoryRef = z.strictObject({ id: memoryId, revision: digest });
 export const indexedMemory = z.strictObject({
   entry: memoryEntry, revision: digest, lastRun: z.uuid().nullable(), lastUsed: z.iso.datetime().nullable(),
 });
+// A cleanup thread sees aggregated findings only. It cannot provide a
+// filename, entry ID, destination, replacement contents or an approval.
+export const cleanupIssue = z.enum(['duplicate', 'conflict', 'expired', 'unused']);
+export const cleanupAdvice = z.strictObject({
+  reasons: z.strictObject({
+    duplicate: memoryText.max(150), conflict: memoryText.max(150),
+    expired: memoryText.max(150), unused: memoryText.max(150),
+  }),
+});
+export type CleanupIssue = z.infer<typeof cleanupIssue>;
+export const cleanupTarget = z.strictObject({
+  id: memoryId, operation: z.enum(['replace', 'forget']), before: memoryText, issue: cleanupIssue,
+  keep: z.strictObject({ id: memoryId, text: memoryText }).optional(),
+});
 export const memoryCandidate = z.strictObject({
   id: z.uuid(), proposal: memoryProposal, reason: memoryText.max(500),
   fileRevision: digest.nullable(), version: z.int().positive(), digest, createdAt: z.iso.datetime(),
-  target: z.strictObject({ id: memoryId, operation: z.enum(['replace', 'forget']), before: memoryText }).optional(),
+  target: cleanupTarget.optional(),
 });
 export const memoryUsage = z.strictObject({ thread: z.uuid(), run: z.uuid(), id: memoryId, revision: digest });
 export const processMemorySettings = z.strictObject({

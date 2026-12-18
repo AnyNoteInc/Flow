@@ -118,8 +118,11 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       const action = conflict ? 'conflict' : decision.decision;
       const now = Date.now();
       if (action === 'edit') {
+        if (card.target && (decision.text === card.target.before || decision.text === card.target.keep?.text))
+          throw new Error('No change');
         const previous = signature(card.proposal, card.target);
-        const next = signature({ ...card.proposal, text: decision.text! }, card.target);
+        const next = signature({ ...card.proposal, text: decision.text! },
+          card.target ? { ...card.target, operation: 'replace' } : undefined);
         if (previous !== next) {
           if (db.prepare('SELECT 1 FROM runtime.memory_candidates WHERE ' + base + ' AND fingerprint=?')
             .get(owner, mode, next)) return 'duplicate' as const;
@@ -138,7 +141,8 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       if (action === 'edit' || action === 'conflict') {
         const next = signed({ id, version: version + 1, createdAt: card.createdAt,
           proposal: { ...card.proposal, text: action === 'edit' ? decision.text! : card.proposal.text },
-          reason: card.reason, fileRevision: revision, target: card.target });
+          reason: card.reason, fileRevision: revision, target: card.target && action === 'edit' ?
+            { ...card.target, operation: 'replace' } : card.target });
         db.prepare('UPDATE runtime.memory_candidates SET card=? WHERE ' + key).run(JSON.stringify(next), owner, mode, id);
         db.prepare('UPDATE runtime.inbox_items SET version=version+1 WHERE id=?').run(id);
       } else {
@@ -149,6 +153,18 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       }
       audit(action, id, version, digest, actor);
       return action;
+    }).immediate();
+  }
+  function invalidateTarget(decision: Pick<MemoryDecision, 'id' | 'version' | 'digest'>) {
+    return db.transaction(() => {
+      const { id, version, digest, target, status } = get(decision.id);
+      if (status !== 'pending' || !target || digest !== decision.digest || version !== decision.version)
+        throw new Error('Changed suggestion');
+      db.prepare("UPDATE runtime.memory_candidates SET status='superseded', card=NULL, fingerprint=? WHERE " + key)
+        .run(hash([id, 'expired']), owner, mode, id);
+      db.prepare("UPDATE runtime.inbox_items SET status='expired' WHERE id=?").run(id);
+      audit('expired', id, version, digest, 'system');
+      return 'conflict' as const;
     }).immediate();
   }
   function finish(id: string, applied: boolean) {
@@ -169,5 +185,5 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       AND json_extract(content,'$.owner')=? ORDER BY created_at DESC LIMIT 100`).pluck().all(mode, owner)
       .map(value => memoryProposal.parse(JSON.parse(String(value)).proposal));
   }
-  return { list, get, hasCapacity, propose, diagnostic, decide, finish, drafts, approvedAt, approval, verifiesRule };
+  return { list, get, hasCapacity, propose, diagnostic, decide, invalidateTarget, finish, drafts, approvedAt, approval, verifiesRule };
 }

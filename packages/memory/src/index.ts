@@ -178,3 +178,5 @@ export function memoryLibrary(options: LibraryOptions) {
 export type MemoryLibrary = ReturnType<typeof memoryLibrary>;
 
 export { selectContext, visibleToTask, type MemoryTask } from './context.js';
+
+export { cleanupFindings, type Finding } from './cleanup.js';

@@ -35,6 +35,7 @@ import type { Handlers } from './gateway';
 import { repositoryHandlers } from './repositories';
 import { mailWorkflow } from './mail-workflow';
 import type { MailFixture } from './mailbox';
+import { weeklyMemoryCleanup } from './memory-cleanup';
 import { runLessons } from './run-lessons';
 import { memoryTools } from './memory-tools';
 import type { RoleBindings } from './role-bindings';
@@ -223,13 +224,22 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       blocked: 'Нужно новое согласование', applying: 'Применяем решение', offline: 'Движок отключён',
     }[stage], { data: { workflowId: item.id } });
   });
-  const schedules = deploy && scheduleRunner({ db, deploy,
+  const cleanup = weeklyMemoryCleanup({
+    db, memories, agent: graphAgent, redactor,
+    sessionId: () => account.owner() ? account.sessionId() : undefined,
+    reserve: () => shuttingDown ? undefined : queue.reserveMaintenance(),
+    changed: () => publish('memory.changed', null),
+    failed: () => logs.log('warn', 'memory.cleanup.skipped', 'Не удалось проверить заметки. Проверка повторится позже.'),
+  });
+  const schedules = deploy && scheduleRunner({ db, deploy, maintenance: cleanup.tick,
     changed: () => publish('schedules.changed', null),
     failed: workflowId => logs.log('warn', 'schedule.failed', 'Не удалось запустить расписание', { data: { workflowId } }),
   });
   if (schedules) {
     powerMonitor.on('suspend', schedules.suspend);
     powerMonitor.on('resume', schedules.resume);
+    memories.onSettings(() => { cleanup.revoke(); schedules.tick(); });
+    schedules.tick();
   }
   const reviews = catalog && tests && publicationService(catalog, tests, db, item => {
     publish('inbox.publication', item);
@@ -519,7 +529,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (drafts().files.ids().includes(graph.id)) throw new Error('Existing workflow file');
       return saved(drafts().save({ graph, expected: null }, { by: 'file', tool: 'import' }));
     },
-    watchSession() { if (!shuttingDown) watches?.session(); },
+    watchSession() {
+      if (!shuttingDown) { watches?.session(); schedules?.tick(); }
+    },
     targets(): ChatRouteOption[] {
       if (!catalog || !deploy || shuttingDown) return [];
       return catalog.list().flatMap(({ id, state }) => {
@@ -532,7 +544,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     closeSessionRuns() {
       if (shuttingDown) return;
-      viewed.clear(); diagnostics.clear(); lessons.revoke(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
+      viewed.clear(); diagnostics.clear(); lessons.revoke(); cleanup.revoke(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
       for (const id of work.expiredSessions()) queue.cancel(id);
     },
     dispatchMessage({ id, version }: Pick<ChatRouteOption, 'id' | 'version'>, runId: string, current: () => string | undefined) {
@@ -592,6 +604,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     async close() {
       shuttingDown = true;
       lessons.close();
+      memories.onSettings();
       if (schedules) {
         powerMonitor.off('suspend', schedules.suspend);
         powerMonitor.off('resume', schedules.resume);
@@ -600,7 +613,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       template.disconnect();
       const stopping = sources?.close();
       sentry = undefined;
-      try { await Promise.allSettled([queue.close(), stopping, watches?.close(), tests?.close(), deploy?.close(), inspect?.close(), editor?.close()]); }
+      try { await Promise.allSettled([cleanup.close(), queue.close(), stopping, watches?.close(), tests?.close(), deploy?.close(), inspect?.close(), editor?.close()]); }
       finally {
         power.close();
         await Promise.all([checks.close(), bridge?.close()]);

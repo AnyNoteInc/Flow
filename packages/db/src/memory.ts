@@ -149,6 +149,41 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
       }
     }
 
-    return { beginChange, recoverChanges, inbox: memoryInbox(db, owner, mode, preferences), bound, claim, preferences, settings, configure, rebuild, get, list, capture, record, used, usedEntries };
+    const inbox = memoryInbox(db, owner, mode, preferences);
+    function cleanupDue(schedule: string, first: () => number) {
+      if (!bound()) throw new Error('Different memory owner');
+      const planned = db.prepare<[string, string], { schedule: string; nextAt: number }>(
+        'SELECT schedule,next_at AS nextAt FROM runtime.memory_cleanup WHERE ' + where).get(owner, mode);
+      if (planned?.schedule === schedule) return planned.nextAt;
+      const next = first();
+      if (!Number.isSafeInteger(next) || next < 0) throw new Error('Bad cleanup date');
+      db.prepare(`INSERT INTO runtime.memory_cleanup(owner,mode,schedule,next_at) VALUES(?,?,?,?)
+        ON CONFLICT(owner,mode) DO UPDATE SET schedule=excluded.schedule,next_at=excluded.next_at`)
+        .run(owner, mode, schedule, next);
+      return next;
+    }
+    function completeCleanup(schedule: string, due: number, next: number, items: Parameters<typeof inbox.propose>[0][]) {
+      return db.transaction(() => {
+        if (!bound() || !Number.isSafeInteger(next) || due < 1 || next <= due) throw new Error('Unexpected cleanup date');
+        const result = db.prepare(`UPDATE runtime.memory_cleanup SET next_at=?,last_at=?
+          WHERE schedule=? AND next_at=? AND ` + where).run(next, due, schedule, due, owner, mode);
+        if (!result.changes) return 0;
+        // Reviewing one change would invalidate another preview of the same file.
+        const blocked = new Set(inbox.list().map(card => scopeName(card.proposal.scope)));
+        let count = 0;
+        for (const item of items) {
+          if (count === 20 || !inbox.hasCapacity()) break;
+          const scope = scopeName(item.proposal.scope);
+          if (!blocked.has(scope) && item.target && item.proposal.source.kind === 'cleanup' && inbox.propose(item)) {
+            blocked.add(scope);
+            count++;
+          }
+        }
+        db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'system','memory.cleanup','processes',?)")
+          .run(Date.now(), JSON.stringify([due, count]));
+        return count;
+      }).immediate();
+    }
+    return { beginChange, recoverChanges, inbox, cleanupDue, completeCleanup, bound, claim, preferences, settings, configure, rebuild, get, list, capture, record, used, usedEntries };
   };
 }

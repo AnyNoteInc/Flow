@@ -577,3 +577,19 @@ it('keeps a stop valid during local analysis but invalidates it across a new per
   queue.control({ kind: 'cancel', runId: run.id, revision: storage.runs.detail(run.id).controlRevision });
   expect(storage.runs.get(run.id).status).toBe('cancelled');
 });
+
+it('reserves a shared slot until the maintenance thread settles, including simultaneous schedules', async () => {
+  const release = queue.reserveMaintenance()!;
+  expect(release).toBeTypeOf('function');
+  expect(queue.reserveMaintenance()).toBeUndefined();
+  const { run } = queue.enqueue('sentry-fix', input('scheduled'));
+  expect(queue.overview().draining).toBe(1);
+  expect(storage.runs.get(run.id).status).toBe('queued');
+  expect(client.webhook).not.toHaveBeenCalled();
+  release();
+  release();
+  expect(queue.overview().draining).toBe(0);
+  expect(storage.runs.get(run.id).status).toBe('running');
+  expect(queue.reserveMaintenance()).toBeUndefined();
+  expect(client.webhook).toHaveBeenCalledTimes(1);
+});

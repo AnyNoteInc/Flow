@@ -7179,12 +7179,38 @@
             },
             "before": {
               "$ref": "#/$defs/__schema62"
+            },
+            "issue": {
+              "type": "string",
+              "enum": [
+                "duplicate",
+                "conflict",
+                "expired",
+                "unused"
+              ]
+            },
+            "keep": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/__schema78"
+                },
+                "text": {
+                  "$ref": "#/$defs/__schema62"
+                }
+              },
+              "required": [
+                "id",
+                "text"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
             "id",
             "operation",
-            "before"
+            "before",
+            "issue"
           ],
           "additionalProperties": false
         },

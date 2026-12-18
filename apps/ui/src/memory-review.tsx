@@ -74,21 +74,23 @@ export function MemoryReview({ card, generation, onResult }: {
   }
   return <article className="decision-card" aria-label="Предложение памяти">
     <header className="decision-source">
-      <Chip>Память процессов</Chip><span>{scopeLabel(scope)}</span><span>Версия {version}</span>
+      <Chip>{target ? 'Уборка памяти' : 'Память процессов'}</Chip><span>{scopeLabel(scope)}</span><span>Версия {version}</span>
     </header>
-    <h2>{target?.operation === 'forget' ? 'Забыть запись?' : 'Запомнить?'}</h2>
+    <h2>{target?.operation === 'forget' ? target.issue === 'duplicate' ? 'Оставить одну запись?' : 'Забыть запись?' :
+      target ? 'Исправить запись?' : 'Запомнить?'}</h2>
     <p>{card.reason}</p>
     <div className="decision-draft">
-      {target && <p><del>{target.before}</del></p>}
+      {target?.keep && <p>Останется · {target.keep.text}</p>}
+      {target && <p><del>{target.before}</del> · <a href={'#/memory?id=' + target.id}>Открыть запись</a></p>}
       {editing ? <textarea aria-label="Текст заметки" rows={3} maxLength={1200} value={text}
         onChange={event => setText(event.target.value)} /> :
         target?.operation !== 'forget' && <p>+ {proposal.text}</p>}
     </div>
     <p className="decision-hint">{source.external !== 'no' && 'Требуется личная проверка. '}
-      {proposal.by === 'user' ? 'Предложили вы' : 'Предложил агент ' + proposal.by}
+      {proposal.by === 'engine' ? 'Предложила локальная проверка' : proposal.by === 'user' ? 'Предложили вы' : 'Предложил агент ' + proposal.by}
       {' · '}{(['step', 'log', 'run'].includes(source.kind) || (source.kind === 'chat' && !['manual', 'personal'].includes(source.id))) ?
         <a href={'#/processes?run=' + source.id + (source.step ? '&step=' + source.step : source.seq ? '&tab=log' : '')}>Прогон {source.id.slice(0, 8)}</a> :
-        source.kind === 'mail' ? 'Учебная почта' : source.id === 'personal' ? 'Память Codex' : source.id === 'manual' ? 'Вручную' : 'Источник · ' + source.id}</p>
+        source.kind === 'cleanup' ? 'Проверка заметок' : source.kind === 'mail' ? 'Учебная почта' : source.id === 'personal' ? 'Память Codex' : source.id === 'manual' ? 'Вручную' : 'Источник · ' + source.id}</p>
     {error && <p role="alert">Проверьте текст заметки и версию файла. Изменение не подтверждено.</p>}
     <footer>
       {editing ? <>
@@ -100,7 +102,7 @@ export function MemoryReview({ card, generation, onResult }: {
             target?.operation === 'forget' ? 'Забыть' : 'Принять заметку'}
         </Button>
         {status === 'pending' && <>
-          {target?.operation !== 'forget' && <Button disabled={busy} onClick={() => edit(true)}>Исправить</Button>}
+          <Button disabled={busy} onClick={() => edit(true)}>Исправить</Button>
           <Button variant="text" disabled={busy} onClick={() => void decide('reject')}>Отклонить</Button>
         </>}
       </>}

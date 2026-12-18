@@ -99,6 +99,7 @@ export function createRunQueue(options: RunOptions) {
   let closed = false;
   let pumping = false;
   let resizing = false;
+  let reserved = 0;
   let enabled = false;
 
   function changed(run: RunSummary) {
@@ -191,7 +192,7 @@ export function createRunQueue(options: RunOptions) {
     try {
       for (;;) {
         const ready = new Set([...workflows.keys(), ...[...leases.values()].map(item => item.workflow.name)]);
-        const run = store.claim(slots - draining.size, [...ready]);
+        const run = store.claim(slots - draining.size - reserved, [...ready]);
         if (!run) break;
         const existing = leases.get(run.id);
         const workflow = existing?.workflow ?? workflows.get(run.workflowId);
@@ -323,7 +324,22 @@ export function createRunQueue(options: RunOptions) {
   }
   return {
     events, perform, reconcile,
-    overview() { return { ...store.overview(), slots, draining: draining.size }; },
+    overview() { return { ...store.overview(), slots, draining: draining.size + reserved }; },
+    reserveMaintenance() {
+      if (closed || resizing) return;
+      const { totals, paused } = store.overview();
+      if (paused || totals.queued || totals.running + reserved + draining.size >= slots) return;
+      reserved++;
+      events.emit('capacity');
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        reserved--;
+        pump();
+        if (!closed) events.emit('capacity');
+      };
+    },
     control(input: QueueControl) {
       if (closed) throw new Error('Inactive queue');
       const command = queueControl.parse(input);

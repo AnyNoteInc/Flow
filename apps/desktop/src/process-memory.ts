@@ -1,7 +1,7 @@
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { memoryLibrary, selectContext } from '@flow/memory';
+import { cleanupFindings, memoryLibrary, selectContext } from '@flow/memory';
 import {
   memoryEntry, memoryProposal, memoryText, type MemoryQuery, type MemoryRef, type MemoryUpdate, type MemoryPacket, type MemoryCard, type MemoryDecision, type MemoryOutcome,
   type MemoryProposal, type MemoryScope, type SuggestMemory,
@@ -57,7 +57,14 @@ export function processMemories(home: string, db: Storage, account: Account, red
       if (scope.kind === 'team' && scope.key === localProject.id && allowed(scope)) return { scope, entries: [], revision: null };
       return library.snapshot(scope);
     }
-    function apply(card: MemoryCard): MemoryOutcome {
+    function targetValid(card: MemoryCard, matches = cleanupFindings(library.list().items, Date.now())) {
+      const { target, proposal } = card;
+      return !!target && matches.some(({ item, issue, keep }) => item.entry.id === target.id &&
+        item.entry.text === target.before && item.revision === card.fileRevision && issue === target.issue &&
+        isDeepStrictEqual(item.entry.scope, proposal.scope) && item.entry.source.repo === proposal.source.repo &&
+        target.keep?.id === keep?.entry.id && target.keep?.text === keep?.entry.text);
+    }
+    function apply(card: MemoryCard, reconcileOnly = false): MemoryOutcome {
       if (!current() || !safe(card.proposal) || card.status !== 'applying') throw new Error('Нет доступа к памяти.');
       const { scope } = card.proposal;
       const { confirmedAt, confirmedBy } = index.inbox.approval(card.id, card.version, card.digest);
@@ -76,7 +83,11 @@ export function processMemories(home: string, db: Storage, account: Account, red
       // A power loss can leave the file committed but the index and receipt
       // unfinished. Reconcile only the exact approved contents.
       if (document.revision === card.fileRevision) {
-        if (card.target ? previous?.text !== card.target.before : !!previous) throw new Error('Different entry');
+        if (reconcileOnly || card.target && !targetValid(card)) {
+          index.inbox.finish(card.id, false);
+          return 'conflict';
+        }
+        if (!card.target && previous) throw new Error('Different entry');
         library.change(scope, card.fileRevision, id, entry);
       } else if (entry ? !previous || !isDeepStrictEqual(JSON.parse(JSON.stringify(previous)), JSON.parse(JSON.stringify(entry))) : !!previous) {
         index.inbox.finish(card.id, false);
@@ -94,6 +105,8 @@ export function processMemories(home: string, db: Storage, account: Account, red
         return apply(card);
       }
       const file = command.decision === 'reject' ? null : snapshot(card.proposal.scope);
+      if (card.target && file && !targetValid(card)) return index.inbox.invalidateTarget(command);
+
       const result = index.inbox.decide(command, file?.revision ?? null);
       if (result === 'duplicate' || result === 'conflict') return result;
       if (result === 'reject') return 'rejected';
@@ -165,7 +178,19 @@ export function processMemories(home: string, db: Storage, account: Account, red
     }
     function cards() {
       if (!current()) return [];
-      return index.inbox.list().filter(card => safe(card.proposal) && !sensitive(card.reason) && !sensitive(card.target?.before ?? ''));
+      const pending = index.inbox.list();
+      const matches = pending.some(card => card.target) ? cleanupFindings(library.list().items, Date.now()) : [];
+      return pending.filter(card => {
+        const visible = safe(card.proposal) && !sensitive(card.reason) && !sensitive(card.target?.before ?? '') &&
+          !sensitive(card.target?.keep?.text ?? '');
+        if (!card.target || (visible && targetValid(card, matches))) return visible;
+        if (card.status === 'pending') index.inbox.invalidateTarget(card);
+        else if (visible) {
+          try { apply(card, true); }
+          catch { index.inbox.finish(card.id, false); }
+        } else index.inbox.finish(card.id, false);
+        return false;
+      });
     }
     function page({ kind, id, offset = 0 }: MemoryQuery, query?: string) {
       const { items, errors } = library.list(query);
@@ -186,6 +211,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
         library.change(entry.scope, revision, entry.id, next, expected =>
           index.beginChange(update ? 'update' : 'forget', entry.id, entry.scope, revision, expected));
         recover();
+        cards(); // purge obsolete previews, including the text of a forgotten copy
       } finally { changed(); }
       return null;
     }
@@ -224,11 +250,13 @@ export function processMemories(home: string, db: Storage, account: Account, red
     changed();
     return result;
   }
+  let onSettingsChange: (() => void) | undefined;
   const handlers: Handlers = {
     'memory.settings': input => session(input.generation).index.preferences(),
     'memory.configure': ({ generation, value, revision }) => {
       const { index } = session(generation);
       index.configure(value, revision);
+      onSettingsChange?.();
       changed();
       return index.preferences();
     },
@@ -250,6 +278,6 @@ export function processMemories(home: string, db: Storage, account: Account, red
       finally { changed(); }
     },
   };
-  return { handlers, session, safe, execute, authorized: (id: string) => !!id && account.sessionId() === id };
+  return { handlers, session, safe, execute, onSettings(fn?: () => void) { onSettingsChange = fn; }, authorized: (id: string) => !!id && account.sessionId() === id };
 }
 export type ProcessMemories = ReturnType<typeof processMemories>;
