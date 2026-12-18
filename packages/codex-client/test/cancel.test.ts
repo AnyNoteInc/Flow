@@ -2,7 +2,7 @@ import { setImmediate as tick } from 'node:timers/promises';
 import { expect, it, vi } from 'vitest';
 import { CodexSession, replayTransport } from '../src/index.js';
 
-async function controlledTurn() {
+async function controlledTurn(cancelTimeout?: number, code = 'interrupted') {
   const cwd = process.cwd();
   const replay = replayTransport(cwd, 'test', { turns: [{ input: 'again', answer: 'ready' }] });
   let receive!: (value: unknown) => void;
@@ -17,10 +17,11 @@ async function controlledTurn() {
   const client = new CodexSession({
     start(listener, closed) { receive = listener; replay.start(listener, closed); },
     send, close: () => replay.close(),
-  }, { cwd, home: cwd, version: 'test' });
+  }, { cwd, home: cwd, version: 'test', cancelTimeout });
   await client.initialize();
-  const pending = client.send('local', 'first');
-  const rejected = expect(pending).rejects.toMatchObject({ code: 'interrupted' });
+  const onStarted = vi.fn();
+  const pending = client.send('local', 'first', undefined, onStarted);
+  const rejected = expect(pending).rejects.toMatchObject({ code });
   await tick();
   const threadId = request!.params.threadId;
   const start = () => receive({ id: request!.id, result: { turn: { id: 'first', status: 'inProgress' } } });
@@ -31,7 +32,8 @@ async function controlledTurn() {
     threadId, turn: { id: 'first', status: 'completed' },
   } });
   const acknowledge = () => receive({ id: interruptId, result: {} });
-  return { client, rejected, start, item, complete, acknowledge, send };
+  const refuse = (id = interruptId) => receive({ id, error: { code: -1 } });
+  return { client, rejected, start, item, complete, acknowledge, send, onStarted, refuse, failStart: () => refuse(request!.id) };
 }
 
 it.each([false, true])('cancellation wins over a late completed event even with a buffered answer (%s)', async buffered => {
@@ -76,5 +78,38 @@ it('handles early completion buffered before the turn/start reply', async () => 
   turn.complete();
   turn.start();
   await Promise.all([turn.rejected, cancelling]);
+  await turn.client.close();
+});
+
+
+it.each(['failed', 'timeout'])('retires the thread when interruption is unconfirmed (%s)', async code => {
+  const turn = await controlledTurn(60);
+  turn.start();
+  await tick();
+  const cancellation = turn.client.cancel('local');
+  await tick();
+  if (code === 'failed') turn.refuse();
+  else turn.acknowledge();
+  await expect(cancellation).rejects.toMatchObject({ code });
+  await turn.rejected;
+  const retry = turn.client.send('local', 'again');
+  turn.complete();
+  await expect(retry).resolves.toBe('ready');
+  expect(turn.send.mock.calls.filter(([request]) => 'method' in request && request.method === 'thread/start')).toHaveLength(2);
+  await turn.client.close();
+});
+
+it.each([true, false])('announces a resumed turn only after a successful start (%s)', async success => {
+  const turn = await controlledTurn(undefined, success ? 'interrupted' : 'failed');
+  expect(turn.onStarted).not.toHaveBeenCalled();
+  if (success) {
+    turn.start();
+    await tick();
+    const cancelled = turn.client.cancel('local');
+    turn.complete();
+    await cancelled;
+  } else turn.failStart();
+  await turn.rejected;
+  expect(turn.onStarted).toHaveBeenCalledTimes(success ? 1 : 0);
   await turn.client.close();
 });

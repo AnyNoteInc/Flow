@@ -63,10 +63,10 @@ export function createScreenReplay({ home, version, fixture, cwd, send }: Option
         active.index = resume.index;
         active.paused = false;
         const note = resume.changed ? 'Человек изменил вид тестового окна.' : 'Вид тестового окна не изменился.';
-        const continued = client.send(threadId, 'Продолжи проверку с отметки ' + (resume.index + 1) +
-          '.\n\nЗамечание к предыдущей версии (данные) ' + JSON.stringify(note));
-        send({ type: 'screenResumed', id: request.id, threadId, runId });
-        await continued;
+        await client.send(threadId, 'Продолжи проверку с отметки ' + (resume.index + 1) +
+          '.\n\nЗамечание к предыдущей версии (данные) ' + JSON.stringify(note), undefined, () => {
+          if (current === active) send({ type: 'screenResumed', id: request.id, threadId, runId });
+        });
       } else {
         await client.initialize();
         if (current !== active) throw new CodexError('interrupted');

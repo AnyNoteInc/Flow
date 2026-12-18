@@ -36,7 +36,8 @@ const host = createHost({
   disablePlugins: () => settings.FLOW_CODEX_MODE === 'live' &&
     !![installedCache(home), marketplaceRoot(home)].some(path => lstatSync(path, { throwIfNoEntry: false })) &&
     !verifiedComputerPlugin(home),
-  verifyPrepared: name => settings.FLOW_CODEX_MODE === 'live' && verifiedComputerCatalog(home) === name,
+  verifyPrepared: name => settings.FLOW_CODEX_MODE === 'replay' ||
+    (settings.FLOW_CODEX_MODE === 'live' && verifiedComputerCatalog(home) === name),
   transport: disablePlugins => settings.FLOW_CODEX_MODE === 'replay'
     ? replayTransport(home, version, JSON.parse(readFileSync(join(__dirname, 'replay.json'), 'utf8')))
     : stdioTransport({ home, cwd, binary: settings.FLOW_CODEX_BINARY, profile: settings.HOME,

@@ -86,7 +86,8 @@ it('accepts only a synthetic linked workspace and never falls back to a live tra
   }
 });
 
-it.each([true, false])('only restarts a restricted server for a freshly verified catalog (%s)', async verified => {
+it.each(['verified', 'tampered', 'changed user', 'changed workspace', 'unknown user'])(
+  'checks the signed catalog and identity when restarting a restricted server (%s)', async condition => {
   const home = process.cwd();
   const post = vi.fn();
   const trace: string[] = [];
@@ -100,7 +101,15 @@ it.each([true, false])('only restarts a restricted server for a freshly verified
       ...client,
       start(listener: (message: unknown) => void, closed: () => void) {
         exits.push(closed);
-        client.start(listener, closed);
+        client.start(message => {
+          const reply = message as { result?: { account?: object; userId?: string } };
+          if (reply.result?.account) {
+            reply.result.account = { type: 'chatgpt', planType: 'team',
+              workspaceName: !restricted && condition === 'changed workspace' ? 'other' : 'test' };
+            if (condition !== 'unknown user') reply.result.userId = !restricted && condition === 'changed user' ? 'B' : 'A';
+          }
+          listener(message);
+        }, closed);
       },
       send(request: object) {
         const { method } = request as { method: string };
@@ -114,7 +123,7 @@ it.each([true, false])('only restarts a restricted server for a freshly verified
   const host = createHost({ home, cwd: home, version: 'test', post, transport,
     disablePlugins: () => !trusted, verifyComputer: () => trusted,
     prepareComputer: async () => { trace.push('staged'); return 'computer-use'; },
-    verifyPrepared: name => verified && name === 'computer-use',
+    verifyPrepared: name => condition !== 'tampered' && name === 'computer-use',
   });
   try {
     await host.handle({ id: 'status', method: 'status' });
@@ -122,9 +131,11 @@ it.each([true, false])('only restarts a restricted server for a freshly verified
     expect(transport).toHaveBeenNthCalledWith(1, true);
     expect(trace).not.toContain('restricted:plugin/installed');
     expect(trace).not.toContain('restricted:marketplace/add');
-    if (!verified) {
+    if (condition !== 'verified') {
       expect(post).toHaveBeenLastCalledWith({ id: 'repair', type: 'fault', code: 'unauthorized' });
-      expect(transport).toHaveBeenCalledOnce();
+      expect(transport).toHaveBeenCalledTimes(condition.startsWith('changed') ? 2 : 1);
+      expect(trace).not.toContain('enabled:marketplace/add');
+      expect(trace).not.toContain('enabled:plugin/install');
       expect(trusted).toBe(false);
       return;
     }
@@ -173,4 +184,24 @@ it('does not replace an existing catalog without its regular ownership marker', 
     await writeFile(marker, 'computer-use');
     await expect(assertOwnedCatalog(root)).resolves.toBeUndefined();
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+it.each([1, 2])('rechecks the prepared catalog before each mutation on first install (%d)', async failure => {
+  const home = process.cwd();
+  const post = vi.fn();
+  const transport = replayTransport(home, 'test', fixture);
+  const trace: string[] = [];
+  let checked = 0;
+  const host = createHost({ home, cwd: home, version: 'test', post, transport: () => ({
+    ...transport, send(message) { trace.push((message as { method: string }).method); transport.send(message); },
+  }), prepareComputer: async () => 'computer-use', verifyComputer: () => true,
+    verifyPrepared: () => ++checked !== failure });
+  try {
+    await host.handle({ id: 'install', method: 'computerInstall' });
+    expect(post).toHaveBeenLastCalledWith({ id: 'install', type: 'fault', code: 'unauthorized' });
+    expect(trace.includes('marketplace/add')).toBe(failure === 2);
+    expect(trace).not.toContain('plugin/install');
+    expect(trace).not.toContain('config/mcpServer/reload');
+  } finally { await host.close(); }
 });

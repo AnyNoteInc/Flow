@@ -80,7 +80,7 @@ export function createHost(options: HostOptions) {
   }
 
   async function changePlugin(method: 'computerInstall' | 'computerReload') {
-    if (!options.prepareComputer || !options.verifyComputer || options.smoke) throw new CodexError('unauthorized');
+    if (!options.prepareComputer || !options.verifyComputer || !options.verifyPrepared || options.smoke) throw new CodexError('unauthorized');
     if (changingPlugin) throw new CodexError('busy');
     changingPlugin = true;
     let replacement: Promise<CodexSession> | undefined;
@@ -91,6 +91,7 @@ export function createHost(options: HostOptions) {
       if (restricted) {
         if (method !== 'computerInstall') throw new CodexError('unauthorized');
         const owner = await client.authorizePluginChange();
+        if (!owner) throw new CodexError('unauthorized');
         prepared = await options.prepareComputer();
         if (closing || connection !== previous || owner !== await client.authorizePluginChange()) {
           throw new CodexError('unauthorized');
@@ -107,7 +108,8 @@ export function createHost(options: HostOptions) {
       const name = prepared;
       return await client.computerUse({
         action: method === 'computerReload' ? 'reload' : 'install',
-        prepare: name ? async () => name : options.prepareComputer, verify: options.verifyComputer,
+        prepare: name ? async () => name : options.prepareComputer,
+        verifyPrepared: options.verifyPrepared, verify: options.verifyComputer,
       });
     } catch (error) {
       if (replacement && replacement === connection) {

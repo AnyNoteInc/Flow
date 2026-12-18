@@ -16,6 +16,7 @@ export interface SessionOptions {
   onExit?: () => void;
   onCommentary?: (threadId: string, text: string) => void;
   turnTimeout?: number;
+  cancelTimeout?: number;
   smoke?: boolean;
 }
 type ActiveTurn = {
@@ -38,6 +39,7 @@ export class CodexSession {
   private active = new Map<string, ActiveTurn>();
   private starting = new Map<string, AbortController>();
   private owner?: string;
+  private pluginAccount?: string;
 
   constructor(transport: Transport, private readonly options: SessionOptions) {
     this.rpc = new RpcClient(transport, message => this.notify(message), () => {
@@ -76,6 +78,10 @@ export class CodexSession {
     const owner = method ? JSON.stringify([method, userId, personal, account?.workspaceName]) : undefined;
     const reset = !!this.owner && owner !== this.owner;
     if (reset) this.invalidate(true);
+    // Never expose the plugin identity to the UI or reuse the personal-memory key.
+    this.pluginAccount = method === 'chatgpt' && userId && (personal || account?.workspaceName?.trim())
+      ? createHash('sha256').update(JSON.stringify([userId, account?.planType, account?.workspaceName])).digest('hex')
+      : undefined;
     this.owner = owner;
     let status: Account;
     if (method === 'apiKey' || method === 'chatgpt') {
@@ -121,18 +127,18 @@ export class CodexSession {
     const status = await this.account();
     if (status.method !== 'chatgpt' || status.reset) throw new CodexError('unauthorized');
     if (this.active.size || this.starting.size) throw new CodexError('busy');
-    return status.owner;
+    return this.pluginAccount;
   }
 
   async computerUse(command?: ComputerAction) {
     if (this.options.smoke) throw new CodexError('unauthorized');
     if (!command) return inspectComputerUse(this.rpc, this.options.home, this.options.cwd);
-    await this.authorizePluginChange();
+    const owner = await this.authorizePluginChange();
     return installComputerUse(this.rpc, this.options.home, {
       ...command,
       prepare: async () => {
         const name = await command.prepare();
-        await this.authorizePluginChange();
+        if (owner !== await this.authorizePluginChange()) throw new CodexError('unauthorized');
         return name;
       },
     }, this.options.cwd);
@@ -170,8 +176,8 @@ export class CodexSession {
     }
   }
 
-  async send(local: string, text: string, memory?: ThreadMemory): Promise<string> {
-    return this.startTurn(local, text, memory);
+  async send(local: string, text: string, memory?: ThreadMemory, onStarted?: () => void): Promise<string> {
+    return this.startTurn(local, text, memory, undefined, onStarted);
   }
 
   async workflow(local: string, cwd: string, text: string, profile: WorkflowProfile) {
@@ -183,7 +189,7 @@ export class CodexSession {
   }
 
   private async startTurn(local: string, text: string, memory?: ThreadMemory,
-    workflow?: { cwd: string; profile: WorkflowProfile }): Promise<string> {
+    workflow?: { cwd: string; profile: WorkflowProfile }, onStarted?: () => void): Promise<string> {
     if (this.starting.has(local) || this.active.has(this.threads.get(local) ?? '')) throw new CodexError('busy');
     const starting = new AbortController();
     this.starting.set(local, starting);
@@ -205,18 +211,24 @@ export class CodexSession {
         thread = opened.threadId;
         this.threads.set(local, thread);
       }
-      return this.runTurn(thread, text);
+      return this.runTurn(thread, text, onStarted);
     } finally {
       if (this.starting.get(local) === starting) this.starting.delete(local);
     }
   }
 
-  private runTurn(threadId: string, text: string) {
+  private discardThread(threadId: string) {
+    for (const [local, remote] of this.threads) if (remote === threadId) this.threads.delete(local);
+    void this.rpc.call('thread/unsubscribe', { threadId }, 2500).catch(() => {});
+  }
+
+  private runTurn(threadId: string, text: string, onStarted?: () => void) {
     return new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
         const current = this.active.get(threadId);
         if (!current) return;
         if (current.id) void this.interrupt(threadId, current.id).catch(() => {});
+        this.discardThread(threadId);
         current.finish(new CodexError('timeout'));
       }, this.options.turnTimeout ?? 120_000);
       let started!: () => void;
@@ -245,6 +257,7 @@ export class CodexSession {
           }
           active.id = turn.id;
           started();
+          if (!active.cancel) onStarted?.();
           for (const message of active.early.splice(0)) this.notify(message);
         })
         .catch(error => active.finish(error instanceof CodexError ? error : new CodexError('failed')));
@@ -264,18 +277,22 @@ export class CodexSession {
     if (!current) return false;
     current.cancel = true;
     current.cancellation ??= (async () => {
-      await current.started;
-      if (this.active.get(threadId) !== current || !current.id) return;
-      // Completion can win the race against the RPC reply. Either way the
-      // cancelled turn must be retired before its thread is usable again.
+      let timer: NodeJS.Timeout | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new CodexError('timeout')), this.options.cancelTimeout ?? 10_000);
+      });
       try {
-        await Promise.race([this.interrupt(threadId, current.id), current.settled]);
+        await Promise.race([current.started, timeout]);
+        if (this.active.get(threadId) !== current || !current.id) return;
+        // Acknowledging interrupt alone does not prove that the turn has stopped.
+        await Promise.race([this.interrupt(threadId, current.id), current.settled, timeout]);
+        await Promise.race([current.settled, timeout]);
       } catch (error) {
         if (this.active.get(threadId) !== current) return;
+        this.discardThread(threadId);
         current.finish(new CodexError('interrupted'));
         throw error;
-      }
-      await current.settled;
+      } finally { clearTimeout(timer); }
     })();
     await current.cancellation;
     return true;
@@ -315,6 +332,7 @@ export class CodexSession {
   }
 
   private invalidate(detach = false) {
+    this.pluginAccount = undefined;
     for (const pending of this.starting.values()) pending.abort();
     if (detach) for (const threadId of this.threads.values()) {
       const turnId = this.active.get(threadId)?.id;

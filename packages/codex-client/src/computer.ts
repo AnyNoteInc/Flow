@@ -53,6 +53,7 @@ export async function inspectComputerUse(rpc: RpcClient, home: string, cwd?: str
 export interface ComputerAction {
   action: 'install' | 'reload';
   prepare: () => Promise<ComputerPluginName>;
+  verifyPrepared: (name: ComputerPluginName) => boolean;
   verify: () => boolean;
 }
 
@@ -65,10 +66,11 @@ export async function installComputerUse(rpc: RpcClient, home: string, command: 
   } else {
     const name = await command.prepare();
     const root = marketplaceRoot(home);
+    if (!command.verifyPrepared(name)) throw new CodexError('unauthorized');
     const added = await rpc.call('marketplace/add', { source: root });
     if (added.installedRoot !== root) throw new CodexError('failed');
     const candidate = await inspectComputerUse(rpc, home, undefined, false);
-    if (candidate.name !== name || candidate.blocked) throw new CodexError('unauthorized');
+    if (candidate.name !== name || candidate.blocked || !command.verifyPrepared(name)) throw new CodexError('unauthorized');
     await rpc.call('plugin/install', { marketplacePath: marketplaceFile(home), pluginName: name }, 60_000);
   }
   if (!command.verify()) throw new CodexError('unauthorized');

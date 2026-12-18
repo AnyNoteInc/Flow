@@ -242,7 +242,10 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     },
     'chat.cancel': async id => {
       ensureThread(id);
-      if (chat.busy) await invoke({ method: 'cancel', threadId: id });
+      if (chat.busy) {
+        const reply = await invoke({ method: 'cancel', threadId: id });
+        if (reply.type !== 'ok') throw new Error('Не удалось подтвердить остановку хода.');
+      }
       return null;
     },
   };

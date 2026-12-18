@@ -52,7 +52,7 @@ it('rejects an untrusted marketplace claiming to be the desktop bundle', async (
 it('respects restrictions without invoking installation', async () => {
   const { rpc } = fixture('computer-use', { availability: 'DISABLED_BY_ADMIN' });
   const prepare = vi.fn();
-  await expect(installComputerUse(rpc, '/flow', { action: 'install', prepare, verify: () => true })).rejects.toMatchObject({ code: 'unauthorized' });
+  await expect(installComputerUse(rpc, '/flow', { action: 'install', prepare, verifyPrepared: () => true, verify: () => true })).rejects.toMatchObject({ code: 'unauthorized' });
   expect(prepare).not.toHaveBeenCalled();
   await rpc.close();
 });
@@ -60,7 +60,7 @@ it('respects restrictions without invoking installation', async () => {
 it('will not escalate a reload confirmation into a new installation', async () => {
   const { rpc } = fixture('computer-use', { installed: false, enabled: false });
   const prepare = vi.fn();
-  await expect(installComputerUse(rpc, '/flow', { action: 'reload', prepare, verify: () => true }))
+  await expect(installComputerUse(rpc, '/flow', { action: 'reload', prepare, verifyPrepared: () => true, verify: () => true }))
     .rejects.toMatchObject({ code: 'unauthorized' });
   expect(prepare).not.toHaveBeenCalled();
   await rpc.close();
