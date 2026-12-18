@@ -1,3 +1,4 @@
+import { firstDate } from './schedules';
 import { toolCatalog } from './tool-catalog';
 import { randomUUID } from 'node:crypto';
 import type { GraphInspection } from '@flow/engine';
@@ -63,6 +64,12 @@ export function workflowTools(options: Options): ToolCatalog {
     const { draft } = catalog.get(input.id);
     if (!draft || !sameRevision(draft, input.expected)) throw new Error('Stale draft');
     return save('workflow_update', ctx, patchGraph(draft.graph, input), input.expected);
+  }, true);
+  add('workflow_triggers', 'Изменить способ запуска в черновике. Для активации потребуется публикация', ({ id, version, trigger }, ctx) => {
+    const draft = catalog.get(id).draft;
+    if (!draft || !sameRevision(draft, version)) throw new Error('Stale trigger');
+    firstDate(trigger);
+    return save('workflow_triggers', ctx, { ...draft.graph, trigger }, version);
   }, true);
   add('workflow_validate', 'Проверить схему без сохранения', async ({ graph }, ctx) => {
     const validation = tests.validate(graph);

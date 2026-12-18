@@ -89,6 +89,8 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
         ['Внешние адреса', content.addresses.join(', ')], ['Репозитории', content.repositories.join(', ')],
         ['Узлы Code', content.codeNodes.join(', ')],
       ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Нет'}</dd></div>)}</dl>
+      {!!content.routes?.length && <details><summary>Правила событий</summary>
+        <ul>{content.routes.map((route, index) => <li key={index}>{route}</li>)}</ul></details>}
       {content.agents.map(node => <details key={node.id}>
         <summary>{roles[node.parameters.role]} · {node.parameters.model}</summary><p>{node.parameters.prompt}</p>
       </details>)}

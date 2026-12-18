@@ -75,7 +75,7 @@ it.each(['version', 'trigger', 'report', 'rights', 'schedule', 'file', 'permissi
     if (reason === 'trigger') catalog.save({ graph: { ...graph, trigger: { kind: 'chat' } }, expected: version });
     if (reason === 'report') db.graphs.recordTest({ ...report, testId: randomUUID() });
     if (reason === 'rights') change("INSERT INTO permissions VALUES('role','tool','deny')");
-    if (reason === 'schedule') change("INSERT INTO schedules VALUES ('one','sample','0 7 * * *','UTC',1)");
+    if (reason === 'schedule') change("INSERT INTO schedules(id,workflow_id,cron,time_zone,enabled) VALUES ('one','sample','0 7 * * *','UTC',1)");
     if (reason === 'file') catalog.files.write(graph, false, null);
     if (reason === 'permission reset') change("UPDATE permissions SET policy='deny'; UPDATE permissions SET policy='allow'");
     expect(service.decide(command).status).toBe('expired');
@@ -284,4 +284,43 @@ it('repairs the history if the index survived a cross-WAL interruption', async (
   expect(deploy.state(id)).toBe('ready');
   expect(db.graphs.history(id)[0]?.status).toBe('active');
   await deploy.close();
+});
+
+
+it('retains the first applied timestamp through a crash before schedule sync', async () => {
+  const trigger = { kind: 'schedule' as const, cron: '0 9 * * 1-5', timeZone: 'UTC', catchUp: true };
+  version = revisionOf(catalog.save({ graph: { ...graph, trigger }, expected: version }));
+  report = { ...report, version };
+  const card = service.decide(pending());
+  const { api, create } = setupEngine();
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-18T08:59:00Z'));
+  const deploy = create();
+  try {
+    vi.spyOn(db.schedules, 'sync').mockImplementationOnce(() => { throw new Error('Interrupted sync'); });
+    await deploy.connect(api);
+    expect(db.publications.latest(id)?.stage).toBe('applied');
+    expect(db.schedules.list()).toEqual([]);
+    now.mockReturnValue(Date.parse('2026-12-18T09:10:00Z'));
+    await deploy.retry(id, vi.fn());
+    expect(db.schedules.get(id)).toMatchObject({ activation: card.id, nextAt: Date.parse('2026-12-18T09:00:00Z') });
+    expect(deploy.state(id)).toBe('ready');
+  } finally { now.mockRestore(); await deploy.close(); }
+});
+
+it('retires a historical schedule with extra spaces even though it cannot be activated again', async () => {
+  const trigger = { kind: 'schedule' as const, cron: '0  9 * * 1-5', timeZone: 'UTC', catchUp: true };
+  const previous = { ...graph, trigger };
+  const version = revisionOf(catalog.save({ graph: previous, expected: revisionOf(catalog.get(id).draft!) }));
+  catalog.files.write(previous, false, null);
+  db.graphs.apply(id, version, 'active');
+  const request = service.request({ id, version, action: 'unpublish' });
+  const card = db.publications.get(request.id);
+  service.decide({ id: card.id, digest: card.digest, version: card.version, decision: 'approve' });
+  const { api, create } = setupEngine();
+  const deploy = create();
+  try {
+    await deploy.connect(api);
+    expect(deploy.state(id)).toBe('inactive');
+    expect(db.schedules.list()).toHaveLength(0);
+  } finally { await deploy.close(); }
 });

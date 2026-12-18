@@ -27,11 +27,18 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
     return db.prepare<[string], Row>(select + (pendingOnly ? " AND status='pending'" : '') +
       " ORDER BY (status='pending') DESC,rowid DESC" + (pendingOnly ? '' : ' LIMIT 150')).all(mode).map(parse);
   }
+  function bindings(workflow: string) {
+    return hash(JSON.stringify({
+      routes: db.prepare("SELECT definition FROM rules WHERE json_extract(definition,'$.workflowId')=? ORDER BY id").all(workflow),
+      plans: db.prepare(`SELECT activation,graph_revision,graph_digest,cron,time_zone,catch_up,enabled,control
+        FROM schedules WHERE workflow_id=? AND mode=? ORDER BY id`).all(workflow, mode),
+    }));
+  }
   function rights(workflow: string) {
     return hash(JSON.stringify({
       mode, epoch: db.prepare('SELECT epoch FROM access_revision WHERE id=1').pluck().get(),
       policies: db.prepare('SELECT scope,target,policy FROM permissions ORDER BY scope,target').all(),
-      schedules: db.prepare('SELECT id,cron,time_zone,enabled FROM schedules WHERE workflow_id=? ORDER BY id').all(workflow),
+      schedules: db.prepare('SELECT id,cron,time_zone,enabled FROM schedules WHERE workflow_id=? AND activation IS NULL ORDER BY id').all(workflow),
       connections: db.prepare('SELECT id,kind,secret_ref FROM connectors ORDER BY id').all(),
       repos: db.prepare('SELECT id,remote,default_branch,perimeter FROM repos ORDER BY id').all(),
     }));
@@ -110,20 +117,27 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
     return row ? { card: approved(row.id), stage: row.stage } : null;
   }
   function checkpoint(itemId: string, stage: Phase, engineId?: string) {
-    db.transaction(() => {
+    return db.transaction(() => {
       const card = approved(itemId);
       const current = latest(card.content.workflowId);
       if (current?.card.id !== itemId || current.stage === 'blocked' || (current.stage === 'applied' && stage !== 'applied'))
         throw new Error('Obsolete deployment');
-      db.prepare(`INSERT INTO runtime.workflow_deployments(item_id,stage,engine_id,updated_at) VALUES(?,?,?,?)
-        ON CONFLICT(item_id) DO UPDATE SET stage=excluded.stage,engine_id=excluded.engine_id,updated_at=excluded.updated_at`)
-        .run(itemId, stage, engineId ?? null, Date.now());
+      // Preserve the first activation instant even when the disposable engine
+      // is rebuilt. Its durable timestamp also covers a crash before schedule sync.
+      const at = db.prepare<[string, string, string | null, number], number>(`INSERT INTO runtime.workflow_deployments
+        (item_id,stage,engine_id,updated_at) VALUES(?,?,?,?)
+        ON CONFLICT(item_id) DO UPDATE SET stage=excluded.stage,engine_id=excluded.engine_id,
+        updated_at=CASE WHEN workflow_deployments.stage='applied' AND excluded.stage='applied'
+          THEN workflow_deployments.updated_at ELSE excluded.updated_at END RETURNING updated_at`).pluck()
+        .get(itemId, stage, engineId ?? null, Date.now());
+      if (at === undefined) throw new Error('Missing checkpoint');
       audit('system', stage, card);
+      return at;
     }).immediate();
   }
   function workflows() {
     return db.prepare<[string], string>("SELECT DISTINCT workflow_id FROM runtime.inbox_items WHERE mode=? " +
       "AND workflow_id IS NOT NULL AND run_id IS NULL AND status='approved'").pluck().all(mode);
   }
-  return { get, list, rights, create, decide, approved, latest, checkpoint, workflows, expire: (id: string) => db.transaction(expire).immediate(id) };
+  return { get, list, rights, bindings, create, decide, approved, latest, checkpoint, workflows, expire: (id: string) => db.transaction(expire).immediate(id) };
 }

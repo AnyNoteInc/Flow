@@ -1,3 +1,4 @@
+import { firstDate } from './schedules';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   digest, graphAgentAnswer, graphOperation, sameRevision, workflowDocument, type GraphAgentAnswer, type GraphAgentTask,
@@ -25,6 +26,7 @@ export function summaryFixture(transcript: string) {
     if (!parsed.success) return { ok: false, reason: 'forbidden' };
     if (!digest.safeParse(transcript).success) return { ok: false, reason: 'unavailable' };
     const { nodes, project, trigger } = parsed.data;
+    try { firstDate(trigger); } catch { return { ok: false, reason: 'forbidden' }; }
     const source = nodes[0];
     const message = nodes.at(-1);
     if (project !== recorded.event.project || source?.type !== 'collect' || source.parameters.source !== recorded.event.source ||

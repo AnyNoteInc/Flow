@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { appliedVersion, connectSteps, digest, editableWorkflowId, graphNode, graphRevision, plainInstruction, saveDraftInput, workflowDocument,
   workflowKey, workflowTestTarget, type WorkflowDocument } from './workflows.ts';
+import { triggerInput } from './schedules.ts';
 import { routeAction } from './routing.ts';
 import { incomingEvent, runPriority, runStatus } from './execution.ts';
 import { internalTool, toolDescription, toolRole, type InternalTool } from './tools.ts';
@@ -66,7 +67,7 @@ export const workflowToolInputs = {
   workflow_update: graphPatch,
   workflow_validate: z.strictObject({ graph: workflowDocument }),
   workflow_restore: ref.extend({ revision, expected: graphRevision.nullable() }),
-  workflow_test: workflowTestTarget,
+  workflow_test: workflowTestTarget, workflow_triggers: triggerInput,
   workflow_publish: workflowTestTarget, workflow_unpublish: workflowTestTarget, workflow_archive: workflowTestTarget,
 };
 export type WorkflowTool = keyof typeof workflowToolInputs;
@@ -98,7 +99,7 @@ export type ExecutionAction = z.infer<typeof executionAction>;
 
 export const commandAction = z.discriminatedUnion('kind', [
   executionAction, routeAction,
-  saveDraftInput.extend({ kind: z.literal('draft') }),
+  saveDraftInput.extend({ kind: z.literal('draft'), bindings: digest.optional() }),
 ]);
 export const commandContent = z.strictObject({
   action: commandAction, requester: z.uuid(), role: toolRole.or(z.literal('rule')), tool: internalTool, workflowId: workflowKey,

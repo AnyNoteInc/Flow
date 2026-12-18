@@ -5,6 +5,8 @@ import { sameRevision, workflowDocument, type EditorResult, type GraphRevision, 
 import { ArrowRight, Check } from './icons'
 import { Deployment, PublicationRequest } from './publication'
 import { WorkflowAssistant } from './workflow-links'
+import { TriggerForm } from './schedule-form'
+import './schedule.css'
 import { WorkflowTest } from './workflow-test'
 import { WorkflowSteps } from './workflow-steps'
 import { Versions, WorkflowRuns } from './workflow-history'
@@ -44,6 +46,7 @@ export function WorkflowPage({ id, run }: Props) {
   const [attempt, refresh] = useState(0)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [trigger, showTrigger] = useState(false)
   const [helping, setHelping] = useState(false)
   const [testRefresh, reloadTest] = useState(0)
   const [external, setExternal] = useState<EditorResult>()
@@ -132,6 +135,8 @@ export function WorkflowPage({ id, run }: Props) {
         </div>
         {detail && <a href={workflowLink(id)}>К текущей схеме</a>}
         {editable && graph && <div className="workflow-actions">
+          {record?.draft && !record.conflict && <Button aria-expanded={trigger} disabled={busy || dirty || helping}
+            onClick={() => showTrigger(!trigger)}>Способ запуска</Button>}
           {record?.draft && !record.conflict && <Button disabled={busy || dirty || helping}
             onClick={() => void openEditor()}>Открыть в n8n</Button>}
           <Chip role="status">{dirty ? 'Есть несохранённые изменения' : 'Черновик сохранён'}</Chip>
@@ -141,6 +146,10 @@ export function WorkflowPage({ id, run }: Props) {
       </div>
       {template && detail && <p>Для этого прогона версия шаблона не записана. Показана текущая схема PAY-241.
         Статусы относятся к выполненным шагам. <a href={'#/processes?run=' + detail.id}>Открыть шаги прогона</a></p>}
+      {trigger && record?.draft && editable && !dirty && !busy && <div className="workflow-external">
+        <TriggerForm key={record.draft.revision} draft={record.draft} initial={record.draft.graph.trigger}
+          saved={() => { showTrigger(false); reset() }} cancel={() => showTrigger(false)} />
+      </div>}
       {external && external.status !== 'cancelled' && <section className="workflow-external" aria-live="polite">
         {external.status === 'changed' ? <>
           <h3>Правки из n8n · Версия {external.version.revision}</h3>

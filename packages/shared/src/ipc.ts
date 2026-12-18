@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
 import { editorResult, workflowLinks, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
@@ -234,7 +235,6 @@ const workflow = z.strictObject({
   state: z.enum(['loading', 'active', 'lastValid', 'unavailable', 'invalid', 'offline']),
 });
 export type WorkflowSummary = z.infer<typeof workflow>;
-const schedule = z.strictObject({ id, workflowId: id, cron: text, timeZone: text });
 const watchInput = z.strictObject({
   source: id,
   target: text,
@@ -323,8 +323,10 @@ export const requests = {
   'rules.sample': { args: none, result: routeResult },
   'rules.list': { args: none, result: z.array(routeRule).max(100) },
   'rules.save': { args: z.tuple([routeRule]), result: routeRule },
-  'schedules.list': { args: none, result: z.array(schedule) },
-  'schedules.save': { args: z.tuple([schedule]), result: done },
+  'schedules.list': { args: none, result: z.array(scheduleView) },
+  'schedules.preview': { args: z.tuple([scheduleTrigger]), result: scheduleDates },
+  'schedules.save': { args: z.tuple([triggerInput]), result: versionedWorkflow },
+  'schedules.control': { args: z.tuple([scheduleControl]), result: done },
   'watches.list': { args: none, result: z.array(watch) },
   'watches.create': { args: z.tuple([watchInput]), result: created },
   'watches.update': { args: z.tuple([id, watchInput.partial()]), result: done },
@@ -348,6 +350,7 @@ export const events = {
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': z.strictObject({ scope: memoryScope, id }),
   'log.append': logLine,
+  'schedules.changed': done,
   'rules.changed': routeRule,
   'workflows.changed': workflow,
   'runs.changed': runSummary,

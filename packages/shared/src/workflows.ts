@@ -21,10 +21,28 @@ const label = plainInstruction.max(100).refine(value => !/[\r\n]/.test(value) &&
 export const timeZoneName = z.string().min(1).max(80).regex(/^[\w/+-]+$/).refine(timeZone => {
   try { new Intl.DateTimeFormat('ru', { timeZone }); return true; } catch { return false; }
 });
+const cronRange = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]] as const;
+export function cronParts(text: string) {
+  const fields = text.split(' ');
+  return fields.length === 5 && fields.every((field, index) => {
+    const [low, high] = cronRange[index]!;
+    if (field === '*') return true;
+    return field.split(',').every(token => {
+      if (/^\d{1,2}$/.test(token)) return Number(token) >= low && Number(token) <= high;
+      const match = /^(?:\*|(\d{1,2})-(\d{1,2}))(?:\/([1-9]\d?))?$/.exec(token);
+      if (!match || token === '*') return false;
+      const start = match[1] === undefined ? low : Number(match[1]);
+      const end = match[2] === undefined ? high : Number(match[2]);
+      return start >= low && end <= high && start < end && Number(match[3] ?? 1) <= high - low + 1;
+    });
+  });
+}
 export const workflowTrigger = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('manual') }),
   z.strictObject({ kind: z.literal('chat') }),
   z.strictObject({ kind: z.literal('event'), source: sourceKind, event: referenceName }),
+  // Immutable historical receipts retain their original spelling. New trigger
+  // inputs and every validation/activation pass through scheduleTrigger.
   z.strictObject({ kind: z.literal('schedule'), cron: z.string().min(9).max(100).regex(/^[0-9*/, -]+$/),
     timeZone: timeZoneName, catchUp: z.boolean() }),
 ]);
@@ -177,6 +195,7 @@ export const publicationContent = z.strictObject({
   kind: z.literal('publication'), action: publishInput.shape.action, workflowId: editableWorkflowId,
   name: label, project: projectName, trigger: workflowTrigger, version: graphRevision,
   previous: appliedVersion.nullable(), draft: graphRevision.nullable(), rights: digest,
+  bindings: digest.optional(), routes: z.array(z.string().max(420)).max(100).optional(),
   author: workflowActor, requester: workflowActor, report: workflowTestReport.nullable(),
   changes: z.array(z.string().max(240)).max(100),
   channels: z.array(referenceName).max(24), repositories: z.array(projectName).max(24),

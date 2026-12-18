@@ -1,0 +1,117 @@
+import { randomUUID } from 'node:crypto';
+import { Cron } from 'croner';
+import { isDeepStrictEqual } from 'node:util';
+import type { Storage } from '@flow/db';
+import { sameRevision, scheduleTrigger, type ScheduleControl, type SchedulePlan, type ScheduleTrigger,
+  type ScheduleView, type WorkflowTrigger } from '@flow/shared';
+import type { WorkflowDeployments } from './deployments';
+
+export function nextDates(raw: ScheduleTrigger, after = Date.now(), count = 8) {
+  const trigger = scheduleTrigger.parse(raw);
+  if (/(?:\/0+(?:$|[ ,])|,,|^-|--)/.test(trigger.cron)) throw new Error('Invalid interval');
+  const expression = new Cron(trigger.cron, { timezone: trigger.timeZone, paused: true });
+  try {
+    // During a repeated wall-clock hour Croner returns the first occurrence.
+    // Keep it only once. Skip past candidates when resuming in the second hour.
+    let next = expression.nextRuns(count, new Date(after));
+    if (next[0] && next[0].getTime() <= after) {
+      next = expression.nextRuns(count + 180, new Date(after)).filter(d => d.getTime() > after).slice(0, count);
+    }
+    if (!next.length || !next.every((date, i) => date.getTime() > (next[i - 1]?.getTime() ?? after)))
+      throw new Error('No valid upcoming time');
+    return next;
+  } finally { expression.stop(); }
+}
+export function firstDate(trigger: WorkflowTrigger, after = Date.now()) {
+  return trigger.kind === 'schedule' ? nextDates(trigger, after, 1)[0]!.getTime() : null;
+}
+
+interface Options {
+  db: Storage;
+  deploy: Pick<WorkflowDeployments, 'state' | 'enqueue'>;
+  now?: () => number;
+  changed: () => void;
+  failed: (workflowId: string) => void;
+}
+
+// Croner computes instants. A single wake-up in the core coordinates local
+// plans and never leaves a background timer for a stopped version.
+export function scheduleRunner({ db, deploy, now = Date.now, changed, failed }: Options) {
+  const store = db.schedules;
+  let timer: NodeJS.Timeout | undefined;
+  let online = false;
+  let asleep = false;
+  let closed = false;
+
+  function active(plan: SchedulePlan) {
+    const latest = db.publications.latest(plan.workflowId);
+    const receipt = latest?.card;
+    return !!receipt && latest?.stage === 'applied' && receipt.id === plan.activation &&
+      receipt.content.action === 'publish' && sameRevision(receipt.content.version, plan.version) &&
+      isDeepStrictEqual(receipt.content.trigger, plan.trigger) && deploy.state(plan.workflowId) === 'ready';
+  }
+  function deliver(plan: SchedulePlan, at: number) {
+    const { workflowId, activation, control, version } = plan;
+    const origin = { id: randomUUID(), canStart: () => {
+      const current = store.get(workflowId);
+      return !!current?.enabled && current.control === control && current.activation === activation && active(current);
+    } };
+    const key = 'schedule.' + activation + '.' + at;
+    // The event key survives a crash between enqueue and advance. A repeated
+    // deadline is never a second request, even if the previous run failed.
+    if (db.runs.scheduled(workflowId, key)) return;
+    const receipt = db.publications.latest(workflowId)!.card;
+    deploy.enqueue(workflowId, version, { source: 'schedule', project: receipt.content.project, key,
+      title: receipt.content.name, time: new Date(at).toISOString() }, 0, origin);
+  }
+  function tick(woke = false) {
+    clearTimeout(timer);
+    if (closed || asleep || !online) return;
+    const time = now();
+    let delay = 60_000;
+    let updated = false;
+    for (const plan of store.list()) {
+      if (!plan.enabled || plan.nextAt === null) continue;
+      if (plan.nextAt > time) { delay = Math.min(delay, plan.nextAt - time); continue; }
+      try {
+        if (!active(plan)) continue;
+        const missed = time - plan.nextAt > (woke ? 0 : 59_999);
+        const next = firstDate(plan.trigger, time)!;
+        if (!missed || plan.trigger.catchUp) deliver(plan, plan.nextAt);
+        store.advance(plan, next);
+        delay = Math.min(delay, next - time);
+        updated = true;
+      } catch { failed(plan.workflowId); }
+    }
+    if (updated) changed();
+    if (!closed && !asleep && online) {
+      timer = setTimeout(() => tick(), Math.max(10, delay));
+      timer.unref();
+    }
+  }
+  function list(): ScheduleView[] {
+    return store.list().map(plan => {
+      let available = false;
+      try { available = online && active(plan); } catch { /* Receipt no longer matches. */ }
+      const recent = db.runs.recent({ workflowId: plan.workflowId, limit: 100 }).filter(run => run.event.source === 'schedule')
+        .slice(0, 12).map(({ id, status, event }) => ({ id, status, time: new Date(event.time).toISOString() }));
+      const next = plan.enabled ? nextDates(plan.trigger, now(), 24).map(date => date.toISOString()) : [];
+      return { ...plan, available, recent, next };
+    });
+  }
+  return {
+    list, tick,
+    control(input: ScheduleControl) {
+      const plan = store.get(input.workflowId);
+      if (!plan || closed || (input.enabled && !active(plan))) throw new Error('Inactive plan');
+      store.control(input, input.enabled ? firstDate(plan.trigger, now()) : null);
+      changed();
+      tick();
+    },
+    connect() { online = true; tick(true); changed(); },
+    disconnect() { online = false; clearTimeout(timer); },
+    suspend() { asleep = true; clearTimeout(timer); },
+    resume() { asleep = false; tick(true); },
+    close() { closed = true; clearTimeout(timer); },
+  };
+}

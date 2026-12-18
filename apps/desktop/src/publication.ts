@@ -34,6 +34,9 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     return publicationContent.parse({
       kind: 'publication', action, workflowId: id, name: graph.name, project: graph.project, trigger: graph.trigger,
       version, previous: applied, draft: draft ? revisionOf(draft) : null, author, requester, report, changes,
+      bindings: store.bindings(id), routes: db.routing.list().filter(rule => rule.workflowId === id && rule.enabled)
+        .map(rule => [rule.source, rule.project, rule.eventType, rule.state, rule.minimum, rule.contains,
+          'приоритет ' + rule.priority, rule.inbox === 'ask' ? 'через «Входящие»' : 'в очередь'].filter(Boolean).join(' · ')),
       rights: store.rights(id), agents: graph.nodes.filter(node => node.type === 'agent'),
       connections: graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] : []),
       channels: graph.nodes.flatMap(node => node.type === 'draft' ? [node.parameters.channel] : []),

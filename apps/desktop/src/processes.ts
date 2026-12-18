@@ -1,11 +1,12 @@
 import { workflowEditor } from './editor';
+import { firstDate, nextDates, scheduleRunner } from './schedules';
 import { eventRouting } from './routing';
 import { executionTools } from './execution-tools';
 import { commandReview } from './command-review';
 import { workflowTools } from './workflow-tools';
 import type { WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
-import { powerSaveBlocker } from 'electron';
+import { powerMonitor, powerSaveBlocker } from 'electron';
 import type { Runtime } from '@flow/engine';
 import type { GraphAgent } from './summary';
 import { publicationService } from './publication';
@@ -157,6 +158,14 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       blocked: 'Нужно новое согласование', applying: 'Применяем решение', offline: 'Движок отключён',
     }[stage], { data: { workflowId: item.id } });
   });
+  const schedules = deploy && scheduleRunner({ db, deploy,
+    changed: () => publish('schedules.changed', null),
+    failed: workflowId => logs.log('warn', 'schedule.failed', 'Не удалось запустить расписание', { data: { workflowId } }),
+  });
+  if (schedules) {
+    powerMonitor.on('suspend', schedules.suspend);
+    powerMonitor.on('resume', schedules.resume);
+  }
   const reviews = catalog && tests && publicationService(catalog, tests, db, item => {
     publish('inbox.publication', item);
     logs.log('info', 'publication.' + item.status, 'Обновлено согласование процесса', {
@@ -220,6 +229,20 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && !!sentry && template.summary().state === 'active' }) } : {};
   const handlers: Handlers = {
+    'schedules.list': () => schedules?.list() ?? [],
+    'schedules.preview': trigger => nextDates(trigger).map(date => date.toISOString()),
+    'schedules.save': ({ id, version, trigger }) => {
+      const draft = drafts().get(id).draft;
+      if (!draft || !sameRevision(draft, version)) throw new Error('Stale trigger');
+      firstDate(trigger);
+      return saved(drafts().save({ graph: { ...draft.graph, trigger }, expected: version }));
+    },
+    'schedules.control': input => {
+      if (!schedules || shuttingDown) throw new Error('Unavailable');
+      schedules.control(input);
+      reviews?.refresh(input.workflowId);
+      return null;
+    },
     'rules.sample': async () => {
       if (!sentry || shuttingDown || !routing) throw new Error('Unavailable');
       const id = await sentry.sample();
@@ -230,6 +253,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'rules.save': rule => {
       if (!routing || shuttingDown) throw new Error('Unavailable');
       const result = routing.save(rule);
+      reviews?.refresh();
       publish('rules.changed', result);
       return result;
     },
@@ -262,7 +286,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'inbox.decidePublication': async command => {
       if (!deploy || deploy.busy(db.publications.get(command.id).content.workflowId)) throw new Error('Unavailable');
       const item = publications().decide(command);
-      if (item.status === 'approved') await deploy.apply(item.content.workflowId);
+      if (item.status === 'approved') {
+        await deploy.apply(item.content.workflowId);
+        schedules?.tick();
+        publish('schedules.changed', null);
+      }
       return item;
     },
     'workflows.validate': graph => testing().validate(graph),
@@ -369,8 +397,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
           routing.recover();
         }
         commands?.recover('execution');
+        schedules?.connect();
       },
       onDisconnect() {
+        schedules?.disconnect();
         deploy?.disconnect();
         template.disconnect();
         void sentry?.close();
@@ -380,6 +410,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     async close() {
       shuttingDown = true;
+      if (schedules) {
+        powerMonitor.off('suspend', schedules.suspend);
+        powerMonitor.off('resume', schedules.resume);
+        schedules.close();
+      }
       template.disconnect();
       const stopping = sentry?.close();
       sentry = undefined;

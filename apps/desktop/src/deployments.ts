@@ -1,3 +1,4 @@
+import { firstDate } from './schedules';
 import { randomUUID } from 'node:crypto';
 import {
   clearVersionRoutes, importVersion, setVersionActive, versionActive, type InstalledWorkflow, type N8nApi, type RunQueue, type RunAdmission,
@@ -63,6 +64,7 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
       const validation = tests.validate(graph.graph);
       if (!validation.ok || validation.fixture !== report?.fixture || registry.rights(id) !== content.rights) throw new InvalidApproval();
     }
+    if ((!completed || !indexed) && content.bindings && content.bindings !== registry.bindings(id)) throw new InvalidApproval();
     if (!completed || !indexed) {
       const record = catalog.get(id);
       if (record.damagedDraft || !sameRevision(record.draft, content.draft) || registry.rights(id) !== content.rights ||
@@ -135,7 +137,8 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
       check(client, card);
       if (!completed) registry.checkpoint(card.id, 'confirmed', installed?.id);
       db.graphs.apply(id, card.content.version, goal.status);
-      registry.checkpoint(card.id, 'applied', installed?.id);
+      const activated = registry.checkpoint(card.id, 'applied', installed?.id);
+      db.schedules.sync(card, card.content.action === 'publish' ? firstDate(card.content.trigger, activated) : null);
       if (installed) {
         installed.canStart = () => {
           try {

@@ -72,7 +72,7 @@ try {
     throw new Error('Local MCP invocation rejected for ' + name);
   });
   const list = await callGateway(lease);
-  assert.equal(list.tools.length, 14);
+  assert.equal(list.tools.length, 15);
   for (const tool of list.tools) {
     assert.equal(tool.inputSchema.type, 'object');
     db.permissions.set('chat', tool.name, 'deny');
@@ -93,6 +93,18 @@ try {
   assert.equal((await invoke('workflow_list')).items.length, 0);
   const first = target(await invoke('workflow_create', { graph }));
   assert.equal(first.version.revision, 1);
+  for (const trigger of [{ kind: 'event', source: 'sentry', event: 'issue.created' }, { kind: 'chat' },
+    { kind: 'schedule', cron: '0 9 * * 1-5', timeZone: 'Europe/Moscow', catchUp: true }]) {
+    const { cardId } = await invoke('workflow_triggers', { ...first, trigger });
+    const { version, digest, command } = db.commands.get(cardId);
+    assert.deepEqual(command.action.graph.trigger, trigger);
+    commands.decide({ id: cardId, version, digest, decision: 'reject' });
+    assert.equal(catalog.get(id).draft.graph.trigger.kind, 'manual');
+  }
+  await assert.rejects(invoke('workflow_triggers', { ...first, trigger:
+    { kind: 'schedule', cron: '0 9 31 2 *', timeZone: 'Europe/Moscow', catchUp: true } }));
+  await assert.rejects(invoke('workflow_triggers', { ...first, trigger:
+    { kind: 'schedule', cron: '0* 9 * * *', timeZone: 'UTC', catchUp: false } }));
   const rename = { op: 'rename', name: 'Ежедневная сводка' };
   const expected = first.version;
   await assert.rejects(invoke('workflow_update', { id, expected, changes: [rename, { op: 'remove', node: 'absent' }] }));
@@ -148,7 +160,7 @@ try {
     assert.ok(log.some(entry => entry.name === name && entry.status === 'completed'));
     assert.ok(log.some(entry => entry.name === name && entry.status === 'denied'));
   }
-  console.log('14 tool results, atomic changes, real n8n test, approvals and workflow suggestion OK');
+  console.log('15 tool results, atomic changes, real n8n test, approvals and workflow suggestion OK');
 } finally {
   await Promise.all([host?.close(), gateway?.close(), tests?.close(), inspect?.close()]);
   db?.close();

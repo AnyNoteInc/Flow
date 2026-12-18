@@ -64,6 +64,11 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
       const row = db.prepare<[string, string], RunRow>(select + ' WHERE r.id=?').get(mode, runId.parse(id));
       return row && parseRun(row);
     },
+    scheduled(workflow: string, key: string) {
+      return !!db.prepare(`SELECT 1 FROM runtime.runs r INNER JOIN runtime.events e ON e.id=r.event_id
+        WHERE r.workflow_id=? AND r.mode=? AND e.source='schedule' AND json_extract(e.payload,'$.key')=? LIMIT 1`)
+        .get(workflowId.parse(workflow), mode, key);
+    },
     recent({ workflowId: workflow, status, limit = 20 }: { workflowId?: string; status?: RunSummary['status']; limit?: number }) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid run count');
       const rows = db.prepare<[string, string | null, string | null, string | null, string | null, number], RunRow>(

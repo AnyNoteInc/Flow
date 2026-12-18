@@ -25,7 +25,8 @@ export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (i
     }
     let record;
     try { record = catalog.get(workflowId); } catch { return false; }
-    return action.kind === 'draft' && action.graph.id === workflowId && sameRevision(action.expected, record.draft) &&
+    return action.kind === 'draft' && (command.tool !== 'workflow_triggers' ||
+      action.bindings === db.publications.bindings(workflowId)) && action.graph.id === workflowId && sameRevision(action.expected, record.draft) &&
       sameRevision(command.current, record.applied) && command.current?.status === record.applied?.status &&
       !record.conflict && !record.damagedDraft && record.applied?.status !== 'archived' &&
       command.rights === db.publications.rights(workflowId);
@@ -104,7 +105,7 @@ export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (i
       context.check();
       const item = db.commands.create({
         workflowId: graph.id, tool, requester: context.subject.threadId, role: context.subject.role,
-        action: { kind: 'draft', graph, expected }, current: current.applied,
+        action: { kind: 'draft', graph, expected, ...(tool === 'workflow_triggers' && { bindings: db.publications.bindings(graph.id) }) }, current: current.applied,
         changes: describeGraphChanges(current.draft?.graph, graph), rights: db.publications.rights(graph.id),
       });
       changed(item);
