@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { powerSaveBlocker } from 'electron';
+import { workflowCatalog } from './workflow-catalog';
 import { issueTemplate } from './issue-template';
 import { createRunQueue, installCheck, openBridge, rehearsal, type RehearsalOptions, type N8nApi } from '@flow/engine';
 import { createPlayback, type OpenReplay } from '@flow/screen';
@@ -121,8 +122,22 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }
     },
   });
+  const catalog = replay ? workflowCatalog(home, db.graphs, redactor) : undefined;
+  function drafts() {
+    if (!catalog || shuttingDown) throw new Error('Drafts unavailable');
+    return catalog;
+  }
+  function saved(result: ReturnType<ReturnType<typeof drafts>['save']>) {
+    publish('workflows.changed', drafts().summary(result.graph.id));
+    logs.log('info', 'workflow.draft', 'Сохранён черновик процесса', { data: { workflowId: result.graph.id, revision: result.revision } });
+    return result;
+  }
   const handlers: Handlers = {
-    'workflows.list': () => automated ? [template.summary()] : [],
+    'workflows.list': () => [...(automated ? [template.summary()] : []), ...(catalog?.list() ?? [])],
+    'workflows.get': id => drafts().get(id),
+    'workflows.version': ({ id, revision }) => drafts().version(id, revision),
+    'workflows.saveDraft': input => saved(drafts().save(input)),
+    'workflows.restore': input => saved(drafts().restore(input)),
     'screen.status': id => replay ? playback.status(id) : null,
     'screen.takeover': async id => {
       if (!replay || shuttingDown) throw new Error('Inactive');

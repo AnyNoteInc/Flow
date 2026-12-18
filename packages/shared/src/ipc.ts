@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { credentialLiteral } from './sensitive.ts';
-import { graphRevision, graphStep, inputSource, publishInput, referenceName, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
+import { graphRevision, graphStep, inputSource, publishInput, referenceName, restoreDraft, revisionRef, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
 import { executionMode } from './execution.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 
@@ -318,6 +318,9 @@ export const requests = {
   'screen.takeover': { args: z.tuple([screenCommand]), result: done },
   'screen.release': { args: z.tuple([screenCommand]), result: done },
   'workflows.list': { args: none, result: z.array(workflow) },
+  'workflows.get': { args: z.tuple([editableWorkflowId]), result: workflowRecord },
+  'workflows.version': { args: z.tuple([revisionRef]), result: versionedWorkflow },
+  'workflows.restore': { args: z.tuple([restoreDraft]), result: versionedWorkflow },
   'workflows.saveDraft': { args: z.tuple([saveDraftInput]), result: versionedWorkflow },
   'workflows.requestPublication': { args: z.tuple([publishInput]), result: created },
   'schedules.list': { args: none, result: z.array(schedule) },

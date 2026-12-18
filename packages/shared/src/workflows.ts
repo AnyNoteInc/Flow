@@ -91,3 +91,44 @@ export function summaryGraph(id: string, project: string, channel: string): Work
   return workflowDocument.parse({ schemaVersion: 1, id, name: 'Утренняя сводка', project,
     trigger: { kind: 'manual' }, nodes, connections: connectSteps(nodes) });
 }
+
+
+export const workflowActor = z.strictObject({
+  by: z.enum(['user', 'thread', 'file', 'system']), tool: referenceName, origin: z.uuid().optional(),
+});
+export type WorkflowActor = z.infer<typeof workflowActor>;
+export const lifecycleState = z.enum(['active', 'inactive', 'archived']);
+export const appliedVersion = graphRevision.extend({ status: lifecycleState });
+export type AppliedVersion = z.infer<typeof appliedVersion>;
+export const workflowChange = graphRevision.extend({ actor: workflowActor, time: z.iso.datetime(),
+  summary: z.string().max(500), status: z.enum(['draft', ...lifecycleState.options]) });
+export const workflowRecord = z.strictObject({
+  id: editableWorkflowId, draft: versionedWorkflow.nullable(), published: versionedWorkflow.nullable(),
+  applied: appliedVersion.nullable(), changes: z.array(workflowChange).max(100),
+  conflict: z.boolean(),
+});
+export const revisionRef = z.strictObject({ id: editableWorkflowId, revision: z.int().positive() });
+export const restoreDraft = revisionRef.extend({ expected: graphRevision.nullable() });
+export type WorkflowRecord = z.infer<typeof workflowRecord>;
+export type WorkflowChange = z.infer<typeof workflowChange>;
+
+export function sameRevision(a?: GraphRevision | null, b?: GraphRevision | null) {
+  return a?.revision === b?.revision && a?.digest === b?.digest;
+}
+export function describeGraphChanges(old: WorkflowDocument | undefined, graph: WorkflowDocument) {
+  const diff: string[] = [];
+  if (!old) return ['Создан процесс «' + graph.name + '»', ...graph.nodes.map(node => '+ ' + node.name)];
+  if (old.name !== graph.name) diff.push('Название → ' + graph.name);
+  if (old.project !== graph.project) diff.push('Проект → ' + graph.project);
+  if (JSON.stringify(old.trigger) !== JSON.stringify(graph.trigger)) diff.push('Изменён способ запуска');
+  for (const node of old.nodes) if (!graph.nodes.some(n => node.id === n.id)) diff.push('− ' + node.name);
+  for (const [i, node] of graph.nodes.entries()) {
+    const index = old.nodes.findIndex(n => node.id === n.id);
+    if (index < 0) diff.push('+ ' + node.name);
+    else {
+      if (index !== i) diff.push('Порядок «' + node.name + '» → ' + (i + 1));
+      if (JSON.stringify(old.nodes[index]) !== JSON.stringify(node)) diff.push('Изменён шаг «' + node.name + '»');
+    }
+  }
+  return diff;
+}

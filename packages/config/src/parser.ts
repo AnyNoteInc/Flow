@@ -1,4 +1,4 @@
-import { agentHeader, instructions, serverFile, skillHeader, workflowFile } from '@flow/shared';
+import { agentHeader, instructions, serverFile, skillHeader, workflowDocument, workflowFile } from '@flow/shared';
 import matter from 'gray-matter';
 import { parse as parseToml, TomlError } from 'smol-toml';
 import { isNode, LineCounter, parseDocument, YAMLParseError } from 'yaml';
@@ -12,7 +12,15 @@ class InvalidHeader extends Error {
 export function parseFile(path: string, content: string) {
   if (path === 'AGENTS.md') return instructions.parse(content);
   if (path.startsWith('mcp/')) return serverFile.parse(parseToml(content));
-  if (path.startsWith('workflows/')) return workflowFile.parse(JSON.parse(content));
+  if (path.startsWith('workflows/')) {
+    const input = JSON.parse(content);
+    if (input?.schemaVersion !== undefined || path.endsWith('.draft.json')) {
+      const graph = workflowDocument.parse(input);
+      if (path.split('/')[1]?.split('.')[0] !== graph.id) throw new Error('Wrong workflow name');
+      return graph;
+    }
+    return workflowFile.parse(input);
+  }
 
   // gray-matter supports executable front matter. Only accept an unlabelled YAML header.
   if (!/^---\r?\n/.test(content) || !/\n---(?:\r?\n|$)/.test(content)) {

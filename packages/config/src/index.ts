@@ -122,3 +122,5 @@ export { prepareCodex, chatMemory, memoryFolder, memoryOwnership, smokeHome } fr
 export { catalogEntry, desktopSignatureArgs, installedCache, verifiedComputerPlugin, verifiedComputerCatalog } from './installed-plugin.js';
 
 export { issueWorkflowPath, readIssueWorkflow } from './workflows.js';
+
+export { graphFiles, graphDigest } from './graphs.js';

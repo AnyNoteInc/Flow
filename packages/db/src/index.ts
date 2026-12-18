@@ -7,6 +7,7 @@ import {
 import { backup, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
 import { createDeliveryStore, type AuthorizeDelivery } from './delivery.js';
 import { createInboxStore } from './inbox.js';
+import { graphHistory } from './graphs.js';
 import { createRunStore } from './runs.js';
 export type { RunStore } from './runs.js';
 import { settings } from './schema.js';
@@ -82,7 +83,7 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
     const deliveries = createDeliveryStore(flow, runs, inbox, options.authorizeDelivery);
     return {
       getSettings, setSettings,
-      runs, inbox, deliveries,
+      runs, inbox, deliveries, graphs: graphHistory(flow, mode),
       sentry: {
         read() {
           const value = flow.prepare("SELECT cursor FROM runtime.connector_cursors WHERE source=?").pluck().get(cursorKey);

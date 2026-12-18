@@ -64,7 +64,7 @@ it('takes a usable snapshot of the previous schema before an upgrade', async () 
   cpSync(migrationsFolder, old, { recursive: true });
   const path = join(old, 'flow/meta/_journal.json');
   const journal = JSON.parse(readFileSync(path, 'utf8'));
-  journal.entries.pop();
+  journal.entries = journal.entries.slice(0, 1);
   writeFileSync(path, JSON.stringify(journal));
   (await start(old)).setSettings('codex', { slots: 3 });
   expect(readdirSync(join(home, 'backups'))).toHaveLength(0);
@@ -138,7 +138,7 @@ it('stops the migration when the backup folder is unavailable', async () => {
   cpSync(migrationsFolder, old, { recursive: true });
   const path = join(old, 'flow/meta/_journal.json');
   const journal = JSON.parse(readFileSync(path, 'utf8'));
-  journal.entries.pop();
+  journal.entries = journal.entries.slice(0, 1);
   writeFileSync(path, JSON.stringify(journal));
   await start(old);
   rmSync(join(home, 'backups'), { recursive: true });
