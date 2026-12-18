@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { copyFile, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { create } from 'tar';
+import { extensionFiles, validateExtensions } from '../src/extensions.ts';
 
 const require = createRequire(import.meta.url);
 const { values } = parseArgs({
@@ -63,8 +64,11 @@ if (values.pack) {
   await mkdir(output, { recursive: true });
   const extensions = join(folder, 'extensions');
   await rm(extensions, { recursive: true, force: true });
-  await cp('../n8n-nodes-flow/dist', extensions, { recursive: true,
-    filter: path => !path.endsWith('.ts') && !path.endsWith('.test.js') });
+  const built = resolve('../n8n-nodes-flow/dist/extensions');
+  await validateExtensions(built);
+  await mkdir(extensions);
+  for (const file of extensionFiles) await copyFile(join(built, file), join(extensions, file));
+  await validateExtensions(extensions);
   await writeFile(join(folder, 'component.json'), JSON.stringify({
     n8n, node: process.versions.node, platform, fingerprint,
   }));

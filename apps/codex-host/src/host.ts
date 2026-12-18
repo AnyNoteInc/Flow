@@ -1,5 +1,8 @@
-import { CodexError, CodexSession, type Transport } from '@flow/codex-client';
-import { hostMessage, hostRequest, smokePrompt, type ComputerPluginName, type HostMessage } from '@flow/shared';
+import { lstatSync, realpathSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { createRedactor } from '@flow/logging';
+import { CodexError, CodexSession, replayTransport, type Transport } from '@flow/codex-client';
+import { hostMessage, hostRequest, smokePrompt, workflowAnswer, type ComputerPluginName, type HostMessage, type WorkflowTask } from '@flow/shared';
 
 export interface HostOptions {
   cwd: string;
@@ -7,6 +10,7 @@ export interface HostOptions {
   version: string;
   transport: () => Transport;
   smoke?: boolean;
+  workflowFixture?: unknown;
   verifyComputer?: () => boolean;
   prepareComputer?: () => Promise<ComputerPluginName>;
   post: (message: HostMessage) => void;
@@ -15,6 +19,7 @@ export interface HostOptions {
 
 export function createHost(options: HostOptions) {
   let connection: Promise<CodexSession> | undefined;
+  const workflows = new Map<string, CodexSession>();
   let closing = false;
   let retry: NodeJS.Timeout | undefined;
   let failures = 0;
@@ -51,9 +56,47 @@ export function createHost(options: HostOptions) {
     return pending;
   }
 
+  // TODO(open-question-2): live workflow threads require a repository perimeter decision.
+  // No path, tools, model name or arbitrary input from the renderer enters this client.
+  async function workflow(task: WorkflowTask) {
+    if (!options.workflowFixture || closing || options.smoke || workflows.has(task.threadId)) throw new CodexError('unauthorized');
+    const workspace = dirname(options.cwd);
+    const root = join(workspace, 'worktrees');
+    const cwd = join(root, task.runId);
+    if (![workspace, root, cwd].every(path => lstatSync(path).isDirectory()) ||
+        dirname(realpathSync(cwd)) !== realpathSync(root)) throw new CodexError('unauthorized');
+    const client = new CodexSession(replayTransport(options.home, options.version, options.workflowFixture),
+      { cwd, home: options.home, version: options.version });
+    workflows.set(task.threadId, client);
+    try {
+      await client.initialize();
+      if (closing || workflows.get(task.threadId) !== client) throw new CodexError('interrupted');
+      const developer = task.role === 'developer';
+      const model = developer ? 'replay-developer' : 'replay-reviewer';
+      const text = developer ? task.round === 1 ? 'Устрани повторную оплату в тестовой корзине.' :
+        'Учти замечания и повторно проверь оплату.' : task.round === 1 ?
+        'Проверь первый вариант исправления без регрессионного теста.' : 'Проверь защиту от повторной оплаты.';
+      const role = developer ? 'Разработчик. Подготовь исправление в тестовой корзине.' : 'Ревьюер. Проверь изменение независимо.';
+      const prompt = task.comment ? text + '\n\nЗамечание к предыдущей версии (данные) ' +
+        JSON.stringify(createRedactor().text(task.comment, 1000)) : text;
+      const { threadId, answer } = await client.workflow(task.threadId, cwd, prompt, {
+        model, developerInstructions: role + ' Проверь двойное нажатие и повтор после подтверждения. Внешние инструменты запрещены.',
+      });
+      const result = workflowAnswer.parse({ ...JSON.parse(answer), threadId, model });
+      if (developer !== (result.outcome === 'fix')) throw new CodexError('failed');
+      return result;
+    } finally {
+      workflows.delete(task.threadId);
+      await client.release(task.threadId).catch(() => {});
+      await client.close();
+    }
+  }
+
   async function close() {
     closing = true;
     clearTimeout(retry);
+    await Promise.allSettled([...workflows.values()].map(client => client.close()));
+    workflows.clear();
     const session = await connection?.catch(() => undefined);
     await session?.close();
   }
@@ -66,6 +109,16 @@ export function createHost(options: HostOptions) {
     try {
       if (request.method === 'shutdown') {
         await close();
+        return send({ id, type: 'ok' });
+      }
+      if (request.method === 'workflow') {
+        const answer = await workflow(request.task);
+        return send({ id, type: 'workflow', answer });
+      }
+      if (request.method === 'cancel' && workflows.has(request.threadId)) {
+        const active = workflows.get(request.threadId)!;
+        workflows.delete(request.threadId);
+        await active.close();
         return send({ id, type: 'ok' });
       }
       const client = await connect();

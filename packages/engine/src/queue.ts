@@ -10,7 +10,7 @@ import type { N8nApi } from './api.js';
 import type { InstalledWorkflow } from './workflow.js';
 
 type Terminal = 'failed' | 'cancelled' | 'interrupted' | 'completed';
-type Client = Pick<N8nApi, 'request' | 'webhook' | 'resume'>;
+type Client = Pick<N8nApi, 'request' | 'webhook' | 'resume' | 'port'>;
 type StepMetadata = Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>;
 interface QueueEvents {
   changed: [RunSummary];
@@ -178,6 +178,10 @@ export function createRunQueue(options: RunOptions) {
     const run = store.get(id);
     if (lease.handling || run.status !== 'running' || store.binding(id).executionId !== request.executionId ||
         run.workflowId === 'engine-check') throw new Error('Unexpected step');
+    if (request.kind === 'approval' && !request.resumeUrl?.startsWith(
+      'http://127.0.0.1:' + api?.port + '/webhook-waiting/' + request.executionId + '?signature=')) {
+      throw new Error('Invalid resume endpoint');
+    }
     const previous = store.detail(id).steps;
     const context = { run, request, signal: lease.controller.signal, previous };
     const last = previous.at(-1);

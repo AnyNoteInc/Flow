@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import type { ThreadMemory } from '@flow/shared';
 import { CodexError, type RpcClient } from './rpc.js';
 
+export interface WorkflowProfile { model: string; developerInstructions: string }
 export type ThreadKind = 'chat' | 'workflow' | 'smoke';
 
 export async function setThreadMemory(rpc: RpcClient, threadId: string, enabled: boolean) {
@@ -16,10 +17,12 @@ async function ensureNoSummary(rpc: RpcClient, threadId: string) {
 
 // A workflow may never inherit the user's chat setting. Apply overrides before
 // loading context, then explicitly disable learning before admitting any turn.
-export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind, memory?: ThreadMemory) {
+export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
+  memory?: ThreadMemory, profile?: WorkflowProfile) {
   const smoke = kind === 'smoke';
   const enabled = kind === 'chat' && memory?.enabled === true;
   const result = await rpc.call('thread/start', {
+    ...(kind === 'workflow' && profile ? profile : {}),
     cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: smoke,
     config: {
       'web_search': 'disabled', 'features.apps': false, 'features.shell_tool': false,
@@ -34,7 +37,7 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind, 
   });
   const threadId = result.thread.id;
   try {
-    if (realpathSync(result.cwd) !== realpathSync(cwd) ||
+    if (realpathSync(result.cwd) !== realpathSync(cwd) || (profile && result.model !== profile.model) ||
         (smoke && result.instructionSources.length !== 0)) throw new CodexError('failed');
     // Ephemeral threads reject all metadata writes, including memoryMode/set.
     if (smoke) await ensureNoSummary(rpc, threadId);

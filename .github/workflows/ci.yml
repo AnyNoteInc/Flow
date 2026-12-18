@@ -81,6 +81,7 @@ jobs:
         run: |
           pnpm turbo run build --filter=@flow/n8n-nodes-flow
           pnpm --filter @flow/engine run fetch:n8n
+          pnpm --filter @flow/desktop run test:nodes
           echo 'FLOW_QA_ENGINE=1' >> "$GITHUB_ENV"
       - if: runner.os == 'macOS'
         run: pnpm --filter @flow/desktop run test:updates

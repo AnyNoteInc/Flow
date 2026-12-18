@@ -5,7 +5,7 @@ import { app, shell, utilityProcess } from 'electron';
 import { prepareCodex, memoryOwnership, type createConfigService } from '@flow/config';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { hostMessage, hostRequest, smokePrompt, type HostMessage,
-  type AuthStatus, type ChatState, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
+  type AuthStatus, type ChatState, type WorkflowTask, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
 import { monitorComputer } from './computer';
 import { manageMemory, type AgentCommand } from './agent-memory';
 import type { Handlers } from './gateway';
@@ -239,5 +239,17 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     worker?.kill();
     rebuild();
   }
-  return { handlers, status, close, rebuild, saveMemory: memory.save, gatewayLost };
+  async function workflow(task: WorkflowTask, signal: AbortSignal) {
+    if (mode !== 'replay' || closing) throw new Error('Workflow disabled');
+    signal.throwIfAborted();
+    const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000); };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      const reply = await invoke({ method: 'workflow', task }, 30_000);
+      signal.throwIfAborted();
+      if (reply.type !== 'workflow') { abort(); throw new Error('Workflow failed'); }
+      return { ...reply.answer, report: redactor.text(reply.answer.report, 500) };
+    } finally { signal.removeEventListener('abort', abort); }
+  }
+  return { handlers, status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow };
 }

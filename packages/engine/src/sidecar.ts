@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { lstat, mkdir, readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { dirname, isAbsolute, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { EngineStatus } from '@flow/shared';
+import { validateExtensions } from './extensions.js';
 import { identity, N8nApi, ownerEmail, secret, type EngineVault } from './api.js';
 
 export interface Runtime {
@@ -143,8 +144,7 @@ export function startSidecar(options: SidecarOptions) {
         const manifest = JSON.parse(await readFile(join(dirname(runtime.cli), '..', 'package.json'), 'utf8'));
         if (manifest.version !== runtime.version) throw new Error('Unexpected n8n version');
         const extensions = runtime.extensions;
-        if (extensions !== undefined && (!isAbsolute(extensions) || extensions.includes(';') ||
-            !(await lstat(extensions)).isDirectory())) throw new Error('Invalid extensions directory');
+        if (extensions !== undefined) await validateExtensions(extensions);
         reason = 'profile';
         const initialized = await prepare(profile);
         reason = 'storage';

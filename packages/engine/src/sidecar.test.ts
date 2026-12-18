@@ -4,6 +4,7 @@ import { link, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile, mkdir
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { extensionFiles, validateExtensions } from './extensions.js';
 import { identity, N8nApi } from './api.js';
 import { componentLocation, nodeExecutable, obtainComponent, platformId, safeArchiveEntry } from './component.js';
 import { n8nEnvironment, startSidecar } from './sidecar.js';
@@ -137,4 +138,34 @@ describe('n8n boundaries', () => {
       expect(await readFile(join(root, 'external'), 'utf8')).toBe('private');
     } finally { await rm(root, { recursive: true, force: true }); }
   });
+});
+
+it('accepts only the bundled node entry points and refuses nested or linked extensions', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'flow-extensions-'));
+  try {
+    for (const file of extensionFiles) await writeFile(join(dir, file), file === 'package.json' ? '{"type":"commonjs"}' : 'fixture');
+    await validateExtensions(dir);
+    for (const extra of ['Extra.node.js', 'Secret.credentials.js', 'node_modules']) {
+      await mkdir(join(dir, extra));
+      await expect(validateExtensions(dir)).rejects.toThrow();
+      await rm(join(dir, extra), { recursive: true });
+    }
+    const target = join(dir, extensionFiles[0]!);
+    await rm(target);
+    await symlink(dir, target, 'junction');
+    await expect(validateExtensions(dir)).rejects.toThrow('Untrusted');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+it('rejects a resume without the exact local origin, path and signature before making a request', async () => {
+  const request = vi.fn();
+  vi.stubGlobal('fetch', request);
+  const api = new N8nApi(4032, 'a', 'b', new AbortController().signal);
+  const base = 'http://127.0.0.1:4032/webhook-waiting/12';
+  const query = '?signature=' + '1'.repeat(64);
+  for (const url of [base, base + '?signature=a', base + query + '&extra=1', base.replace('4032', '4033') + query,
+    base.replace('/12', '/13') + query, base.replace('127.0.0.1', 'example.invalid') + query]) {
+    await expect(api.resume('12', url, 'id')).rejects.toThrow('Invalid resume URL');
+  }
+  expect(request).not.toHaveBeenCalled();
 });

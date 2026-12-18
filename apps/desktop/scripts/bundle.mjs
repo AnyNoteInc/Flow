@@ -41,5 +41,6 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
     cp('../ui/dist', join(outdir, 'ui'), { recursive: true }),
     cp('../../packages/db/migrations', join(outdir, 'migrations'), { recursive: true }),
     includeReplay ? cp('../codex-host/test/fixtures/chat.json', join(outdir, 'replay.json')) : undefined,
+    includeReplay ? cp('../codex-host/test/fixtures/workflow.json', join(outdir, 'workflow-replay.json')) : undefined,
   ]);
 }

@@ -27,6 +27,8 @@ const home = settings.CODEX_HOME;
 const cwd = settings.FLOW_CHAT_CWD;
 const host = createHost({
   cwd, version, home, smoke: settings.FLOW_CODEX_MODE === 'smoke',
+  workflowFixture: settings.FLOW_CODEX_MODE === 'replay'
+    ? JSON.parse(readFileSync(join(__dirname, 'workflow-replay.json'), 'utf8')) : undefined,
   verifyComputer: () => settings.FLOW_CODEX_MODE === 'replay' || !!verifiedComputerPlugin(home),
   prepareComputer: settings.FLOW_CODEX_MODE === 'replay' ? async () => 'computer-use' :
     settings.FLOW_CODEX_MODE === 'live' ? () => prepareComputerCatalog(home) : undefined,

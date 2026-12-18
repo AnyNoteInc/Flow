@@ -134,8 +134,12 @@ export class N8nApi {
     const url = new URL(location);
     if (!/^[1-9][0-9]{0,18}$/.test(execution) || url.origin !== this.#origin || url.username || url.password ||
         url.pathname !== '/webhook-waiting/' + execution || url.hash ||
-        (url.search && !/^\?signature=[A-Za-z0-9_-]{16,256}$/.test(url.search))) throw new Error('Invalid resume URL');
-    return decode(await this.#send('POST', url.pathname + url.search, {}, { runId }, 20_000));
+        !/^\?signature=[0-9a-f]{64}$/.test(url.search)) throw new Error('Invalid resume URL');
+    const response = await this.#send('POST', url.pathname + url.search, {}, { runId }, 20_000);
+    // The built-in waiting endpoint may acknowledge with plain text. Reconcile its
+    // outcome from execution history instead of treating an empty reply as a failure.
+    await response.body?.cancel();
+    if (!response.ok) throw new EngineResponseError(response.status);
   }
 
   async webhook(path: string, data: unknown) {

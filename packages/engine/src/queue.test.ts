@@ -15,6 +15,7 @@ let queue: RunQueue;
 let status = 'running';
 let counter = 0;
 const client = {
+  port: 4234,
   request: vi.fn(async (_method: string, path: string) => ({ id: path.split('/')[1], workflowId: 'workflow1', status })),
   webhook: vi.fn(async () => ({ executionId: String(++counter) })),
   resume: vi.fn(async () => { status = 'running'; }),
@@ -84,8 +85,10 @@ it('does not free a slot until n8n confirms waiting, then queues a resume behind
   const next = queue.enqueue('sentry-fix', input('2')).run;
   await queue.perform({ runId: first.id, executionId: '1', kind: 'checkout' });
   await queue.perform({ runId: first.id, executionId: '1', kind: 'develop' });
+  await expect(queue.perform({ runId: first.id, executionId: '1', kind: 'approval',
+    resumeUrl: 'http://127.0.0.1:4312/webhook-waiting/1?signature=' + 'a'.repeat(64) })).rejects.toThrow();
   await queue.perform({ runId: first.id, executionId: '1', kind: 'approval',
-    resumeUrl: 'http://127.0.0.1:4234/webhook-waiting/1' });
+    resumeUrl: 'http://127.0.0.1:4234/webhook-waiting/1?signature=' + 'a'.repeat(64) });
   await queue.reconcile();
   expect(storage.runs.get(first.id).status).toBe('running');
   expect(() => queue.resume(first.id)).toThrow();
@@ -196,4 +199,28 @@ it('leaves jobs for unavailable workflows alone', async () => {
   expect(storage.runs.get(targeted.id).status).toBe('running');
   expect(() => queue.cancel(different.id)).toThrow('Disabled workflow');
   expect(storage.runs.get(different.id).status).toBe('queued');
+});
+
+it('rejects a fabricated approval before a successful review and verification', async () => {
+  const { rehearsal } = await import('./rehearsal.js');
+  const requestApproval = vi.fn();
+  await queue.close();
+  for (const name of ['workspace/repos', 'workspace/worktrees']) mkdirSync(join(root, name), { recursive: true });
+  const { randomUUID } = await import('node:crypto');
+  queue = createRunQueue({ store: storage.runs, slots: 1, interval: 60_000, ...rehearsal({
+    home: root, approval: requestApproval, decision: () => ({ choice: 'approved' }),
+    agent: async ({ role }) => ({
+      model: role === 'developer' ? 'replay-developer' : 'replay-reviewer',
+      outcome: role === 'developer' ? 'fix' : 'return', report: 'Sample', threadId: randomUUID(),
+    }),
+  }) });
+  queue.connect(client, available);
+  const { run } = queue.enqueue('sentry-fix', input('flow'));
+  const base = { runId: run.id, executionId: '1' };
+  await queue.perform({ ...base, kind: 'checkout' });
+  await queue.perform({ ...base, kind: 'develop' });
+  expect((await queue.perform({ ...base, kind: 'review' })).outcome).toBe('return');
+  await expect(queue.perform({ ...base, kind: 'approval',
+    resumeUrl: 'http://127.0.0.1:4234/webhook-waiting/1?signature=' + '0'.repeat(64) })).rejects.toThrow('Transition');
+  expect(requestApproval).not.toHaveBeenCalled();
 });

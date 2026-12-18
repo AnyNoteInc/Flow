@@ -23,7 +23,8 @@
     "@flow/db": "workspace:*",
     "@flow/logging": "workspace:*",
     "zod": "4.6.7",
-    "tar": "8.1.9"
+    "tar": "8.1.9",
+    "simple-git": "4.1.0"
   },
   "devDependencies": {
     "@flow/tsconfig": "workspace:*",

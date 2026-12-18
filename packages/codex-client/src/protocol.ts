@@ -75,6 +75,7 @@ export const protocol = {
   'thread/start': {
     input: z.strictObject({
       cwd: id, sandbox: z.literal('read-only'), approvalPolicy: z.literal('never'),
+      model: id.optional(), developerInstructions: id.optional(),
       ephemeral: z.boolean(), config: z.record(z.string(), z.json()),
     }),
     output: z.object({

@@ -111,3 +111,23 @@ it('detaches a previous thread after transient account loss and applies the new 
   expect(opens[1]?.[0]).toMatchObject({ params: { config: { 'memories.use_memories': false } } });
   await session.close();
 });
+
+it('constrains workflow roles and verifies memory before sending any replay input', async () => {
+  const { cwd, transport, send } = fixture();
+  const session = new CodexSession(transport, { cwd, home: cwd, version: 'test' });
+  try {
+    await session.initialize();
+    const role = { model: 'replay-reviewer', developerInstructions: 'Review this sample without tools' };
+    const { threadId, answer } = await session.workflow('local', cwd, 'hi', role);
+    expect(answer).toBe('ok');
+    const messages = send.mock.calls.map(([value]) => value as { method: string });
+    expect(messages).toContainEqual(expect.objectContaining({ method: 'thread/start',
+      params: expect.objectContaining({ ...role, cwd, sandbox: 'read-only', approvalPolicy: 'never' }) }));
+    expect(messages).toContainEqual(expect.objectContaining({ method: 'thread/memoryMode/set',
+      params: { threadId, mode: 'disabled' } }));
+    const sequence = messages.map(message => message.method);
+    expect(sequence.indexOf('thread/memory/read')).toBeGreaterThan(sequence.indexOf('thread/memoryMode/set'));
+    expect(sequence.indexOf('turn/start')).toBeGreaterThan(sequence.indexOf('thread/memory/read'));
+    await session.release('local');
+  } finally { await session.close(); }
+});

@@ -48,6 +48,37 @@ function protectStorage(runtime, existingKey) {
   Object.defineProperty(globalThis, '__flowStorage', {
     value: Object.freeze({ to: remember, from: digest => keys.get(digest) ?? digest, hash: sha }),
   });
+  // n8n also serializes the single-use resume token in its flatted execution data.
+  // Replace just its string-table entry with a one-way reference at the ORM boundary.
+  // No state from a previous process may be used to authorize a resumed execution.
+  const pending = new Map();
+  const transformExecution = (value, write) => {
+    if (typeof value !== 'string' || !value.includes('"resumeToken"')) return value;
+    const rows = JSON.parse(value);
+    const index = rows[0]?.resumeToken;
+    if (!Array.isArray(rows) || typeof index !== 'string' || !/^[1-9]\d*$/.test(index)) {
+      throw new Error('Unsupported n8n execution storage');
+    }
+    const token = rows[index];
+    if (write) {
+      if (!/^[0-9a-f]{64}$/.test(token)) throw new Error('Invalid n8n resume token');
+      const reference = 'flow:' + sha(token);
+      if (!pending.has(reference) && pending.size >= 16384) pending.delete(pending.keys().next().value);
+      pending.set(reference, token);
+      rows[index] = reference;
+      if (rows.some(value => typeof value === 'string' && value.includes(token))) throw new Error('Unexpected token copy');
+    } else {
+      rows[index] = pending.get(token) ?? randomBytes(32).toString('hex');
+    }
+    return JSON.stringify(rows);
+  };
+  Object.defineProperty(globalThis, '__flowExecution', { value: Object.freeze({
+    to: value => transformExecution(value, true), from: value => transformExecution(value, false),
+  }) });
+  checked('@n8n/db', 'entities/execution-data.js',
+    'b4cf403ee5bca1884f1d0c2e759ebe93496c56e1b0898a91b0d9333d18521f98', [
+      ["(0, typeorm_1.Column)('text'),", "(0, typeorm_1.Column)('text', { transformer: globalThis.__flowExecution }),"],
+    ]);
   checked('@n8n/db', 'entities/api-key.js',
     'dd2ef7eb13d2dfc85eea2a6ec120e343aa678dcbaede86dcdbe4313687495d0e', [
       ['(0, typeorm_1.Index)({ unique: true }),\n    (0, typeorm_1.Column)({ type: String })',

@@ -21,6 +21,7 @@
     "e2e:dev": "node --test --test-concurrency=1 \"e2e/*.mjs\"",
     "verify:release": "node scripts/verify-release.mjs",
     "smoke:release": "node scripts/smoke-release.mjs",
+    "test:nodes": "node scripts/test-nodes.mjs",
     "test:packaging": "node --test \"scripts/test/*.test.mjs\"",
     "test:updates": "node scripts/test-updates.mjs"
   },
@@ -30,6 +31,7 @@
     "@flow/connectors": "workspace:*",
     "@flow/db": "workspace:*",
     "@flow/engine": "workspace:*",
+    "@flow/n8n-nodes-flow": "workspace:*",
     "@flow/logging": "workspace:*",
     "@flow/mcp-gateway": "workspace:*",
     "@flow/memory": "workspace:*",

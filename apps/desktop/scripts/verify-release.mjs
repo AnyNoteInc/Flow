@@ -20,6 +20,7 @@ export async function verifyBundle(path, arch, qa) {
     assert.ok(files.includes('dist/' + file), 'Missing bundled file ' + file);
   }
   assert.equal(files.includes('dist/replay.json'), qa);
+  assert.equal(files.includes('dist/workflow-replay.json'), qa);
   assert.ok(!files.some(file => /(^|\/)(node_modules|\.env|auth\.json|\.flow-dev|\.git)(\/|$)|\.(db|log|jsonl)$/.test(file)));
   const native = ['keyring.node', 'better_sqlite3.node'].map(name => join(resources, 'native', name));
   if (!qa) native.push(join(resources, 'codex/bin', process.platform === 'win32' ? 'codex.exe' : 'codex'));

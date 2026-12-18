@@ -20,8 +20,21 @@ export const gatewayMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('denied') }),
   z.strictObject({ type: z.literal('error') }),
 ]);
+export const workflowTask = z.strictObject({
+  runId: z.uuid(), threadId: z.uuid(), role: z.enum(['developer', 'reviewer']),
+  round: z.int().min(1).max(3),
+  comment: z.string().max(1000).optional(),
+});
+export type WorkflowTask = z.infer<typeof workflowTask>;
+export const workflowAnswer = z.strictObject({
+  threadId: z.uuid(), model: z.enum(['replay-developer', 'replay-reviewer']),
+  report: z.string().min(1).max(500),
+  outcome: z.enum(['fix', 'accept', 'return']),
+});
+export type WorkflowAnswer = z.infer<typeof workflowAnswer>;
 export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('status') }),
+  z.strictObject({ id, method: z.literal('workflow'), task: workflowTask }),
   z.strictObject({ id, method: z.literal('computerStatus') }),
   z.strictObject({ id, method: z.literal('computerInstall') }),
   z.strictObject({ id, method: z.literal('computerReload') }),
@@ -39,6 +52,7 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('account'), id: id.optional(), method: method.nullable(), pending: z.boolean(),
     loginError: z.enum(['credentials', 'failed']).optional(), reset: z.boolean().optional(), owner: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
   z.strictObject({ type: z.literal('loginUrl'), id, url: z.url({ protocol: /^https$/ }) }),
+  z.strictObject({ type: z.literal('workflow'), id, answer: workflowAnswer }),
   z.strictObject({ type: z.literal('answer'), id, text: z.string().min(1).max(256_000) }),
   z.strictObject({ type: z.literal('computer'), id, plugin: computerPlugin }),
   z.strictObject({ type: z.literal('ok'), id }),

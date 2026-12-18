@@ -47,7 +47,7 @@ export function replayTransport(home: string, version: string, fixture: unknown)
           name: 'computer-use', pluginId: 'computer-use@openai-bundled', runtimeStatus: 'connected', tools: { test: {} },
         }] : [] });
         case 'skills/list': return respond({ data: [{ skills: [] }] });
-        case 'thread/start': return respond({ thread: { id: randomUUID() }, model: 'replay', cwd: params.cwd,
+        case 'thread/start': return respond({ thread: { id: randomUUID() }, model: params.model ?? 'replay', cwd: params.cwd,
           sandbox: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });
         case 'turn/start': {
           const { threadId, input } = z.object({
@@ -55,7 +55,8 @@ export function replayTransport(home: string, version: string, fixture: unknown)
           }).parse(params);
           const turnId = randomUUID();
           respond({ turn: { id: turnId, status: 'inProgress' } });
-          const recorded = turns.find(turn => turn.input === input[0]?.text);
+          const recorded = turns.find(turn => turn.input === input[0]?.text ||
+            input[0]?.text.startsWith(turn.input + '\n\nЗамечание к предыдущей версии (данные) '));
           pending.set(turnId, setTimeout(() => {
             pending.delete(turnId);
             if (recorded) receive({ method: 'item/completed', params: {

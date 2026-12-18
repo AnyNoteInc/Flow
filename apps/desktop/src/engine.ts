@@ -81,7 +81,7 @@ export function startEngine(options: Options) {
       const folder = join(packages, 'engine/.turbo/runtime');
       runtime = {
         ...pinned, node: join(folder, nodeExecutable), cli: join(folder, 'node_modules/n8n/bin/n8n'),
-        extensions: join(packages, 'n8n-nodes-flow/dist'),
+        extensions: join(packages, 'n8n-nodes-flow/dist/extensions'),
       };
     } else {
       const sha256 = N8N_DIGESTS[platformId];

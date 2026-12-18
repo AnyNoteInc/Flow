@@ -1,7 +1,7 @@
 import type { ThreadMemory } from '@flow/shared';
 import { createHash } from 'node:crypto';
 import { inspectComputerUse, installComputerUse, type ComputerAction } from './computer.js';
-import { openThread, setThreadMemory } from './thread.js';
+import { openThread, setThreadMemory, type WorkflowProfile } from './thread.js';
 import { realpathSync } from 'node:fs';
 import type { Notification } from './protocol.js';
 import { RpcClient, CodexError, type Transport } from './rpc.js';
@@ -164,6 +164,19 @@ export class CodexSession {
   }
 
   async send(local: string, text: string, memory?: ThreadMemory): Promise<string> {
+    return this.startTurn(local, text, memory);
+  }
+
+  async workflow(local: string, cwd: string, text: string, profile: WorkflowProfile) {
+    if (this.options.smoke || this.threads.has(local)) throw new CodexError('unauthorized');
+    const answer = await this.startTurn(local, text, undefined, { cwd, profile });
+    const threadId = this.threads.get(local);
+    if (!threadId) throw new CodexError('interrupted');
+    return { answer, threadId };
+  }
+
+  private async startTurn(local: string, text: string, memory?: ThreadMemory,
+    workflow?: { cwd: string; profile: WorkflowProfile }): Promise<string> {
     if (this.starting.has(local) || this.active.has(this.threads.get(local) ?? '')) throw new CodexError('busy');
     const starting = new AbortController();
     this.starting.set(local, starting);
@@ -176,7 +189,8 @@ export class CodexSession {
       checkCancelled();
       let thread = this.threads.get(local);
       if (!thread) {
-        const opened = await openThread(this.rpc, this.options.cwd, this.options.smoke ? 'smoke' : 'chat', memory);
+        const opened = workflow ? await openThread(this.rpc, workflow.cwd, 'workflow', undefined, workflow.profile) :
+          await openThread(this.rpc, this.options.cwd, this.options.smoke ? 'smoke' : 'chat', memory);
         if (starting.signal.aborted) {
           await this.rpc.call('thread/unsubscribe', { threadId: opened.threadId }, 2500).catch(() => {});
           checkCancelled();
