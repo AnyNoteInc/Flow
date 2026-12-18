@@ -55,13 +55,20 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
     }
     return card;
   }
+  function hasCapacity(thread?: string) {
+    const full = db.prepare('SELECT 1 FROM runtime.memory_candidates WHERE ' + base +
+      " AND status IN ('pending','applying') LIMIT 1 OFFSET 149").get(owner, mode);
+    if (full && thread) db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'system','memory.capacity',?,'[]')")
+      .run(Date.now(), runId.parse(thread));
+    return !full;
+  }
   function propose(raw: Suggestion) {
     const proposal = memoryProposal.parse(raw.proposal);
     const fingerprintKey = signature(proposal, raw.target);
     return db.transaction(() => {
       if (db.prepare('SELECT 1 FROM runtime.memory_candidates WHERE ' + base + ' AND fingerprint=?')
         .get(owner, mode, fingerprintKey)) return;
-      if (list().length >= 150) throw new Error('Слишком много предложений памяти.');
+      if (!hasCapacity()) throw new Error('Слишком много предложений памяти.');
       const id = randomUUID();
       const ts = Date.now();
       const value = signed({ ...raw, proposal, id, version: 1, createdAt: new Date(ts).toISOString() });
@@ -133,5 +140,5 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       AND json_extract(content,'$.owner')=? ORDER BY created_at DESC LIMIT 100`).pluck().all(mode, owner)
       .map(value => memoryProposal.parse(JSON.parse(String(value)).proposal));
   }
-  return { list, get, propose, decide, finish, drafts, approvedAt };
+  return { list, get, hasCapacity, propose, decide, finish, drafts, approvedAt };
 }

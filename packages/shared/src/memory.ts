@@ -114,3 +114,17 @@ export const memoryUpdate = memoryRef.extend({
 });
 export type MemoryPage = z.infer<typeof memoryPage>;
 export type MemoryUpdate = z.infer<typeof memoryUpdate>;
+
+// Agents choose an intent. The core derives owner, role, project, workflow,
+// originating step and external context from the active lease.
+export const memoryToolInputs = {
+  memory_search: z.strictObject({
+    query: memoryText.max(160).refine(value => /[\p{L}\p{N}]/u.test(value)),
+    kind: z.enum(['agent', 'workflow', 'repo', 'team', 'user']).optional(),
+    limit: z.int().min(1).max(8).optional(),
+  }),
+  memory_propose: z.strictObject({
+    kind: z.enum(['agent', 'workflow', 'repo']),
+    category: z.enum(['fact', 'lesson']), text: memoryText, reason: memoryText.max(500),
+  }),
+};

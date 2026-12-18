@@ -219,6 +219,6 @@ export function processMemories(home: string, db: Storage, account: Account, red
       finally { changed(); }
     },
   };
-  return { handlers, session, safe, execute };
+  return { handlers, session, safe, execute, authorized: (id: string) => !!id && account.sessionId() === id };
 }
 export type ProcessMemories = ReturnType<typeof processMemories>;

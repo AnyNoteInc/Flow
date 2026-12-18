@@ -6347,6 +6347,8 @@
         "workflow_run",
         "execution_stop",
         "execution_retry",
+        "memory_search",
+        "memory_propose",
         "workflow_triggers",
         "watch_create",
         "watch_list",

@@ -4,13 +4,12 @@ import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import { correctRecipient, trainingRecord, manifests, parseOperation, ToolRefusal, type ExternalOperation, type ToolContext } from '@flow/mcp';
 import {
-  sameRevision, toolAlias, toolMatrix, toolReview, type EditExternalPermission, type ExternalPermission,
+  toolAlias, toolMatrix, toolReview, type EditExternalPermission, type ExternalPermission,
   type ServerCard, type ToolCard, type ToolChoice, type ToolRole, type ToolSubject,
 } from '@flow/shared';
 import type { Handlers } from './gateway';
 import type { ServerTrust } from './server-trust';
-import { localProject } from './access';
-import { checkedRoot } from './project-workspaces';
+import { authorizedStep } from './agent-scope';
 
 type Waiting = { user: string; card: ToolCard; check(): void; finish(decision: 'approve' | 'reject' | 'expire'): boolean };
 interface Options {
@@ -72,25 +71,9 @@ export function externalTools(options: Options) {
   // the actual running revision. A model may supply operation arguments only.
   function project(subject: ToolSubject) {
     if (subject.role === 'chat' && !subject.area && !subject.runId && !subject.workflowId) return;
-    if (!subject.runId || !subject.workflowId || !subject.account) throw new ToolRefusal('denied');
-    const run = db.runs.get(subject.runId);
-    if (run.status !== 'running' || !run.version || run.workflowId !== subject.workflowId) throw new ToolRefusal('denied');
-    const active = db.graphs.applied(run.workflowId);
-    if (!active || active.status !== 'active' || !sameRevision(active, run.version)) throw new ToolRefusal('denied');
-    const graph = db.graphs.get(run.workflowId, run.version.revision).graph;
-    const step = db.runs.activeStep(run.id);
-    if (step?.kind !== 'agent' || step.status !== 'running' || !graph.nodes.some(node => node.id === step.nodeId &&
-        node.type === 'agent' && node.parameters.role === subject.role)) throw new ToolRefusal('denied');
-    if (run.event.source === 'chat') db.chats.input(run.id, subject.account);
-    if (graph.project === localProject.id) {
-      if (!db.access.repo(graph.project)) throw new ToolRefusal('denied');
-    } else {
-      const item = db.repos.get(graph.project);
-      if (!item || !checkedRoot(home, db, item) || !item.workflows.includes(subject.workflowId) ||
-          !item.agents.some(role => role === subject.role)) throw new ToolRefusal('denied');
-    }
-    return graph.project;
+    return authorizedStep(home, db, subject).graph.project;
   }
+
   function policy(subject: ToolSubject, card: ServerCard, name: string) {
     const actor = subject.account;
     if (!actor || db.runs.mode !== 'replay' || actor !== owner() || !current(subject)) return 'deny';

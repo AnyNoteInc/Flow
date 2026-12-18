@@ -27,7 +27,9 @@ test('the settings matrix applies tool, project, source and watch restrictions a
   try {
     await open();
     const { epoch, tools } = await controls();
-    assert.equal(tools.length, 130);
+    assert.equal(tools.length, 140);
+    assert.equal(tools.find(row => row.name === 'memory_search' && row.role === 'chat').effective, 'deny');
+    assert.equal(tools.find(row => row.name === 'memory_propose' && row.role === 'reviewer').effective, 'ask');
     assert.equal(tools.find(row => row.name === 'workflow_create' && row.role === 'developer').effective, 'deny');
     const forbidden = { epoch, kind: 'tool', name: 'workflow_publish', role: 'chat', policy: 'allow' };
     await assert.rejects(page.evaluate(raw => window.flow.settings.editAccess(raw), forbidden));

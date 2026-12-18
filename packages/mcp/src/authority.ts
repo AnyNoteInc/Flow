@@ -14,6 +14,9 @@ export interface ToolContext {
   subject: ToolSubject;
   signal: AbortSignal;
   decision: 'allow' | 'ask';
+  /** Only set by the gateway. An external read attempt is enough to require review. */
+  external?: boolean;
+  markExternal?: () => void;
   check(): void;
 }
 export interface InternalOperation {
@@ -43,18 +46,20 @@ interface Options {
 interface Grant {
   subject: ToolSubject;
   issued: number;
+  externalRead?: boolean;
   controller: AbortController;
   tickets: Set<string>;
   external: Map<string, BoundTool>;
 }
 
-export const decisions = new Set<InternalTool>(['workflow_publish', 'workflow_unpublish', 'workflow_archive']);
+export const decisions = new Set<InternalTool>(['memory_propose', 'workflow_publish', 'workflow_unpublish', 'workflow_archive']);
 const questions = new Set<InternalTool>(['workflow_run', 'execution_stop', 'execution_retry', 'workflow_triggers']);
 export function defaultPolicy(name: InternalTool): ToolPolicy {
   return decisions.has(name) || questions.has(name) ? 'ask' : 'allow';
 }
 
 function allowedFor(subject: Pick<ToolSubject, 'area' | 'runId' | 'role'>, name: InternalTool): ToolPolicy {
+  if (name === 'memory_search' || name === 'memory_propose') return subject.runId ? 'allow' : 'deny';
   if (subject.area === 'watch') return name.startsWith('watch_') ? 'allow' : 'deny';
   if (name.startsWith('watch_') && !subject.runId) return 'deny';
   if (subject.role === 'chat') return 'allow';
@@ -144,7 +149,7 @@ export function toolAuthority(options: Options) {
     const catalog = chat ? conversations.get(identity) : undefined;
     const external = catalog ?? (chat && conversations.size >= 128 ? new Map<string, BoundTool>() : bind(subject));
     if (chat && !catalog && conversations.size < 128) conversations.set(identity, external);
-    const grant: Grant = { subject, issued: now(), external, tickets: new Set(), controller: new AbortController() };
+    const grant: Grant = { subject, issued: now(), externalRead: subject.externalContext, external, tickets: new Set(), controller: new AbortController() };
     grants.set(key, grant);
     const lease = toolLease.parse({ endpoint, grantToken: key, session: subject.session, threadId: subject.threadId });
     return { lease, release: () => revoke(key) };
@@ -190,7 +195,9 @@ export function toolAuthority(options: Options) {
       audit(access === 'ask' ? 'asked' : 'allowed');
       check();
       const signal = bound ? AbortSignal.any([grant.controller.signal, bound.controller.signal]) : grant.controller.signal;
-      const result = await execute(args, { subject, decision: access, check, signal });
+      if (bound || (name && !name.startsWith('memory_'))) grant.externalRead = true;
+      const result = await execute(args, { subject, decision: access, check, signal, external: !!grant.externalRead,
+        markExternal: () => { grant.externalRead = true; } });
       check();
       if (!safe(result, options.sensitive)) return refuse();
       audit('completed');

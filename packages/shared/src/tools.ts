@@ -7,6 +7,7 @@ export const internalTool = z.enum([
   'workflow_create', 'workflow_update', 'workflow_validate', 'workflow_restore', 'workflow_test',
   'workflow_publish', 'workflow_unpublish', 'workflow_archive',
   'execution_list', 'execution_get', 'execution_logs', 'workflow_run', 'execution_stop', 'execution_retry',
+  'memory_search', 'memory_propose',
   'workflow_triggers', 'watch_create', 'watch_list', 'watch_get', 'watch_update', 'watch_cancel',
 ]);
 export type InternalTool = z.infer<typeof internalTool>;
@@ -19,7 +20,7 @@ export const mcpEndpoint = z.strictObject({ port: z.int().min(1).max(65535), tok
 export type McpEndpoint = z.infer<typeof mcpEndpoint>;
 const binding = z.strictObject({ session: z.uuid(), threadId: z.uuid() });
 export const toolSubject = binding.extend({
-  area: z.literal('watch').optional(), account: key.optional(), role: toolRole, runId: z.uuid().optional(), workflowId: editableWorkflowId.optional(),
+  externalContext: z.boolean().optional(), area: z.literal('watch').optional(), account: key.optional(), role: toolRole, runId: z.uuid().optional(), workflowId: editableWorkflowId.optional(),
 }).refine(subject => !subject.area || (subject.role === 'chat' && !!subject.account))
   .refine(subject => subject.role === 'chat' ? !subject.runId && !subject.workflowId :
   subject.role === 'assistant' ? !subject.runId && !!subject.workflowId : !!subject.runId && !!subject.workflowId);
