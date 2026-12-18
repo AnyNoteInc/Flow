@@ -1,24 +1,20 @@
+import { demoEndpoint, supportedTool } from '@flow/mcp';
 import { pinnedDirectory, readServerSources, sourceDigest, type ServerSource } from '@flow/config';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import {
-  secretRef, serverCard, serverDirectory, serverSnapshot, type ServerCard, type ServerDecision,
+  secretRef, serverCard, serverDirectory, serverSnapshot, type ServerCard, type ServerDecision, type UpstreamAction,
   type ServerSnapshot, type SourceIssue,
 } from '@flow/shared';
 import type { Handlers } from './gateway';
 
 export interface Discovery {
   integrity: string;
-  discover(server: ServerSnapshot, signal: AbortSignal): Promise<string[]>;
+  discover(server: ServerSnapshot, signal: AbortSignal, check: () => void): Promise<string[]>;
+  invoke?(card: ServerCard, action: UpstreamAction, signal: AbortSignal, check: () => void): Promise<Record<string, unknown>>;
 }
-export function demoEndpoint(server: ServerSnapshot) {
-  if (server.transport === 'https') return ['https://search.invalid/mcp', 'https://catalog.invalid/mcp'].includes(server.target) &&
-    !server.environment.length && !server.args.length;
-  return server.target === 'flow-search' && !server.credentials &&
-    (!server.args.length || (server.args.length === 2 && server.args[0] === '--collection' &&
-      ['billing', 'catalog'].includes(server.args[1]!))) && server.environment.every(item => item.name === 'FLOW_DEMO_KEY');
-}
-const supportedTool = (name: string) => name === 'search' || name === 'add_comment';
+
+
 function declaration(input: ServerSource, integrity?: string) {
   const { name, value, origin } = input;
   const { flow } = value;
@@ -44,6 +40,12 @@ function strings(value: unknown): string[] {
 export function serverTrust(home: string, db: Storage, owner: (generation?: number) => string | undefined,
   redactor: Redactor, changed: () => void, connector?: Discovery) {
   const root = pinnedDirectory(home);
+  const calls = new Map<AbortController, () => void>();
+  function recheck() {
+    for (const [controller, check] of calls) {
+      try { check(); } catch { controller.abort(); }
+    }
+  }
   const inFlight = new Map<string, AbortController>();
   function scan(user: string) {
     const integrity = connector?.integrity;
@@ -107,7 +109,9 @@ export function serverTrust(home: string, db: Storage, owner: (generation?: numb
         // Spend the one-use decision before crossing the process boundary.
         db.confirmations(user, 'mcp').decide({ path, revision, digest }, 'inspect');
         revision++;
-        inventory = await connector.discover(card.server, controller.signal);
+        inventory = await connector.discover(card.server, controller.signal, () => {
+          if (peek({ ...input, revision }).user !== user) throw new Error('Changed session');
+        });
         if (!inventory.length || inventory.some(name => !supportedTool(name)) || new Set(inventory).size !== inventory.length ||
             peek({ ...input, revision }).user !== user) throw new Error('Untrusted inventory');
       } else if (action === 'approve' ? !['pending', 'revoked'].includes(card.status) : card.status !== 'approved') {
@@ -115,6 +119,7 @@ export function serverTrust(home: string, db: Storage, owner: (generation?: numb
       }
       controller.signal.throwIfAborted();
       db.confirmations(user, 'mcp').decide({ path, revision, digest }, action, inventory);
+      recheck();
       return scan(user);
     } finally {
       if (inFlight.get(path) === controller) {
@@ -123,6 +128,22 @@ export function serverTrust(home: string, db: Storage, owner: (generation?: numb
       }
     }
   }
+  async function invoke(user: string, card: ServerCard, action: UpstreamAction, signal: AbortSignal, active: () => void) {
+    const check = () => {
+      active();
+      if (owner() !== user || signal.aborted || db.runs.mode !== 'replay') throw new Error('Session expired');
+      const now = scan(user).items.find(entry => entry.path === card.path);
+      if (!now || now.status !== 'approved' || card.digest !== now.digest || now.revision !== card.revision ||
+          !now.tools.includes(action.name) || JSON.stringify(now.server) !== JSON.stringify(card.server))
+        throw new Error('Confirmation expired');
+    };
+    if (!connector?.invoke) throw new Error('Gateway unavailable');
+    check();
+    const controller = new AbortController();
+    calls.set(controller, check);
+    try { return await connector.invoke(card, action, AbortSignal.any([controller.signal, signal]), check); }
+    finally { calls.delete(controller); }
+  }
   const handlers: Handlers = {
     'mcp.list': ({ generation }) => scan(current(generation)),
     'mcp.review': decide,
@@ -130,13 +151,16 @@ export function serverTrust(home: string, db: Storage, owner: (generation?: numb
   function cancel() {
     for (const item of inFlight.values()) item.abort();
     inFlight.clear();
+    for (const controller of calls.keys()) controller.abort();
   }
   function refresh() {
-    cancel();
+    recheck();
+    for (const controller of inFlight.values()) controller.abort();
+    inFlight.clear();
     const user = owner();
     if (user && db.runs.mode === 'replay') scan(user);
     changed();
   }
-  return { handlers, refresh, scan, cancel, close: cancel };
+  return { handlers, refresh, scan, invoke, cancel, close: cancel };
 }
 export type ServerTrust = ReturnType<typeof serverTrust>;

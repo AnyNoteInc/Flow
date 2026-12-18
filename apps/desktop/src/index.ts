@@ -1,4 +1,5 @@
 import { activityService } from './activity';
+import { serverPeer, trainingSecrets } from './server-peer';
 import { serverTrust, type ServerTrust } from './server-trust';
 import { projectWorkspaces, type ProjectWorkspaces } from './project-workspaces';
 import { prepareWorkspace } from '@flow/engine';
@@ -328,7 +329,11 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         disconnect: () => processes?.closeSessionRuns(),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) } : undefined,
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint });
-    if (replay) servers = serverTrust(home, db, agent.owner, redactor, () => { tools?.refresh(); publish('mcp.changed', null); publish('config.changed', configReport()); });
+    if (replay) servers = serverTrust(home, db, agent.owner, redactor, () => {
+      tools?.refresh();
+      publish('mcp.changed', null);
+      publish('config.changed', configReport());
+    }, gateway?.endpoint ? serverPeer(gateway.upstream, redactor, trainingSecrets) : undefined);
     const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null));
     processes = await createProcesses(db, logs, publish, redactor, home,
       (task, signal) => memories.execute(task.runId, task.role, context => agent!.workflow({ ...task, context }, signal)),

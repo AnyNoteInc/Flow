@@ -38,3 +38,5 @@ export * from './mail.js';
 export * from './repositories.js';
 
 export * from './trust.js';
+
+export * from './upstream.js';

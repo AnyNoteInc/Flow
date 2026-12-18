@@ -6,6 +6,11 @@ import { updateBase } from './installer.mjs';
 
 export async function bundle(outdir, { replayOnly = false, includeReplay = false, updates = '' } = {}) {
   const sample = includeReplay ? await import('./mail-rehearsal/fixture.mjs') : undefined;
+  const nodePath = resolve('../../packages/engine/.turbo/runtime/', process.platform === 'win32' ? 'node.exe' : 'node');
+  // The executable copied into the n8n cache is not its own trust anchor.
+  const binary = includeReplay && (!replayOnly || process.env.FLOW_QA_ENGINE === '1') ?
+    await readFile(process.execPath).then(bytes => ({ path: nodePath, sha256: createHash('sha256').update(bytes).digest('hex') }),
+      () => null) : null;
   const mail = sample && {
     letters: sample.letters.map(letter => ({ id: letter.id, data: sample.wire(letter) })),
     lesson: sample.lesson,
@@ -35,6 +40,7 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
   ]);
 
   const { codex, n8n, node } = JSON.parse(versions);
+  if (binary && process.versions.node.split('.')[0] !== node) throw new Error('Use the pinned Node major');
   const components = replayOnly ? '' : updateBase(process.env.FLOW_COMPONENTS_BASE_URL);
   const digests = components ? JSON.parse(process.env.FLOW_N8N_DIGESTS || '{}') : {};
   if (Object.entries(digests).some(([key, value]) =>
@@ -55,6 +61,7 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
       ...Object.fromEntries(recordings.map(({ name, digest }) => [name, digest])),
       N8N_VERSION: JSON.stringify(n8n), N8N_NODE: JSON.stringify(node), N8N_LAUNCHER: JSON.stringify(launcher),
       N8N_BASE: JSON.stringify(components), N8N_DIGESTS: JSON.stringify(digests),
+      QA_PEER_NODE: JSON.stringify(binary),
       QA_ENGINE_ROOT: JSON.stringify(replayOnly && process.env.FLOW_QA_ENGINE === '1' ? resolve('../../packages') : ''),
       UPDATE_BASE_URL: JSON.stringify(updates),
     },

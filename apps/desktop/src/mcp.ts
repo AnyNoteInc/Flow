@@ -1,13 +1,17 @@
 import { join } from 'node:path';
 import { utilityProcess } from 'electron';
-import type { ToolAuthority } from '@flow/mcp';
+import { upstreamClient, type ToolAuthority } from '@flow/mcp';
 import { gatewayDelivery, gatewayMessage, type McpEndpoint } from '@flow/shared';
 import type { Redactor, SessionLogger } from '@flow/logging';
 
 export async function startMcp(home: string, logs: SessionLogger, redactor: Redactor, lost: () => void, tools?: ToolAuthority) {
   const worker = utilityProcess.fork(join(__dirname, 'mcp-gateway.cjs'), [], {
     serviceName: 'Flow MCP', cwd: home, stdio: 'ignore',
-    env: { HOME: home, USERPROFILE: home, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+    env: { FLOW_MCP_TRAINING: tools ? '1' : '0', HOME: home, USERPROFILE: home, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+  });
+  const upstream = upstreamClient(frame => {
+    if (!online || stopping || !tools) throw new Error('Unavailable');
+    worker.postMessage(frame);
   });
   let stopping = false;
   let online = false;
@@ -20,6 +24,7 @@ export async function startMcp(home: string, logs: SessionLogger, redactor: Reda
       resolve(undefined);
     }
     worker.once('exit', () => {
+      upstream.close();
       clearTimeout(timer);
       tools?.clear();
       if (!stopping && online) {
@@ -30,7 +35,7 @@ export async function startMcp(home: string, logs: SessionLogger, redactor: Reda
       resolve(undefined);
     });
     worker.on('message', raw => {
-      if (stopping) return;
+      if (stopping || upstream.receive(raw)) return;
       const result = gatewayMessage.safeParse(raw);
       if (!result.success || result.data.type === 'error') return fail();
       if (result.data.type === 'request') {
@@ -65,9 +70,10 @@ export async function startMcp(home: string, logs: SessionLogger, redactor: Reda
   });
   if (!endpoint) logs.log('warn', 'gateway.offline', 'Шлюз MCP недоступен', { source });
   return {
-    endpoint,
+    endpoint, upstream: upstream.request, available: () => online && !stopping,
     async close() {
       stopping = true;
+      upstream.close();
       tools?.clear();
       if (!online) return;
       await new Promise<void>(resolve => {

@@ -41,5 +41,10 @@ test('an MCP file is inert until approval and editing a valid declaration revoke
       await writeFile(file, '[mcp_servers.docs]\ncommand="');
       await page.getByText(/Сохранён отпечаток последней корректной версии/).waitFor();
       assert.equal(await card.count(), 0);
+      await writeFile(file, source.replace('enabled_tools = ["search"]', 'env = { FLOW_DEMO_KEY = "${secret:flow-demo}" }'));
+      await card.getByRole('button', { name: 'Запросить список' }).click();
+      await card.getByText(/search, add_comment/).waitFor();
+      await accept.click();
+      await card.getByRole('button', { name: 'Отозвать доступ' }).waitFor();
     } finally { try { await app?.close(); } finally { await rm(home, { recursive: true, force: true }); } }
   });

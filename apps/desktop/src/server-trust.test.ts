@@ -174,3 +174,28 @@ it('rechecks script identity before acting on a visible snapshot', async () => {
   await expect(review(first)).rejects.toThrow();
   expect(item().status).toBe('pending');
 });
+
+
+it('revokes in-flight calls before the gateway can dispatch a delayed tools/call', async () => {
+  let release!: () => void;
+  let signal!: AbortSignal;
+  const called = vi.fn();
+  manager = serverTrust(home, db, () => user, createRedactor(), vi.fn(), { integrity: digest, discover,
+    async invoke(_card, _action, active, check) {
+      signal = active;
+      await new Promise<void>(resume => { release = resume; });
+      active.throwIfAborted();
+      check();
+      called();
+      return { result: 'ok' };
+    },
+  });
+  await review(item());
+  const approved = item();
+  const request = manager.invoke(user, approved, { name: 'search', arguments: { query: 'PAY' } }, new AbortController().signal, () => {});
+  await review(approved, 'revoke');
+  expect(signal.aborted).toBe(true);
+  release();
+  await expect(request).rejects.toThrow();
+  expect(called).not.toHaveBeenCalled();
+});
