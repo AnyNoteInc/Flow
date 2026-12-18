@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { appendFile, copyFile, mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -30,5 +30,96 @@ test('exports only a stable root snapshot from the active training account', { t
   } finally {
     await desktop?.close();
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('imports the reviewed file on another profile with native confirmation and a verified backup', { timeout: 135_000 }, async () => {
+  const base = await realpath(tmpdir());
+  const [source, destination] = await Promise.all(['one', 'two'].map(key => mkdtemp(join(base, 'flow-' + key + '-'))));
+  let desktop;
+  try {
+    desktop = await launch(source);
+    let page = await desktop.firstWindow();
+    const session = () => until(page, async () => {
+      const chat = await window.flow.chat.state('main');
+      return chat.route && { generation: chat.generation };
+    });
+    await page.evaluate(async owner => {
+      const { settings, repos, memory } = window.flow;
+      await settings.set('general', { theme: 'dark', layout: 'compact' });
+      await settings.set('codex', { slots: 2 });
+      await settings.set('memory', { memoryMinRemaining: 55, memoryEnabled: false });
+      const snapshot = await memory.settings(owner);
+      await memory.configure({ ...owner, revision: snapshot.revision, value: { ...snapshot.value, budget: 2300 } });
+      const { epoch, targets } = await repos.list(owner);
+      const { id, links, remote } = targets.find(item => item.id === 'catalog-api');
+      await repos.add({ ...owner, epoch, expected: null, item: { id, remote, links, defaultBranch: 'main', enabled: true,
+        perimeter: false, agents: ['reviewer'], workflows: [], source: 'clone', setup: 'pnpm install', test: 'pnpm test' } });
+      await settings.editAccess({ epoch: (await settings.access()).epoch, kind: 'tool', role: 'chat', name: 'watch_create', policy: 'deny' });
+      const policies = (await settings.access()).tools.filter(row => row.selected !== 'deny' && row.choices.includes('deny')).slice(0, 10);
+      for (const { name, role } of policies)
+        await settings.editAccess({ epoch: (await settings.access()).epoch, kind: 'tool', role, name, policy: 'deny' });
+      await settings.export();
+    }, await session());
+    await desktop.close();
+    const file = join(destination, 'flow.export.toml');
+    await copyFile(join(source, 'flow.export.toml'), file);
+    desktop = await launch(destination, { engine: true });
+    page = await desktop.firstWindow();
+    page.setDefaultTimeout(15_000);
+    await page.getByRole('link', { name: 'Процессы', exact: true }).click();
+    await page.locator('.engine-panel [data-state=ready]').waitFor({ timeout: 80_000 });
+    const credentials = await session();
+    await assert.rejects(page.evaluate(() => window.flow.settings.import('../flow.export.toml')));
+    await page.getByRole('link', { name: 'Настройки', exact: true }).click();
+    await page.getByRole('button', { name: 'Данные и журналы' }).click();
+    const button = name => page.getByRole('button', { name, exact: true });
+    const compare = async () => {
+      await button('Сравнить настройки').click();
+      await page.getByRole('heading', { name: 'Сравнение настроек' }).waitFor();
+      await page.getByText('Периметр', { exact: true }).waitFor();
+    };
+    await compare();
+    await button('Отмена').click();
+    await page.getByText('Импорт отменён').waitFor();
+    await compare();
+    await appendFile(file, '\n# Изменён после проверки\n');
+    await button('Подтвердить импорт').click();
+    await page.getByText(/Импорт остановлен/).waitFor();
+    assert.equal((await page.evaluate(() => window.flow.settings.get('general'))).theme, 'light');
+    await desktop.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async (_window, options) => ({
+        response: options.defaultId === 0 && options.detail.includes('Код внутри периметра') &&
+          options.detail.includes('Ещё изменений доступа') ? 1 : 0,
+      });
+    });
+    await compare();
+    await button('Подтвердить импорт').click();
+    await page.getByText(/Настройки перенесены/).waitFor();
+    const check = async profile => page.evaluate(async input => {
+      const { settings, memory, repos, runs, inbox, engine } = window.flow;
+      const access = await settings.access();
+      return {
+        theme: (await settings.get('general')).theme, slots: (await settings.get('codex')).slots,
+        engine: (await engine.status()).slots, budget: (await memory.settings(input)).value.budget,
+        personal: (await settings.get('memory')).memoryEnabled, profile: (await memory.codex.status()).enabled,
+        project: (await repos.list(input)).projects[0].item.id,
+        access: access.tools.find(row => row.role === 'chat' && row.name === 'watch_create').selected,
+        active: await runs.list(), decisions: await inbox.publications(),
+      };
+    }, profile);
+    const expected = { theme: 'dark', slots: 2, engine: 2, budget: 2300, personal: false, profile: false,
+      project: 'catalog-api', access: 'deny', active: [], decisions: [] };
+    assert.deepEqual(await check(credentials), expected);
+    const backups = (await readdir(join(destination, 'backups'))).filter(name => name.startsWith('before-import-'));
+    assert.equal(backups.length, 1);
+    assert.deepEqual(await readdir(join(destination, 'workspace/repos')), []);
+    await desktop.close();
+    desktop = await launch(destination);
+    page = await desktop.firstWindow();
+    assert.deepEqual(await check(await session()), expected);
+  } finally {
+    await desktop?.close();
+    await Promise.all([source, destination].map(home => rm(home, { recursive: true, force: true })));
   }
 });

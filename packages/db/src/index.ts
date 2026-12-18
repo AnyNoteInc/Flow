@@ -4,7 +4,7 @@ import { processMemoryStore } from './memory.js';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import {
-  executionMode, type ExecutionMode, maxLogRetentionDays, maxProcessSlots, requests, connectorCursor, sourceKind, type SourceKind, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
+  digest, executionMode, type ExecutionMode, maxLogRetentionDays, maxProcessSlots, requests, connectorCursor, sourceKind, type SourceKind, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
 } from '@flow/shared';
 import { backup, backupReport, verifiedBackup, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
 import { createDeliveryStore, type AuthorizeDelivery } from './delivery.js';
@@ -128,6 +128,14 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
     const notices = watchInbox(flow, mode, publications.rights);
     const deliveries = createDeliveryStore(flow, runs, inbox, options.authorizeDelivery);
     return {
+      settingsRevision: () => flow.prepare('SELECT name, updated_at FROM settings ORDER BY name').all(),
+      applyImport(version: string, operation: () => undefined) {
+        flow.transaction(() => {
+          const id = digest.parse(version);
+          if (operation() !== undefined) throw new Error('Unexpected import operation');
+          audit.run(Date.now(), 'user', 'settings.import', 'all', JSON.stringify([id]));
+        }).immediate();
+      },
       getSettings, setSettings, logs: logIndex(flow), activity: activityStore(flow, mode),
       trackSetting(action: 'settings.export' | 'settings.export.prepared', group: SettingsGroup | 'all') {
         audit.run(Date.now(), 'user', action, group, '[]');
@@ -145,7 +153,7 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
 
       backup: () => backup(flow, backupFolder, false),
       backups: () => backupReport(backupFolder),
-      async snapshot(purpose: 'manual' | 'before-reset') {
+      async snapshot(purpose: 'manual' | 'before-reset' | 'before-import') {
         const path = await verifiedBackup(flow, backupFolder, purpose, options.nativeBinding);
         audit.run(Date.now(), 'user', 'storage.backup', purpose, '[]');
         return path;

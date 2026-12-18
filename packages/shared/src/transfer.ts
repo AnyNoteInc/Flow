@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { sourceKind, workflowKey, editableWorkflowId } from './workflows.ts';
+import { sourceKind, workflowKey, editableWorkflowId, digest } from './workflows.ts';
 import { scheduleTrigger } from './schedules.ts';
 import { pollMinutes } from './access.ts';
 import { externalToolName, internalTool, toolRole, toolPolicy } from './tools.ts';
@@ -75,3 +75,26 @@ export const portableCollections = z.strictObject({
   rules: z.array(portableRule).max(100).refine(items => new Set(items.map(row => row.id)).size === items.length),
   schedules: z.array(timed).max(500).refine(items => new Set(items.map(row => row.workflowId)).size === items.length),
 });
+
+export const importGroup = z.enum(['general', 'codex', 'memory', 'processes', 'watches', 'data', 'updates', 'repos',
+  'connections', 'permissions', 'rules', 'schedules']);
+const line = z.string().min(1).max(600).regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>]+$/u);
+export const importChange = z.strictObject({
+  group: importGroup, label: line, before: line, after: line,
+  attention: z.enum(['normal', 'access', 'perimeter']),
+});
+const reference = z.strictObject({ id: z.uuid(), digest });
+export const importPreview = reference.extend({
+  format: z.literal(1), expiresAt: z.iso.datetime(), changes: z.array(importChange).max(4096),
+  warnings: z.array(line).max(4096),
+});
+export const importChoice = reference.extend({ generation: z.int().nonnegative() });
+export const importReport = z.discriminatedUnion('confirmed', [
+  z.strictObject({ confirmed: z.literal(false) }),
+  z.strictObject({ confirmed: z.literal(true), imported: z.array(importGroup).min(1).max(12),
+    backup: z.string().regex(/^backups\/before-import-[a-f0-9-]{36}\.db$/), refreshRequired: z.boolean() }),
+]);
+export type ImportPreview = z.infer<typeof importPreview>;
+export type ImportGroup = z.infer<typeof importGroup>;
+export type ImportChange = z.infer<typeof importChange>;
+export type ImportChoice = z.infer<typeof importChoice>;

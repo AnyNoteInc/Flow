@@ -31,7 +31,7 @@ export const accessSettings = z.strictObject({
     permitted: z.boolean(), online: z.boolean(), effectiveMinutes: pollMinutes,
   })).max(3),
 });
-export const backupFile = z.string().regex(/^backups\/(?:manual|before-reset)-[a-f0-9-]{36}\.db$/);
+export const backupFile = z.string().regex(/^backups\/(?:manual|before-reset|before-import)-[a-f0-9-]{36}\.db$/);
 export const resetResult = z.discriminatedUnion('confirmed', [
   z.strictObject({ confirmed: z.literal(false) }),
   z.strictObject({ confirmed: z.literal(true), backup: backupFile }),

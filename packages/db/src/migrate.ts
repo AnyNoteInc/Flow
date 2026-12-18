@@ -88,7 +88,7 @@ export function backupReport(folder: string) {
   let newest = 0;
   let backups = 0;
   for (const file of readdirSync(folder)) {
-    if (!/^(?:flow|before-migration|manual|before-reset)-[a-f0-9-]+\.db$/.test(file)) continue;
+    if (!/^(?:flow|before-migration|manual|before-reset|before-import)-[a-f0-9-]+\.db$/.test(file)) continue;
     const info = regularFile(join(folder, file));
     if (info?.size) {
       backups++;
@@ -99,8 +99,8 @@ export function backupReport(folder: string) {
 }
 
 // A reset must not accept yesterday's daily backup or a partial file.
-export async function verifiedBackup(db: Database.Database, folder: string, purpose: 'manual' | 'before-reset', nativeBinding?: string) {
-  if (purpose !== 'manual' && purpose !== 'before-reset') throw new Error('Unknown backup');
+export async function verifiedBackup(db: Database.Database, folder: string, purpose: 'manual' | 'before-reset' | 'before-import', nativeBinding?: string) {
+  if (purpose !== 'manual' && purpose !== 'before-reset' && purpose !== 'before-import') throw new Error('Unknown backup');
   function check() {
     checkDirectory(dirname(folder));
     checkDirectory(folder);

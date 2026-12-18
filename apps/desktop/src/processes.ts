@@ -1,5 +1,5 @@
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
-import { sourceKind, type SourceKind } from '@flow/shared';
+import { sourceKind, type SourceKind, type ImportGroup } from '@flow/shared';
 import { sessionRuns } from './session-runs';
 import { watchService, type WatchAccount } from './watch-service';
 import { workflowEditor } from './editor';
@@ -326,9 +326,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     { ...memoryTools(home, db, memories), ...watches?.tools, ...workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }),
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && !!sentry && template.summary().state === 'active' }) } : {};
-  const access = replay && controls(db, tools, id => connected.has(id), edit => {
-    revokeTools(); lessons.revoke();
-    if (edit.kind === 'domain' || edit.kind === 'source') {
+  function accessUpdated(sourcesChanged: boolean) {
+    revokeTools(); lessons.revoke(); cleanup.revoke();
+    if (sourcesChanged) {
       configureSources();
       tests?.accessChanged();
     }
@@ -337,7 +337,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     }
     reviews?.refresh();
     publish('settings.accessChanged', null);
-  });
+  }
+  const access = replay && controls(db, tools, id => connected.has(id),
+    edit => accessUpdated(edit.kind === 'domain' || edit.kind === 'source'));
   const handlers: Handlers = {
     ...catalog && repositoryHandlers(db, account.owner, redactor,
       () => ['sentry-fix', ...catalog.list().filter(row => row.state === 'active').map(row => row.id)].slice(0, 100),
@@ -369,7 +371,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       const outcomes = routing.results(id);
       return outcomes[0] ?? { kind: db.routing.deliveries(id).some(route => !route.delivered) ? 'pending' : 'skipped' };
     },
-    'rules.list': () => routing?.list() ?? [],
+    'rules.list': () => routing?.list().filter(rule => !redactor.containsSecret(JSON.stringify(rule))) ?? [],
     'rules.save': rule => {
       if (!routing || shuttingDown) throw new Error('Unavailable');
       const result = routing.save(rule);
@@ -525,6 +527,19 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   };
   return {
     handlers, tools,
+    activeWorkflow: (id: string) => !!catalog?.list().some(row => row.state === 'active' && row.id === id),
+    imported(groups: ImportGroup[], ruleIds: string[]) {
+      if (groups.some(id => id === 'repos' || id === 'permissions' || id === 'connections')) accessUpdated(groups.includes('connections'));
+      if (groups.includes('watches') && !groups.includes('connections')) configureSources();
+      for (const id of ruleIds) {
+        const rule = db.routing.get(id);
+        if (rule && !rule.contains && !redactor.containsSecret(JSON.stringify(rule))) publish('rules.changed', rule);
+      }
+      if (groups.includes('codex') || groups.includes('rules')) reviews?.refresh();
+      if (groups.includes('schedules')) publish('schedules.changed', null);
+      if (groups.includes('processes')) cleanup.revoke();
+      if (groups.includes('repos') || groups.includes('processes')) publish('memory.changed', null);
+    },
     stageWorkflow(graph: Parameters<ReturnType<typeof drafts>['save']>[0]['graph']) {
       if (drafts().files.ids().includes(graph.id)) throw new Error('Existing workflow file');
       return saved(drafts().save({ graph, expected: null }, { by: 'file', tool: 'import' }));

@@ -188,22 +188,27 @@ export function externalTools(options: Options) {
     },
     'inbox.decideTool': decide,
   };
-  function policies(actor: string) {
+  function declarations(actor: string) {
     if (actor !== owner()) throw new ToolRefusal('denied');
-    // Restrictions survive revocation. Never infer a grant or transfer a
-    // trust decision. Only account-bound, declared operations are projected.
     return servers.scan(actor).items.filter(card => card.status !== 'unsupported').flatMap(card =>
-      [...new Set(card.server.roles)].flatMap(role => card.tools.flatMap(tool => {
+      [...new Set(card.server.roles)].flatMap(role => card.tools.map(tool => {
         const { name, domain: endpoint } = entry(actor, card, role, tool);
-        const policy = db.toolActions.policy(actor, name, role, card.path);
-        const domain = db.toolActions.policy(actor, endpoint);
-        const restrictive = policy && policy !== 'allow' ? { policy } : {};
-        const limit = domain && domain !== 'allow' ? { domain } : {};
-        if (!restrictive.policy && !limit.domain) return [];
-        return [{ origin: card.server.origin, endpoint, name, role, ...restrictive, ...limit }];
+        return { origin: card.server.origin, endpoint, name, role, path: card.path, digest: card.digest, revision: card.revision };
       })));
   }
+  function policies(actor: string) {
+    // Restrictions survive revocation. Never infer a grant or transfer a
+    // trust decision. Only account-bound, declared operations are projected.
+    return declarations(actor).flatMap(({ origin, endpoint, name, role, path }) => {
+      const policy = db.toolActions.policy(actor, name, role, path);
+      const domain = db.toolActions.policy(actor, endpoint);
+      const restrictive = policy && policy !== 'allow' ? { policy } : {};
+      const limit = domain && domain !== 'allow' ? { domain } : {};
+      if (!restrictive.policy && !limit.domain) return [];
+      return [{ origin, endpoint, name, role, ...restrictive, ...limit }];
+    });
+  }
 
-  return { handlers, operations, policies, refresh, close() { for (const item of reviews.values()) item.finish('expire'); } };
+  return { handlers, operations, policies, declarations, refresh, close() { for (const item of reviews.values()) item.finish('expire'); } };
 }
 export type ExternalTools = ReturnType<typeof externalTools>;

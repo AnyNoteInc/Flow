@@ -1,4 +1,4 @@
-import { portableCollections, transferName } from './transfer.ts';
+import { portableCollections, transferName, importPreview, importChoice, importReport } from './transfer.ts';
 import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool-access.ts';
 import { serverDecision, serverDirectory } from './trust.ts';
 import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
@@ -41,7 +41,7 @@ const chatState = chatIdentity.extend({
   memoryAvailable: z.boolean(),
   messages: z.array(chatMessage).max(100),
   route: chatRoute.optional(),
-  error: z.enum(['failed', 'interrupted', 'cancelUnconfirmed', 'timeout', 'offline', 'unauthorized']).optional(),
+  error: z.enum(['failed', 'interrupted', 'cancelUnconfirmed', 'memorySync', 'timeout', 'offline', 'unauthorized']).optional(),
 });
 const computerUseStatus = z.strictObject({
   platform: z.enum(['darwin', 'win32', 'linux', 'other']),
@@ -69,11 +69,6 @@ const configReport = z.strictObject({
   pending: z.array(text),
   errors: z.array(fileError),
 });
-const importReport = z.strictObject({
-  imported: z.array(text),
-  errors: z.array(fileError),
-});
-
 export const settingsGroup = z.enum([
   'general', 'codex', 'computerUse', 'agents', 'memory', 'mcp', 'connectors',
   'repos', 'workflows', 'watches', 'permissions', 'packages', 'data', 'updates',
@@ -313,7 +308,9 @@ export const requests = {
   'settings.exportGroup': { args: z.tuple([settingsGroup]), result: z.string().regex(/^exports\/[a-zA-Z]+-[a-f0-9-]{36}\.toml$/) },
   'config.openArea': { args: z.tuple([fileArea]), result: done },
   'settings.export': { args: none, result: transferName },
-  'settings.import': { args: z.tuple([text]), result: importReport },
+  'settings.applyImport': { args: z.tuple([importChoice]), result: importReport },
+  'settings.cancelImport': { args: z.tuple([importChoice]), result: done },
+  'settings.import': { args: z.tuple([transferName]), result: importPreview },
   'config.report': { args: none, result: configReport },
   'config.openFolder': { args: none, result: done },
   'config.trust': { args: byId, result: done },

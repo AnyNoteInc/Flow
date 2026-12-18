@@ -21,6 +21,8 @@ export const requestChannels = [
   'settings.exportGroup',
   'config.openArea',
   'settings.export',
+  'settings.applyImport',
+  'settings.cancelImport',
   'settings.import',
   'config.report',
   'config.openFolder',

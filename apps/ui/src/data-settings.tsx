@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@flow/design-system'
 import { standardLimits, type StorageSummary, type WatchLimits } from '@flow/shared'
 import { Switch, type SettingProps } from './profile-settings'
+import { ImportSettings } from './import-settings'
 import { Database, Trash2 } from './icons'
 
 function numbers(options: number[], value: number, unit = '') {
@@ -88,6 +89,7 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
       <span>flow.export.toml<small>Снимок в папке «Потока». Включает настройки, проекты, права и ссылки на подключения. Пароли, доверие, тексты заметок и история остаются на этом устройстве.</small></span>
       <Button variant="tonal" disabled={locked} onClick={() => void run('export')}>Экспорт всех настроек</Button>
     </div>
+    <ImportSettings api={api} disabled={locked} refresh={() => { tell(''); refresh(count => count + 1) }} />
     <h3>Резервное копирование</h3>
     <div className="preference-row">
       <span>Настройки flow.db<small>{!info?.lastBackup ? 'Копии сохраняются в backups/.' :

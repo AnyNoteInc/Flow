@@ -45,26 +45,44 @@ export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish
     if ((await invoke(command)).type !== 'ok') throw new Error('Не удалось изменить режим чата.');
   }
 
-  async function save(patch: SettingsValues, commit: () => void) {
+  async function save(patch: SettingsValues, commit: () => void | Promise<void>) {
     return exclusive(async () => {
       if (smoke || !online()) throw new Error('Память недоступна для этой учётной записи.');
       const epoch = generation();
       const previous = read();
       const updated = { ...previous, ...patch };
       const enabled = personal() && chatMemory(updated).enabled;
-      if (!enabled && chat.memoryEnabled && chat.messages.length) {
-        await apply({ method: 'memory', threadId: chat.threadId, enabled: false });
-        chat.memoryEnabled = false;
-        publish();
-      }
-      if (epoch !== generation() || !online()) throw new Error('Аккаунт изменился.');
+      const threadId = chat.threadId;
+      const current = () => epoch === generation() && chat.threadId === threadId && online();
+      let disabled = false;
       try {
+        if (!enabled && chat.memoryEnabled && chat.messages.length) {
+          await apply({ method: 'memory', threadId, enabled: false });
+          disabled = true;
+        }
+        if (!current()) throw new Error('Аккаунт изменился.');
         rebuild(updated);
-        commit();
+        await commit();
       } catch (error) {
-        rebuild(previous);
+        if (current()) {
+          try { rebuild(previous); }
+          finally {
+            if (disabled && current()) {
+              try { await apply({ method: 'memory', threadId, enabled: true }); }
+              catch {
+                if (current()) {
+                  chat.memoryEnabled = false;
+                  chat.error = 'memorySync';
+                  publish();
+                }
+              }
+            }
+          }
+        }
         throw error;
       }
+      if (!current()) return;
+
       chat.memoryAvailable = enabled;
       if (!chat.messages.length || !enabled) chat.memoryEnabled = enabled;
       publish();

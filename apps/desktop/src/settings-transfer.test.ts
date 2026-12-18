@@ -1,3 +1,4 @@
+import Database from 'better-sqlite3';
 import { randomUUID } from 'node:crypto';
 import { linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -5,7 +6,7 @@ import { join } from 'node:path';
 import { transferFile } from '@flow/config';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { defaultProcessMemory, paymentRuleFor, requests } from '@flow/shared';
+import { defaultProcessMemory, paymentRuleFor, requests, projectForTransfer, type ImportPreview, type PortableSettings } from '@flow/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { localProject } from './access';
 import { examples } from './repositories';
@@ -143,4 +144,166 @@ it('keeps a concurrent human edit between preparation and atomic replacement', (
   expect(() => file.write(snapshot, () => writeFileSync(path, edited))).toThrow();
   expect(readFileSync(path, 'utf8')).toBe(edited);
   expect(readdirSync(home).filter(name => name.endsWith('.tmp'))).toEqual([]);
+});
+
+function prepare() {
+  const redactor = createRedactor();
+  const file = transferFile(home, redactor.containsSecret);
+  const value = portableSnapshot(db, owner);
+  value.general.theme = 'dark';
+  value.codex.slots = 3;
+  value.data.logRetentionDays = 17;
+  value.processes.budget = 1300;
+  value.memory.memoryMinRemaining = 45;
+  value.permissions.browser = 'deny';
+  value.connections.jira = { minutes: 2, permitted: false, enabled: true, reference: '${secret:jira}' };
+  value.permissions.tools = [{ role: 'analyst', name: 'memory_search', policy: 'deny' }];
+  const { id, links, remote } = examples[0]!;
+  value.repos[id] = projectForTransfer({ id, links, remote, source: 'clone', enabled: true, defaultBranch: 'main',
+    perimeter: false, setup: 'pnpm install', test: 'pnpm test', workflows: ['sentry-fix'], agents: ['reviewer'] });
+  value.rules = [{ id: 'payment-errors', project: 'billing', workflowId: 'sentry-fix', eventType: 'issue.created',
+    source: 'sentry', state: 'unresolved', priority: 5, windowMinutes: 120, inbox: 'ask', enabled: true, requires_filter: false }];
+  value.schedules = [{ workflowId: 'missing', enabled: true, trigger: {
+    kind: 'schedule', timeZone: 'UTC', catchUp: true, cron: '0 9 * * 1',
+  } }];
+  const write = (next: PortableSettings = value) => file.write(next);
+  write();
+  let user = owner, sessionId = session;
+  const confirm = vi.fn(async () => true);
+  const notify = vi.fn();
+  const commitStep = vi.fn();
+  const host = settingsTransfer({ home, db, account: {
+    owner: generation => generation === undefined || generation === 1 ? user : undefined,
+    sessionId: () => sessionId,
+  }, redactor, runtime: {
+    active: () => true, exclusive: fn => fn(), confirm, notify, environment: () => ({
+      workflow: () => false, toolChoices: () => ['deny'], declarations: [],
+    }),
+    async prepare(_value, _groups, commit) { commitStep(); commit(); },
+  } });
+  const select = ({ id, digest }: ImportPreview) => ({ id, digest, generation: 1 });
+  const review = () => host.handlers['settings.import']!('flow.export.toml');
+  const apply = (arg: ImportPreview) => host.handlers['settings.applyImport']!(select(arg));
+  return { value, review, apply, host, confirm, notify, commitStep, write, select, redactor,
+    sessionChange() { sessionId = randomUUID(); }, ownerChange() { user = 'b'.repeat(64); } };
+}
+
+it('reviews all changes, backs up the previous WAL state and applies only available settings without launching anything', async () => {
+  db.setSettings('general', { notifications: false });
+  const f = prepare();
+  const plan = await f.review();
+  expect(plan.changes.find(row => row.attention === 'perimeter')).toMatchObject({ group: 'repos', after: 'Нет' });
+  expect(plan.changes.find(row => row.attention === 'access')).toBeDefined();
+  expect(plan.warnings.join(' ')).toMatch(/секрет/);
+  expect(plan.warnings.join(' ')).toContain('missing');
+  expect(db.repos.list()).toEqual([]);
+  expect(db.getSettings('general').theme).toBe('light');
+  const result = await f.apply(plan);
+  if (!result.confirmed) throw new Error('Expected import');
+  expect(f.notify).toHaveBeenCalledOnce();
+  expect(db.memory(owner).settings().budget).toBe(1300);
+  expect(db.getSettings('general').theme).toBe('dark');
+  expect(db.getSettings('memory').memoryMinRemaining).toBe(45);
+  expect(db.permissions.policy('analyst', 'memory_search')).toBe('deny');
+  expect(db.access.source('jira')).toMatchObject({ useReference: true, enabled: false, minutes: 2 });
+  expect(db.access.domain('jira')).toBe(false);
+  expect(db.access.application()).toBe(false);
+  expect(db.repos.list()[0]).toMatchObject({ id: 'catalog-api', perimeter: false });
+  expect(db.routing.list()[0]).toMatchObject({ id: 'payment-errors', enabled: false });
+  expect(db.schedules.list()).toEqual([]);
+  expect(db.runs.active()).toEqual([]);
+  const previous = new Database(join(home, result.backup), { readonly: true, fileMustExist: true });
+  try {
+    expect(previous.pragma('integrity_check', { simple: true })).toBe('ok');
+    const prior = previous.prepare("SELECT value FROM settings WHERE name='general'").pluck().get();
+    expect(JSON.parse(String(prior))).toEqual({ notifications: false });
+    expect(previous.prepare('SELECT count(*) FROM repos').pluck().get()).toBe(0);
+  } finally { previous.close(); }
+  await expect(f.apply(plan)).rejects.toThrow();
+  expect((await f.review()).changes).toEqual([]);
+});
+
+it.each(['version', 'parse', 'unknown', 'command', 'credential', 'schedule'])('rejects invalid input before mutation · %s', async failure => {
+  const f = prepare();
+  const first = readFileSync(path, 'utf8');
+  const changes = {
+    version: first.replace('format = 1', 'format = 2'),
+    parse: first + '\n[invalid\n',
+    unknown: 'other = true\n' + first,
+    command: first.replace('pnpm install', 'unknown executable'),
+    credential: first.replace('${secret:jira}', 'plaintext'),
+    schedule: first.replace('0 9 * * 1', '0 9 31 2 *'),
+  };
+  writeFileSync(path, changes[failure as keyof typeof changes]);
+  await expect(async () => f.review()).rejects.toThrow();
+  expect(db.getSettings('general').theme).toBe('light');
+  expect(f.confirm).not.toHaveBeenCalled();
+});
+
+it.each(['file', 'settings', 'owner', 'session', 'generation', 'cancel', 'timeout', 'concurrent', 'backup', 'transaction', 'during-resize'])(
+  'rejects stale or interrupted changes and preserves prior settings · %s', async failure => {
+    const f = prepare();
+    const plan = await f.review();
+    const initial = portableSnapshot(db, owner);
+    if (failure === 'file') f.write();
+    if (failure === 'settings') db.setSettings('data', { workspace: 'workspace-alt' });
+    if (failure === 'owner') f.ownerChange();
+    if (failure === 'session') f.sessionChange();
+    if (failure === 'timeout') vi.spyOn(Date, 'now').mockReturnValue(Date.parse(plan.expiresAt));
+    if (failure === 'cancel') await f.host.handlers['settings.cancelImport']!(f.select(plan));
+    if (failure === 'concurrent') f.confirm.mockImplementationOnce(async () => { f.write(); return true; });
+    if (failure === 'during-resize') f.commitStep.mockImplementationOnce(() => f.write());
+    if (failure === 'backup') vi.spyOn(db, 'snapshot').mockRejectedValueOnce(new Error('Cannot write'));
+    if (failure === 'transaction') {
+      const saved = db.repos.save;
+      vi.spyOn(db.repos, 'save').mockImplementationOnce((...args) => { saved(...args); throw new Error('Interrupted'); });
+    }
+    const pending = failure === 'generation' ? f.host.handlers['settings.applyImport']!({ ...f.select(plan), generation: 2 }) : f.apply(plan);
+    await expect(pending).rejects.toThrow();
+    expect(portableSnapshot(db, owner)).toEqual(initial);
+    expect(f.notify).not.toHaveBeenCalled();
+    expect(db.routing.list()).toEqual([]);
+  });
+
+it('requires the native decision and consumes a preview on decline without a backup', async () => {
+  const f = prepare();
+  f.confirm.mockResolvedValueOnce(false);
+  const plan = await f.review();
+  expect(await f.apply(plan)).toEqual({ confirmed: false });
+  await expect(f.apply(plan)).rejects.toThrow();
+  expect(f.commitStep).not.toHaveBeenCalled();
+  expect(db.getSettings('general').theme).toBe('light');
+  expect(db.backups().backups).toBe(0);
+});
+
+it('rejects a protected old value at preview and again before confirmation, including fields removed by import', async () => {
+  const f = prepare();
+  seed();
+  delete f.value.repos['catalog-api']!.links.mattermost_channel;
+  f.write();
+  const plan = await f.review();
+  expect(plan.changes.some(row => row.before === 'catalog-dev')).toBe(true);
+  f.redactor.protect('catalog-dev');
+  await expect(f.apply(plan)).rejects.toThrow();
+  expect(f.confirm).not.toHaveBeenCalled();
+  await expect(async () => f.review()).rejects.toThrow();
+});
+it('notifies only about changed rules and excludes local text filters from previews', async () => {
+  const f = prepare();
+  db.routing.save({ ...paymentRuleFor('billing'), id: 'private', revision: 0, contains: 'Частная строка' });
+  f.redactor.protect('Частная строка');
+  const plan = await f.review();
+  expect(JSON.stringify(plan)).not.toContain('Частная строка');
+  expect((await f.apply(plan)).confirmed).toBe(true);
+  expect(f.notify).toHaveBeenCalledWith(expect.any(Array), ['payment-errors']);
+});
+it('refuses to apply a snapshot if its verified database backup is replaced during preparation', async () => {
+  const f = prepare();
+  f.commitStep.mockImplementationOnce(() => {
+    const dir = join(home, 'backups');
+    const name = readdirSync(dir).find(item => item.startsWith('before-import-'))!;
+    writeFileSync(join(dir, name), 'corrupt');
+  });
+  await expect(f.apply(await f.review())).rejects.toThrow();
+  expect(db.getSettings('general').theme).toBe('light');
 });

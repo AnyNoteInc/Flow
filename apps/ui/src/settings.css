@@ -129,3 +129,14 @@
 .memory-rule-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .memory-rule-actions [role=status] { color: var(--success); }
 .memory-rule-actions [role=alert] { color: var(--error); }
+
+.import-settings { display: grid; gap: 14px; min-width: 0; overflow-wrap: anywhere; }
+.import-settings h3, .import-settings p, .import-settings ul { margin: 0; }
+.import-settings p { font-size: 14px; line-height: 1.5; color: var(--muted); }
+.import-settings [role=alert] { color: var(--error); }
+.import-controls { display: flex; flex-wrap: wrap; gap: 12px; justify-content: flex-end; }
+.import-dependencies { padding: 14px 14px 14px 32px; border-radius: var(--radius-control); background: var(--fill-hover); line-height: 1.6; }
+.import-diff h4 { margin: 12px 0; font-size: 16px; color: var(--primary); }
+.import-change { display: grid; gap: 6px; padding: 12px 0; line-height: 1.45; border-top: 1px solid var(--border-light); }
+.import-change del { color: var(--muted); }
+.import-change strong { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

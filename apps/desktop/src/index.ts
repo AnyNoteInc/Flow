@@ -10,7 +10,7 @@ import { roleBindings, type RoleBindings } from './role-bindings';
 import { profileService, type ProfileService } from './profiles';
 import { teamPackages, type TeamPackages } from './team-packages';
 import { processMemories } from './process-memory';
-import { localProject } from './access';
+import { localProject, toolRules } from './access';
 import { preferences, systemPreferences } from './preferences';
 import { defaultPolicy, toolAuthority } from '@flow/mcp';
 import { lstat } from 'node:fs/promises';
@@ -408,7 +408,52 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       home, logs, vault, ...processes.engine,
       publish: status => publish('engine.changed', status),
     });
-    const transfer = settingsTransfer({ db, home, account: agent, redactor, external });
+    const manager = processes;
+    const localAgent = agent;
+    const localEngine = engine;
+    const transfer = settingsTransfer({ db, home, account: agent, redactor, external, runtime: {
+      active: () => replay && !shutdown.exiting() && !!mainWindow && !upkeep?.resetting(),
+      environment: owner => ({
+        declarations: external?.declarations(owner) ?? [],
+        toolChoices: (role, name) => toolRules(db, manager.tools, role, name).choices,
+        workflow: manager.activeWorkflow,
+      }),
+      exclusive: upkeep.exclusive,
+      async confirm(preview) {
+        if (!mainWindow || shutdown.exiting()) return false;
+        const access = preview.changes.filter(row => row.attention !== 'normal').sort((a, b) =>
+          Number(b.attention === 'perimeter') - Number(a.attention === 'perimeter') ||
+          Number(['Да', 'Разрешить'].includes(b.after)) - Number(['Да', 'Разрешить'].includes(a.after)));
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: 'warning', message: 'Применить изменения из flow.export.toml?',
+          detail: 'Снимок ' + preview.digest.slice(0, 12) + ' · изменений ' + preview.changes.length +
+            ' · прав и периметра ' + access.length + '. Перед применением будет проверена резервная копия flow.db.' +
+            (access.length ? '\n\n' + access.slice(0, 8).map(row => row.label + ' · ' + row.before + ' → ' + row.after).join('\n') : '') +
+            (access.length > 8 ? '\nЕщё изменений доступа в сравнении · ' + (access.length - 8) : ''),
+          buttons: ['Отмена', 'Применить настройки'], defaultId: 0, cancelId: 0,
+        });
+        return response === 1 && !shutdown.exiting();
+      },
+      async prepare(value, groups, commit) {
+        const apply = async () => {
+          const limit = value.codex.slots;
+          if (groups.includes('codex') && db.getSettings('codex').slots !== limit)
+            await manager.resize(limit, () => localEngine.resize(limit, commit));
+          else commit();
+        };
+        if (groups.includes('memory')) await localAgent.saveMemory(value.memory, apply);
+        else await apply();
+      },
+      notify(groups, ruleIds) {
+        manager.imported(groups, ruleIds);
+        if (groups.includes('permissions')) { external?.refresh(); publish('mcp.changed', null); }
+        if (groups.includes('codex')) projects?.resize();
+        if (groups.includes('general')) system.apply(db.getSettings('general'));
+        if (groups.includes('data')) logs.configure(db.getSettings('data'));
+        for (const group of groups) if (group !== 'processes' && group !== 'connections' && group !== 'schedules' && group !== 'rules')
+          publish('settings.changed', { group, patch: db.getSettings(group) });
+      },
+    } });
     const handlers = { ...createHandlers(db, () => tools?.clear()), ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     dailyBackup = setInterval(() => {
       upkeep?.collect();

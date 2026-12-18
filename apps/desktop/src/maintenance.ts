@@ -65,7 +65,7 @@ function plan(home: string) {
   };
 }
 
-function backupSeal(home: string, path: string) {
+export function backupSeal(home: string, path: string) {
   const folder = identity(join(home, 'backups'));
   const file = join(home, path);
   const stat = lstatSync(file);
@@ -106,7 +106,7 @@ export function maintenance(home: string, db: Storage, simulated: boolean, confi
     }),
   };
   return {
-    handlers,
+    handlers, exclusive,
     resetting: () => !!commit,
     collect() {
       if (!simulated || commit) return;
