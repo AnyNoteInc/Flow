@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
-  gatewayFrame, internalTool, toolLease, toolSubject,
+  externalDescription, externalToolName, type ExternalDescription, gatewayFrame, internalTool, toolLease, toolSubject,
   type GatewayAnswer, type GatewayFrame, type InternalTool, type McpCall, type McpEndpoint,
   type ToolDescription, type ToolPolicy, type ToolSubject,
 } from '@flow/shared';
@@ -21,9 +21,16 @@ export interface InternalOperation {
   ask?(args: Output, context: ToolContext): Promise<Output> | Output;
 }
 export type ToolCatalog = Partial<Record<InternalTool, InternalOperation>>;
-export interface ToolAudit { subject?: Omit<ToolSubject, 'account' | 'session'>; name?: InternalTool; status: Access }
+export interface ExternalOperation extends Omit<InternalOperation, 'description'> {
+  description: ExternalDescription;
+  policy(): ToolPolicy;
+}
+type BoundTool = { operation: ExternalOperation; controller: AbortController; access: 'allow' | 'ask' };
+export interface ToolAudit { subject?: Omit<ToolSubject, 'account' | 'session'>; name?: string; status: Access }
 interface Options {
   operations: () => ToolCatalog;
+  external?: (subject: ToolSubject) => ExternalOperation[];
+  isolated?: () => boolean;
   policy: (role: ToolSubject['role'], name: InternalTool) => ToolPolicy;
   audit: (value: ToolAudit) => void;
   sensitive: (value: string) => boolean;
@@ -35,6 +42,7 @@ interface Grant {
   issued: number;
   controller: AbortController;
   tickets: Set<string>;
+  external: Map<string, BoundTool>;
 }
 
 export const decisions = new Set<InternalTool>(['workflow_publish', 'workflow_unpublish', 'workflow_archive']);
@@ -87,6 +95,33 @@ export function toolAuthority(options: Options) {
   function decision(subject: ToolSubject, name: InternalTool) {
     return effectivePolicy(subject, name, options.policy(subject.role, name));
   }
+  function current(tool: BoundTool) {
+    if (tool.controller.signal.aborted) return false;
+    try {
+      if (options.isolated?.() && safe(tool.operation.description, options.sensitive) &&
+          tool.operation.policy() === tool.access) return true;
+    } catch { /* permanently withdraw on an unavailable authority */ }
+    tool.controller.abort();
+    return false;
+  }
+  function bind(subject: ToolSubject) {
+    const map = new Map<string, BoundTool>();
+    if (!options.external || !subject.account || subject.area === 'watch') return map;
+    try {
+      if (!options.isolated?.()) return map;
+      for (const operation of options.external(subject)) {
+        const descriptor = externalDescription.parse(operation.description);
+        if (map.size >= 96 || map.has(descriptor.name) || !safe(descriptor, options.sensitive)) throw new Error('Bad catalog');
+        const access = operation.policy();
+        if (access === 'allow' || (access === 'ask' && operation.ask)) {
+          const { run, ask, parse, policy } = operation;
+          const description = structuredClone(descriptor);
+          map.set(description.name, { operation: { run, ask, parse, policy, description }, controller: new AbortController(), access });
+        }
+      }
+    } catch { map.clear(); }
+    return map;
+  }
   function issue(endpoint: McpEndpoint, raw: ToolSubject) {
     const subject = Object.freeze(toolSubject.parse(raw));
     for (const [key, old] of grants) {
@@ -94,7 +129,7 @@ export function toolAuthority(options: Options) {
     }
     if (!options.current(subject) || grants.size >= 80) throw new Error('No active account');
     const key = randomBytes(32).toString('hex');
-    const grant: Grant = { subject, issued: now(), tickets: new Set(), controller: new AbortController() };
+    const grant: Grant = { subject, issued: now(), external: bind(subject), tickets: new Set(), controller: new AbortController() };
     grants.set(key, grant);
     const lease = toolLease.parse({ endpoint, grantToken: key, session: subject.session, threadId: subject.threadId });
     return { lease, release: () => revoke(key) };
@@ -104,9 +139,10 @@ export function toolAuthority(options: Options) {
     const grant = grants.get(key);
     const subject = grant?.subject;
     const name = internalTool.safeParse(call?.name).data;
+    const alias = externalToolName.safeParse(call?.name).data;
     function audit(status: Access) {
       const source = subject && { threadId: subject.threadId, role: subject.role, runId: subject.runId, workflowId: subject.workflowId };
-      options.audit({ subject: source, name, status });
+      options.audit({ subject: source, name: name ?? (alias && grant?.external.has(alias) && !options.sensitive(alias) ? alias : undefined), status });
     }
     const refuse = (reason: Access = 'denied'): GatewayAnswer => { audit(reason); return { type: 'refused', ticket }; };
     if (!grant || !subject || !active(grant) || subject.threadId !== threadId || subject.session !== session ||
@@ -119,31 +155,37 @@ export function toolAuthority(options: Options) {
         return access === 'allow' || (access === 'ask' && !!op.ask);
       });
       audit('allowed');
-      return { type: 'list', ticket, tools: available.map(op => op.description) };
+      const external = [...grant.external.values()].filter(current).map(item => structuredClone(item.operation.description));
+      return { type: 'list', ticket, tools: [...available.map(op => op.description), ...external] };
     }
-    if (!name || !Object.hasOwn(tools, name)) return refuse();
-    const operation = tools[name];
-    const access = decision(subject, name);
+    const bound = alias && grant.external.get(alias);
+    if (!name && (!bound || !current(bound))) return refuse();
+    const operation = bound ? bound.operation : name && Object.hasOwn(tools, name) && tools[name];
+    const access = bound ? bound.access : name ? decision(subject, name) : 'deny';
     if (!operation || access === 'deny') return refuse();
     const execute = access === 'ask' ? operation.ask : operation.run;
     if (!execute || !safe(call, options.sensitive)) return refuse();
     let args: Output;
     try { args = operation.parse(call.arguments); } catch { return refuse(); }
-    if (!scoped(subject, name, args)) return refuse();
+    if (name && !scoped(subject, name, args)) return refuse();
     const check = () => {
-      if (!active(grant) || decision(subject, name) !== access || grants.get(key) !== grant) throw new Error('Revoked tool');
+      if (!active(grant) || (bound ? !current(bound) : !name || decision(subject, name) !== access) || grants.get(key) !== grant) throw new Error('Revoked tool');
     };
     try {
       audit(access === 'ask' ? 'asked' : 'allowed');
       check();
-      const result = await execute(args, { subject, decision: access, check, signal: grant.controller.signal });
+      const signal = bound ? AbortSignal.any([grant.controller.signal, bound.controller.signal]) : grant.controller.signal;
+      const result = await execute(args, { subject, decision: access, check, signal });
       check();
       if (!safe(result, options.sensitive)) return refuse();
       audit('completed');
       return { type: 'output', ticket, data: result };
     } catch { return refuse('failed'); }
   }
-  return { issue, respond, denied: () => options.audit({ status: 'denied' }), clear() { for (const key of grants.keys()) revoke(key); } };
+  function refresh() {
+    for (const grant of grants.values()) for (const op of grant.external.values()) current(op);
+  }
+  return { issue, respond, refresh, denied: () => options.audit({ status: 'denied' }), clear() { for (const key of grants.keys()) revoke(key); } };
 }
 function safe(value: McpCall | Output, sensitive: Options['sensitive']) {
   const text = JSON.stringify(value);

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { internalTool, toolPolicy, toolRole, type InternalTool, type ToolPolicy, type ToolRole, type ToolSubject } from '@flow/shared';
+import { externalToolName, internalTool, toolPolicy, toolRole, type InternalTool, type ToolPolicy, type ToolRole, type ToolSubject } from '@flow/shared';
 
 export function toolPermissions(db: Database.Database) {
   function policy(role: ToolRole, tool: InternalTool): ToolPolicy | undefined {
@@ -7,8 +7,9 @@ export function toolPermissions(db: Database.Database) {
       .get(toolRole.parse(role), internalTool.parse(tool));
     return result === undefined ? undefined : toolPolicy.parse(result);
   }
-  function audit(event: { subject?: Omit<ToolSubject, 'session' | 'account'>; name?: InternalTool; status: string }) {
+  function audit(event: { subject?: Omit<ToolSubject, 'session' | 'account'>; name?: string; status: string }) {
     const { subject, name, status } = event;
+    if (name !== undefined && !internalTool.safeParse(name).success) externalToolName.parse(name);
     db.prepare('INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,?,?,?)')
       .run(Date.now(), subject ? 'thread' : 'system', 'mcp.' + status, name ?? 'gateway',
         JSON.stringify([subject?.threadId, subject?.role, subject?.runId, subject?.workflowId]));

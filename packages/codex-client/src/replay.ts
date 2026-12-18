@@ -53,7 +53,7 @@ export function replayTransport(home: string, version: string, fixture: unknown,
     recordedNotes: preferences.preview,
     start(listener) { receive = listener; },
     send(message) {
-      const request = z.object({ method: z.string(), id: z.number(), params: z.record(z.string(), z.unknown()) }).safeParse(message);
+      const request = z.object({ method: z.string(), id: z.number(), params: z.record(z.string(), z.unknown()).default({}) }).safeParse(message);
       if (!request.success) return;
       const { method, id, params } = request.data;
       const respond = (result: unknown) => queueMicrotask(() => receive({ id, result }));

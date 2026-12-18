@@ -1,0 +1,103 @@
+{
+  "version": "0.179.0",
+  "request": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "definitions": {
+      "ThreadMemoryMode": {
+        "enum": [
+          "enabled",
+          "disabled"
+        ],
+        "type": "string"
+      },
+      "ThreadMemoryModeSetParams": {
+        "properties": {
+          "mode": {
+            "$ref": "#/definitions/ThreadMemoryMode"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "threadId"
+        ],
+        "type": "object"
+      },
+      "ThreadMemoryReadParams": {
+        "properties": {
+          "threadId": {
+            "description": "The thread must already be started or resumed.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "threadId"
+        ],
+        "type": "object"
+      },
+      "RequestId": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "format": "int64",
+            "type": "integer"
+          }
+        ]
+      }
+    },
+    "oneOf": [
+      {
+        "properties": {
+          "id": {
+            "$ref": "#/definitions/RequestId"
+          },
+          "method": {
+            "enum": [
+              "thread/memoryMode/set"
+            ],
+            "title": "Thread/memoryMode/setRequestMethod",
+            "type": "string"
+          },
+          "params": {
+            "$ref": "#/definitions/ThreadMemoryModeSetParams"
+          }
+        },
+        "required": [
+          "id",
+          "method",
+          "params"
+        ],
+        "title": "Thread/memoryMode/setRequest",
+        "type": "object"
+      },
+      {
+        "properties": {
+          "id": {
+            "$ref": "#/definitions/RequestId"
+          },
+          "method": {
+            "enum": [
+              "thread/memory/read"
+            ],
+            "title": "Thread/memory/readRequestMethod",
+            "type": "string"
+          },
+          "params": {
+            "$ref": "#/definitions/ThreadMemoryReadParams"
+          }
+        },
+        "required": [
+          "id",
+          "method",
+          "params"
+        ],
+        "title": "Thread/memory/readRequest",
+        "type": "object"
+      }
+    ]
+  }
+}

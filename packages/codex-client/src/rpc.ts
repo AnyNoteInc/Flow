@@ -61,7 +61,7 @@ export class RpcClient {
         fail: error => { clearTimeout(timer); reject(error); },
       });
       try {
-        this.transport.send({ method, id, params: params.data });
+        this.transport.send(method === 'config/mcpServer/reload' ? { method, id } : { method, id, params: params.data });
       } catch {
         clearTimeout(timer);
         this.pending.delete(id);

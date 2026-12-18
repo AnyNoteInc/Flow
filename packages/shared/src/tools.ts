@@ -1,3 +1,4 @@
+import { credentialLiteral } from './sensitive.ts';
 import { z } from 'zod';
 import { editableWorkflowId, workflowTestTarget } from './workflows.ts';
 
@@ -35,8 +36,21 @@ export const toolDescription = z.strictObject({
   inputSchema: z.object({ type: z.literal('object') }).catchall(z.unknown()),
 });
 export type ToolDescription = z.infer<typeof toolDescription>;
+export const externalServerName = z.string().regex(/^[a-z][a-z0-9-]{0,23}$/)
+  .refine(value => !credentialLiteral(value) && !['flow', 'flow-workflows', 'flow-watch', 'constructor', 'prototype'].includes(value));
+export const remoteToolName = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/)
+  .refine(value => !credentialLiteral(value) && !internalTool.safeParse(value).success && !['constructor', 'prototype', 'memory_search', 'memory_propose'].includes(value));
+export const externalToolName = z.string().regex(/^ext_[a-z][a-z0-9-]{0,23}__[a-z][a-z0-9_]{0,39}$/).refine(value => {
+  const i = value.indexOf('__');
+  return externalServerName.safeParse(value.slice(4, i)).success && remoteToolName.safeParse(value.slice(i + 2)).success;
+});
+export function toolAlias(server: string, name: string) {
+  return externalToolName.parse('ext_' + externalServerName.parse(server) + '__' + remoteToolName.parse(name));
+}
+export const externalDescription = toolDescription.extend({ name: externalToolName });
+export type ExternalDescription = z.infer<typeof externalDescription>;
 export const gatewayAnswer = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('list'), ticket: z.uuid(), tools: z.array(toolDescription).max(26) }),
+  z.strictObject({ type: z.literal('list'), ticket: z.uuid(), tools: z.array(z.union([toolDescription, externalDescription])).max(128) }),
   z.strictObject({ type: z.literal('output'), ticket: z.uuid(), data: z.record(z.string(), z.unknown()) }),
   z.strictObject({ type: z.literal('refused'), ticket: z.uuid() }),
 ]);

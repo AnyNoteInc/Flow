@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
-import type { GatewayFrame, InternalTool, ToolPolicy, ToolSubject } from '@flow/shared';
+import { toolAlias, type GatewayFrame, type InternalTool, type ToolPolicy, type ToolSubject } from '@flow/shared';
 import { defaultPolicy, toolAuthority, type ToolAudit, type ToolCatalog } from './authority.js';
 
 const endpoint = { port: 3030, token: 'a'.repeat(64) };
@@ -88,4 +88,35 @@ it('drops the result and revokes a pending tool if its turn has ended', async ()
   release();
   expect((await pending).type).toBe('refused');
   expect(apply).not.toHaveBeenCalled();
+});
+
+it('captures checked code and schemas, permanently drops newly sensitive aliases and excludes watches', async () => {
+  const name = toolAlias('catalog', 'lookup');
+  const description = { name, description: 'Local query', inputSchema: { type: 'object' as const, properties: { size: { type: 'number' } } } };
+  const operation = { description, parse: () => ({}), run: () => ({ value: 5 }), policy: () => 'allow' as const };
+  let secret = false;
+  const events: ToolAudit[] = [];
+  const authority = toolAuthority({ isolated: () => true, current: () => true, sensitive: text => secret && text.includes(name),
+    operations: () => ({}), policy: () => 'deny', audit: event => events.push(event), external: () => [operation] });
+  function issue(subject: ToolSubject) {
+    const { lease } = authority.issue(endpoint, subject);
+    const { session, threadId, grantToken } = lease;
+    return (invoke = false) => authority.respond({ ticket: randomUUID(), session, threadId, grantToken,
+      ...(invoke && { call: { name, arguments: {} } }) });
+  }
+  const query = issue(chat());
+  operation.description.inputSchema.properties.size.type = 'string';
+  operation.run = () => ({ value: 10 });
+  expect(await query()).toMatchObject({ tools: [{ inputSchema: { properties: { size: { type: 'number' } } } }] });
+  expect(await query(true)).toMatchObject({ data: { value: 5 } });
+  expect(await issue({ ...chat(), area: 'watch' })()).toMatchObject({ tools: [] });
+  secret = true;
+  expect(await query()).toMatchObject({ tools: [] });
+  expect(await query(true)).toMatchObject({ type: 'refused' });
+  expect(events.at(-1)?.name).toBeUndefined();
+  secret = false;
+  expect(await query()).toMatchObject({ tools: [] });
+  expect(() => toolAlias('sk-abcdefgh', 'read')).toThrow();
+  expect(() => toolAlias('docs', 'ghp_abcdefgh')).toThrow();
+  expect(() => toolAlias('docs', 'workflow_get')).toThrow();
 });

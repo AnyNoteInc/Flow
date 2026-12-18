@@ -165,3 +165,11 @@ it('cancels a pending browser login without ever logging out a completed session
   expect(calls).not.toContain('account/logout');
   await session.close();
 });
+
+it('omits parameters on the pinned config reload request', async () => {
+  const { rpc, send, receive } = harness();
+  const pending = rpc.call('config/mcpServer/reload', {});
+  expect(send).toHaveBeenCalledWith({ id: 1, method: 'config/mcpServer/reload' });
+  receive({ id: 1, result: {} });
+  await pending;
+});
