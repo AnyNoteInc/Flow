@@ -135,3 +135,5 @@
 .publication-details details p { white-space: pre-wrap; }
 .publication footer a { margin-left: auto; }
 .publication .workflow-report { box-shadow: none; border: 1px solid var(--border-light); }
+
+.command-graph { margin: 4px 0; white-space: pre-wrap; font: 400 13px/20px var(--font-code); }

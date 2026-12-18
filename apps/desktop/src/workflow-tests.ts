@@ -79,7 +79,7 @@ export function workflowTests(options: Options) {
     if (!draft || !sameRevision(input.version, draft) || applied?.status === 'archived') throw new TestFailure('stale');
     return draft;
   }
-  async function run(input: WorkflowTestInput, controller: AbortController): Promise<WorkflowTestResult> {
+  async function run(input: WorkflowTestInput, controller: AbortController, check?: () => void): Promise<WorkflowTestResult> {
     const deadline = AbortSignal.timeout(options.timeout ?? 75_000);
     const signal = AbortSignal.any([controller.signal, deadline]);
     let plan: ReturnType<typeof testPlan> | undefined;
@@ -98,6 +98,7 @@ export function workflowTests(options: Options) {
       current(input);
       const report = workflowTestReport.parse({ ok: true, ...input, ...plan.finish(execution),
         fixture: fixtures.fixture, finishedAt: new Date().toISOString() });
+      check?.();
       history.recordTest(report);
       return report;
     } catch (error) {
@@ -106,10 +107,10 @@ export function workflowTests(options: Options) {
       return { ok: false, reason };
     }
   }
-  function test(input: WorkflowTestInput): Promise<WorkflowTestResult> {
+  function test(input: WorkflowTestInput, check?: () => void): Promise<WorkflowTestResult> {
     if (closed || pending) return Promise.resolve({ ok: false, reason: closed ? 'unavailable' : 'busy' });
     const controller = new AbortController();
-    const result = run(input, controller).finally(() => { pending = undefined; });
+    const result = run(input, controller, check).finally(() => { pending = undefined; });
     pending = { id: input.testId, controller, result };
     return result;
   }

@@ -23,6 +23,7 @@
     "e2e:dev": "pnpm run qa:prepare && node --test --test-concurrency=1 \"e2e/*.mjs\"",
     "verify:release": "node scripts/verify-release.mjs",
     "smoke:release": "node scripts/smoke-release.mjs",
+    "test:tools": "node scripts/test-workflow-tools.mjs",
     "test:authority": "node scripts/test-authority.mjs",
     "test:nodes": "node scripts/test-nodes.mjs",
     "test:packaging": "node --test \"scripts/test/*.test.mjs\"",

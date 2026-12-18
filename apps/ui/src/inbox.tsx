@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
+import { CommandReview } from './command-review'
 import { Publication } from './publication'
-import type { PublicationCard, InboxDecision, InboxItem, RunSummary, Verification } from '@flow/shared'
+import type { CommandCard, PublicationCard, InboxDecision, InboxItem, RunSummary, Verification } from '@flow/shared'
 import { Activity, ArrowRight, Check, CheckCircle2, Clock, GitBranch, Inbox as InboxIcon, Logs,
   Monitor, SquarePen } from './icons'
 import { ConfigPanel } from './config'
@@ -20,7 +21,7 @@ const runNames = {
 const runLink = (runId: string) => '#/processes?run=' + encodeURIComponent(runId)
 
 export function useInbox() {
-  const [items, setItems] = useState<(InboxItem | PublicationCard)[]>([])
+  const [items, setItems] = useState<(InboxItem | PublicationCard | CommandCard)[]>([])
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(!!window.flow)
   const [runs, setRuns] = useState<RunSummary[]>([])
@@ -31,9 +32,9 @@ export function useInbox() {
     let runsSeq = 0
     function refreshItems() {
       const token = ++itemsSeq
-      Promise.all([api!.inbox.list(), api!.inbox.publications()]).then(([regular, publications]) => {
+      Promise.all([api!.inbox.list(), api!.inbox.publications(), api!.inbox.commands()]).then(([regular, publications, commands]) => {
         if (token !== itemsSeq) return
-        setItems([...regular, ...publications].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
+        setItems([...regular, ...publications, ...commands].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
         setFailed(false)
         setLoading(false)
       }, () => { if (token === itemsSeq) { setFailed(true); setLoading(false) } })
@@ -43,15 +44,15 @@ export function useInbox() {
       api!.runs.list().then(value => { if (token === runsSeq) setRuns(value) },
         () => { if (token === runsSeq) setRuns([]) })
     }
-    const stop = [api.on('inbox.publication', refreshItems), api.on('inbox.new', refreshItems), api.on('inbox.changed', refreshItems),
+    const stop = [api.on('inbox.command', refreshItems), api.on('inbox.publication', refreshItems), api.on('inbox.new', refreshItems), api.on('inbox.changed', refreshItems),
       api.on('runs.changed', refreshRuns)]
     refreshItems()
     refreshRuns()
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
   }, [])
   return {
-    failed, runs, loading, pending: items.filter(item => item.status === 'pending'),
-    history: items.filter(item => item.status !== 'pending'),
+    failed, runs, loading, pending: items.filter(item => item.status === 'pending' || item.status === 'applying'),
+    history: items.filter(item => item.status !== 'pending' && item.status !== 'applying'),
   }
 }
 type InboxData = ReturnType<typeof useInbox>
@@ -271,6 +272,7 @@ export function Inbox({ tab, data, replay, itemId }: {
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
           tab === 'messages' ? <Drafts /> : cards.length > 0 ? cards.map(item => 'runId' in item ?
             <ChangeCard key={item.id + '-' + item.version} item={item} onResult={setMessage} /> :
+              'command' in item ? <CommandReview key={item.id + '-' + item.version} item={item} onResult={setMessage} /> :
               <Publication key={item.id + '-' + item.version} item={item} onResult={setMessage} />) :
             itemId ? <p className="inbox-notice">Запрос не ожидает решения. <a href="#/inbox/history">Открыть историю</a></p> :
             <div className="empty">

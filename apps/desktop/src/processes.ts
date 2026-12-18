@@ -1,4 +1,6 @@
-import type { ToolCatalog } from '@flow/mcp';
+import { commandReview } from './command-review';
+import { workflowTools } from './workflow-tools';
+import type { PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
 import { powerSaveBlocker } from 'electron';
 import type { Runtime } from '@flow/engine';
@@ -10,7 +12,7 @@ import { workflowDeployments } from './deployments';
 import { workflowCatalog } from './workflow-catalog';
 import { issueTopology } from '@flow/config';
 import { issueTemplate } from './issue-template';
-import { createRunQueue, installCheck, openBridge, rehearsal, type RehearsalOptions, type N8nApi } from '@flow/engine';
+import { graphInspection, createRunQueue, installCheck, openBridge, rehearsal, type RehearsalOptions, type N8nApi } from '@flow/engine';
 import { createPlayback, type OpenReplay } from '@flow/screen';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
@@ -179,22 +181,42 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     logs.log('info', 'workflow.draft', 'Сохранён черновик процесса', { data: { workflowId: result.graph.id, revision: result.revision } });
     return result;
   }
-  const tools: ToolCatalog = {
-    workflow_list: {
-      description: { name: 'workflow_list', description: 'Показать локальные процессы',
-        inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
-      parse(raw) {
-        if (Object.keys(raw).length) throw new Error('Unexpected arguments');
-        return raw;
-      },
-      run: () => ({ items: requests['workflows.list'].result.parse(drafts().list().slice(0, 100)) }),
-    },
-  };
+  function request(command: PublishInput, actor?: WorkflowActor) {
+    if (deploy?.busy(command.id)) throw new Error('Deployment in progress');
+    return publications().request(command, actor);
+  }
+  function list() {
+    return requests['workflows.list'].result.parse([...(automated ? [template.summary()] : []),
+      ...(catalog?.list().map(item => deploy?.summary(item.id) ?? item) ?? [])]);
+  }
+  async function test(input: WorkflowTestInput, check?: () => void) {
+    const pending = testing().test(input, check);
+    reviews?.refresh(input.id);
+    const result = await pending;
+    if (!shuttingDown) {
+      reviews?.refresh(input.id);
+      logs.log(result.ok ? 'info' : 'warn', 'workflow.test', result.ok ? 'Черновик проверен' : 'Проверка остановлена',
+        { data: { workflowId: input.id, revision: input.version.revision, result: result.ok ? 'ok' : result.reason } });
+    }
+    return result;
+  }
+  const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved);
+  commands?.recover();
+  const inspect = replay && catalog ? graphInspection(home, runtime) : undefined;
+  const tools = catalog && tests && inspect && commands ?
+    workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }) : {};
   const handlers: Handlers = {
-    'workflows.requestPublication': command => {
-      if (deploy?.busy(command.id)) throw new Error('Deployment in progress');
-      return publications().request(command);
+    'inbox.commands': () => commands ? db.commands.list() : [],
+    'inbox.retryCommand': id => {
+      if (!commands || shuttingDown) throw new Error('Unavailable');
+      return commands.retry(id);
     },
+    'inbox.decideCommand': input => {
+      if (!commands || shuttingDown) throw new Error('Unavailable');
+      return commands.decide(input);
+    },
+    'workflows.requestPublication': command => request(command),
+
     'workflows.retryDeployment': async id => {
       if (!deploy || shuttingDown || deploy.state(id) !== 'failed') throw new Error('Not retryable');
       await deploy.retry(id, restart);
@@ -210,16 +232,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'workflows.validate': graph => testing().validate(graph),
     'workflows.lastTest': target => testing().checked(target),
     'workflows.cancelTest': id => { testing().cancel(id); return null; },
-    'workflows.test': async input => {
-      const pending = testing().test(input);
-      reviews?.refresh(input.id);
-      const result = await pending;
-      reviews?.refresh(input.id);
-      logs.log(result.ok ? 'info' : 'warn', 'workflow.test', result.ok ? 'Черновик проверен' : 'Проверка остановлена',
-        { data: { workflowId: input.id, revision: input.version.revision, result: result.ok ? 'ok' : result.reason } });
-      return result;
-    },
-    'workflows.list': () => [...(automated ? [template.summary()] : []), ...(catalog?.list().map(item => deploy?.summary(item.id) ?? item) ?? [])],
+    'workflows.test': test,
+    'workflows.list': list,
+
     'workflows.builtin': () => replay ? issueTopology() : [],
     'workflows.get': id => ({ ...drafts().get(id), deployment: deploy?.state(id) }),
     'workflows.version': ({ id, revision }) => drafts().version(id, revision),
@@ -320,7 +335,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       template.disconnect();
       const stopping = sentry?.close();
       sentry = undefined;
-      try { await Promise.allSettled([queue.close(), stopping, tests?.close(), deploy?.close()]); }
+      try { await Promise.allSettled([queue.close(), stopping, tests?.close(), deploy?.close(), inspect?.close()]); }
       finally {
         power.close();
         await Promise.all([checks.close(), bridge?.close()]);
