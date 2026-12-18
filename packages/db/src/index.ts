@@ -12,7 +12,7 @@ import { toolPermissions } from './permissions.js';
 import { publicationStore } from './publications.js';
 import { graphHistory } from './graphs.js';
 import { createRunStore } from './runs.js';
-export type { RunStore } from './runs.js';
+export type { RunOrigin, RunStore } from './runs.js';
 import { settings } from './schema.js';
 
 const defaults: Partial<Record<SettingsGroup, SettingsValues>> = settingsDefaults;

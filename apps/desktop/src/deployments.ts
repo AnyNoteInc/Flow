@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  clearVersionRoutes, importVersion, setVersionActive, versionActive, type InstalledWorkflow, type N8nApi, type RunQueue,
+  clearVersionRoutes, importVersion, setVersionActive, versionActive, type InstalledWorkflow, type N8nApi, type RunQueue, type RunAdmission,
 } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
@@ -172,7 +172,7 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
     return task;
   }
 
-  function enqueue(id: string, version: GraphRevision, input?: ProcessEvent, priority = 0) {
+  function enqueue(id: string, version: GraphRevision, input?: ProcessEvent, priority = 0, origin?: RunAdmission) {
     const current = connections.get(id);
     const record = catalog.get(id);
     const latest = registry.latest(id);
@@ -184,7 +184,7 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
     if (input && input.project !== graph.project) throw new Error('Wrong scope');
     return queue.enqueue(id, input ?? {
       source: 'manual', key: randomUUID(), project: graph.project, title: graph.name, time: new Date().toISOString(),
-    }, priority, version);
+    }, priority, version, origin);
   }
   function disconnect() {
     engine = undefined;

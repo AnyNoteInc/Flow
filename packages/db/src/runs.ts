@@ -1,24 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  graphRevision, graphStep, workflowKey, executionId, incomingEvent, runDetail, runId, runPriority, runStep, runSummary, workflowId,
+  sameRevision, graphRevision, graphStep, workflowKey, executionId, incomingEvent, runDetail, runId, runPriority, runStep, runSummary, workflowId,
   type GraphRevision, type ExecutionMode, type ProcessEvent, type RunStep, type RunSummary, type StepKind, type WorkflowId,
 } from '@flow/shared';
 
-const select = `SELECT r.id, r.workflow_id AS workflowId, r.priority, r.status, r.graph_revision AS revision, r.graph_digest AS digest, e.payload AS event,
+export interface RunOrigin { id: string; retryOf?: string }
+const select = `SELECT r.id, r.retry_of AS retry, r.workflow_id AS workflowId, r.priority, r.status, r.graph_revision AS revision, r.graph_digest AS digest, e.payload AS event,
   r.started_at AS createdAt, r.dispatched_at AS startedAt, r.finished_at AS finishedAt
   FROM runtime.runs r INNER JOIN runtime.events e ON r.event_id = e.id AND r.mode = ?`;
 const stepSelect = `SELECT id, run_id AS runId, node_id AS nodeId, kind, status, started_at AS startedAt,
   finished_at AS finishedAt, thread_id AS threadId, model, summary FROM runtime.steps`;
 type RunRow = Omit<RunSummary, 'event' | 'createdAt' | 'startedAt' | 'finishedAt'> & {
-  revision: number | null; digest: string | null; event: string; createdAt: number; startedAt: number | null; finishedAt: number | null;
+  retry: string | null; revision: number | null; digest: string | null; event: string; createdAt: number; startedAt: number | null; finishedAt: number | null;
 };
 type StepRow = Omit<RunStep, 'startedAt' | 'finishedAt' | 'nodeId'> & { nodeId: string | null; startedAt: number; finishedAt: number | null };
 type Binding = { executionId: string | null; workflow: string | null };
 const date = (time: number | null) => time === null ? null : new Date(time).toISOString();
 function parseRun(row: RunRow) {
-  const { revision, digest, ...rest } = row;
-  return runSummary.parse({ ...rest, ...(revision !== null && { version: { revision, digest } }), event: JSON.parse(row.event), createdAt: date(row.createdAt),
+  const { revision, digest, retry, ...rest } = row;
+  return runSummary.parse({ ...rest, ...(retry && { retryOf: retry }), ...(revision !== null && { version: { revision, digest } }), event: JSON.parse(row.event), createdAt: date(row.createdAt),
     startedAt: date(row.startedAt), finishedAt: date(row.finishedAt) });
 }
 function parseStep(row: StepRow) {
@@ -59,27 +60,46 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
   }
   return {
     mode, get, binding, activeStep,
+    find(id: string) {
+      const row = db.prepare<[string, string], RunRow>(select + ' WHERE r.id=?').get(mode, runId.parse(id));
+      return row && parseRun(row);
+    },
+    recent({ workflowId: workflow, status, limit = 20 }: { workflowId?: string; status?: RunSummary['status']; limit?: number }) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid run count');
+      const rows = db.prepare<[string, string | null, string | null, string | null, string | null, number], RunRow>(
+        select + ' WHERE (? IS NULL OR r.workflow_id=?) AND (? IS NULL OR r.status=?) ORDER BY r.rowid DESC LIMIT ?');
+      return rows.all(mode, workflow ?? null, workflow ?? null, status ?? null, status ?? null, limit).map(parseRun);
+    },
     detail: (id: string) => runDetail.parse({ ...get(id), steps: steps(id) }),
     list: () => db.prepare<[string], RunRow>(select + ' ORDER BY r.rowid DESC LIMIT 100').all(mode).map(parseRun),
     queued: () => db.prepare<[string], RunRow>(select +
       " WHERE r.status='queued' ORDER BY r.priority DESC,r.started_at,r.rowid LIMIT 100").all(mode).map(parseRun),
     unstarted: () => db.prepare<[string], RunRow>(select +
-      " WHERE r.status='queued' AND r.graph_revision IS NOT NULL AND r.execution_id IS NULL").all(mode).map(parseRun),
+      " WHERE r.status='queued' AND (r.graph_revision IS NOT NULL OR r.retry_of IS NOT NULL) AND r.execution_id IS NULL").all(mode).map(parseRun),
     active: () => db.prepare<[string], RunRow>(select + " WHERE r.status IN ('running','waiting')").all(mode).map(parseRun),
-    enqueue(workflow: WorkflowId, input: ProcessEvent, priority = 0, binding?: GraphRevision) {
+    enqueue(workflow: WorkflowId, input: ProcessEvent, priority = 0, binding?: GraphRevision, origin?: RunOrigin) {
       const version = binding && graphRevision.parse(binding);
       if (['engine-check', 'sentry-fix'].includes(workflow) === !!version) throw new Error('Invalid workflow binding');
       const event = incomingEvent.parse(input);
-      const key = mode + ':' + (version ? 'graph/' + workflow + ':' : '') + event.source + ':' + event.project + ':' + event.key;
+      const id = origin ? runId.parse(origin.id) : randomUUID();
+      const key = origin?.retryOf ? mode + ':retry/' + id : mode + ':' + (version ? 'graph/' + workflow + ':' : '') + event.source + ':' + event.project + ':' + event.key;
       return db.transaction(() => {
+        if (origin?.retryOf) {
+          const prior = get(origin.retryOf);
+          if (!['failed', 'interrupted'].includes(prior.status) || prior.workflowId !== workflow ||
+              !sameRevision(prior.version, version) || JSON.stringify(prior.event) !== JSON.stringify(event))
+            throw new Error('Invalid retry');
+        }
         const existing = db.prepare<[string, string], RunRow>(select + ' WHERE e.dedup_key=?').get(mode, key);
-        if (existing) return { run: parseRun(existing), created: false };
-        const id = randomUUID();
+        if (existing) {
+          if (origin && (existing.id !== id || (existing.retry ?? undefined) !== origin.retryOf)) throw new Error('Run conflict');
+          return { run: parseRun(existing), created: false };
+        }
         const eventId = randomUUID();
         db.prepare('INSERT INTO runtime.events (id,source,dedup_key,payload) VALUES (?,?,?,?)')
           .run(eventId, event.source, key, JSON.stringify(event));
-        db.prepare(`INSERT INTO runtime.runs (id,workflow_id,event_id,mode,status,priority,started_at,graph_revision,graph_digest)
-          VALUES (?,?,?,?,'queued',?,?,?,?)`).run(id, workflowId.parse(workflow), eventId, mode, runPriority.parse(priority), Date.now(), version?.revision ?? null, version?.digest ?? null);
+        db.prepare(`INSERT INTO runtime.runs (id,workflow_id,event_id,mode,status,priority,started_at,graph_revision,graph_digest,retry_of)
+          VALUES (?,?,?,?,'queued',?,?,?,?,?)`).run(id, workflowId.parse(workflow), eventId, mode, runPriority.parse(priority), Date.now(), version?.revision ?? null, version?.digest ?? null, origin?.retryOf ?? null);
         return { run: get(id), created: true };
       }).immediate();
     },

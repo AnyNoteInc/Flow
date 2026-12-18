@@ -9,6 +9,7 @@ export function WorkflowLinks({ links }: { links: WorkflowChatLink[] }) {
   return <div className="workflow-links">
     {links.map((item, i) => item.kind === 'decision' ?
       <a key={i} href={'#/inbox?item=' + item.cardId}><Inbox size={18} />Решение во «Входящих»</a> :
+      item.kind === 'run' ? <a key={i} href={workflowLink(item.id, item.runId)}>Открыть прогон</a> :
       item.kind === 'draft' ? <a key={i} href={workflowLink(item.id)}><Spline size={18} />Текущая схема</a> :
         <a key={i} href={workflowLink(item.id) + '&test=' + item.testId + '&revision=' + item.version.revision}>
           <CheckCircle2 size={18} />Отчёт о проверке</a>)}
@@ -34,8 +35,8 @@ export function WorkflowReportPage({ id, test, revision }: { id: string; test: s
   </>
 }
 
-export function WorkflowAssistant({ draft, busy, setBusy, refreshed }: {
-  draft: VersionedWorkflow; busy: boolean; setBusy: (value: boolean) => void; refreshed: () => void
+export function WorkflowAssistant({ draft, busy, setBusy, refreshed, canRun }: {
+  draft: VersionedWorkflow; canRun: boolean; busy: boolean; setBusy: (value: boolean) => void; refreshed: () => void
 }) {
   const [expanded, toggle] = useState(false)
   const [text, setText] = useState('Добавь проверку сводки')
@@ -61,15 +62,15 @@ export function WorkflowAssistant({ draft, busy, setBusy, refreshed }: {
     void api.chat.state('main').then(info => { if (!received) update(info.generation) }, () => { if (!received) setError(true) })
     return () => { received = true; serial.current++; stop() }
   }, [])
-  async function request() {
-    if (busy || generation === undefined || !text.trim() || !window.flow) return
+  async function request(message = text) {
+    if (busy || generation === undefined || !message.trim() || !window.flow) return
     const ticket = serial.current
     setBusy(true)
     setReply(undefined)
     setError(false)
     const { revision, digest, graph } = draft
     try {
-      const value = await window.flow.workflows.assist({ generation, id: graph.id, version: { revision, digest }, text: text.trim() })
+      const value = await window.flow.workflows.assist({ generation, id: graph.id, version: { revision, digest }, text: message.trim() })
       if (ticket !== serial.current) return
       setReply(value)
       refreshed()
@@ -87,8 +88,10 @@ export function WorkflowAssistant({ draft, busy, setBusy, refreshed }: {
           maxLength={2000} disabled={busy} />
         <Button type="submit" variant="primary" disabled={generation === undefined || busy || !text.trim()}>Предложить правку</Button>
       </form>
-      {busy && <p role="status">Codex правит черновик и проверяет его в n8n…</p>}
-      {error && <p role="alert">Не удалось завершить правку. Проверьте версию и используйте «Добавь проверку сводки».</p>}
+      {canRun && <Button disabled={busy || generation === undefined}
+        onClick={() => void request('Запусти утверждённую сводку')}>Запросить запуск через Codex</Button>}
+      {busy && <p role="status">Codex обрабатывает запрос…</p>}
+      {error && <p role="alert">Не удалось выполнить запрос. Проверьте версию и права помощника.</p>}
       {reply && <><p role="status">{reply.text}</p><WorkflowLinks links={reply.links} /></>}
     </Card>}
   </section>

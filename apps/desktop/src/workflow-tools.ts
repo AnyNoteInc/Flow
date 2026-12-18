@@ -1,8 +1,9 @@
+import { toolCatalog } from './tool-catalog';
 import { randomUUID } from 'node:crypto';
 import type { GraphInspection } from '@flow/engine';
 import type { ToolCatalog, ToolContext } from '@flow/mcp';
 import {
-  describeGraphChanges, describeTool, patchGraph, sameRevision, workflowToolInputs, type GraphRevision,
+  describeGraphChanges, patchGraph, sameRevision, workflowToolInputs, type GraphRevision,
   type VersionedWorkflow, type WorkflowActor, type WorkflowDocument, type WorkflowTool, type WorkflowSummary,
   type WorkflowTestInput, type WorkflowTestResult,
 } from '@flow/shared';
@@ -22,18 +23,10 @@ interface Options {
   commands: CommandReview;
 }
 
-type Args<K extends WorkflowTool> = ReturnType<(typeof workflowToolInputs)[K]['parse']>;
-type Result = Record<string, unknown>;
 export function workflowTools(options: Options): ToolCatalog {
-  const tools: ToolCatalog = {};
+  const { tools, add } = toolCatalog(workflowToolInputs);
   const { catalog, inspect, tests } = options;
-  function add<K extends WorkflowTool>(name: K, description: string,
-    handler: (args: Args<K>, ctx: ToolContext) => Result | Promise<Result>, canAsk = false) {
-    const schema = workflowToolInputs[name];
-    const run = (args: Result, ctx: ToolContext) => handler(args as Args<K>, ctx);
-    tools[name] = { description: describeTool(name, description, schema),
-      parse: raw => schema.parse(raw), run, ...(canAsk ? { ask: run } : {}) };
-  }
+
   function author(tool: WorkflowTool, ctx: ToolContext): WorkflowActor {
     return { by: 'thread', tool, origin: ctx.subject.threadId };
   }

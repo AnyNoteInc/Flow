@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { appliedVersion, connectSteps, digest, editableWorkflowId, graphNode, graphRevision, plainInstruction, saveDraftInput, workflowDocument,
   workflowKey, workflowTestTarget, type WorkflowDocument } from './workflows.ts';
+import { incomingEvent, runPriority, runStatus } from './execution.ts';
 import { internalTool, toolDescription, toolRole, type InternalTool } from './tools.ts';
 
 const id = editableWorkflowId;
@@ -73,11 +74,33 @@ export function describeTool(name: InternalTool, description: string, input: z.Z
   return toolDescription.parse({ name, description, inputSchema: raw });
 }
 
+const runRef = z.strictObject({ id: z.uuid() });
+export const executionInputs = {
+  execution_list: z.strictObject({ workflowId: workflowKey.optional(), limit: z.int().min(1).max(50).optional(),
+    status: runStatus.optional() }),
+  execution_get: runRef,
+  execution_logs: runRef.extend({ limit: z.int().min(1).max(50).optional() }),
+  workflow_run: workflowTestTarget.extend({ input: z.strictObject({ title: plainInstruction.max(200) }).optional(), priority: runPriority.optional() }),
+  execution_stop: runRef,
+  execution_retry: runRef,
+};
+export type ExecutionTool = keyof typeof executionInputs;
+export const executionAction = z.strictObject({
+  kind: z.literal('execution'), operation: z.enum(['start', 'stop', 'retry']),
+  runId: z.uuid(), priorId: z.uuid().optional(), priorStatus: runStatus.optional(),
+  priority: runPriority, version: graphRevision.nullable(), event: incomingEvent,
+}).refine(action =>
+  action.operation === 'start' ? !action.priorId && !action.priorStatus && action.version && action.event.source === 'manual' :
+    action.operation === 'stop' ? !action.priorId && ['running', 'waiting', 'queued'].includes(action.priorStatus ?? '') :
+      !!action.priorId && action.runId !== action.priorId && ['failed', 'interrupted'].includes(action.priorStatus ?? ''));
+export type ExecutionAction = z.infer<typeof executionAction>;
+
 export const commandAction = z.discriminatedUnion('kind', [
+  executionAction,
   saveDraftInput.extend({ kind: z.literal('draft') }),
 ]);
 export const commandContent = z.strictObject({
-  action: commandAction, requester: z.uuid(), role: toolRole, tool: internalTool, workflowId: id,
+  action: commandAction, requester: z.uuid(), role: toolRole, tool: internalTool, workflowId: workflowKey,
   current: appliedVersion.nullable(), rights: digest, changes: z.array(z.string().max(240)).max(100),
 });
 export const commandSnapshot = z.strictObject({

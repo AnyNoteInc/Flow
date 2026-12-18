@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { z } from 'zod';
 import { createRedactor, type Redactor } from '@flow/logging';
-import type { RunStore } from '@flow/db';
+import type { RunOrigin, RunStore } from '@flow/db';
 import {
   graphStepLabels, sameRevision, type GraphRevision, executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
   type RunStep, type RunSummary, type StepKind, type WorkflowId,
@@ -68,6 +68,8 @@ async function stopConfirmed(client: Client, execution: string, workflow: string
   }
 }
 
+export type RunAdmission = RunOrigin & { canStart?: () => boolean };
+
 interface Lease {
   workflow: InstalledWorkflow;
   controller: AbortController;
@@ -84,6 +86,7 @@ export function createRunQueue(options: RunOptions) {
   let slots = slotCount.parse(options.slots);
   const redactor = options.redactor ?? createRedactor();
   const events = new EventEmitter<QueueEvents>();
+  const admissions = new Map<string, () => boolean>();
   const leases = new Map<string, Lease>();
   const workflows = new Map<WorkflowId, InstalledWorkflow>();
   const cleaning = new Set<Promise<void>>();
@@ -110,6 +113,7 @@ export function createRunQueue(options: RunOptions) {
     const result = store.finish(id, status);
     if (!result) return;
     const lease = leases.get(id);
+    admissions.delete(id);
     leases.delete(id);
     // Reserve a slot through cleanup only if this run actually owned it.
     // An aborted queued job or an archived approval must not block other graphs.
@@ -143,7 +147,9 @@ export function createRunQueue(options: RunOptions) {
       lease.resumeUrl = undefined;
       await client.resume(binding.executionId, url, id);
     } else {
-      if (run.version && !installed.canStart?.()) throw new Error('Expired workflow');
+      const authorize = admissions.get(id);
+      admissions.delete(id);
+      if ((authorize && !authorize()) || (run.version && !installed.canStart?.())) throw new Error('Expired workflow');
       const step = store.begin(id, 'dispatch');
       emitStep(step);
       const response = await client.webhook('webhook/' + installed.path, { runId: id, event: run.event });
@@ -289,6 +295,7 @@ export function createRunQueue(options: RunOptions) {
       if (leases.has(run.id) || workflows.has(run.workflowId)) finish(run.id, 'interrupted');
     }
     workflows.clear();
+    admissions.clear();
   }
   return {
     events, perform, reconcile,
@@ -349,13 +356,17 @@ export function createRunQueue(options: RunOptions) {
       workflows.delete(workflow.name);
       for (const run of store.unstarted()) if (run.workflowId === workflow.name) finish(run.id, 'interrupted');
     },
-    enqueue(workflow: WorkflowId, event: ProcessEvent, priority = 0, version?: GraphRevision) {
+    enqueue(workflow: WorkflowId, event: ProcessEvent, priority = 0, version?: GraphRevision, origin?: RunAdmission) {
       if (closed || !enabled || (api && !workflows.has(workflow)) || !sameRevision(version, workflows.get(workflow)?.version)) throw new Error('Unavailable workflow');
       if (redactor.text(event.key) !== event.key || redactor.text(event.project) !== event.project) {
         throw new Error('Unsafe event identifier');
       }
-      const record = store.enqueue(workflow, { ...event, title: redactor.text(event.title, 200) }, priority, version);
-      if (record.created) { changed(record.run); pump(); }
+      const record = store.enqueue(workflow, { ...event, title: redactor.text(event.title, 200) }, priority, version, origin);
+      if (record.created) {
+        if (origin?.canStart) admissions.set(record.run.id, origin.canStart);
+        changed(record.run);
+        pump();
+      }
       return record;
     },
     resume(id: string, commit?: () => RunStep) {

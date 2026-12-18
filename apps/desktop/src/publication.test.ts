@@ -157,7 +157,7 @@ it.each(['import', 'activate', 'index'])('reconciles after a failed %s without d
   expect(db.publications.latest(id)?.stage).toBe('applied');
   expect(queue.attach).toHaveBeenCalledExactlyOnceWith(api, expect.objectContaining({ version }));
   fresh.enqueue(id, version);
-  expect(queue.enqueue).toHaveBeenCalledExactlyOnceWith(id, expect.objectContaining({ project: 'billing-api' }), 0, version);
+  expect(queue.enqueue).toHaveBeenCalledExactlyOnceWith(id, expect.objectContaining({ project: 'billing-api' }), 0, version, undefined);
   await fresh.close();
 });
 

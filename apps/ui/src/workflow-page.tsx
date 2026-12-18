@@ -162,6 +162,7 @@ export function WorkflowPage({ id, run }: Props) {
             onClick={() => setTab(key)}>{tabs[key]}</Button> : null)}
       </nav>
       {record?.draft && editable && !dirty && !busy && <WorkflowAssistant draft={record.draft} busy={helping}
+        canRun={record.deployment === 'ready' && sameRevision(record.applied, record.draft)}
         setBusy={setHelping} refreshed={() => { reloadTest(n => n + 1); refresh(n => n + 1) }} />}
       {record?.draft && editable && !helping && !busy && graph && record.deployment !== 'applying' && <WorkflowTest key={record.draft.revision + '-' + testRefresh} draft={record.draft} graph={graph}
         dirty={dirty} changed={tested} />}

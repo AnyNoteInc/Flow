@@ -4,7 +4,7 @@ import {
   type ToolLease, type WorkflowChatLink, type WorkflowTestTarget,
 } from '@flow/shared';
 
-export type RecordedTurn = { links: WorkflowChatLink[]; proposal?: boolean; target?: WorkflowTestTarget };
+export type RecordedTurn = { links: WorkflowChatLink[]; proposal?: boolean; started?: boolean; target?: WorkflowTestTarget };
 
 // Bind only declared slots in a verified recording to receipts from the same
 // thread. User text and model output are never evaluated as instructions here.
@@ -33,6 +33,7 @@ export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: Mcp
     if (!active()) throw new Error('Expired tool context');
     if (result.cardId) {
       turn.links.push(workflowChatLink.parse({ kind: 'decision', cardId: result.cardId }));
+      if (call.name === 'workflow_run') return;
       if (!['workflow_publish', 'workflow_archive', 'workflow_unpublish'].includes(call.name)) {
         turn.proposal = true;
         return;
@@ -41,6 +42,9 @@ export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: Mcp
       const version = graphRevision.parse({ revision: result.revision, digest: result.digest });
       turn.target = workflowTestTarget.parse({ id: result.id, version });
       turn.links.push({ kind: 'draft', ...turn.target });
+    } else if (call.name === 'workflow_run') {
+      turn.links.push(workflowChatLink.parse({ kind: 'run', ...turn.target, runId: result.runId }));
+      turn.started = true;
     } else if (call.name === 'workflow_test') {
       const { id, version, testId } = workflowTestReport.parse(result.report);
       turn.links.push({ kind: 'test', id, version, testId });

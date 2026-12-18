@@ -47,6 +47,18 @@ test('PAY-241 and a versioned graph share capacity, queued work rechecks priorit
     assert.equal(threads.length, new Set(threads).size);
     await page.evaluate(id => window.flow.runs.cancel(id), initial.ids[0]);
     assert.equal((await page.evaluate(id => window.flow.runs.get(id), initial.ids[0])).status, 'cancelled');
+
+    await page.getByRole('button', { name: 'Помощник схемы' }).click();
+    await page.getByRole('button', { name: 'Запросить запуск через Codex' }).click();
+    await page.getByRole('link', { name: 'Решение во «Входящих»' }).click();
+    const card = page.getByRole('article', { name: 'Запуск процесса · morning-digest' });
+    await card.getByText('Разовая сводка для billing-api', { exact: true }).waitFor();
+    await card.getByText('Входные данные').click();
+    assert.match(await card.locator('pre').innerText(), /"source": "manual"/);
+    assert.equal((await page.evaluate(() => window.flow.runs.list())).length, 4);
+    await card.getByRole('button', { name: 'Подтвердить действие' }).click();
+    await until(page, async () => (await window.flow.runs.list())
+      .some(item => item.event.title === 'Разовая сводка для billing-api' && item.status === 'completed'));
   } finally {
     await app?.close();
     await rm(home, { recursive: true, force: true, maxRetries: 3 });

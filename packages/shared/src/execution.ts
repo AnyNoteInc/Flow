@@ -1,4 +1,27 @@
+import { inputSource, referenceName } from './workflows.ts';
+import { credentialLiteral } from './sensitive.ts';
 import { z } from 'zod';
 
 export const executionMode = z.enum(['live', 'replay']);
 export type ExecutionMode = z.infer<typeof executionMode>;
+
+const text = z.string().min(1);
+const timestamp = z.iso.datetime({ offset: true });
+export const runStatus = z.enum(['queued', 'running', 'waiting', 'completed', 'failed', 'cancelled', 'interrupted']);
+export const runPriority = z.int().min(0).max(9);
+export const processEvent = z.strictObject({
+  source: inputSource, eventType: referenceName.optional(), externalId: referenceName.optional(),
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  key: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+  project: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
+  title: text.max(200),
+  time: timestamp,
+  issue: z.strictObject({
+    type: z.literal('issue.created'), externalId: z.string().regex(/^[1-9][0-9]{0,15}$/),
+    shortId: z.string().regex(/^[A-Z0-9]{1,20}-[A-Z0-9]{1,12}$/),
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    link: z.string().regex(/^https:\/\/sentry\.invalid\/issues\/[1-9][0-9]{0,15}\/$/),
+  }).optional(),
+});
+export const incomingEvent = processEvent.refine(event =>
+  ![event.key, event.project, event.title, event.issue?.shortId ?? ''].some(credentialLiteral));

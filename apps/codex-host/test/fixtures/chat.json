@@ -193,6 +193,14 @@
           }
         }
       ]
+    },
+    {
+      "input": "Запусти утверждённую сводку",
+      "answer": "Запрос на запуск отправлен во «Входящие».",
+      "calls": [
+        { "name": "workflow_run", "arguments": { "id": "$workflow", "version": "$version",
+          "input": { "title": "Разовая сводка для billing-api" } } }
+      ]
     }
   ]
 }

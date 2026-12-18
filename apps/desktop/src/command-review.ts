@@ -7,10 +7,21 @@ import {
 } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
 
+export interface CommandHandler {
+  current: (command: CommandContent) => boolean;
+  applied: (command: CommandContent) => boolean;
+  execute: (command: CommandContent) => void;
+}
+
 export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (item: CommandCard) => void,
   saved: (draft: VersionedWorkflow) => void, accept?: (thread: string, target: WorkflowTestTarget) => void) {
+  const handlers = new Map<string, CommandHandler>();
   function valid(command: CommandContent) {
     const { action, workflowId } = command;
+    if (action.kind !== 'draft') {
+      try { return command.rights === db.publications.rights(workflowId) && handlers.get(action.kind)?.current(command) === true; }
+      catch { return false; }
+    }
     let record;
     try { record = catalog.get(workflowId); } catch { return false; }
     return action.kind === 'draft' && action.graph.id === workflowId && sameRevision(action.expected, record.draft) &&
@@ -24,6 +35,14 @@ export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (i
     const { action } = command;
     let updated = card;
     try {
+      if (action.kind !== 'draft') {
+        const handler = handlers.get(action.kind);
+        if (!handler) throw new Error('Unavailable');
+        if (!handler.applied(command) && valid(command)) handler.execute(command);
+        updated = db.commands.finish(id, handler.applied(command) ? 'approved' : 'expired');
+        changed(updated);
+        return updated;
+      }
       let latest;
       try { latest = catalog.get(command.workflowId).draft; }
       catch {
@@ -54,7 +73,21 @@ export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (i
   }
   return {
     retry,
-    recover() { for (const item of db.commands.recovering()) retry(item.id); },
+    register(kind: Exclude<CommandContent['action']['kind'], 'draft'>, handler: CommandHandler) {
+      if (handlers.has(kind)) throw new Error('Duplicate handler');
+      handlers.set(kind, handler);
+    },
+    recover(kind: CommandContent['action']['kind'] = 'draft') {
+      for (const item of db.commands.recovering()) if (item.command.action.kind === kind) retry(item.id);
+    },
+    request(content: CommandContent, ctx: ToolContext) {
+      if (content.requester !== ctx.subject.threadId || content.role !== ctx.subject.role || ctx.decision !== 'ask' ||
+          !valid(content)) throw new Error('Invalid request');
+      ctx.check();
+      const item = db.commands.create(content);
+      changed(item);
+      return { cardId: item.id };
+    },
     draft(tool: InternalTool, graph: WorkflowDocument, expected: GraphRevision | null, context: ToolContext) {
       const current = catalog.get(graph.id);
       if (current.conflict || current.damagedDraft || !sameRevision(current.draft, expected) || current.applied?.status === 'archived')

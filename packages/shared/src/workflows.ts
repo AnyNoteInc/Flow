@@ -199,6 +199,7 @@ export type PublicationDecision = z.infer<typeof publicationDecision>;
 export const workflowChatLink = z.discriminatedUnion('kind', [
   workflowTestTarget.extend({ kind: z.literal('draft') }),
   workflowTestInput.extend({ kind: z.literal('test') }),
+  workflowTestTarget.extend({ kind: z.literal('run'), runId: z.uuid() }),
   z.strictObject({ kind: z.literal('decision'), cardId: z.uuid() }),
 ]);
 export const workflowLinks = z.array(workflowChatLink).max(12);

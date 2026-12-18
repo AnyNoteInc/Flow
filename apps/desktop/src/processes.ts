@@ -1,4 +1,5 @@
 import { workflowEditor } from './editor';
+import { executionTools } from './execution-tools';
 import { commandReview } from './command-review';
 import { workflowTools } from './workflow-tools';
 import type { WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
@@ -208,7 +209,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   commands?.recover();
   const inspect = replay && catalog ? graphInspection(home, runtime) : undefined;
   const tools = catalog && tests && inspect && commands ?
-    workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }) : {};
+    { ...workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }),
+      ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
+        builtinReady: () => !shuttingDown && !!sentry && template.summary().state === 'active' }) } : {};
   const handlers: Handlers = {
     'inbox.commands': () => commands ? db.commands.list() : [],
     'inbox.retryCommand': id => {
@@ -333,6 +336,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         queue.connect(api, [check]);
         if (automated) await template.connect(api);
         await deploy?.connect(api);
+        if (!shuttingDown) commands?.recover('execution');
       },
       onDisconnect() {
         deploy?.disconnect();
