@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, realpath, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -28,6 +29,18 @@ test('rejects edited templates, recovers the approved graph without a restart an
     assert.deepEqual(await page.evaluate(() => window.flow.runs.list()), []);
     assert.equal(await readFile(file, 'utf8'), changed);
 
+    await page.evaluate(async () => {
+      const { generation } = await window.flow.chat.state('main');
+      for (const [name, model] of [['developer', 'fast'], ['reviewer', 'detailed']]) {
+        const rows = (await window.flow.profiles.list({ generation })).rows;
+        const { path, digest, revision } = rows.find(row => row.name === name);
+        const markdown = '---\nname: ' + name + '\nmodel: ' + model + '\nsandbox: ' +
+          (name === 'developer' ? 'workspace-write' : 'read-only') + '\n---\nСверяй повторное списание.';
+        const changed = await window.flow.profiles.save({ generation, name, kind: 'profile', markdown, expected: { path, digest, revision } });
+        await window.flow.profiles.review({ generation, ref: { path: changed.path, digest: changed.digest, revision: changed.revision },
+          action: 'approve' });
+      }
+    });
     await writeFile(file, original);
     await page.locator('[data-template=active]').waitFor();
     await page.locator('.run-list button').first().click();
@@ -35,11 +48,19 @@ test('rejects edited templates, recovers the approved graph without a restart an
     const [run] = await page.evaluate(() => window.flow.runs.list());
     const detail = await page.evaluate(id => window.flow.runs.get(id), run.id);
     const review = detail.steps.filter(step => step.kind === 'develop' || step.kind === 'review');
-    assert.deepEqual(review.map(step => step.model), ['replay-developer', 'replay-reviewer', 'replay-developer', 'replay-reviewer']);
+    assert.deepEqual(review.map(step => step.model), ['fast', 'detailed', 'fast', 'detailed']);
     assert.equal(new Set(review.map(step => step.threadId)).size, 4);
     assert.equal(detail.status, 'waiting');
     const [approval] = await page.evaluate(() => window.flow.inbox.list({ status: 'pending' }));
     assert.equal(approval.runId, detail.id);
+    assert.match(review[1].summary, /Добавь регрессионный тест/);
+    assert.match(review[3].summary, /Изменения приняты/);
+    const { diff, tests, proof, round } = approval.content;
+    assert.equal(round, 2);
+    assert.equal(tests.length, 2);
+    assert.match(diff, /\+  "checkRepeatedSubmit": true/);
+    assert.deepEqual(proof, { author: review[2].threadId, reviewer: review[3].threadId,
+      digest: createHash('sha256').update(JSON.stringify([run.id, round, review[2].threadId, diff, tests])).digest('hex') });
     await page.getByRole('link', { name: 'Все прогоны' }).click();
     await writeFile(file, changed);
     await page.locator('[data-template=lastValid]').waitFor();

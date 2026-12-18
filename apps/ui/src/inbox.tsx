@@ -175,6 +175,9 @@ function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: Wat
         </summary>
         <ul>{content.tests.map(test => <li key={test}>{test}</li>)}</ul>
         <p>{content.review}</p>
+        {content.proof && <p>Круг {content.round} · <a href={'#/logs?thread=' + content.proof.author}>Тред автора</a>
+          {' · '}<a href={'#/logs?thread=' + content.proof.reviewer}>Тред ревьюера</a>
+          {' · '}<code title={content.proof.digest}>{content.proof.digest.slice(0, 12)}</code></p>}
       </details>
       <Changes diff={content.diff} />
       <div className="verification" data-mode={content.verification.mode}>

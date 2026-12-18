@@ -392,7 +392,11 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     });
     const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null));
     processes = await createProcesses(db, logs, publish, redactor, home,
-      (task, signal) => memories.execute(task.runId, task.role, context => agent!.workflow({ ...task, context }, signal)),
+      (task, signal) => {
+        if (!bindingsForRoles) throw new Error('Local roles unavailable');
+        return bindingsForRoles.withRole(task.role, localProject.id, task.threadId, '', { workflow: 'sentry-fix', run: task.runId },
+          binding => memories.execute(task.runId, task.role, context => agent!.workflow({ ...task, binding, context }, signal)));
+      },
       agent.computerStatus, agent.openReplay,
       (task, signal, job) => job ? memories.execute(job.runId, task.role, context =>
         agent!.graphAgent({ ...task, context }, signal, job)) : agent!.graphAgent(task, signal),

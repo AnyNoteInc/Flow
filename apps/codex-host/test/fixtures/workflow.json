@@ -12,13 +12,13 @@
       "input": "Устрани повторную оплату в тестовой корзине.",
       "withNote": {
         "text": "Проверять повторное нажатие до отправки исправления.",
-        "answer": "{\"outcome\":\"fix\",\"report\":\"Учёл прошлое ревью. Защитил обработку повторного нажатия и проверил первый запрос.\"}"
+        "answer": "{\"outcome\":\"fix\",\"report\":\"Учёл прошлое ревью. Защитил обработку повторного нажатия и проверил первый запрос.\",\"patch\":{\"path\":\"checkout.json\",\"content\":\"{\\\"currency\\\":\\\"RUB\\\",\\\"preventDuplicateCharge\\\":true,\\\"checkRepeatedSubmit\\\":true}\"}}"
       },
-      "answer": "{\"outcome\":\"fix\",\"report\":\"Добавил защиту от повторной отправки платежа.\"}"
+      "answer": "{\"outcome\":\"fix\",\"report\":\"Добавил защиту от повторной отправки платежа.\",\"patch\":{\"path\":\"checkout.json\",\"content\":\"{\\\"currency\\\":\\\"RUB\\\",\\\"preventDuplicateCharge\\\":true,\\\"checkRepeatedSubmit\\\":false}\"}}"
     },
     {
       "input": "Учти замечания и повторно проверь оплату.",
-      "answer": "{\"outcome\":\"fix\",\"report\":\"Добавил проверку повторного нажатия после подтверждения.\"}"
+      "answer": "{\"outcome\":\"fix\",\"report\":\"Добавил проверку повторного нажатия после подтверждения.\",\"patch\":{\"path\":\"checkout.json\",\"content\":\"{\\\"currency\\\":\\\"RUB\\\",\\\"preventDuplicateCharge\\\":true,\\\"checkRepeatedSubmit\\\":true}\"}}"
     },
     {
       "input": "Проверь защиту от повторной оплаты.",

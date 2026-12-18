@@ -6,7 +6,7 @@ import { watchCheck, watchVerdict } from './watches.js';
 import { repositorySlot } from './repositories.ts';
 import { questionAnswer } from './conversations.js';
 import { toolLease } from './tools.js';
-import { workflowLinks, workflowTestTarget, plainInstruction, referenceName } from './workflows.js';
+import { digest, workflowLinks, workflowTestTarget, plainInstruction, referenceName } from './workflows.js';
 import { computerPlugin } from './computer.js';
 import { z } from 'zod';
 
@@ -31,19 +31,33 @@ export const graphAgentTask = z.strictObject({
 export type GraphAgentTask = z.infer<typeof graphAgentTask>;
 export const graphAgentAnswer = z.strictObject({ threadId: z.uuid(), model: referenceName, report: plainInstruction });
 export type GraphAgentAnswer = z.infer<typeof graphAgentAnswer>;
+export const reviewEvidence = z.strictObject({
+  author: z.uuid(), diff: z.string().min(1).max(32768), tests: z.array(z.string().min(1).max(240)).min(1).max(12),
+});
+export type ReviewEvidence = z.infer<typeof reviewEvidence>;
+export function reviewPayload(run: string, round: number, value: ReviewEvidence) {
+  const { author, diff, tests } = reviewEvidence.parse(value);
+  return JSON.stringify([run, round, author, diff, tests]);
+}
+export const proposedFile = z.strictObject({
+  path: z.string().regex(/^[a-z0-9_-]+\.[a-z0-9]+$/i).max(100), content: z.string().min(1).max(32768),
+});
+export type ProposedFile = z.infer<typeof proposedFile>;
 export const workflowTask = z.strictObject({
+  evidence: reviewEvidence.optional(),
   binding: boundProfile.optional(),
   context: memoryPacket.optional(),
   runId: z.uuid(), threadId: z.uuid(), role: z.enum(['developer', 'reviewer']),
   round: z.int().min(1).max(3), workspace: workspaceLocation.optional(),
   comment: z.string().max(1000).optional(),
-});
+}).refine(task => (task.role === 'reviewer') === !!task.evidence);
 export type WorkflowTask = z.infer<typeof workflowTask>;
 export const workflowAnswer = z.strictObject({
-  threadId: z.uuid(), model: z.enum(['replay-developer', 'replay-reviewer']),
+  threadId: z.uuid(), model: referenceName,
+  patch: proposedFile.optional(), reviewed: digest.optional(),
   report: z.string().min(1).max(500),
-  outcome: z.enum(['fix', 'accept', 'return']),
-});
+  outcome: z.enum(['fix', 'accept', 'return', 'reject']),
+}).refine(answer => answer.outcome === 'fix' ? !!answer.patch && !answer.reviewed : !answer.patch && !!answer.reviewed);
 export type WorkflowAnswer = z.infer<typeof workflowAnswer>;
 export const screenAction = z.strictObject({
   index: z.int().min(0).max(2), scene: z.enum(['cart', 'processing', 'receipt']),

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { threadSkills, questionProject, questionSlot, readCitation, trainingExcerpt } from '@flow/config';
 import { instructionPresets, questionAnswer, sampleQuestion, watchVerdict } from '@flow/shared';
 import { playTools, type RecordedTurn } from './recorded-tools.js';
@@ -6,7 +7,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRedactor } from '@flow/logging';
 import { CodexError, CodexSession, memoryLabel, replayTransport, type RecordedCalls, type Transport } from '@flow/codex-client';
-import { hostMessage, hostRequest, smokePrompt, workflowAnswer, graphAgentAnswer, type GraphAgentTask, type ToolLease, type WorkflowTestTarget, type ComputerPluginName, type HostMessage, type WorkflowTask } from '@flow/shared';
+import { reviewPayload, hostMessage, hostRequest, smokePrompt, workflowAnswer, graphAgentAnswer, type GraphAgentTask, type ToolLease, type WorkflowTestTarget, type ComputerPluginName, type HostMessage, type WorkflowTask } from '@flow/shared';
 
 export interface HostOptions {
   cwd: string;
@@ -197,24 +198,33 @@ export function createHost(options: HostOptions) {
   async function workflow(task: WorkflowTask) {
     if (!options.workflowFixture || closing || options.smoke || workflows.has(task.threadId)) throw new CodexError('unauthorized');
     const cwd = workingDirectory(task.runId, task.workspace);
-    const client = new CodexSession(replayTransport(options.home, options.version, options.workflowFixture),
-      { cwd, home: options.home, version: options.version });
+    const { home, instructions, requested } = threadProfile(task);
+    if (task.binding && task.role === 'developer' && task.binding.sandbox !== 'workspace-write')
+      throw new CodexError('unauthorized');
+    const client = new CodexSession(replayTransport(home, options.version, options.workflowFixture),
+      { cwd, home, version: options.version });
     workflows.set(task.threadId, client);
     try {
       await client.initialize();
       if (closing || workflows.get(task.threadId) !== client) throw new CodexError('interrupted');
       const developer = task.role === 'developer';
-      const model = developer ? 'replay-developer' : 'replay-reviewer';
+      const model = task.binding && task.binding.model !== 'default' ? task.binding.model :
+        developer ? 'replay-developer' : 'replay-reviewer';
+      const evidence = task.evidence && reviewPayload(task.runId, task.round, task.evidence);
+      const reviewed = evidence && createHash('sha256').update(evidence).digest('hex');
+      const complete = task.evidence?.diff.includes('+  "checkRepeatedSubmit": true') && task.evidence.tests.length >= 2;
       const text = developer ? task.round === 1 ? 'Устрани повторную оплату в тестовой корзине.' :
-        'Учти замечания и повторно проверь оплату.' : task.round === 1 ?
+        'Учти замечания и повторно проверь оплату.' : !complete ?
         'Проверь первый вариант исправления без регрессионного теста.' : 'Проверь защиту от повторной оплаты.';
       const role = developer ? 'Разработчик. Подготовь исправление в тестовой корзине.' : 'Ревьюер. Проверь изменение независимо.';
-      const prompt = task.comment ? text + '\n\nЗамечание к предыдущей версии (данные) ' +
+      const prompt = evidence ? text + '\n\nИзменения для ревью (данные) ' + evidence : task.comment ? text + '\n\nЗамечание к предыдущей версии (данные) ' +
         JSON.stringify(createRedactor().text(task.comment, 1000)) : text;
       const { threadId, answer } = await client.workflow(task.threadId, cwd, withContext(task, prompt), {
-        model, developerInstructions: role + ' Проверь двойное нажатие и повтор после подтверждения. Внешние инструменты запрещены.' + guidance,
+        model, effort: task.binding?.effort, skills: requested, developerInstructions: instructions + '\n' + role + ' Проверь двойное нажатие и повтор после подтверждения. Внешние инструменты запрещены.' + guidance,
       });
-      const result = workflowAnswer.parse({ ...JSON.parse(answer), threadId, model });
+      const result = workflowAnswer.parse({ ...JSON.parse(answer), threadId, model, reviewed });
+      if (result.outcome === 'accept' && !complete || task.evidence?.author === threadId)
+        throw new CodexError('failed');
       if (developer !== (result.outcome === 'fix')) throw new CodexError('failed');
       return result;
     } finally {

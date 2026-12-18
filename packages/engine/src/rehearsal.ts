@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { workflowAnswer, type WorkspaceLocation, type Verification, type WorkflowAnswer, type WorkflowTask, type RunSummary, type NodeResult } from '@flow/shared';
+import { createHash, randomUUID } from 'node:crypto';
+import { reviewPayload, workflowAnswer, type WorkspaceLocation, type Verification, type WorkflowAnswer, type WorkflowTask, type RunSummary, type NodeResult } from '@flow/shared';
 import { createSampleWorktree, removeStrandedSample, sampleIds, type SampleWorktree } from './worktree.js';
 import type { RunOptions, StepContext } from './queue.js';
 
@@ -11,24 +11,32 @@ export interface WorkResult {
   report: string;
   verification?: Verification;
   review?: string;
+  proof?: { author: string; reviewer: string; digest: string };
 }
 export interface ScreenRequest { card: string; thread: string; digest: string }
 export interface RehearsalOptions {
   home: string;
   workspace?: () => WorkspaceLocation | undefined;
+  session?: () => () => void;
+  guard?: (run: RunSummary, role: WorkflowTask['role']) => () => void;
   agent: (task: WorkflowTask, signal: AbortSignal) => Promise<WorkflowAnswer>;
   permission?: (run: RunSummary, signal: AbortSignal) => Promise<ScreenRequest | undefined>;
-  verify?: (run: RunSummary, round: number, permission: ScreenRequest, signal: AbortSignal, workspace: WorkspaceLocation) => Promise<Verification>;
+  verify?: (run: RunSummary, round: number, permission: ScreenRequest, signal: AbortSignal, workspace: WorkspaceLocation, guard: () => Promise<void>) => Promise<Verification>;
   approval: (run: RunSummary, work: WorkResult) => Promise<void>;
   decision: (run: RunSummary) => { choice: 'approved' | 'return' | 'rejected'; comment?: string; digest?: string };
   delivery?: {
-    publish: (run: RunSummary, work: WorkResult, tree: SampleWorktree, digest: string, signal: AbortSignal) => Promise<string>;
+    publish: (run: RunSummary, work: WorkResult, tree: SampleWorktree, digest: string, signal: AbortSignal, guard?: () => void) => Promise<string>;
     draft: (run: RunSummary, digest: string) => string;
   };
   cleanup?: (run: RunSummary) => Promise<void>;
 }
 interface Job {
   workspace: WorkspaceLocation;
+  threads: Set<string>;
+  session?: () => void;
+  author?: string;
+  authorCheck?: () => void;
+  reviewCheck?: () => void;
   tree: SampleWorktree;
   permission?: ScreenRequest;
   work: WorkResult;
@@ -50,6 +58,31 @@ export function rehearsal(options: RehearsalOptions) {
     finally { await options.cleanup?.(run); }
   }
 
+  function receipt(job: Job, run: string) {
+    if (!job.author) throw new Error('No author');
+    const evidence = { author: job.author, diff: job.work.diff, tests: [...job.work.tests] };
+    return { evidence, digest: createHash('sha256').update(reviewPayload(run, job.work.round, evidence)).digest('hex') };
+  }
+  async function checkReviewed(id: string, expected?: string) {
+    const job = jobs.get(id);
+    const diff = expected ?? job?.work.diff;
+    if (!job || !job.work.proof || !job.work.review || diff !== job.work.diff ||
+        job.work.proof.digest !== receipt(job, id).digest) throw new Error('Unreviewed changes');
+    const proof = job.work.proof, phase = job.phase;
+    try {
+      await job.tree.verifyDiff(diff);
+      if (job.work.proof !== proof || job.phase !== phase || jobs.get(id) !== job) throw new Error('Review superseded');
+      job.session?.(); job.authorCheck?.(); job.reviewCheck?.();
+    }
+    catch (error) {
+      if (job.work.proof === proof && job.phase === phase && jobs.get(id) === job) {
+        job.work.review = undefined;
+        job.work.proof = undefined;
+      }
+      throw error;
+    }
+  }
+
   async function execute({ run, request, signal }: StepContext) {
     const runId = run.id;
     const job = jobs.get(runId);
@@ -57,14 +90,16 @@ export function rehearsal(options: RehearsalOptions) {
     signal.throwIfAborted();
     if (request.kind === 'checkout') {
       if (job) throw new Error('Duplicate checkout');
+      const session = options.session?.();
       const workspace = options.workspace?.() ?? 'workspace';
       const tree = await createSampleWorktree(options.home, runId, workspace);
       jobs.set(runId, {
-        tree, workspace, phase: 'develop', work: { branch: tree.branch, round: 0, diff: '', tests: [], report: '' },
+        tree, workspace, session, threads: new Set(), phase: 'develop', work: { branch: tree.branch, round: 0, diff: '', tests: [], report: '' },
       });
       return { result };
     }
     if (!job) throw new Error('Missing worktree');
+    job.session?.();
     const { work, tree } = job;
     switch (request.kind) {
       case 'develop':
@@ -74,17 +109,40 @@ export function rehearsal(options: RehearsalOptions) {
         const round = writing ? work.round + 1 : work.round;
         if (round > 3) throw new Error('Review round limit');
         const role = writing ? 'developer' : 'reviewer';
+        const access = options.guard?.(run, role);
+        if (!writing) job.authorCheck?.();
+        const before = writing ? undefined : receipt(job, runId);
+        if (before) await tree.verifyDiff(before.evidence.diff);
+        signal.throwIfAborted();
         const answer = workflowAnswer.parse(await options.agent({
+          ...(before && { evidence: before.evidence }),
           runId, threadId: randomUUID(), role, round, comment: job.comment, workspace: job.workspace,
         }, signal));
         signal.throwIfAborted();
-        if (answer.model !== 'replay-' + role || writing !== (answer.outcome === 'fix')) throw new Error('Invalid agent answer');
+        if (job.threads.has(answer.threadId) || writing !== (answer.outcome === 'fix') || answer.outcome === 'reject')
+          throw new Error('Invalid or rejected agent result');
+        job.session?.(); access?.();
+        job.threads.add(answer.threadId);
         if (writing) {
-          const { diff, tests } = await tree.apply(round);
-          Object.assign(work, { diff, tests, round, report: answer.report, review: undefined });
+          job.author = answer.threadId;
+          job.authorCheck = access;
+          job.reviewCheck = undefined;
+          const { diff, tests } = await tree.apply(round, answer.patch!, () => { signal.throwIfAborted(); job.session?.(); access?.(); });
+          access?.();
+          signal.throwIfAborted();
+          Object.assign(work, { diff, tests, round, report: answer.report, review: undefined, proof: undefined, verification: undefined });
           result.diff = diff;
           job.phase = 'review';
         } else {
+          if (!before || before.digest !== answer.reviewed || answer.threadId === before.evidence.author)
+            throw new Error('Unrelated review');
+          await tree.verifyDiff(before.evidence.diff);
+          signal.throwIfAborted();
+          job.session?.(); access?.(); job.authorCheck?.();
+          job.reviewCheck = access;
+          if (answer.outcome === 'accept') work.proof = {
+            author: before.evidence.author, reviewer: answer.threadId, digest: before.digest,
+          };
           if (answer.outcome === 'return' && round >= 3) throw new Error('Review round limit');
           work.review = answer.report;
           job.phase = answer.outcome === 'accept' ? 'accepted' : 'return';
@@ -96,14 +154,18 @@ export function rehearsal(options: RehearsalOptions) {
       }
       case 'permission':
         if (job.phase !== 'accepted') throw new Error('Review required');
+        await checkReviewed(runId, work.diff);
+        signal.throwIfAborted();
         job.permission = await options.permission?.(run, signal);
         if (!job.permission) result.outcome = 'skipped';
         return { result, meta: { summary: 'Доступ к окну не запрашивался.' } };
       case 'verify': {
         if (job.phase !== 'accepted') throw new Error('Review required');
+        await checkReviewed(runId, work.diff);
+        signal.throwIfAborted();
         const permission = job.permission;
         job.permission = undefined;
-        work.verification = permission && options.verify ? await options.verify(run, work.round, permission, signal, job.workspace) :
+        work.verification = permission && options.verify ? await options.verify(run, work.round, permission, signal, job.workspace, () => checkReviewed(runId, work.diff)) :
           { mode: 'skipped', message: 'Computer Use недоступен. Проверка в браузере пропущена.', screenshots: [] };
         job.phase = 'verified';
         if (work.verification.mode === 'skipped') result.outcome = 'skipped';
@@ -111,6 +173,8 @@ export function rehearsal(options: RehearsalOptions) {
       }
       case 'approval':
         if (job.phase !== 'verified') throw new Error('Review required');
+        await checkReviewed(runId, work.diff);
+        signal.throwIfAborted();
         await options.approval(run, structuredClone(work));
         job.phase = 'waiting';
         return { result };
@@ -125,7 +189,11 @@ export function rehearsal(options: RehearsalOptions) {
       }
       case 'publish': {
         if (!options.delivery || !job.digest || job.phase !== 'approved') throw new Error('Missing approval');
-        const summary = await options.delivery.publish(run, structuredClone(work), tree, job.digest, signal);
+        await checkReviewed(runId, work.diff);
+        signal.throwIfAborted();
+        const summary = await options.delivery.publish(run, structuredClone(work), tree, job.digest, signal, () => {
+          signal.throwIfAborted(); job.session?.(); job.authorCheck?.(); job.reviewCheck?.();
+        });
         signal.throwIfAborted();
         job.phase = 'published';
         return { result, meta: { summary } };
@@ -146,7 +214,17 @@ export function rehearsal(options: RehearsalOptions) {
     }
   }
   return {
-    execute, cleanup, recoveryIds: () => sampleIds(options.home),
+    expiredSessions() {
+      return [...jobs].flatMap(([id, job]) => {
+        try { job.session?.(); return []; } catch { return [id]; }
+      });
+    },
+    checkSession(id: string) {
+      const job = jobs.get(id);
+      if (!job) throw new Error('No live job');
+      job.session?.();
+    },
+    execute, cleanup, checkReviewed, recoveryIds: () => sampleIds(options.home),
     authorize: ({ run, request }) => {
       const job = jobs.get(run.id);
       if (request.kind === 'decision') return job?.phase === 'waiting';
@@ -155,5 +233,5 @@ export function rehearsal(options: RehearsalOptions) {
       return true;
     },
     validateCompletion: (run, steps) => run.workflowId === 'engine-check' || steps.at(-1)?.kind === 'cleanup',
-  } satisfies Pick<RunOptions, 'execute' | 'cleanup' | 'recoveryIds' | 'authorize' | 'validateCompletion'>;
+  } satisfies { checkReviewed: typeof checkReviewed; checkSession(id: string): void; expiredSessions(): string[] } & Pick<RunOptions, 'execute' | 'cleanup' | 'recoveryIds' | 'authorize' | 'validateCompletion'>;
 }

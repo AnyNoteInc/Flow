@@ -41,7 +41,7 @@ async function prepare(shortId = 'PAY-241', destination = {}, link = 'https://se
   runs.claim(1, ['sentry-fix']);
   const step = runs.begin(run.id, 'publish');
   const commit = vi.fn(async () => 'e'.repeat(40));
-  const tree: SampleWorktree = { path: home, branch: target.branch, commit, apply: vi.fn(), close: vi.fn() };
+  const tree: SampleWorktree = { path: home, branch: target.branch, commit, apply: vi.fn(), verifyDiff: vi.fn(), close: vi.fn() };
   const push = vi.fn(recordedGitLab.push);
   const open = vi.fn(recordedGitLab.open);
   const evidence = vi.fn(async () => {});
@@ -59,7 +59,7 @@ it('repeats the publication step without duplicating a push or an MR, including 
   expect(storage.deliveries.read(run.id)?.stage).toBe('push');
   await expect(publish()).resolves.toContain('!241');
   await expect(publish()).resolves.toContain('!241');
-  expect(commit).toHaveBeenCalledWith('+ reviewed');
+  expect(commit).toHaveBeenCalledWith('+ reviewed', expect.any(Function));
   expect(push).toHaveBeenCalledOnce();
   expect(open).toHaveBeenCalledTimes(2);
   expect(open.mock.calls[0]).toEqual(open.mock.calls[1]);

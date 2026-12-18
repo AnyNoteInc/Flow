@@ -452,14 +452,17 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     rebuild();
   }
   async function workflow(task: WorkflowTask, signal: AbortSignal) {
-    if (mode !== 'replay' || closing) throw new Error('Workflow disabled');
+    if (mode !== 'replay' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Workflow disabled');
     signal.throwIfAborted();
     const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000); };
     signal.addEventListener('abort', abort, { once: true });
     try {
       const reply = await invoke({ method: 'workflow', task }, 30_000);
       signal.throwIfAborted();
-      if (reply.type !== 'workflow') { abort(); throw new Error('Workflow failed'); }
+      if (reply.type !== 'workflow' || redactor.containsSecret(JSON.stringify(reply.answer)) ||
+          (task.binding && reply.answer.model !== (task.binding.model === 'default' ? 'replay-' + task.role : task.binding.model))) {
+        abort(); throw new Error('Workflow failed');
+      }
       return { ...reply.answer, report: redactor.text(reply.answer.report, 500) };
     } finally { signal.removeEventListener('abort', abort); }
   }

@@ -115,7 +115,7 @@ export function createVerification(home: string, db: Storage, replay: boolean, s
     });
     return { thread, card: card.id, digest: card.digest };
   };
-  const verify: NonNullable<RehearsalOptions['verify']> = async (run, round, request, signal, workspace) => {
+  const verify: NonNullable<RehearsalOptions['verify']> = async (run, round, request, signal, workspace, guard) => {
     const allowed = () => replay && db.access.application() && db.inbox.granted(run.id, request.card, request.thread, request.digest);
     if (!allowed()) {
       return skipped('Вы отклонили доступ к окну. Проверка в браузере пропущена.');
@@ -123,6 +123,7 @@ export function createVerification(home: string, db: Storage, replay: boolean, s
     return withScreen(signal, async (): Promise<Verification> => {
       if (!await available()) return skipped('Computer Use недоступен. Проверка в браузере пропущена.');
       const isolated = await profiles.acquire();
+      await guard();
       signal.throwIfAborted();
       if (!allowed()) throw new Error('Changed permission');
       const window = createReplayWindow(isolated);
@@ -139,6 +140,8 @@ export function createVerification(home: string, db: Storage, replay: boolean, s
           hide: () => { window.hide(); window.setSkipTaskbar(true); },
           snapshot: () => snapshot(window, shopOrigin + current, signal),
         }, (id, thread, emit, disconnected) => openReplay(id, thread, emit, disconnected, workspace), signal);
+        signal.throwIfAborted();
+        await guard();
         signal.throwIfAborted();
         const screenshots = await saveEvidence(home, run.id, round, { before, after }, signal);
         return { mode: 'replay', message: 'Тестовая запись · Один заказ после повторного нажатия.', screenshots };

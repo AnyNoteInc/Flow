@@ -10289,6 +10289,26 @@
                   "minimum": 1,
                   "maximum": 3
                 },
+                "proof": {
+                  "type": "object",
+                  "properties": {
+                    "author": {
+                      "$ref": "#/$defs/__schema94"
+                    },
+                    "reviewer": {
+                      "$ref": "#/$defs/__schema94"
+                    },
+                    "digest": {
+                      "$ref": "#/$defs/__schema77"
+                    }
+                  },
+                  "required": [
+                    "author",
+                    "reviewer",
+                    "digest"
+                  ],
+                  "additionalProperties": false
+                },
                 "diff": {
                   "maxLength": 32768,
                   "$ref": "#/$defs/__schema55"

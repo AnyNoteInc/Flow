@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { reviewPayload } from '@flow/shared';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -217,7 +219,9 @@ it('rejects a fabricated approval before a successful review and verification', 
   const { randomUUID } = await import('node:crypto');
   queue = createRunQueue({ store: storage.runs, slots: 1, interval: 60_000, ...rehearsal({
     home: root, approval: requestApproval, decision: () => ({ choice: 'approved' }),
-    agent: async ({ role }) => ({
+    agent: async ({ role, round, evidence, runId }) => ({
+      ...(evidence ? { reviewed: createHash('sha256').update(reviewPayload(runId, round, evidence)).digest('hex') } :
+        { patch: { path: 'checkout.json', content: JSON.stringify({ currency: 'RUB', preventDuplicateCharge: true, checkRepeatedSubmit: round > 1 }) } }),
       model: role === 'developer' ? 'replay-developer' : 'replay-reviewer',
       outcome: role === 'developer' ? 'fix' : 'return', report: 'Sample', threadId: randomUUID(),
     }),

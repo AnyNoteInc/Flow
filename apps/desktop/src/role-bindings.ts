@@ -61,7 +61,7 @@ export function roleBindings(home: string, db: Storage, profiles: ProfileService
       skills: skills.map(({ name, version, revision }) => [name, version, revision]),
       peers: peers.map(item => [item.path, item.digest, item.revision]),
       policy: internalTool.options.map(name => [name, db.permissions.policy(role, name)]),
-      application: db.access.application(), externalEpoch: peers.length ? db.access.epoch() : undefined,
+      application: details.computerUse && db.access.application(), externalEpoch: peers.length ? db.access.epoch() : undefined,
     }));
     return { details, user, revision, skills, common };
   }
@@ -133,6 +133,14 @@ export function roleBindings(home: string, db: Storage, profiles: ProfileService
         binding => agent({ ...task, binding }, signal, job));
     };
   }
-  return { configuration, permits, live, withRole, forGraph, resolve };
+  function lock(role: AgentRole, project: string, workflow: string) {
+    const current = resolve(role, project, workflow);
+    if (role === 'developer' && current.details.sandbox !== 'workspace-write') throw new Error('Read-only role');
+    return () => {
+      const next = resolve(role, project, workflow);
+      if (current.user !== next.user || current.revision !== next.revision) throw new Error('Role revoked');
+    };
+  }
+  return { configuration, permits, live, withRole, forGraph, resolve, lock };
 }
 export type RoleBindings = ReturnType<typeof roleBindings>;

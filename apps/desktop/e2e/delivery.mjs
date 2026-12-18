@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { until } from './support/workflow.mjs';
 import { launch } from './support/launch.mjs';
 
 const options = { timeout: 150_000 };
@@ -84,11 +85,37 @@ test('a changed worktree between review and approval stops publication', options
     const [{ runId }] = await page.evaluate(pending);
     await writeFile(join(home, 'workspace', 'worktrees', runId, 'checkout.json'), '{}\n');
     await card.getByRole('button', { name: 'Принять' }).click();
-    await page.locator('.run-detail > header [data-run=failed]').waitFor({ timeout: 60_000 });
+    await until(page, async run => (await window.flow.runs.get(run)).status === 'cancelled', runId);
+    assert.deepEqual(await page.evaluate(pending), []);
+    assert.deepEqual(await page.evaluate(() => window.flow.inbox.list({ status: 'approved' })), []);
     assert.equal((await getRun(page, runId)).delivery, undefined);
     assert.deepEqual(await page.evaluate(draftList), []);
   } finally {
     await desktop?.close();
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('a new signed-in training user cannot edit, return or approve a former session review', options, async () => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-pair-ownership-'));
+  let desktop;
+  try {
+    desktop = await launch(home, playback);
+    const page = await desktop.firstWindow();
+    const card = await until(page, async () => (await window.flow.inbox.list({ status: 'pending' }))
+      .find(item => item.content.kind === 'change'), undefined, 65_000);
+    const { id, version, digest, runId } = card;
+    await page.evaluate(async () => {
+      await window.flow.auth.signOut({ pendingOnly: false });
+      await window.flow.auth.signIn({ method: 'chatgpt' });
+    });
+    for (const action of [{ decision: 'edit', patch: 'Новый черновик' }, { decision: 'return', patch: 'Исправить' },
+      { decision: 'approve' }]) await assert.rejects(page.evaluate(command => window.flow.inbox.decide(command),
+      { id, version, digest, ...action }));
+    const run = await getRun(page, runId);
+    assert.equal(run.status, 'cancelled');
+    assert.equal(run.steps.filter(item => item.kind === 'develop').length, 2);
+    assert.equal(run.delivery, undefined);
+    assert.deepEqual(await page.evaluate(draftList), []);
+  } finally { await desktop?.close(); await rm(home, { recursive: true, force: true }); }
 });

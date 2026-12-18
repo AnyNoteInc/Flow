@@ -61,7 +61,7 @@ export function runPermitted(db: Storage, run: RunSummary) {
     return graph.nodes.every(node => node.type !== 'collect' && node.type !== 'wait' || db.access.enabled(node.parameters.source));
   }
   if (run.workflowId !== 'sentry-fix') return true;
-  if (!db.access.enabled('sentry')) return false;
+  if (!db.access.repo(localProject.id) || !db.access.enabled('sentry')) return false;
   const step = db.runs.detail(run.id).steps.at(-1);
   if (!db.access.application() && (step?.kind === 'verify' || step?.kind === 'permission' && step.status !== 'completed')) return false;
   if (!db.access.application() && step?.kind === 'permission' &&

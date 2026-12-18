@@ -1,8 +1,9 @@
-import { lstat, mkdir, opendir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, opendir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, normalize } from 'node:path';
 import { z } from 'zod';
 import { simpleGit } from 'simple-git';
-import { runId, workspaceLocation, type WorkspaceLocation } from '@flow/shared';
+import { proposedFile, type ProposedFile, runId, workspaceLocation, type WorkspaceLocation } from '@flow/shared';
 
 const configFile = 'checkout.json';
 const marker = '.flow-rehearsal';
@@ -138,27 +139,50 @@ export async function createSampleWorktree(home: string, id: string, location: W
     const diffArgs = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', baseCommit];
     let recorded: { revision: string; diff: string } | undefined;
     let expected = serialize(base);
+    const original = await lstat(file);
     async function verify() {
       if (closed) throw new Error('Closed worktree');
       await check();
       await metadata(rootGit, originalDirectories);
-      if (await regular(common) !== originalCommon || await regular(settings) !== originalConfig || await regular(link) !== originalLink ||
+      const current = await lstat(file);
+      if (current.dev !== original.dev || current.ino !== original.ino || await regular(common) !== originalCommon || await regular(settings) !== originalConfig || await regular(link) !== originalLink ||
           await regular(file) !== expected || await realpath(file) !== join(await realpath(path), configFile)) {
         throw new Error('Worktree changed outside rehearsal');
       }
     }
-    async function apply(round: number) {
+    async function apply(round: number, proposal?: ProposedFile, authorize?: () => void) {
       await verify();
-      const config = { ...base, preventDuplicateCharge: true, checkRepeatedSubmit: round >= 2 };
-      expected = serialize(config);
-      await writeFile(file, expected);
+      const input = proposal && proposedFile.parse(proposal);
+      if (input && input.path !== configFile) throw new Error('Unexpected file');
+      const config = input ? z.strictObject({ currency: z.literal('RUB'), preventDuplicateCharge: z.literal(true),
+        checkRepeatedSubmit: z.boolean() }).parse(JSON.parse(input.content)) :
+        { ...base, preventDuplicateCharge: true, checkRepeatedSubmit: round >= 2 };
+      const handle = await open(file, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      try {
+        const actual = await handle.stat();
+        if (actual.ino !== original.ino || actual.dev !== original.dev || !actual.isFile() || actual.nlink !== 1)
+          throw new Error('Changed author target');
+        expected = serialize(config);
+        authorize?.();
+        await handle.truncate();
+        await handle.writeFile(expected);
+      } finally { await handle.close(); }
       await verify();
       const diff = await local.raw([...diffArgs, '--', configFile]);
       if (!diff.includes('+  "preventDuplicateCharge": true') || diff.length > 32768) throw new Error('Missing sample patch');
       const tests = checkPayments(JSON.parse(await regular(file)));
       return { diff, tests };
     }
-    async function commit(approvedDiff: string) {
+    async function verifyDiff(proposed: string) {
+      await verify();
+      if (!proposed || (await readdir(path)).sort().join() !== '.git,checkout.json' ||
+          (await local.raw(['rev-parse', 'HEAD'])).trim() !== baseCommit ||
+          (await local.raw(['symbolic-ref', '--short', 'HEAD'])).trim() !== branch ||
+          (await local.raw(['diff', '--cached', '--name-only', '--no-ext-diff', 'HEAD'])).trim() ||
+          await local.raw([...diffArgs, '--']) !== proposed) throw new Error('Stale review');
+      await verify();
+    }
+    async function commit(approvedDiff: string, authorize?: () => void) {
       await verify();
       const ref = (await local.raw(['symbolic-ref', '--short', 'HEAD'])).trim();
       const tip = (await local.raw(['rev-parse', 'HEAD'])).trim();
@@ -172,8 +196,10 @@ export async function createSampleWorktree(home: string, id: string, location: W
       }
       if (!approvedDiff || await local.raw([...diffArgs, '--']) !== approvedDiff) throw new Error('Unapproved diff');
       await verify();
+      authorize?.();
       await local.raw(['add', '--', configFile]);
       await verify();
+      authorize?.();
       await local.raw(['commit', '--quiet', '--no-gpg-sign', '-m', 'Prevent duplicate checkout charges', '--only', '--', configFile]);
       const revision = (await local.raw(['rev-parse', 'HEAD'])).trim();
       if (!/^[a-f0-9]{40,64}$/.test(revision) ||
@@ -184,7 +210,7 @@ export async function createSampleWorktree(home: string, id: string, location: W
       recorded = { revision, diff: approvedDiff };
       return revision;
     }
-    return { path, branch, apply, commit, close };
+    return { path, branch, apply, verifyDiff, commit, close };
   } catch (error) {
     await close();
     throw error;

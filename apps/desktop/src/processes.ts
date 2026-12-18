@@ -1,4 +1,4 @@
-import { controls, sourceIntervals, runPermitted } from './access';
+import { controls, localProject, sourceIntervals, runPermitted } from './access';
 import { sourceKind, type SourceKind } from '@flow/shared';
 import { sessionRuns } from './session-runs';
 import { watchService, type WatchAccount } from './watch-service';
@@ -66,6 +66,17 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const checks = createVerification(home, db, replay, computer, playback, openReplay);
   const work = rehearsal({
     home, workspace: () => db.getSettings('data').workspace, permission: checks.permission, verify: checks.verify,
+    session() {
+      const user = account.owner(), session = account.sessionId();
+      if (!user || !session) throw new Error('No active session');
+      return () => {
+        if (user !== account.owner() || session !== account.sessionId()) throw new Error('Changed session');
+      };
+    },
+    guard: (run, role) => {
+      if (!bindings || run.workflowId !== 'sentry-fix' || !runPermitted(db, run)) throw new Error('Unauthorized role');
+      return bindings.lock(role, localProject.id, run.workflowId);
+    },
     async agent(task, signal) {
       // The cancellation key is local. Only a successful host reply supplies the
       // actual thread identity. Never record prompts, comments, patches or frames.
@@ -88,7 +99,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     delivery: replay ? replayDelivery(db, checks.checkEvidence) : undefined,
     approval: async (run, result) => {
-      if (!replay || !run.event.issue || !result.review || !result.verification) throw new Error('Missing evidence');
+      if (!replay || !run.event.issue || !result.review || !result.proof || !result.verification) throw new Error('Missing evidence');
       const previous = db.inbox.list({ runId: run.id, status: 'returned' })[0];
       const draft = previous?.content.kind === 'change' ? previous.content.draft :
         'Исправили повторную оплату. Теперь второй клик не создаёт ещё один платёж. Тесты пройдены.';
@@ -97,7 +108,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }
       db.inbox.create(run.id, {
         kind: 'change', project: run.event.project, issue: run.event.issue.shortId, round: result.round,
-        report: result.report, review: result.review, diff: result.diff, tests: result.tests,
+        report: result.report, review: result.review, proof: result.proof, diff: result.diff, tests: result.tests,
         verification: result.verification, draft, target: replayTarget(run.id),
       });
     },
@@ -407,15 +418,25 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (!replay || shuttingDown || !sentry) throw new Error('Unavailable workflow');
       if ('patch' in raw && redactor.containsSecret(raw.patch)) throw new Error('Sensitive text');
       const pending = db.inbox.get(raw.id);
+      work.checkSession(pending.runId);
       if (raw.decision === 'approve') {
         if (pending.status !== 'pending' || pending.version !== raw.version || pending.digest !== raw.digest) {
           throw new Error('Stale approval');
         }
         await checks.checkEvidence(pending);
+        try { await work.checkReviewed(pending.runId, pending.content.kind === 'change' ? pending.content.diff : undefined); }
+        catch (error) {
+          const now = db.inbox.get(pending.id);
+          if (now.status === 'pending' && now.version === pending.version && now.digest === pending.digest)
+            queue.cancel(pending.runId);
+          throw error;
+        }
+        if (!db.access.repo(localProject.id) || !db.access.enabled('sentry')) throw new Error('Permission revoked');
         if (pending.content.kind === 'computer' ? !db.access.application() : !db.access.enabled('gitlab'))
           throw new Error('Permission revoked');
         if (shuttingDown || !sentry) throw new Error('Unavailable workflow');
       }
+      work.checkSession(pending.runId);
       if (raw.decision === 'edit') db.inbox.decide(raw);
       else queue.resume(pending.runId, () => db.inbox.decideAndResume(raw));
       const item = db.inbox.get(raw.id);
@@ -492,7 +513,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         return [{ kind: 'process' as const, id, version: { revision, digest }, name: graph.name }];
       });
     },
-    closeSessionRuns() { if (!shuttingDown) { viewed.clear(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel); } },
+    closeSessionRuns() {
+      if (shuttingDown) return;
+      viewed.clear(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
+      for (const id of work.expiredSessions()) queue.cancel(id);
+    },
     dispatchMessage({ id, version }: Pick<ChatRouteOption, 'id' | 'version'>, runId: string, current: () => string | undefined) {
       const source = catalog?.get(id).published;
       if (shuttingDown || !current() || !deploy || !source || !sameRevision(source, version) ||

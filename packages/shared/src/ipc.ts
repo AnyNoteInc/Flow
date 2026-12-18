@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
-import { editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
+import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 
@@ -242,6 +242,7 @@ const draft = z.string().trim().min(1).max(2000);
 export const approvalContent = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('change'), issue: id, project: id, round: z.int().min(1).max(3),
+    proof: z.strictObject({ author: runId, reviewer: runId, digest }).refine(row => row.author !== row.reviewer).optional(),
     diff: text.max(32768), report: text.max(500), review: text.max(500),
     tests: z.array(text.max(240)).min(1).max(12), verification, draft,
     target: deliveryTarget.optional(), // Existing pre-delivery cards cannot authorize publication.

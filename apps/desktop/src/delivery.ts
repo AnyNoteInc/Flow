@@ -1,3 +1,4 @@
+import { localProject } from './access';
 import { isDeepStrictEqual } from 'node:util';
 import { gitlabClient, mattermostDraft, recordedGitLab, type RecordedGitLab } from '@flow/integrations';
 import type { Storage } from '@flow/db';
@@ -8,20 +9,23 @@ export function replayDelivery(db: Storage, checkEvidence: (item: InboxItem) => 
   transport: RecordedGitLab = recordedGitLab): NonNullable<RehearsalOptions['delivery']> {
   const client = gitlabClient(transport);
   return {
-    async publish(run, work, tree, digest, signal) {
+    async publish(run, work, tree, digest, signal, guard) {
+      const check = () => {
+        signal.throwIfAborted();
+        guard?.();
+        if (!db.access.repo(localProject.id) || !db.access.enabled('sentry') || !db.access.enabled('gitlab')) throw new Error('Source disabled');
+      };
       signal.throwIfAborted();
       const proof = db.deliveries.approved(run.id);
       const { content, target } = proof;
       if (proof.digest !== digest || content.diff !== work.diff || content.round !== work.round ||
-          content.report !== work.report || content.review !== work.review ||
+          content.report !== work.report || content.review !== work.review || !isDeepStrictEqual(content.proof, work.proof) ||
           !isDeepStrictEqual(content.verification, work.verification) || !isDeepStrictEqual(content.tests, work.tests) ||
           work.branch !== tree.branch || target.branch !== tree.branch) throw new Error('Reviewed changes differ');
       await checkEvidence(db.inbox.get(proof.itemId));
-      signal.throwIfAborted();
-      if (!db.access.enabled('gitlab')) throw new Error('Source disabled');
-      const commit = await tree.commit(content.diff);
-      signal.throwIfAborted();
-      if (!db.access.enabled('gitlab')) throw new Error('Source disabled');
+      check();
+      const commit = await tree.commit(content.diff, check);
+      check();
       const request = { runId: run.id, commit, target };
       const pushed = db.deliveries.once(run.id, digest, 'push', () => {
         client.push(request);
