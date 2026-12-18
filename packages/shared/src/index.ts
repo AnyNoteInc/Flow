@@ -40,3 +40,5 @@ export * from './repositories.js';
 export * from './trust.js';
 
 export * from './upstream.js';
+
+export * from './tool-access.js';

@@ -519,7 +519,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000).catch(() => {}); };
     signal.addEventListener('abort', abort, { once: true });
     try {
-      const reply = await invoke({ method: 'graphAgent', task }, 20_000, undefined, job && { ...job, role: task.role });
+      const reply = await invoke({ method: 'graphAgent', task }, job ? 100_000 : 20_000, undefined, job && { ...job, role: task.role });
       signal.throwIfAborted();
       if (reply.type !== 'graphAgent' || redactor.containsSecret(reply.answer.report)) { abort(); throw new Error('Graph agent failed'); }
       return reply.answer;

@@ -1,3 +1,4 @@
+import { ToolRefusal } from './authority.js';
 import { randomUUID } from 'node:crypto';
 import { upstreamCheck, upstreamFrame, upstreamReply, type UpstreamAnswer, type UpstreamRequest } from '@flow/shared';
 
@@ -11,6 +12,7 @@ export function upstreamClient(post: (frame: unknown) => void) {
     const frame = upstreamFrame.parse({ id, type: 'upstream', request: input });
     return new Promise<UpstreamAnswer>((resolve, reject) => {
       let confirmed = false;
+      let refusal: ToolRefusal | undefined;
       const timer = setTimeout(abort, 7500);
       function abort() {
         try { post({ id, type: 'abort' }); } catch { /* Already stopped. */ }
@@ -21,7 +23,8 @@ export function upstreamClient(post: (frame: unknown) => void) {
         signal.removeEventListener('abort', abort);
         clearTimeout(timer);
         checks.delete(id);
-        if (!answer || answer.type === 'unavailable' || (input.action && !confirmed)) reject(new Error('Peer unavailable'));
+        if (refusal) reject(refusal);
+        else if (!answer || answer.type === 'unavailable' || (input.action && !confirmed)) reject(new Error('Peer unavailable'));
         else resolve(answer);
       }
       pending.set(id, finish);
@@ -31,7 +34,10 @@ export function upstreamClient(post: (frame: unknown) => void) {
           check();
           confirmed = true;
           post({ id, type: 'confirmed' });
-        } catch { abort(); }
+        } catch (error) {
+          if (error instanceof ToolRefusal) refusal = error;
+          abort();
+        }
       });
       signal.addEventListener('abort', abort, { once: true });
       try { post(frame); } catch { finish(); }

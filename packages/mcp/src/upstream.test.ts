@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { serverSnapshot } from '@flow/shared';
+import { ToolRefusal } from './authority.js';
 import { upstreamClient } from './upstream.js';
 
 const server = serverSnapshot.parse({ name: 'docs', origin: { kind: 'user' }, transport: 'https', target: 'https://search.invalid/mcp',
@@ -21,12 +22,12 @@ it('requires a one-use authorization at dispatch and drops late peer replies', a
   expect(check).toHaveBeenCalledOnce();
   fake(id);
   await expect(sent).resolves.toEqual({ type: 'result', data: { ok: true } });
-  const denied = peer.request(input, new AbortController().signal, () => { throw new Error('Expired'); });
+  const denied = peer.request(input, new AbortController().signal, () => { throw new ToolRefusal('cancelled'); });
   const late = frames.at(-1)!.id;
   peer.receive({ type: 'confirm', id: late });
   expect(frames.at(-1)?.type).toBe('abort');
   fake(late);
-  await expect(denied).rejects.toThrow();
+  await expect(denied).rejects.toMatchObject({ reason: 'cancelled' });
   const interrupted = peer.request(input, new AbortController().signal, check);
   peer.close();
   await expect(interrupted).rejects.toThrow();

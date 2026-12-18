@@ -1,4 +1,5 @@
 import { activityService } from './activity';
+import { externalTools, type ExternalTools } from './tool-access';
 import { serverPeer, trainingSecrets } from './server-peer';
 import { serverTrust, type ServerTrust } from './server-trust';
 import { projectWorkspaces, type ProjectWorkspaces } from './project-workspaces';
@@ -87,6 +88,7 @@ function startEnrollment(vault: Vault) {
 function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>, bindings: string) {
   let storage: Storage | undefined;
   let servers: ServerTrust | undefined;
+  let external: ExternalTools | undefined;
   let projects: ProjectWorkspaces | undefined;
   let processes: Awaited<ReturnType<typeof createProcesses>> | undefined;
   let engine: ReturnType<typeof startEngine> | undefined;
@@ -163,6 +165,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   const shutdown = protectQuit(async () => {
     await starting?.catch(() => {});
     clearInterval(dailyBackup);
+    external?.close();
     servers?.close();
     await upkeep?.drain();
     await finalize([
@@ -307,12 +310,14 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         return true;
       },
       operations: () => processes?.tools ?? {},
+      isolated: () => !!gateway?.available() && !shutdown.exiting(),
+      external: subject => external?.operations(subject) ?? [],
       audit(entry) {
         db.permissions.audit(entry);
         const { status, name, subject } = entry;
         logs.log(status === 'denied' || status === 'failed' ? 'warn' : 'info', 'mcp.' + status, {
           allowed: 'Вызов инструмента разрешён', asked: 'Запрошено решение человека', completed: 'Инструмент завершил работу',
-          denied: 'Отказ в доступе к инструменту', failed: 'Вызов инструмента завершился ошибкой',
+          cancelled: 'Вызов отменён', denied: 'Отказ в доступе к инструменту', failed: 'Вызов инструмента завершился ошибкой',
         }[status], { source: 'mcp-gateway', thread: subject?.threadId, run: subject?.runId,
           data: { tool: name ?? 'gateway', role: subject?.role ?? null, workflowId: subject?.workflowId ?? null } });
       },
@@ -331,9 +336,19 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint });
     if (replay) servers = serverTrust(home, db, agent.owner, redactor, () => {
       tools?.refresh();
+      external?.refresh();
       publish('mcp.changed', null);
       publish('config.changed', configReport());
     }, gateway?.endpoint ? serverPeer(gateway.upstream, redactor, trainingSecrets) : undefined);
+    if (servers) external = externalTools({
+      home, db, servers, owner: agent.owner, redactor,
+      current: subject => !!agent?.activeSubject(subject) && !!gateway?.available() && !shutdown.exiting(),
+      reviewed: ({ id, threadId, runId, role }, status) => logs.log('info', 'mcp.review.' + status, {
+        approved: 'Разрешён один вызов', rejected: 'Вызов отклонён', expired: 'Запрос на вызов отменён',
+      }[status], { source: 'mcp-gateway', thread: threadId, run: runId, data: { id, role } }),
+      changed: () => publish('tools.changed', null),
+      permissionsChanged: () => { tools?.refresh(); publish('mcp.changed', null); publish('settings.accessChanged', null); },
+    });
     const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null));
     processes = await createProcesses(db, logs, publish, redactor, home,
       (task, signal) => memories.execute(task.runId, task.role, context => agent!.workflow({ ...task, context }, signal)),
@@ -347,7 +362,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       home, logs, vault, ...processes.engine,
       publish: status => publish('engine.changed', status),
     });
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...upkeep.handlers, ...servers?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...upkeep.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     dailyBackup = setInterval(() => {
       upkeep?.collect();
       activity?.daily();

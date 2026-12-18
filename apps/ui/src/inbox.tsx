@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
+import { ToolApproval, useToolCards } from './tool-review'
 import { MailReview, useMailCards } from './mail-review'
 import { MemoryReview, useMemoryCards } from './memory-review'
 import { useWatches, type WatchData } from './watch-data'
@@ -26,6 +27,7 @@ const runLink = (runId: string) => '#/processes?run=' + encodeURIComponent(runId
 
 export function useInbox() {
   const watches = useWatches()
+  const tools = useToolCards(watches.generation)
   const mail = useMailCards(watches.generation)
   const notes = useMemoryCards(watches.generation)
   const [items, setItems] = useState<(InboxItem | PublicationCard | CommandCard)[]>([])
@@ -57,7 +59,7 @@ export function useInbox() {
     refreshRuns()
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
   }, [])
-  const all = [...items, ...mail, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const all = [...items, ...tools, ...mail, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   return {
     watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, runs, loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
     history: all.filter(item => item.status !== 'pending' && item.status !== 'applying'),
@@ -280,7 +282,9 @@ export function Inbox({ tab, data, replay, itemId }: {
       {data.memoryError && <p className="inbox-notice" role="status">Предложения памяти недоступны для этого профиля.</p>}
       {data.failed ? <p className="inbox-notice" role="alert">Не удалось загрузить «Входящие».</p> :
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
-          tab === 'messages' ? <Drafts memory={data.memoryDrafts} /> : cards.length > 0 ? cards.map(item => 'mail' in item ?
+          tab === 'messages' ? <Drafts memory={data.memoryDrafts} /> : cards.length > 0 ? cards.map(item => 'toolRequest' in item ?
+            <ToolApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> :
+            'mail' in item ?
             <MailReview key={item.id} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
             'fileRevision' in item ?
             <MemoryReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :

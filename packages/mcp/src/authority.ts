@@ -6,7 +6,10 @@ import {
 } from '@flow/shared';
 
 type Output = Record<string, unknown>;
-type Access = 'allowed' | 'asked' | 'denied' | 'failed' | 'completed';
+type Access = 'allowed' | 'asked' | 'denied' | 'failed' | 'completed' | 'cancelled';
+export class ToolRefusal extends Error {
+  constructor(readonly reason: 'denied' | 'cancelled') { super('Tool not executed'); }
+}
 export interface ToolContext {
   subject: ToolSubject;
   signal: AbortSignal;
@@ -169,7 +172,7 @@ export function toolAuthority(options: Options) {
     try { args = operation.parse(call.arguments); } catch { return refuse(); }
     if (name && !scoped(subject, name, args)) return refuse();
     const check = () => {
-      if (!active(grant) || (bound ? !current(bound) : !name || decision(subject, name) !== access) || grants.get(key) !== grant) throw new Error('Revoked tool');
+      if (!active(grant) || (bound ? !current(bound) : !name || decision(subject, name) !== access) || grants.get(key) !== grant) throw new ToolRefusal('cancelled');
     };
     try {
       audit(access === 'ask' ? 'asked' : 'allowed');
@@ -180,7 +183,7 @@ export function toolAuthority(options: Options) {
       if (!safe(result, options.sensitive)) return refuse();
       audit('completed');
       return { type: 'output', ticket, data: result };
-    } catch { return refuse('failed'); }
+    } catch (error) { return refuse(error instanceof ToolRefusal ? error.reason : 'failed'); }
   }
   function refresh() {
     for (const grant of grants.values()) for (const op of grant.external.values()) current(op);

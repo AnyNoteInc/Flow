@@ -1,3 +1,4 @@
+import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool-access.ts';
 import { serverDecision, serverDirectory } from './trust.ts';
 import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
 import { mailCard, mailDecision, mailState } from './mail.ts';
@@ -313,6 +314,10 @@ export const requests = {
   'mail.start': { args: z.tuple([memorySession.extend({ version: graphRevision })]), result: z.strictObject({ runId }) },
   'inbox.mail': { args: z.tuple([memorySession]), result: z.array(mailCard).max(100) },
   'inbox.decideMail': { args: z.tuple([memorySession.extend({ input: mailDecision })]), result: done },
+  'mcp.permissions': { args: z.tuple([memorySession]), result: toolMatrix },
+  'mcp.setPermission': { args: z.tuple([editExternalPermission]), result: toolMatrix },
+  'inbox.tools': { args: z.tuple([memorySession]), result: z.array(toolCard).max(80) },
+  'inbox.decideTool': { args: z.tuple([toolChoice]), result: done },
   'memory.codex.status': { args: none, result: memoryStatus },
   'memory.codex.setForThread': { args: z.tuple([id, z.boolean()]), result: done },
   'memory.codex.reset': { args: none, result: done },
@@ -408,6 +413,7 @@ export const events = {
   'settings.changed': z.strictObject({ group: settingsGroup, patch: settingsValues })
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': done,
+  'tools.changed': done,
   'mcp.changed': done,
   'mail.changed': done,
   'activity.changed': done,
