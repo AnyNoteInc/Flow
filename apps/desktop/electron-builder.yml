@@ -1,7 +1,15 @@
+appId: org.flow.desktop
 productName: Поток
+artifactName: 'Flow-${version}-${os}-${arch}.${ext}'
 asar: true
+nodeGypRebuild: false
+buildDependenciesFromSource: false
+compression: normal
+directories:
+  output: release
 files:
   - dist/**
+  - package.json
 electronFuses:
   runAsNode: false
   enableNodeOptionsEnvironmentVariable: false
@@ -10,5 +18,35 @@ electronFuses:
   onlyLoadAppFromAsar: true
   enableCookieEncryption: true
   grantFileProtocolExtraPrivileges: false
-asarUnpack:
-  - dist/*.node
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - dmg
+    - zip
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  extendInfo:
+    NSHumanReadableCopyright: Поток
+    CFBundleDevelopmentRegion: ru
+dmg:
+  title: Поток ${version}
+  sign: false
+  writeUpdateInfo: true
+win:
+  executableName: flow
+  target: nsis
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: Поток
+  deleteAppDataOnUninstall: false
+linux:
+  executableName: flow
+  target: AppImage
+  category: Development
+  desktop:
+    entry:
+      Name: Поток
+      StartupWMClass: flow

@@ -6,6 +6,8 @@ export const requestChannels = [
   'computerUse.status',
   'computerUse.install',
   'computerUse.openSettings',
+  'updates.status',
+  'updates.check',
   'settings.get',
   'settings.set',
   'settings.export',

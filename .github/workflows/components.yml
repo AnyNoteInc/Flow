@@ -1,0 +1,106 @@
+name: Components
+
+on:
+  push:
+    tags: ['components-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: components-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TURBO_TELEMETRY_DISABLED: '1'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      ready: ${{ steps.components.outputs.ready }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: components
+        name: Проверить готовность пакетов этапа 1
+        run: |
+          if [[ "$(jq -r .tdlib versions.json)" == TODO ]]; then
+            echo "::notice::Сборка n8n и TDLib запланирована на этап 1. Архивы не опубликованы."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.ready == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, platform: darwin-arm64 }
+          - { os: macos-15-intel, platform: darwin-x64 }
+          - { os: windows-2025, platform: win32-x64 }
+          - { os: ubuntu-24.04, platform: linux-x64 }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@flow/n8n-nodes-flow
+      - name: Подготовить компоненты
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          pnpm --filter @flow/engine run pack:n8n --platform "$PLATFORM" --out "$GITHUB_WORKSPACE/components"
+          pnpm --filter @flow/integrations run pack:tdlib --platform "$PLATFORM" --out "$GITHUB_WORKSPACE/components"
+          cd components
+          if command -v sha256sum >/dev/null; then
+            sha256sum -- *.tar.gz > "SHA256SUMS-$PLATFORM.txt"
+          else
+            shasum -a 256 -- *.tar.gz > "SHA256SUMS-$PLATFORM.txt"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: components-${{ matrix.platform }}
+          path: components/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: [self-hosted, linux, flow-updates]
+    environment: internal-updates
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: components-*
+          path: components
+          merge-multiple: true
+      - name: Проверить архивы и загрузить во внутреннее хранилище
+        working-directory: components
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.UPDATES_S3_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.UPDATES_S3_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-east-1
+          S3_ENDPOINT: ${{ vars.UPDATES_S3_ENDPOINT }}
+          S3_BUCKET: ${{ vars.UPDATES_S3_BUCKET }}
+        run: |
+          version="${GITHUB_REF_NAME#components-}"
+          [[ "$version" =~ ^[0-9A-Za-z][0-9A-Za-z.-]*$ && "$S3_ENDPOINT" == https://* && -n "$S3_BUCKET" ]]
+          sha256sum --check SHA256SUMS-*.txt
+          aws s3 cp . "s3://$S3_BUCKET/flow/components/$version/" --recursive --endpoint-url "$S3_ENDPOINT"

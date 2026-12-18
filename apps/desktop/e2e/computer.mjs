@@ -3,15 +3,13 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { _electron as electron } from 'playwright';
+import { launch as launchDesktop } from './support/launch.mjs';
 
 test('reports simulated Computer Use changes without restarting or changing OS grants', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-computer-'));
   let desktop;
   try {
-    desktop = await electron.launch({
-      args: ['.'], chromiumSandbox: true, env: { ...process.env, FLOW_HOME: home, FLOW_CODEX_MODE: 'replay' },
-    });
+    desktop = await launchDesktop(home);
     const page = await desktop.firstWindow();
     page.setDefaultTimeout(7000);
     await page.getByRole('link', { name: 'Подключения', exact: true }).click();

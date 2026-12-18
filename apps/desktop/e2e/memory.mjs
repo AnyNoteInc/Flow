@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import test from 'node:test';
-import { _electron as electron } from 'playwright';
+import { launch as launchDesktop } from './support/launch.mjs';
 
 test('updates the isolated Codex profile, keeps memory per chat and guards reset', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-memory-'));
@@ -12,9 +12,7 @@ test('updates the isolated Codex profile, keeps memory per chat and guards reset
   const profile = () => readFile(join(codex, 'config.toml'), 'utf8');
   let desktop;
   try {
-    desktop = await electron.launch({
-      args: ['.'], chromiumSandbox: true, env: { ...process.env, FLOW_HOME: home, FLOW_CODEX_MODE: 'replay' },
-    });
+    desktop = await launchDesktop(home);
     const page = await desktop.firstWindow();
     page.setDefaultTimeout(8000);
     await page.getByRole('link', { name: 'Настройки' }).click();

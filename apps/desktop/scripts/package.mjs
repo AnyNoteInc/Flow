@@ -1,0 +1,102 @@
+import { stageDigest } from './stage-digest.mjs';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { installerConfig, prepareIcon, updateBase } from './installer.mjs';
+import { verifyBundle, checksums, verifyPublisher, verifyWindowsSignature } from './verify-release.mjs';
+
+const { Arch, Platform, build } = createRequire(import.meta.url)('electron-builder');
+const prepareOnly = process.argv.includes('--prepare');
+const prepared = process.argv.includes('--prepared');
+const qa = process.argv.includes('--qa');
+const dir = process.argv.includes('--dir');
+const signed = process.argv.includes('--signed');
+const mac = process.platform === 'darwin';
+const windows = process.platform === 'win32';
+const allMac = process.argv.includes('--mac-all');
+if (signed && !prepared) throw new Error('Run --prepare without signing credentials before --prepared --signed');
+if ((prepared && prepareOnly) || (qa && (prepared || prepareOnly))) throw new Error('Invalid staging options');
+if ((qa && (signed || !dir)) || (allMac && (!mac || qa))) throw new Error('Invalid packaging options');
+const architectures = allMac ? ['arm64', 'x64'] : [process.arch];
+const platform = mac ? Platform.MAC : windows ? Platform.WINDOWS : Platform.LINUX;
+const stage = resolve('.turbo', qa ? 'test-package' : 'distributable');
+const app = join(stage, 'app');
+const updates = qa ? '' : updateBase(process.env.FLOW_UPDATES_BASE_URL);
+const { version, description, author } = JSON.parse(await readFile('package.json', 'utf8'));
+if (signed && process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== 'v' + version) {
+  throw new Error('Release tag does not match the application version');
+}
+
+async function run(args, env = process.env) {
+  const child = spawn(process.execPath, args, { env, stdio: 'inherit' });
+  await new Promise((accept, reject) => {
+    child.once('error', reject);
+    child.once('exit', code => code === 0 ? accept() : reject(new Error('Command failed: ' + args[0])));
+  });
+}
+
+const marker = join(stage, 'prepared.json');
+const settings = { version, platform: process.platform, architectures, updates };
+if (!prepared) {
+  const [{ bundle }, { installKeyring }, { installSqlite }] = await Promise.all([
+    import('./bundle.mjs'), import('./keyring.mjs'), import('./sqlite.mjs'),
+  ]);
+  if (architectures.length === 1) createRequire(import.meta.url)('electron');
+  await rm(stage, { force: true, recursive: true });
+  await mkdir(app, { recursive: true });
+  await writeFile(join(app, 'package.json'), JSON.stringify({
+    name: qa ? 'flow-tests' : 'flow', main: 'dist/index.cjs', version, description, author, private: true,
+  }));
+  await bundle(join(app, 'dist'), { replayOnly: qa, includeReplay: qa, updates });
+  for (const arch of architectures) {
+    const resources = join(stage, 'resources', arch);
+    const native = join(resources, 'native');
+    await mkdir(native, { recursive: true });
+    await Promise.all([
+      installKeyring(join(native, 'keyring.node'), arch),
+      installSqlite(!qa, join(native, 'better_sqlite3.node'), arch),
+      (async () => {
+        if (qa) return;
+        await run(['scripts/fetch-codex.mjs', '--arch=' + arch]);
+        await cp(join('vendor', arch === process.arch ? 'codex' : 'codex-' + arch), join(resources, 'codex'), { recursive: true });
+      })(),
+    ]);
+  }
+  await prepareIcon(stage);
+  if (prepareOnly) {
+    await writeFile(marker, JSON.stringify({ settings, digest: await stageDigest(stage) }), { flag: 'wx', mode: 0o600 });
+    console.log('Prepared release resources without signing credentials');
+    process.exit(0);
+  }
+} else {
+  const saved = JSON.parse(await readFile(marker, 'utf8'));
+  if (JSON.stringify(saved.settings) !== JSON.stringify(settings) || saved.digest !== await stageDigest(stage)) {
+    throw new Error('Prepared inputs changed before signing');
+  }
+}
+const config = await installerConfig(stage, { qa, mac, windows, signed, updates, localElectron: architectures.length === 1 });
+const packages = [];
+config.afterPack = async context => {
+  packages.push({ path: context.appOutDir, arch: Arch[context.arch] });
+};
+const targets = platform.createTarget(dir ? ['dir'] : config[platform.buildConfigurationKey].target, ...architectures.map(arch => Arch[arch]));
+const outputs = await build({ targets, config, publish: 'never' });
+if (packages.length !== architectures.length) throw new Error('Not all packages were created');
+const records = [];
+for (const item of packages) {
+  const record = await verifyBundle(item.path, item.arch, qa);
+  records.push(record);
+  if (signed) await verifyPublisher(record);
+}
+await writeFile(join(stage, 'verified.json'), JSON.stringify({ packages, qa }, null, 2));
+if (qa) {
+  await run(['--test', '--test-concurrency=1', 'e2e/*.mjs'], { ...process.env, FLOW_E2E_BINARY: records[0].binary });
+} else if (!dir) {
+  if (signed && windows) {
+    const installers = outputs.filter(file => file.endsWith('.exe'));
+    if (installers.length !== 1) throw new Error('Missing signed NSIS installer');
+    verifyWindowsSignature(installers[0]);
+  }
+  await checksums(config.directories.output, outputs, architectures, !!updates);
+}

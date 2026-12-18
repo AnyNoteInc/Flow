@@ -1,0 +1,18 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: npm # pnpm-workspace тоже обслуживается экосистемой npm
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # Мажорные версии Electron обновляются по графику, после сквозных тестов
+      - dependency-name: electron
+        update-types: ["version-update:semver-major"]

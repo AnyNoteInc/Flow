@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Brain, Check, Database, FolderOpen, Laptop, Moon, Palette, Search, Sun, Trash2 } from 'lucide-react'
+import { Brain, Check, Database, Download, FolderOpen, Laptop, Moon, Palette, Search, Sun, Trash2 } from 'lucide-react'
 import { Button, Card, Field } from '@flow/design-system'
 import type { AuthStatus, FlowApi, RequestArgs, SettingsValues } from '@flow/shared'
+import { UpdateSettings } from './updates'
 import './settings.css'
 
-type Group = 'general' | 'data' | 'memory'
+type Group = 'general' | 'data' | 'memory' | 'updates'
 type Preferences = Record<Group, SettingsValues>
 type Update = RequestArgs<'settings.set'>
 
@@ -13,17 +14,19 @@ export function observeSettings(api: Pick<FlowApi, 'settings' | 'on'>,
   publish: (values: Preferences) => void, fail: () => void) {
   let active = true
   let ready = false
-  const state: Preferences = { general: {}, data: {}, memory: {} }
+  const state: Preferences = { general: {}, data: {}, memory: {}, updates: {} }
   const stop = api.on('settings.changed', ({ group, patch }) => {
-    if (group !== 'general' && group !== 'data' && group !== 'memory') return
+    if (group !== 'general' && group !== 'data' && group !== 'memory' && group !== 'updates') return
     state[group] = { ...state[group], ...patch }
     if (ready) publish({ ...state })
   })
-  Promise.all([api.settings.get('general'), api.settings.get('data'), api.settings.get('memory')]).then(([general, data, memory]) => {
+  Promise.all([api.settings.get('general'), api.settings.get('data'), api.settings.get('memory'),
+    api.settings.get('updates')]).then(([general, data, memory, updates]) => {
     if (!active) return
     state.general = { ...general, ...state.general }
     state.data = { ...data, ...state.data }
     state.memory = { ...memory, ...state.memory }
+    state.updates = { ...updates, ...state.updates }
     ready = true
     publish({ ...state })
   }, () => { if (active) fail() })
@@ -56,6 +59,7 @@ export function usePreferences() {
 const sections = [
   { id: 'general', title: 'Общие', icon: Palette, terms: 'тема оформление светлая тёмная системная' },
   { id: 'memory', title: 'Память', icon: Brain, terms: 'память чат запоминать лимиты codex' },
+  { id: 'updates', title: 'Обновления', icon: Download, terms: 'канал стабильный пилот версия' },
   { id: 'data', title: 'Данные и журналы', icon: Database, terms: 'уровень подробность срок хранение архив' },
 ] as const
 const themes = [
@@ -132,6 +136,8 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
               ))}</div>
             </fieldset>
           )}
+          {section.id === 'updates' && <UpdateSettings api={api} busy={busy} key={values.updates.updateChannel}
+            save={channel => void change('updates', { updateChannel: channel })} />}
           {section.id === 'memory' && (
             <>
               {!available && !smoke && <p className="memory-warning">{account?.memoryAccess === 'differentAccount'

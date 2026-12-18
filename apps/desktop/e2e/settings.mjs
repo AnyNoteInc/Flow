@@ -3,17 +3,14 @@ import { mkdtemp, realpath, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { _electron as electron } from 'playwright';
+import { launch as launchDesktop } from './support/launch.mjs';
 import Database from 'better-sqlite3';
 
 test('settings survive restart, appear immediately and are audited in a separate database', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-settings-'));
   let desktop;
   async function launch() {
-    desktop = await electron.launch({
-      args: ['.'], chromiumSandbox: true,
-      env: { ...process.env, FLOW_HOME: home, FLOW_CODEX_MODE: 'replay' },
-    });
+    desktop = await launchDesktop(home);
     const page = await desktop.firstWindow();
     page.setDefaultTimeout(6000);
     await page.getByRole('link', { name: 'Настройки' }).click();
@@ -31,6 +28,12 @@ test('settings survive restart, appear immediately and are audited in a separate
     await page.getByLabel('Подробность журнала').selectOption('debug');
     await page.getByText('Сохранено на этом устройстве').waitFor();
     assert.deepEqual(await page.evaluate(() => window.flow.settings.get('data')), { logRetentionDays: 14, logLevel: 'debug' });
+    await page.getByRole('searchbox').clear();
+    await page.getByRole('button', { name: 'Обновления', exact: true }).click();
+    await page.getByText('Для этой сборки сервер обновлений не задан.').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Проверить обновления' }).isDisabled(), true);
+    await page.getByLabel('Канал обновлений').selectOption('stable');
+    await page.getByText('Сохранено на этом устройстве').waitFor();
     await desktop.close();
     desktop = undefined;
 
@@ -40,10 +43,14 @@ test('settings survive restart, appear immediately and are audited in a separate
     await page.getByRole('button', { name: 'Данные и журналы' }).click();
     assert.equal(await page.getByLabel('Срок до архивации').inputValue(), '14');
     assert.equal(await page.getByLabel('Подробность журнала').inputValue(), 'debug');
+    const update = await page.evaluate(() => window.flow.updates.status());
+    assert.equal(update.channel, 'stable');
+    assert.equal(update.configured, false);
+    await assert.rejects(page.evaluate(() => window.flow.updates.check('https://example.org')), /INVALID_REQUEST/);
     const runtime = new Database(join(home, 'state/runtime.db'), { readonly: true });
     try {
       const rows = runtime.prepare("SELECT fields FROM audit_log WHERE action = 'settings.changed' ORDER BY id").pluck().all();
-      assert.deepEqual(rows, ['["theme"]', '["logRetentionDays"]', '["logLevel"]']);
+      assert.deepEqual(rows, ['["theme"]', '["logRetentionDays"]', '["logLevel"]', '["updateChannel"]']);
     } finally {
       runtime.close();
     }

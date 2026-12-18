@@ -27,8 +27,14 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-checks-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-checks-
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build lint typecheck test
+      - run: pnpm --filter @flow/desktop run test:packaging
 
   contracts:
     runs-on: ubuntu-24.04
@@ -46,10 +52,17 @@ jobs:
       - run: pnpm --filter @flow/desktop run contract:codex
       - run: pnpm turbo run build --filter=@flow/config --filter=@flow/codex-client --filter=@flow/mcp-gateway
       - run: pnpm --filter @flow/desktop run probe:codex
+      - run: pnpm --filter @flow/engine run test:n8n
 
   desktop:
-    runs-on: macos-latest
-    timeout-minutes: 15
+    name: Приложение · ${{ matrix.os }}
+    needs: checks
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025, ubuntu-24.04]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
@@ -57,6 +70,16 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-e2e-${{ github.sha }}
+          restore-keys: turbo-${{ runner.os }}-e2e-
       - run: pnpm install --frozen-lockfile
-      - run: pnpm turbo run build --filter=@flow/desktop
-      - run: pnpm --filter @flow/desktop run e2e
+      - run: pnpm turbo run build --filter=@flow/desktop...
+      - if: runner.os == 'macOS'
+        run: pnpm --filter @flow/desktop run test:updates
+      - if: runner.os != 'Linux'
+        run: pnpm --filter @flow/desktop run e2e
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a pnpm --filter @flow/desktop run e2e

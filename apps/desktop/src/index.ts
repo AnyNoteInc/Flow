@@ -9,13 +9,21 @@ import { events, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
 import { startMcp } from './mcp';
 import { startAgent } from './agent';
-import { createSystemVault } from './secrets';
+import { createSystemVault, type Vault } from './secrets';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
+import { consumeTestProfile } from './test-profile';
+import { updates } from './updates';
 import { isUiDocument, serveUi, uiResource, uiUrl } from './ui-protocol';
 
+declare const UPDATE_BASE_URL: string;
+declare const QA_REPLAY: boolean;
+
 let mainWindow: BrowserWindow | undefined;
-const base = resolve(process.env.FLOW_HOME || join(homedir(), '.flow'));
+const testHome = QA_REPLAY ? consumeTestProfile(process.env.FLOW_HOME, process.env.FLOW_TEST_RUN) : undefined;
+if (QA_REPLAY && (!testHome || process.argv.includes('--store-api-key'))) process.exit(1);
+delete process.env.FLOW_TEST_RUN;
+const base = testHome ?? resolve(process.env.FLOW_HOME || join(homedir(), '.flow'));
 const home = !app.isPackaged && process.env.FLOW_CODEX_MODE === 'smoke' ? smokeHome(base) : base;
 let storage: Storage | undefined;
 let agent: ReturnType<typeof startAgent> | undefined;
@@ -42,7 +50,10 @@ const config = createConfigService(home, () => {
   });
 });
 const redactor = createRedactor();
-const vault = createSystemVault(home, safeStorage, redactor);
+const bindings = app.isPackaged ? join(process.resourcesPath, 'native') : __dirname;
+const unavailable = async (): Promise<never> => { throw new Error('Хранилище недоступно в тестовой сборке.'); };
+const vault: Vault = QA_REPLAY ? { put: unavailable, resolve: unavailable, remove: unavailable, drain: async () => {} } :
+  createSystemVault(home, safeStorage, redactor, join(bindings, 'keyring.node'));
 const logs = createSessionLogger(home, {
   redactor,
   deferRetention: true,
@@ -62,6 +73,7 @@ protocol.registerSchemesAsPrivileged([
 
 function createHandlers(db: Storage): Handlers {
   return {
+    ...updates(app.getVersion(), app.isPackaged ? UPDATE_BASE_URL : '', () => db.getSettings('updates').updateChannel ?? 'pilot'),
     'logs.list': filter => logs.list(filter),
     'logs.query': filter => logs.query(filter),
     'settings.get': group => db.getSettings(group),
@@ -109,7 +121,10 @@ function openWindow() {
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.on('will-frame-navigate', (event) => event.preventDefault());
   window.once('closed', () => { mainWindow = undefined; });
-  window.once('ready-to-show', () => window.show());
+  window.once('ready-to-show', () => {
+    window.show();
+    logs.log('info', 'window.ready', 'Главное окно открыто');
+  });
   void window.loadURL(uiUrl).catch(() => {
     console.error('Не удалось открыть интерфейс «Потока». Проверьте сборку.');
     app.quit();
@@ -129,7 +144,7 @@ app.whenReady().then(async () => {
   }
   const db = await openStorage(home, {
     migrationsFolder: join(__dirname, 'migrations'),
-    nativeBinding: join(__dirname, 'better_sqlite3.node'),
+    nativeBinding: join(bindings, 'better_sqlite3.node'),
   });
   storage = db;
   logs.configure(db.getSettings('data'));

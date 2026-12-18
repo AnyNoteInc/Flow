@@ -98,6 +98,12 @@ export const settingsDefaults = {
 } satisfies Partial<Record<z.infer<typeof settingsGroup>, z.infer<typeof settingsValues>>>;
 
 
+const updatesStatus = z.strictObject({
+  version: id, channel: z.enum(['pilot', 'stable']), configured: z.boolean(),
+  availableVersion: id.optional(),
+});
+export type UpdatesStatus = z.infer<typeof updatesStatus>;
+
 const memoryStatus = z.strictObject({ enabled: z.boolean(), available: z.boolean() });
 const memoryScope = z.enum(['user', 'repo', 'agent', 'workflow', 'people', 'team']);
 const memoryEntry = z.strictObject({ id, scope: memoryScope, text, source: text });
@@ -175,6 +181,8 @@ export const requests = {
   'computerUse.status': { args: none, result: computerUseStatus },
   'computerUse.install': { args: none, result: computerUseStatus },
   'computerUse.openSettings': { args: z.tuple([z.enum(['screen', 'accessibility'])]), result: done },
+  'updates.status': { args: none, result: updatesStatus },
+  'updates.check': { args: none, result: updatesStatus },
   'settings.get': { args: z.tuple([settingsGroup]), result: settingsValues },
   'settings.set': { args: settingsArgs, result: done },
   'settings.export': { args: none, result: text },

@@ -3,17 +3,13 @@ import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { _electron as electron } from 'playwright';
+import { launch as launchDesktop } from './support/launch.mjs';
 
 test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-e2e-'));
   let desktop;
   try {
-    desktop = await electron.launch({
-      args: ['.'],
-      chromiumSandbox: true,
-      env: { ...process.env, FLOW_HOME: home, FLOW_CODEX_MODE: 'replay' },
-    });
+    desktop = await launchDesktop(home);
     const page = await desktop.firstWindow();
     await page.getByRole('heading', { level: 1, name: 'Входящие' }).waitFor();
     const security = await desktop.evaluate(({ app, BrowserWindow }) => {

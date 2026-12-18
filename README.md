@@ -100,4 +100,4 @@ pnpm --filter @flow/desktop run e2e
 
 Сквозной тест запускает собранное приложение в отдельной временной папке без входа в Codex. Для намеренного изменения IPC обновите список каналов в preload и выполните `pnpm --filter @flow/shared run contract:update`. Проверьте изменения в `packages/shared/ipc.schema.json` перед коммитом.
 
-[GitHub Actions](.github/workflows/ci.yml) запускает проверки кода, контракт IPC и сквозной тест macOS. Сборка подписанных установщиков и публикация релизов относятся к S0-12.
+[GitHub Actions](.github/workflows/ci.yml) описывает проверки для macOS, Windows и Linux. Подготовка локальных пакетов и условия выпуска приведены в [инструкции по сборке](docs/release.md).

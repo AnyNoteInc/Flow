@@ -3,15 +3,13 @@ import { mkdtemp, realpath, rm, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { _electron as electron } from 'playwright';
+import { launch as launchDesktop } from './support/launch.mjs';
 
 test('replay chat stays offline, preserves a thread across navigation and clears it on logout', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-chat-'));
   let desktop;
   try {
-    desktop = await electron.launch({
-      args: ['.'], chromiumSandbox: true, env: { ...process.env, FLOW_HOME: home, FLOW_CODEX_MODE: 'replay' },
-    });
+    desktop = await launchDesktop(home);
     const page = await desktop.firstWindow();
     page.setDefaultTimeout(8000);
     await page.getByRole('link', { name: 'Чат', exact: true }).click();

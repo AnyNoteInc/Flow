@@ -1,0 +1,4 @@
+# Метки self-hosted раннеров «Потока» для проверки workflow через actionlint
+self-hosted-runner:
+  labels:
+    - flow-updates # раннер внутри периметра: выкладка обновлений и компонентов

@@ -106,13 +106,13 @@ export function createVault({ encryption, entry, redactor, platform = process.pl
 
 export type Vault = ReturnType<typeof createVault>;
 
-export function createSystemVault(home: string, encryption: Encryption, redactor: Redactor) {
+export function createSystemVault(home: string, encryption: Encryption, redactor: Redactor, nativePath = './keyring.node') {
   const id = createHash('sha256').update(home).digest('hex');
   return createVault({
     encryption, redactor,
     entry(name) {
       // Load the platform addon from the application bundle only, never from FLOW_HOME.
-      const native = createRequire(__filename)('./keyring.node') as { AsyncEntry: typeof AsyncEntry };
+      const native = createRequire(__filename)(nativePath) as { AsyncEntry: typeof AsyncEntry };
       return new native.AsyncEntry('org.flow.secrets.' + id, name, { linux: { store: 'secret-service' } });
     },
   });

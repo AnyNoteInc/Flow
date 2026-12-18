@@ -13,7 +13,9 @@
     "build": "tsc",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "test:n8n": "node -e \"console.log('Этап 1. Проверка контракта n8n пока не реализована. Действий не выполнено.')\" --",
+    "pack:n8n": "node -e \"console.log('Этап 1. Упаковка n8n пока не реализована. Действий не выполнено.')\" --"
   },
   "dependencies": {
     "@flow/shared": "workspace:*"

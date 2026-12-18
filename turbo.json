@@ -38,8 +38,15 @@
       "dependsOn": [
         "build"
       ],
-      "outputs": [
-        "release/**"
+      "cache": false,
+      "passThroughEnv": [
+        "FLOW_UPDATES_BASE_URL",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "NO_PROXY",
+        "CSC_IDENTITY_AUTO_DISCOVERY",
+        "ELECTRON_CACHE",
+        "ELECTRON_BUILDER_CACHE"
       ]
     },
     "contract": {

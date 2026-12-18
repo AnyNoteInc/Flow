@@ -13,6 +13,7 @@ import { loginUrl } from './oauth';
 import type { Vault } from './secrets';
 
 declare const CODEX_VERSION: string;
+declare const QA_REPLAY: boolean;
 type Pending = (reply: HostMessage) => void;
 interface Options {
   home: string;
@@ -27,7 +28,7 @@ interface Options {
 
 export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint }: Options) {
   const requested = process.env.FLOW_CODEX_MODE;
-  const mode = !app.isPackaged && (requested === 'replay' || requested === 'smoke') ? requested : 'live';
+  const mode = QA_REPLAY ? 'replay' : !app.isPackaged && (requested === 'replay' || requested === 'smoke') ? requested : 'live';
   const smoke = mode === 'smoke';
   let currentOwner: string | undefined;
   function canUseMemory(claim = false) {
@@ -73,6 +74,9 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (changed || reset || (account.available && (!value.available || value.method !== account.method))) {
       generation++;
       memory.resetChat();
+    }
+    if (!account.online && value.online) {
+      logs.log('info', 'codex.ready', 'Соединение с сервером Codex установлено', { source: 'codex-host' });
     }
     account = value;
     publish('auth.changed', account);

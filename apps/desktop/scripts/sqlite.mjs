@@ -9,12 +9,11 @@ const source = dirname(manifest);
 
 // Development uses the portable Node-API binding shipped by better-sqlite3.
 // Build releases against Electron headers in a private copy, leaving Node tests untouched.
-export async function installSqlite(fromSource = false) {
-  const destination = 'dist/better_sqlite3.node';
+export async function installSqlite(fromSource = false, destination = 'dist/better_sqlite3.node', arch = process.arch) {
   if (!fromSource) {
     const platform = process.platform === 'linux' && !process.report.getReport().header.glibcVersionRuntime
       ? 'linuxmusl' : process.platform;
-    await copyFile(join(source, 'prebuilds', platform + '-' + process.arch + '.node'), destination);
+    await copyFile(join(source, 'prebuilds', platform + '-' + arch + '.node'), destination);
     return;
   }
   const { rebuild } = await import('@electron/rebuild');
@@ -32,7 +31,7 @@ export async function installSqlite(fromSource = false) {
     const addon = createRequire(manifest).resolve('node-addon-api/package.json');
     await cp(dirname(addon), join(modules, 'node-addon-api'), { recursive: true });
     await rebuild({
-      buildPath: folder,
+      buildPath: folder, arch,
       electronVersion: require('electron/package.json').version,
       onlyModules: ['better-sqlite3'],
       buildFromSource: true,
