@@ -1,13 +1,22 @@
+import { recordedIssueMatches, recordedPaymentProject } from '@flow/integrations';
 import type { Storage } from '@flow/db';
 import type { RunQueue } from '@flow/engine';
 import type { Redactor } from '@flow/logging';
 import {
-  commandContent, matchesEvent, paymentRule, sameRevision, type CommandCard, type RouteAction, type RoutedEvent,
+  commandContent, matchesEvent, paymentRuleFor, sameRevision, type CommandCard, type RouteAction, type RoutedEvent,
   type RouteRule, type RouteResult,
 } from '@flow/shared';
 import type { CommandReview } from './command-review';
 import type { WorkflowDeployments } from './deployments';
 import type { WorkflowCatalog } from './workflow-catalog';
+
+export const paymentRule = paymentRuleFor(recordedPaymentProject);
+function inScope(rule: RouteRule) {
+  return rule.workflowId !== paymentRule.workflowId || rule.project === paymentRule.project;
+}
+function knownSource(event: RoutedEvent, workflowId?: string) {
+  return recordedIssueMatches(event, workflowId) && (!event.issue || event.externalId === event.issue.externalId);
+}
 
 interface Options {
   db: Storage;
@@ -26,6 +35,7 @@ export function eventRouting({ db, commands, redactor, queue, deploy, catalog, b
   store.save(paymentRule, true);
 
   function version(rule: RouteRule) {
+    if (!inScope(rule)) return;
     if (rule.workflowId === 'sentry-fix') return null;
     try {
       const { applied, published, conflict } = catalog.get(rule.workflowId);
@@ -39,7 +49,7 @@ export function eventRouting({ db, commands, redactor, queue, deploy, catalog, b
   function current(action: RouteAction, rights: string) {
     const { rule, event } = action;
     const binding = version(rule);
-    return store.get(rule.id)?.revision === rule.revision && matchesEvent(rule, event) &&
+    return store.get(rule.id)?.revision === rule.revision && knownSource(event, rule.workflowId) && matchesEvent(rule, event) &&
       rights === db.publications.rights(rule.workflowId) && binding !== undefined && sameRevision(binding, action.version) &&
       (binding ? deploy.state(rule.workflowId) === 'ready' : builtinReady() && !!event.issue);
   }
@@ -100,7 +110,7 @@ export function eventRouting({ db, commands, redactor, queue, deploy, catalog, b
     return records;
   }
   function validate(event: RoutedEvent) {
-    if (redactor.containsSecret(JSON.stringify(event))) throw new Error('Unsafe event');
+    if (!knownSource(event) || redactor.containsSecret(JSON.stringify(event))) throw new Error('Unsafe event');
     // Filtering an abbreviated or masked title could bypass a stricter inbox rule.
     if (redactor.text(event.title, 320) !== event.title) throw new Error('Unsafe routing title');
   }
@@ -115,14 +125,14 @@ export function eventRouting({ db, commands, redactor, queue, deploy, catalog, b
   function observePending(id?: string) {
     if (!observe) return;
     for (const item of store.observations(id)) {
-      observe(item.id, item.event);
+      if (knownSource(item.event)) observe(item.id, item.event);
       store.observed(item.id);
     }
   }
   return {
     list: store.list,
     save(rule: RouteRule) {
-      if (redactor.containsSecret(JSON.stringify(rule)) || (rule.enabled && version(rule) === undefined))
+      if (!inScope(rule) || redactor.containsSecret(JSON.stringify(rule)) || (rule.enabled && version(rule) === undefined))
         throw new Error('Unavailable route');
       return store.save(rule);
     },

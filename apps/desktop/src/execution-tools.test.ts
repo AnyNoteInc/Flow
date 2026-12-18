@@ -10,6 +10,7 @@ import { defaultPolicy, toolAuthority } from '@flow/mcp';
 import { createRedactor } from '@flow/logging';
 import { summaryGraph, type CommandCard, type ToolSubject, type GraphRevision } from '@flow/shared';
 import { commandReview } from './command-review';
+import { runPermitted } from './access';
 import { executionTools } from './execution-tools';
 import { workflowCatalog } from './workflow-catalog';
 
@@ -205,7 +206,9 @@ it('leaves a real external-action approval with the failed PAY-241 run only', as
 
 
 it.each(['capacity', 'restart'])('prevents an approved but revoked built-in retry before %s', async phase => {
-  const event = { source: 'sentry' as const, project: 'billing', key: '241', title: 'Тест', time: new Date().toISOString() };
+  const event = { source: 'sentry' as const, project: 'billing', key: '241', title: 'Тест', time: new Date().toISOString(),
+    issue: { type: 'issue.created' as const, externalId: '241', shortId: 'PAY-241',
+      link: 'https://sentry.invalid/issues/241/', fingerprint: 'd'.repeat(64) } };
   const { run } = db.runs.enqueue('sentry-fix', event);
   db.runs.claim(1, ['sentry-fix']);
   db.runs.finish(run.id, 'failed');
@@ -244,3 +247,24 @@ it.each(['ask', 'allow'] as const)('never copies private chat requests to execut
   expect(db.runs.list()).toHaveLength(1);
   expect(db.commands.list()).toHaveLength(0);
 });
+
+it.each(['host', 'project', 'id', 'absent', 'state', 'event', 'outer id', 'fingerprint'])(
+  'rejects an invalid issue %s at admission and before creating a retry decision', async mismatch => {
+    const { run } = db.runs.enqueue('sentry-fix', {
+      source: 'sentry', project: mismatch === 'project' ? 'other' : 'billing', title: 'Issue', key: 'old', time: new Date().toISOString(),
+      eventType: mismatch === 'event' ? 'issue.updated' : 'issue.created',
+      state: mismatch === 'state' ? 'resolved' : 'unresolved', externalId: mismatch === 'outer id' ? '242' : '241',
+      fingerprint: (mismatch === 'fingerprint' ? 'e' : 'd').repeat(64),
+      issue: mismatch === 'absent' ? undefined : {
+        type: 'issue.created', externalId: '241', shortId: mismatch === 'id' ? 'PAY-242' : 'PAY-241',
+        link: mismatch === 'host' ? 'https://issues.example.org/issues/241/' : 'https://sentry.invalid/issues/241/',
+        fingerprint: 'd'.repeat(64),
+      },
+    });
+    expect(runPermitted(db, run)).toBe(false);
+    db.runs.claim(1, ['sentry-fix']);
+    db.runs.finish(run.id, 'failed');
+    await expect(connect().invoke('execution_retry', { id: run.id })).rejects.toThrow();
+    expect(db.commands.list()).toEqual([]);
+    expect(webhook).not.toHaveBeenCalled();
+  });

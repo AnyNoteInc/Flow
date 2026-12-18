@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
 import {
   sameRevision, type PublicationCard, type PublishInput, type WorkflowActor, type WorkflowRecord, type WorkflowTestReport,
-  type WorkflowTrigger,
 } from '@flow/shared'
 import { Check, Inbox as InboxIcon } from './icons'
 import { workflowLink } from './workflow-shelf'
 import { TestReport } from './workflow-test'
+import { triggerText } from './trigger-text'
 
 const titles = { publish: 'Публикация', unpublish: 'Снятие с публикации', archive: 'Архивация' }
 const choices = { publish: 'Опубликовать', unpublish: 'Снять с публикации', archive: 'В архив' }
@@ -15,16 +15,6 @@ const roles = { analyst: 'Аналитик', developer: 'Разработчик'
 
 function actor({ by, tool }: WorkflowActor) {
   return { user: 'Вы', thread: 'Codex', file: 'Из файла', system: 'Система' }[by] + ' · ' + tool
-}
-
-function triggerText(trigger: WorkflowTrigger) {
-  switch (trigger.kind) {
-    case 'manual': return 'Вручную'
-    case 'chat': return 'Из чата'
-    case 'event': return trigger.source + ' · ' + trigger.event
-    case 'schedule': return trigger.cron + ' · ' + trigger.timeZone +
-      (trigger.catchUp ? ' · Запустить пропущенное' : ' · Пропустить после сна')
-  }
 }
 
 export function PublicationRequest({ record, report, dirty }: {

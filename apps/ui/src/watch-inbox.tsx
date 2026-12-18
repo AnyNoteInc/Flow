@@ -1,22 +1,22 @@
 import { useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import { watchExample, type WatchCard, type WatchProposalCard, type WatchDecision } from '@flow/shared'
+import { issueStatusWatch, type WatchCard, type WatchProposalCard, type WatchDecision } from '@flow/shared'
 import { Eye } from './icons'
 import { actionLabels, watchDate, watchSources, type WatchData } from './watch-data'
 import { workflowLink } from './workflow-shelf'
 
-export function FollowIssue({ issue, runId, data }: { issue: string; runId: string; data: WatchData }) {
+export function FollowIssue({ project, issue, runId, data }: { project: string; issue: string; runId: string; data: WatchData }) {
   const [busy, setBusy] = useState(false)
   const [error, fail] = useState(false)
   const { generation } = data
   if (generation === undefined || issue !== 'PAY-241') return null
-  const watching = data.items.find(w => w.target === issue && w.source === 'jira' && w.status === 'waiting')
+  const watching = data.items.find(w => w.project === project && w.target === issue && w.source === 'jira' && w.status === 'waiting')
   if (watching) return <a className="run-link" href={'#/watches?id=' + watching.id}><Eye size={18} />В наблюдениях</a>
   async function start() {
     if (busy || generation === undefined || !window.flow) return
     setBusy(true)
     fail(false)
-    try { await window.flow.watches.create({ generation, input: watchExample, runId }) }
+    try { await window.flow.watches.create({ generation, input: issueStatusWatch(project, issue, 'Done'), runId }) }
     catch { fail(true) }
     finally { setBusy(false) }
   }

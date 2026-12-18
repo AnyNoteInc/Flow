@@ -90,12 +90,12 @@ export const watchDecision = z.strictObject({
 export type WatchCard = z.infer<typeof watchCard>;
 export type WatchDecision = z.infer<typeof watchDecision>;
 
-export const watchPrompt = 'Следи за PAY-241 до Done';
-export const stopWatching = 'Сними наблюдение за PAY-241';
-export const watchExample = watchInput.parse({
-  source: 'jira', project: 'billing', target: 'PAY-241', repeat: false,
-  condition: { event: 'issue.status', value: 'Done' }, action: { kind: 'notify' }, onExpiry: 'notify',
-});
+export function issueStatusWatch(project: string, target: string, value: string) {
+  return watchInput.parse({
+    source: 'jira', project, target, repeat: false,
+    condition: { event: 'issue.status', value }, action: { kind: 'notify' }, onExpiry: 'notify',
+  });
+}
 
 export const watchOperation = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('create'), input: watchInput }),

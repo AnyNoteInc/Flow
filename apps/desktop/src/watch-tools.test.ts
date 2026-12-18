@@ -6,10 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { createWatcher, type Watcher } from '@flow/watch';
 import { defaultPolicy, toolAuthority } from '@flow/mcp';
-import { watchExample, type ToolSubject } from '@flow/shared';
+import { issueStatusWatch, type ToolSubject } from '@flow/shared';
 import { observationTools } from './watch-tools';
 import { sessionRuns } from './session-runs';
 
+const watchExample = issueStatusWatch('billing', 'PAY-241', 'Done');
 const user = 'b'.repeat(64);
 const other = 'd'.repeat(64);
 let owner: string;

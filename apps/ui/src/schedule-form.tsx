@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button, Field } from '@flow/design-system'
 import { scheduleTrigger, type ScheduleTrigger, type VersionedWorkflow, type WorkflowTrigger } from '@flow/shared'
+import { schedulePresets } from './trigger-text'
 
 const local = Intl.DateTimeFormat().resolvedOptions().timeZone
 const zones = Array.from(new Set(['UTC', local, 'Europe/Moscow', 'Asia/Yekaterinburg', 'America/New_York',
@@ -62,10 +63,10 @@ export function TriggerForm({ draft, initial, saved, cancel }: {
     </>}
     {trigger.kind === 'chat' && <p>После публикации процесс можно выбрать в чате. Одно сообщение запустит один прогон.</p>}
     {trigger.kind === 'schedule' && <>
-      <label>Когда запускать<select className="flow-field" value={['0 9 * * 1-5', '0 9 * * *', '0 * * * *'].includes(trigger.cron) ? trigger.cron : ''}
+      <label>Когда запускать<select className="flow-field" value={schedulePresets.has(trigger.cron) ? trigger.cron : ''}
         disabled={busy} onChange={e => edit({ ...trigger, cron: e.target.value })}>
-        <option value="0 9 * * 1-5">По будням в 09:00</option><option value="0 9 * * *">Ежедневно в 09:00</option>
-        <option value="0 * * * *">Каждый час</option><option value="">Своё время</option>
+        {Array.from(schedulePresets, ([cron, label]) => <option key={cron} value={cron}>{label}</option>)}
+        <option value="">Своё время</option>
       </select></label>
       <label>Выражение cron<Field value={trigger.cron} required disabled={busy} maxLength={100} spellCheck={false}
         onChange={e => edit({ ...trigger, cron: e.target.value })} /></label>

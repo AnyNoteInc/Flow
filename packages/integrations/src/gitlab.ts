@@ -1,3 +1,4 @@
+import { recordedIssueMatches } from './sentry.js';
 import { deliveryTarget, gitRevision, gitlabResponse, pushReceipt, mergeRequest, runId,
   type Delivery, type DeliveryTarget, type MergeRequest, type RunSummary } from '@flow/shared';
 import { isDeepStrictEqual } from 'node:util';
@@ -17,9 +18,8 @@ const replayMergeRequest = mergeRequest.refine(mr =>
   mr.url === 'https://gitlab.invalid/demo/billing/-/merge_requests/' + mr.iid);
 
 export function authorizeReplayDelivery(run: RunSummary, target: DeliveryTarget, receipt?: Delivery) {
-  const { issue, source, project } = run.event;
-  if (run.workflowId !== 'sentry-fix' || source !== 'sentry' || project !== 'billing' ||
-      !issue || issue.shortId !== 'PAY-' + issue.externalId || !/^PAY-[1-9][0-9]{0,11}$/.test(issue.shortId) ||
+  const { issue } = run.event;
+  if (run.workflowId !== 'sentry-fix' || !issue || !recordedIssueMatches(run.event, run.workflowId) ||
       !isDeepStrictEqual(target, replayTarget(run.id))) throw new Error('Missing delivery authorization');
   if (!receipt) return;
   if (receipt.mode !== 'replay' || !isDeepStrictEqual(receipt.target, target) ||

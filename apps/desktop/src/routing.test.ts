@@ -5,10 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import { createSentryPoller, normalizeIssue } from '@flow/integrations';
-import { paymentRule, summaryGraph, type RouteRule, type RoutedEvent, type SentryIssue } from '@flow/shared';
+import { paymentRuleFor, routedEvent, summaryGraph, type RouteRule, type RoutedEvent, type SentryIssue } from '@flow/shared';
 import { commandReview } from './command-review';
 import { workflowCatalog } from './workflow-catalog';
-import { eventRouting } from './routing';
+import { eventRouting, paymentRule } from './routing';
 
 const issue: SentryIssue = {
   id: '241', shortId: 'PAY-241', project: { slug: 'billing' }, level: 'error', status: 'unresolved',
@@ -46,6 +46,20 @@ beforeEach(async () => {
   await boot();
 });
 afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true }); });
+
+it('keeps the sample project and Sentry host at the adapter boundary, including queued deliveries', () => {
+  const rule = paymentRuleFor('second-team');
+  expect(rule.project).toBe('second-team');
+  for (const enabled of [true, false]) expect(() => router.save({ ...rule, enabled })).toThrow('Unavailable route');
+  const external = routedEvent.parse({ ...event, issue: { ...event.issue, link: 'https://issues.example.org/issues/241/' } });
+  expect(() => router.accept(external)).toThrow('Unsafe event');
+  expect(db.routing.observations()).toEqual([]);
+  db.routing.accept(external, () => null);
+  router.recover();
+  expect(db.runs.list()).toHaveLength(0);
+  expect(observed).not.toHaveBeenCalled();
+  expect(db.routing.get(rule.id)).toEqual(paymentRule);
+});
 
 it('deduplicates 300 deliveries per destination across midnight, observes independent state and reopens the window', () => {
   router.save({ ...paymentRule, id: 'other', revision: 0, priority: 8, workflowId: 'second' });
@@ -130,7 +144,7 @@ it('observes a newly resolved object without a run and retries unavailable desti
 it('matches the entire title before applying any presentation limits and trusts a stable source fingerprint', () => {
   router.save({ ...paymentRule, revision: 0, id: 'protected', contains: 'оплата', inbox: 'ask' });
   for (const [n, title] of ['Оплата ' + 'а'.repeat(288), 'б'.repeat(310) + ' оплата'].entries()) {
-    const input = normalizeIssue({ ...issue, id: String(310 + n), title });
+    const input = normalizeIssue({ ...issue, id: String(310 + n), shortId: 'PAY-' + (310 + n), title });
     expect(router.route(input)[0]?.kind).toBe('card');
   }
   expect(db.runs.list()).toEqual([]);
@@ -181,7 +195,7 @@ it('keeps the full title when an approved event later needs computer permission'
 
 it('defers a full inbox independently from immediate work and retries the saved destination when space opens', () => {
   router.save({ ...paymentRule, inbox: 'ask', priority: 9 });
-  for (let i = 0; i < 100; i++) router.route(normalizeIssue({ ...issue, id: String(i + 100) }));
+  for (let i = 0; i < 100; i++) router.route(normalizeIssue({ ...issue, id: String(i + 100), shortId: 'PAY-' + (i + 100) }));
   router.save({ ...paymentRule, id: 'other', revision: 0, priority: 2, workflowId: 'second' });
   expect(router.route(event)).toEqual([expect.objectContaining({ kind: 'run', workflowId: 'second' })]);
   expect(db.routing.deliveries()).toHaveLength(1);

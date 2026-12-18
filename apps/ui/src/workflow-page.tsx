@@ -4,6 +4,7 @@ import { sameRevision, workflowDocument, type EditorResult, type GraphRevision, 
   type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
 import { ArrowRight, Check } from './icons'
 import { Deployment, PublicationRequest } from './publication'
+import { triggerText } from './trigger-text'
 import { WorkflowAssistant } from './workflow-links'
 import { TriggerForm } from './schedule-form'
 import './schedule.css'
@@ -124,26 +125,29 @@ export function WorkflowPage({ id, run }: Props) {
     finally { setBusy(false) }
   }
   return <section className="workflow-page">
-    <a className="workflow-back" href="#/processes"><ArrowRight size={18} />Все процессы</a>
+    <div className="workflow-context">
+      <a className="workflow-back" href="#/processes"><ArrowRight size={18} />Все процессы</a>
+      {editable && graph && <Chip role="status">{dirty ? 'Есть несохранённые изменения' : 'Черновик сохранён'}</Chip>}
+      {detail && <a href={workflowLink(id)}>К текущей схеме</a>}
+    </div>
     {failed && <p role="alert">Не удалось открыть эту версию. <Button onClick={() => refresh(n => n + 1)}>Повторить</Button></p>}
     {!view ? !failed && <p>Открываем схему…</p> : <>
       <div className="workflow-toolbar">
-        <div><h2>{graph?.name ?? (template ? 'Разбор ошибок' : id)}</h2>
+        <div><h1>{graph?.name ?? (template ? 'Разбор ошибок' : id)}</h1>
           <p>{graph?.project ?? (template ? 'PAY-241 · Встроенный процесс' : 'Схема недоступна')}
             {version && ' · Версия ' + version.revision}
             {detail && ' · Прогон от ' + new Date(detail.createdAt).toLocaleString('ru-RU')}</p>
         </div>
-        {detail && <a href={workflowLink(id)}>К текущей схеме</a>}
         {editable && graph && <div className="workflow-actions">
           {record?.draft && !record.conflict && <Button aria-expanded={trigger} disabled={busy || dirty || helping}
             onClick={() => showTrigger(!trigger)}>Способ запуска</Button>}
           {record?.draft && !record.conflict && <Button disabled={busy || dirty || helping}
             onClick={() => void openEditor()}>Открыть в n8n</Button>}
-          <Chip role="status">{dirty ? 'Есть несохранённые изменения' : 'Черновик сохранён'}</Chip>
           {dirty && <Button variant="text" onClick={reset} disabled={busy}>Отменить правки</Button>}
           <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}><Check size={18} />Сохранить</Button>
         </div>}
       </div>
+      {graph?.trigger.kind === 'schedule' && <p className="workflow-cadence">Расписание · {triggerText(graph.trigger)}</p>}
       {template && detail && <p>Для этого прогона версия шаблона не записана. Показана текущая схема PAY-241.
         Статусы относятся к выполненным шагам. <a href={'#/processes?run=' + detail.id}>Открыть шаги прогона</a></p>}
       {trigger && record?.draft && editable && !dirty && !busy && <div className="workflow-external">
@@ -165,14 +169,16 @@ export function WorkflowPage({ id, run }: Props) {
       {record?.conflict && <p role="alert">Изменён файл опубликованной версии. Новые запуски приостановлены.</p>}
       {record?.damagedDraft && <p role="alert">Черновик повреждён. Откройте «Версии», чтобы восстановить его.</p>}
       {message && <p role="alert">{message} <Button onClick={reset} disabled={busy}>Загрузить с диска</Button></p>}
-      <nav aria-label="Разделы процесса" className="workflow-tabs">
-        {(Object.keys(tabs) as (keyof typeof tabs)[]).map(key => key !== 'history' || record ?
-          <Button key={key} variant={key === tab ? 'tonal' : 'text'} aria-pressed={tab === key}
-            onClick={() => setTab(key)}>{tabs[key]}</Button> : null)}
-      </nav>
-      {record?.draft && editable && !dirty && !busy && <WorkflowAssistant draft={record.draft} busy={helping}
-        canRun={record.deployment === 'ready' && sameRevision(record.applied, record.draft)}
-        setBusy={setHelping} refreshed={() => { reloadTest(n => n + 1); refresh(n => n + 1) }} />}
+      <div className="workflow-controls">
+        <nav aria-label="Разделы процесса" className="workflow-tabs">
+          {(Object.keys(tabs) as (keyof typeof tabs)[]).map(key => key !== 'history' || record ?
+            <Button key={key} variant={key === tab ? 'tonal' : 'text'} aria-pressed={tab === key}
+              onClick={() => setTab(key)}>{tabs[key]}</Button> : null)}
+        </nav>
+        {record?.draft && editable && !dirty && !busy && <WorkflowAssistant draft={record.draft} busy={helping}
+          canRun={record.deployment === 'ready' && sameRevision(record.applied, record.draft)}
+          setBusy={setHelping} refreshed={() => { reloadTest(n => n + 1); refresh(n => n + 1) }} />}
+      </div>
       {record?.draft && editable && !helping && !busy && graph && record.deployment !== 'applying' && <WorkflowTest key={record.draft.revision + '-' + testRefresh} draft={record.draft} graph={graph}
         dirty={dirty} changed={tested} />}
       {record && !helping && !busy && <PublicationRequest record={record} report={report} dirty={dirty} />}

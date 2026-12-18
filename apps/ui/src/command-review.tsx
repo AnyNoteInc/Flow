@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
 import type { CommandCard } from '@flow/shared'
+import { triggerText } from './trigger-text'
 import { workflowLink } from './workflow-shelf'
 
 const operations = { start: 'Запуск процесса', stop: 'Остановка прогона', retry: 'Повтор прогона' }
@@ -30,6 +31,9 @@ export function CommandReview({ item, onResult }: { item: CommandCard; onResult:
     <h2>{action.kind === 'draft' ? action.graph.name : action.event.title}</h2>
     <p>{action.kind === 'route' ? 'Правило · ' + action.rule.id : 'Тред Codex · ' + requester.slice(0, 8)}</p>
     <section className="publication-details">
+      {action.kind === 'draft' && item.command.tool === 'workflow_triggers' && <p>
+        Новый способ запуска · {triggerText(action.graph.trigger)}
+      </p>}
       <ul>{changes.map((line, i) => <li key={i}>{line}</li>)}</ul>
       {action.kind === 'draft' ? <details><summary>Все параметры предлагаемой версии</summary>
         <pre className="command-graph">{JSON.stringify(action.graph, null, 2)}</pre></details> : <>

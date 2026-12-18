@@ -36,7 +36,7 @@ interface Options {
 
 // Croner computes instants. A single wake-up in the core coordinates local
 // plans and never leaves a background timer for a stopped version.
-export function scheduleRunner({ db, deploy, now = Date.now, changed, failed }: Options) {
+export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, failed }: Options) {
   const store = db.schedules;
   let timer: NodeJS.Timeout | undefined;
   let online = false;

@@ -56,10 +56,16 @@ export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: Mcp
         turn.proposal = true;
         return;
       }
-    } else if (['workflow_create', 'workflow_update', 'workflow_restore'].includes(call.name)) {
+    } else if (['workflow_create', 'workflow_update', 'workflow_restore', 'workflow_triggers'].includes(call.name)) {
       const version = graphRevision.parse({ revision: result.revision, digest: result.digest });
-      turn.target = workflowTestTarget.parse({ id: result.id, version });
-      turn.links.push({ kind: 'draft', ...turn.target });
+      const target = workflowTestTarget.parse({ id: result.id, version });
+      if (target.id !== (call.name === 'workflow_create' ? (args.graph as { id: string }).id : args.id)) {
+        throw new Error('Unrelated workflow receipt');
+      }
+      turn.target = target;
+      const prior = turn.links.findIndex(item => item.kind === 'draft' && item.id === target.id);
+      if (prior === -1) turn.links.push({ kind: 'draft', ...target });
+      else turn.links[prior] = { kind: 'draft', ...target };
     } else if (call.name === 'workflow_run') {
       turn.links.push(workflowChatLink.parse({ kind: 'run', ...turn.target, runId: result.runId }));
       turn.started = true;

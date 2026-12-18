@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChatHistory, RouteSelect, Transcript } from './chat-routes'
 import { ArrowUp, Bot, CheckCircle2, CircleAlert, ExternalLink, MessageSquare, Square, SquarePen } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
-import { watchPrompt, stopWatching, sampleQuestion, type ChatRoute, smokePrompt, type AuthStatus, type ChatState } from '@flow/shared'
+import { sampleQuestion, type ChatRoute, smokePrompt, type AuthStatus, type ChatState } from '@flow/shared'
 import './chat.css'
 
 export function useAccount() {
@@ -207,10 +207,13 @@ export function Chat({ account }: AccountControl) {
     catch { if (request === serial.current) setError('cancel') }
   }
   const kind = state.route?.kind ?? 'personal'
+  const watchPrompt = 'Следи за PAY-241 до Done'
+  const stopWatching = 'Сними наблюдение за PAY-241'
   const design = 'Подготовь сводку по billing-api'
-  const examples = kind === 'watch' ? [watchPrompt, 'Подготовь напоминание по PAY-241', stopWatching] : kind === 'question' ? [sampleQuestion] : kind === 'design' ? [design] :
+  const scheduled = 'По будням в 09:00 собирай ночные ошибки Sentry по billing-api и готовь сводку для #billing.'
+  const examples = kind === 'watch' ? [watchPrompt, 'Подготовь напоминание по PAY-241', stopWatching] : kind === 'question' ? [sampleQuestion] : kind === 'design' ? [design, scheduled] :
     kind === 'process' ? ['Собери сводку за ночь'] :
-      ['Проверка связи', design, watchPrompt, 'Показывай суммы в рублях', 'В какой валюте показать расходы?']
+      ['Проверка связи', design, scheduled, watchPrompt, 'Показывай суммы в рублях', 'В какой валюте показать расходы?']
   const smoke = account.mode === 'smoke'
   const replay = account.mode === 'replay'
   return (
@@ -241,7 +244,9 @@ export function Chat({ account }: AccountControl) {
             'Для проверки используйте тестовые данные без кода, снимков экрана и секретов.'}</p>
           <div className="chat-suggestions">
             {(replay ? examples : [smokePrompt]).map(prompt =>
-              <Button key={prompt} disabled={changing} onClick={() => prompt === watchPrompt && kind !== 'watch' ? void choose({ kind: 'watch' }, prompt) : prompt === design && kind !== 'design' ? void choose({ kind: 'design' }, prompt) : setDraft(prompt)}>{prompt}</Button>)}
+              <Button key={prompt} disabled={changing} onClick={() => prompt === watchPrompt && kind !== 'watch' ? void choose({ kind: 'watch' }, prompt) : (prompt === design || prompt === scheduled) && kind !== 'design' ? void choose({ kind: 'design' }, prompt) : setDraft(prompt)}>
+                {prompt === scheduled ? 'Сводка по будням в 09:00' : prompt}
+              </Button>)}
           </div>
         </div>}
         <Transcript key={state.generation} generation={state.generation} messages={state.messages} />

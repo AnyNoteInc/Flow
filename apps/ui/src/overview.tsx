@@ -65,7 +65,8 @@ function Tile({ row, now, send, busy, owner }: {
     </div>
     <a href={path} className="queue-title">{row.title}</a>
     <small>{row.project} · {row.id.slice(0, 6)}</small>
-    <small>{workflowName(row.workflowId)}{row.version && ' · v' + row.version}</small>
+    <small title={row.workflowId}>{/^chat-[a-f0-9]{32}$/.test(row.workflowId)
+      ? 'Из чата · ' + row.workflowId.slice(5, 13) : workflowName(row.workflowId)}{row.version && ' · Версия ' + row.version}</small>
     <div className="queue-state">{owner === row.id ? <><Monitor size={16} />Экран занят</> : state}</div>
     <div className="queue-links">
       {row.card && <a href={'#/inbox?item=' + row.card}><Inbox size={16} />{wait ? 'К решению' : 'Решение'}</a>}

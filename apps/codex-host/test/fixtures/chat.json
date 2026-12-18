@@ -157,6 +157,32 @@
       ]
     },
     {
+      "input": "По будням в 09:00 собирай ночные ошибки Sentry по billing-api и готовь сводку для #billing.",
+      "answer": "В черновике задан запуск по будням в 09:00 по Москве. Проверьте процесс на схеме и передайте версию на согласование.",
+      "calls": [
+        { "name": "node_search", "arguments": { "query": "Агент" } },
+        { "name": "workflow_create", "arguments": { "graph": {
+          "schemaVersion": 1, "id": "$new", "name": "Утренняя сводка", "project": "billing-api",
+          "trigger": { "kind": "manual" },
+          "nodes": [
+            { "id": "source", "name": "Ошибки Sentry", "position": [0,0], "type": "collect",
+              "parameters": { "source": "sentry", "connection": "sentry" } },
+            { "id": "analyst", "name": "Сводка Codex", "position": [250,0], "type": "agent",
+              "parameters": { "role": "analyst", "model": "default", "prompt": "Сгруппируй ошибки за ночь и выдели самые частые." } },
+            { "id": "message", "name": "Черновик сообщения", "position": [500,0], "type": "draft",
+              "parameters": { "channel": "billing" } }
+          ],
+          "connections": {
+            "Ошибки Sentry": { "main": [[{ "node": "Сводка Codex", "type": "main", "index": 0 }]] },
+            "Сводка Codex": { "main": [[{ "node": "Черновик сообщения", "type": "main", "index": 0 }]] }
+          }
+        } } },
+        { "name": "workflow_triggers", "arguments": { "id": "$workflow", "version": "$version",
+          "trigger": { "kind": "schedule", "cron": "0 9 * * 1-5", "timeZone": "Europe/Moscow", "catchUp": true }
+        } }
+      ]
+    },
+    {
       "input": "Сделай сводку короче",
       "answer": "Сократил инструкцию для сводки и повторил проверку. Новая версия ждёт решения во «Входящих».",
       "calls": [

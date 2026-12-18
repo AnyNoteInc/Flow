@@ -9,13 +9,15 @@ export const routeRule = z.strictObject({
   workflowId: workflowKey.refine(id => id !== 'engine-check'), priority: runPriority,
   windowMinutes: z.int().min(1).max(43200), inbox: z.enum(['ask', 'direct']),
 }).refine(rule => rule.workflowId !== 'sentry-fix' ||
-  (rule.source === 'sentry' && rule.project === 'billing' && rule.eventType === 'issue.created' && rule.state === 'unresolved'));
+  (rule.source === 'sentry' && rule.eventType === 'issue.created' && rule.state === 'unresolved'));
 export type RouteRule = z.infer<typeof routeRule>;
-export const paymentRule = routeRule.parse({
-  id: 'payment-errors', revision: 1, enabled: true, source: 'sentry', eventType: 'issue.created',
-  project: 'billing', state: 'unresolved', minimum: 'error', workflowId: 'sentry-fix',
-  priority: 3, windowMinutes: 1440, inbox: 'direct',
-});
+export function paymentRuleFor(project: string) {
+  return routeRule.parse({
+    id: 'payment-errors', revision: 1, enabled: true, source: 'sentry', eventType: 'issue.created',
+    project, state: 'unresolved', minimum: 'error', workflowId: 'sentry-fix',
+    priority: 3, windowMinutes: 1440, inbox: 'direct',
+  });
+}
 export const routedEvent = incomingEvent.safeExtend({ source: sourceKind, eventType: referenceName, externalId: referenceName, fingerprint: digest });
 export type RoutedEvent = z.infer<typeof routedEvent>;
 export const routeAction = z.strictObject({

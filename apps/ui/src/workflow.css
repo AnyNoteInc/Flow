@@ -1,7 +1,12 @@
 .flow-shelf, .workflow-page { display: grid; gap: 16px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .flow-shelf p, .workflow-page p { color: var(--secondary); font: var(--body-medium); }
 .flow-shelf [role=alert], .workflow-page [role=alert] { color: var(--error); }
-.workflow-toolbar, .workflow-actions, .workflow-tabs {
+.workflow-page { container-type: inline-size; gap: 12px; }
+.workflow-page > .workflow-actions:empty { display: none; }
+.workflow-context, .workflow-controls { justify-content: space-between; }
+.workflow-page h1 { font: var(--headline-small); }
+.workflow-cadence { margin-block-start: -4px; overflow-wrap: anywhere; }
+.workflow-toolbar, .workflow-actions, .workflow-tabs, .workflow-controls, .workflow-context {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -26,7 +31,7 @@
 .workflow-back svg, .workflow-down { transform: rotate(180deg); display: flex; }
 .workflow-layout { display: grid; grid-template-columns: minmax(0, 1fr) 312px; gap: 16px; align-items: start; }
 .workflow-canvas {
-  position: relative; isolation: isolate; align-self: stretch; min-height: max(410px, 100dvh - 390px); overflow: hidden;
+  position: relative; isolation: isolate; min-height: clamp(330px, 100dvh - 385px, 780px); overflow: hidden;
   border: 1px solid var(--border-light); border-radius: var(--radius-card); background: var(--fill);
 }
 .workflow-canvas > .react-flow {
@@ -75,7 +80,16 @@
 }
 @media (max-width: 840px) {
   .workflow-layout { grid-template-columns: minmax(0, 1fr); }
-  .workflow-canvas { min-height: 300px; }
+}
+@container (max-width: 900px) {
+  .workflow-layout:has(.workflow-canvas) { grid-template-columns: minmax(0, 1fr); }
+  .workflow-canvas { min-height: clamp(246px, 100dvh - 380px, 400px); }
+  .workflow-canvas .react-flow__controls { flex-direction: row; }
+  .workflow-toolbar { gap: 8px; }
+}
+@media (max-height: 740px) {
+  .workflow-page { gap: 8px; }
+  .workflow-page:has(.workflow-canvas) .workflow-test { padding: 4px 12px; }
 }
 
 .workflow-test { padding: 8px 16px; border-radius: var(--radius-card); background: var(--fill); }
@@ -93,8 +107,8 @@
 }
 .workflow-links a:hover { background: var(--fill-selected); }
 .chat-follow { align-self: flex-start; margin-left: 16px; flex-shrink: 0; }
-.workflow-help, .workflow-help > .flow-card { display: grid; gap: 12px; }
-.workflow-help > button { justify-self: start; }
+.workflow-help { display: contents; }
+.workflow-help > .flow-card { display: grid; gap: 12px; flex-basis: 100%; min-width: 0; }
 .workflow-help form input { flex: 1 1 240px; }
 .workflow-help p[role=status] { color: var(--primary); }
 

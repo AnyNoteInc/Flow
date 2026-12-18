@@ -1,6 +1,6 @@
 import type { FlowApi, FlowEvents, SettingsValues } from '@flow/shared'
 import { expect, it, vi } from 'vitest'
-import { observeSettings } from './settings'
+import { observeSettings } from './preferences'
 
 it('preserves live settings when an older IPC read resolves last', async () => {
   let receive!: (message: FlowEvents['settings.changed']) => void

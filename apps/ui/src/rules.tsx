@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, Chip, Field } from '@flow/design-system'
-import { eventLevel, paymentRule, routeRule, type RouteRule, type WorkflowSummary } from '@flow/shared'
+import { eventLevel, paymentRuleFor, routeRule, type RouteRule, type WorkflowSummary } from '@flow/shared'
 
+const paymentRule = paymentRuleFor('billing')
 const levels = { debug: 'Отладка', info: 'Информация', warning: 'Предупреждение', error: 'Ошибка', fatal: 'Критическая ошибка' }
 const sources = { sentry: 'Sentry', jira: 'Jira', gitlab: 'GitLab' }
 
@@ -34,7 +35,7 @@ export function Rules({ workflows }: { workflows: WorkflowSummary[] }) {
   async function save() {
     if (!window.flow || busy || !edit) return
     const result = routeRule.safeParse(edit)
-    if (!result.success) {
+    if (!result.success || (edit.workflowId === paymentRule.workflowId && edit.project !== paymentRule.project)) {
       fail(edit.workflowId === 'sentry-fix'
         ? 'Для разбора оплаты нужны Sentry, проект billing, событие issue.created и статус unresolved. Проверьте также поля правила.'
         : 'Проверьте проект, тип события, уровень и период повторов.')

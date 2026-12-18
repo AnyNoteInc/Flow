@@ -18,6 +18,7 @@ type Tile = Node<{
   pick: () => void; state?: string
 }, 'tile'>
 const types = { tile: Step }
+const framing = { padding: '20px', maxZoom: 1.05 } as const
 export const stateNames = { running: 'В работе', queued: 'В очереди', waiting: 'Ожидание', completed: 'Выполнено',
   failed: 'Ошибка', interrupted: 'Прерван', cancelled: 'Отменён' }
 
@@ -45,7 +46,7 @@ function FitCanvas() {
     let frame = 0
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => { void fitView({ padding: 0.1, maxZoom: 1.05 }) })
+      frame = requestAnimationFrame(() => { void fitView(framing) })
     })
     observer.observe(root)
     return () => { observer.disconnect(); cancelAnimationFrame(frame) }
@@ -84,10 +85,10 @@ export function WorkflowCanvas({ graph, template, run, selected, pick, move }: P
       onNodeClick={(_event, node) => pick(node.id)} nodesConnectable={false} nodesDraggable={!!move}
       onNodeDragStop={(_event, node) => move?.(node.id, Math.round(node.position.x), Math.round(node.position.y))}
       nodesFocusable={false} edgesFocusable={false} elementsSelectable={false} deleteKeyCode={null}
-      fitView fitViewOptions={{ padding: 0.12, maxZoom: 1.05 }} minZoom={0.15} maxZoom={1.6}
+      fitView fitViewOptions={framing} minZoom={0.15} maxZoom={1.6}
       ariaLabelConfig={{ 'controls.zoomIn.ariaLabel': 'Увеличить', 'controls.zoomOut.ariaLabel': 'Уменьшить',
         'controls.fitView.ariaLabel': 'Показать всю схему', 'controls.ariaLabel': 'Масштаб схемы' }}>
-      <FitCanvas /><Background gap={18} size={1.1} /><Controls showInteractive={false} />
+      <FitCanvas /><Background gap={18} size={1.1} /><Controls showInteractive={false} fitViewOptions={framing} />
     </ReactFlow>
   </section>
 }

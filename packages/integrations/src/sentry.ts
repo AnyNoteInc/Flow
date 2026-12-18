@@ -1,7 +1,7 @@
 import { batches } from './batches.js';
 import { createHash } from 'node:crypto';
 import { routedEvent, sentryCursor, sentryIssue, sentryPage,
-  type RoutedEvent, type SentryIssue, type SentryPage } from '@flow/shared';
+  type RoutedEvent, type RunSummary, type SentryIssue, type SentryPage } from '@flow/shared';
 
 export type SentryReader = (after: string | null, inject: boolean) => Promise<unknown>;
 interface Cursor {
@@ -19,6 +19,25 @@ export function sentryClient(reader: SentryReader) {
   };
 }
 
+function recordedIssueLink(id: string) {
+  if (!/^[1-9][0-9]{0,15}$/.test(id)) throw new Error('Unsupported recorded issue');
+  return 'https://sentry.invalid/issues/' + id + '/';
+}
+
+export const recordedPaymentProject = 'billing';
+
+// Older receipts carry the source id only inside the issue. Normalization
+// stays generic. Only the recorded payment workflow requires this identity.
+export function recordedIssueMatches(event: RunSummary['event'], workflowId?: string) {
+  const { source, project, externalId, issue, fingerprint, eventType, state } = event;
+  if (issue && (source !== 'sentry' || (externalId && externalId !== issue.externalId) ||
+      (fingerprint && fingerprint !== issue.fingerprint) || issue.link !== recordedIssueLink(issue.externalId))) return false;
+  if (workflowId !== 'sentry-fix') return true;
+  return !!issue && project === recordedPaymentProject && issue.shortId === 'PAY-' + issue.externalId &&
+    /^PAY-[1-9][0-9]{0,11}$/.test(issue.shortId) && (!eventType || eventType === 'issue.created') &&
+    (!state || state === 'unresolved');
+}
+
 export function normalizeIssue(input: SentryIssue): RoutedEvent {
   const issue = sentryIssue.parse(input);
   if (Date.parse(issue.lastSeen) < Date.parse(issue.firstSeen)) throw new Error('Invalid issue timestamps');
@@ -32,7 +51,7 @@ export function normalizeIssue(input: SentryIssue): RoutedEvent {
     source: 'sentry', project: issue.project.slug, key: issue.id + ':' + fingerprint + ':' + window,
     time: issue.lastSeen, title: issue.title,
     issue: { type: 'issue.created', externalId: issue.id, shortId: issue.shortId,
-      fingerprint, link: 'https://sentry.invalid/issues/' + issue.id + '/' },
+      fingerprint, link: recordedIssueLink(issue.id) },
   });
 }
 

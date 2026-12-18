@@ -60,3 +60,16 @@ it('validates graph and invocation boundaries independently of renderer inputs',
   expect(runStep.safeParse({ id, runId: id, kind: 'agent', status: 'running', startedAt: stamp,
     finishedAt: null, threadId: null, model: null, summary: null }).success).toBe(false);
 });
+
+it('accepts canonical references independently of the recorded host and rejects redirects or embedded credentials', () => {
+  const accepts = (link: string) => incomingEvent.safeParse({
+    source: 'sentry', project: 'second-team', time: new Date().toISOString(), title: 'Case', key: 'one',
+    issue: { type: 'issue.created', shortId: 'JOB-12', externalId: '12', link, fingerprint: 'a'.repeat(64) },
+  }).success;
+  const original = 'https://issues.example.org/issues/12/';
+  expect(accepts(original)).toBe(true);
+  for (const link of [original + '?tag=1', original + '#info', original.replace('12', '123'),
+    original.replace('https:', 'http:'), original.replace('issues.', 'user:pass@issues.'),
+    original.replace('/12/', '/%31%32/'), original.replace('issues.', 'sk-testexample0.'),
+    original.replace('/12/', '/../12/')]) expect(accepts(link)).toBe(false);
+});

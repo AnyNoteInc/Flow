@@ -1,3 +1,4 @@
+import { recordedIssueMatches } from '@flow/integrations';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Storage } from '@flow/db';
@@ -89,6 +90,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
     }
     if (['chat', 'watch'].includes(action.event.source) || !published(id, action.version) || db.runs.find(action.runId)) return false;
     if (action.operation === 'retry') {
+      if (db.runs.mode === 'replay' && !recordedIssueMatches(action.event, id)) return false;
       const prior = db.runs.get(action.priorId!);
       return !!matches(prior, id, action) && prior.status === action.priorStatus;
     }

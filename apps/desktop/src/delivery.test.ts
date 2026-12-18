@@ -16,14 +16,14 @@ afterEach(async () => {
   await rm(home, { force: true, recursive: true });
 });
 
-async function prepare(shortId = 'PAY-241', destination = {}) {
+async function prepare(shortId = 'PAY-241', destination = {}, link = 'https://sentry.invalid/issues/241/') {
   home = await mkdtemp(join(tmpdir(), 'flow-receipts-'));
   await Promise.all(['state', 'backups'].map(folder => mkdir(join(home, folder))));
   const storage = db = await openStorage(home, { migrationsFolder, mode: 'replay', authorizeDelivery: authorizeReplayDelivery });
   const { runs, inbox } = storage;
   const { run } = runs.enqueue('sentry-fix', {
     source: 'sentry', key: 'demo', project: 'billing', title: 'Повторная оплата', time: new Date().toISOString(),
-    issue: { type: 'issue.created', shortId, externalId: '241', link: 'https://sentry.invalid/issues/241/',
+    issue: { type: 'issue.created', shortId, externalId: '241', link,
       fingerprint: 'c'.repeat(64) },
   });
   runs.claim(1, ['sentry-fix']);
@@ -81,6 +81,12 @@ it('refuses a changed diff, invalid proof, modified screenshot or cancellation w
   expect(push).not.toHaveBeenCalled();
   expect(open).not.toHaveBeenCalled();
   expect(storage.deliveries.read(run.id)).toBeUndefined();
+});
+
+it('rejects a substituted issue origin before the first local commit', async () => {
+  const { publish, commit, push, open } = await prepare('PAY-241', {}, 'https://issues.example.org/issues/241/');
+  await expect(publish()).rejects.toThrow('Missing delivery authorization');
+  for (const effect of [commit, push, open]) expect(effect).not.toHaveBeenCalled();
 });
 
 it('stops an unsupported issue before a local commit', async () => {

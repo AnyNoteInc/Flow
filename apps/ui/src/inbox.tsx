@@ -224,7 +224,7 @@ function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: Wat
     </>}
     {error && <p role="alert">Не удалось сохранить решение. Обновите карточку, проверьте снимки и удалите из текста ключи доступа.</p>}
     <div className="run-links">
-      {content.kind === 'change' && <FollowIssue key={watches.generation} issue={content.issue} runId={item.runId} data={watches} />}
+      {content.kind === 'change' && <FollowIssue key={watches.generation} project={content.project} issue={content.issue} runId={item.runId} data={watches} />}
       <a className="run-link" href={runLink(item.runId)}>Открыть прогон <ArrowRight size={16} /></a>
       <a className="run-link" href={runLink(item.runId) + '&tab=log'}><Logs size={18} />Журнал</a>
     </div>

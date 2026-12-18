@@ -1,16 +1,16 @@
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { NoticeKind } from '@flow/shared'
-import { Card } from '@flow/design-system'
 import { Connections, BrowserReadiness } from './connections'
 import { WorkflowReportPage } from './workflow-links'
 import { Chat, useAccount } from './chat'
-import { Processes } from './engine'
-import { Logs } from './logs'
-import { Settings, usePreferences } from './settings'
+import { usePreferences } from './preferences'
 import { Inbox, useInbox } from './inbox'
 import { QuickJump, Sidebar } from './navigation'
 import { inbox, inboxHistory, messages, resolveRoute, type Route } from './routes'
 
+const Settings = lazy(() => import('./settings').then(module => ({ default: module.Settings })))
+const Processes = lazy(() => import('./engine').then(module => ({ default: module.Processes })))
+const Logs = lazy(() => import('./logs').then(module => ({ default: module.Logs })))
 const Activity = lazy(() => import('./activity').then(module => ({ default: module.Activity })))
 const Overview = lazy(() => import('./overview').then(module => ({ default: module.Overview })))
 const Watches = lazy(() => import('./watches').then(module => ({ default: module.Watches })))
@@ -72,7 +72,8 @@ export function App() {
         <QuickJump account={account.account} shortcuts={preferences.values?.general.shortcuts} />
         <Notice />
         <div className="page" key={route.id}>
-          <h1>{route === messages || route === inboxHistory ? 'Входящие' : route.label}</h1>
+          {!(route.id === 'processes' && workflow && !test) &&
+            <h1>{route === messages || route === inboxHistory ? 'Входящие' : route.label}</h1>}
           {(route === inbox || route === messages || route === inboxHistory) &&
             <Inbox key={params.get('item') ?? 'all'} itemId={params.get('item') ?? undefined} tab={route === messages ? 'messages' : route === inboxHistory ? 'history' : 'pending'}
               data={decisions} replay={account.account?.mode === 'replay'} />}
@@ -86,25 +87,24 @@ export function App() {
           {route.id === 'activity' && <Suspense fallback={<p>Загружаем активность…</p>}>
             <Activity replay={account.account?.mode === 'replay'} />
           </Suspense>}
-          {['repos', 'agents'].includes(route.id) &&
-            <Card className="empty">
-              <div className="empty-art"><route.icon size={48} /></div>
-              <h2>Раздел в разработке</h2>
-              <p>В этой версии можно настроить подключение Codex, открыть чат или посмотреть журнал.</p>
-              <a href="#/chat">Открыть чат</a>
-            </Card>}
           {route.id === 'processes' && workflow && test &&
             <WorkflowReportPage key={hash} id={workflow} test={test} revision={Number(params.get('revision'))} />}
           {route.id === 'processes' && workflow && !test && <Suspense fallback={<p>Открываем схему…</p>}><WorkflowPage key={workflow + ':' + params.get('run')} id={workflow} run={params.get('run')} /></Suspense>}
-          {route.id === 'processes' && !workflow && <Processes selected={params.get('run') ?? undefined}
-            log={params.get('tab') === 'log'} step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} />}
-          {route.id === 'logs' && <Logs key={hash} thread={thread} session={params.get('session') ?? undefined}
-            sequence={Number(params.get('seq')) || undefined} />}
-          {route.id === 'settings' && <Settings {...preferences} account={account.account} />}
+          {route.id === 'processes' && !workflow && <Suspense fallback={<p>Открываем процессы…</p>}>
+            <Processes selected={params.get('run') ?? undefined} log={params.get('tab') === 'log'}
+              step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} />
+          </Suspense>}
+          {route.id === 'logs' && <Suspense fallback={<p>Открываем журнал…</p>}>
+            <Logs key={hash} thread={thread} session={params.get('session') ?? undefined}
+              sequence={Number(params.get('seq')) || undefined} />
+          </Suspense>}
+          {(route.id === 'settings' || route.id === 'memory' || route.id === 'agents' || route.id === 'repos') &&
+            <Suspense fallback={<p>Загружаем настройки…</p>}>
+              <Settings {...preferences} account={account.account} initial={route.id === 'settings' ? undefined : route.id} />
+            </Suspense>}
           {route.id === 'chat' && <Chat {...account} />}
           {route.id === 'connections' && <Connections {...account} />}
           {route.id === 'browser' && <BrowserReadiness {...account} />}
-          {route.id === 'memory' && <Settings {...preferences} account={account.account} initial="memory" />}
         </div>
       </main>
     </>

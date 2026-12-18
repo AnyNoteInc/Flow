@@ -6,62 +6,13 @@ import { ObservationSettings, DataSettings } from './data-settings'
 import { GeneralSettings, RoleSettings } from './profile-settings'
 import { GroupActions, FileSources, GroupLinks } from './setting-details'
 import { groupsFor, directories } from './setting-groups'
-import { settingsGroup, type SettingsGroup, type SystemSettings, type AuthStatus, type FlowApi, type RequestArgs, type SettingsValues } from '@flow/shared'
+import type { usePreferences } from './preferences'
+import type { SettingsGroup, SystemSettings, AuthStatus, RequestArgs, SettingsValues } from '@flow/shared'
 import { UpdateSettings } from './updates'
 import './settings.css'
 
 type Group = SettingsGroup
-type Preferences = Record<Group, SettingsValues>
 type Update = RequestArgs<'settings.set'>
-
-// A broadcast can race with an outstanding read. Replay only the patches for that group.
-export function observeSettings(api: Pick<FlowApi, 'settings' | 'on'>,
-  publish: (values: Preferences) => void, fail: () => void) {
-  let active = true
-  let ready = false
-  const state = Object.fromEntries(settingsGroup.options.map(group => [group, {}])) as Preferences
-  const stop = api.on('settings.changed', ({ group, patch }) => {
-    state[group] = { ...state[group], ...patch }
-    if (ready) publish({ ...state })
-  })
-  Promise.all(settingsGroup.options.map(async group => [group, await api.settings.get(group)] as const))
-    .then(data => {
-      if (!active) return
-      for (const [group, values] of data) state[group] = { ...values, ...state[group] }
-      ready = true
-      publish({ ...state })
-    }, () => { if (active) fail() })
-
-  return () => {
-    active = false
-    stop()
-  }
-}
-
-export function usePreferences() {
-  const [values, setValues] = useState<Preferences>()
-  const [error, setError] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-  useEffect(() => {
-    if (window.flow) return observeSettings(window.flow, next => { setValues(next); setError(false) }, () => setError(true))
-  }, [attempt])
-  useEffect(() => {
-    const systemLanguage = values?.general.language === 'system'
-    document.documentElement.lang = systemLanguage && /^ru(-|$)/i.test(navigator.language) ? navigator.language : 'ru'
-    document.documentElement.dataset.language = values?.general.language ?? 'ru'
-  }, [values?.general.language])
-  useEffect(() => {
-    const system = window.matchMedia('(prefers-color-scheme: dark)')
-    const theme = values?.general.theme
-    function apply() {
-      document.documentElement.dataset.theme = theme === 'system' ? (system.matches ? 'dark' : 'light') : theme ?? 'light'
-    }
-    apply()
-    system.addEventListener('change', apply)
-    return () => system.removeEventListener('change', apply)
-  }, [values?.general.theme])
-  return { values, error, retry: () => { setError(false); setAttempt(previous => previous + 1) } }
-}
 
 function useSystem(group?: SettingsValues) {
   const [info, set] = useState<SystemSettings>()

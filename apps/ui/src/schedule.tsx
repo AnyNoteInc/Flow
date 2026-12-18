@@ -4,6 +4,7 @@ import type { ScheduleView, VersionedWorkflow, WorkflowSummary } from '@flow/sha
 import { CalendarDays, Clock } from './icons'
 import { defaultSchedule, showTime, TriggerForm } from './schedule-form'
 import { workflowLink } from './workflow-shelf'
+import { schedulePresets, triggerText } from './trigger-text'
 import './schedule.css'
 
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -108,7 +109,7 @@ export function Schedule() {
         <div className="timeline-axis"><span>Процесс</span><div>{labels[week ? 'week' : 'today'].map(v => <span key={v}>{v}</span>)}</div></div>
         {plans.map(plan => <button key={plan.workflowId} type="button" aria-pressed={plan.workflowId === current.workflowId}
           onClick={() => choose(plan.workflowId)}><span><strong>{plan.name}</strong>
-            <small>{!plan.enabled ? 'На паузе' : !plan.available ? 'Недоступно' : plan.trigger.cron}</small></span>
+            <small>{!plan.enabled ? 'На паузе' : !plan.available ? 'Недоступно' : schedulePresets.get(plan.trigger.cron) ?? plan.trigger.cron}</small></span>
           <Timeline plan={plan} now={now} week={week} />
         </button>)}
         <footer><span>Выполнено</span><span>Ошибка</span><span>Запланировано</span>
@@ -118,8 +119,7 @@ export function Schedule() {
         <Chip>{!current.enabled ? 'На паузе' : current.available ? 'Активно' : 'Движок недоступен'}</Chip>
         <h2>{current.name}</h2>
         <a href={workflowLink(current.workflowId)}>Открыть схему · Версия {current.version.revision}</a>
-        <p>{current.trigger.cron} · {current.trigger.timeZone}</p>
-        <p>{current.trigger.catchUp ? 'После сна выполнить один раз' : 'Пропускать во время сна'}</p>
+        <p>{triggerText(current.trigger)}</p>
         {current.next.length > 0 && <section><h3>Ближайшие запуски</h3>
           {current.next.slice(0, 3).map(date => <p key={date}>{showTime(date, current.trigger.timeZone)}</p>)}</section>}
         {!!current.recent.length && <section><h3>Последние прогоны</h3>

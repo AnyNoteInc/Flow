@@ -79,11 +79,30 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
       const style = getComputedStyle(element);
       return [style.gap, style.paddingRight];
     }), ['8px', '20px']);
-    await page.setViewportSize({ width: 860, height: 600 });
-    for (const label of ['Настройки', 'Входящие', 'Журналы', 'Подключения', 'Чат']) {
-      await nav.getByRole('link', { name: label, exact: true }).click();
-      await page.getByRole('heading', { name: label, level: 1, exact: true }).waitFor();
-      assert.equal(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth), true, label);
+    const destinations = {
+      'Настройки': '.preferences-groups', 'Обзор': '.queue-stats', 'Входящие': '.inbox',
+      'Процессы': '.engine-panel', 'Расписание': '.schedule-page', 'Браузер': '.connection-notice',
+      'Наблюдения': '.watch-toolbar', 'Активность': '.activity-days', 'Репозитории': '.preferences-form [role=switch]',
+      'Агенты': '.preference-roles', 'Память': '.preferences-form', 'Журналы': '.log-book',
+      'Подключения': '.connection-grid', 'Чат': '.chat-shell',
+    };
+    for (const [width, height, theme] of [[1440, 960, 'Светлая'], [860, 600, 'Тёмная']]) {
+      await page.setViewportSize({ width, height });
+      for (const [label, selector] of Object.entries(destinations)) {
+        const link = nav.getByRole('link', { name: label, exact: true });
+        await link.focus();
+        await page.keyboard.press('Enter');
+        await page.getByRole('heading', { name: label, level: 1, exact: true }).waitFor();
+        await page.locator(selector).first().waitFor();
+        if (label === 'Настройки') {
+          await page.getByRole('button', { name: theme, exact: true }).click();
+          await page.locator('html[data-theme=' + (theme === 'Светлая' ? 'light' : 'dark') + ']').waitFor();
+        }
+        if (label === 'Репозитории') await page.getByRole('link', { name: 'Задать вопрос в чате' }).waitFor();
+        if (label === 'Агенты') await page.getByRole('link', { name: 'Выбрать роль в схеме процесса' }).waitFor();
+        assert.equal(await link.getAttribute('aria-current'), 'page');
+        assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), label + ' at ' + width);
+      }
     }
     await menu.click();
     await nav.locator('[aria-expanded="true"]').waitFor();

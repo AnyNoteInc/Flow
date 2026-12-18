@@ -29,8 +29,11 @@ export const processEvent = z.strictObject({
     type: z.literal('issue.created'), externalId: z.string().regex(/^[1-9][0-9]{0,15}$/),
     shortId: z.string().regex(/^[A-Z0-9]{1,20}-[A-Z0-9]{1,12}$/),
     fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-    link: z.string().regex(/^https:\/\/sentry\.invalid\/issues\/[1-9][0-9]{0,15}\/$/),
-  }).optional(),
+    // The connector enforces its own approved host. A stored reference
+    // never carries credentials, a query, a fragment or a redirect path.
+    link: z.string().max(295).regex(/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/issues\/[1-9][0-9]{0,15}\/$/)
+      .refine(link => !credentialLiteral(link)),
+  }).refine(issue => issue.link.endsWith('/issues/' + issue.externalId + '/')).optional(),
 });
 export const incomingEvent = processEvent.refine(event =>
   ![event.key, event.project, event.title, event.issue?.shortId ?? ''].some(credentialLiteral));

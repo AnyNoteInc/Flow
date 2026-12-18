@@ -1,3 +1,4 @@
+import { recordedIssueMatches } from '@flow/integrations';
 import { defaultPolicy, effectivePolicy, type ToolCatalog } from '@flow/mcp';
 import type { Storage } from '@flow/db';
 import {
@@ -54,6 +55,7 @@ export function controls(db: Storage, tools: ToolCatalog, online: (source: Sourc
 // Recheck after a pause as well as on revocation. A completed wait step
 // can still be queued behind another execution and hold a one-use endpoint.
 export function runPermitted(db: Storage, run: RunSummary) {
+  if (db.runs.mode === 'replay' && !recordedIssueMatches(run.event, run.workflowId)) return false;
   if (run.version) {
     const graph = db.graphs.get(run.workflowId, run.version.revision).graph;
     return graph.nodes.every(node => node.type !== 'collect' && node.type !== 'wait' || db.access.enabled(node.parameters.source));

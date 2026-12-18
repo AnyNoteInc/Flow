@@ -59,3 +59,42 @@ it('retains the thread target when the step after creation fails, without duplic
     expect(gateway.mock.calls.at(-1)?.[0].arguments).toMatchObject({ expected: { revision: 1 } });
   } finally { await host.close(); }
 });
+
+it('keeps the proposed weekday schedule behind a decision and never tests or publishes a different version', async () => {
+  const { send, host } = await connect();
+  const cardId = randomUUID();
+  gateway.mockReset().mockResolvedValueOnce({ items: [] }).mockImplementationOnce(async ({ arguments: args }) => {
+    const graph = args.graph as { id: string; trigger: { kind: string } };
+    expect(graph.trigger.kind).toBe('manual');
+    return { id: graph.id, revision: 1, digest: 'c'.repeat(64) };
+  }).mockResolvedValueOnce({ cardId });
+  try {
+    const result = await send('По будням в 09:00 собирай ночные ошибки Sentry по billing-api и готовь сводку для #billing.');
+    expect(result).toMatchObject({ type: 'answer', links: [{ kind: 'draft' }, { kind: 'decision', cardId }] });
+    expect(gateway.mock.calls.map(([call]) => call.name)).toEqual(['node_search', 'workflow_create', 'workflow_triggers']);
+    expect(gateway.mock.lastCall?.[0].arguments).toMatchObject({
+      version: { revision: 1, digest: 'c'.repeat(64) },
+      trigger: { kind: 'schedule', cron: '0 9 * * 1-5', timeZone: 'Europe/Moscow' },
+    });
+  } finally { await host.close(); }
+});
+
+it('keeps one current draft link and a fresh expected version when a trigger edit is directly allowed', async () => {
+  const { send, host } = await connect();
+  const version = { revision: 2, digest: 'b'.repeat(64) };
+  gateway.mockReset().mockImplementation(async ({ name, arguments: input }) => {
+    if (name === 'node_search') return { items: [] };
+    if (name === 'workflow_create') return { id: (input.graph as { id: string }).id, revision: 1, digest: 'a'.repeat(64) };
+    if (name === 'workflow_triggers') return { id: input.id, ...version };
+    if (name === 'workflow_update') return { cardId: randomUUID() };
+    throw new Error('Unexpected operation');
+  });
+  try {
+    const answer = await send('По будням в 09:00 собирай ночные ошибки Sentry по billing-api и готовь сводку для #billing.');
+    expect(answer).toMatchObject({ type: 'answer', links: [{ kind: 'draft', version }] });
+    expect(await send('Сделай сводку короче')).toMatchObject({ type: 'answer', links: [{ kind: 'decision' }] });
+    expect(gateway.mock.lastCall?.[0].arguments).toMatchObject({ expected: version });
+    expect(gateway.mock.calls.map(([call]) => call.name))
+      .toEqual(['node_search', 'workflow_create', 'workflow_triggers', 'workflow_update']);
+  } finally { await host.close(); }
+});
