@@ -57,7 +57,7 @@ const config = createConfigService(home, () => {
   });
 });
 const redactor = createRedactor();
-const bindings = app.isPackaged ? join(process.resourcesPath, 'native') : __dirname;
+const bindings = QA_REPLAY ? resolve(__dirname, '../../native') : app.isPackaged ? join(process.resourcesPath, 'native') : __dirname;
 const unavailable = async (): Promise<never> => { throw new Error('Хранилище недоступно в тестовой сборке.'); };
 const vault: Vault = QA_REPLAY ? { put: unavailable, resolve: unavailable, remove: unavailable, drain: async () => {} } :
   createSystemVault(home, safeStorage, redactor, join(bindings, 'keyring.node'));
@@ -137,7 +137,7 @@ function openWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       webviewTag: false,
-      devTools: !app.isPackaged,
+      devTools: !app.isPackaged && !QA_REPLAY,
     },
   });
   mainWindow = window;

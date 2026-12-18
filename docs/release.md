@@ -12,13 +12,15 @@ pnpm --filter @flow/desktop run fetch:codex
 pnpm --filter @flow/desktop run contract:codex
 pnpm --filter @flow/desktop run package --mac-all
 pnpm --filter @flow/desktop run verify:release
-pnpm --filter @flow/desktop run smoke:release
+pnpm --filter @flow/desktop run e2e
 (cd apps/desktop/release && shasum -a 256 -c SHA256SUMS-mac.txt)
 ```
 
 Без `--mac-all` команда собирает текущую архитектуру. На macOS артефакты в `apps/desktop/release/` включают DMG и ZIP для Apple Silicon и Intel, в Windows создаётся NSIS, в Linux — AppImage. Собирайте каждую платформу на её ОС. Скрипт проверяет состав ASAR, настройки Electron, наличие исполняемых файлов и контрольные суммы. На macOS дополнительно сверяет архитектуру и локальную подпись. `smoke:release` запускает приложение в новом временном профиле на macOS без входа и отправки запросов.
 
-Локальная подпись macOS подходит для проверки разработчиком. Распространение требует Developer ID и нотаризации. Сборка `e2e` отдельная, с тестовыми записями и разрешённым подключением Playwright. Её нельзя распространять.
+Локальная подпись macOS (ad hoc) служит для проверки состава и прав. При включённой проверке библиотек macOS не запускает такой пакет без общего Team ID. Скрипт сверяет Hardened Runtime и точный набор прав приложения и каждого Electron Helper через `codesign`. Разрешён только JIT. В режиме `--signed` проверяются также подпись Developer ID у каждого DMG и подпись с нотаризацией у приложения. Команду `pnpm --filter @flow/desktop run smoke:release` запускайте после подписи Developer ID.
+
+Сборка `e2e` отдельная, с тестовыми записями и разрешённым подключением Playwright. На macOS после проверки пакета тесты запускают его `app.asar` в закреплённом Electron с временным профилем. Это не проверяет запуск подписанного релизного исполняемого файла. Сборку для тестов нельзя распространять.
 
 ## Обновления
 

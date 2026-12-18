@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { installerConfig, prepareIcon, updateBase } from './installer.mjs';
-import { verifyBundle, checksums, verifyPublisher, verifyWindowsSignature } from './verify-release.mjs';
+import { verifyBundle, checksums, verifyMacImages, verifyPublisher, verifyWindowsSignature } from './verify-release.mjs';
 
 const { Arch, Platform, build } = createRequire(import.meta.url)('electron-builder');
 const prepareOnly = process.argv.includes('--prepare');
@@ -94,9 +94,19 @@ for (const item of packages) {
   records.push(record);
   if (signed) await verifyPublisher(record);
 }
-await writeFile(join(stage, 'verified.json'), JSON.stringify({ packages, qa }, null, 2));
+const images = signed && mac && !dir ? verifyMacImages(outputs, architectures) : [];
+await writeFile(join(stage, 'verified.json'), JSON.stringify({ packages, qa, signed, dir, images }, null, 2));
 if (qa) {
-  await run(['--test', '--test-concurrency=1', 'e2e/*.mjs'], { ...process.env, FLOW_E2E_BINARY: records[0].binary });
+  const testEnvironment = { ...process.env, FLOW_E2E_BINARY: records[0].binary };
+  delete testEnvironment.FLOW_E2E_ASAR;
+  if (mac) {
+    // Ad-hoc code has no team ID. Keep library validation on for every .app.
+    // Run this verified replay-only archive with the pinned development Electron.
+    testEnvironment.FLOW_E2E_BINARY = createRequire(import.meta.url)('electron');
+    testEnvironment.FLOW_E2E_ASAR = join(records[0].resources, 'app.asar');
+    console.log('macOS QA · testing the verified replay ASAR in development Electron');
+  }
+  await run(['--test', '--test-concurrency=1', 'e2e/*.mjs'], testEnvironment);
 } else if (!dir) {
   if (signed && windows) {
     const installers = outputs.filter(file => file.endsWith('.exe'));

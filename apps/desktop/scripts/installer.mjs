@@ -42,6 +42,9 @@ export async function installerConfig(stage, { qa, signed, updates, localElectro
   config.publish = updates ? [{ provider: 'generic', url: updates + 'pilot/' }] : null;
   if (mac) {
     config.mac.notarize = signed;
+    config.dmg.sign = signed === true;
+    config.mac.entitlements = resolve(config.mac.entitlements);
+    config.mac.entitlementsInherit = resolve(config.mac.entitlementsInherit);
     if (signed) {
       for (const name of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER']) required(name);
       config.forceCodeSigning = true;

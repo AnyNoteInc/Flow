@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { installerConfig, updateBase } from '../installer.mjs';
 import { stageDigest } from '../stage-digest.mjs';
-import { checksums } from '../verify-release.mjs';
+import { checksums, checkMacRuntime, verifyMacImages, verifyMacSignature } from '../verify-release.mjs';
 
 test('a release has the locked Electron settings and no automatic signing or publication in local builds', async () => {
   const stage = await mkdtemp(join(tmpdir(), 'flow-builder-'));
@@ -19,6 +19,13 @@ test('a release has the locked Electron settings and no automatic signing or pub
     assert.equal(config.publish, null);
     assert.equal(config.mac.identity, '-');
     assert.equal(config.mac.notarize, false);
+    assert.equal(config.mac.hardenedRuntime, true);
+    assert.equal(config.dmg.sign, false);
+    for (const path of [config.mac.entitlements, config.mac.entitlementsInherit]) {
+      const plist = await readFile(path, 'utf8');
+      assert.match(plist, /<key>com\.apple\.security\.cs\.allow-jit<\/key>\s*<true\/>/);
+      assert.doesNotMatch(plist, /disable-library-validation|allow-unsigned-executable-memory/);
+    }
     assert.deepEqual(config.mac.target, ['dmg', 'zip']);
     assert.equal(config.win.target, 'nsis');
     assert.equal(config.linux.target, 'AppImage');
@@ -77,4 +84,41 @@ test('rejects changes to pre-built resources between preparation and signing', a
     await writeFile(join(dir, 'app/extra'), 'added');
     assert.notEqual(await stageDigest(dir), digest);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('signed macOS builds require signed disk images, Hardened Runtime and only a JIT entitlement', async t => {
+  const env = ['CSC_LINK', 'CSC_KEY_PASSWORD', 'APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER', 'MAC_TEAM_ID'];
+  const values = env.map(key => process.env[key]);
+  t.after(() => env.forEach((key, i) => {
+    if (values[i] === undefined) delete process.env[key];
+    else process.env[key] = values[i];
+  }));
+  for (const key of env) process.env[key] = 'SIMULATED0';
+  const config = await installerConfig('/tmp/fixture', {
+    signed: true, mac: true, qa: false, updates: 'https://example.invalid/',
+  });
+  assert.equal(config.mac.hardenedRuntime, true);
+  assert.equal(config.dmg.sign, true);
+  assert.equal(config.forceCodeSigning, true);
+  assert.equal(config.mac.notarize, true);
+  const jit = { 'com.apple.security.cs.allow-jit': true };
+  const flags = 'CodeDirectory v=20500 flags=0x10002(adhoc,runtime)';
+  checkMacRuntime(jit, flags, 'app');
+  assert.throws(() => checkMacRuntime(jit, 'CodeDirectory v=20500 flags=0x2(adhoc)', 'app'));
+  assert.throws(() => checkMacRuntime({}, flags, 'app'));
+  for (const permission of ['disable-library-validation', 'allow-unsigned-executable-memory']) {
+    assert.throws(() => checkMacRuntime({ ...jit, ['com.apple.security.cs.' + permission]: true }, flags, 'helper'));
+  }
+  const calls = [];
+  const images = ['Flow-arm64.dmg', 'Flow-x64.dmg'];
+  verifyMacImages([...images, 'Flow-arm64.zip'], ['arm64', 'x64'], file =>
+    verifyMacSignature(file, (program, args) => {
+      assert.equal(program, '/usr/bin/codesign');
+      assert.deepEqual(args.slice(0, 2), ['--verify', '--strict']);
+      assert.match(args[2], /anchor apple generic.*1\.2\.840\.113635\.100\.6\.1\.13.*SIMULATED0/);
+      calls.push(args.at(-1));
+    }));
+  assert.deepEqual(calls, images);
+  assert.throws(() => verifyMacImages([], ['arm64'], () => {}));
+  assert.throws(() => verifyMacImages(images, ['arm64', 'x64'], () => { throw new Error('Unsigned'); }), /Unsigned/);
 });

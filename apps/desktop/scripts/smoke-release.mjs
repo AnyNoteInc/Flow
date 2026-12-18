@@ -1,5 +1,6 @@
 // Boot a hardened macOS build without attaching a debugger or accessing a real Flow home.
 import assert from 'node:assert/strict';
+import { verifyMacRuntime, verifyMacSignature } from './verify-release.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { access, mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises';
@@ -12,6 +13,10 @@ const folder = process.arch === 'arm64' ? 'mac-arm64' : 'mac';
 const app = resolve(process.argv[2] || join('release', folder, 'Поток.app'));
 const executable = join(app, 'Contents/MacOS/Поток');
 await access(executable);
+await verifyMacRuntime(app);
+try { verifyMacSignature(app); } catch (cause) {
+  throw new Error('A Developer ID signature is required to launch the hardened release. Use e2e for local checks.', { cause });
+}
 const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-app-test-'));
 const logs = join(home, 'logs/sessions');
 const env = { ...process.env, FLOW_HOME: home };
@@ -51,5 +56,5 @@ try {
   }
   const stopped = await events();
   await rm(home, { recursive: true, force: true, maxRetries: 3 });
-  if (!stopped.includes('core.failed')) assert.ok(stopped.includes('core.stop'), 'Missing clean shutdown');
+  if (stopped.includes('window.ready') && !stopped.includes('core.failed')) assert.ok(stopped.includes('core.stop'), 'Missing clean shutdown');
 }

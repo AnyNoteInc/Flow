@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
@@ -7,6 +7,29 @@ import { basename, join, resolve } from 'node:path';
 import { listPackage } from '@electron/asar';
 import { FuseState, FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
 import { parse } from 'yaml';
+
+export function checkMacRuntime(entitlements, info, name) {
+  assert.deepEqual(entitlements, { 'com.apple.security.cs.allow-jit': true },
+    'Unexpected entitlements in ' + name);
+  assert.match(info, /CodeDirectory [^\r\n]*flags=0x[0-9a-f]+\([^)\r\n]*\bruntime\b/i,
+    'Missing Hardened Runtime in ' + name);
+}
+
+export async function verifyMacRuntime(bundle) {
+  const frameworks = join(bundle, 'Contents/Frameworks');
+  const helpers = (await readdir(frameworks, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && entry.name.endsWith('.app')).map(entry => join(frameworks, entry.name));
+  assert.ok(helpers.length > 0, 'Missing Electron helper apps');
+  for (const path of [bundle, ...helpers]) {
+    const display = spawnSync('/usr/bin/codesign', ['-d', '--entitlements', ':-', '--verbose=4', path],
+      { timeout: 30_000, encoding: 'utf8' });
+    if (display.error) throw display.error;
+    assert.equal(display.status, 0, 'Cannot inspect signature of ' + basename(path));
+    const json = execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'],
+      { input: display.stdout, encoding: 'utf8', timeout: 30_000 });
+    checkMacRuntime(JSON.parse(json), display.stderr, basename(path));
+  }
+}
 
 export async function verifyBundle(path, arch, qa) {
   const mac = process.platform === 'darwin';
@@ -37,7 +60,10 @@ export async function verifyBundle(path, arch, qa) {
   })) {
     assert.equal(fuses[FuseV1Options[key]], expected ? FuseState.ENABLE : FuseState.DISABLE, 'Incorrect Electron fuse ' + key);
   }
-  if (mac) execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle], { timeout: 120_000 });
+  if (mac) {
+    execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle], { timeout: 120_000 });
+    await verifyMacRuntime(bundle);
+  }
   console.log('Verified application, native modules, ASAR and fuses · ' + arch);
   return { binary, resources };
 }
@@ -76,8 +102,12 @@ export async function checksums(folder, outputs, architectures, updates) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const { packages, qa } = JSON.parse(await readFile('.turbo/distributable/verified.json', 'utf8'));
-  for (const item of packages) await verifyBundle(item.path, item.arch, qa);
+  const { packages, qa, signed, dir, images = [] } = JSON.parse(await readFile('.turbo/distributable/verified.json', 'utf8'));
+  for (const item of packages) {
+    const record = await verifyBundle(item.path, item.arch, qa);
+    if (signed) await verifyPublisher(record);
+  }
+  if (signed && !dir && process.platform === 'darwin') verifyMacImages(images, packages.map(item => item.arch));
 }
 
 export function verifyWindowsSignature(path) {
@@ -100,10 +130,25 @@ export async function verifyPublisher({ binary, resources }) {
   if (process.platform === 'win32') return verifyWindowsSignature(binary);
   if (process.platform !== 'darwin') return;
   const app = resolve(resources, '../..');
+  verifyMacSignature(app);
+  execFileSync('/usr/bin/xcrun', ['stapler', 'validate', app], { timeout: 120_000 });
+}
+
+export function verifyMacImages(outputs, architectures, verify = verifyMacSignature) {
+  const images = [...new Set(outputs.filter(file => file.endsWith('.dmg')))];
+  assert.equal(images.length, architectures.length, 'Missing signed DMG');
+  for (const arch of architectures) {
+    const path = images.find(file => basename(file).endsWith('-' + arch + '.dmg'));
+    assert.ok(path, 'Missing signed DMG for ' + arch);
+    verify(path);
+  }
+  return images;
+}
+
+export function verifyMacSignature(path, execute = execFileSync) {
   const team = process.env.MAC_TEAM_ID;
   if (team && !/^[A-Z0-9]{10}$/.test(team)) throw new Error('Invalid Apple team ID');
   const requirement = '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' +
     (team ? ' and certificate leaf[subject.OU] = "' + team + '"' : '');
-  execFileSync('/usr/bin/codesign', ['--verify', '--strict', '--requirement=' + requirement, app]);
-  execFileSync('/usr/bin/xcrun', ['stapler', 'validate', app], { timeout: 120_000 });
+  execute('/usr/bin/codesign', ['--verify', '--strict', '--requirement=' + requirement, path], { timeout: 120_000 });
 }
