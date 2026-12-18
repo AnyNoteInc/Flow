@@ -120,3 +120,46 @@ it('captures checked code and schemas, permanently drops newly sensitive aliases
   expect(() => toolAlias('docs', 'ghp_abcdefgh')).toThrow();
   expect(() => toolAlias('docs', 'workflow_get')).toThrow();
 });
+
+it('does not add or restore a remote capability across new leases of the same conversation', async () => {
+  const name = toolAlias('docs', 'search');
+  let enabled = false;
+  const catalog = toolAuthority({ current: () => true, sensitive: () => false, isolated: () => true,
+    operations: () => ({}), policy: () => 'deny', audit: vi.fn(), external: () => [{
+      description: { name, description: 'Search', inputSchema: { type: 'object' } },
+      parse: () => ({}), run: () => ({}), policy: () => enabled ? 'allow' : 'deny',
+    }] });
+  async function turn(subject: ToolSubject) {
+    const { lease, release } = catalog.issue(endpoint, subject);
+    const result = await catalog.respond({ session, threadId: subject.threadId, grantToken: lease.grantToken, ticket: randomUUID() });
+    release();
+    return result.type === 'list' && result.tools.map(tool => tool.name);
+  }
+  const a = chat(), b = chat();
+  expect(await turn(a)).toEqual([]);
+  enabled = true;
+  expect(await turn(a)).toEqual([]);
+  expect(await turn(b)).toEqual([name]);
+  enabled = false;
+  catalog.refresh();
+  enabled = true;
+  expect(await turn(b)).toEqual([]);
+  expect(await turn(chat())).toEqual([name]);
+});
+
+it('fits two tools per approved source and counts only permitted operations against the limit', async () => {
+  const { externalLimit, gatewayAnswer, internalTool } = await import('@flow/shared');
+  const catalog = toolAuthority({ current: () => true, sensitive: () => false, isolated: () => true,
+    operations: () => ({}), policy: () => 'deny', audit: vi.fn(), external: () =>
+      Array.from({ length: 129 }, (_, index) => ({
+        description: { name: toolAlias('docs' + Math.floor(index / 2), index % 2 ? 'add_comment' : 'search'),
+          description: 'Test', inputSchema: { type: 'object' } },
+        parse: () => ({}), run: () => ({}), policy: () => index === 128 ? 'deny' : 'allow',
+      })) });
+  const { lease } = catalog.issue(endpoint, chat());
+  const result = await catalog.respond({ session, threadId: lease.threadId, grantToken: lease.grantToken, ticket: randomUUID() });
+  if (result.type !== 'list') throw new Error('Missing catalog');
+  expect(result.tools).toHaveLength(externalLimit);
+  const builtin = internalTool.options.map(name => ({ name, description: 'Builtin', inputSchema: { type: 'object' } }));
+  expect(gatewayAnswer.safeParse({ ...result, tools: [...builtin, ...result.tools] }).success).toBe(true);
+});

@@ -10,6 +10,7 @@ export const toolTarget = sourceRef.extend({
 });
 export const externalPermission = toolTarget.extend({
   selected: toolPolicy, effective: toolPolicy, requiresReview: z.boolean(),
+  exampleTarget: z.string().regex(/^[A-Z]{1,12}-[0-9]{1,10}$/).optional(),
   domain: z.string().max(180), domainPolicy: toolPolicy,
 });
 export const toolMatrix = z.strictObject({

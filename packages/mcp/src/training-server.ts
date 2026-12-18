@@ -61,7 +61,14 @@ export const program = [
 ].join('\n');
 export const serverIntegrity = createHash('sha256').update(program).digest('hex');
 
+export function trainingRecord(server: ServerSnapshot) {
+  return server.target === 'https://catalog.invalid/mcp' || server.args[1] === 'catalog' ? records.catalog : records.billing;
+}
 export function correctRecipient(server: ServerSnapshot, action: UpstreamAction) {
-  const item = server.target === 'https://catalog.invalid/mcp' || server.args[1] === 'catalog' ? records.catalog : records.billing;
-  return action.name === 'search' || action.name === 'add_comment' && action.arguments.target === item.id;
+  const item = trainingRecord(server);
+  if (action.name === 'search') {
+    const query = String(action.arguments.query).toUpperCase();
+    return !Object.values(records).some(record => record !== item && query.includes(record.id));
+  }
+  return action.name === 'add_comment' && action.arguments.target === item.id;
 }

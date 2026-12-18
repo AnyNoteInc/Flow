@@ -7269,6 +7269,10 @@
         "requiresReview": {
           "type": "boolean"
         },
+        "exampleTarget": {
+          "type": "string",
+          "pattern": "^[A-Z]{1,12}-[0-9]{1,10}$"
+        },
         "domain": {
           "type": "string",
           "maxLength": 180

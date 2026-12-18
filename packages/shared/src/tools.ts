@@ -49,8 +49,10 @@ export function toolAlias(server: string, name: string) {
 }
 export const externalDescription = toolDescription.extend({ name: externalToolName });
 export type ExternalDescription = z.infer<typeof externalDescription>;
+// At most 64 reviewed sources with two supported operations each.
+export const externalLimit = 128;
 export const gatewayAnswer = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('list'), ticket: z.uuid(), tools: z.array(z.union([toolDescription, externalDescription])).max(128) }),
+  z.strictObject({ type: z.literal('list'), ticket: z.uuid(), tools: z.array(z.union([toolDescription, externalDescription])).max(externalLimit + internalTool.options.length) }),
   z.strictObject({ type: z.literal('output'), ticket: z.uuid(), data: z.record(z.string(), z.unknown()) }),
   z.strictObject({ type: z.literal('refused'), ticket: z.uuid() }),
 ]);

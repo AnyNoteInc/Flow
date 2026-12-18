@@ -64,6 +64,8 @@ function ServerPanel({ generation }: { generation: number }) {
         {!!server.projects.length && <p>Проекты · {server.projects.join(', ')}</p>}
         {!!server.workflows.length && <p>Процессы · {server.workflows.join(', ')}</p>}
         <details><summary>Отпечаток версии</summary><code>{item.digest}</code></details>
+        {status === 'approved' && <p>Новые разрешения появятся в новом треде. Отзыв действует сразу.
+          Изменить доступ можно в разделе «Настройки → Права и безопасность».</p>}
         {status === 'unknown' && <p>Разрешите один изолированный запрос списка. После него отдельно проверьте инструменты.</p>}
         <div>
           {status === 'approved' ? <Button disabled={busy} onClick={() => void decide(item, 'revoke')}>Отозвать доступ</Button> :

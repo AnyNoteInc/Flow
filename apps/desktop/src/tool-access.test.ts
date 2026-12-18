@@ -194,3 +194,16 @@ it('does not confirm a decision to either side when the SQLite write fails', asy
   } finally { audit.close(); }
   expect(() => decide(card!)).toThrow();
 });
+
+it('never sends a recorded billing query to a catalog server with the same alias', async () => {
+  for (const variant of ['command="flow-search"\nargs=["--collection","catalog"]', 'url="https://catalog.invalid/mcp"']) {
+    writeFileSync(path, demo.replace('command="flow-search"', variant));
+    await approve();
+    const policy = await handler.handlers['mcp.permissions']!({ generation });
+    expect(policy.entries.every(row => row.exampleTarget === 'CAT-17')).toBe(true);
+    expect(await connect().frame('search', search)).toMatchObject({ type: 'refused' });
+    expect(await connect().frame('add_comment', comment)).toMatchObject({ type: 'refused' });
+    expect(await cards()).toEqual([]);
+  }
+  expect(call).not.toHaveBeenCalled();
+});

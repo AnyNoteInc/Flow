@@ -63,7 +63,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   const chat: ChatState = { threadId: 'main', generation, busy: false, messages: [], memoryEnabled: false, memoryAvailable: false };
   const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
     fixtureOwner: mode === 'replay' ? () => currentOwner ?? '' : undefined,
-    renewed: () => { routes.renew(); chat.generation = ++generation; },
+    renewed: () => { tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   let questionThread: string | undefined;
   let dispatchedQuestion: string | undefined;
@@ -108,6 +108,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       'ready' : currentOwner && !smoke ? 'differentAccount' : 'unavailable' };
     if (changed || reset || (account.available && (!value.available || value.method !== account.method))) {
       tools?.clear();
+      tools?.resetChats();
       accepted.clear();
       chat.generation = ++generation;
       playback?.disconnected();

@@ -1,3 +1,4 @@
+import { useServerExamples } from './external-policies'
 import { Remember } from './memory-review'
 import { useEffect, useRef, useState } from 'react'
 import { ChatHistory, RouteSelect, Transcript } from './chat-routes'
@@ -111,6 +112,7 @@ const errors = {
 
 export function Chat({ account }: AccountControl) {
   const [state, setState] = useState<ChatState>()
+  const serverPrompts = useServerExamples(state?.route?.kind === 'design' && !state.messages.length ? state.generation : undefined)
   const [history, showHistory] = useState(false)
   const pending = useRef<{ key: string; text: string } | undefined>(undefined)
   const [draft, setDraft] = useState('')
@@ -215,7 +217,7 @@ export function Chat({ account }: AccountControl) {
   const stopWatching = 'Сними наблюдение за PAY-241'
   const design = 'Подготовь сводку по billing-api'
   const scheduled = 'По будням в 09:00 собирай ночные ошибки Sentry по billing-api и готовь сводку для #billing.'
-  const examples = kind === 'watch' ? [watchPrompt, 'Подготовь напоминание по PAY-241', stopWatching] : kind === 'question' ? [sampleQuestion] : kind === 'design' ? [design, scheduled] :
+  const examples = kind === 'watch' ? [watchPrompt, 'Подготовь напоминание по PAY-241', stopWatching] : kind === 'question' ? [sampleQuestion] : kind === 'design' ? [design, scheduled, ...serverPrompts] :
     kind === 'process' ? ['Собери сводку за ночь'] :
       ['Проверка связи', design, scheduled, watchPrompt, 'Показывай суммы в рублях', 'В какой валюте показать расходы?']
   const smoke = account.mode === 'smoke'

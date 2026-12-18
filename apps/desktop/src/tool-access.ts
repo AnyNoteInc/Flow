@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
-import { correctRecipient, manifests, parseOperation, ToolRefusal, type ExternalOperation, type ToolContext } from '@flow/mcp';
+import { correctRecipient, trainingRecord, manifests, parseOperation, ToolRefusal, type ExternalOperation, type ToolContext } from '@flow/mcp';
 import {
   sameRevision, toolAlias, toolMatrix, toolReview, type EditExternalPermission, type ExternalPermission,
   type ServerCard, type ToolCard, type ToolChoice, type ToolRole, type ToolSubject,
@@ -45,6 +45,7 @@ export function externalTools(options: Options) {
     const denied = role === 'assistant' || (role === 'chat' && !!(server.projects.length || server.workflows.length)) ||
       domainPolicy === 'deny' || !server.roles.includes(role) || !card.tools.includes(tool) || selected === 'deny';
     return { path, revision, digest, role, tool, name, domain, selected, domainPolicy, requiresReview,
+      exampleTarget: trainingRecord(server).id,
       effective: denied ? 'deny' : requiresReview || domainPolicy === 'ask' || selected === 'ask' ? 'ask' : 'allow' };
   }
   function matrix(actor: string) {

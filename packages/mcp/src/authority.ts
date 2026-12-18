@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
-  externalDescription, externalToolName, type ExternalDescription, gatewayFrame, internalTool, toolLease, toolSubject,
+  externalDescription, externalLimit, externalToolName, type ExternalDescription, gatewayFrame, internalTool, toolLease, toolSubject,
   type GatewayAnswer, type GatewayFrame, type InternalTool, type McpCall, type McpEndpoint,
   type ToolDescription, type ToolPolicy, type ToolSubject,
 } from '@flow/shared';
@@ -86,6 +86,13 @@ export function effectivePolicy(subject: Pick<ToolSubject, 'area' | 'runId' | 'r
 export function toolAuthority(options: Options) {
   const now = options.now ?? Date.now;
   const grants = new Map<string, Grant>();
+  // A lease lasts one turn. The maximum externally visible catalog belongs
+  // to the conversation and may only lose capabilities between turns.
+  const conversations = new Map<string, Grant['external']>();
+  function resetChats() {
+    for (const catalog of conversations.values()) for (const tool of catalog.values()) tool.controller.abort();
+    conversations.clear();
+  }
   function revoke(key: string) {
     const grant = grants.get(key);
     grants.delete(key);
@@ -114,9 +121,9 @@ export function toolAuthority(options: Options) {
       if (!options.isolated?.()) return map;
       for (const operation of options.external(subject)) {
         const descriptor = externalDescription.parse(operation.description);
-        if (map.size >= 96 || map.has(descriptor.name) || !safe(descriptor, options.sensitive)) throw new Error('Bad catalog');
         const access = operation.policy();
         if (access === 'allow' || (access === 'ask' && operation.ask)) {
+          if (map.size >= externalLimit || map.has(descriptor.name) || !safe(descriptor, options.sensitive)) throw new Error('Bad catalog');
           const { run, ask, parse, policy } = operation;
           const description = structuredClone(descriptor);
           map.set(description.name, { operation: { run, ask, parse, policy, description }, controller: new AbortController(), access });
@@ -132,7 +139,12 @@ export function toolAuthority(options: Options) {
     }
     if (!options.current(subject) || grants.size >= 80) throw new Error('No active account');
     const key = randomBytes(32).toString('hex');
-    const grant: Grant = { subject, issued: now(), external: bind(subject), tickets: new Set(), controller: new AbortController() };
+    const chat = subject.role === 'chat' && !subject.area && subject.account;
+    const identity = JSON.stringify([subject.session, subject.account, subject.threadId]);
+    const catalog = chat ? conversations.get(identity) : undefined;
+    const external = catalog ?? (chat && conversations.size >= 128 ? new Map<string, BoundTool>() : bind(subject));
+    if (chat && !catalog && conversations.size < 128) conversations.set(identity, external);
+    const grant: Grant = { subject, issued: now(), external, tickets: new Set(), controller: new AbortController() };
     grants.set(key, grant);
     const lease = toolLease.parse({ endpoint, grantToken: key, session: subject.session, threadId: subject.threadId });
     return { lease, release: () => revoke(key) };
@@ -186,9 +198,10 @@ export function toolAuthority(options: Options) {
     } catch (error) { return refuse(error instanceof ToolRefusal ? error.reason : 'failed'); }
   }
   function refresh() {
-    for (const grant of grants.values()) for (const op of grant.external.values()) current(op);
+    const catalogs = new Set([...conversations.values(), ...Array.from(grants.values(), grant => grant.external)]);
+    for (const catalog of catalogs) for (const op of catalog.values()) current(op);
   }
-  return { issue, respond, refresh, denied: () => options.audit({ status: 'denied' }), clear() { for (const key of grants.keys()) revoke(key); } };
+  return { issue, respond, refresh, resetChats, denied: () => options.audit({ status: 'denied' }), clear() { for (const key of grants.keys()) revoke(key); } };
 }
 function safe(value: McpCall | Output, sensitive: Options['sensitive']) {
   const text = JSON.stringify(value);

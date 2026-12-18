@@ -111,7 +111,7 @@
 .preferences-form select:disabled { opacity: .72; }
 .storage-result { overflow-wrap: anywhere; color: var(--success); }
 .preferences-form .reset-state { justify-self: start; color: var(--error); }
-.preferences-form .preference-note { overflow-wrap: anywhere; }
+.preferences-form .preference-note, .repository-list .preference-note { overflow-wrap: anywhere; }
 
 .repository-list, .repo-fields { display: grid; gap: 16px; min-width: 0; }
 .repo-fields { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); padding: 0; border: 0; }

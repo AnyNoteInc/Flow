@@ -4,6 +4,7 @@ import { Accessibility, AlertCircle, ArrowUpRight, CheckCircle2, CircleDashed, D
 import { Button, Card, Chip } from '@flow/design-system'
 import type { ComputerUseStatus } from '@flow/shared'
 import { CodexAccount, type AccountControl } from './chat'
+import { McpServers } from './mcp-servers'
 import { ConfigPanel } from './config'
 import './connections.css'
 
@@ -157,6 +158,7 @@ export function Connections(props: AccountControl) {
       <CodexAccount {...props} />
       <Computer {...props} />
     </div>
+    <McpServers />
     <ConfigPanel />
   </>
 }

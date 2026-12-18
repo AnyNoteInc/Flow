@@ -1,4 +1,5 @@
-import { callGateway } from '@flow/mcp';
+import { isDeepStrictEqual } from 'node:util';
+import { callGateway, records } from '@flow/mcp';
 import {
   graphRevision, watchRef, workflowChatLink, workflowTestReport, workflowTestTarget, type McpCall,
   type ToolLease, type WorkflowChatLink, type WorkflowTestTarget,
@@ -33,9 +34,20 @@ export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: Mcp
       if (!watch) throw new Error('Ambiguous observation');
       Object.assign(args, watch);
     }
+    if (call.name.startsWith('ext_')) {
+      const catalog = await callGateway(lease, undefined, signal);
+      if (!active() || !Array.isArray(catalog.tools) || !catalog.tools.some(row => row?.name === call.name))
+        throw new Error('Tool unavailable');
+    }
     const result = await callGateway(lease, { name: call.name, arguments: args }, signal);
     signal.throwIfAborted();
     if (!active()) throw new Error('Expired tool context');
+    if (call.name.startsWith('ext_')) {
+      const expected = call.name === 'ext_docs__search' && args.query === records.billing.id ? { items: [records.billing] } :
+        call.name === 'ext_docs__add_comment' && args.target === records.billing.id ? { target: records.billing.id, simulated: true } : null;
+      if (!expected || !isDeepStrictEqual(expected, result)) throw new Error('Unexpected training response');
+      continue;
+    }
     if (result.cardId && call.name.startsWith('watch_')) {
       turn.links.push(workflowChatLink.parse({ kind: 'decision', cardId: result.cardId }));
       turn.observation = true;
