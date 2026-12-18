@@ -1,0 +1,65 @@
+import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
+import { lstat, mkdir, mkdtemp, open, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { evidence, runId, type Verification } from '@flow/shared';
+
+type Evidence = Verification['screenshots'][number];
+const signature = Buffer.from('89504e470d0a1a0a', 'hex');
+const maxBytes = 2 * 1024 * 1024;
+
+async function checked(root: string, name: string) {
+  if (!(await lstat(root)).isDirectory()) throw new Error('Invalid profile root');
+  const path = join(root, name);
+  if (!(await lstat(path)).isDirectory()) throw new Error('Invalid profile directory');
+  return path;
+}
+
+export async function browserProfile(home: string) {
+  const directory = await checked(await checked(home, 'state'), 'browser');
+  return mkdtemp(join(directory, 'replay-'));
+}
+
+async function pathFor(home: string, run: string, round: number, key: Evidence['key'], create = false) {
+  const id = runId.parse(run);
+  evidence.shape.key.parse(key);
+  if (!Number.isInteger(round) || round < 1 || round > 3) throw new Error('Invalid round');
+  const runs = await checked(await checked(home, 'state'), 'runs');
+  if (create) {
+    try { await mkdir(join(runs, id), { mode: 0o700 }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  }
+  return join(await checked(runs, id), round + '-' + key + '.png');
+}
+function hashPng(bytes: Buffer) {
+  if (bytes.length > maxBytes || bytes.length < 33 || !bytes.subarray(0, 8).equals(signature) ||
+      bytes.toString('ascii', 12, 16) !== 'IHDR' ||
+      ![bytes.readUInt32BE(16), bytes.readUInt32BE(20)].every(size => size > 0 && size <= 2560)) {
+    throw new Error('Invalid PNG');
+  }
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+export async function saveScreenshot(home: string, run: string, round: number, key: Evidence['key'], bytes: Buffer) {
+  const digest = hashPng(bytes);
+  const path = await pathFor(home, run, round, key, true);
+  await writeFile(path, bytes, { flag: 'wx', mode: 0o600 });
+  return evidence.parse({ key, label: key === 'before' ? 'Перед оплатой' : 'После оплаты', digest });
+}
+
+export async function readScreenshot(home: string, run: string, round: number, entry: Evidence) {
+  const { key, digest } = evidence.parse(entry);
+  const path = await pathFor(home, run, round, key);
+  const info = await lstat(path);
+  if (!info.isFile() || info.nlink !== 1 || info.size > maxBytes) throw new Error('Invalid artifact');
+  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const current = await file.stat();
+    if (!current.isFile() || current.dev !== info.dev || current.ino !== info.ino ||
+        current.size !== info.size || current.nlink !== 1) throw new Error('Changed artifact');
+    const bytes = Buffer.alloc(current.size);
+    const { bytesRead } = await file.read(bytes, 0, current.size, 0);
+    if (bytesRead !== current.size || hashPng(bytes) !== digest) throw new Error('Wrong screenshot');
+    return 'data:image/png;base64,' + bytes.toString('base64');
+  } finally { await file.close(); }
+}

@@ -1,5 +1,5 @@
 import {
-  existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
+  existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -153,4 +153,22 @@ it('keeps unpublished changes intact and refuses linked workflow files', () => {
   unlinkSync(file);
   linkSync(copy, file);
   expect(() => readIssueWorkflow(home)).toThrow('Invalid workflow file');
+});
+
+
+it('upgrades a previously bundled workflow without overwriting a locally edited copy', () => {
+  service = createConfigService(home, changed);
+  const original = readFileSync(new URL('./fixtures/sentry-fix-v1.json', import.meta.url), 'utf8');
+  const dir = join(home, 'workflows');
+  const file = join(dir, 'sentry-fix.json');
+  writeFileSync(file, original + ' ');
+  expect(() => readIssueWorkflow(home)).toThrow('Unpublished changes');
+  expect(readFileSync(file, 'utf8')).toBe(original + ' ');
+  writeFileSync(file, original);
+  const updated = readIssueWorkflow(home);
+  expect(updated.nodes.some(node => node.id === 'permission')).toBe(true);
+  expect(readIssueWorkflow(home)).toEqual(updated);
+  const backups = readdirSync(dir).filter(name => name.endsWith('.bak'));
+  expect(backups).toHaveLength(1);
+  expect(readFileSync(join(dir, backups[0]!), 'utf8')).toBe(original);
 });

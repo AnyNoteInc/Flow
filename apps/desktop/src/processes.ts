@@ -4,7 +4,8 @@ import { readIssueWorkflow } from '@flow/config';
 import { createRunQueue, installCheck, installWorkflow, openBridge, rehearsal, type RehearsalOptions, type N8nApi } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
-import type { EventChannel, FlowEvents } from '@flow/shared';
+import { createVerification } from './verification';
+import type { ComputerUseStatus, EventChannel, FlowEvents } from '@flow/shared';
 import { startSentry } from './sentry';
 import { keepRunsAwake } from './power';
 import type { Handlers } from './gateway';
@@ -13,14 +14,15 @@ declare const QA_REPLAY: boolean;
 type Publish = <E extends EventChannel>(channel: E, payload: FlowEvents[E]) => void;
 
 export async function createProcesses(db: Storage, logs: SessionLogger, publish: Publish, redactor: Redactor,
-  home: string, agent: RehearsalOptions['agent']) {
+  home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>) {
   const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
   let sentry: ReturnType<typeof startSentry> | undefined;
   let shuttingDown = false;
+  const checks = createVerification(home, db, replay, computer);
   const work = rehearsal({
-    home, agent,
+    home, agent, permission: checks.permission, verify: checks.verify,
     approval: async (run, result) => {
       if (!replay || !run.event.issue || !result.review || !result.verification) throw new Error('Missing evidence');
       const previous = db.inbox.list({ runId: run.id, status: 'returned' })[0];
@@ -57,16 +59,29 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   if (replay) queue.recover(['engine-check', 'sentry-fix']);
   const bridge = replay ? await openBridge(queue.perform) : undefined;
   const handlers: Handlers = {
+    'inbox.preview': checks.preview,
     'inbox.list': filter => replay ? db.inbox.list(filter) : [],
-    'inbox.decide': raw => {
+    'inbox.decide': async raw => {
       if (!replay || shuttingDown || !sentry) throw new Error('Unavailable workflow');
       if ('patch' in raw && redactor.text(raw.patch, 2000) !== raw.patch) throw new Error('Sensitive text');
       const pending = db.inbox.get(raw.id);
-      if (pending.content.kind !== 'change') throw new Error('Unsupported decision');
+      if (raw.decision === 'approve') {
+        if (pending.status !== 'pending' || pending.version !== raw.version || pending.digest !== raw.digest) {
+          throw new Error('Stale approval');
+        }
+        await checks.checkEvidence(pending);
+        if (shuttingDown || !sentry) throw new Error('Unavailable workflow');
+      }
       if (raw.decision === 'edit') db.inbox.decide(raw);
       else queue.resume(pending.runId, () => db.inbox.decideAndResume(raw));
       const item = db.inbox.get(raw.id);
       publish('inbox.changed', item);
+      if (pending.content.kind === 'computer') {
+        logs.log('info', 'inbox.computer.' + raw.decision, raw.decision === 'approve' ?
+          'Доступ к тестовому окну разрешён' : 'Доступ к тестовому окну отклонён',
+        { run: item.runId, thread: pending.content.threadId });
+        return null;
+      }
       logs.log('info', 'inbox.' + raw.decision, {
         approve: 'Изменения одобрены', reject: 'Изменения отклонены',
         return: 'Отправлено на доработку', edit: 'Черновик ответа изменён',

@@ -168,7 +168,7 @@ export const processEvent = z.strictObject({
     link: z.string().regex(/^https:\/\/sentry\.invalid\/issues\/[1-9][0-9]{0,15}\/$/),
   }).optional(),
 });
-export const stepKind = z.enum(['dispatch', 'checkout', 'develop', 'review', 'verify', 'approval', 'decision',
+export const stepKind = z.enum(['dispatch', 'checkout', 'develop', 'review', 'permission', 'verify', 'approval', 'decision',
   'publish', 'draft', 'cleanup']);
 export const runStep = z.strictObject({
   id: runId, runId, kind: stepKind, status: runStatus, startedAt: timestamp, finishedAt: timestamp.nullable(),
@@ -187,13 +187,15 @@ export type StepKind = z.infer<typeof stepKind>;
 export type RunSummary = z.infer<typeof runSummary>;
 export type RunDetail = z.infer<typeof runDetail>;
 
+export const pngData = z.string().min(34).max(2_800_000).regex(/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/);
 export const evidence = z.strictObject({
   key: z.enum(['before', 'after']), label: text.max(100), digest: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export const verification = z.strictObject({
   mode: z.enum(['skipped', 'replay', 'passed']),
   message: text.max(240), screenshots: z.array(evidence).max(2),
-});
+}).refine(({ mode, screenshots }) => mode === 'skipped' ? screenshots.length === 0 :
+  screenshots[0]?.key === 'before' && screenshots[1]?.key === 'after' && screenshots[0].digest !== screenshots[1].digest);
 const draft = z.string().trim().min(1).max(2000);
 export const approvalContent = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -270,6 +272,7 @@ export const requests = {
   'logs.query': { args: z.tuple([logQuery]), result: z.array(logLine) },
   'logs.exportForSupport': { args: byId, result: text },
   'inbox.list': { args: z.tuple([inboxFilter.optional()]), result: z.array(inboxItem) },
+  'inbox.preview': { args: z.tuple([revision.extend({ key: evidence.shape.key })]), result: pngData },
   'inbox.decide': { args: z.tuple([decision]), result: done },
   'runs.start': {
     args: z.tuple([z.strictObject({ workflowId, priority: runPriority.optional() })]),

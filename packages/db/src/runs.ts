@@ -110,7 +110,7 @@ export function createRunStore(db: Database.Database) {
     wait(id: string) {
       return db.transaction(() => {
         const step = activeStep(id);
-        if (step?.kind !== 'approval' || step.status !== 'running') throw new Error('Missing approval step');
+        if ((step?.kind !== 'approval' && step?.kind !== 'permission') || step.status !== 'running') throw new Error('Missing approval step');
         setStatus(id, 'running', 'waiting');
         return setStep(step.id, 'waiting');
       }).immediate();
@@ -118,7 +118,7 @@ export function createRunStore(db: Database.Database) {
     resume(id: string) {
       return db.transaction(() => {
         const step = activeStep(id);
-        if (step?.kind !== 'approval' || step.status !== 'waiting') throw new Error('Missing pending approval');
+        if ((step?.kind !== 'approval' && step?.kind !== 'permission') || step.status !== 'waiting') throw new Error('Missing pending approval');
         setStatus(id, 'waiting', 'queued');
         return setStep(step.id, 'completed');
       }).immediate();

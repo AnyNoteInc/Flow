@@ -29,6 +29,7 @@ export const requestChannels = [
   'logs.query',
   'logs.exportForSupport',
   'inbox.list',
+  'inbox.preview',
   'inbox.decide',
   'runs.start',
   'runs.list',

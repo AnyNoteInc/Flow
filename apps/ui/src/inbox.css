@@ -93,3 +93,17 @@
   .inbox-queue > nav { overflow-x: auto; gap: 0; }
   .inbox-queue > nav a { padding-inline: 9px; white-space: nowrap; }
 }
+
+
+.evidence { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; max-width: 500px; }
+.screenshot > button {
+  display: grid; gap: 5px; width: 100%; background: var(--fill); padding: 6px 6px 8px; cursor: zoom-in;
+  border: 1px solid var(--border); border-radius: 16px; font: var(--label-large); color: var(--secondary);
+}
+.screenshot > button:disabled { min-height: 88px; cursor: default; }
+.screenshot > button:hover { color: var(--primary); border-color: var(--primary); }
+.screenshot img { display: block; width: 100%; border-radius: 11px; }
+.screenshot dialog { max-height: 92vh; width: min(932px, 94vw); padding: 16px; }
+.screenshot dialog header { margin: 0 4px 12px 10px; }
+.screenshot dialog img { max-height: 73vh; object-fit: contain; }
+.sample-start .flow-button { white-space: normal; height: auto; min-height: 40px; }

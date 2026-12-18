@@ -174,7 +174,7 @@ app.whenReady().then(async () => {
   }
   agent = startAgent({ home, logs, publish, redactor, vault, config,
     readMemory: () => db.getSettings('memory'), endpoint: gateway?.endpoint });
-  processes = await createProcesses(db, logs, publish, redactor, home, agent.workflow);
+  processes = await createProcesses(db, logs, publish, redactor, home, agent.workflow, agent.computerStatus);
   engine = startEngine({
     home, logs, vault, ...processes.engine,
     publish: status => publish('engine.changed', status),

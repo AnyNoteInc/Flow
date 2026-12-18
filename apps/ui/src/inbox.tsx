@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
-import type { InboxDecision, InboxItem, RunSummary } from '@flow/shared'
+import type { InboxDecision, InboxItem, RunSummary, Verification } from '@flow/shared'
 import { Activity, ArrowRight, Check, CheckCircle2, Clock, GitBranch, Inbox as InboxIcon,
   MessagesSquare, Monitor, Science, SquarePen } from './icons'
 import { ConfigPanel } from './config'
@@ -73,6 +73,44 @@ function Changes({ diff }: { diff: string }) {
   </section>
 }
 
+function Screenshot({ item, entry }: { item: InboxItem; entry: Verification['screenshots'][number] }) {
+  const { id, version, digest } = item
+  const dialog = useRef<HTMLDialogElement>(null)
+  const anchor = useRef<HTMLDivElement>(null)
+  const [url, setUrl] = useState<string>()
+  const [error, setError] = useState(false)
+  useEffect(() => {
+    const node = anchor.current
+    const api = window.flow
+    if (!api || !node) return
+    let open = true
+    const observer = new IntersectionObserver(([item]) => {
+      if (!item?.isIntersecting) return
+      observer.disconnect()
+      api.inbox.preview({ id, version, digest, key: entry.key }).then(
+        value => { if (open) setUrl(value) }, () => { if (open) setError(true) },
+      )
+    })
+    observer.observe(node)
+    return () => { open = false; observer.disconnect() }
+  }, [id, version, digest, entry.key, entry.digest])
+  return <div className="screenshot" ref={anchor}>
+    {error ? <span role="alert">Снимок «{entry.label}» недоступен или изменён</span> :
+      <button type="button" aria-haspopup="dialog" disabled={!url} onClick={() => dialog.current?.showModal()}>
+        {url && <img src={url} alt="" onError={() => setError(true)} />}
+        <span>{entry.label}</span>
+      </button>}
+    <dialog ref={dialog} aria-label={entry.label} onClick={event => {
+      if (event.target === dialog.current) dialog.current.close()
+    }}>
+      <header><h3>{entry.label}</h3>
+        <Button variant="text" onClick={() => dialog.current?.close()}>Закрыть</Button>
+      </header>
+      {url && <img src={url} alt={entry.label + ' · Тестовая корзина'} />}
+    </dialog>
+  </div>
+}
+
 function ChangeCard({ item, onResult }: { item: InboxItem; onResult: (message: string) => void }) {
   const { content } = item
   const [mode, setMode] = useState<'return' | 'edit'>()
@@ -90,6 +128,11 @@ function ChangeCard({ item, onResult }: { item: InboxItem; onResult: (message: s
     try {
       await window.flow.inbox.decide(command)
       setMode(undefined)
+      if (content.kind === 'computer') {
+        onResult(command.decision === 'approve' ? 'Доступ разрешён. Снимки тестового окна появятся в карточке.' :
+          'Доступ отклонён. Проверка в браузере пропущена.')
+        return
+      }
       onResult({ approve: 'Решение принято. Прогон продолжится.', edit: 'Черновик сохранён.',
         return: 'Комментарий передан разработчику.', reject: 'Изменения отклонены.' }[command.decision])
     } catch { setError(true) } finally { setBusy(false) }
@@ -104,7 +147,7 @@ function ChangeCard({ item, onResult }: { item: InboxItem; onResult: (message: s
         {timestamp.toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
       </time>
     </header>
-    <h2>{item.title}</h2>
+    <h2>{content.kind === 'computer' ? 'Проверка в браузере' : item.title}</h2>
     {content.kind === 'change' ? <>
       <p>{content.report}</p>
       <details className="decision-report">
@@ -120,6 +163,9 @@ function ChangeCard({ item, onResult }: { item: InboxItem; onResult: (message: s
       <div className="verification" data-mode={content.verification.mode}>
         <Monitor size={18} /><span>{content.verification.message}</span>
       </div>
+      {content.verification.screenshots.length > 0 && <div className="evidence">
+        {content.verification.screenshots.map(frame => <Screenshot key={frame.digest} item={item} entry={frame} />)}
+      </div>}
       {mode !== 'edit' && <div className="decision-draft">
         <header>
           <h3>Черновик ответа в Mattermost</h3>
@@ -145,7 +191,11 @@ function ChangeCard({ item, onResult }: { item: InboxItem; onResult: (message: s
           <Button variant="text" disabled={busy} onClick={() => { setMode(undefined); setError(false) }}>Отмена</Button>
         </footer>
       </form>}
-    </> : <p>{content.action}</p>}
+    </> : <>
+      <p>{item.title}</p>
+      <p>{content.action}</p>
+      <p className="decision-hint">Разрешение действует один раз. Вы можете продолжить без этой проверки.</p>
+    </>}
     {active && !mode && <>
       {content.kind === 'change' && <p className="decision-hint">
         {content.round >= 3 && 'Лимит доработок достигнут. '}Решение завершит тестовый прогон. Отправка в GitLab и Mattermost отключена.
@@ -159,7 +209,7 @@ function ChangeCard({ item, onResult }: { item: InboxItem; onResult: (message: s
         <Button variant="text" disabled={busy} onClick={() => void decide({ ...base, decision: 'reject' })}>Отклонить</Button>
       </footer>
     </>}
-    {error && <p role="alert">Не удалось сохранить решение. Проверьте актуальность карточки и удалите из текста ключи доступа.</p>}
+    {error && <p role="alert">Не удалось сохранить решение. Обновите карточку, проверьте снимки и удалите из текста ключи доступа.</p>}
     <a className="run-link" href={runLink(item.runId)}>Открыть прогон <ArrowRight size={16} /></a>
   </article>
 }
@@ -189,12 +239,19 @@ function Sample() {
   const [starting, setStarting] = useState(false)
   const [failed, setFailed] = useState(false)
   if (!status || status.state === 'unavailable') return null
-  async function inject() {
+  async function inject(screen = false) {
     if (!window.flow) return
     setStarting(true)
     setFailed(false)
-    try { await window.flow.runs.start({ workflowId: 'sentry-fix' }) }
-    catch { setFailed(true) } finally { setStarting(false) }
+    try {
+      if (screen) {
+        let current = await window.flow.computerUse.status()
+        if (!current.simulated || !current.platformSupported) throw new Error('Unavailable')
+        if (current.canInstall) current = await window.flow.computerUse.install()
+        if (!current.simulated || current.reason !== 'ready') throw new Error('Unavailable')
+      }
+      await window.flow.runs.start({ workflowId: 'sentry-fix' })
+    } catch { setFailed(true) } finally { setStarting(false) }
   }
   return <Card className="sample-start">
     <h2><Science size={22} />Разбор ошибок</h2>
@@ -202,6 +259,10 @@ function Sample() {
     <Button variant="tonal" disabled={starting || status.state !== 'ready'} onClick={() => void inject()}>
       {starting ? 'Создаём…' : status.state === 'starting' ? 'Запускаем движок…' : 'Подать тестовую ошибку'}
     </Button>
+    {navigator.platform.startsWith('Mac') || navigator.platform.startsWith('Win') ?
+      <Button variant="text" disabled={starting || status.state !== 'ready'} onClick={() => void inject(true)}>
+        <Monitor size={18} />Запустить с показом экрана
+      </Button> : null}
     {(failed || status.state === 'failed') && <p role="alert">Процесс недоступен. Проверьте движок и шаблон в разделе «Процессы».</p>}
   </Card>
 }

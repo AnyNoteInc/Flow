@@ -71,12 +71,25 @@
       }
     },
     {
+      "id": "permission",
+      "name": "Доступ к браузеру",
+      "type": "CUSTOM.flowApproval",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "operation": "permission"
+      }
+    },
+    {
       "id": "verify",
       "name": "Проверка интерфейса",
       "type": "CUSTOM.flowStep",
       "typeVersion": 1,
       "position": [
-        1100,
+        1320,
         0
       ],
       "parameters": {
@@ -89,10 +102,12 @@
       "type": "CUSTOM.flowApproval",
       "typeVersion": 1,
       "position": [
-        1320,
+        1540,
         0
       ],
-      "parameters": {}
+      "parameters": {
+        "operation": "approval"
+      }
     },
     {
       "id": "decision",
@@ -100,7 +115,7 @@
       "type": "CUSTOM.flowStep",
       "typeVersion": 1,
       "position": [
-        1540,
+        1760,
         0
       ],
       "parameters": {
@@ -113,7 +128,7 @@
       "type": "CUSTOM.flowWorktree",
       "typeVersion": 1,
       "position": [
-        1760,
+        1980,
         0
       ],
       "parameters": {
@@ -170,7 +185,7 @@
       "main": [
         [
           {
-            "node": "Проверка интерфейса",
+            "node": "Доступ к браузеру",
             "type": "main",
             "index": 0
           }
@@ -225,6 +240,17 @@
         [
           {
             "node": "Очистка",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Доступ к браузеру": {
+      "main": [
+        [
+          {
+            "node": "Проверка интерфейса",
             "type": "main",
             "index": 0
           }

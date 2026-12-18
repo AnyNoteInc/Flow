@@ -1,0 +1,238 @@
+{
+  "name": "Разбор ошибок",
+  "nodes": [
+    {
+      "id": "trigger",
+      "name": "Ошибка Sentry",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "flow-sentry-fix",
+        "responseMode": "responseNode"
+      },
+      "webhookId": "flow-sentry-trigger"
+    },
+    {
+      "id": "ack",
+      "name": "Номер прогона",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { executionId: $execution.id } }}"
+      }
+    },
+    {
+      "id": "checkout",
+      "name": "Рабочая копия",
+      "type": "CUSTOM.flowWorktree",
+      "typeVersion": 1,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "operation": "checkout"
+      }
+    },
+    {
+      "id": "develop",
+      "name": "Разработчик",
+      "type": "CUSTOM.flowAgent",
+      "typeVersion": 1,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "operation": "develop"
+      }
+    },
+    {
+      "id": "review",
+      "name": "Ревьюер",
+      "type": "CUSTOM.flowAgent",
+      "typeVersion": 1,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "operation": "review"
+      }
+    },
+    {
+      "id": "verify",
+      "name": "Проверка интерфейса",
+      "type": "CUSTOM.flowStep",
+      "typeVersion": 1,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "operation": "verify"
+      }
+    },
+    {
+      "id": "approval",
+      "name": "Одобрение",
+      "type": "CUSTOM.flowApproval",
+      "typeVersion": 1,
+      "position": [
+        1320,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "decision",
+      "name": "Решение",
+      "type": "CUSTOM.flowStep",
+      "typeVersion": 1,
+      "position": [
+        1540,
+        0
+      ],
+      "parameters": {
+        "operation": "decision"
+      }
+    },
+    {
+      "id": "cleanup",
+      "name": "Очистка",
+      "type": "CUSTOM.flowWorktree",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        0
+      ],
+      "parameters": {
+        "operation": "cleanup"
+      }
+    }
+  ],
+  "connections": {
+    "Ошибка Sentry": {
+      "main": [
+        [
+          {
+            "node": "Номер прогона",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Номер прогона": {
+      "main": [
+        [
+          {
+            "node": "Рабочая копия",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Рабочая копия": {
+      "main": [
+        [
+          {
+            "node": "Разработчик",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разработчик": {
+      "main": [
+        [
+          {
+            "node": "Ревьюер",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ревьюер": {
+      "main": [
+        [
+          {
+            "node": "Проверка интерфейса",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Разработчик",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Проверка интерфейса": {
+      "main": [
+        [
+          {
+            "node": "Одобрение",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Одобрение": {
+      "main": [
+        [
+          {
+            "node": "Решение",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Решение": {
+      "main": [
+        [
+          {
+            "node": "Очистка",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Разработчик",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Очистка",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

@@ -62,7 +62,7 @@ const states = {
 }
 const names: Record<StepKind, string> = {
   dispatch: 'Запуск процесса', checkout: 'Рабочая копия', develop: 'Разработка', review: 'Ревью',
-  verify: 'Проверка интерфейса', approval: 'Одобрение', decision: 'Решение', publish: 'Создание MR',
+  permission: 'Доступ к браузеру', verify: 'Проверка интерфейса', approval: 'Одобрение', decision: 'Решение', publish: 'Создание MR',
   draft: 'Черновик ответа', cleanup: 'Удаление рабочей копии',
 }
 const time = (value: string) => new Date(value).toLocaleTimeString('ru-RU')

@@ -105,7 +105,7 @@ export function monitorComputer(options: Options) {
   app.on('browser-window-focus', check);
   setImmediate(check);
   return {
-    handlers, installing: () => !!installing,
+    handlers, status, installing: () => !!installing,
     close() {
       closed = true;
       clearInterval(timer);

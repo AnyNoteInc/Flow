@@ -258,3 +258,26 @@ it('rolls back the decision and its audit record if the queue cannot resume', as
   expect(runs.get(run.id).status).toBe('queued');
   expect(inbox.latest(run.id).choice).toBe('approved');
 });
+
+
+it('keeps permission to view one test window separate from approval of the change', async () => {
+  const { runs, inbox } = await start();
+  const event = { source: 'sentry' as const, key: 'demo', project: 'billing', title: 'Sample', time: new Date().toISOString() };
+  const { run } = runs.enqueue('sentry-fix', event);
+  runs.claim(1, ['sentry-fix']);
+  runs.begin(run.id, 'permission');
+  const thread = crypto.randomUUID();
+  const card = inbox.create(run.id, { kind: 'computer', action: 'Replay', threadId: thread });
+  expect(inbox.list()).toHaveLength(0);
+  runs.wait(run.id);
+  const base = { id: card.id, version: 1, digest: card.digest };
+  expect(() => inbox.decideAndResume({ ...base, decision: 'return', patch: 'Change' })).toThrow();
+  expect(() => inbox.decide({ ...base, decision: 'edit', patch: 'Change' })).toThrow();
+  expect(() => inbox.granted(run.id, card.id, thread, card.digest)).toThrow();
+  inbox.decideAndResume({ ...base, decision: 'approve' });
+  expect(inbox.granted(run.id, card.id, thread, card.digest)).toBe(true);
+  expect(() => inbox.granted(run.id, card.id, thread, '0'.repeat(64))).toThrow('Changed permission');
+  expect(() => inbox.granted(run.id, card.id, crypto.randomUUID(), card.digest)).toThrow();
+  expect(() => inbox.granted(crypto.randomUUID(), card.id, thread, card.digest)).toThrow();
+  expect(() => inbox.latest(run.id)).toThrow('Decision required');
+});

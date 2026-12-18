@@ -12,15 +12,19 @@ export interface WorkResult {
   verification?: Verification;
   review?: string;
 }
+export interface ScreenRequest { card: string; thread: string; digest: string }
 export interface RehearsalOptions {
   home: string;
   agent: (task: WorkflowTask, signal: AbortSignal) => Promise<WorkflowAnswer>;
+  permission?: (run: RunSummary, signal: AbortSignal) => Promise<ScreenRequest | undefined>;
+  verify?: (run: RunSummary, round: number, permission: ScreenRequest, signal: AbortSignal) => Promise<Verification>;
   approval: (run: RunSummary, work: WorkResult) => Promise<void>;
   decision: (run: RunSummary) => { choice: 'approved' | 'return' | 'rejected'; comment?: string };
   cleanup?: (run: RunSummary) => Promise<void>;
 }
 interface Job {
   tree: SampleWorktree;
+  permission?: ScreenRequest;
   work: WorkResult;
   phase: 'develop' | 'review' | 'return' | 'accepted' | 'verified' | 'waiting' | 'approved' | 'rejected';
   comment?: string;
@@ -79,12 +83,21 @@ export function rehearsal(options: RehearsalOptions) {
         result.report = answer.report;
         return { result, meta: { model: answer.model, threadId: answer.threadId, summary: answer.report } };
       }
-      case 'verify':
+      case 'permission':
         if (job.phase !== 'accepted') throw new Error('Review required');
-        work.verification = { mode: 'skipped', message: 'Computer Use недоступен. Проверка в браузере пропущена.', screenshots: [] };
+        job.permission = await options.permission?.(run, signal);
+        if (!job.permission) result.outcome = 'skipped';
+        return { result, meta: { summary: 'Доступ к окну не запрашивался.' } };
+      case 'verify': {
+        if (job.phase !== 'accepted') throw new Error('Review required');
+        const permission = job.permission;
+        job.permission = undefined;
+        work.verification = permission && options.verify ? await options.verify(run, work.round, permission, signal) :
+          { mode: 'skipped', message: 'Computer Use недоступен. Проверка в браузере пропущена.', screenshots: [] };
         job.phase = 'verified';
-        return { result: { ...result, outcome: 'skipped' as const },
-          meta: { summary: 'Проверка пропущена. Computer Use недоступен.' } };
+        if (work.verification.mode === 'skipped') result.outcome = 'skipped';
+        return { result, meta: { threadId: permission?.thread, summary: work.verification.message } };
+      }
       case 'approval':
         if (job.phase !== 'verified') throw new Error('Review required');
         await options.approval(run, structuredClone(work));

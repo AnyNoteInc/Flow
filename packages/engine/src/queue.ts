@@ -39,7 +39,7 @@ const history = z.object({ id: executionId, workflowId: z.string(), status: z.en
 ]) });
 const stepLabels: Record<StepKind, string> = {
   dispatch: 'Запуск в n8n', checkout: 'Подготовка рабочей копии', develop: 'Разработка',
-  review: 'Ревью', verify: 'Проверка интерфейса', approval: 'Одобрение', decision: 'Решение',
+  review: 'Ревью', permission: 'Доступ к браузеру', verify: 'Проверка интерфейса', approval: 'Одобрение', decision: 'Решение',
   publish: 'Создание MR', draft: 'Черновик ответа', cleanup: 'Удаление рабочей копии',
 };
 const outcomes = {
@@ -50,7 +50,7 @@ const outcomes = {
 
 const transitions: Record<StepKind, readonly StepKind[]> = {
   dispatch: ['checkout'], checkout: ['develop'], develop: ['review', 'approval'],
-  review: ['develop', 'verify'], verify: ['approval'], approval: ['decision'],
+  review: ['develop', 'permission', 'verify'], permission: ['verify'], verify: ['approval'], approval: ['decision'],
   decision: ['develop', 'publish', 'cleanup'], publish: ['draft'], draft: ['cleanup'], cleanup: [],
 };
 
@@ -178,7 +178,8 @@ export function createRunQueue(options: RunOptions) {
     const run = store.get(id);
     if (lease.handling || run.status !== 'running' || store.binding(id).executionId !== request.executionId ||
         run.workflowId === 'engine-check') throw new Error('Unexpected step');
-    if (request.kind === 'approval' && !request.resumeUrl?.startsWith(
+    const human = request.kind === 'approval' || request.kind === 'permission';
+    if (human && !request.resumeUrl?.startsWith(
       'http://127.0.0.1:' + api?.port + '/webhook-waiting/' + request.executionId + '?signature=')) {
       throw new Error('Invalid resume endpoint');
     }
@@ -198,7 +199,7 @@ export function createRunQueue(options: RunOptions) {
       if (output.diff) output.diff = redactor.text(output.diff, 32768);
       if (output.report) output.report = redactor.text(output.report);
       if (id !== output.runId) throw new Error('Run mismatch');
-      if (request.kind === 'approval') lease.resumeUrl = request.resumeUrl;
+      if (human && !(request.kind === 'permission' && output.outcome === 'skipped')) lease.resumeUrl = request.resumeUrl;
       else emitStep(store.complete(step.id, {
         model: meta?.model && redactor.text(meta.model, 256), threadId: meta?.threadId && redactor.text(meta.threadId, 256),
         summary: meta?.summary && redactor.text(meta.summary, 500),

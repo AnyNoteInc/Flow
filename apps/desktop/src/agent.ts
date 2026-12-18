@@ -251,5 +251,5 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       return { ...reply.answer, report: redactor.text(reply.answer.report, 500) };
     } finally { signal.removeEventListener('abort', abort); }
   }
-  return { handlers, status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow };
+  return { handlers, status, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow };
 }
