@@ -4,6 +4,7 @@ import {
   sourceKind, toolRole, type AccessEdit, type AccessSettings, type ComputerUseStatus, type SettingsGroup,
   type ToolPolicy, type ToolRole, type SourceKind, type SourcePreference,
 } from '@flow/shared'
+import { McpServers } from './mcp-servers'
 import { Repositories } from './repositories'
 import { roleNames } from './setting-groups'
 import { Switch, type SettingProps } from './profile-settings'
@@ -126,7 +127,7 @@ export function AccessPanel({ api, group, system }: SettingProps & { group: Sett
   switch (group) {
     case 'computerUse': return <Computer api={api} {...props} />
     case 'connectors': return <Connections {...props} />
-    case 'mcp': return <Policies {...props} />
+    case 'mcp': return <><McpServers /><Policies {...props} /></>
     case 'permissions': return <>
       <h3>Разрешённые источники</h3>
       <p className="preference-caption">Домены обозначают локальные источники. Доступ к внешней сети закрыт.</p>

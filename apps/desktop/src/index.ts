@@ -1,4 +1,5 @@
 import { activityService } from './activity';
+import { serverTrust, type ServerTrust } from './server-trust';
 import { projectWorkspaces, type ProjectWorkspaces } from './project-workspaces';
 import { prepareWorkspace } from '@flow/engine';
 import { maintenance } from './maintenance';
@@ -84,6 +85,7 @@ function startEnrollment(vault: Vault) {
 
 function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>, bindings: string) {
   let storage: Storage | undefined;
+  let servers: ServerTrust | undefined;
   let projects: ProjectWorkspaces | undefined;
   let processes: Awaited<ReturnType<typeof createProcesses>> | undefined;
   let engine: ReturnType<typeof startEngine> | undefined;
@@ -115,18 +117,29 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     catch { /* The window can close during dispatch. State is refreshed on mount. */ }
   }
 
-  const config = createConfigService(home, () => {
+  function configReport() {
     const report = config.report();
+    const owner = agent?.owner();
+    if (!owner || !servers) return report;
+    const confirmed = new Set(servers.scan(owner).items.filter(item => item.status === 'approved').map(item => item.path));
+    report.pending = report.pending.filter(path => !confirmed.has(path));
+    report.loaded.push(...confirmed);
+    report.loaded.sort();
+    return report;
+  }
+  const config = createConfigService(home, () => {
+    const report = configReport();
     try { agent?.rebuild(); } catch {
       logs.log('error', 'profile.failed', 'Не удалось обновить профиль Codex');
       report.errors.push({ path: 'state/codex', message: 'Не удалось обновить профиль Codex.' });
     }
+    try { servers?.refresh(); } catch { logs.log('warn', 'mcp.refresh.failed', 'Не удалось обновить список серверов'); }
     processes?.configChanged();
     publish('config.changed', report);
     logs.log(report.errors.length ? 'warn' : 'info', 'config.changed', 'Файлы настроек изменились', {
       data: { loaded: report.loaded.length, pending: report.pending.length, errors: report.errors.length },
     });
-  });
+  }, redactor.containsSecret);
   const logs = createSessionLogger(home, {
     redactor,
     deferRetention: true,
@@ -149,6 +162,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   const shutdown = protectQuit(async () => {
     await starting?.catch(() => {});
     clearInterval(dailyBackup);
+    servers?.close();
     await upkeep?.drain();
     await finalize([
       [() => config.close(), () => pendingBackup, () => processes?.close(), () => engine?.close(), () => agent?.close()],
@@ -199,7 +213,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         publish('settings.changed', { group: args[0], patch: args[1] });
         return null;
       },
-      'config.report': () => config.report(),
+      'config.report': configReport,
       'config.openFolder': async () => {
         if (!(await lstat(home)).isDirectory()) throw new Error('Недоступная папка «Потока».');
         const failure = await shell.openPath(home);
@@ -309,11 +323,12 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     }
     if (shutdown.exiting()) return;
     agent = startAgent({ home, logs, publish, redactor, vault, config,
-      watchSession: () => processes?.watchSession(), noteMessage: activity?.message,
+      watchSession: () => { servers?.cancel(); processes?.watchSession(); }, noteMessage: activity?.message,
       conversations: replay ? { history: db.chats, projects, repo: () => db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
         disconnect: () => processes?.closeSessionRuns(),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) } : undefined,
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint });
+    if (replay) servers = serverTrust(home, db, agent.owner, redactor, () => { tools?.refresh(); publish('mcp.changed', null); publish('config.changed', configReport()); });
     const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null));
     processes = await createProcesses(db, logs, publish, redactor, home,
       (task, signal) => memories.execute(task.runId, task.role, context => agent!.workflow({ ...task, context }, signal)),
@@ -327,7 +342,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       home, logs, vault, ...processes.engine,
       publish: status => publish('engine.changed', status),
     });
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...upkeep.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...upkeep.handlers, ...servers?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     dailyBackup = setInterval(() => {
       upkeep?.collect();
       activity?.daily();

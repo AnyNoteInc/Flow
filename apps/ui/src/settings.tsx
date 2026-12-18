@@ -186,7 +186,7 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
           {section.id === 'watches' && <ObservationSettings value={values.watches} {...props} />}
           {section.id === 'data' && <DataSettings value={values.data} {...props} />}
           <GroupLinks group={section.id} />
-          {directories[section.id] && <FileSources group={section.id} api={api} />}
+          {section.id !== 'mcp' && directories[section.id] && <FileSources group={section.id} api={api} />}
           {!initial && <GroupActions group={section.id} api={api} />}
           <footer role="status" data-state={status}>
             {status === 'idle' && (['packages', 'workflows'].includes(section.id)

@@ -13,6 +13,7 @@
     { "idx": 8, "version": "6", "when": 1797595900001, "tag": "0008_controls", "breakpoints": true },
     { "idx": 9, "version": "6", "when": 1797596000001, "tag": "0009_process_memory", "breakpoints": true },
     { "idx": 10, "version": "6", "when": 1797596100001, "tag": "0010_repository_profiles", "breakpoints": true },
-    { "idx": 11, "version": "6", "when": 1797596200001, "tag": "0011_project_roots", "breakpoints": true }
+    { "idx": 11, "version": "6", "when": 1797596200001, "tag": "0011_project_roots", "breakpoints": true },
+    { "idx": 12, "version": "6", "when": 1797596300001, "tag": "0012_source_confirmation", "breakpoints": true }
   ]
 }

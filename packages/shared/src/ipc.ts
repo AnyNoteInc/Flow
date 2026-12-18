@@ -1,3 +1,4 @@
+import { serverDecision, serverDirectory } from './trust.ts';
 import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
 import { mailCard, mailDecision, mailState } from './mail.ts';
 import { memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
@@ -391,7 +392,8 @@ export const requests = {
   'repos.add': { args: z.tuple([repositorySave]), result: repositoryRegistry },
   'repos.update': { args: z.tuple([repositorySave]), result: repositoryRegistry },
   'repos.ask': { args: z.tuple([chatIdentity.extend({ project: repositoryRef, text: text.max(2000) })]), result: z.strictObject({ threadId: z.uuid() }) },
-  'mcp.list': { args: none, result: z.array(namedItem) },
+  'mcp.list': { args: z.tuple([memorySession]), result: serverDirectory },
+  'mcp.review': { args: z.tuple([serverDecision]), result: serverDirectory },
   'agents.list': { args: none, result: z.array(namedItem) },
 };
 
@@ -406,6 +408,7 @@ export const events = {
   'settings.changed': z.strictObject({ group: settingsGroup, patch: settingsValues })
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': done,
+  'mcp.changed': done,
   'mail.changed': done,
   'activity.changed': done,
   'log.append': logLine,

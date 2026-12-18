@@ -36,3 +36,5 @@ export * from './memory.js';
 export * from './mail.js';
 
 export * from './repositories.js';
+
+export * from './trust.js';

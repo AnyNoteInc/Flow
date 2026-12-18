@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { credentialLiteral, sensitiveKey } from './sensitive.js';
+import { credentialLiteral, sensitiveKey } from './sensitive.ts';
 
 const name = z.string().trim().min(1).max(128);
 const text = z.string().trim().min(1);
@@ -40,6 +40,8 @@ const serverOptions = {
     token: secretRef.optional(),
     ask: names.optional(),
     agents: names.optional(),
+    projects: names.optional(),
+    workflows: names.optional(),
   }).optional(),
 };
 

@@ -111,6 +111,7 @@ export const requestChannels = [
   'repos.update',
   'repos.ask',
   'mcp.list',
+  'mcp.review',
   'agents.list',
 ] as const;
 
@@ -124,6 +125,7 @@ export const eventChannels = [
   'settings.notice',
   'settings.changed',
   'memory.changed',
+  'mcp.changed',
   'mail.changed',
   'activity.changed',
   'log.append',

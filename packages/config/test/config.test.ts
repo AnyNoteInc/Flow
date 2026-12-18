@@ -204,3 +204,18 @@ it('refreshes eligibility when the same workflow JSON is restored with safe meta
   writeFileSync(file, body);
   await waitFor(() => expect(service.report().errors).toEqual([]));
 });
+
+it('observes changes to pending MCP parameters regardless of extension case and filters protected filenames', async () => {
+  const protectedName = 'private-fixture';
+  const path = 'mcp/doc.TOML';
+  const source = '[mcp_servers.docs]\ncommand="flow-search"\n';
+  write(path, source);
+  write('mcp/' + protectedName + '.toml', source);
+  write('mcp/' + protectedName + '-broken.toml', '[');
+  service = createConfigService(home, changed, text => text.includes(protectedName));
+  expect(service.report().pending).toEqual([path]);
+  expect(JSON.stringify(service.report())).not.toContain(protectedName);
+  write(path, source + 'enabled_tools=["search"]\n');
+  await waitFor(() => expect(changed).toHaveBeenCalled());
+  expect(service.report().pending).toEqual([path]);
+});

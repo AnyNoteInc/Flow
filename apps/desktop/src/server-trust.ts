@@ -1,0 +1,142 @@
+import { pinnedDirectory, readServerSources, sourceDigest, type ServerSource } from '@flow/config';
+import type { Storage } from '@flow/db';
+import type { Redactor } from '@flow/logging';
+import {
+  secretRef, serverCard, serverDirectory, serverSnapshot, type ServerCard, type ServerDecision,
+  type ServerSnapshot, type SourceIssue,
+} from '@flow/shared';
+import type { Handlers } from './gateway';
+
+export interface Discovery {
+  integrity: string;
+  discover(server: ServerSnapshot, signal: AbortSignal): Promise<string[]>;
+}
+export function demoEndpoint(server: ServerSnapshot) {
+  if (server.transport === 'https') return ['https://search.invalid/mcp', 'https://catalog.invalid/mcp'].includes(server.target) &&
+    !server.environment.length && !server.args.length;
+  return server.target === 'flow-search' && !server.credentials &&
+    (!server.args.length || (server.args.length === 2 && server.args[0] === '--collection' &&
+      ['billing', 'catalog'].includes(server.args[1]!))) && server.environment.every(item => item.name === 'FLOW_DEMO_KEY');
+}
+const supportedTool = (name: string) => name === 'search' || name === 'add_comment';
+function declaration(input: ServerSource, integrity?: string) {
+  const { name, value, origin } = input;
+  const { flow } = value;
+  const options = {
+    name, origin, requested: value.enabled_tools ?? null, disabled: value.disabled_tools ?? [],
+    ask: flow?.ask ?? [], roles: flow?.agents ?? [], projects: flow?.projects ?? [], workflows: flow?.workflows ?? [],
+    credentials: flow?.token,
+  };
+  if ('url' in value) {
+    const url = new URL(value.url);
+    if (url.search || url.hash || url.username || url.password) throw new Error('Unreviewable URL');
+    return serverSnapshot.parse({ ...options, transport: 'https', target: value.url, args: [], environment: [], scripts: [] });
+  }
+  if (!/^[A-Za-z0-9][a-zA-Z0-9_.-]{0,63}$/.test(value.command)) throw new Error('Unreviewable program');
+  const environment = Object.entries(value.env ?? {}).map(([key, ref]) => ({ name: key, ref: secretRef.parse(ref) }));
+  return serverSnapshot.parse({ ...options, transport: 'stdio', target: value.command, args: value.args ?? [], environment,
+    scripts: value.command === 'flow-search' && integrity ? [{ path: 'flow-search.cjs', digest: integrity }] : [] });
+}
+function strings(value: unknown): string[] {
+  return typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [];
+}
+
+export function serverTrust(home: string, db: Storage, owner: (generation?: number) => string | undefined,
+  redactor: Redactor, changed: () => void, connector?: Discovery) {
+  const root = pinnedDirectory(home);
+  const inFlight = new Map<string, AbortController>();
+  function scan(user: string) {
+    const integrity = connector?.integrity;
+    const store = db.confirmations(user, 'mcp');
+    const sources = readServerSources(home, redactor.containsSecret, { kind: 'user' }, root);
+    const errors: SourceIssue[] = [...sources.errors];
+    const valid: { path: string; digest: string; server: ServerSnapshot; usable: boolean }[] = [];
+    for (const source of sources.entries) {
+      const { path, name } = source;
+      try {
+        if (sources.entries.filter(row => row.name === name).length !== 1) throw new Error('Duplicate server');
+        const server = declaration(source, integrity);
+        if (strings(server).some(value => redactor.containsSecret(secretRef.safeParse(value).success ? value.slice(9, -1) : value))) throw new Error('Unsafe fields');
+        const usable = demoEndpoint(server) &&
+          [...(server.requested ?? []), ...server.disabled, ...server.ask].every(supportedTool);
+        if (!usable) {
+          // Never echo unknown argv, environment contents or addresses to a web view.
+          server.target = 'Источник вне учебного каталога';
+          server.args = []; server.credentials = undefined; server.environment = []; server.scripts = [];
+        }
+        valid.push({ path, digest: sourceDigest(JSON.stringify([source.fingerprint, server, integrity])), server, usable });
+      } catch {
+        errors.push({ path, retained: false, line: 1, message: 'Проверьте имя, права и набор инструментов. Имена серверов должны различаться.' });
+      }
+    }
+    store.observe(valid);
+    const items = valid.map<ServerCard>(({ path, server, usable }) => {
+      const entry = store.read(path)!;
+      const known = server.requested ?? entry.inventory;
+      const tools = known?.filter(tool => !server.disabled.includes(tool)) ?? [];
+      const status = !usable || (known && (!tools.length || !tools.every(supportedTool))) ? 'unsupported' :
+        !known ? 'unknown' : entry.approved ? 'approved' : entry.revoked ? 'revoked' : 'pending';
+      return serverCard.parse({ ...entry.ref, status, server, tools });
+    });
+    for (const error of errors) error.retained = !!store.read(error.path);
+    return serverDirectory.parse({ items, errors });
+  }
+  function current(generation: number) {
+    const user = owner(generation);
+    if (!user || db.runs.mode !== 'replay') throw new Error('MCP unavailable');
+    return user;
+  }
+  function peek(input: ServerDecision) {
+    const user = current(input.generation);
+    const card = scan(user).items.find(item => item.path === input.path);
+    if (!card || card.revision !== input.revision || card.digest !== input.digest)
+      throw new Error('Server changed');
+    return { card, user };
+  }
+  async function decide(input: ServerDecision) {
+    const { user, card } = peek(input);
+    const { action, path, digest } = input;
+    let revision = input.revision;
+    const controller = new AbortController();
+    if (inFlight.has(path)) throw new Error('Review busy');
+    inFlight.set(path, controller);
+    try {
+      let inventory: string[] | undefined;
+      if (action === 'discover') {
+        if (card.status !== 'unknown' || !connector) throw new Error('Discovery disabled');
+        // Spend the one-use decision before crossing the process boundary.
+        db.confirmations(user, 'mcp').decide({ path, revision, digest }, 'inspect');
+        revision++;
+        inventory = await connector.discover(card.server, controller.signal);
+        if (!inventory.length || inventory.some(name => !supportedTool(name)) || new Set(inventory).size !== inventory.length ||
+            peek({ ...input, revision }).user !== user) throw new Error('Untrusted inventory');
+      } else if (action === 'approve' ? !['pending', 'revoked'].includes(card.status) : card.status !== 'approved') {
+        throw new Error('Invalid decision');
+      }
+      controller.signal.throwIfAborted();
+      db.confirmations(user, 'mcp').decide({ path, revision, digest }, action, inventory);
+      return scan(user);
+    } finally {
+      if (inFlight.get(path) === controller) {
+        inFlight.delete(path);
+        changed();
+      }
+    }
+  }
+  const handlers: Handlers = {
+    'mcp.list': ({ generation }) => scan(current(generation)),
+    'mcp.review': decide,
+  };
+  function cancel() {
+    for (const item of inFlight.values()) item.abort();
+    inFlight.clear();
+  }
+  function refresh() {
+    cancel();
+    const user = owner();
+    if (user && db.runs.mode === 'replay') scan(user);
+    changed();
+  }
+  return { handlers, refresh, scan, cancel, close: cancel };
+}
+export type ServerTrust = ReturnType<typeof serverTrust>;

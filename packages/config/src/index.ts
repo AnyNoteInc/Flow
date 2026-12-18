@@ -1,8 +1,9 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
+import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { watch } from 'chokidar';
-import type { ConfigReport } from '@flow/shared';
+import { credentialLiteral, type ConfigReport } from '@flow/shared';
 import { issueWorkflowPath } from './workflows.js';
 import { prepareHome, sources } from './home.js';
 import { errorLine, parseFile } from './parser.js';
@@ -11,6 +12,7 @@ type Loaded = ReturnType<typeof parseFile>;
 type Issue = ConfigReport['errors'][number];
 
 function scan(home: string, previous: ReadonlyMap<string, Loaded>) {
+  const pendingChanges = new Map<string, string>();
   const active = new Map<string, Loaded>();
   const pending: string[] = [];
   const errors: Issue[] = [];
@@ -21,8 +23,12 @@ function scan(home: string, previous: ReadonlyMap<string, Loaded>) {
       const stats = lstatSync(absolute);
       const limit = path === issueWorkflowPath ? 65536 : 4 * 1024 * 1024;
       if (!stats.isFile() || stats.nlink !== 1 || stats.size > limit) throw new Error('Invalid file');
-      const value = parseFile(path, readFileSync(absolute, 'utf8'));
-      if (requiresTrust) pending.push(path);
+      const content = readFileSync(absolute, 'utf8');
+      const value = parseFile(path, content);
+      if (requiresTrust) {
+        pendingChanges.set(path, createHash('sha256').update([stats.dev, stats.ino, stats.birthtimeMs, content].join('/')).digest('hex'));
+        pending.push(path);
+      }
       else active.set(path, value);
     } catch (error) {
       const fallback = previous.get(path);
@@ -41,7 +47,7 @@ function scan(home: string, previous: ReadonlyMap<string, Loaded>) {
     if (!lstatSync(home).isDirectory()) throw new Error('Invalid home');
   } catch {
     errors.push({ path: '.', message: 'Папка «Потока» недоступна.' });
-    return { active, report: { loaded: [], pending, errors } as ConfigReport };
+    return { active, pendingChanges, report: { loaded: [], pending, errors } as ConfigReport };
   }
 
   read('AGENTS.md');
@@ -62,7 +68,7 @@ function scan(home: string, previous: ReadonlyMap<string, Loaded>) {
             read(path + '/SKILL.md', scripts);
           }
         } else if (dir === 'agents' && path.endsWith('.md')) read(path);
-        else if (dir === 'mcp' && path.endsWith('.toml')) read(path, true);
+        else if (dir === 'mcp' && path.toLowerCase().endsWith('.toml')) read(path, true);
         else if (dir === 'workflows' && path.endsWith('.json')) read(path);
       }
     } catch {
@@ -70,10 +76,10 @@ function scan(home: string, previous: ReadonlyMap<string, Loaded>) {
     }
   }
   const report: ConfigReport = { loaded: [...active.keys()].sort(), pending: pending.sort(), errors };
-  return { active, report };
+  return { active, pendingChanges, report };
 }
 
-export function createConfigService(home: string, onChange: () => void) {
+export function createConfigService(home: string, onChange: () => void, sensitive: (path: string) => boolean = credentialLiteral) {
   prepareHome(home);
   let current = scan(home, new Map());
   let timer: NodeJS.Timeout | undefined;
@@ -109,7 +115,14 @@ export function createConfigService(home: string, onChange: () => void) {
   });
 
   return {
-    report: () => structuredClone(current.report),
+    report(): ConfigReport {
+      const value = structuredClone(current.report);
+      const visible = (path: string) => !sensitive(path) && !path.split('/').some(part => sensitive(part));
+      value.loaded = value.loaded.filter(visible);
+      value.pending = value.pending.filter(visible);
+      for (const issue of value.errors) if (!visible(issue.path)) issue.path = '.';
+      return value;
+    },
     get: (path: string) => structuredClone(current.active.get(path)),
     async close() {
       closed = true;
@@ -130,3 +143,5 @@ export * from './sample-project.js';
 export { settingsDirectory, writeGroupExport } from './group-export.js';
 
 export * from './training-project.js';
+
+export * from './server-sources.js';
