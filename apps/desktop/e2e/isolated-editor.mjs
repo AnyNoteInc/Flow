@@ -6,7 +6,7 @@ import test from 'node:test';
 import { launch } from './support/launch.mjs';
 
 test('stock n8n edits one inactive copy and returns a reviewable diff to the original revision', { timeout: 210_000 }, async () => {
-  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-editor-e2e-'));
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-editor-'));
   let desktop;
   try {
     desktop = await launch(home, { engine: true });
