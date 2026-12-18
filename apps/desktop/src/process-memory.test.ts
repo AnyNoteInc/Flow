@@ -1,0 +1,100 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createRedactor } from '@flow/logging';
+import { openStorage, type Storage } from '@flow/db';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { processMemories } from './process-memory';
+
+let db: Storage;
+let home: string;
+const owner = 'a'.repeat(64);
+const other = 'b'.repeat(64);
+const scope = { kind: 'workflow', key: 'digest' } as const;
+const origin = { kind: 'manual', scope } as const;
+const text = 'Сроки идут в начале сообщения.';
+const generation = 1;
+beforeEach(async () => {
+  home = mkdtempSync(join(tmpdir(), 'flow-candidates-'));
+  for (const dir of ['state', 'backups', 'memory/repos', 'memory/workflows', 'memory/agents'])
+    mkdirSync(join(home, dir), { recursive: true });
+  db = await openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
+});
+afterEach(() => { vi.restoreAllMocks(); db.close(); rmSync(home, { recursive: true, force: true }); });
+function fixture() {
+  let user = owner;
+  const redactor = createRedactor();
+  const logs = { query: vi.fn().mockResolvedValue([]) };
+  const service = processMemories(home, db, { owner: () => user }, redactor, logs, vi.fn());
+  return { ...service, redactor, logs, switchOwner() { user = other; } };
+}
+it('guards metadata, attribution, account changes and the immutable receipt timestamp on retry', async () => {
+  const test = fixture();
+  const flow = test.session();
+  test.redactor.protect('demo-private');
+  await expect(flow.suggest({ generation, origin: { kind: 'manual', scope: { ...scope, key: 'demo-private' } }, text })).rejects.toThrow();
+  expect(flow.cards()).toEqual([]);
+  expect(readdirSync(join(home, 'memory/workflows'))).toEqual([]);
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-01-01T01:00:00Z'));
+  await flow.suggest({ generation, origin, text });
+  const { id, digest, version } = flow.cards()[0]!;
+  const choice = { id, digest, version, decision: 'approve' as const };
+  clock.mockReturnValue(Date.parse('2026-01-02T01:00:00Z'));
+  vi.spyOn(flow.index.inbox, 'finish').mockImplementationOnce(() => { throw new Error('Interrupted'); });
+  expect(() => flow.decide(choice)).toThrow('Interrupted');
+  clock.mockReturnValue(Date.parse('2026-01-03T01:00:00Z'));
+  expect(flow.decide(choice)).toBe('accepted');
+  expect(() => db.memory(other).inbox.approvedAt(id, version, digest)).toThrow();
+  expect(flow.library.list().items[0]?.entry.confirmedAt).toBe('2026-01-02T01:00:00.000Z');
+  expect(readFileSync(join(home, 'memory/workflows/digest.md'), 'utf8').split(text)).toHaveLength(2);
+  db.activity.refresh('UTC');
+  const day = db.activity.day({ date: '2026-01-02', who: 'me' });
+  expect(day.items.some(item => item.kind === 'approve')).toBe(true);
+  expect(JSON.stringify(day)).not.toContain(id);
+  test.switchOwner();
+  expect(() => test.session()).toThrow();
+  expect(() => flow.library.list()).toThrow();
+});
+it('checks stored step, chat and log content without trusting renderer claims', async () => {
+  const test = fixture();
+  const flow = test.session();
+  const input = { source: 'sentry' as const, key: randomUUID(), project: 'billing', title: 'PAY-241', time: new Date().toISOString() };
+  const { id: run } = db.runs.enqueue('sentry-fix', input).run;
+  db.runs.claim(1, ['sentry-fix']);
+  const step = db.runs.begin(run, 'develop');
+  db.runs.complete(step.id, { summary: text });
+  const fromStep = { kind: 'step' as const, run, step: step.id };
+  await expect(flow.suggest({ generation, origin: fromStep, text: 'Подмена' })).rejects.toThrow();
+  expect(await flow.suggest({ generation, origin: fromStep, text })).toBe('pending');
+  const log = { kind: 'log' as const, run, seq: 4, session: randomUUID() };
+  await expect(flow.suggest({ generation, origin: log, text })).rejects.toThrow();
+  test.logs.query.mockResolvedValue([{ ...log, msg: 'Проверен заказ.' }]);
+  await expect(flow.suggest({ generation, origin: log, text })).rejects.toThrow();
+  expect(await flow.suggest({ generation, origin: log, text: 'Проверен заказ.' })).toBe('pending');
+  const version = { revision: 1, digest: owner };
+  for (const [account, message] of [[owner, 'Первое'], [owner, 'Второе'], [other, 'Чужое']] as const) {
+    const { id } = db.chats.reserve(account, randomUUID(), randomUUID(), { kind: 'process', id: 'digest', version }, message);
+    db.runs.enqueue('digest', { ...input, source: 'chat', key: id, project: 'billing-api' }, 0, version, { id });
+    const request = { generation, origin: { kind: 'chat' as const, run: id }, text: message };
+    await expect(flow.suggest({ ...request, text: 'Другая строка' })).rejects.toThrow();
+    if (account === owner) expect(await flow.suggest(request)).toBe('pending');
+    else await expect(flow.suggest(request)).rejects.toThrow();
+  }
+  expect(flow.cards().map(item => item.proposal.text).sort()).toEqual([text, 'Проверен заказ.', 'Первое', 'Второе'].sort());
+});
+
+
+it('does not adopt a changed pin as part of a recovered approval', async () => {
+  const flow = fixture().session();
+  await flow.suggest({ generation, origin, text });
+  const { id, version, digest } = flow.cards()[0]!;
+  const choice = { id, version, digest, decision: 'approve' as const };
+  vi.spyOn(flow.index.inbox, 'finish').mockImplementationOnce(() => { throw new Error('Interrupted'); });
+  expect(() => flow.decide(choice)).toThrow('Interrupted');
+  const file = join(home, 'memory/workflows/digest.md');
+  const modified = readFileSync(file, 'utf8').replace(' -->', ' pin:1 -->');
+  writeFileSync(file, modified);
+  expect(flow.decide(choice)).toBe('conflict');
+  expect(readFileSync(file, 'utf8')).toBe(modified);
+});

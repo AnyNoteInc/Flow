@@ -1,3 +1,4 @@
+import { Remember } from './memory-review'
 import { useEffect, useState } from 'react'
 import { Button, Card, Chip, Field } from '@flow/design-system'
 import type { LogLine, LogSource, WorkflowSummary } from '@flow/shared'
@@ -46,6 +47,7 @@ function EventRow({ line, inThread }: { line: LogLine; inThread: boolean }) {
     <div className="log-summary">
       {link ? <a href={link} className="log-event">{line.msg}<ArrowRight size={16} /></a> : <strong>{line.msg}</strong>}
       <code>{line.source} · {line.event}</code>
+      {line.run && line.seq && <Remember origin={{ kind: 'log', run: line.run, seq: line.seq, session: line.session }} text={line.msg} />}
       {typeof card === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(card) &&
         <a className="thread-link" href={'#/inbox?item=' + card}>Решение во «Входящих»</a>}
       {line.thread && !inThread && <a className="thread-link" href={'#/logs?thread=' + line.thread}>

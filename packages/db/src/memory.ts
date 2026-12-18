@@ -1,3 +1,4 @@
+import { memoryInbox } from './memory-inbox.js';
 import type Database from 'better-sqlite3';
 import {
   defaultProcessMemory, digest, indexedMemory, memoryDocument, memoryId, memoryUsage,
@@ -87,6 +88,6 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
       return db.prepare('SELECT DISTINCT id FROM runtime.memory_usage WHERE ' + where + ' AND run_id=? ORDER BY id')
         .pluck().all(owner, mode, runId.parse(run)).map(value => memoryId.parse(value));
     }
-    return { bound, claim, settings, configure, rebuild, get, list, record, used };
+    return { inbox: memoryInbox(db, owner, mode), bound, claim, settings, configure, rebuild, get, list, record, used };
   };
 }

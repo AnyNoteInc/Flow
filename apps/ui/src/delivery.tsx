@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Chip } from '@flow/design-system'
-import type { Delivery, RequestResult } from '@flow/shared'
+import type { Delivery, MemoryProposal, RequestResult } from '@flow/shared'
 import { ArrowRight, GitBranch, MessagesSquare } from './icons'
 import './delivery.css'
 
@@ -27,7 +27,7 @@ export function DeliveryResult({ result, runId }: { result: Delivery; runId?: st
   </section>
 }
 
-export function Drafts() {
+export function Drafts({ memory = [] }: { memory?: MemoryProposal[] }) {
   const [items, setItems] = useState<RequestResult<'inbox.drafts'>>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -48,10 +48,13 @@ export function Drafts() {
   }, [])
   if (failed) return <p className="inbox-notice" role="alert">Не удалось загрузить черновики.</p>
   if (!items) return <p className="inbox-notice">Загружаем…</p>
-  if (!items.length) return <div className="empty">
+  if (!items.length && !memory.length) return <div className="empty">
     <div className="empty-art"><MessagesSquare size={46} /></div>
     <h2>Новых сообщений нет</h2><p>Здесь появятся черновики ответов после одобрения изменений.</p>
   </div>
-  return <div className="drafts">{items.map(({ result, runId }) =>
+  return <div className="drafts">{memory.map((proposal, i) => <article className="decision-card" key={i}>
+    <h3>Черновик MR · {'key' in proposal.scope && proposal.scope.key}</h3>
+    <code>.flow/memory.md</code><p>+ {proposal.text}</p><Chip>Не отправлен</Chip>
+  </article>)}{items.map(({ result, runId }) =>
     <DeliveryResult key={runId} result={result} runId={runId} />)}</div>
 }

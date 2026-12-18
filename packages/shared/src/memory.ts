@@ -18,6 +18,7 @@ export const memorySource = z.strictObject({
   kind: z.enum(['run', 'step', 'inbox', 'chat', 'log', 'file', 'mail', 'cleanup']),
   id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/).refine(safe),
   external: z.enum(['yes', 'no', 'unknown']),
+  step: z.uuid().optional(), session: z.uuid().optional(), seq: z.int().positive().optional(),
   repo: workflowKey.optional(),
   internal: z.boolean(),
 }).refine(value => !value.internal || !!value.repo);
@@ -66,3 +67,25 @@ export type ProcessMemorySettings = z.infer<typeof processMemorySettings>;
 export function scopeName(scope: MemoryScope): string {
   return 'key' in scope ? scope.kind + ':' + scope.key : scope.kind;
 }
+
+
+export const memorySession = z.strictObject({ generation: z.int().nonnegative() });
+const origin = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('chat'), run: z.uuid() }),
+  z.strictObject({ kind: z.literal('manual'), scope: memoryScope }),
+  z.strictObject({ kind: z.literal('step'), run: z.uuid(), step: z.uuid() }),
+  z.strictObject({ kind: z.literal('log'), run: z.uuid(), session: z.uuid(), seq: z.int().positive() }),
+]);
+export const suggestMemory = memorySession.extend({ origin, text: memoryText });
+export const memoryCard = memoryCandidate.extend({
+  kind: z.literal('memory'), status: z.enum(['pending', 'applying']),
+});
+export const memoryDecision = z.strictObject({
+  id: z.uuid(), version: z.int().positive(), digest,
+  decision: z.enum(['approve', 'reject', 'edit']), text: memoryText.optional(),
+}).refine(value => (value.decision === 'edit') === (value.text !== undefined));
+export const memoryOutcome = z.enum(['pending', 'accepted', 'rejected', 'draft', 'duplicate', 'conflict']);
+export type SuggestMemory = z.infer<typeof suggestMemory>;
+export type MemoryCard = z.infer<typeof memoryCard>;
+export type MemoryDecision = z.infer<typeof memoryDecision>;
+export type MemoryOutcome = z.infer<typeof memoryOutcome>;

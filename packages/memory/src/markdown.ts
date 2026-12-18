@@ -16,7 +16,7 @@ function parseLine(scope: MemoryScope, line: string) {
   for (const token of extra!.trim().split(/\s+/).filter(Boolean)) {
     const split = token.indexOf(':');
     const key = token.slice(0, split);
-    if (split < 1 || metadata.has(key) || !['type', 'external', 'repo', 'internal', 'pin', 'until'].includes(key))
+    if (split < 1 || metadata.has(key) || !['type', 'external', 'repo', 'internal', 'pin', 'until', 'step', 'session', 'seq'].includes(key))
       throw new Error('Unknown memory metadata');
     metadata.set(key, token.slice(split + 1));
   }
@@ -31,7 +31,8 @@ function parseLine(scope: MemoryScope, line: string) {
     category: metadata.get('type') ?? 'lesson', confirmedBy,
     confirmedAt: day.test(time!) ? time + 'T00:00:00.000Z' : time,
     source: { kind, id: source, external: metadata.get('external') ?? 'unknown',
-      internal: flag('internal'), repo: metadata.get('repo') },
+      internal: flag('internal'), repo: metadata.get('repo'), step: metadata.get('step'),
+      session: metadata.get('session'), seq: metadata.has('seq') ? Number(metadata.get('seq')) : undefined },
     pinned: flag('pin'), expiresAt: metadata.get('until') ?? null,
   });
 }
@@ -40,7 +41,8 @@ function render(entry: MemoryEntry) {
   const { text, id, source, by, confirmedBy, confirmedAt, category, pinned, expiresAt } = entry;
   return text + ' <!-- ' + [
     'id:' + id, 'src:' + source.kind + '/' + source.id, 'by:' + by, 'ok:' + confirmedBy, confirmedAt,
-    'type:' + category, 'external:' + source.external, source.repo && 'repo:' + source.repo,
+    'type:' + category, source.step && 'step:' + source.step, source.session && 'session:' + source.session,
+    source.seq && 'seq:' + source.seq, 'external:' + source.external, source.repo && 'repo:' + source.repo,
     source.internal && 'internal:1', pinned && 'pin:1', expiresAt && 'until:' + expiresAt,
   ].filter(Boolean).join(' ') + ' -->';
 }

@@ -56,6 +56,7 @@ export function memoryLibrary(options: LibraryOptions) {
     if (identity.ino !== now.ino || identity.dev !== now.dev) throw new Error('Replaced library');
   }
   function permitted(scope: MemoryScope) {
+    if (options.sensitive(JSON.stringify(scope))) return false;
     return (scope.kind !== 'repo' && scope.kind !== 'team') || options.project(scope.key);
   }
   function visible(entry: MemoryEntry) {
@@ -76,7 +77,7 @@ export function memoryLibrary(options: LibraryOptions) {
     const path = file(scope);
     const data = read(path);
     const parsed = parseMarkdown(scope, data);
-    if (parsed.document.entries.some(entry => options.sensitive(entry.text))) throw new Error('Unsafe note');
+    if (parsed.document.entries.some(entry => options.sensitive(JSON.stringify(entry)) || options.sensitive(entry.text))) throw new Error('Unsafe note');
     return { ...parsed, path, data };
   }
   function refresh() {
@@ -137,7 +138,7 @@ export function memoryLibrary(options: LibraryOptions) {
     if (old && !visible(old)) throw new Error('Недоступная запись.');
     const entry = input && memoryEntry.parse(input);
     if (entry && (entry.id !== id || scopeName(entry.scope) !== scopeName(scope) || !visible(entry) ||
-      options.sensitive(entry.text))) throw new Error('Invalid memory entry');
+      options.sensitive(JSON.stringify(entry)) || options.sensitive(entry.text))) throw new Error('Invalid memory entry');
     const errors = refresh();
     if (errors.includes(scopeName(scope)) || (!old && options.index.list().some(item => item.entry.id === id)))
       throw new Error('Duplicate or invalid memory entry');

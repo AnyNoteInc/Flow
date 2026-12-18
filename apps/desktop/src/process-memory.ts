@@ -1,0 +1,144 @@
+import { lstatSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { memoryLibrary } from '@flow/memory';
+import {
+  memoryEntry, memoryProposal, memoryText, type MemoryCard, type MemoryDecision, type MemoryOutcome,
+  type MemoryProposal, type MemoryScope, type SuggestMemory,
+} from '@flow/shared';
+import type { Storage } from '@flow/db';
+import type { Redactor, SessionLogger } from '@flow/logging';
+import { localProject } from './access';
+import type { Handlers } from './gateway';
+
+type Account = { owner(expected?: number): string | undefined };
+type Index = ReturnType<Storage['memory']>;
+
+function emptyLibrary(home: string) {
+  const root = join(home, 'memory');
+  return ['', 'agents', 'workflows', 'repos'].every(name => {
+    const folder = join(root, name);
+    return lstatSync(folder).isDirectory() && !readdirSync(folder).some(file => /\.md$/i.test(file));
+  });
+}
+export function processMemories(home: string, db: Storage, account: Account, redactor: Redactor, logs: Pick<SessionLogger, 'query'>, changed: () => void) {
+  let active: ReturnType<typeof create> | undefined;
+  const sensitive = (text: string) => redactor.containsSecret(text);
+  const project = (key: string) => key === localProject.id && db.access.repo(key);
+  function allowed(scope: MemoryScope) {
+    return scope.kind !== 'repo' && scope.kind !== 'team' || project(scope.key);
+  }
+  function safe(input: MemoryProposal) {
+    return !input.source.internal && (!input.source.repo || project(input.source.repo)) &&
+      allowed(input.scope) && !sensitive(JSON.stringify(input));
+  }
+  function create(owner: string, index: Index) {
+    if (!index.bound() && emptyLibrary(home)) index.claim();
+    if (!index.bound()) throw new Error('Память принадлежит другому профилю.');
+    const current = () => account.owner() === owner;
+    const library = memoryLibrary({ home, index, current, sensitive, project });
+    // Until a checkout exists a team proposal is a first-file MR draft.
+    function snapshot(scope: MemoryScope) {
+      if (scope.kind === 'team' && allowed(scope)) return { scope, entries: [], revision: null };
+      return library.snapshot(scope);
+    }
+    function apply(card: MemoryCard): MemoryOutcome {
+      if (!current() || !safe(card.proposal) || card.status !== 'applying') throw new Error('Нет доступа к памяти.');
+      const { scope } = card.proposal;
+      const confirmedAt = index.inbox.approvedAt(card.id, card.version, card.digest);
+      const document = snapshot(scope);
+      if (scope.kind === 'team') {
+        const valid = document.revision === card.fileRevision;
+        index.inbox.finish(card.id, valid);
+        return valid ? 'draft' : 'conflict';
+      }
+      const id = card.target?.id ?? 'm-' + card.id;
+      const previous = document.entries.find(item => item.id === id);
+      const entry = card.target?.operation === 'forget' ? null : memoryEntry.parse({
+        ...card.proposal, id, confirmedBy: 'user', confirmedAt,
+        pinned: card.target ? previous?.pinned ?? false : false, expiresAt: card.target ? previous?.expiresAt ?? null : null,
+      });
+      // A power loss can leave the file committed but the index and receipt
+      // unfinished. Reconcile only the exact approved contents.
+      if (document.revision === card.fileRevision) {
+        if (card.target ? previous?.text !== card.target.before : !!previous) throw new Error('Different entry');
+        library.change(scope, card.fileRevision, id, entry);
+      } else if (entry ? !previous || !isDeepStrictEqual(JSON.parse(JSON.stringify(previous)), JSON.parse(JSON.stringify(entry))) : !!previous) {
+        index.inbox.finish(card.id, false);
+        return 'conflict';
+      } else library.refresh();
+      index.inbox.finish(card.id, true);
+      return 'accepted';
+    }
+    function decide(command: MemoryDecision): MemoryOutcome {
+      const card = index.inbox.get(command.id);
+      if (!current() || !safe(card.proposal) || sensitive(command.text ?? '')) throw new Error('Нет доступа к памяти.');
+      if (card.status === 'applying') {
+        if (card.digest !== command.digest || card.version !== command.version || command.decision !== 'approve')
+          throw new Error('Different receipt');
+        return apply(card);
+      }
+      const file = command.decision === 'reject' ? null : snapshot(card.proposal.scope);
+      const result = index.inbox.decide(command, file?.revision ?? null);
+      if (result === 'duplicate' || result === 'conflict') return result;
+      if (result === 'reject') return 'rejected';
+      if (result === 'edit') return 'pending';
+      return apply(index.inbox.get(card.id));
+    }
+    function propose(input: MemoryProposal, reason: string): MemoryOutcome {
+      const parsed = memoryProposal.parse(input);
+      if (!current() || !safe(parsed) || sensitive(reason)) throw new Error('Недопустимая заметка.');
+      const file = snapshot(parsed.scope);
+      if (file.entries.some(entry => entry.text === parsed.text)) return 'duplicate';
+      const card = index.inbox.propose({ proposal: parsed, reason: memoryText.parse(reason), fileRevision: file.revision });
+      if (card) changed();
+      return card ? 'pending' : 'duplicate';
+    }
+    async function suggest({ origin, text, generation }: SuggestMemory) {
+      if (origin.kind === 'manual') return propose({ text, by: 'user', category: 'lesson', scope: origin.scope,
+        source: { kind: 'chat', id: 'manual', internal: false, external: 'unknown' } }, 'Вы предложили сохранить эту заметку.');
+      const run = db.runs.detail(origin.run);
+      const normalize = (value?: string | null) => value?.trim().replace(/\s+/g, ' ');
+      if (run.event.source === 'chat') {
+        const original = db.chats.input(run.id, owner);
+        if (origin.kind === 'chat' && normalize(original) !== text) throw new Error('Wrong message');
+      } else if (origin.kind === 'chat') throw new Error('Missing conversation');
+      if (origin.kind === 'step') {
+        const step = run.steps.find(item => item.id === origin.step && item.status === 'completed');
+        if (!step || normalize(step.summary) !== text) throw new Error('Unknown step');
+      } else if (origin.kind === 'log') {
+        const [line] = await logs.query({ source: origin.session, run: run.id, seq: origin.seq });
+        if (!line || line.session !== origin.session || line.seq !== origin.seq || line.run !== run.id ||
+          normalize(line.msg) !== text || account.owner(generation) !== owner) throw new Error('Unknown log line');
+      }
+      const repo = run.workflowId === 'sentry-fix' ? localProject.id :
+        run.workflowId === 'engine-check' ? undefined : run.event.project;
+      return propose({ text, by: 'user', category: 'lesson', scope: { kind: 'workflow', key: run.workflowId },
+        source: { kind: origin.kind, id: origin.run, external: 'yes', internal: false, repo,
+          ...(origin.kind === 'step' ? { step: origin.step } : origin.kind === 'log' ? { seq: origin.seq, session: origin.session } : {}) } },
+      origin.kind === 'chat' ? 'Ваше сообщение процессу.' : origin.kind === 'step' ? 'Вы выбрали результат шага процесса.' : 'Вы выбрали строку журнала прогона.');
+    }
+    function cards() {
+      if (!current()) return [];
+      return index.inbox.list().filter(card => safe(card.proposal) && !sensitive(card.reason) && !sensitive(card.target?.before ?? ''));
+    }
+    return { owner, current, index, library, propose, suggest, decide, cards };
+  }
+  function session(generation?: number) {
+    const owner = account.owner(generation);
+    if (!owner) throw new Error('Нужен подтверждённый профиль.');
+    if (!active || owner !== active.owner) active = create(owner, db.memory(owner));
+    return active;
+  }
+  const handlers: Handlers = {
+    'memory.suggest': input => session(input.generation).suggest(input),
+    'inbox.memoryDrafts': ({ generation }) => session(generation).index.inbox.drafts().filter(safe),
+    'inbox.memory': ({ generation }) => session(generation).cards(),
+    'inbox.decideMemory': ({ input, generation }) => {
+      try { return session(generation).decide(input); }
+      finally { changed(); }
+    },
+  };
+  return { handlers, session, safe };
+}
+export type ProcessMemories = ReturnType<typeof processMemories>;

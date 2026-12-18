@@ -1,3 +1,4 @@
+import { memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
 import { presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
@@ -301,6 +302,10 @@ export const requests = {
   'config.report': { args: none, result: configReport },
   'config.openFolder': { args: none, result: done },
   'config.trust': { args: byId, result: done },
+  'memory.suggest': { args: z.tuple([suggestMemory]), result: memoryOutcome },
+  'inbox.memory': { args: z.tuple([memorySession]), result: z.array(memoryCard).max(150) },
+  'inbox.decideMemory': { args: z.tuple([memorySession.extend({ input: memoryDecision })]), result: memoryOutcome },
+  'inbox.memoryDrafts': { args: z.tuple([memorySession]), result: z.array(memoryProposal).max(100) },
   'memory.codex.status': { args: none, result: memoryStatus },
   'memory.codex.setForThread': { args: z.tuple([id, z.boolean()]), result: done },
   'memory.codex.reset': { args: none, result: done },
@@ -395,7 +400,7 @@ export const events = {
   'settings.notice': noticeKind,
   'settings.changed': z.strictObject({ group: settingsGroup, patch: settingsValues })
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
-  'memory.changed': z.strictObject({ scope: memoryScope, id }),
+  'memory.changed': done,
   'activity.changed': done,
   'log.append': logLine,
   'schedules.changed': done,

@@ -1,6 +1,7 @@
 import { activityService } from './activity';
 import { prepareWorkspace } from '@flow/engine';
 import { maintenance } from './maintenance';
+import { processMemories } from './process-memory';
 import { localProject } from './access';
 import { preferences, systemPreferences } from './preferences';
 import { defaultPolicy, toolAuthority } from '@flow/mcp';
@@ -304,6 +305,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         disconnect: () => processes?.closeSessionRuns(),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) } : undefined,
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint });
+    const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null));
     processes = await createProcesses(db, logs, publish, redactor, home, agent.workflow, agent.computerStatus, agent.openReplay,
       agent.graphAgent, () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear());
     if (shutdown.exiting()) return;
@@ -312,7 +314,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       home, logs, vault, ...processes.engine,
       publish: status => publish('engine.changed', status),
     });
-    const handlers = { ...createHandlers(db), ...upkeep.handlers, ...activity?.handlers, ...agent.handlers, ...processes.handlers };
+    const handlers = { ...createHandlers(db), ...upkeep.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     dailyBackup = setInterval(() => {
       upkeep?.collect();
       activity?.daily();

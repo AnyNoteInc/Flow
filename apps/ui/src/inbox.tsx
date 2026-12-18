@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
+import { MemoryReview, useMemoryCards } from './memory-review'
 import { useWatches, type WatchData } from './watch-data'
 import { FollowIssue, ObservationCard, ObservationProposal } from './watch-inbox'
 import { CommandReview } from './command-review'
@@ -24,6 +25,7 @@ const runLink = (runId: string) => '#/processes?run=' + encodeURIComponent(runId
 
 export function useInbox() {
   const watches = useWatches()
+  const notes = useMemoryCards(watches.generation)
   const [items, setItems] = useState<(InboxItem | PublicationCard | CommandCard)[]>([])
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(!!window.flow)
@@ -53,9 +55,9 @@ export function useInbox() {
     refreshRuns()
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
   }, [])
-  const all = [...items, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const all = [...items, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   return {
-    watches, failed, runs, loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
+    watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, runs, loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
     history: all.filter(item => item.status !== 'pending' && item.status !== 'applying'),
   }
 }
@@ -273,9 +275,12 @@ export function Inbox({ tab, data, replay, itemId }: {
       </nav>
       {itemId && <p className="inbox-notice"><a href="#/inbox">Все запросы</a></p>}
       {message && <p className="inbox-notice" role="status">{message}</p>}
+      {data.memoryError && <p className="inbox-notice" role="status">Предложения памяти недоступны для этого профиля.</p>}
       {data.failed ? <p className="inbox-notice" role="alert">Не удалось загрузить «Входящие».</p> :
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
-          tab === 'messages' ? <Drafts /> : cards.length > 0 ? cards.map(item => 'proposal' in item ?
+          tab === 'messages' ? <Drafts memory={data.memoryDrafts} /> : cards.length > 0 ? cards.map(item => 'fileRevision' in item ?
+            <MemoryReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
+            'proposal' in item ?
             <ObservationProposal key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
             'hit' in item ?
             <ObservationCard key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :

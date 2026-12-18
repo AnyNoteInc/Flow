@@ -1,3 +1,4 @@
+import { Remember } from './memory-review'
 import { names, states } from './run-labels'
 import { useEffect, useRef, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
@@ -181,6 +182,7 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
             {step.status === 'completed' ? <CheckCircle2 size={22} /> : <CircleDashed size={22} />}
             <div><strong>{names[step.kind]}</strong>
               {step.summary && <p>{step.summary}</p>}
+              {replay && step.status === 'completed' && step.summary && <Remember origin={{ kind: 'step', step: step.id, run: detail.id }} text={step.summary} />}
             </div>
             <time dateTime={step.startedAt}>{time(step.startedAt)}</time>
             <Badge status={step.status} />

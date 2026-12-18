@@ -1,3 +1,4 @@
+import { Remember } from './memory-review'
 import { useEffect, useRef, useState } from 'react'
 import { ChatHistory, RouteSelect, Transcript } from './chat-routes'
 import { ArrowUp, Bot, CheckCircle2, CircleAlert, ExternalLink, MessageSquare, Square, SquarePen } from './icons'
@@ -207,6 +208,7 @@ export function Chat({ account }: AccountControl) {
     catch { if (request === serial.current) setError('cancel') }
   }
   const kind = state.route?.kind ?? 'personal'
+  const lastRun = state.messages.at(-1)?.links?.find(link => link.kind === 'run')
   const watchPrompt = 'Следи за PAY-241 до Done'
   const stopWatching = 'Сними наблюдение за PAY-241'
   const design = 'Подготовь сводку по billing-api'
@@ -250,6 +252,9 @@ export function Chat({ account }: AccountControl) {
           </div>
         </div>}
         <Transcript key={state.generation} generation={state.generation} messages={state.messages} />
+        {state.route?.kind === 'process' && !state.busy && lastRun && state.messages.at(-2)?.role === 'user' &&
+          <Remember key={state.generation + '-' + state.messages.length} generation={state.generation}
+            origin={{ kind: 'chat', run: lastRun.runId }} text={state.messages.at(-2)!.text} />}
 
         {replay && !state.busy && state.messages.at(-1)?.links?.some(link => link.kind === 'draft') &&
           <Button className="chat-follow" variant="tonal" onClick={() => setDraft('Сделай сводку короче')}>Сделай сводку короче</Button>}

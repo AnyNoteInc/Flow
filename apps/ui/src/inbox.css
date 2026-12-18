@@ -137,3 +137,7 @@
 .publication .workflow-report { box-shadow: none; border: 1px solid var(--border-light); }
 
 .command-graph { margin: 4px 0; white-space: pre-wrap; font: 400 13px/20px var(--font-code); }
+
+.remember-action { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--secondary); font: var(--body-small); }
+.remember-action .flow-button { min-height: 32px; padding: 4px 10px; font: var(--label-medium); }
+.decision-draft textarea { width: 100%; font: var(--body-medium); }
