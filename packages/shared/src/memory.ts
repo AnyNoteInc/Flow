@@ -1,0 +1,68 @@
+import { z } from 'zod';
+import { credentialLiteral, decodeEscapes, sensitiveKey } from './sensitive.ts';
+import { digest, workflowKey } from './workflows.ts';
+
+// Scope comes from a closed vocabulary. Filesystem paths and owner identifiers
+// are resolved by the core and never accepted in a renderer payload.
+export const memoryScope = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('user') }),
+  z.strictObject({ kind: z.literal('people') }),
+  ...(['repo', 'agent', 'workflow', 'team'] as const).map(kind =>
+    z.strictObject({ kind: z.literal(kind), key: workflowKey })),
+]);
+export const memoryId = z.string().regex(/^m-[a-z0-9][a-z0-9-]{0,62}$/).refine(value => !credentialLiteral(value));
+const safe = (value: string) => !credentialLiteral(value) && !/[<>\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|\$\{/u.test(value) &&
+  ![...decodeEscapes(value).matchAll(/([\w-]+)["']?\s*[:=]/g)].some(([, key]) => sensitiveKey.test(key!));
+export const memoryText = z.string().min(1).max(1200).refine(value => value.trim() === value && safe(value));
+export const memorySource = z.strictObject({
+  kind: z.enum(['run', 'step', 'inbox', 'chat', 'log', 'file', 'mail', 'cleanup']),
+  id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/).refine(safe),
+  external: z.enum(['yes', 'no', 'unknown']),
+  repo: workflowKey.optional(),
+  internal: z.boolean(),
+}).refine(value => !value.internal || !!value.repo);
+export const memoryProposal = z.strictObject({
+  scope: memoryScope, source: memorySource, by: workflowKey,
+  category: z.enum(['fact', 'lesson', 'preference']), text: memoryText,
+});
+export const memoryEntry = memoryProposal.extend({
+  id: memoryId, confirmedBy: z.enum(['user', 'rule', 'team', 'file']),
+  confirmedAt: z.iso.datetime(), pinned: z.boolean(), expiresAt: z.iso.datetime().nullable(),
+}).refine(entry => entry.confirmedBy !== 'rule' || (entry.category !== 'preference' &&
+  entry.source.external === 'no' && !['people', 'user', 'team'].includes(entry.scope.kind) &&
+  !['mail', 'chat', 'file'].includes(entry.source.kind)));
+export const memoryDocument = z.strictObject({
+  scope: memoryScope, revision: digest.nullable(), entries: z.array(memoryEntry).max(1000),
+}).refine(doc => (doc.revision !== null || !doc.entries.length) &&
+  new Set(doc.entries.map(entry => entry.id)).size === doc.entries.length &&
+  doc.entries.every(entry => scopeName(entry.scope) === scopeName(doc.scope)));
+export const memoryRef = z.strictObject({ id: memoryId, revision: digest });
+export const indexedMemory = z.strictObject({
+  entry: memoryEntry, revision: digest, lastUsed: z.iso.datetime().nullable(),
+});
+export const memoryCandidate = z.strictObject({
+  id: z.uuid(), proposal: memoryProposal, reason: memoryText.max(500),
+  fileRevision: digest.nullable(), version: z.int().positive(), digest, createdAt: z.iso.datetime(),
+  target: z.strictObject({ id: memoryId, operation: z.enum(['replace', 'forget']), before: memoryText }).optional(),
+});
+export const memoryUsage = z.strictObject({ thread: z.uuid(), run: z.uuid(), id: memoryId, revision: digest });
+export const processMemorySettings = z.strictObject({
+  budget: z.int().min(0).max(16_384),
+  automatic: z.array(z.enum(['agent', 'workflow', 'repo'])).max(3).refine(items => new Set(items).size === items.length),
+  cleanup: z.boolean(), weekday: z.int().min(1).max(7), hour: z.int().min(0).max(23),
+});
+export const defaultProcessMemory = processMemorySettings.parse({ budget: 4000, automatic: [], cleanup: true, weekday: 1, hour: 9 });
+export type MemoryScope = z.infer<typeof memoryScope>;
+export type MemorySource = z.infer<typeof memorySource>;
+export type MemoryEntry = z.infer<typeof memoryEntry>;
+export type MemoryRef = z.infer<typeof memoryRef>;
+export type MemoryProposal = z.infer<typeof memoryProposal>;
+export type MemoryDocument = z.infer<typeof memoryDocument>;
+export type MemoryCandidate = z.infer<typeof memoryCandidate>;
+export type IndexedMemory = z.infer<typeof indexedMemory>;
+export type MemoryUsage = z.infer<typeof memoryUsage>;
+export type ProcessMemorySettings = z.infer<typeof processMemorySettings>;
+
+export function scopeName(scope: MemoryScope): string {
+  return 'key' in scope ? scope.kind + ':' + scope.key : scope.kind;
+}
