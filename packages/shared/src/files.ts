@@ -2,12 +2,16 @@ import { z } from 'zod';
 
 const name = z.string().trim().min(1).max(128);
 const text = z.string().trim().min(1);
-const names = z.array(name);
-const secretRef = z.string().regex(/^\$\{secret:[^{}\s]+\}$/u);
+const noRef = (value: string) => !value.includes('${secret:');
+const names = z.array(name.refine(noRef));
+export const secretName = z.string().regex(/^[\p{L}\p{N}_][\p{L}\p{N}_.-]{0,127}$/u);
+export const secretRef = z.string().refine(value =>
+  value.startsWith('${secret:') && value.endsWith('}') && secretName.safeParse(value.slice(9, -1)).success,
+);
 const sensitiveKey = /(?:^|_)(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|AUTHORIZATION|CREDENTIALS?|DSN|DATABASE_URL|PG_URL)$/i;
-const environment = z.record(name, z.string()).refine(values =>
+const environment = z.record(name.refine(noRef), z.string()).refine(values =>
   Object.entries(values).every(([key, value]) =>
-    !sensitiveKey.test(key) || secretRef.safeParse(value).success,
+    (!sensitiveKey.test(key) && noRef(value)) || secretRef.safeParse(value).success,
   ),
 );
 
@@ -35,21 +39,22 @@ const serverOptions = {
 
 const localServer = z.strictObject({
   ...serverOptions,
-  command: text,
-  args: z.array(z.string()).optional(),
+  command: text.refine(noRef),
+  args: z.array(z.string().refine(noRef)).optional(),
   env: environment.optional(),
 });
 const remoteServer = z.strictObject({
   ...serverOptions,
   url: z.httpUrl().refine(value => {
     const url = new URL(value);
-    return !url.username && !url.password;
+    return noRef(value) && !url.username && !url.password &&
+      ![...url.searchParams.keys()].some(key => sensitiveKey.test(key) || /^(key|auth|signature|access_token)$/i.test(key));
   }),
 });
 
 // One server per file. Actual startup is gated by trust in the main process.
 export const serverFile = z.strictObject({
-  mcp_servers: z.record(name, z.union([localServer, remoteServer]))
+  mcp_servers: z.record(name.refine(noRef), z.union([localServer, remoteServer]))
     .refine(servers => Object.keys(servers).length === 1),
 });
 

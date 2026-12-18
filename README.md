@@ -38,7 +38,7 @@ computer_use: false
 | Ресурс | Как пользоваться |
 | --- | --- |
 | [AGENTS.md](AGENTS.md) | Правила разработки, ограничения и вопросы к команде. В корне репозитория хранится инструкция по разработке, в `FLOW_HOME` создаётся отдельная инструкция для будущих тредов приложения |
-| [`$next-task`](.agents/skills/next-task/SKILL.md) | Взять следующую доступную задачу или указать ID, например `$next-task S0-08` |
+| [`$next-task`](.agents/skills/next-task/SKILL.md) | Взять следующую доступную задачу или указать ID, например `$next-task S0-09` |
 | [`$stage-plan`](.agents/skills/stage-plan/SKILL.md) | Подготовить план этапа 2–5 и согласовать его перед разработкой |
 | [Профили Codex](.codex/agents/) | `architecture-reviewer`, `security-reviewer`, `ui-builder`. Используют модель сеанса, без отдельного идентификатора модели в проекте |
 

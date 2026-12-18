@@ -1,0 +1,119 @@
+import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
+import type { AsyncEntry } from '@napi-rs/keyring';
+import type { Redactor } from '@flow/logging';
+import { secretName, secretRef } from '@flow/shared';
+
+type Encryption = Pick<Electron.SafeStorage, 'isAsyncEncryptionAvailable' | 'encryptStringAsync'
+  | 'decryptStringAsync' | 'getSelectedStorageBackend'>;
+type Credential = Pick<AsyncEntry, 'getSecret' | 'setSecret' | 'deleteCredential'>;
+interface Options {
+  encryption: Encryption;
+  entry: (name: string) => Credential;
+  redactor: Redactor;
+  platform?: NodeJS.Platform;
+}
+
+export class SecretError extends Error {
+  constructor(code: 'missing' | 'unavailable' | 'invalid' | 'forbidden') {
+    super(code);
+    this.name = 'SecretError';
+  }
+}
+
+export function createVault({ encryption, entry, redactor, platform = process.platform }: Options) {
+  // Serialize read/rotate/write operations so rotating a key cannot undo a concurrent edit.
+  let previous: Promise<unknown> = Promise.resolve();
+
+  function operation<T>(name: string, action: (credential: Credential) => Promise<T>): Promise<T> {
+    const result = previous.then(async () => {
+      if (!secretName.safeParse(name).success) throw new SecretError('invalid');
+      if (!await encryption.isAsyncEncryptionAvailable()) throw new SecretError('unavailable');
+      if (platform === 'linux' && ['basic_text', 'unknown'].includes(encryption.getSelectedStorageBackend())) {
+        throw new SecretError('unavailable');
+      }
+      return action(entry(name));
+    }).catch(error => {
+      // The platform error can include service names or input. Never forward it.
+      if (error instanceof SecretError) throw error;
+      throw new SecretError('unavailable');
+    });
+    previous = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  async function write(credential: Credential, value: string) {
+    if (!value.length) throw new SecretError('invalid');
+    redactor.protect(value);
+    const cipher = await encryption.encryptStringAsync(value);
+    try {
+      if (!cipher.length) throw new SecretError('unavailable');
+      await credential.setSecret(cipher);
+    } finally { cipher.fill(0); }
+  }
+
+  async function read(credential: Credential) {
+    const raw = await credential.getSecret();
+    if (!raw) throw new SecretError('missing');
+    const cipher = Buffer.from(raw);
+    raw.fill(0);
+    try {
+      const { result, shouldReEncrypt } = await encryption.decryptStringAsync(cipher);
+      if (!result) throw new SecretError('unavailable');
+      redactor.protect(result);
+      if (shouldReEncrypt) await write(credential, result);
+      return result;
+    } finally { cipher.fill(0); }
+  }
+
+  // Validate the entire request before accessing any credential. Snapshot the input
+  // first so it cannot change while waiting for the operating system.
+  async function resolve(input: unknown, allowed: ReadonlySet<string>): Promise<unknown> {
+    const lookups = new Map<string, string>();
+    const unsafeFields = new Set(['command', 'args', 'url', 'enabled_tools', 'disabled_tools', 'agents', 'ask']);
+    function visit(value: unknown, unsafe = false): unknown {
+      if (typeof value === 'string' && value.includes('${secret:')) {
+        if (!secretRef.safeParse(value).success) throw new SecretError('invalid');
+        const name = value.slice(9, -1);
+        if (unsafe || !allowed.has(name)) throw new SecretError('forbidden');
+        if (!lookups.has(name)) lookups.set(name, '');
+        return lookups.get(name) || value;
+      }
+      if (Array.isArray(value)) return value.map(item => visit(item, unsafe));
+      if (value && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).map(([key, field]) => {
+          if (key.includes('${secret:')) throw new SecretError('invalid');
+          return [key, visit(field, unsafe || unsafeFields.has(key))];
+        }));
+      }
+      return value;
+    }
+    const snapshot = visit(input);
+    for (const name of lookups.keys()) lookups.set(name, await operation(name, read));
+    return visit(snapshot);
+  }
+
+  return {
+    async put(name: string, value: string) {
+      await operation(name, credential => write(credential, value));
+      return '${secret:' + name + '}';
+    },
+    drain: () => previous,
+    remove: (name: string) => operation(name, credential => credential.deleteCredential()),
+    resolve,
+  };
+}
+
+export type Vault = ReturnType<typeof createVault>;
+
+export function createSystemVault(home: string, encryption: Encryption, redactor: Redactor) {
+  const id = createHash('sha256').update(home).digest('hex');
+  return createVault({
+    encryption, redactor,
+    entry(name) {
+      // Load the platform addon from the application bundle only, never from FLOW_HOME.
+      const native = createRequire(__filename)('./keyring.node') as { AsyncEntry: typeof AsyncEntry };
+      return new native.AsyncEntry('org.flow.secrets.' + id, name, { linux: { store: 'secret-service' } });
+    },
+  });
+}

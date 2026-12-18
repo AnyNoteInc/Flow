@@ -38,6 +38,7 @@
     "esbuild": "0.28.2",
     "playwright": "1.66.1",
     "@electron/rebuild": "4.2.1",
-    "better-sqlite3": "13.2.0"
+    "better-sqlite3": "13.2.0",
+    "@napi-rs/keyring": "2.1.3"
   }
 }

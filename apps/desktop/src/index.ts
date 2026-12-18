@@ -1,11 +1,12 @@
 import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, session, shell } from 'electron';
 import { createConfigService } from '@flow/config';
-import { createSessionLogger } from '@flow/logging';
+import { createRedactor, createSessionLogger } from '@flow/logging';
 import { openStorage, type Storage } from '@flow/db';
 import { events, type EventChannel, type FlowEvents } from '@flow/shared';
+import { createSystemVault } from './secrets';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
 import { isUiDocument, serveUi, uiResource, uiUrl } from './ui-protocol';
@@ -30,7 +31,10 @@ const config = createConfigService(home, () => {
     data: { loaded: report.loaded.length, pending: report.pending.length, errors: report.errors.length },
   });
 });
+const redactor = createRedactor();
+const vault = createSystemVault(home, safeStorage, redactor);
 const logs = createSessionLogger(home, {
+  redactor,
   deferRetention: true,
   onLine: line => publish('log.append', line),
   onError: () => console.error('Не удалось записать или обработать журнал.'),
@@ -152,7 +156,7 @@ app.once('before-quit', (event) => {
   event.preventDefault();
   clearInterval(dailyBackup);
   logs.log('info', 'core.stop', 'Сеанс завершён');
-  void Promise.allSettled([config.close(), pendingBackup, logs.close()]).then(() => {
+  void Promise.allSettled([config.close(), pendingBackup, vault.drain(), logs.close()]).then(() => {
     storage?.close();
     app.quit();
   });

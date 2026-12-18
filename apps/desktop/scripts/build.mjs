@@ -1,3 +1,4 @@
+import { installKeyring } from './keyring.mjs';
 import { installSqlite } from './sqlite.mjs';
 import { cp, rm } from 'node:fs/promises';
 import { build } from 'esbuild';
@@ -17,3 +18,4 @@ await build({
 await cp('../ui/dist', 'dist/ui', { recursive: true });
 await cp('../../packages/db/migrations', 'dist/migrations', { recursive: true });
 await installSqlite(process.argv.includes('--rebuild-sqlite'));
+await installKeyring();
