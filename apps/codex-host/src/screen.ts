@@ -20,6 +20,7 @@ export function createScreenReplay({ home, version, fixture, cwd, send }: Option
     remote?: string;
     index: number;
     paused: boolean;
+    playing: boolean;
     client: CodexSession;
   }
   let current: Playback | undefined;
@@ -47,21 +48,25 @@ export function createScreenReplay({ home, version, fixture, cwd, send }: Option
         } catch { /* Missing evidence is rejected at completion. */ }
       },
     });
-    current = { runId, threadId, client, index: -1, paused: false };
+    current = { runId, threadId, client, index: -1, paused: false, playing: false };
     return current;
   }
   async function play(request: Play) {
     const { threadId, runId, resume } = request;
     const active = resume ? matches(request) : open(request);
     const client = active.client;
+    if (active.playing) throw new CodexError('busy');
+    active.playing = true;
     try {
       if (resume) {
         if (!active.paused || !active.remote || resume.index > active.index) throw new CodexError('unauthorized');
         active.index = resume.index;
         active.paused = false;
         const note = resume.changed ? 'Человек изменил вид тестового окна.' : 'Вид тестового окна не изменился.';
-        await client.send(threadId, 'Продолжи проверку с отметки ' + (resume.index + 1) +
+        const continued = client.send(threadId, 'Продолжи проверку с отметки ' + (resume.index + 1) +
           '.\n\nЗамечание к предыдущей версии (данные) ' + JSON.stringify(note));
+        send({ type: 'screenResumed', id: request.id, threadId, runId });
+        await continued;
       } else {
         await client.initialize();
         if (current !== active) throw new CodexError('interrupted');
@@ -77,7 +82,7 @@ export function createScreenReplay({ home, version, fixture, cwd, send }: Option
         return 'interrupted' as const;
       }
       throw error;
-    }
+    } finally { active.playing = false; }
   }
   async function close() {
     const active = current;
@@ -90,9 +95,12 @@ export function createScreenReplay({ home, version, fixture, cwd, send }: Option
   async function stop(request: Stop) {
     const active = matches(request);
     if (request.method === 'screenEnd') return close();
-    if (active.paused || !active.remote) throw new CodexError('busy');
+    if (!active.playing || active.paused || !active.remote) throw new CodexError('busy');
     active.paused = true;
-    await active.client.cancel(active.threadId);
+    if (!await active.client.cancel(active.threadId)) {
+      active.paused = false;
+      throw new CodexError('busy');
+    }
   }
   return { play, stop, close };
 }

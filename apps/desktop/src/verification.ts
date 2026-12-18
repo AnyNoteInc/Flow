@@ -8,14 +8,52 @@ import type { ComputerUseStatus, InboxItem, Verification } from '@flow/shared';
 import { isSceneResource, serveScene, shopOrigin, type Scene } from './shop-fixture';
 
 async function isolatedProfile(home: string) {
-  const profile = session.fromPath(await browserProfile(home), { cache: false });
-  profile.setPermissionCheckHandler(() => false);
-  profile.setPermissionRequestHandler((_sender, _permission, callback) => callback(false));
-  profile.setDevicePermissionHandler(() => false);
-  profile.on('will-download', event => event.preventDefault());
-  profile.webRequest.onBeforeRequest(({ url }, callback) => callback({ cancel: !isSceneResource(url) }));
-  profile.protocol.handle('flow', serveScene);
-  return profile;
+  const folder = await browserProfile(home);
+  try {
+    const profile = session.fromPath(folder.path, { cache: false });
+    profile.setPermissionCheckHandler(() => false);
+    profile.setPermissionRequestHandler((_sender, _permission, callback) => callback(false));
+    profile.setDevicePermissionHandler(() => false);
+    profile.on('will-download', event => event.preventDefault());
+    profile.webRequest.onBeforeRequest(({ url }, callback) => callback({ cancel: !isSceneResource(url) }));
+    profile.protocol.handle('flow', serveScene);
+    return {
+      profile,
+      async close() {
+        try {
+          profile.protocol.unhandle('flow');
+          await profile.closeAllConnections();
+          await profile.clearStorageData();
+          profile.flushStorageData();
+        } finally { await folder.close(); }
+      },
+    };
+  } catch (error) {
+    await folder.close();
+    throw error;
+  }
+}
+
+export function replayProfiles(home: string) {
+  let current: ReturnType<typeof isolatedProfile> | undefined;
+  let closed = false;
+  return {
+    async acquire() {
+      if (closed) throw new Error('Profile provider closed');
+      const opened = await (current ??= isolatedProfile(home).catch(error => {
+        current = undefined;
+        throw error;
+      }));
+      if (closed) throw new Error('Profile provider closed');
+      return opened.profile;
+    },
+    async close() {
+      if (closed) return;
+      closed = true;
+      const opened = await current?.catch(() => undefined);
+      await opened?.close();
+    },
+  };
 }
 
 function createReplayWindow(profile: Electron.Session) {
@@ -61,7 +99,7 @@ function skipped(message: string): Verification { return { mode: 'skipped', mess
 export function createVerification(home: string, db: Storage, replay: boolean, status: () => Promise<ComputerUseStatus>,
   playback: ReturnType<typeof createPlayback>, openReplay: OpenReplay) {
   const withScreen = createScreenLock();
-  let profile: ReturnType<typeof isolatedProfile> | undefined;
+  const profiles = replayProfiles(home);
   async function available() {
     if (!replay) return false;
     const current = await status().catch(() => undefined);
@@ -84,7 +122,7 @@ export function createVerification(home: string, db: Storage, replay: boolean, s
     }
     return withScreen(signal, async (): Promise<Verification> => {
       if (!await available()) return skipped('Computer Use недоступен. Проверка в браузере пропущена.');
-      const isolated = await (profile ??= isolatedProfile(home));
+      const isolated = await profiles.acquire();
       signal.throwIfAborted();
       if (!allowed()) throw new Error('Changed permission');
       const window = createReplayWindow(isolated);
@@ -126,5 +164,5 @@ export function createVerification(home: string, db: Storage, replay: boolean, s
       await preview({ id: item.id, version: item.version, digest: item.digest, key: frame.key });
     }
   }
-  return { permission, verify, preview, checkEvidence };
+  return { permission, verify, preview, checkEvidence, close: profiles.close };
 }

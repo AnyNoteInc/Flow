@@ -64,6 +64,7 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('loginUrl'), id, url: z.url({ protocol: /^https$/ }) }),
   z.strictObject({ type: z.literal('workflow'), id, answer: workflowAnswer }),
   z.strictObject({ type: z.literal('screenAction'), ...screenKey, action: screenAction }),
+  z.strictObject({ type: z.literal('screenResumed'), id, ...screenKey }),
   z.strictObject({ type: z.literal('screenResult'), id, ...screenKey, result: z.enum(['done', 'interrupted']) }),
   z.strictObject({ type: z.literal('answer'), id, text: z.string().min(1).max(256_000) }),
   z.strictObject({ type: z.literal('computer'), id, plugin: computerPlugin }),

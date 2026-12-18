@@ -91,6 +91,10 @@ test('requests scoped replay permission, protects the profile and reveals only r
     assert.equal(await page.locator('main').evaluate(main => main.scrollWidth <= main.clientWidth), true);
     assert.equal((await status()).revision, paused.revision);
     await handBack.click();
+    // Request control immediately after the host confirms the continuation.
+    await control.click();
+    await handBack.waitFor();
+    await handBack.click();
     await panel.getByText(/Дважды нажал/).waitFor();
     await control.click();
     await handBack.waitFor();
@@ -100,7 +104,8 @@ test('requests scoped replay permission, protects the profile and reveals only r
     await panel.getByText('Завершено', { exact: true }).waitFor({ timeout: 35_000 });
     const finished = await status();
     assert.equal(finished.threadId, thread);
-    assert.equal(finished.actions.filter(line => line.includes('Управление')).length, 4);
+    assert.equal(finished.actions.filter(line => line.includes('Управление передано')).length, 3);
+    assert.equal(finished.actions.filter(line => line.includes('Управление возвращено')).length, 3);
     assert.ok(finished.actions.at(-1).includes('один заказ'));
     await assert.rejects(page.evaluate(id => window.flow.screen.release(id), revision(paused)));
     await page.getByRole('link', { name: 'Перейти во «Входящие»' }).click();
@@ -134,6 +139,9 @@ test('requests scoped replay permission, protects the profile and reveals only r
     await first.getByRole('button', { name: 'Отклонить' }).click();
     await first.waitFor({ state: 'detached' });
     assert.equal((await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)), 1);
+    await app.close();
+    app = undefined;
+    assert.deepEqual(await readdir(join(home, 'state/browser')), []);
   } finally {
     await app?.close();
     await rm(home, { recursive: true, force: true, maxRetries: 3 });

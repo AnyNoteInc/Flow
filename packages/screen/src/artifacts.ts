@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, open, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { evidence, runId, type Verification } from '@flow/shared';
 
@@ -17,7 +17,22 @@ async function checked(root: string, name: string) {
 
 export async function browserProfile(home: string) {
   const directory = await checked(await checked(home, 'state'), 'browser');
-  return mkdtemp(join(directory, 'replay-'));
+  const path = await mkdtemp(join(directory, 'replay-'));
+  const initial = await lstat(path);
+  let closed = false;
+  return {
+    path,
+    async close() {
+      if (closed) return;
+      await checked(await checked(home, 'state'), 'browser');
+      const current = await lstat(path);
+      if (!current.isDirectory() || initial.dev !== current.dev || initial.ino !== current.ino) {
+        throw new Error('Replaced browser profile');
+      }
+      await rm(path, { recursive: true, force: true, maxRetries: 5 });
+      closed = true;
+    },
+  };
 }
 
 async function pathFor(home: string, run: string, round: number, key: Evidence['key'], create = false) {

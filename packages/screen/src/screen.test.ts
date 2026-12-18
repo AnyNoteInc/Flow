@@ -113,8 +113,9 @@ function playback() {
   const done = player.play(run, thread, window, (_run, _thread, emit, lost) => {
     disconnect = lost;
     return {
-    play: async next => {
+    play: async (next, onResume) => {
       if (next) {
+        onResume?.();
         resumed(next);
         for (const action of recording.slice(1)) emit(action);
         return 'done';
@@ -181,4 +182,105 @@ it('discards partial evidence if saving the second frame fails', async () => {
       .rejects.toThrow();
     expect(await readdir(join(root, 'state/runs', id))).toEqual([]);
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+function edgePlayback() {
+  const run = randomUUID();
+  const thread = randomUUID();
+  const player = createPlayback(vi.fn(), vi.fn());
+  const control = new AbortController();
+  const final = Buffer.concat([png, Buffer.from('final')]);
+  const edited = Buffer.concat([png, Buffer.from('edited')]);
+  const window = {
+    show: vi.fn(), hide: vi.fn(), render: vi.fn(async (scene: string) => scene === 'cart' ? png : final),
+    snapshot: vi.fn(async () => edited),
+  };
+  let emit!: (action: ScreenAction) => void;
+  let finish!: (result: 'interrupted' | 'done') => void;
+  let confirm!: () => void;
+  let confirmPause!: (accepted: boolean) => void;
+  const resume = vi.fn();
+  const done = player.play(run, thread, window, (_id, _thread, action) => {
+    emit = action;
+    return {
+      play(input, ready) {
+        if (input) { resume(input); confirm = ready!; }
+        return new Promise(resolve => { finish = resolve; });
+      },
+      interrupt() { return new Promise(resolve => { confirmPause = resolve; }); },
+      end: vi.fn(async () => {}),
+    };
+  }, control.signal);
+  return { player, window, control, done, final, edited, resume,
+    view: () => player.status(run)!,
+    action: (index: number) => emit(recording[index]!),
+    result: (value: 'done' | 'interrupted') => finish(value),
+    paused: (accepted = true) => confirmPause(accepted),
+    ready: () => confirm(),
+  };
+}
+
+it('allows a newer running frame, drains the final action during pause and saves the human snapshot', async () => {
+  const edge = edgePlayback();
+  edge.action(0);
+  await setImmediate();
+  const earlier = edge.view();
+  edge.action(1);
+  await setImmediate();
+  expect(() => edge.player.takeover({ ...edge.view(), revision: edge.view().revision + 1 })).toThrow();
+  const pause = edge.player.takeover(earlier);
+  edge.action(2);
+  edge.result('interrupted');
+  edge.paused();
+  await pause;
+  expect(edge.view().state).toBe('paused');
+  expect(edge.view().actions).toContain('C');
+  expect(() => edge.player.release(earlier)).toThrow();
+  const release = edge.player.release(edge.view());
+  await setImmediate();
+  expect(edge.view().state).toBe('resuming');
+  await expect(edge.player.takeover(edge.view())).rejects.toThrow();
+  expect(edge.resume).toHaveBeenCalledWith({ index: 2, changed: true });
+  edge.ready();
+  await release;
+  expect(edge.view().state).toBe('running');
+  expect(() => edge.player.takeover(earlier)).toThrow();
+  const repeat = edge.player.takeover(edge.view());
+  edge.paused();
+  edge.result('interrupted');
+  await repeat;
+  const again = edge.player.release(edge.view());
+  await setImmediate();
+  edge.ready();
+  await again;
+  edge.result('done');
+  expect((await edge.done).after).toEqual(edge.edited);
+});
+
+it('never hands off a finished turn and observes a late rejection even after completion', async () => {
+  const edge = edgePlayback();
+  for (const index of [0, 1]) edge.action(index);
+  await setImmediate();
+  const pause = edge.player.takeover(edge.view());
+  edge.action(2);
+  edge.result('done');
+  expect((await edge.done).after).toEqual(edge.final);
+  edge.paused(false);
+  await expect(pause).rejects.toThrow('already completed');
+  expect(edge.window.show).not.toHaveBeenCalled();
+  expect(edge.view().state).toBe('done');
+  edge.control.abort();
+  await setImmediate();
+});
+
+it('settles both promises if the isolated window fails to open after interruption', async () => {
+  const edge = edgePlayback();
+  edge.action(0);
+  await setImmediate();
+  edge.window.show.mockImplementation(() => { throw new Error('Window unavailable'); });
+  const pause = edge.player.takeover(edge.view());
+  edge.result('interrupted');
+  edge.paused();
+  await Promise.all([expect(pause).rejects.toThrow('Window unavailable'), expect(edge.done).rejects.toThrow('Window unavailable')]);
+  expect(edge.player.heldBy()).toBeUndefined();
 });

@@ -212,8 +212,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       template.disconnect();
       const stopping = sentry?.close();
       sentry = undefined;
-      try { await Promise.all([queue.close(), stopping]); }
-      finally { power.close(); await bridge?.close(); }
+      try { await Promise.allSettled([queue.close(), stopping]); }
+      finally {
+        power.close();
+        await Promise.all([checks.close(), bridge?.close()]);
+      }
     },
   };
 }

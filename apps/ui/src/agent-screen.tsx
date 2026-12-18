@@ -32,7 +32,8 @@ export function AgentScreen({ run }: { run: RunDetail }) {
   const { screen, failed } = useScreen(run.id)
   const dialog = useRef<HTMLDialogElement>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<number>()
+  const controlling = useRef(false)
   const last = run.steps.at(-1)
   const proof = [...run.steps].reverse().find(step => ['develop', 'verify'].includes(step.kind))
   const pending = run.status === 'waiting'
@@ -40,15 +41,16 @@ export function AgentScreen({ run }: { run: RunDetail }) {
   const complete = screen?.state === 'done' || screen?.state === 'stopped'
   const image = screen?.frame
   async function control() {
-    if (!window.flow || !screen || busy) return
+    if (!window.flow || !screen || controlling.current || !['running', 'paused'].includes(screen.state)) return
+    controlling.current = true
     setBusy(true)
-    setError(false)
+    setError(undefined)
     try {
       const { runId, threadId, revision } = screen
       const command = { runId, threadId, revision }
       if (paused) await window.flow.screen.release(command)
       else await window.flow.screen.takeover(command)
-    } catch { setError(true) } finally { setBusy(false) }
+    } catch { setError(screen.revision) } finally { controlling.current = false; setBusy(false) }
   }
   const placeholder = failed ? 'Не удалось получить состояние экрана.' :
     pending && last?.kind === 'permission' ? 'Чтобы открыть тестовое окно, разрешите проверку во «Входящих».' :
@@ -86,7 +88,7 @@ export function AgentScreen({ run }: { run: RunDetail }) {
     </> : <div className="inactive-screen">
       <Monitor size={44} /><p>{placeholder}</p>
     </div>}
-    {error && <p role="alert">Управление недоступно. Проверьте состояние прогона.</p>}
+    {error !== undefined && error === screen?.revision && !complete && <p role="alert">Управление недоступно. Проверьте состояние прогона.</p>}
     {pending && <a href="#/inbox" className="run-link">Перейти во «Входящие» <ArrowRight size={18} /></a>}
   </Card>
 }

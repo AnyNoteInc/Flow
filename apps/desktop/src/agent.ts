@@ -56,6 +56,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     publish: () => publish('chat.changed', chat), online: () => account.available && canUseMemory() });
   memory.resetChat();
   const pending = new Map<string, Pending>();
+  const resumes = new Map<string, () => void>();
   let playback: { runId: string; threadId: string; emit: Parameters<OpenReplay>[2]; disconnected: () => void } | undefined;
   let worker: Electron.UtilityProcess | undefined;
   let closing = false;
@@ -93,6 +94,14 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     const result = hostMessage.safeParse(raw);
     if (!result.success) return;
     const message = result.data;
+    if (message.type === 'screenResumed') {
+      if (mode === 'replay' && playback?.threadId === message.threadId && playback.runId === message.runId) {
+        const resume = resumes.get(message.id);
+        resumes.delete(message.id);
+        resume?.();
+      }
+      return;
+    }
     if (message.type === 'screenAction') {
       if (mode === 'replay' && playback?.threadId === message.threadId && playback.runId === message.runId) {
         const { text, next } = message.action;
@@ -136,7 +145,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     });
   }
 
-  async function invoke(command: AgentCommand, timeoutMs = 35_000): Promise<HostMessage> {
+  async function invoke(command: AgentCommand, timeoutMs = 35_000, onResume?: () => void): Promise<HostMessage> {
     if (!closing) spawnHost();
     const child = worker;
     if (!child) return { type: 'fault', code: 'offline' };
@@ -146,9 +155,11 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       const timer = setTimeout(() => settle({ type: 'fault', code: 'timeout' }), timeoutMs);
       function settle(reply: HostMessage) {
         pending.delete(id);
+        resumes.delete(id);
         clearTimeout(timer);
         resolve(reply);
       }
+      if (onResume) resumes.set(id, onResume);
       pending.set(id, settle);
       try { child.postMessage(raw); } catch { settle({ type: 'fault', code: 'offline' }); }
     });
@@ -268,17 +279,20 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     const current = { ...key, emit, disconnected };
     playback = current;
     return {
-      async play(resume) {
+      async play(resume, onResume) {
         if (closing || playback !== current) throw new Error('Inactive replay');
-        const result = await invoke({ method: 'screenPlay', ...key, resume }, 45_000);
+        const result = await invoke({ method: 'screenPlay', ...key, resume }, 45_000, resume ? onResume : undefined);
         if (result.type !== 'screenResult' || result.runId !== runId || result.threadId !== threadId) {
           throw new Error('Unconfirmed replay');
         }
         return result.result;
       },
       async interrupt() {
-        if (closing || playback !== current ||
-          (await invoke({ method: 'screenInterrupt', ...key }, 6500)).type !== 'ok') throw new Error('Not interrupted');
+        if (closing || playback !== current) throw new Error('Inactive replay');
+        const result = await invoke({ method: 'screenInterrupt', ...key }, 6500);
+        if (result.type === 'fault' && result.code === 'busy') return false;
+        if (result.type !== 'ok') throw new Error('Not interrupted');
+        return true;
       },
       async end() {
         if (playback !== current) return;
