@@ -1,5 +1,5 @@
 import { CodexError, CodexSession, type Transport } from '@flow/codex-client';
-import { hostMessage, hostRequest, smokePrompt, type HostMessage } from '@flow/shared';
+import { hostMessage, hostRequest, smokePrompt, type ComputerPluginName, type HostMessage } from '@flow/shared';
 
 export interface HostOptions {
   cwd: string;
@@ -7,6 +7,8 @@ export interface HostOptions {
   version: string;
   transport: () => Transport;
   smoke?: boolean;
+  verifyComputer?: () => boolean;
+  prepareComputer?: () => Promise<ComputerPluginName>;
   post: (message: HostMessage) => void;
   restartDelay?: number;
 }
@@ -68,6 +70,19 @@ export function createHost(options: HostOptions) {
       }
       const client = await connect();
       switch (request.method) {
+        case 'computerStatus':
+          if (options.smoke) throw new CodexError('unauthorized');
+          if (!options.verifyComputer?.()) return send({ id, type: 'computer', plugin: {
+            installed: false, enabled: false, blocked: false, mcpReady: false,
+          } });
+          return send({ id, type: 'computer', plugin: await client.computerUse() });
+        case 'computerReload':
+        case 'computerInstall':
+          if (!options.prepareComputer || !options.verifyComputer) throw new CodexError('unauthorized');
+          return send({ id, type: 'computer', plugin: await client.computerUse({
+            action: request.method === 'computerReload' ? 'reload' : 'install',
+            prepare: options.prepareComputer, verify: options.verifyComputer,
+          }) });
         case 'login': {
           if (request.auth === 'apiKey' && (options.smoke || !request.apiKey)) throw new CodexError('unauthorized');
           const url = await client.login(request.auth === 'apiKey' ? request.apiKey : undefined);

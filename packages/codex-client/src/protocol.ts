@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { computerPluginName } from '@flow/shared';
 
 // Narrow runtime projections of the pinned app-server schema. In particular,
 // account/read never returns email, account IDs or credentials to the host.
@@ -10,6 +11,14 @@ const login = z.discriminatedUnion('type', [
 ]);
 const turn = z.object({ id, status: z.enum(['inProgress', 'completed', 'interrupted', 'failed']) });
 const thread = z.object({ id });
+const inventory = z.object({
+  marketplaces: z.array(z.object({
+    name: id, path: id.nullish(), plugins: z.array(z.object({
+      id, name: id, source: z.object({ type: id, path: z.string().nullish() }), installed: z.boolean(), enabled: z.boolean(), localVersion: id.nullish(),
+      installPolicy: z.string(), availability: z.string(), disabledReason: z.string().nullish(),
+    })),
+  })),
+});
 export const protocol = {
   initialize: {
     input: z.object({ clientInfo: z.object({ name: id, title: id, version: id }),
@@ -18,7 +27,7 @@ export const protocol = {
   },
   'account/read': {
     input: z.object({ refreshToken: z.boolean() }),
-    output: z.object({ account: z.object({ type: z.string() }).nullish(), userId: id.nullish() }),
+    output: z.object({ account: z.object({ type: z.string(), planType: id.optional(), workspaceName: z.string().nullish() }).nullish(), userId: id.nullish() }),
   },
   'account/login/start': {
     input: z.discriminatedUnion('type', [
@@ -48,8 +57,21 @@ export const protocol = {
     input: z.strictObject({ threadId: id.optional(), serverName: id.optional(), cursor: id.optional() }),
     output: z.object({ data: z.array(z.object({
       name: id, pluginId: id.nullish(), runtimeStatus: id.nullish(), tools: z.record(id, z.unknown()).optional(),
+      toolsError: z.string().nullish(), authStatus: id.optional(),
     })), nextCursor: id.nullish() }),
   },
+  'plugin/installed': {
+    input: z.strictObject({ installSuggestionPluginNames: z.array(computerPluginName) }), output: inventory,
+  },
+  'marketplace/add': {
+    input: z.strictObject({ source: id }),
+    output: z.object({ marketplaceName: z.literal('openai-bundled'), installedRoot: id }),
+  },
+  'plugin/install': {
+    input: z.strictObject({ marketplacePath: id, pluginName: computerPluginName }),
+    output: z.object({ authPolicy: z.enum(['ON_INSTALL', 'ON_USE']) }),
+  },
+  'config/mcpServer/reload': { input: empty, output: empty },
   'thread/start': {
     input: z.strictObject({
       cwd: id, sandbox: z.literal('read-only'), approvalPolicy: z.literal('never'),
@@ -82,7 +104,11 @@ export const notification = z.discriminatedUnion('method', [
     item: z.object({ type: z.literal('agentMessage'), text: z.string(), phase: z.string().nullish() }),
   }) }),
   z.object({ method: z.literal('turn/completed'), params: z.object({ threadId: id, turn }) }),
-  z.object({ method: z.literal('account/login/completed'), params: z.object({ success: z.boolean(), loginId: id.nullish() }) }),
+  z.object({ method: z.literal('account/login/completed'), params: z.object({
+    success: z.boolean(), loginId: id.nullish(),
+    error: z.string().transform(value => /keyring|keychain|persist|saved locally|credential store/i.test(value)
+      ? 'credentials' as const : 'failed' as const).nullish(),
+  }) }),
   z.object({ method: z.literal('account/updated'), params: empty }),
 ]);
 export type Notification = z.infer<typeof notification>;

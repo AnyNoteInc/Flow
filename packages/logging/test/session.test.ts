@@ -115,7 +115,11 @@ it('masks overlapping values, escaped JSON and inline images before searching', 
   redactor.protect('opaque-sensitive-more');
   expect(redactor.text('opaque-sensitive-more')).toBe('[скрыто]');
   expect(redactor.text(JSON.stringify({ password: 'private"text' }))).not.toContain('text');
+  expect(redactor.text('code_verifier=secret-value')).not.toContain('secret-value');
+  expect(redactor.clean({ code_verifier: 'value' })).toEqual({ code_verifier: '[скрыто]' });
+  expect(redactor.text('http%3A%2F%2Flocalhost%2Fauth%2Fcallback%3Fcode%3Dtest')).toBe('[скрыто]');
   expect(redactor.text('data:image/png;base64,abcd')).toBe('[скрыто]');
+  expect(redactor.text('http://localhost:9999/auth/callback?code=example&state=example')).toBe('[скрыто]');
   expect(redactor.text('x'.repeat(5000))).toBe('[скрыто]');
   const message = 'x'.repeat(5000);
   expect(redactor.text(message + ' opaque-sensitive-more', 16_000)).toBe(message + ' [скрыто]');

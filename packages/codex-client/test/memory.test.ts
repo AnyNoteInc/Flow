@@ -82,3 +82,32 @@ it('stops the session if an old thread cannot be released after a successful res
   expect(onExit).toHaveBeenCalledOnce();
   await expect(session.send('t', 'hi')).rejects.toMatchObject({ code: 'offline' });
 });
+
+it('keeps memory in the personal workspace when the same user switches to a managed account', async () => {
+  const { cwd, transport, responses } = fixture();
+  const onAccount = vi.fn();
+  const session = new CodexSession(transport, { cwd, home: cwd, version: 'test', onAccount });
+  await session.initialize();
+  const userId = 'same-user';
+  responses.set('account/read', { result: { account: { type: 'chatgpt', planType: 'plus' }, userId } });
+  expect((await session.account()).owner).toMatch(/^[0-9a-f]{64}$/);
+  responses.set('account/read', { result: { account: { type: 'chatgpt', planType: 'enterprise' }, userId } });
+  expect(await session.account()).toEqual({ method: 'chatgpt', pending: false, reset: true });
+  expect(onAccount).toHaveBeenCalledOnce();
+  await session.close();
+});
+
+it('detaches a previous thread after transient account loss and applies the new thread settings', async () => {
+  const { cwd, transport, responses, send } = fixture();
+  const session = new CodexSession(transport, { cwd, home: cwd, version: 'test' });
+  await session.initialize();
+  await session.send('t', 'hi', { enabled: true, disableOnExternalContext: true, minimumRemaining: 30 });
+  responses.set('account/read', { error: { code: -1 } });
+  await expect(session.account()).rejects.toMatchObject({ code: 'failed' });
+  responses.delete('account/read');
+  await session.send('t', 'hi', { enabled: false, disableOnExternalContext: true, minimumRemaining: 30 });
+  const opens = send.mock.calls.filter(([raw]) => 'method' in raw && raw.method === 'thread/start');
+  expect(opens).toHaveLength(2);
+  expect(opens[1]?.[0]).toMatchObject({ params: { config: { 'memories.use_memories': false } } });
+  await session.close();
+});

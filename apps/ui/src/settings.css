@@ -33,7 +33,7 @@
   flex-wrap: wrap;
 }
 .preferences-form header { border-bottom: 1px solid var(--border-light); padding-bottom: 18px; }
-.preferences-form code { font-size: 12px; color: var(--muted); }
+.preferences-form header small { font-size: 12px; color: var(--muted); }
 .preferences-form footer { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .preferences-form footer[data-state=saved] { color: var(--success); }
 .preferences-form footer[data-state=failed] { color: var(--error); }
@@ -56,3 +56,6 @@
 .memory-actions button { border-color: var(--border-field); }
 .memory-actions button:last-child { color: var(--error); }
 .memory-warning { color: var(--warning); font-size: 14px; line-height: 1.5; }
+.memory-protected { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; color: var(--success); }
+
+.preferences-standalone { grid-template-columns: minmax(0, 1fr); max-width: 900px; }

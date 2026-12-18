@@ -64,8 +64,8 @@ const themes = [
   { id: 'system', icon: Laptop, label: 'Системная' },
 ] as const
 
-export function Settings({ values, error, retry, account }: ReturnType<typeof usePreferences> & { account?: AuthStatus }) {
-  const [selected, select] = useState<Group>('general')
+export function Settings({ values, error, retry, account, initial }: ReturnType<typeof usePreferences> & { account?: AuthStatus; initial?: Group }) {
+  const [selected, select] = useState<Group>(initial ?? 'general')
   const [filter, setFilter] = useState('')
   const [status, setStatus] = useState<'idle' | 'pending' | 'saved' | 'failed'>('idle')
   const groups = sections.filter(item =>
@@ -101,8 +101,8 @@ export function Settings({ values, error, retry, account }: ReturnType<typeof us
   const available = account?.memoryAccess === 'ready'
   const remember = available && values.memory.memoryEnabled === true
   return (
-    <div className="preferences">
-      <div className="preferences-groups">
+    <div className={initial ? 'preferences preferences-standalone' : 'preferences'}>
+      {!initial && <div className="preferences-groups">
         <label className="preferences-search">
           <Search size={17} aria-hidden />
           <Field type="search" aria-label="Поиск по настройкам" placeholder="Найти настройку" value={filter}
@@ -116,10 +116,10 @@ export function Settings({ values, error, retry, account }: ReturnType<typeof us
             </button>
           ))}
         </nav>
-      </div>
+      </div>}
       {section ? (
         <Card className="preferences-form">
-          <header><h2>{section.title}</h2><code>flow.db / settings</code></header>
+          <header><h2>{section.id === 'memory' ? 'Память Codex' : section.title}</h2><small>На этом устройстве</small></header>
           {section.id === 'general' && (
             <fieldset disabled={busy} className="theme-picker">
               <legend>Тема оформления</legend>
@@ -138,20 +138,16 @@ export function Settings({ values, error, retry, account }: ReturnType<typeof us
                 ? 'Память этого профиля принадлежит другому аккаунту. Войдите через исходный аккаунт ChatGPT.'
                 : 'Для работы с памятью нужен подтверждённый аккаунт ChatGPT.'}</p>}
               <label className="preference-row">
-                <span>Память Codex<small>{smoke ? 'В проверочном режиме память всегда выключена.' :
+                <span>Запоминать чаты<small>{smoke ? 'В проверочном режиме память всегда выключена.' :
                   'Применять память к новым чатам и запоминать завершённые разговоры. У процессов память всегда выключена.'}</small></span>
                 <input className="flow-switch" type="checkbox" role="switch" aria-label="Память Codex"
                   disabled={busy || !available} checked={remember}
                   onChange={event => void change('memory', { memoryEnabled: event.target.checked })} />
               </label>
-              <label className="preference-row">
-                <span>Защита от внешних данных<small>Исключать из памяти чаты, в которых использовались веб-поиск или инструменты MCP.</small></span>
-                <input className="flow-switch" type="checkbox" role="switch" aria-label="Защита от внешних данных"
-                  disabled={busy || !remember} checked={values.memory.memoryDisableOnExternalContext !== false}
-                  onChange={event => void change('memory', { memoryDisableOnExternalContext: event.target.checked })} />
-              </label>
-              {remember && !values.memory.memoryDisableOnExternalContext &&
-                <p className="memory-warning">Содержимое писем, веб-страниц и ответов инструментов может попасть в память без проверки.</p>}
+              <div className="preference-row">
+                <span>Защита от внешних данных<small>Чаты с веб-поиском или вызовами инструментов MCP исключаются из запоминания.</small></span>
+                <strong className="memory-protected"><Check size={17} aria-hidden />Всегда включена</strong>
+              </div>
               <label className="preference-row">
                 <span>Запас лимита<small>При меньшем остатке Codex отложит фоновое обновление памяти.</small></span>
                 <select aria-label="Запас лимита" disabled={busy || !remember} value={reserve}

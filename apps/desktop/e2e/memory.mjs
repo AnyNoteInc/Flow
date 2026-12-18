@@ -25,7 +25,13 @@ test('updates the isolated Codex profile, keeps memory per chat and guards reset
     assert.match(generated, /bearer_token_env_var = "FLOW_GATEWAY_TOKEN"/);
     assert.doesNotMatch(generated, /[a-f0-9]{64}/);
     await assert.rejects(page.evaluate(() => window.flow.settings.set('memory', { memoryMinRemaining: 101 })), /INVALID_REQUEST/);
-    if (!await enabled.isChecked()) await enabled.click();
+    await assert.rejects(page.evaluate(() => window.flow.settings.set('memory', { memoryDisableOnExternalContext: false })), /INVALID_REQUEST/);
+    await page.locator('[aria-label="Память Codex"]:enabled').waitFor();
+    assert.equal(await enabled.isChecked(), true);
+    await enabled.click();
+    await page.locator('[aria-label="Память Codex"]:not(:checked):enabled').waitFor();
+    assert.match(await profile(), /generate_memories = false/);
+    await enabled.click();
     await page.locator('[aria-label="Память Codex"]:checked:enabled').waitFor();
     await page.getByLabel('Запас лимита').selectOption('50');
     await page.getByText('Сохранено на этом устройстве').waitFor();
@@ -45,6 +51,7 @@ test('updates the isolated Codex profile, keeps memory per chat and guards reset
     assert.match(await readFile(join(codex, 'AGENTS.md'), 'utf8'), /Инструкции для проверки/);
     await page.getByRole('link', { name: 'Чат', exact: true }).click();
     const toggle = page.getByRole('switch', { name: 'Память этого чата' });
+    await page.locator('[aria-label="Память этого чата"]:enabled').waitFor();
     assert.equal(await toggle.isChecked(), true);
     await page.getByRole('button', { name: 'Проверка связи' }).click();
     await page.getByRole('button', { name: 'Отправить сообщение' }).click();
@@ -58,6 +65,7 @@ test('updates the isolated Codex profile, keeps memory per chat and guards reset
     assert.equal(await page.evaluate(async () => (await window.flow.chat.state('main')).messages.length), 2);
     await page.getByRole('button', { name: 'Новый чат' }).click();
     await page.getByRole('button', { name: 'Проверка связи' }).waitFor();
+    await page.locator('[aria-label="Память этого чата"]:enabled').waitFor();
     assert.equal(await toggle.isChecked(), true);
     await page.evaluate(() => window.flow.settings.set('memory', { memoryEnabled: false }));
     assert.match(await profile(), /use_memories = false/);

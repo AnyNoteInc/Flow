@@ -1,7 +1,9 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { replayTransport, stdioTransport } from '@flow/codex-client';
+import { installedCache, verifiedComputerPlugin } from '@flow/config';
+import { marketplaceRoot, replayTransport, stdioTransport } from '@flow/codex-client';
+import { prepareComputerCatalog } from './catalog.js';
 import { createHost } from './host.js';
 
 type Port = {
@@ -25,10 +27,16 @@ const home = settings.CODEX_HOME;
 const cwd = settings.FLOW_CHAT_CWD;
 const host = createHost({
   cwd, version, home, smoke: settings.FLOW_CODEX_MODE === 'smoke',
+  verifyComputer: () => settings.FLOW_CODEX_MODE === 'replay' || !!verifiedComputerPlugin(home),
+  prepareComputer: settings.FLOW_CODEX_MODE === 'replay' ? async () => 'computer-use' :
+    settings.FLOW_CODEX_MODE === 'live' ? () => prepareComputerCatalog(home) : undefined,
   post: message => port.postMessage(message),
   transport: () => settings.FLOW_CODEX_MODE === 'replay'
     ? replayTransport(home, version, JSON.parse(readFileSync(join(__dirname, 'replay.json'), 'utf8')))
     : stdioTransport({ home, cwd, binary: settings.FLOW_CODEX_BINARY, profile: settings.HOME,
+      disablePlugins: settings.FLOW_CODEX_MODE === 'smoke' ||
+        ((existsSync(installedCache(home)) || existsSync(marketplaceRoot(home))) && !verifiedComputerPlugin(home)),
+      credentials: settings.FLOW_CODEX_MODE === 'live' ? 'keyring' : 'ephemeral',
       gatewayToken: settings.FLOW_CODEX_MODE === 'live' ? settings.FLOW_GATEWAY_TOKEN : undefined }),
 });
 port.on('message', ({ data }) => { void host.handle(data); });

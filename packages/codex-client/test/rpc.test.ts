@@ -127,3 +127,12 @@ it.each([
   expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ method: 'turn/start' }));
   await client.close();
 });
+
+it('reports credential storage failures without forwarding the app-server error or OAuth parameters', async () => {
+  const { receive, notify } = harness();
+  receive({ method: 'account/login/completed', params: {
+    loginId: 'l1', success: false, error: 'Could not save to keychain: sensitive details',
+  } });
+  expect(notify).toHaveBeenCalledWith({ method: 'account/login/completed',
+    params: { loginId: 'l1', success: false, error: 'credentials' } });
+});

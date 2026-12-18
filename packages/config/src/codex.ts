@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { stringify } from 'smol-toml';
+import { parse, stringify } from 'smol-toml';
 import { stringify as yaml } from 'yaml';
 import { settingsDefaults, skillHeader, type SettingsValues, type ThreadMemory } from '@flow/shared';
+import { catalogRoot, verifiedComputerPlugin } from './installed-plugin.js';
 import type { createConfigService } from './index.js';
 
 type Sources = Pick<ReturnType<typeof createConfigService>, 'report' | 'get'>;
@@ -13,7 +14,7 @@ export function chatMemory(values: SettingsValues = {}, smoke = false): ThreadMe
   const defaults = settingsDefaults.memory;
   return {
     enabled: !smoke && (values.memoryEnabled ?? defaults.memoryEnabled),
-    disableOnExternalContext: smoke || (values.memoryDisableOnExternalContext ?? defaults.memoryDisableOnExternalContext),
+    disableOnExternalContext: true,
     minimumRemaining: values.memoryMinRemaining ?? defaults.memoryMinRemaining,
   };
 }
@@ -83,6 +84,32 @@ function syncInstructions(codex: string, sources?: Sources) {
   }
 }
 
+// Keep precisely the app-server registrations created by the approved installer.
+// Never merge arbitrary TOML commands, environment variables or third-party MCP servers.
+function managedPlugin(codex: string) {
+  const config = join(codex, 'config.toml');
+  const name = verifiedComputerPlugin(codex);
+  if (!name) return {};
+  const root = catalogRoot(codex);
+  const current = lstatSync(config, { throwIfNoEntry: false });
+  if (!current?.isFile() || current.nlink !== 1 || current.size > 1024 * 1024) return {};
+  const previous = parse(readFileSync(config, 'utf8'));
+  const markets = previous.marketplaces;
+  if (!markets || typeof markets !== 'object' || !('openai-bundled' in markets)) return {};
+  const source = markets['openai-bundled'];
+  if (!source || typeof source !== 'object' || !('source' in source) || source.source !== root) return {};
+  const plugins: Record<string, { enabled: boolean }> = {};
+  for (const key of [name + '@openai-bundled']) {
+    const list = previous.plugins;
+    if (!list || typeof list !== 'object' || Array.isArray(list) || list instanceof Date) continue;
+    const plugin = list[key];
+    if (plugin && typeof plugin === 'object' && 'enabled' in plugin && typeof plugin.enabled === 'boolean') {
+      plugins[key] = { enabled: plugin.enabled };
+    }
+  }
+  return { marketplaces: { 'openai-bundled': { source_type: 'local', source: root } }, plugins };
+}
+
 // All app-server paths belong to Flow. Keep the user profile, chat cwd and scratch
 // files separate from the user's Codex installation and repositories.
 export function prepareCodex(home: string, options: ProfileOptions = {}) {
@@ -96,7 +123,8 @@ export function prepareCodex(home: string, options: ProfileOptions = {}) {
   if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) throw new Error('Неверный порт MCP.');
   syncInstructions(codex, options.smoke ? undefined : options.sources);
   const settings = stringify({
-    cli_auth_credentials_store: 'keyring',
+    ...(!options.smoke ? managedPlugin(codex) : {}),
+    cli_auth_credentials_store: options.smoke ? 'ephemeral' : 'keyring',
     mcp_oauth_credentials_store: 'keyring',
     check_for_update_on_startup: false,
     approval_policy: 'never',
@@ -107,7 +135,7 @@ export function prepareCodex(home: string, options: ProfileOptions = {}) {
     features: {
       shell_tool: false, unified_exec: false, shell_snapshot: false, hooks: false,
       external_agent_memory_import: false, apps: false, memories: memory.enabled,
-      ...(options.smoke ? { plugins: false, computer_use: false } : {}),
+      plugins: !options.smoke, computer_use: !options.smoke,
     },
     memories: {
       generate_memories: memory.enabled,

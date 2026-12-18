@@ -138,3 +138,16 @@ it('stops the migration when the backup folder is unavailable', async () => {
   await expect(start()).rejects.toThrow(/Недоступна/);
   expect(readDb('flow.db', db => db.prepare("SELECT name FROM sqlite_master WHERE name = 'repos'").get())).toBeUndefined();
 });
+
+it('upgrades the old external-context flag without relaxing IPC or losing the user threshold', async () => {
+  const db = await start();
+  db.setSettings('memory', { memoryMinRemaining: 50, memoryEnabled: false });
+  readDb('flow.db', file => {
+    file.prepare("UPDATE settings SET value = json_set(value, '$.memoryDisableOnExternalContext', json('false')) WHERE name = 'memory'").run();
+  });
+  const updated = await start();
+  expect(updated.getSettings('memory')).toEqual({
+    memoryEnabled: false, memoryMinRemaining: 50, memoryDisableOnExternalContext: true,
+  });
+  expect(() => updated.setSettings('memory', { memoryDisableOnExternalContext: false as never })).toThrow();
+});

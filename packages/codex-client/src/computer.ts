@@ -1,0 +1,79 @@
+import { join } from 'node:path';
+import { computerPluginName, type ComputerPlugin, type ComputerPluginName } from '@flow/shared';
+import { CodexError, type RpcClient } from './rpc.js';
+
+const catalog = 'openai-bundled';
+const candidates = ['unified-computer-use', 'computer-use'] satisfies ComputerPluginName[];
+
+export function marketplaceRoot(home: string) {
+  return join(home, '.tmp', 'bundled-marketplaces', catalog);
+}
+export function marketplaceFile(home: string) {
+  return join(marketplaceRoot(home), '.agents', 'plugins', 'marketplace.json');
+}
+
+export async function inspectComputerUse(rpc: RpcClient, home: string, cwd?: string, discover = true): Promise<ComputerPlugin> {
+  const { marketplaces } = await rpc.call('plugin/installed', { installSuggestionPluginNames: candidates }, 8000);
+  const official = marketplaces.find(item => item.name === catalog && item.path === marketplaceFile(home));
+  const none = { installed: false, enabled: false, blocked: false, mcpReady: false };
+  if (!official) return none;
+  const plugins = candidates.map(name => official.plugins.find(item => item.name === name && item.id === name + '@' + catalog &&
+    item.source.type === 'local' && item.source.path === join(marketplaceRoot(home), 'plugins', name)));
+  const match = plugins.find(item => item?.installed && item.enabled) ??
+    plugins.find(item => item?.installed) ?? plugins.find(Boolean);
+  if (!match) return none;
+  const name = computerPluginName.parse(match.name);
+  const blocked = match.installPolicy === 'NOT_AVAILABLE' || match.availability !== 'AVAILABLE' || !!match.disabledReason;
+  const current = { name, installed: match.installed, enabled: match.enabled, blocked, version: match.localVersion ?? undefined };
+  if (!discover || !match.installed || !match.enabled || blocked) return { ...current, mcpReady: false };
+  const serverName = name === 'computer-use' ? 'computer-use' : 'cua_repl';
+  // Only request discovery. Never issue any tool call or capture a screen.
+  async function connected() {
+    let { data } = await rpc.call('mcpServerStatus/list', { serverName }, 8000);
+    const candidates = data.filter(server => server.name === serverName && server.pluginId === match?.id);
+    if (cwd && candidates.some(server => server.runtimeStatus == null && server.authStatus !== 'notLoggedIn')) {
+      // A global list can be cached. Ask a fresh, ephemeral runtime for the
+      // connection state. It receives no turns and no user text.
+      const { thread } = await rpc.call('thread/start', {
+        cwd, ephemeral: true, approvalPolicy: 'never', sandbox: 'read-only',
+        config: { 'features.shell_tool': false, 'features.unified_exec': false, 'features.apps': false,
+          'features.memories': false, 'memories.generate_memories': false, 'memories.use_memories': false,
+          'web_search': 'disabled', 'features.hooks': false },
+      }, 8000);
+      try {
+        data = (await rpc.call('mcpServerStatus/list', { threadId: thread.id, serverName }, 8000)).data;
+      } finally { await rpc.call('thread/unsubscribe', { threadId: thread.id }, 2500).catch(() => {}); }
+    }
+    return data.some(server => server.name === serverName && server.pluginId === match?.id && !server.toolsError &&
+      server.runtimeStatus === 'connected' && server.authStatus !== 'notLoggedIn' && Object.keys(server.tools ?? {}).length > 0);
+  }
+  return { ...current, mcpReady: await connected().catch(() => false) };
+}
+
+export interface ComputerAction {
+  action: 'install' | 'reload';
+  prepare: () => Promise<ComputerPluginName>;
+  verify: () => boolean;
+}
+
+export async function installComputerUse(rpc: RpcClient, home: string, command: ComputerAction, cwd?: string) {
+  if (command.action === 'reload' && !command.verify()) throw new CodexError('unauthorized');
+  const before = await inspectComputerUse(rpc, home, undefined, false);
+  if (before.blocked) throw new CodexError('unauthorized');
+  if (command.action === 'reload') {
+    if (!before.installed || !before.enabled) throw new CodexError('unauthorized');
+  } else {
+    const name = await command.prepare();
+    const root = marketplaceRoot(home);
+    const added = await rpc.call('marketplace/add', { source: root });
+    if (added.installedRoot !== root) throw new CodexError('failed');
+    const candidate = await inspectComputerUse(rpc, home, undefined, false);
+    if (candidate.name !== name || candidate.blocked) throw new CodexError('unauthorized');
+    await rpc.call('plugin/install', { marketplacePath: marketplaceFile(home), pluginName: name }, 60_000);
+  }
+  if (!command.verify()) throw new CodexError('unauthorized');
+  await rpc.call('config/mcpServer/reload', {});
+  const after = await inspectComputerUse(rpc, home, cwd);
+  if (!after.installed || !after.enabled) throw new CodexError('failed');
+  return after;
+}

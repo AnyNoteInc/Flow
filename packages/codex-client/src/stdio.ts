@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { lstatSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Transport } from './rpc.js';
 
@@ -9,6 +10,8 @@ export interface ServerOptions {
   cwd: string;
   profile: string;
   gatewayToken?: string;
+  disablePlugins?: boolean;
+  credentials?: 'keyring' | 'ephemeral';
 }
 
 export function stdioTransport(options: ServerOptions): Transport {
@@ -23,8 +26,16 @@ export function stdioTransport(options: ServerOptions): Transport {
     throw new Error('Недопустимый путь к профилю или серверу Codex.');
   }
   // Pass through the network environment, never developer credentials or CODEX_* overrides.
-  const env: NodeJS.ProcessEnv = { HOME: profile, USERPROFILE: profile, CODEX_HOME: home,
-    TMPDIR: join(profile, 'tmp'), TMP: join(profile, 'tmp'), TEMP: join(profile, 'tmp') };
+  // Security.framework resolves the default keychain from the OS account's
+  // home on macOS. Codex configuration, workspace and scratch files stay separate.
+  const systemKeychain = process.platform === 'darwin' && options.credentials === 'keyring';
+  const env: NodeJS.ProcessEnv = {
+    HOME: systemKeychain ? userInfo().homedir : profile, USERPROFILE: profile, CODEX_HOME: home,
+    XDG_CONFIG_HOME: join(profile, 'config'), XDG_DATA_HOME: join(profile, 'data'),
+    XDG_CACHE_HOME: join(profile, 'cache'), XDG_STATE_HOME: join(profile, 'state'),
+    GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+    TMPDIR: join(profile, 'tmp'), TMP: join(profile, 'tmp'), TEMP: join(profile, 'tmp'),
+  };
   if (options.gatewayToken) env.FLOW_GATEWAY_TOKEN = options.gatewayToken;
   for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'LANG', 'LC_ALL', 'HTTPS_PROXY', 'HTTP_PROXY',
     'NO_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS']) {
@@ -32,7 +43,9 @@ export function stdioTransport(options: ServerOptions): Transport {
   }
   const bypass = [env.NO_PROXY, process.env.no_proxy, '127.0.0.1', 'localhost', '::1'].filter(Boolean).join(',');
   env.NO_PROXY = env.no_proxy = bypass;
-  const child = spawn(binary, ['app-server', '--stdio', '--strict-config'], {
+  const args = ['app-server', '--stdio', '--strict-config'];
+  if (options.disablePlugins) args.push('-c', 'features.plugins=false', '-c', 'features.computer_use=false');
+  const child = spawn(binary, args, {
     cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
   });
   let exited = false;

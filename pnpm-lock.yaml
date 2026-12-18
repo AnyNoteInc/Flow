@@ -209,6 +209,9 @@ importers:
       '@flow/codex-client':
         specifier: workspace:*
         version: link:../../packages/codex-client
+      '@flow/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@flow/logging':
         specifier: workspace:*
         version: link:../../packages/logging

@@ -1,12 +1,13 @@
 import type { ThreadMemory } from '@flow/shared';
 import { createHash } from 'node:crypto';
+import { inspectComputerUse, installComputerUse, type ComputerAction } from './computer.js';
 import { openThread, setThreadMemory } from './thread.js';
 import { realpathSync } from 'node:fs';
 import type { Notification } from './protocol.js';
 import { RpcClient, CodexError, type Transport } from './rpc.js';
 
 export type Login = 'apiKey' | 'chatgpt' | null;
-export interface Account { method: Login; pending: boolean; reset?: boolean; owner?: string }
+export interface Account { method: Login; pending: boolean; reset?: boolean; owner?: string; loginError?: 'credentials' | 'failed' }
 export interface SessionOptions {
   cwd: string;
   home: string;
@@ -27,6 +28,8 @@ type ActiveTurn = {
 export class CodexSession {
   private readonly rpc: RpcClient;
   private loginId?: string;
+  private loginError?: Account['loginError'];
+  private accountQueue: Promise<void> = Promise.resolve();
   private threads = new Map<string, string>();
   private active = new Map<string, ActiveTurn>();
   private starting = new Map<string, AbortController>();
@@ -48,10 +51,25 @@ export class CodexSession {
     }
   }
 
-  async account(): Promise<Account> {
-    const { account, userId } = await this.rpc.call('account/read', { refreshToken: false });
+  account(): Promise<Account> {
+    const next = this.accountQueue.then(() => this.readAccount());
+    this.accountQueue = next.then(() => {}, () => {});
+    return next;
+  }
+
+  private async readAccount(): Promise<Account> {
+    const { account, userId } = await this.rpc.call('account/read', { refreshToken: false }).catch(error => {
+      if (this.owner) {
+        this.owner = undefined;
+        this.invalidate(true);
+        this.options.onAccount?.({ reset: true, method: null, pending: false });
+      }
+      throw error;
+    });
     const method = account?.type;
-    const owner = method ? method + ':' + (userId ?? '') : undefined;
+    const personal = method === 'chatgpt' &&
+      ['free', 'go', 'plus', 'pro', 'prolite', 'promax'].includes(account?.planType ?? '');
+    const owner = method ? JSON.stringify([method, userId, personal, account?.workspaceName]) : undefined;
     const reset = !!this.owner && owner !== this.owner;
     if (reset) this.invalidate(true);
     this.owner = owner;
@@ -59,8 +77,12 @@ export class CodexSession {
     if (method === 'apiKey' || method === 'chatgpt') {
       this.loginId = undefined;
       status = { method, pending: false };
-      if (method === 'chatgpt' && userId) status.owner = createHash('sha256').update('flow-memory:' + userId).digest('hex');
-    } else status = { method: null, pending: !!this.loginId };
+      this.loginError = undefined;
+      if (personal && userId) status.owner = createHash('sha256').update('flow-memory:' + userId).digest('hex');
+    } else {
+      status = { method: null, pending: !!this.loginId };
+      if (this.loginError) status.loginError = this.loginError;
+    }
     if (reset) {
       status.reset = true;
       this.options.onAccount?.(status);
@@ -70,6 +92,7 @@ export class CodexSession {
 
   async login(apiKey?: string) {
     if (this.loginId) return;
+    this.loginError = undefined;
     const response = await this.rpc.call('account/login/start',
       apiKey ? { type: 'apiKey', apiKey } : { type: 'chatgpt' });
     if (response.type === 'chatgpt') {
@@ -87,6 +110,25 @@ export class CodexSession {
       await this.rpc.call('account/logout', {});
     }
     this.invalidate(true);
+  }
+
+  async computerUse(command?: ComputerAction) {
+    if (this.options.smoke) throw new CodexError('unauthorized');
+    if (!command) return inspectComputerUse(this.rpc, this.options.home, this.options.cwd);
+    const check = async () => {
+      const status = await this.account();
+      if (status.method !== 'chatgpt' || status.reset) throw new CodexError('unauthorized');
+    };
+    await check();
+    if (this.active.size || this.starting.size) throw new CodexError('busy');
+    return installComputerUse(this.rpc, this.options.home, {
+      ...command,
+      prepare: async () => {
+        const name = await command.prepare();
+        await check();
+        return name;
+      },
+    }, this.options.cwd);
   }
 
   async setMemory(local: string, enabled: boolean) {
@@ -200,6 +242,7 @@ export class CodexSession {
     if (message.method === 'account/login/completed' || message.method === 'account/updated') {
       if (message.method === 'account/login/completed') {
         if (message.params.loginId && message.params.loginId !== this.loginId) return;
+        this.loginError = message.params.success ? undefined : message.params.error ?? 'failed';
         this.loginId = undefined;
       }
       void this.account().then(status => { if (!status.reset) this.options.onAccount?.(status); }).catch(() => {});

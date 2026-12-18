@@ -1,6 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Card } from '@flow/design-system'
-import { Chat, CodexAccount, useAccount } from './chat'
+import { Connections, BrowserReadiness } from './connections'
+import { Chat, useAccount } from './chat'
 import { Logs } from './logs'
 import { Settings, usePreferences } from './settings'
 import { ConfigPanel } from './config'
@@ -56,7 +57,9 @@ export function App() {
           {route.id === 'logs' && <Logs />}
           {route.id === 'settings' && <Settings {...preferences} account={account.account} />}
           {route.id === 'chat' && <Chat {...account} />}
-          {route.id === 'connections' && <><CodexAccount {...account} /><ConfigPanel /></>}
+          {route.id === 'connections' && <Connections {...account} />}
+          {route.id === 'browser' && <BrowserReadiness {...account} />}
+          {route.id === 'memory' && <Settings {...preferences} account={account.account} initial="memory" />}
         </div>
       </main>
     </>

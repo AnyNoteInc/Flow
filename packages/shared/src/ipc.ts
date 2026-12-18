@@ -7,9 +7,11 @@ const authMethod = z.enum(['chatgpt', 'apiKey']);
 const authStatus = z.strictObject({
   available: z.boolean(),
   method: authMethod.nullable(),
+  provider: z.enum(['openai', 'internal']).optional(),
   version: id.optional(),
   mode: z.enum(['live', 'replay', 'smoke']).optional(),
   pending: z.boolean().optional(),
+  loginError: z.enum(['credentials', 'failed']).optional(),
   memoryAccess: z.enum(['ready', 'unavailable', 'differentAccount']).optional(),
   online: z.boolean().optional(),
 });
@@ -22,12 +24,20 @@ const chatState = z.strictObject({
   error: z.enum(['failed', 'interrupted', 'timeout', 'offline', 'unauthorized']).optional(),
 });
 const computerUseStatus = z.strictObject({
+  platform: z.enum(['darwin', 'win32', 'linux', 'other']),
   platformSupported: z.boolean(),
   pluginInstalled: z.boolean(),
+  pluginEnabled: z.boolean(),
+  version: z.string().max(128).optional(),
   mcpReady: z.boolean(),
   screenRecording: z.boolean(),
   accessibility: z.boolean(),
+  canInstall: z.boolean(),
+  simulated: z.boolean(),
+  reason: z.enum(['offline', 'signedOut', 'apiKey', 'provider', 'unsupported', 'smoke', 'catalog',
+    'missing', 'disabled', 'blocked', 'server', 'permissions', 'unknown', 'ready']),
 });
+export type ComputerUseStatus = z.infer<typeof computerUseStatus>;
 
 const fileError = z.strictObject({
   path: text,
@@ -59,7 +69,7 @@ const settingsValues = z.strictObject({
   logRetentionDays: z.int().positive(),
   updateChannel: z.enum(['pilot', 'stable']),
   memoryEnabled: z.boolean(),
-  memoryDisableOnExternalContext: z.boolean(),
+  memoryDisableOnExternalContext: z.literal(true),
   memoryMinRemaining: z.int().min(0).max(100),
 }).partial();
 const patches = {
@@ -82,8 +92,8 @@ export const settingsDefaults = {
   general: { language: 'ru', theme: 'light', notifications: true, launchAtLogin: false },
   codex: { slots: 1 },
   data: { logLevel: 'info', logRetentionDays: 30 },
-  // TODO(open-question-3) Corporate use requires an explicit opt-in.
-  memory: { memoryEnabled: false, memoryDisableOnExternalContext: true, memoryMinRemaining: 30 },
+  // The personal prototype excludes external tool data from all memory generation.
+  memory: { memoryEnabled: true, memoryDisableOnExternalContext: true, memoryMinRemaining: 30 },
   updates: { updateChannel: 'pilot' },
 } satisfies Partial<Record<z.infer<typeof settingsGroup>, z.infer<typeof settingsValues>>>;
 
@@ -164,6 +174,7 @@ export const requests = {
   'auth.signIn': { args: z.tuple([z.strictObject({ method: authMethod })]), result: authStatus },
   'computerUse.status': { args: none, result: computerUseStatus },
   'computerUse.install': { args: none, result: computerUseStatus },
+  'computerUse.openSettings': { args: z.tuple([z.enum(['screen', 'accessibility'])]), result: done },
   'settings.get': { args: z.tuple([settingsGroup]), result: settingsValues },
   'settings.set': { args: settingsArgs, result: done },
   'settings.export': { args: none, result: text },
@@ -216,6 +227,7 @@ export const requests = {
 
 export const events = {
   'auth.changed': authStatus,
+  'computerUse.changed': computerUseStatus,
   'chat.changed': chatState,
   'config.changed': configReport,
   'settings.changed': z.strictObject({ group: settingsGroup, patch: settingsValues })
@@ -257,7 +269,6 @@ export type FlowApi = Methods<RequestChannel> & {
 
 export type ChatState = z.infer<typeof chatState>;
 export type AuthStatus = z.infer<typeof authStatus>;
-export type ComputerUseStatus = z.infer<typeof computerUseStatus>;
 export type ConfigReport = z.infer<typeof configReport>;
 export type SettingsGroup = z.infer<typeof settingsGroup>;
 export type SettingsValues = z.infer<typeof settingsValues>;

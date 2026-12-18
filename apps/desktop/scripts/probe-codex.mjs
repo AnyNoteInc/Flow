@@ -27,9 +27,9 @@ try {
     const file = join(paths.home, 'config.toml');
     const toml = await readFile(file, 'utf8');
     assert.ok(!toml.includes(gateway.endpoint.token));
-    assert.match(toml, /cli_auth_credentials_store = "keyring"/);
+    assert.match(toml, smoke ? /cli_auth_credentials_store = "ephemeral"/ : /cli_auth_credentials_store = "keyring"/);
     await writeFile(file, toml.replace('cli_auth_credentials_store = "keyring"', 'cli_auth_credentials_store = "ephemeral"'));
-    const rpc = new RpcClient(stdioTransport({ ...paths, binary,
+    const rpc = new RpcClient(stdioTransport({ ...paths, binary, disablePlugins: smoke,
       gatewayToken: smoke ? undefined : gateway.endpoint.token,
     }), () => {}, () => {});
     try {

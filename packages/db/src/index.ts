@@ -48,7 +48,12 @@ export async function openStorage(home: string, options: DatabaseOptions) {
 
     function getSettings(group: SettingsGroup): SettingsValues {
       const row = db.select().from(settings).where(eq(settings.name, group)).get();
-      const value = row ? requests['settings.set'].args.parse([group, row.value])[1] : {};
+      // Early profiles allowed opting into learning from tool output.
+      // Upgrade that field only. Incoming IPC and all other fields stay strict.
+      const raw = row?.value;
+      const normalized = group === 'memory' && (raw as Record<string, unknown> | undefined)?.memoryDisableOnExternalContext === false
+        ? { ...raw, memoryDisableOnExternalContext: true } : raw;
+      const value = row ? requests['settings.set'].args.parse([group, normalized])[1] : {};
       return { ...defaults[group], ...value };
     }
 

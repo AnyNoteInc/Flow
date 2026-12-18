@@ -5,6 +5,7 @@ export const requestChannels = [
   'auth.signIn',
   'computerUse.status',
   'computerUse.install',
+  'computerUse.openSettings',
   'settings.get',
   'settings.set',
   'settings.export',
@@ -51,6 +52,7 @@ export const requestChannels = [
 
 export const eventChannels = [
   'auth.changed',
+  'computerUse.changed',
   'chat.changed',
   'config.changed',
   'settings.changed',

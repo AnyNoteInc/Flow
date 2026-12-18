@@ -28,7 +28,7 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind, 
       'features.memories': enabled,
       'memories.use_memories': enabled,
       'memories.generate_memories': enabled,
-      'memories.disable_on_external_context': !enabled || memory.disableOnExternalContext,
+      'memories.disable_on_external_context': true,
       'memories.min_rate_limit_remaining_percent': memory?.minimumRemaining ?? 30,
     },
   });

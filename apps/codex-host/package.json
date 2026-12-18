@@ -19,7 +19,8 @@
     "@flow/codex-client": "workspace:*",
     "@flow/shared": "workspace:*",
     "@flow/logging": "workspace:*",
-    "zod": "4.6.7"
+    "zod": "4.6.7",
+    "@flow/config": "workspace:*"
   },
   "devDependencies": {
     "@flow/tsconfig": "workspace:*",

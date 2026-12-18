@@ -1,6 +1,6 @@
 const mask = '[скрыто]';
-const privateKey = /authorization|cookie|password|passwd|token|credential|secret|api[-_]?key|private[-_]?key|screenshot|base64/i;
-const pairs = /(["']?\b[\w-]*(?:token|password|passwd|secret|api[-_]?key|credential|signature)["']?\s*[=:]\s*)[^\r\n]*/gi;
+const privateKey = /authorization|code[-_]?verifier|cookie|password|passwd|token|credential|secret|api[-_]?key|private[-_]?key|screenshot|base64/i;
+const pairs = /(["']?\b[\w-]*(?:token|code[-_]?verifier|password|passwd|secret|api[-_]?key|credential|signature)["']?\s*[=:]\s*)[^\r\n]*/gi;
 const headers = /\b((?:proxy-)?authorization|(?:set-)?cookie)\s*["']?\s*[:=]\s*[^\r\n]+/gi;
 const auth = /\b(bearer|basic)\s+[\w.+/=~-]+/gi;
 const tokens = /\b(?:sk-(?:proj-|svcacct-)?|gh[pousr]_|github_pat_|glpat-|xox[baprs]-)[\w-]{8,}|\beyJ[\w-]+\.[\w-]+\.[\w-]+/g;
@@ -11,7 +11,7 @@ export function createRedactor() {
   let longestFirst: string[] = [];
 
   function text(input: string, maxLength = 4096) {
-    if (input.length > maxLength || /data:image\//i.test(input)) return mask;
+    if (input.length > maxLength || /data:image\/|(?:\/|%2f)auth(?:\/|%2f)callback(?:[?#]|%3f|$)|[?&](?:code|code_verifier|state|access_token)=/i.test(input)) return mask;
     let result = input;
     for (const value of longestFirst) result = result.replaceAll(value, mask);
     return result

@@ -30,7 +30,18 @@
 .composer > div { justify-content: space-between; margin-top: 4px; }
 .composer p { margin-top: 12px; }
 @media (max-height: 740px) {
-  .chat-shell { min-height: 490px; }
+  main:has(.chat-shell) .toolbar { padding-block: 10px; }
+  .page:has(.chat-shell) { gap: 14px; padding-block: 14px; }
+  .page:has(.chat-shell) h1 { font-size: 26px; }
+  .chat-shell { height: max(340px, calc(100dvh - 146px)); }
+  .chat-shell header { padding: 8px 16px; }
+  .chat-content { padding: 10px 16px; gap: 8px; }
+  .chat-empty { gap: 10px; min-height: auto; }
+  .chat-empty > svg { display: none; }
+  .composer { margin: 0 14px 14px; padding: 10px; }
+  .composer textarea { height: 44px; }
+  .chat-suggestions button { white-space: normal; padding-block: 8px; }
+
 }
 .codex-account summary { font-size: 14px; color: var(--link); cursor: pointer; }
 .codex-account details p { margin-top: 8px; overflow-wrap: anywhere; }

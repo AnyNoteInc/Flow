@@ -1,5 +1,7 @@
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { marketplaceFile, marketplaceRoot } from './computer.js';
 import type { Transport } from './rpc.js';
 
 export const transcript = z.strictObject({
@@ -15,6 +17,7 @@ export function replayTransport(home: string, version: string, fixture: unknown)
   const { turns } = transcript.parse(fixture);
   let receive: (message: unknown) => void;
   let account: 'chatgpt' | 'apiKey' | null = 'chatgpt';
+  let installed = false;
   const pending = new Map<string, NodeJS.Timeout>();
   return {
     start(listener) { receive = listener; },
@@ -32,7 +35,17 @@ export function replayTransport(home: string, version: string, fixture: unknown)
         case 'account/logout': account = null; return respond({});
         case 'thread/memory/read': return respond({ summary: null });
         case 'thread/unsubscribe': return respond({ status: 'unsubscribed' });
-        case 'mcpServerStatus/list': return respond({ data: [] });
+        case 'plugin/installed': return respond({ marketplaces: [{
+          name: 'openai-bundled', path: marketplaceFile(home),
+          plugins: [{ id: 'computer-use@openai-bundled', name: 'computer-use', installed, enabled: installed,
+            source: { type: 'local', path: join(marketplaceRoot(home), 'plugins/computer-use') },
+            installPolicy: 'AVAILABLE', availability: 'AVAILABLE' }],
+        }] });
+        case 'marketplace/add': return respond({ marketplaceName: 'openai-bundled', installedRoot: marketplaceRoot(home) });
+        case 'plugin/install': installed = true; return respond({ authPolicy: 'ON_INSTALL' });
+        case 'mcpServerStatus/list': return respond({ data: installed ? [{
+          name: 'computer-use', pluginId: 'computer-use@openai-bundled', runtimeStatus: 'connected', tools: { test: {} },
+        }] : [] });
         case 'skills/list': return respond({ data: [{ skills: [] }] });
         case 'thread/start': return respond({ thread: { id: randomUUID() }, model: 'replay', cwd: params.cwd,
           sandbox: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });

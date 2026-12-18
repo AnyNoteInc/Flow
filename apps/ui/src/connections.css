@@ -1,0 +1,35 @@
+.connection-grid { display: grid; grid-template-columns: minmax(310px, .9fr) minmax(390px, 1.2fr); gap: 20px; }
+.connection-grid .config { align-content: start; }
+.connection-notice {
+  display: flex; gap: 12px; align-items: flex-start; padding: 16px 20px; border-radius: var(--radius-medium);
+  color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 22%, var(--border-light));
+  background: color-mix(in srgb, var(--badge) 9%, var(--surface)); font-size: 15px; line-height: 1.5;
+  grid-column: 1 / -1; grid-row: 1;
+}
+.connection-notice strong { font-weight: 600; }
+.connection-notice[data-ready=true] {
+  color: var(--success); background: color-mix(in srgb, var(--success) 6%, var(--surface));
+  border-color: color-mix(in srgb, var(--success) 23%, var(--border-light));
+}
+.connection-notice p { margin-top: 3px; font-size: 14px; color: var(--secondary); }
+.connection-notice svg { flex-shrink: 0; margin-top: 1px; }
+.computer-checks { margin: 0; display: grid; min-width: 0; }
+.computer-row { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; align-items: center; min-height: 44px; }
+.computer-row + .computer-row { border-top: 1px solid var(--border-light); }
+.computer-row dt, .computer-row dd, .browser-access h2 {
+  display: flex; gap: 10px; align-items: center;
+}
+.computer-row dt { font-size: 14px; color: var(--secondary); }
+.computer-row dt svg { color: var(--muted); }
+.computer-row dd { margin: 0; gap: 6px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.computer-row [data-result=true] { color: var(--success); }
+.computer-row [data-result=false] { color: var(--warning); }
+.open-privacy { display: grid; place-items: center; border: 0; color: var(--link); background: transparent; width: 44px; height: 44px; border-radius: 10px; }
+.open-privacy:hover { background: var(--fill-hover); }
+.computer-card .account-actions, .codex-account .account-actions { margin-top: 4px; }
+@media (max-width: 1090px) {
+  .connection-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.codex-profile { display: grid; gap: 6px; padding-block: 14px; border-block: 1px solid var(--border-light); }
+.codex-profile span { font-size: 14px; font-weight: 600; color: var(--secondary); }

@@ -6,6 +6,7 @@ import { prepareCodex, memoryOwnership, type createConfigService } from '@flow/c
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { hostMessage, hostRequest, smokePrompt, type HostMessage,
   type AuthStatus, type ChatState, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
+import { monitorComputer } from './computer';
 import { manageMemory, type AgentCommand } from './agent-memory';
 import type { Handlers } from './gateway';
 import { loginUrl } from './oauth';
@@ -85,7 +86,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (!result.success) return;
     const message = result.data;
     if (message.type === 'account') {
-      updateAccount({ ...offline, online: true, method: message.method, available: !!message.method, pending: message.pending }, message.reset, message.owner);
+      updateAccount({ ...offline, online: true, method: message.method, available: !!message.method, pending: message.pending, loginError: message.loginError }, message.reset, message.owner);
     }
     if (message.type === 'restarted') {
       logs.log('warn', 'server.restarted', 'Сервер Codex перезапущен', { source: 'codex-host' });
@@ -161,7 +162,12 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     publish('chat.changed', chat);
   }
 
+  const computer = monitorComputer({
+    account: () => account, refreshAccount: status, generation: () => generation, invoke, logs,
+    busy: () => chat.busy || memory.changing(), publish: state => publish('computerUse.changed', state),
+  });
   const handlers: Handlers = {
+    ...computer.handlers,
     ...memory.handlers,
     'auth.status': status,
     'auth.signIn': async ({ method }) => {
@@ -182,7 +188,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       return account;
     },
     'auth.signOut': async () => {
-      if (chat.busy || memory.changing()) throw new Error('Чат занят.');
+      if (chat.busy || memory.changing() || computer.installing()) throw new Error('Чат занят.');
       const reply = await invoke({ method: 'logout' });
       if (reply.type !== 'account') throw new Error('Не удалось завершить сеанс.');
       memory.resetChat();
@@ -191,7 +197,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     'chat.state': id => { ensureThread(id); return chat; },
     'chat.send': ({ threadId, text }) => {
       ensureThread(threadId);
-      if (chat.busy || memory.changing() || !account.available) throw new Error('Чат недоступен.');
+      if (chat.busy || memory.changing() || computer.installing() || !account.available) throw new Error('Чат недоступен.');
       const safe = redactor.text(text.trim(), 16_000);
       if (mode === 'smoke' && safe !== smokePrompt) throw new Error('Допустим только проверочный запрос.');
       if (safe !== text.trim()) throw new Error('Возможные секретные данные.');
@@ -217,6 +223,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
 
   async function close() {
     closing = true;
+    computer.close();
     clearTimeout(scheduled);
     if (worker) {
       await invoke({ method: 'shutdown' }, 4000);

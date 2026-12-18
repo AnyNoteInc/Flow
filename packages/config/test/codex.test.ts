@@ -47,7 +47,7 @@ it('isolates the smoke test from live instructions, credentials, MCP and memory'
   expect(existsSync(join(live.home, 'AGENTS.md'))).toBe(true);
   expect(existsSync(join(test.home, 'AGENTS.md'))).toBe(false);
   const data = parse(readFileSync(join(test.home, 'config.toml'), 'utf8'));
-  expect(data).toMatchObject({ features: { memories: false, plugins: false, computer_use: false },
+  expect(data).toMatchObject({ cli_auth_credentials_store: 'ephemeral', features: { memories: false, plugins: false, computer_use: false },
     memories: { generate_memories: false, use_memories: false, disable_on_external_context: true } });
   expect(data.mcp_servers).toBeUndefined();
 });
