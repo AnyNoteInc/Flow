@@ -49,6 +49,11 @@ export function graphHistory(db: Database.Database, mode: ExecutionMode) {
   }
   return {
     applied, latest, history, get,
+    author(id: string, revision: number) {
+      const row = db.prepare<[string, string, number], Row>(rows + ' AND revision=?').get(mode, id, revision);
+      if (!row) throw new Error('Missing author');
+      return workflowActor.parse(JSON.parse(row.author));
+    },
     tested(id: string, version: GraphRevision) {
       const saved = db.prepare('SELECT report FROM runtime.workflow_tests WHERE mode=? AND workflow_id=? AND revision=?')
         .pluck().get(mode, id, version.revision);

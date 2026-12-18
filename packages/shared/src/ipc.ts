@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { credentialLiteral } from './sensitive.ts';
-import { workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, inputSource, publishInput, referenceName, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
+import { publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, inputSource, publishInput, referenceName, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
 import { executionMode } from './execution.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 
@@ -299,6 +299,8 @@ export const requests = {
   'logs.list': { args: z.tuple([logListFilter.optional()]), result: z.array(logSource) },
   'logs.query': { args: z.tuple([logQuery]), result: z.array(logLine) },
   'logs.exportForSupport': { args: byId, result: text },
+  'inbox.publications': { args: none, result: z.array(publicationCard) },
+  'inbox.decidePublication': { args: z.tuple([publicationDecision]), result: publicationCard },
   'inbox.list': { args: z.tuple([inboxFilter.optional()]), result: z.array(inboxItem) },
   'inbox.drafts': { args: none, result: z.array(z.strictObject({ runId, result: preparedDraft })).max(100) },
   'inbox.preview': { args: z.tuple([revision.extend({ key: evidence.shape.key })]), result: pngData },
@@ -357,6 +359,7 @@ export const events = {
   'runs.changed': runSummary,
   'run.step': z.strictObject({ runId, stepId: runId, status: runStatus }),
   'run.log': logLine.extend({ run: z.uuid() }),
+  'inbox.publication': publicationCard,
   'inbox.new': inboxItem,
   'inbox.changed': inboxItem,
   'agent.screen': screenView,

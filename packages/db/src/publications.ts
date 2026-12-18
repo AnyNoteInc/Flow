@@ -1,0 +1,100 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import {
+  publicationCard, publicationContent, publicationDecision, publicationSnapshot, runId,
+  type ExecutionMode, type PublicationCard, type PublicationContent, type PublicationDecision,
+} from '@flow/shared';
+
+type Row = { id: string; status: string; content: string; version: number; createdAt: number; workflow: string };
+const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+const select = `SELECT id,status,content,created_at AS createdAt,version,workflow_id AS workflow
+  FROM runtime.inbox_items WHERE mode=? AND run_id IS NULL AND workflow_id IS NOT NULL`;
+function parse({ id, status, content, createdAt, version, workflow }: Row) {
+  const snapshot = publicationSnapshot.parse({ id, status, content: JSON.parse(content), version,
+    createdAt: new Date(createdAt).toISOString() });
+  if (snapshot.content.workflowId !== workflow) throw new Error('Inconsistent workflow');
+  return publicationCard.parse({ ...snapshot, digest: hash(JSON.stringify(snapshot)) });
+}
+
+export function publicationStore(db: Database.Database, mode: ExecutionMode) {
+  function get(id: string) {
+    const row = db.prepare<[string, string], Row>(select + ' AND id=?').get(mode, runId.parse(id));
+    if (!row) throw new Error('Unknown publication');
+    return parse(row);
+  }
+  function list(pendingOnly = false) {
+    return db.prepare<[string], Row>(select + (pendingOnly ? " AND status='pending'" : '') +
+      " ORDER BY (status='pending') DESC,rowid DESC" + (pendingOnly ? '' : ' LIMIT 150')).all(mode).map(parse);
+  }
+  function rights(workflow: string) {
+    return hash(JSON.stringify({
+      mode, epoch: db.prepare('SELECT epoch FROM access_revision WHERE id=1').pluck().get(),
+      policies: db.prepare('SELECT scope,target,policy FROM permissions ORDER BY scope,target').all(),
+      schedules: db.prepare('SELECT id,cron,time_zone,enabled FROM schedules WHERE workflow_id=? ORDER BY id').all(workflow),
+      connections: db.prepare('SELECT id,kind,secret_ref FROM connectors ORDER BY id').all(),
+      repos: db.prepare('SELECT id,remote,default_branch,perimeter FROM repos ORDER BY id').all(),
+    }));
+  }
+  function audit(actor: string, action: string, card: PublicationCard) {
+    db.prepare('INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,?,?,?)')
+      .run(Date.now(), actor, 'publication.' + action, card.id,
+        JSON.stringify([card.content.workflowId, card.content.action, card.content.version.revision, card.digest]));
+  }
+  function expire(id: string) {
+    const item = get(id);
+    if (item.status !== 'pending') return item;
+    db.prepare("UPDATE runtime.inbox_items SET status='expired',version=version+1 WHERE id=? AND status='pending'").run(id);
+    audit('system', 'expired', item);
+    return get(id);
+  }
+  function create(value: PublicationContent) {
+    const content = publicationContent.parse(value);
+    return db.transaction(() => {
+      if (content.rights !== rights(content.workflowId)) throw new Error('Permissions changed');
+      const current = db.prepare<[string, string], Row>(select + " AND workflow_id=? AND status='pending'").get(mode, content.workflowId);
+      if (current) {
+        const existing = parse(current);
+        if (JSON.stringify(existing.content) === JSON.stringify(content)) return existing;
+        expire(current.id);
+      }
+      const id = randomUUID();
+      db.prepare(`INSERT INTO runtime.inbox_items (id,mode,workflow_id,title,status,created_at,content)
+        VALUES (?,?,?,?,'pending',?,?)`).run(id, mode, content.workflowId, content.name, Date.now(), JSON.stringify(content));
+      const item = get(id);
+      audit(content.requester.by, 'requested', item);
+      return item;
+    }).immediate();
+  }
+  function decide(value: PublicationDecision, current: PublicationContent | null) {
+    const command = publicationDecision.parse(value);
+    return db.transaction(() => {
+      const card = get(command.id);
+      if (card.status !== 'pending' || command.version !== card.version || command.digest !== card.digest)
+        throw new Error('Invalid publication receipt');
+      if (!current || card.content.rights !== rights(card.content.workflowId) ||
+          JSON.stringify(publicationContent.parse(current)) !== JSON.stringify(card.content)) return expire(card.id);
+      const { digest, ...snapshot } = card;
+      const updated = db.prepare(`UPDATE runtime.inbox_items SET status=?,version=version+1
+        WHERE id=? AND mode=? AND version=? AND status='pending'`)
+        .run(command.decision === 'approve' ? 'approved' : 'rejected', card.id, mode, card.version);
+      if (updated.changes !== 1) throw new Error('Already decided');
+      db.prepare(`INSERT INTO runtime.approvals(id,item_id,decision,ts,actor,snapshot,digest,version)
+        VALUES (?,?,?,?,'user',?,?,?)`).run(randomUUID(), card.id, command.decision, Date.now(), JSON.stringify(snapshot), digest, card.version);
+      audit('user', command.decision, card);
+      return get(card.id);
+    }).immediate();
+  }
+  function approved(id: string) {
+    const card = get(id);
+    if (card.status !== 'approved') throw new Error('Decision required');
+    const receipt = db.prepare<[string, number], { snapshot: string; digest: string }>(
+      "SELECT snapshot,digest FROM runtime.approvals WHERE item_id=? AND actor='user' AND decision='approve' AND version=?")
+      .get(card.id, card.version - 1);
+    const original = publicationSnapshot.parse({ id: card.id, content: card.content, createdAt: card.createdAt,
+      status: 'pending', version: card.version - 1 });
+    if (!receipt || receipt.snapshot !== JSON.stringify(original) || hash(receipt.snapshot) !== receipt.digest)
+      throw new Error('Unverified publication receipt');
+    return card;
+  }
+  return { get, list, rights, create, decide, approved, expire: (id: string) => db.transaction(expire).immediate(id) };
+}

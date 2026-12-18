@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { powerSaveBlocker } from 'electron';
 import type { Runtime } from '@flow/engine';
 import type { GraphAgent } from './summary';
+import { publicationService } from './publication';
 import { workflowTests } from './workflow-tests';
 import { workflowCatalog } from './workflow-catalog';
 import { issueTopology } from '@flow/config';
@@ -129,6 +130,16 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   });
   const catalog = replay ? workflowCatalog(home, db.graphs, redactor) : undefined;
   const tests = catalog && workflowTests({ home, catalog, history: db.graphs, runtime, agent: graphAgent, transcript: TEST_TRANSCRIPT });
+  const reviews = catalog && tests && publicationService(catalog, tests, db, item => {
+    publish('inbox.publication', item);
+    logs.log('info', 'publication.' + item.status, 'Обновлено согласование процесса', {
+      data: { workflowId: item.content.workflowId, itemId: item.id, revision: item.content.version.revision, action: item.content.action },
+    });
+  });
+  function publications() {
+    if (!reviews || shuttingDown) throw new Error('Approvals unavailable');
+    return reviews;
+  }
   function testing() {
     if (!tests || shuttingDown) throw new Error('Unavailable');
     return tests;
@@ -137,6 +148,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     if (!catalog || shuttingDown) return;
     try {
       for (const item of catalog.list()) if (notify) publish('workflows.changed', item);
+      reviews?.refresh();
     } catch { logs.log('warn', 'workflow.scan.failed', 'Не удалось прочитать каталог процессов'); }
   }
   reconcileFiles();
@@ -145,16 +157,23 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     return catalog;
   }
   function saved(result: ReturnType<ReturnType<typeof drafts>['save']>) {
+    reviews?.refresh(result.graph.id);
     publish('workflows.changed', drafts().summary(result.graph.id));
     logs.log('info', 'workflow.draft', 'Сохранён черновик процесса', { data: { workflowId: result.graph.id, revision: result.revision } });
     return result;
   }
   const handlers: Handlers = {
+    'workflows.requestPublication': command => publications().request(command),
+    'inbox.publications': () => reviews?.list() ?? [],
+    'inbox.decidePublication': command => publications().decide(command),
     'workflows.validate': graph => testing().validate(graph),
     'workflows.lastTest': target => testing().checked(target),
     'workflows.cancelTest': id => { testing().cancel(id); return null; },
     'workflows.test': async input => {
-      const result = await testing().test(input);
+      const pending = testing().test(input);
+      reviews?.refresh(input.id);
+      const result = await pending;
+      reviews?.refresh(input.id);
       logs.log(result.ok ? 'info' : 'warn', 'workflow.test', result.ok ? 'Черновик проверен' : 'Проверка остановлена',
         { data: { workflowId: input.id, revision: input.version.revision, result: result.ok ? 'ok' : result.reason } });
       return result;

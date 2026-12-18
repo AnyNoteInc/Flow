@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
-import type { InboxDecision, InboxItem, RunSummary, Verification } from '@flow/shared'
+import { Publication } from './publication'
+import type { PublicationCard, InboxDecision, InboxItem, RunSummary, Verification } from '@flow/shared'
 import { Activity, ArrowRight, Check, CheckCircle2, Clock, GitBranch, Inbox as InboxIcon, Logs,
   Monitor, SquarePen } from './icons'
 import { ConfigPanel } from './config'
@@ -19,7 +20,7 @@ const runNames = {
 const runLink = (runId: string) => '#/processes?run=' + encodeURIComponent(runId)
 
 export function useInbox() {
-  const [items, setItems] = useState<InboxItem[]>([])
+  const [items, setItems] = useState<(InboxItem | PublicationCard)[]>([])
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(!!window.flow)
   const [runs, setRuns] = useState<RunSummary[]>([])
@@ -30,9 +31,9 @@ export function useInbox() {
     let runsSeq = 0
     function refreshItems() {
       const token = ++itemsSeq
-      api!.inbox.list().then(value => {
+      Promise.all([api!.inbox.list(), api!.inbox.publications()]).then(([regular, publications]) => {
         if (token !== itemsSeq) return
-        setItems(value)
+        setItems([...regular, ...publications].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
         setFailed(false)
         setLoading(false)
       }, () => { if (token === itemsSeq) { setFailed(true); setLoading(false) } })
@@ -42,7 +43,7 @@ export function useInbox() {
       api!.runs.list().then(value => { if (token === runsSeq) setRuns(value) },
         () => { if (token === runsSeq) setRuns([]) })
     }
-    const stop = [api.on('inbox.new', refreshItems), api.on('inbox.changed', refreshItems),
+    const stop = [api.on('inbox.publication', refreshItems), api.on('inbox.new', refreshItems), api.on('inbox.changed', refreshItems),
       api.on('runs.changed', refreshRuns)]
     refreshItems()
     refreshRuns()
@@ -244,11 +245,13 @@ function Pulse({ runs, pending }: { runs: RunSummary[]; pending: number }) {
   </Card>
 }
 
-export function Inbox({ tab, data, replay }: {
+export function Inbox({ tab, data, replay, itemId }: {
+  itemId?: string
   tab: 'pending' | 'messages' | 'history'; data: InboxData; replay: boolean
 }) {
   const [message, setMessage] = useState('')
-  const cards = tab === 'pending' ? data.pending : tab === 'history' ? data.history : []
+  const queue = tab === 'pending' ? data.pending : tab === 'history' ? data.history : []
+  const cards = itemId ? queue.filter(card => card.id === itemId) : queue
   const active = data.runs.find(run => ['queued', 'running'].includes(run.status) && run.workflowId === 'sentry-fix')
   const empty = tab === 'history' ? ['История пуста', 'Принятые решения появятся здесь.'] :
     active ? ['Идёт разбор ошибки', active.event.title] :
@@ -262,11 +265,14 @@ export function Inbox({ tab, data, replay }: {
         <a href="#/inbox/messages" aria-current={tab === 'messages' ? 'page' : undefined}>Сообщения</a>
         <a href="#/inbox/history" aria-current={tab === 'history' ? 'page' : undefined}>История</a>
       </nav>
+      {itemId && <p className="inbox-notice"><a href="#/inbox">Все запросы</a></p>}
       {message && <p className="inbox-notice" role="status">{message}</p>}
       {data.failed ? <p className="inbox-notice" role="alert">Не удалось загрузить «Входящие».</p> :
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
-          tab === 'messages' ? <Drafts /> : cards.length > 0 ? cards.map(item =>
-            <ChangeCard key={item.id + '-' + item.version} item={item} onResult={setMessage} />) :
+          tab === 'messages' ? <Drafts /> : cards.length > 0 ? cards.map(item => 'runId' in item ?
+            <ChangeCard key={item.id + '-' + item.version} item={item} onResult={setMessage} /> :
+              <Publication key={item.id + '-' + item.version} item={item} onResult={setMessage} />) :
+            itemId ? <p className="inbox-notice">Запрос не ожидает решения. <a href="#/inbox/history">Открыть историю</a></p> :
             <div className="empty">
               <div className="empty-art">{active && tab === 'pending' ? <Clock size={44} /> : <InboxIcon size={48} filled />}</div>
               <h2>{empty[0]}</h2><p>{empty[1]}</p>

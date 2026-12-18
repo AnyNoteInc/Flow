@@ -47,7 +47,8 @@ export function WorkflowShelf() {
     {failed && <p role="alert">Не удалось обновить каталог. <Button onClick={() => setAttempt(a => a + 1)}>Повторить</Button></p>}
     <div className="workflow-cards">
       {items.map(item => <Card key={item.id}>
-        <a href={workflowLink(item.id)} aria-label={'Открыть схему «' + item.name + '»'}>
+        <a href={workflowLink(item.id)} aria-label={'Открыть схему «' + item.name + '»' +
+          (items.some(other => other.id !== item.id && other.name === item.name) ? ' · ' + item.id : '')}>
           <span className="workflow-symbol"><Spline size={24} /></span>
           <span><strong>{item.name}</strong><small>{item.id === 'sentry-fix' ? 'PAY-241 · Шаблон' : item.id}</small></span>
           <Chip>{item.state === 'invalid' ? 'Проверить файл' : item.draft ? 'Черновик' :

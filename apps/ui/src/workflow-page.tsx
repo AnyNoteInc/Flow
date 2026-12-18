@@ -3,6 +3,7 @@ import { Button, Chip } from '@flow/design-system'
 import { sameRevision, workflowDocument, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
   type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
 import { ArrowRight, Check } from './icons'
+import { PublicationRequest } from './publication'
 import { WorkflowTest } from './workflow-test'
 import { WorkflowSteps } from './workflow-steps'
 import { Versions, WorkflowRuns } from './workflow-history'
@@ -37,7 +38,7 @@ export function WorkflowPage({ id, run }: Props) {
   const [tab, setTab] = useState<keyof typeof tabs>('graph')
   const [view, setView] = useState<View>()
   const [edited, edit] = useState<WorkflowDocument>()
-  const [, tested] = useState<WorkflowTestReport | null>(null)
+  const [report, tested] = useState<WorkflowTestReport | null>(null)
   const [picked, pick] = useState('')
   const [attempt, refresh] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -131,6 +132,7 @@ export function WorkflowPage({ id, run }: Props) {
       </nav>
       {record?.draft && editable && graph && <WorkflowTest key={record.draft.revision} draft={record.draft} graph={graph}
         dirty={dirty} changed={tested} />}
+      {record && <PublicationRequest record={record} report={report} dirty={dirty} />}
       {tab === 'graph' && (graph || template ? <WorkflowSteps {...{ graph, template, run: detail, selected, pick }}
         edit={editable && !busy ? edit : undefined} /> : <p>Откройте «Версии», чтобы выбрать сохранённую схему.</p>)}
       {tab === 'history' && record && <Versions record={record} restore={rev => void save(rev)}

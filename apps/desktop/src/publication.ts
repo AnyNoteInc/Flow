@@ -1,0 +1,68 @@
+import type { Storage } from '@flow/db';
+import {
+  describeGraphChanges, publicationContent, publishInput, sameRevision, type GraphRevision, type PublicationCard,
+  type PublicationDecision, type PublishInput, type WorkflowActor,
+} from '@flow/shared';
+import type { WorkflowCatalog } from './workflow-catalog';
+import type { WorkflowTests } from './workflow-tests';
+
+export function revisionOf({ digest, revision }: GraphRevision): GraphRevision { return { revision, digest }; }
+
+export function publicationService(catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'checked' | 'validate'>,
+  db: Storage, changed: (card: PublicationCard) => void) {
+  const store = db.publications;
+  function describe(input: PublishInput, requester: WorkflowActor) {
+    const { id, version, action } = publishInput.parse(input);
+    const record = catalog.get(id);
+    const { applied, draft, published } = record;
+    if (record.conflict || record.damagedDraft || applied?.status === 'archived') throw new Error('Unsafe source');
+    const selected = action === 'publish' ? draft : published;
+    if (!selected || !sameRevision(version, selected)) throw new Error('Unrelated version');
+    const { graph } = selected;
+    const report = tests.checked(input);
+    if (action === 'publish') {
+      if (!report || !tests.validate(graph).ok || report.steps.length !== graph.nodes.length ||
+          !report.steps.every((step, index) => graph.nodes[index]?.id === step) ||
+          (applied?.status === 'active' && sameRevision(version, applied))) throw new Error('Fresh test required');
+    } else if (!applied || (action === 'unpublish' && applied.status !== 'active')) throw new Error('Not active');
+    const author = db.graphs.author(id, version.revision);
+    const changes = action === 'publish' ? describeGraphChanges(published?.graph, graph) :
+      [action === 'unpublish' ? 'Остановить новые прогоны' : 'Остановить новые прогоны и переместить процесс в архив'];
+    return publicationContent.parse({
+      kind: 'publication', action, workflowId: id, name: graph.name, project: graph.project, trigger: graph.trigger,
+      version, previous: applied, draft: draft ? revisionOf(draft) : null, author, requester, report, changes,
+      rights: store.rights(id), agents: graph.nodes.filter(node => node.type === 'agent'),
+      connections: graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] : []),
+      channels: graph.nodes.flatMap(node => node.type === 'draft' ? [node.parameters.channel] : []),
+      // No network, repository or Code node is representable in the current allowlist.
+      addresses: [], repositories: [], codeNodes: [],
+    });
+  }
+  function now({ content }: PublicationCard) {
+    try {
+      return describe({ id: content.workflowId, action: content.action, version: content.version }, content.requester);
+    } catch { return null; }
+  }
+  function refresh(id?: string) {
+    for (const card of store.list(true)) {
+      if (id && card.content.workflowId !== id) continue;
+      if (JSON.stringify(card.content) !== JSON.stringify(now(card))) changed(store.expire(card.id));
+    }
+  }
+  return {
+    refresh,
+    list() { refresh(); return store.list(); },
+    request(input: PublishInput, requester: WorkflowActor = { by: 'user', tool: 'requestPublication' }) {
+      const item = store.create(describe(input, requester));
+      changed(item);
+      return { id: item.id };
+    },
+    decide(input: PublicationDecision) {
+      const card = store.get(input.id);
+      const result = store.decide(input, now(card));
+      changed(result);
+      return result;
+    },
+  };
+}
+export type PublicationService = ReturnType<typeof publicationService>;

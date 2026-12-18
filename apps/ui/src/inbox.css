@@ -123,3 +123,15 @@
 
 .run-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 24px; }
 .run-links .run-link { min-height: 40px; }
+
+
+.publication-details { background: var(--fill); border-radius: var(--radius-medium); padding: 16px; }
+.publication-details :is(ul, dl) { margin: 8px 0 12px; }
+.publication-details ul { padding-left: 20px; }
+.publication-details dl > div { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 8px; padding-block: 3px; }
+.publication-details :is(p, dt) { color: var(--secondary); }
+.publication-details dd { margin: 0; }
+.publication-details summary { cursor: pointer; color: var(--primary); font: var(--label-large); padding-block: 6px; }
+.publication-details details p { white-space: pre-wrap; }
+.publication footer a { margin-left: auto; }
+.publication .workflow-report { box-shadow: none; border: 1px solid var(--border-light); }

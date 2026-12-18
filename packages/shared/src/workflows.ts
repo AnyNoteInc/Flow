@@ -162,3 +162,27 @@ export type WorkflowValidation = z.infer<typeof workflowValidation>;
 export type WorkflowTestReport = z.infer<typeof workflowTestReport>;
 export type WorkflowTestResult = z.infer<typeof workflowTestResult>;
 export type WorkflowTestFailure = z.infer<typeof workflowTestFailure>;
+
+
+export type PublishInput = z.infer<typeof publishInput>;
+export const publicationContent = z.strictObject({
+  kind: z.literal('publication'), action: publishInput.shape.action, workflowId: editableWorkflowId,
+  name: label, project: projectName, trigger: workflowTrigger, version: graphRevision,
+  previous: appliedVersion.nullable(), draft: graphRevision.nullable(), rights: digest,
+  author: workflowActor, requester: workflowActor, report: workflowTestReport.nullable(),
+  changes: z.array(z.string().max(240)).max(100),
+  channels: z.array(referenceName).max(24), repositories: z.array(projectName).max(24),
+  addresses: z.array(referenceName).max(24), connections: z.array(referenceName).max(24),
+  codeNodes: z.array(label).max(24), agents: z.array(graphNode.options[1]).max(24),
+}).refine(item => item.action !== 'publish' || (!!item.report && item.report.id === item.workflowId &&
+  sameRevision(item.report.version, item.version) && sameRevision(item.version, item.draft)));
+export const publicationSnapshot = z.strictObject({
+  id: z.uuid(), version: z.int().positive(), createdAt: z.iso.datetime(),
+  status: z.enum(['pending', 'approved', 'rejected', 'expired']), content: publicationContent,
+});
+export const publicationCard = publicationSnapshot.extend({ digest });
+export const publicationDecision = publicationCard.pick({ id: true, version: true, digest: true })
+  .extend({ decision: z.enum(['approve', 'reject']) });
+export type PublicationContent = z.infer<typeof publicationContent>;
+export type PublicationCard = z.infer<typeof publicationCard>;
+export type PublicationDecision = z.infer<typeof publicationDecision>;

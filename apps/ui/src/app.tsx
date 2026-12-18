@@ -47,7 +47,7 @@ export function App() {
         <div className="page" key={route.id}>
           <h1>{route === messages || route === inboxHistory ? 'Входящие' : route.label}</h1>
           {(route === inbox || route === messages || route === inboxHistory) &&
-            <Inbox tab={route === messages ? 'messages' : route === inboxHistory ? 'history' : 'pending'}
+            <Inbox key={params.get('item') ?? 'all'} itemId={params.get('item') ?? undefined} tab={route === messages ? 'messages' : route === inboxHistory ? 'history' : 'pending'}
               data={decisions} replay={account.account?.mode === 'replay'} />}
           {['overview', 'schedule', 'watches', 'activity', 'repos', 'agents'].includes(route.id) &&
             <Card className="empty">
