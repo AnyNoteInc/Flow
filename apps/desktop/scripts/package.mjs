@@ -3,9 +3,10 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { installerConfig, prepareIcon, updateBase } from './installer.mjs';
+import { installerConfig, pinnedElectron, prepareIcon, updateBase } from './installer.mjs';
 import { verifyBundle, checksums, verifyMacImages, verifyPublisher, verifyWindowsSignature } from './verify-release.mjs';
 
+delete process.env.ELECTRON_OVERRIDE_DIST_PATH;
 const { Arch, Platform, build } = createRequire(import.meta.url)('electron-builder');
 const prepareOnly = process.argv.includes('--prepare');
 const prepared = process.argv.includes('--prepared');
@@ -47,7 +48,7 @@ if (!prepared) {
   const [{ bundle }, { installKeyring }, { installSqlite }] = await Promise.all([
     import('./bundle.mjs'), import('./keyring.mjs'), import('./sqlite.mjs'),
   ]);
-  if (architectures.length === 1) createRequire(import.meta.url)('electron');
+  if (architectures.length === 1) pinnedElectron();
   await rm(stage, { force: true, recursive: true });
   await mkdir(app, { recursive: true });
   await writeFile(join(app, 'package.json'), JSON.stringify({
@@ -102,7 +103,7 @@ if (qa) {
   if (mac) {
     // Ad-hoc code has no team ID. Keep library validation on for every .app.
     // Run this verified replay-only archive with the pinned development Electron.
-    testEnvironment.FLOW_E2E_BINARY = createRequire(import.meta.url)('electron');
+    testEnvironment.FLOW_E2E_BINARY = pinnedElectron();
     testEnvironment.FLOW_E2E_ASAR = join(records[0].resources, 'app.asar');
     console.log('macOS QA · testing the verified replay ASAR in development Electron');
   }

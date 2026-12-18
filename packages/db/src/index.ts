@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import {
-  maxProcessSlots, requests, sentryCursor, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
+  maxLogRetentionDays, maxProcessSlots, requests, sentryCursor, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
 } from '@flow/shared';
 import { backup, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
 import { createDeliveryStore } from './delivery.js';
@@ -52,12 +52,14 @@ export async function openStorage(home: string, options: DatabaseOptions) {
 
     function getSettings(group: SettingsGroup): SettingsValues {
       const row = db.select().from(settings).where(eq(settings.name, group)).get();
-      // Older profiles allowed arbitrary slot counts and external memory.
+      // Clamp previously accepted values on read. IPC still rejects new out-of-range input.
       const raw = row?.value;
       const normalized = group === 'memory' && (raw as Record<string, unknown> | undefined)?.memoryDisableOnExternalContext === false
         ? { ...raw, memoryDisableOnExternalContext: true } :
         group === 'codex' && typeof raw?.slots === 'number' && raw.slots > maxProcessSlots ?
-          { ...raw, slots: maxProcessSlots } : raw;
+          { ...raw, slots: maxProcessSlots } :
+          group === 'data' && typeof raw?.logRetentionDays === 'number' && raw.logRetentionDays > maxLogRetentionDays ?
+            { ...raw, logRetentionDays: maxLogRetentionDays } : raw;
       const value = row ? requests['settings.set'].args.parse([group, normalized])[1] : {};
       return { ...defaults[group], ...value };
     }

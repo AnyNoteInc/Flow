@@ -104,6 +104,8 @@ jobs:
           pnpm --filter @flow/desktop run package "${args[@]}"
       - name: Проверить запуск приложения и пакет Codex с подписью Developer ID
         if: runner.os == 'macOS' && (github.event_name == 'push' || inputs.signed)
+        env:
+          MAC_TEAM_ID: ${{ vars.MAC_TEAM_ID }}
         run: pnpm --filter @flow/desktop run smoke:release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

@@ -7,7 +7,7 @@ it('covers userinfo to the last authority delimiter and punctuation in bearer cr
   expect(redact.text(sample)).toBe('postgres://[скрыто]@host/path@target');
   expect(redact.containsSecret(sample)).toBe(true);
   for (const value of [
-    'Bearer head:middle!tail', 'bearer prefix!tail', 'Basic dTpw', 'Authorization: Basic dGVzdA==',
+    'Basic dTpw,', 'Bearer%20synthetic', 'password%3Dtail', 'Bearer head:middle!tail', 'bearer prefix!tail', 'Basic dTpw', 'Authorization: Basic dGVzdA==',
     'https://example.invalid/items%3Faccess_token%3Dtail',
     'redirect=%26api-key%3dtail', 'url%3Faccess%5Ftoken%3Dtail',
     '-----BEGIN PGP PRIVATE KEY BLOCK-----\n\ntail\n-----END PGP PRIVATE KEY BLOCK-----',
@@ -29,7 +29,10 @@ it('protects JSON escaped, URL encoded and literal forms even in nested values a
     expect(redact.text('begin ' + form + ' end')).toBe('begin [скрыто] end');
     expect(redact.clean({ [form]: [form] })).toEqual({ '[скрыто]': ['[скрыто]'] });
   }
-  for (const key of ['signature', 'access_key', 'access-key', 'accessKey', 'dsn', 'DATABASE_URL', 'pg_url', 'x-flow-node']) {
+  redact.protect('test:case');
+  expect(redact.text('test%3acase')).toBe('[скрыто]');
+  expect(redact.containsSecret('test%3acase')).toBe(true);
+  for (const key of ['signature', 'access_key', 'access-key', 'accessKey', 'dsn', 'DATABASE_URL', 'pg_url', 'x-flow-node', 'x-flow-engine', 'x-flow-proof']) {
     expect(redact.clean({ nested: { [key]: 'tail' } })).toEqual({ nested: { [key]: '[скрыто]' } });
     expect(redact.text(JSON.stringify({ [key]: 'tail' }))).not.toContain('tail');
   }

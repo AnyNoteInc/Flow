@@ -15,12 +15,16 @@ export function checkMacRuntime(entitlements, info, name) {
     'Missing Hardened Runtime in ' + name);
 }
 
-export async function verifyMacRuntime(bundle) {
+async function macApps(bundle) {
   const frameworks = join(bundle, 'Contents/Frameworks');
   const helpers = (await readdir(frameworks, { withFileTypes: true }))
     .filter(entry => entry.isDirectory() && entry.name.endsWith('.app')).map(entry => join(frameworks, entry.name));
   assert.ok(helpers.length > 0, 'Missing Electron helper apps');
-  for (const path of [bundle, ...helpers]) {
+  return [bundle, ...helpers];
+}
+
+export async function verifyMacRuntime(bundle) {
+  for (const path of await macApps(bundle)) {
     const display = spawnSync('/usr/bin/codesign', ['-d', '--entitlements', ':-', '--verbose=4', path],
       { timeout: 30_000, encoding: 'utf8' });
     if (display.error) throw display.error;
@@ -130,7 +134,7 @@ export async function verifyPublisher({ binary, resources }) {
   if (process.platform === 'win32') return verifyWindowsSignature(binary);
   if (process.platform !== 'darwin') return;
   const app = resolve(resources, '../..');
-  verifyMacSignature(app);
+  for (const path of await macApps(app)) verifyMacSignature(path);
   execFileSync('/usr/bin/xcrun', ['stapler', 'validate', app], { timeout: 120_000 });
 }
 

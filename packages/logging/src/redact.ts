@@ -1,21 +1,13 @@
-import { credentialQuery, decodeEscapes, privateKeyPattern, sensitiveKey, tokenPattern, userInfoPattern } from '@flow/shared';
+import { authPattern, authValue, hasAuthValue, credentialQuery, decodeEscapes, privateKeyPattern, sensitiveKey, tokenPattern, userInfoPattern } from '@flow/shared';
 
 const mask = '[скрыто]';
 const privateKey = /cookie|screenshot|base64/i;
 // Do not turn typed declarations in patches into credentials. Keep the colon
 // exception narrow: a quoted value or an assignment is still sensitive.
 const pair = /(["']?\b([\w-]{1,160})["']?[ \t]*(?:=|:(?![ \t]*(?:string|number|boolean|unknown|never|any)(?:\[\])?[ \t]*(?:[;,})]|\r?\n|$)))[ \t]*)(?=\S)/gi;
-const auth = /\b(bearer|basic)[ \t]+([^\s"'<>]+)/gi;
+const auth = new RegExp(authPattern.source, 'gi');
 const headers = /\b((?:proxy-)?authorization|(?:set-)?cookie)\s*["']?\s*[:=]\s*[^\r\n]+/i;
 const global = (value: RegExp) => new RegExp(value.source, value.flags + 'g');
-
-function authValue(scheme: string, token: string) {
-  if (scheme.toLowerCase() === 'bearer') return /[^.,;:!?]/.test(token);
-  // Basic credentials encode "user:password". Ordinary text like "basic test"
-  // must remain usable in comments and in the names of automated tests.
-  if (!/^[a-z\d+/]+={0,2}$/i.test(token)) return false;
-  try { return atob(token).includes(':'); } catch { return false; }
-}
 
 function assignment(line: string, strict: boolean) {
   for (const match of line.matchAll(pair)) {
@@ -30,19 +22,32 @@ function assignment(line: string, strict: boolean) {
 const privateUrl = (input: string) => credentialQuery(input) || /data:image\//i.test(input);
 const literal = (input: string) => privateUrl(input) || privateKeyPattern.test(input) ||
   userInfoPattern.test(input) || tokenPattern.test(input) || headers.test(input);
-const encoded = (input: string) => input.includes('%') && literal(decodeEscapes(input));
+function encoded(input: string) {
+  if (!input.includes('%')) return false;
+  const decoded = decodeEscapes(input);
+  return decoded !== input && (literal(decoded) || hasAuthValue(decoded) ||
+    decoded.split(/\r?\n/).some(line => assignment(line, true) !== undefined));
+}
 
 export function createRedactor() {
   const known = new Set<string>();
+  function protectedValue(input: string) {
+    if (!input.includes('%') || !known.size) return false;
+    try {
+      const decoded = decodeURIComponent(input);
+      return longestFirst.some(value => decoded.includes(value));
+    } catch {
+      const decoded = decodeEscapes(input);
+      return longestFirst.some(value => decoded.includes(value));
+    }
+  }
   let longestFirst: string[] = [];
 
   // Decisions at input boundaries use explicit evidence of a credential,
   // independently of conservative log masking and log-specific length limits.
   function containsSecret(input: string) {
-    if (longestFirst.some(value => input.includes(value)) || literal(input) || encoded(input)) return true;
-    for (const [, scheme, token] of input.matchAll(auth)) {
-      if (authValue(scheme!, token!)) return true;
-    }
+    if (protectedValue(input) || longestFirst.some(value => input.includes(value)) || literal(input) || encoded(input)) return true;
+    if (hasAuthValue(input)) return true;
     return input.split(/\r?\n/).some(line => assignment(line, true) !== undefined);
   }
 
@@ -50,6 +55,7 @@ export function createRedactor() {
     if (input.length > maxLength || privateUrl(input) || encoded(input)) return mask;
     let result = input;
     for (const value of longestFirst) result = result.replaceAll(value, mask);
+    if (protectedValue(result)) return mask;
     const scrubbed = result
       .replace(global(privateKeyPattern), mask)
       .replace(global(headers), '$1: ' + mask)

@@ -20,7 +20,7 @@ it('rejects cleartext, URL credentials, fragments and credential-like query fiel
 
 it('accepts exact vault references only for sensitive environment variables, including suffixed names', () => {
   for (const key of ['PGPASSWORD', 'MYSQL_PWD', 'REDIS_URL', 'MONGO_URI', 'API_KEY_PROD', 'GITHUB_TOKEN_1',
-    'SECRET', 'PG_URL', 'MONGO_URL', 'TEST_ACCESS-KEY', 'SERVICE_URI', 'CREDENTIALS_BACKUP']) {
+    'SECRET', 'PG_URL', 'MONGO_URL', 'TEST_ACCESS-KEY', 'SERVICE_URI', 'CREDENTIALS_BACKUP', 'COOKIE', 'X-FLOW-PROOF', 'X_FLOW_ENGINE']) {
     expect(validate({ command: 'test', env: { [key]: 'plaintext' } })).toBe(false);
     expect(validate({ command: 'test', env: { [key]: token + 'more' } })).toBe(false);
     expect(validate({ command: 'test', env: { [key]: token } })).toBe(true);
@@ -30,7 +30,8 @@ it('accepts exact vault references only for sensitive environment variables, inc
 it('checks arguments and values even when no key is sensitive', () => {
   for (const value of ['postgres://user:p@ss@example.invalid/db', '--url=https://user@example.invalid/',
     'postgres%3A%2F%2Fuser%3Ap%40example.invalid', 'glpat-synthetic123456789', 'sk-test000000000',
-    'ghp_test000000000', 'API_KEY=plain', 'Bearer synthetic0000']) {
+    'ghp_test000000000', 'API_KEY=plain', 'Bearer synthetic0000', 'Basic dTpw,', 'Bearer%20synthetic',
+    '--url=https://example.invalid/?password=plain']) {
     expect(validate({ command: 'tool', args: ['--value', value] })).toBe(false);
     expect(validate({ command: 'tool', env: { SOME_VALUE: value } })).toBe(false);
   }

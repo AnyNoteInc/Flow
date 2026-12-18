@@ -354,3 +354,14 @@ it('commits a single receipt and audit per run and step, surviving failed retrie
     expect(() => db.exec('INSERT OR REPLACE INTO delivery_steps SELECT * FROM delivery_steps')).toThrow('append-only');
   });
 });
+
+it('opens profiles with an old unbounded retention setting, without accepting a new one', async () => {
+  const db = await start();
+  db.setSettings('data', { logLevel: 'debug', logRetentionDays: 30 });
+  readDb('flow.db', file => {
+    file.prepare("UPDATE settings SET value=json_set(value, '$.logRetentionDays', 3651) WHERE name='data'").run();
+  });
+  const updated = await start();
+  expect(updated.getSettings('data')).toEqual({ logLevel: 'debug', logRetentionDays: 3650 });
+  expect(() => updated.setSettings('data', { logRetentionDays: 3651 })).toThrow();
+});

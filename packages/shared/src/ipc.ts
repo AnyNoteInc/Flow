@@ -62,6 +62,7 @@ const settingsGroup = z.enum([
 // Only explicitly supported, non-secret settings may cross the bridge.
 export const maxProcessSlots = 64; // Matches the maximum number of simultaneous node bridge calls.
 export const slotCount = z.int().positive().max(maxProcessSlots);
+export const maxLogRetentionDays = 3650;
 const settingsValues = z.strictObject({
   language: z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/),
   theme: z.enum(['system', 'light', 'dark']),
@@ -69,7 +70,7 @@ const settingsValues = z.strictObject({
   launchAtLogin: z.boolean(),
   slots: slotCount,
   logLevel: z.enum(['info', 'debug']),
-  logRetentionDays: z.int().positive().max(3650),
+  logRetentionDays: z.int().positive().max(maxLogRetentionDays),
   updateChannel: z.enum(['pilot', 'stable']),
   memoryEnabled: z.boolean(),
   memoryDisableOnExternalContext: z.literal(true),

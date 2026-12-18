@@ -1,9 +1,21 @@
+import { realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { parse } from 'yaml';
 
 const require = createRequire(import.meta.url);
+
+export function pinnedElectron() {
+  delete process.env.ELECTRON_OVERRIDE_DIST_PATH;
+  const root = dirname(require.resolve('electron/package.json'));
+  const dist = join(root, 'dist');
+  const executable = realpathSync(require('electron'));
+  const expected = process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron'
+    : process.platform === 'win32' ? 'electron.exe' : 'electron';
+  if (realpathSync(dist) !== dist || executable !== join(dist, expected)) throw new Error('Unexpected Electron executable');
+  return executable;
+}
 
 export function updateBase(raw) {
   if (!raw) return '';
