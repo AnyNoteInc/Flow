@@ -621,6 +621,12 @@ importers:
 
   packages/engine:
     dependencies:
+      '@flow/db':
+        specifier: workspace:*
+        version: link:../db
+      '@flow/logging':
+        specifier: workspace:*
+        version: link:../logging
       '@flow/shared':
         specifier: workspace:*
         version: link:../shared

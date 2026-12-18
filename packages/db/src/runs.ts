@@ -1,0 +1,140 @@
+import { randomUUID } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import {
+  executionId, processEvent, runDetail, runId, runPriority, runStep, runSummary, workflowId,
+  type ProcessEvent, type RunStep, type RunSummary, type StepKind, type WorkflowId,
+} from '@flow/shared';
+
+const select = `SELECT r.id, r.workflow_id AS workflowId, r.priority, r.status, e.payload AS event,
+  r.started_at AS createdAt, r.dispatched_at AS startedAt, r.finished_at AS finishedAt
+  FROM runtime.runs r INNER JOIN runtime.events e ON r.event_id = e.id AND r.mode = 'replay'`;
+const stepSelect = `SELECT id, run_id AS runId, kind, status, started_at AS startedAt,
+  finished_at AS finishedAt, thread_id AS threadId, model, summary FROM runtime.steps`;
+type RunRow = Omit<RunSummary, 'event' | 'createdAt' | 'startedAt' | 'finishedAt'> & {
+  event: string; createdAt: number; startedAt: number | null; finishedAt: number | null;
+};
+type StepRow = Omit<RunStep, 'startedAt' | 'finishedAt'> & { startedAt: number; finishedAt: number | null };
+type Binding = { executionId: string | null; workflow: string | null };
+const date = (time: number | null) => time === null ? null : new Date(time).toISOString();
+function parseRun(row: RunRow) {
+  return runSummary.parse({ ...row, event: JSON.parse(row.event), createdAt: date(row.createdAt),
+    startedAt: date(row.startedAt), finishedAt: date(row.finishedAt) });
+}
+function parseStep(row: StepRow) {
+  return runStep.parse({ ...row, startedAt: date(row.startedAt), finishedAt: date(row.finishedAt) });
+}
+
+export function createRunStore(db: Database.Database) {
+  function get(id: string) {
+    const row = db.prepare<[string], RunRow>(select + ' WHERE r.id=?').get(runId.parse(id));
+    if (!row) throw new Error('Unknown run');
+    return parseRun(row);
+  }
+  function steps(id: string) {
+    return db.prepare<[string], StepRow>(stepSelect + ' WHERE run_id=? ORDER BY rowid').all(id).map(parseStep);
+  }
+  function binding(id: string) {
+    const row = db.prepare<[string], Binding>(`SELECT execution_id AS executionId, engine_workflow AS workflow
+      FROM runtime.runs WHERE id=? AND mode='replay'`).get(id);
+    if (!row) throw new Error('Unknown run');
+    return row;
+  }
+  function setStatus(id: string, from: string, to: string) {
+    const result = db.prepare('UPDATE runtime.runs SET status=? WHERE id=? AND status=?').run(to, id, from);
+    if (!result.changes) throw new Error('Unexpected run state');
+  }
+  function activeStep(id: string) {
+    const row = db.prepare<[string], StepRow>(stepSelect + " WHERE run_id=? AND status IN ('running','waiting')").get(id);
+    return row && parseStep(row);
+  }
+  function setStep(id: string, status: RunStep['status'], meta: Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>> = {}) {
+    const row = db.prepare(`UPDATE runtime.steps SET status=?, finished_at=?, model=?, thread_id=?, summary=?
+      WHERE id=? AND status IN ('running','waiting')`)
+      .run(status, status === 'waiting' ? null : Date.now(), meta.model ?? null, meta.threadId ?? null, meta.summary ?? null, id);
+    if (!row.changes) throw new Error('Unexpected step state');
+    return parseStep(db.prepare<[string], StepRow>(stepSelect + ' WHERE id=?').get(id)!);
+  }
+  return {
+    get, binding, activeStep,
+    detail: (id: string) => runDetail.parse({ ...get(id), steps: steps(id) }),
+    list: () => db.prepare<[], RunRow>(select + ' ORDER BY r.rowid DESC LIMIT 100').all().map(parseRun),
+    active: () => db.prepare<[], RunRow>(select + " WHERE r.status IN ('running','waiting')").all().map(parseRun),
+    enqueue(workflow: WorkflowId, input: ProcessEvent, priority = 0) {
+      const event = processEvent.parse(input);
+      const key = 'replay:' + event.source + ':' + event.project + ':' + event.key;
+      return db.transaction(() => {
+        const existing = db.prepare<[string], RunRow>(select + ' WHERE e.dedup_key=?').get(key);
+        if (existing) return { run: parseRun(existing), created: false };
+        const id = randomUUID();
+        const eventId = randomUUID();
+        db.prepare('INSERT INTO runtime.events (id,source,dedup_key,payload) VALUES (?,?,?,?)')
+          .run(eventId, event.source, key, JSON.stringify(event));
+        db.prepare(`INSERT INTO runtime.runs (id,workflow_id,event_id,mode,status,priority,started_at)
+          VALUES (?,?,?,'replay','queued',?,?)`).run(id, workflowId.parse(workflow), eventId, runPriority.parse(priority), Date.now());
+        return { run: get(id), created: true };
+      }).immediate();
+    },
+    claim(slots: number, allowed: WorkflowId[]) {
+      if (!allowed.length) return;
+      const workflows = JSON.stringify(allowed.map(name => workflowId.parse(name)));
+      return db.transaction(() => {
+        const count = db.prepare("SELECT count(*) FROM runtime.runs WHERE status='running' AND mode='replay'").pluck().get() as number;
+        if (count >= slots) return;
+        const next = db.prepare<[string], { id: string }>(`SELECT id FROM runtime.runs WHERE status='queued'
+          AND mode='replay' AND workflow_id IN (SELECT value FROM json_each(?))
+          ORDER BY priority DESC, started_at, rowid LIMIT 1`).get(workflows);
+        if (!next) return;
+        setStatus(next.id, 'queued', 'running');
+        db.prepare(`UPDATE runtime.runs SET dispatched_at=COALESCE(dispatched_at,?) WHERE id=?`).run(Date.now(), next.id);
+        return get(next.id);
+      }).immediate();
+    },
+    bind(id: string, execution: string, workflow: string) {
+      if (!/^[a-zA-Z0-9_-]{1,128}$/.test(workflow)) throw new Error('Invalid workflow');
+      const result = db.prepare(`UPDATE runtime.runs SET execution_id=?,engine_workflow=?
+        WHERE id=? AND mode='replay' AND status='running' AND execution_id IS NULL`).run(executionId.parse(execution), workflow, id);
+      if (!result.changes) throw new Error('Cannot bind execution');
+    },
+    begin(id: string, kind: StepKind) {
+      return db.transaction(() => {
+        if (get(id).status !== 'running' || steps(id).length >= 100) throw new Error('Step rejected');
+        const step = randomUUID();
+        db.prepare(`INSERT INTO runtime.steps (id,run_id,kind,status,started_at) VALUES (?,?,?,'running',?)`)
+          .run(step, id, kind, Date.now());
+        return activeStep(id)!;
+      }).immediate();
+    },
+    complete(stepId: string, meta?: Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>) {
+      return db.transaction(() => setStep(stepId, 'completed', meta)).immediate();
+    },
+    wait(id: string) {
+      return db.transaction(() => {
+        const step = activeStep(id);
+        if (step?.kind !== 'approval' || step.status !== 'running') throw new Error('Missing approval step');
+        setStatus(id, 'running', 'waiting');
+        return setStep(step.id, 'waiting');
+      }).immediate();
+    },
+    resume(id: string) {
+      return db.transaction(() => {
+        const step = activeStep(id);
+        if (step?.kind !== 'approval' || step.status !== 'waiting') throw new Error('Missing pending approval');
+        setStatus(id, 'waiting', 'queued');
+        return setStep(step.id, 'completed');
+      }).immediate();
+    },
+    finish(id: string, status: 'completed' | 'failed' | 'cancelled' | 'interrupted') {
+      return db.transaction(() => {
+        const current = get(id);
+        if (!['queued', 'running', 'waiting'].includes(current.status)) return;
+        const step = activeStep(id);
+        if (status === 'completed' && (step || current.status !== 'running')) throw new Error('Incomplete execution');
+        db.prepare('UPDATE runtime.runs SET status=?,finished_at=? WHERE id=?').run(status, Date.now(), id);
+        return { run: get(id), step: step && setStep(step.id, status) };
+      }).immediate();
+    },
+    stranded: () => db.prepare<[], RunRow>(select + ` WHERE r.status IN ('running','waiting')
+      OR (r.status='queued' AND r.execution_id IS NOT NULL)`).all().map(parseRun),
+  };
+}
+export type RunStore = ReturnType<typeof createRunStore>;

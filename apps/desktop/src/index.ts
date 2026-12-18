@@ -7,6 +7,7 @@ import { createRedactor, createSessionLogger } from '@flow/logging';
 import { openStorage, type Storage } from '@flow/db';
 import { events, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
+import { createProcesses } from './processes';
 import { startEngine } from './engine';
 import { startMcp } from './mcp';
 import { startAgent } from './agent';
@@ -27,6 +28,7 @@ delete process.env.FLOW_TEST_RUN;
 const base = testHome ?? resolve(process.env.FLOW_HOME || join(homedir(), '.flow'));
 const home = !app.isPackaged && process.env.FLOW_CODEX_MODE === 'smoke' ? smokeHome(base) : base;
 let storage: Storage | undefined;
+let processes: Awaited<ReturnType<typeof createProcesses>> | undefined;
 let engine: ReturnType<typeof startEngine> | undefined;
 let agent: ReturnType<typeof startAgent> | undefined;
 let gateway: Awaited<ReturnType<typeof startMcp>> | undefined;
@@ -59,7 +61,10 @@ const vault: Vault = QA_REPLAY ? { put: unavailable, resolve: unavailable, remov
 const logs = createSessionLogger(home, {
   redactor,
   deferRetention: true,
-  onLine: line => publish('log.append', line),
+  onLine: line => {
+    publish('log.append', line);
+    if (line.run) publish('run.log', { ...line, run: line.run });
+  },
   onError: () => console.error('Не удалось записать или обработать журнал.'),
 });
 logs.log('info', 'core.start', 'Ядро «Потока» запущено');
@@ -167,11 +172,12 @@ app.whenReady().then(async () => {
   }
   agent = startAgent({ home, logs, publish, redactor, vault, config,
     readMemory: () => db.getSettings('memory'), endpoint: gateway?.endpoint });
+  processes = await createProcesses(db, logs, publish, redactor);
   engine = startEngine({
-    home, logs, vault, slots: db.getSettings('codex').slots ?? 1,
+    home, logs, vault, ...processes.engine,
     publish: status => publish('engine.changed', status),
   });
-  const handlers = { ...createHandlers(db), ...agent.handlers };
+  const handlers = { ...createHandlers(db), ...agent.handlers, ...processes.handlers };
   dailyBackup = setInterval(() => {
     pendingBackup ??= db.backup()
       .catch(() => logs.log('error', 'backup.failed', 'Не удалось создать резервную копию настроек.'))
@@ -212,7 +218,7 @@ app.on('window-all-closed', () => {
 app.once('before-quit', (event) => {
   event.preventDefault();
   clearInterval(dailyBackup);
-  void Promise.allSettled([config.close(), pendingBackup, engine?.close(), agent?.close()]).then(async () => {
+  void Promise.allSettled([config.close(), pendingBackup, processes?.close(), engine?.close(), agent?.close()]).then(async () => {
     await vault.drain();
     await gateway?.close();
     logs.log('info', 'core.stop', 'Сеанс завершён');

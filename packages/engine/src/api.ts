@@ -130,6 +130,14 @@ export class N8nApi {
     return decode(await this.#send(method, '/api/v1/' + path, { 'x-n8n-api-key': this.#apiKey }, data));
   }
 
+  async resume(execution: string, location: string, runId: string) {
+    const url = new URL(location);
+    if (!/^[1-9][0-9]{0,18}$/.test(execution) || url.origin !== this.#origin || url.username || url.password ||
+        url.pathname !== '/webhook-waiting/' + execution || url.hash ||
+        (url.search && !/^\?signature=[A-Za-z0-9_-]{16,256}$/.test(url.search))) throw new Error('Invalid resume URL');
+    return decode(await this.#send('POST', url.pathname + url.search, {}, { runId }, 20_000));
+  }
+
   async webhook(path: string, data: unknown) {
     if (!/^webhook(?:-waiting)?\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)?$/.test(path)) {
       throw new Error('Invalid n8n webhook');

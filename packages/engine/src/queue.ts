@@ -1,0 +1,306 @@
+import { EventEmitter } from 'node:events';
+import { z } from 'zod';
+import { createRedactor, type Redactor } from '@flow/logging';
+import type { RunStore } from '@flow/db';
+import {
+  executionId, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
+  type RunStep, type RunSummary, type StepKind, type WorkflowId,
+} from '@flow/shared';
+import type { N8nApi } from './api.js';
+import type { InstalledWorkflow } from './workflow.js';
+
+type Terminal = 'failed' | 'cancelled' | 'interrupted' | 'completed';
+type Client = Pick<N8nApi, 'request' | 'webhook' | 'resume'>;
+type StepMetadata = Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>;
+interface QueueEvents {
+  changed: [RunSummary];
+  step: [RunStep];
+  log: [{ run: string; event: string; message: string; thread?: string }];
+}
+export interface StepContext {
+  run: RunSummary;
+  request: NodeRequest;
+  signal: AbortSignal;
+  previous: RunStep[];
+}
+export interface RunOptions {
+  store: RunStore;
+  slots: number;
+  interval?: number;
+  redactor?: Redactor;
+  authorize?: (context: StepContext) => boolean;
+  execute: (ctx: StepContext) => Promise<{ result: NodeResult; meta?: StepMetadata }>;
+  cleanup?: (run: RunSummary) => Promise<void>;
+  validateCompletion?: (run: RunSummary, steps: RunStep[]) => boolean;
+}
+const launched = z.object({ executionId });
+const history = z.object({ id: executionId, workflowId: z.string(), status: z.enum([
+  'new', 'running', 'waiting', 'success', 'error', 'canceled', 'crashed', 'unknown',
+]) });
+const stepLabels: Record<StepKind, string> = {
+  dispatch: 'Запуск в n8n', checkout: 'Подготовка рабочей копии', develop: 'Разработка',
+  review: 'Ревью', verify: 'Проверка интерфейса', approval: 'Одобрение', decision: 'Решение',
+  publish: 'Создание MR', draft: 'Черновик ответа', cleanup: 'Удаление рабочей копии',
+};
+const outcomes = {
+  queued: 'Прогон в очереди', running: 'Прогон запущен', waiting: 'Ожидаем решения во «Входящих»',
+  interrupted: 'Связь с движком прервалась', completed: 'Прогон завершён', failed: 'Прогон завершён с ошибкой',
+  cancelled: 'Прогон отменён',
+};
+
+const transitions: Record<StepKind, readonly StepKind[]> = {
+  dispatch: ['checkout'], checkout: ['develop'], develop: ['review', 'approval'],
+  review: ['develop', 'verify'], verify: ['approval'], approval: ['decision'],
+  decision: ['develop', 'publish', 'cleanup'], publish: ['draft'], draft: ['cleanup'], cleanup: [],
+};
+
+async function confirm(client: Client, execution: string, workflow: string) {
+  const record = history.parse(await client.request('GET', 'executions/' + execution));
+  if (record.id !== execution || record.workflowId !== workflow) throw new Error('Execution mismatch');
+  return record;
+}
+async function stopConfirmed(client: Client, execution: string, workflow: string) {
+  const record = await confirm(client, execution, workflow);
+  if (['running', 'new', 'waiting'].includes(record.status)) {
+    await client.request('POST', 'executions/' + execution + '/stop', {});
+  }
+}
+
+interface Lease {
+  controller: AbortController;
+  dispatched: Promise<void>;
+  handling?: Promise<unknown>;
+  resumeUrl?: string;
+  checking?: boolean;
+  failures: number;
+  lastChecked?: number;
+}
+
+export function createRunQueue(options: RunOptions) {
+  const { slots, store } = options;
+  const redactor = options.redactor ?? createRedactor();
+  if (!Number.isSafeInteger(slots) || slots < 1) throw new Error('Invalid slots');
+  const events = new EventEmitter<QueueEvents>();
+  const leases = new Map<string, Lease>();
+  const workflows = new Map<WorkflowId, InstalledWorkflow>();
+  const cleaning = new Set<Promise<void>>();
+  let api: Client | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  let closed = false;
+  let pumping = false;
+  let enabled = false;
+
+  function changed(run: RunSummary) {
+    events.emit('changed', run);
+    events.emit('log', { run: run.id, event: 'run.' + run.status, message: outcomes[run.status] });
+  }
+  function emitStep(step: RunStep) {
+    events.emit('step', step);
+    const suffix = step.status === 'running' ? 'начало' : step.status === 'completed' ? 'готово' : 'остановлено';
+    events.emit('log', { run: step.runId, event: 'step.' + step.kind + '.' + step.status,
+      thread: step.threadId ?? undefined, message: stepLabels[step.kind] + ' · ' + (step.summary ??
+        (step.status === 'waiting' ? 'ожидание' : suffix)) });
+  }
+  function finish(id: string, status: Terminal) {
+    const result = store.finish(id, status);
+    if (!result) return;
+    const lease = leases.get(id);
+    leases.delete(id);
+    lease?.controller.abort();
+    if (result.step) emitStep(result.step);
+    changed(result.run);
+    const binding = store.binding(id);
+    const client = api;
+    const stop = status !== 'completed' && lease && binding.executionId && client &&
+      binding.workflow && workflows.get(result.run.workflowId)?.id === binding.workflow
+      ? stopConfirmed(client, binding.executionId, binding.workflow).catch(() => undefined)
+      : undefined;
+    const pending = (async () => {
+      await Promise.allSettled([lease?.handling, lease?.dispatched, stop]);
+      try { await options.cleanup?.(result.run); }
+      catch { events.emit('log', { run: id, event: 'cleanup.failed', message: 'Не удалось очистить рабочую копию' }); }
+    })();
+    cleaning.add(pending);
+    void pending.finally(() => { cleaning.delete(pending); pump(); });
+  }
+
+  async function dispatch(run: RunSummary, client: Client, lease: Lease) {
+    const { id } = run;
+    const installed = workflows.get(run.workflowId);
+    if (!installed) throw new Error('Unknown workflow');
+    const binding = store.binding(id);
+    if (binding.executionId) {
+      if (!lease.resumeUrl || binding.workflow !== installed.id) throw new Error('Lost resume state');
+      const url = lease.resumeUrl;
+      lease.resumeUrl = undefined;
+      await client.resume(binding.executionId, url, id);
+    } else {
+      const step = store.begin(id, 'dispatch');
+      emitStep(step);
+      const response = await client.webhook('webhook/' + installed.path, { runId: id, event: run.event });
+      const execution = launched.parse(response).executionId;
+      await confirm(client, execution, installed.id);
+      if (lease.controller.signal.aborted) {
+        await stopConfirmed(client, execution, installed.id).catch(() => undefined);
+        return;
+      }
+      store.bind(id, execution, installed.id);
+      emitStep(store.complete(step.id));
+    }
+  }
+
+  function pump() {
+    if (pumping || closed || !enabled || !api) return;
+    pumping = true;
+    try {
+      for (;;) {
+        const run = store.claim(slots - cleaning.size, [...workflows.keys()]);
+        if (!run) break;
+        const lease: Lease = leases.get(run.id) ?? {
+          controller: new AbortController(), failures: 0, dispatched: Promise.resolve(),
+        };
+        leases.set(run.id, lease);
+        changed(run);
+        lease.dispatched = dispatch(run, api, lease).catch(() => {
+          if (!lease.controller.signal.aborted) finish(run.id, 'failed');
+        });
+      }
+    } finally { pumping = false; }
+  }
+
+  async function perform(payload: NodeRequest): Promise<NodeResult> {
+    const request = nodeRequest.parse(payload);
+    const id = request.runId;
+    const lease = leases.get(id);
+    if (!lease) throw new Error('Inactive run');
+    await lease.dispatched;
+    lease.controller.signal.throwIfAborted();
+    const run = store.get(id);
+    if (lease.handling || run.status !== 'running' || store.binding(id).executionId !== request.executionId ||
+        run.workflowId === 'engine-check') throw new Error('Unexpected step');
+    const previous = store.detail(id).steps;
+    const context = { run, request, signal: lease.controller.signal, previous };
+    const last = previous.at(-1);
+    if (!last || last.status !== 'completed' || !transitions[last.kind].includes(request.kind) ||
+        !(options.authorize?.(context) ?? !['decision', 'publish', 'draft'].includes(request.kind))) {
+      throw new Error('Transition refused');
+    }
+    const step = store.begin(id, request.kind);
+    emitStep(step);
+    const task = Promise.resolve().then(async () => {
+      const { result, meta } = await options.execute(context);
+      lease.controller.signal.throwIfAborted();
+      const output = nodeResult.parse(result);
+      if (output.diff) output.diff = redactor.text(output.diff, 32768);
+      if (output.report) output.report = redactor.text(output.report);
+      if (id !== output.runId) throw new Error('Run mismatch');
+      if (request.kind === 'approval') lease.resumeUrl = request.resumeUrl;
+      else emitStep(store.complete(step.id, {
+        model: meta?.model && redactor.text(meta.model, 256), threadId: meta?.threadId && redactor.text(meta.threadId, 256),
+        summary: meta?.summary && redactor.text(meta.summary, 500),
+      }));
+      return output;
+    });
+    lease.handling = task;
+    try { return await task; }
+    catch (error) {
+      if (!lease.controller.signal.aborted) finish(id, 'failed');
+      throw error;
+    } finally { lease.handling = undefined; }
+  }
+
+  async function check(id: string, lease: Lease, client: Client) {
+    if (lease.checking || lease.handling || lease.controller.signal.aborted) return;
+    lease.checking = true;
+    const dispatched = lease.dispatched;
+    try {
+      await dispatched;
+      if (lease.controller.signal.aborted || lease.handling || dispatched !== lease.dispatched) return;
+      const run = store.get(id);
+      if (run.status === 'queued' || (run.status === 'waiting' && Date.now() - (lease.lastChecked ?? 0) < 5000)) return;
+      lease.lastChecked = Date.now();
+      const binding = store.binding(id);
+      if (!binding.executionId) return;
+      const record = await confirm(client, binding.executionId, binding.workflow!);
+      if (lease.controller.signal.aborted || lease.handling || dispatched !== lease.dispatched) return;
+      lease.failures = 0;
+      switch (record.status) {
+        case 'waiting':
+          if (store.get(id).status === 'running' && lease.resumeUrl) {
+            emitStep(store.wait(id));
+            changed(store.get(id));
+            pump();
+          }
+          break;
+        case 'success': {
+          const done = !store.activeStep(id) && (options.validateCompletion?.(run, store.detail(id).steps) ?? true);
+          finish(id, done ? 'completed' : 'failed');
+          break;
+        }
+        case 'canceled': finish(id, 'cancelled'); break;
+        case 'error': finish(id, 'failed'); break;
+        case 'crashed': case 'unknown': finish(id, 'interrupted'); break;
+      }
+    } catch {
+      if (!lease.controller.signal.aborted && dispatched === lease.dispatched && ++lease.failures >= 4) finish(id, 'interrupted');
+    } finally { lease.checking = false; }
+  }
+
+  async function reconcile() {
+    const client = api;
+    if (!client) return;
+    await Promise.all([...leases].map(([id, lease]) => check(id, lease, client)));
+    await Promise.allSettled(cleaning);
+  }
+  function disconnect() {
+    api = undefined;
+    clearInterval(timer);
+    for (const run of store.stranded()) {
+      if (workflows.has(run.workflowId)) finish(run.id, 'interrupted');
+    }
+    workflows.clear();
+  }
+  return {
+    events, perform, reconcile,
+    recover(allowed: WorkflowId[]) {
+      if (api) throw new Error('Already online');
+      for (const run of store.stranded()) if (allowed.includes(run.workflowId)) finish(run.id, 'interrupted');
+    },
+    connect(client: Client, available: InstalledWorkflow[]) {
+      if (closed || api || !available.length) throw new Error('Cannot attach engine');
+      for (const entry of available) workflows.set(entry.name, entry);
+      enabled = true;
+      api = client;
+      timer = setInterval(() => { void reconcile(); }, options.interval ?? 400);
+      timer.unref();
+      pump();
+    },
+    disconnect,
+    enqueue(workflow: WorkflowId, event: ProcessEvent, priority = 0) {
+      if (closed || !enabled || (api && !workflows.has(workflow))) throw new Error('Unavailable workflow');
+      if (redactor.text(event.key) !== event.key || redactor.text(event.project) !== event.project) {
+        throw new Error('Unsafe event identifier');
+      }
+      const record = store.enqueue(workflow, { ...event, title: redactor.text(event.title, 200) }, priority);
+      if (record.created) { changed(record.run); pump(); }
+      return record;
+    },
+    resume(id: string) {
+      if (!api || closed || !leases.get(id)?.resumeUrl) throw new Error('Inactive approval');
+      emitStep(store.resume(id));
+      changed(store.get(id));
+      pump();
+    },
+    cancel(id: string) {
+      if (closed || !workflows.has(store.get(id).workflowId)) throw new Error('Disabled workflow');
+      finish(id, 'cancelled');
+    },
+    async close() {
+      closed = true;
+      disconnect();
+      await Promise.allSettled(cleaning);
+      events.removeAllListeners();
+    },
+  };
+}
+export type RunQueue = ReturnType<typeof createRunQueue>;

@@ -5,6 +5,8 @@ import {
   requests, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
 } from '@flow/shared';
 import { backup, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
+import { createRunStore } from './runs.js';
+export type { RunStore } from './runs.js';
 import { settings } from './schema.js';
 
 const defaults: Partial<Record<SettingsGroup, SettingsValues>> = settingsDefaults;
@@ -70,6 +72,7 @@ export async function openStorage(home: string, options: DatabaseOptions) {
 
     return {
       getSettings, setSettings,
+      runs: createRunStore(flow),
       backup: () => backup(flow, backupFolder, false),
       close: () => { flow.close(); },
     };

@@ -70,7 +70,7 @@ export function App() {
               <p>В этой версии можно настроить подключение Codex, открыть чат или посмотреть журнал.</p>
               <a href="#/chat">Открыть чат</a>
             </Card>}
-          {route.id === 'processes' && <Processes />}
+          {route.id === 'processes' && <Processes replay={account.account?.mode === 'replay'} />}
           {route.id === 'logs' && <Logs />}
           {route.id === 'settings' && <Settings {...preferences} account={account.account} />}
           {route.id === 'chat' && <Chat {...account} />}

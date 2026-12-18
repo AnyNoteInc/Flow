@@ -1,0 +1,16 @@
+import { z } from 'zod';
+import { executionId, runId, stepKind } from './ipc.js';
+
+// The node can only ask for its own operation. Paths, roles, secrets and input are resolved by the core.
+export const nodeRequest = z.strictObject({
+  runId, executionId,
+  kind: stepKind.exclude(['dispatch']),
+  resumeUrl: z.string().max(700).optional(),
+}).refine(value => (value.kind === 'approval') === (value.resumeUrl !== undefined));
+export const nodeResult = z.strictObject({
+  runId, outcome: z.enum(['next', 'return', 'approved', 'rejected', 'skipped']),
+  report: z.string().max(4096).optional(),
+  diff: z.string().max(32768).optional(),
+});
+export type NodeRequest = z.infer<typeof nodeRequest>;
+export type NodeResult = z.infer<typeof nodeResult>;

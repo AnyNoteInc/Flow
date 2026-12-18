@@ -1,0 +1,199 @@
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { openStorage, type Storage } from '@flow/db';
+import type { NodeRequest, RunStep } from '@flow/shared';
+import { createRunQueue, type RunQueue } from './queue.js';
+import { openBridge } from './bridge.js';
+
+const input = (key: string) => ({ source: 'sentry' as const, key, title: 'Sample', project: 'test', time: new Date().toISOString() });
+const available = [{ name: 'sentry-fix' as const, id: 'workflow1', path: 'flow-test' }];
+let storage: Storage;
+let root: string;
+let queue: RunQueue;
+let status = 'running';
+let counter = 0;
+const client = {
+  request: vi.fn(async (_method: string, path: string) => ({ id: path.split('/')[1], workflowId: 'workflow1', status })),
+  webhook: vi.fn(async () => ({ executionId: String(++counter) })),
+  resume: vi.fn(async () => { status = 'running'; }),
+};
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), 'flow-queue-'));
+  mkdirSync(join(root, 'state'));
+  mkdirSync(join(root, 'backups'));
+  storage = await openStorage(root, { migrationsFolder: join(import.meta.dirname, '../../db/migrations') });
+  vi.clearAllMocks();
+  counter = 0;
+  status = 'running';
+  queue = createRunQueue({ slots: 1, store: storage.runs, interval: 60_000,
+    execute: async ({ run }) => ({ result: { runId: run.id, outcome: 'next' }, meta: { summary: 'Done' } }) });
+  queue.connect(client, available);
+});
+afterEach(async () => {
+  await queue.close();
+  storage.close();
+  rmSync(root, { recursive: true, force: true });
+});
+
+it('deduplicates atomically, enforces the slot limit, and respects priority and FIFO', async () => {
+  const { run } = queue.enqueue('sentry-fix', input('1'));
+  expect(queue.enqueue('sentry-fix', input('1')).created).toBe(false);
+  const last = queue.enqueue('sentry-fix', input('2')).run;
+  const next = queue.enqueue('sentry-fix', input('3'), 5).run;
+  const tie = queue.enqueue('sentry-fix', input('4'), 5).run;
+  expect(client.webhook).toHaveBeenCalledTimes(1);
+  expect(storage.runs.get(last.id).status).toBe('queued');
+  for (const item of [run, next, tie, last]) {
+    expect(storage.runs.get(item.id).status).toBe('running');
+    status = 'success';
+    await queue.reconcile();
+    expect(storage.runs.get(item.id).status).toBe('completed');
+  }
+  expect(client.webhook).toHaveBeenCalledTimes(4);
+  expect(storage.runs.list()).toHaveLength(4);
+  expect(() => queue.enqueue('sentry-fix', input('bad'), 12)).toThrow();
+  expect(queue.enqueue('sentry-fix', input('bad')).created).toBe(true);
+});
+
+it('accepts only a callback bound to the active execution and reconciles after an engine crash', async () => {
+  const steps: RunStep[] = [];
+  queue.events.on('step', step => steps.push(step));
+  const { run } = queue.enqueue('sentry-fix', input('1'));
+  const node: NodeRequest = { runId: run.id, executionId: '1', kind: 'checkout' };
+  await expect(queue.perform({ ...node, executionId: '5' })).rejects.toThrow();
+  await queue.perform(node);
+  expect(steps.map(value => value.status)).toEqual(['running', 'completed', 'running', 'completed']);
+  expect(storage.runs.detail(run.id).steps.at(-1)).toMatchObject({ kind: 'checkout', summary: 'Done' });
+  const next = queue.enqueue('sentry-fix', input('2')).run;
+  queue.disconnect();
+  expect(storage.runs.get(run.id).status).toBe('interrupted');
+  expect(storage.runs.get(next.id).status).toBe('queued');
+  await expect(queue.perform(node)).rejects.toThrow();
+  queue.connect(client, available);
+  await queue.reconcile();
+  expect(storage.runs.get(next.id).status).toBe('running');
+  status = 'crashed';
+  await queue.reconcile();
+  expect(storage.runs.get(next.id).status).toBe('interrupted');
+});
+
+it('does not free a slot until n8n confirms waiting, then queues a resume behind a running job', async () => {
+  const first = queue.enqueue('sentry-fix', input('1')).run;
+  const next = queue.enqueue('sentry-fix', input('2')).run;
+  await queue.perform({ runId: first.id, executionId: '1', kind: 'checkout' });
+  await queue.perform({ runId: first.id, executionId: '1', kind: 'develop' });
+  await queue.perform({ runId: first.id, executionId: '1', kind: 'approval',
+    resumeUrl: 'http://127.0.0.1:4234/webhook-waiting/1' });
+  await queue.reconcile();
+  expect(storage.runs.get(first.id).status).toBe('running');
+  expect(() => queue.resume(first.id)).toThrow();
+  status = 'waiting';
+  await queue.reconcile();
+  expect(storage.runs.get(first.id).status).toBe('waiting');
+  expect(storage.runs.get(next.id).status).toBe('running');
+  queue.resume(first.id);
+  expect(storage.runs.get(first.id).status).toBe('queued');
+  expect(() => queue.resume(first.id)).toThrow();
+  status = 'success';
+  await queue.reconcile();
+  expect(client.resume).toHaveBeenCalledTimes(1);
+  expect(storage.runs.get(first.id).status).toBe('running');
+  expect(client.webhook).toHaveBeenCalledTimes(2);
+});
+
+it('cancels pending and in-flight work exactly once and rejects stale callbacks', async () => {
+  const first = queue.enqueue('sentry-fix', input('1')).run;
+  const next = queue.enqueue('sentry-fix', input('2')).run;
+  await queue.reconcile();
+  queue.cancel(next.id);
+  queue.cancel(first.id);
+  queue.cancel(first.id);
+  expect(storage.runs.list().every(item => item.status === 'cancelled')).toBe(true);
+  expect(client.webhook).toHaveBeenCalledTimes(1);
+  await queue.reconcile();
+  expect(client.request.mock.calls.filter(([, path]) => path.endsWith('/stop'))).toHaveLength(1);
+  await expect(queue.perform({ runId: first.id, executionId: '1', kind: 'checkout' })).rejects.toThrow();
+});
+
+it('authenticates callbacks before parsing and refuses arbitrary operations', async () => {
+  const bridge = await openBridge(queue.perform);
+  try {
+    const { run } = queue.enqueue('sentry-fix', input('1'));
+    const { port, token } = bridge.credentials;
+    const send = (data: unknown, key = token) => fetch('http://127.0.0.1:' + port + '/v1/step', {
+      method: 'POST', body: JSON.stringify(data), headers: { 'x-flow-node': key, 'content-type': 'application/json' },
+    });
+    const action = { runId: run.id, executionId: '1', kind: 'checkout' };
+    expect((await send(action, 'wrong')).status).toBe(403);
+    expect((await send({ ...action, command: 'unavailable' })).status).toBe(400);
+    expect((await send({ ...action, kind: 'dispatch' })).status).toBe(400);
+    expect((await send({ ...action, extra: 'x'.repeat(5000) })).status).toBe(413);
+    expect(await (await send(action)).json()).toEqual({ runId: run.id, outcome: 'next' });
+  } finally { await bridge.close(); }
+});
+
+it('never stops or dispatches steps for a foreign execution', async () => {
+  client.request.mockResolvedValueOnce({ id: '1', workflowId: 'foreign', status: 'running' });
+  const { run } = queue.enqueue('sentry-fix', input('mismatch'));
+  await queue.reconcile();
+  expect(storage.runs.get(run.id).status).toBe('failed');
+  expect(client.request.mock.calls.some(([, path]) => path.endsWith('/stop'))).toBe(false);
+
+  const other = queue.enqueue('sentry-fix', input('second')).run;
+  await queue.reconcile();
+  const payload = { runId: other.id, executionId: '2' };
+  await expect(queue.perform({ ...payload, kind: 'publish' })).rejects.toThrow('Transition');
+  await queue.perform({ ...payload, kind: 'checkout' });
+  await expect(queue.perform({ ...payload, kind: 'checkout' })).rejects.toThrow('Transition');
+  await expect(queue.perform({ ...payload, kind: 'decision' })).rejects.toThrow('Transition');
+  expect(storage.runs.detail(other.id).steps.map(s => s.kind)).toEqual(['dispatch', 'checkout']);
+});
+
+it('keeps a slot until cancellation and cleanup settle', async () => {
+  await queue.close();
+  let release!: () => void;
+  const cleanup = new Promise<void>(resolve => { release = resolve; });
+  queue = createRunQueue({ slots: 1, store: storage.runs, interval: 60_000,
+    cleanup: () => cleanup, execute: async () => { throw new Error(); } });
+  queue.connect(client, available);
+  const first = queue.enqueue('sentry-fix', input('first')).run;
+  await queue.reconcile();
+  queue.cancel(first.id);
+  const second = queue.enqueue('sentry-fix', input('second')).run;
+  try {
+    expect(storage.runs.get(second.id).status).toBe('queued');
+    expect(client.webhook).toHaveBeenCalledTimes(1);
+  } finally { release(); }
+  await queue.reconcile();
+  expect(storage.runs.get(second.id).status).toBe('running');
+});
+
+it('redacts sample credentials before persistence, callbacks, IPC events and webhooks', async () => {
+  await queue.close();
+  const messages: unknown[] = [];
+  const marker = 'sk-testSYNTHETICsample123';
+  queue = createRunQueue({ slots: 1, store: storage.runs, interval: 60_000,
+    execute: async ({ run }) => ({
+      result: { runId: run.id, outcome: 'next', report: marker, diff: marker }, meta: { summary: marker },
+    }),
+  });
+  queue.events.on('changed', value => messages.push(value));
+  queue.events.on('log', value => messages.push(value));
+  queue.events.on('step', value => messages.push(value));
+  queue.connect(client, available);
+  const { run } = queue.enqueue('sentry-fix', { ...input('masked'), title: 'Title ' + marker });
+  const reply = await queue.perform({ runId: run.id, executionId: '1', kind: 'checkout' });
+  const exposed = JSON.stringify([reply, storage.runs.list(), storage.runs.detail(run.id), messages, client.webhook.mock.calls]);
+  expect(exposed).not.toContain(marker);
+  expect(exposed).toContain('скрыто');
+});
+
+it('leaves jobs for unavailable workflows alone', async () => {
+  const different = storage.runs.enqueue('engine-check', input('different'), 9).run;
+  const targeted = queue.enqueue('sentry-fix', input('targeted'), 1).run;
+  expect(storage.runs.get(targeted.id).status).toBe('running');
+  expect(() => queue.cancel(different.id)).toThrow('Disabled workflow');
+  expect(storage.runs.get(different.id).status).toBe('queued');
+});

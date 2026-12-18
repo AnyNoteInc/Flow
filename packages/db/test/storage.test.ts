@@ -151,3 +151,16 @@ it('upgrades the old external-context flag without relaxing IPC or losing the us
   });
   expect(() => updated.setSettings('memory', { memoryDisableOnExternalContext: false as never })).toThrow();
 });
+
+it('separates replay from other modes on claim, restart and cancellation', async () => {
+  const { runs } = await start();
+  const event = { source: 'manual' as const, key: '1', project: 'test', title: 'Sample', time: new Date().toISOString() };
+  const { run } = runs.enqueue('engine-check', event);
+  readDb('state/runtime.db', db => db.prepare("UPDATE runs SET mode='live' WHERE id=?").run(run.id));
+  expect(runs.claim(1, ['engine-check'])).toBeUndefined();
+  expect(() => runs.finish(run.id, 'cancelled')).toThrow('Unknown run');
+  expect(runs.list()).toEqual([]);
+  readDb('state/runtime.db', db => db.prepare("UPDATE runs SET status='waiting' WHERE id=?").run(run.id));
+  expect((await start()).runs.stranded()).toEqual([]);
+  readDb('state/runtime.db', db => expect(db.prepare('SELECT status FROM runs').pluck().get()).toBe('waiting'));
+});

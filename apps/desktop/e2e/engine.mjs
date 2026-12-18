@@ -19,6 +19,35 @@ test('the engine follows the Electron lifecycle in an isolated replay profile', 
     assert.equal(status.state, 'ready');
     assert.equal(status.slots, 1);
     assert.deepEqual(Object.keys(status).sort(), ['slots', 'state', 'version']);
+    await page.evaluate(() => {
+      window.receivedSteps = [];
+      window.runLogs = [];
+      window.statusById = {};
+      window.flow.on('runs.changed', run => { window.statusById[run.id] = run.status; });
+      window.flow.on('run.step', step => window.receivedSteps.push(step));
+      window.flow.on('run.log', line => window.runLogs.push(line));
+    });
+    const ids = await page.evaluate(async () => {
+      const one = await window.flow.runs.start({ workflowId: 'engine-check' });
+      const two = await window.flow.runs.start({ workflowId: 'engine-check' });
+      return [one.runId, two.runId];
+    });
+    await page.waitForFunction(keys => keys.every(id =>
+      ['failed', 'interrupted', 'completed'].includes(window.statusById[id])), ids, { timeout: 30_000 });
+    const result = await page.evaluate(async keys => Promise.all(keys.map(id => window.flow.runs.get(id))), ids);
+    assert.deepEqual(result.map(r => r.status), ['completed', 'completed']);
+    assert.ok(result[1].startedAt >= result[0].finishedAt);
+    assert.ok(result.every(r => r.steps.some(s => s.kind === 'dispatch' && s.status === 'completed')));
+    await page.waitForFunction(keys => keys.every(id =>
+      window.receivedSteps.some(s => s.runId === id && s.status === 'completed') &&
+      window.runLogs.some(l => l.run === id && l.event === 'run.completed')), ids);
+    await page.locator('.run-list button').nth(1).waitFor();
+    await page.getByRole('button', { name: 'Запустить проверку' }).click();
+    await page.locator('.run-list button').nth(2).waitFor();
+    await page.locator('.run-detail header [data-run=completed]').waitFor();
+    assert.equal((await page.evaluate(() => window.flow.runs.list())).length, 3);
+    await page.setViewportSize({ width: 860, height: 600 });
+    assert.equal(await page.locator('main').evaluate(main => main.scrollWidth <= main.clientWidth), true);
     const path = join(home, 'state/n8n');
     assert.ok((await readdir(path)).some(name => name.startsWith('replay-')));
     await desktop.close();

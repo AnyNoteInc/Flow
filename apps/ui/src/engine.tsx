@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { Card, Chip } from '@flow/design-system'
-import type { EngineStatus } from '@flow/shared'
-import { Spline } from './icons'
+import { Button, Card, Chip } from '@flow/design-system'
+import type { EngineStatus, RunDetail, RunSummary, StepKind } from '@flow/shared'
+import { ArrowRight, CheckCircle2, CircleDashed, Spline, Square } from './icons'
+import './processes.css'
 
 const labels = {
   starting: 'Запускается',
@@ -55,6 +56,121 @@ export function EnginePanel({ status, failed }: ReturnType<typeof useEngine>) {
   )
 }
 
-export function Processes() {
-  return <EnginePanel {...useEngine()} />
+const states = {
+  queued: 'В очереди', running: 'В работе', waiting: 'Нужно решение', completed: 'Завершён',
+  failed: 'Ошибка', cancelled: 'Отменён', interrupted: 'Прерван',
+}
+const names: Record<StepKind, string> = {
+  dispatch: 'Запуск процесса', checkout: 'Рабочая копия', develop: 'Разработка', review: 'Ревью',
+  verify: 'Проверка интерфейса', approval: 'Одобрение', decision: 'Решение', publish: 'Создание MR',
+  draft: 'Черновик ответа', cleanup: 'Удаление рабочей копии',
+}
+const time = (value: string) => new Date(value).toLocaleTimeString('ru-RU')
+function Badge({ status }: { status: RunSummary['status'] }) {
+  return <Chip data-run={status}>{states[status]}</Chip>
+}
+
+function useHistory() {
+  const [list, setList] = useState<RunSummary[]>([])
+  const [selected, select] = useState<string>()
+  const [detail, setDetail] = useState<RunDetail>()
+  const [failed, setFailed] = useState(false)
+  const current = selected ?? list[0]?.id
+
+  useEffect(() => {
+    const api = window.flow
+    if (!api) return
+    let pending = 0
+    const refresh = () => {
+      const token = ++pending
+      api.runs.list().then(runs => {
+        if (token === pending) { setList(runs); setFailed(false) }
+      }, () => { if (token === pending) setFailed(true) })
+    }
+    const stop = api.on('runs.changed', refresh)
+    refresh()
+    return () => { pending++; stop() }
+  }, [])
+  useEffect(() => {
+    const api = window.flow
+    if (!api || !current) return
+    let pending = 0
+    const refresh = () => {
+      const token = ++pending
+      api.runs.get(current).then(run => {
+        if (token === pending) { setDetail(run); setFailed(false) }
+      }, () => { if (token === pending) setFailed(true) })
+    }
+    const steps = api.on('run.step', event => { if (event.runId === current) refresh() })
+    const changes = api.on('runs.changed', run => { if (run.id === current) refresh() })
+    refresh()
+    return () => { pending++; steps(); changes() }
+  }, [current])
+
+  return { list, current, select, detail: detail?.id === current ? detail : undefined, failed }
+}
+
+export function Processes({ replay }: { replay: boolean }) {
+  const engine = useEngine()
+  const { list, current, select, detail, failed } = useHistory()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState(false)
+  async function change(cancel?: string) {
+    if (!window.flow) return
+    setPending(true)
+    setError(false)
+    try {
+      if (cancel) await window.flow.runs.cancel(cancel)
+      else select((await window.flow.runs.start({ workflowId: 'engine-check' })).runId)
+    } catch { setError(true) } finally { setPending(false) }
+  }
+  return <>
+    <div className="process-overview">
+      <Card className="process-start">
+        <div>
+          <h2>Проверка движка</h2>
+          <p>{replay ? 'Тестовый процесс проверит очередь и связь с n8n. Внешние сервисы не используются.' :
+            'Проверка запуска доступна в тестовом режиме.'}</p>
+        </div>
+        {replay && <Button variant="tonal" onClick={() => void change()} disabled={pending || engine.status?.state !== 'ready'}>
+          Запустить проверку <ArrowRight size={18} />
+        </Button>}
+      </Card>
+      <EnginePanel {...engine} />
+    </div>
+    {(failed || error) && <p className="process-error" role="alert">{failed ? 'Не удалось прочитать историю прогонов.' :
+      'Не удалось изменить состояние прогона. Проверьте подключение движка.'}</p>}
+    <div className="process-workspace">
+      <Card className="run-list">
+        <h2>Прогоны</h2>
+        {!list.length && <p>История появится после первого запуска.</p>}
+        {list.map(run => <button key={run.id} aria-pressed={run.id === current} onClick={() => select(run.id)}>
+          <span>{run.event.title}</span>
+          <span><time dateTime={run.createdAt}>{time(run.createdAt)}</time><Badge status={run.status} /></span>
+        </button>)}
+      </Card>
+      {detail ? <Card className="run-detail">
+        <header>
+          <div><h2>{detail.event.title}</h2><Badge status={detail.status} /></div>
+          {['queued', 'running', 'waiting'].includes(detail.status) &&
+            <Button disabled={pending} onClick={() => void change(detail.id)} variant="text"><Square size={18} />Остановить</Button>}
+        </header>
+        <p>{detail.event.source === 'sentry' ? 'Sentry' : 'Вручную'} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
+        <ol className="run-steps">
+          {detail.steps.map(step => <li key={step.id} data-step={step.status}>
+            {step.status === 'completed' ? <CheckCircle2 size={22} /> : <CircleDashed size={22} />}
+            <div><strong>{names[step.kind]}</strong>
+              {step.summary && <p>{step.summary}</p>}
+            </div>
+            <time dateTime={step.startedAt}>{time(step.startedAt)}</time>
+            <Badge status={step.status} />
+          </li>)}
+        </ol>
+      </Card> : <Card className="empty">
+        <div className="empty-art"><Spline size={44} /></div>
+        <h2>Пока нет прогонов</h2>
+        <p>Здесь будут видны шаги, время выполнения и результат.</p>
+      </Card>}
+    </div>
+  </>
 }

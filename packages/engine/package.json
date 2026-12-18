@@ -13,13 +13,15 @@
     "build": "tsc",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests",
+    "test": "vitest run src",
     "test:n8n": "node scripts/test-n8n.mjs",
     "pack:n8n": "node scripts/component.mjs --pack",
     "fetch:n8n": "node scripts/component.mjs"
   },
   "dependencies": {
     "@flow/shared": "workspace:*",
+    "@flow/db": "workspace:*",
+    "@flow/logging": "workspace:*",
     "zod": "4.6.7",
     "tar": "8.1.9"
   },

@@ -150,6 +150,37 @@ export const engineStatus = z.strictObject({
 });
 export type EngineStatus = z.infer<typeof engineStatus>;
 
+export const runId = z.uuid();
+export const workflowId = z.enum(['engine-check', 'sentry-fix']);
+export const executionId = z.string().regex(/^[1-9][0-9]{0,18}$/);
+export const runStatus = z.enum(['queued', 'running', 'waiting', 'completed', 'failed', 'cancelled', 'interrupted']);
+export const runPriority = z.int().min(0).max(9);
+export const processEvent = z.strictObject({
+  source: z.enum(['sentry', 'manual']),
+  key: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
+  project: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
+  title: text.max(200),
+  time: timestamp,
+});
+export const stepKind = z.enum(['dispatch', 'checkout', 'develop', 'review', 'verify', 'approval', 'decision',
+  'publish', 'draft', 'cleanup']);
+export const runStep = z.strictObject({
+  id: runId, runId, kind: stepKind, status: runStatus, startedAt: timestamp, finishedAt: timestamp.nullable(),
+  model: id.nullable(), threadId: id.nullable(), summary: text.max(500).nullable(),
+});
+export const runSummary = z.strictObject({
+  id: runId, workflowId, priority: runPriority, status: runStatus, event: processEvent,
+  createdAt: timestamp, startedAt: timestamp.nullable(), finishedAt: timestamp.nullable(),
+});
+export const runDetail = runSummary.extend({ steps: z.array(runStep).max(100) });
+export type ProcessEvent = z.infer<typeof processEvent>;
+export type RunStatus = z.infer<typeof runStatus>;
+export type WorkflowId = z.infer<typeof workflowId>;
+export type RunStep = z.infer<typeof runStep>;
+export type StepKind = z.infer<typeof stepKind>;
+export type RunSummary = z.infer<typeof runSummary>;
+export type RunDetail = z.infer<typeof runDetail>;
+
 const inboxItem = z.strictObject({
   id,
   title: text,
@@ -214,10 +245,12 @@ export const requests = {
   'inbox.list': { args: z.tuple([inboxFilter.optional()]), result: z.array(inboxItem) },
   'inbox.decide': { args: z.tuple([decision]), result: done },
   'runs.start': {
-    args: z.tuple([z.strictObject({ workflowId: id, input: z.unknown().optional() })]),
-    result: z.strictObject({ runId: id }),
+    args: z.tuple([z.strictObject({ workflowId, priority: runPriority.optional() })]),
+    result: z.strictObject({ runId }),
   },
-  'runs.cancel': { args: byId, result: done },
+  'runs.list': { args: none, result: z.array(runSummary).max(100) },
+  'runs.get': { args: z.tuple([runId]), result: runDetail },
+  'runs.cancel': { args: z.tuple([runId]), result: done },
   'chat.send': { args: z.tuple([z.strictObject({ threadId: id, text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },
   'chat.state': { args: byId, result: chatState },
   'chat.new': { args: none, result: done },
@@ -252,11 +285,8 @@ export const events = {
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': z.strictObject({ scope: memoryScope, id }),
   'log.append': logLine,
-  'run.step': z.strictObject({
-    runId: id,
-    stepId: id,
-    status: z.enum(['queued', 'running', 'waiting', 'completed', 'failed', 'cancelled']),
-  }),
+  'runs.changed': runSummary,
+  'run.step': z.strictObject({ runId, stepId: runId, status: runStatus }),
   'run.log': logLine.extend({ run: id }),
   'inbox.new': inboxItem,
   'agent.screen': z.strictObject({ threadId: id, frame: text, actions: z.array(text) }),
