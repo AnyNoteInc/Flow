@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { editableWorkflowId } from './workflows.ts';
+import { editableWorkflowId, workflowTestTarget } from './workflows.ts';
 
 export const internalTool = z.enum([
   'workflow_list', 'workflow_get', 'workflow_history', 'workflow_diff', 'node_search', 'node_describe',
@@ -22,7 +22,7 @@ export const toolSubject = binding.extend({
 }).refine(subject => subject.role === 'chat' ? !subject.runId && !subject.workflowId :
   subject.role === 'assistant' ? !subject.runId && !!subject.workflowId : !!subject.runId && !!subject.workflowId);
 export type ToolSubject = z.infer<typeof toolSubject>;
-export const toolLease = binding.extend({ grantToken: key, endpoint: mcpEndpoint });
+export const toolLease = binding.extend({ grantToken: key, endpoint: mcpEndpoint, accepted: workflowTestTarget.optional() });
 export type ToolLease = z.infer<typeof toolLease>;
 const name = z.string().regex(/^[a-zA-Z0-9_.-]{1,80}$/);
 export const mcpCall = z.strictObject({ name, arguments: z.record(z.string(), z.unknown()) });

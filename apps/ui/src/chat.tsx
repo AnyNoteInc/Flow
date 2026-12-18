@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { WorkflowLinks } from './workflow-links'
 import { ArrowUp, Bot, CheckCircle2, CircleAlert, ExternalLink, MessageSquare, Square, SquarePen } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
 import { smokePrompt, type AuthStatus, type ChatState } from '@flow/shared'
@@ -208,10 +209,10 @@ export function Chat({ account }: AccountControl) {
         {!state?.messages.length && <div className="chat-empty">
           <MessageSquare size={34} aria-hidden />
           <h2>{replay ? 'Проверка чата' : 'Начните разговор'}</h2>
-          <p>{replay ? 'Доступны два сообщения из тестовой записи. Запросы в сеть не отправляются.' :
+          <p>{replay ? 'Выберите записанный запрос. Проверка и согласование процесса пройдут на этом компьютере.' :
             'Для проверки используйте тестовые данные без кода, снимков экрана и секретов.'}</p>
           <div className="chat-suggestions">
-            {(replay ? ['Проверка связи', 'Продолжить проверку'] : [smokePrompt]).map(prompt =>
+            {(replay ? ['Подготовь сводку по billing-api', 'Проверка связи', 'Продолжить проверку'] : [smokePrompt]).map(prompt =>
               <Button key={prompt} onClick={() => setDraft(prompt)}>{prompt}</Button>)}
           </div>
         </div>}
@@ -219,11 +220,14 @@ export function Chat({ account }: AccountControl) {
           <article key={index} data-role={message.role}>
             <strong>{message.role === 'user' ? 'Вы' : 'Codex'}</strong>
             <p>{message.text}</p>
+            {message.links && <WorkflowLinks links={message.links} />}
           </article>)}
+        {replay && !state.busy && state.messages.at(-1)?.links?.some(link => link.kind === 'draft') &&
+          <Button className="chat-follow" variant="tonal" onClick={() => setDraft('Сделай сводку короче')}>Сделай сводку короче</Button>}
         {error === 'change' && <p role="alert">Не удалось изменить настройки чата. Повторите попытку.</p>}
         {state?.busy && <p className="waiting" role="status">Codex готовит ответ…</p>}
         {state?.error && <p role="alert">{replay && state.error === 'failed' ?
-          'Этого сообщения нет в записи. Попробуйте «Проверка связи».' : errors[state.error]}</p>}
+          'Не удалось завершить записанный запрос. Проверьте доступ к инструментам и состояние черновика.' : errors[state.error]}</p>}
         <div ref={bottom} />
       </div>
       <form className="composer" onSubmit={event => { event.preventDefault(); void send() }}>

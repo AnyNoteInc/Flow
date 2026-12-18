@@ -4,6 +4,7 @@ import { sameRevision, workflowDocument, type GraphRevision, type WorkflowTestRe
   type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
 import { ArrowRight, Check } from './icons'
 import { Deployment, PublicationRequest } from './publication'
+import { WorkflowAssistant } from './workflow-links'
 import { WorkflowTest } from './workflow-test'
 import { WorkflowSteps } from './workflow-steps'
 import { Versions, WorkflowRuns } from './workflow-history'
@@ -43,6 +44,8 @@ export function WorkflowPage({ id, run }: Props) {
   const [attempt, refresh] = useState(0)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [helping, setHelping] = useState(false)
+  const [testRefresh, reloadTest] = useState(0)
   const [message, setMessage] = useState('')
   const { record, version, detail, template } = view ?? {}
   const graph = edited ?? version?.graph
@@ -131,11 +134,13 @@ export function WorkflowPage({ id, run }: Props) {
           <Button key={key} variant={key === tab ? 'tonal' : 'text'} aria-pressed={tab === key}
             onClick={() => setTab(key)}>{tabs[key]}</Button> : null)}
       </nav>
-      {record?.draft && editable && graph && record.deployment !== 'applying' && <WorkflowTest key={record.draft.revision} draft={record.draft} graph={graph}
+      {record?.draft && editable && !dirty && !busy && <WorkflowAssistant draft={record.draft} busy={helping}
+        setBusy={setHelping} refreshed={() => { reloadTest(n => n + 1); refresh(n => n + 1) }} />}
+      {record?.draft && editable && !helping && graph && record.deployment !== 'applying' && <WorkflowTest key={record.draft.revision + '-' + testRefresh} draft={record.draft} graph={graph}
         dirty={dirty} changed={tested} />}
-      {record && <PublicationRequest record={record} report={report} dirty={dirty} />}
+      {record && !helping && <PublicationRequest record={record} report={report} dirty={dirty} />}
       {tab === 'graph' && (graph || template ? <WorkflowSteps {...{ graph, template, run: detail, selected, pick }}
-        edit={editable && !busy ? edit : undefined} /> : <p>Откройте «Версии», чтобы выбрать сохранённую схему.</p>)}
+        edit={editable && !busy && !helping ? edit : undefined} /> : <p>Откройте «Версии», чтобы выбрать сохранённую схему.</p>)}
       {tab === 'history' && record && <Versions record={record} restore={rev => void save(rev)}
         disabled={dirty || busy || record.applied?.status === 'archived'} />}
       {tab === 'runs' && <WorkflowRuns id={id} />}

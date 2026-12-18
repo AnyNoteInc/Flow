@@ -1,10 +1,10 @@
-import { callGateway } from '@flow/mcp';
+import { playTools, type RecordedTurn } from './recorded-tools.js';
 import { createScreenReplay } from './screen.js';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRedactor } from '@flow/logging';
 import { CodexError, CodexSession, replayTransport, type RecordedCalls, type Transport } from '@flow/codex-client';
-import { hostMessage, hostRequest, smokePrompt, workflowAnswer, graphAgentAnswer, type GraphAgentTask, type ToolLease, type ComputerPluginName, type HostMessage, type WorkflowTask } from '@flow/shared';
+import { hostMessage, hostRequest, smokePrompt, workflowAnswer, graphAgentAnswer, type GraphAgentTask, type ToolLease, type WorkflowTestTarget, type ComputerPluginName, type HostMessage, type WorkflowTask } from '@flow/shared';
 
 export interface HostOptions {
   cwd: string;
@@ -34,14 +34,13 @@ export function createHost(options: HostOptions) {
 
   const bindings = new Map<string, (lease?: ToolLease) => void>();
   const grants = new Map<string, ToolLease>();
+  const targets = new Map<string, WorkflowTestTarget>();
+  const turns = new Map<string, RecordedTurn>();
   const tools: RecordedCalls = async (thread, calls, signal) => {
     const lease = grants.get(thread);
     if (!lease || !options.workflowFixture || closing) throw new Error('No tool context');
-    for (const call of calls) {
-      if (closing || grants.get(thread) !== lease) throw new Error('Tool binding expired');
-      signal.throwIfAborted();
-      await callGateway(lease, call, signal);
-    }
+    const turn = turns.get(thread) ?? { links: [] };
+    await playTools(lease, turn, calls, signal, () => !closing && grants.get(thread) === lease);
   };
   function assign(id: string, session: string, threadId: string) {
     if (bindings.has(id) || grants.has(threadId) || !options.workflowFixture || options.smoke || closing)
@@ -78,6 +77,7 @@ export function createHost(options: HostOptions) {
       restricted = !!options.smoke || (!prepared && !!options.disablePlugins?.());
       const transport = options.workflowFixture ? options.transport(restricted, tools) : options.transport(restricted);
       const session = new CodexSession(transport, {
+        turnTimeout: options.workflowFixture ? 190_000 : undefined,
         smoke: options.smoke, cwd: options.cwd, home: options.home, version: options.version,
         onAccount: status => {
           if (!closing && connection === pending) send({ type: 'account', ...status, session: session.accountRevision });
@@ -225,6 +225,8 @@ export function createHost(options: HostOptions) {
     closing = true;
     for (const complete of bindings.values()) complete();
     grants.clear();
+    targets.clear();
+    turns.clear();
     clearTimeout(retry);
     await screen?.close();
     await Promise.allSettled([...workflows.values()].map(client => client.close()));
@@ -308,20 +310,36 @@ export function createHost(options: HostOptions) {
           if (url) return send({ id, type: 'loginUrl', url });
           break;
         }
-        case 'logout': await client.logout(request.pendingOnly); break;
+        case 'logout': await client.logout(request.pendingOnly); targets.clear(); break;
         case 'send': {
           if (request.session !== client.accountRevision || (options.smoke && request.text !== smokePrompt)) {
             throw new CodexError('unauthorized');
           }
           let grant: ToolLease | undefined;
+          const turn: RecordedTurn = { links: [] };
           try {
             const bind = request.tools ? async (thread: string) => {
               grant = await assign(id, request.session, thread);
+              turn.target = request.focus ?? grant.accepted ?? targets.get(thread);
+              turns.set(thread, turn);
             } : undefined;
             const text = await client.send(request.threadId, request.text, request.memory, undefined, bind);
-            return send({ id, type: 'answer', text });
+            if (request.session !== client.accountRevision) throw new CodexError('unauthorized');
+            const message = turn.proposal ? 'Отправил предложение правки во «Входящие». Проверить граф можно после вашего решения.' : text;
+            return send({ id, type: 'answer', text: message, ...(turn.links.length && { links: turn.links }) });
+          } catch (error) {
+            if (turn.links.length && request.session === client.accountRevision)
+              return send({ id, type: 'fault', code: error instanceof CodexError ? error.code : 'failed', links: turn.links });
+            throw error;
           } finally {
-            if (grant && grants.get(grant.threadId) === grant) grants.delete(grant.threadId);
+            if (grant && grants.get(grant.threadId) === grant) {
+              if (turn.target && !request.focus && request.session === client.accountRevision) {
+                if (targets.size > 100) targets.clear();
+                targets.set(grant.threadId, turn.target);
+              }
+              grants.delete(grant.threadId);
+              turns.delete(grant.threadId);
+            }
           }
         }
         case 'memory':

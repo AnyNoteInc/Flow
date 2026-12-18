@@ -1,6 +1,6 @@
 import { commandReview } from './command-review';
 import { workflowTools } from './workflow-tools';
-import type { PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
+import type { WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
 import { powerSaveBlocker } from 'electron';
 import type { Runtime } from '@flow/engine';
@@ -18,7 +18,7 @@ import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { createVerification } from './verification';
 import { replayTarget } from '@flow/integrations';
-import { requests, type ComputerUseStatus, type EventChannel, type FlowEvents } from '@flow/shared';
+import { sameRevision, requests, type ComputerUseStatus, type EventChannel, type FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
 import { startSentry } from './sentry';
 import { keepRunsAwake } from './power';
@@ -29,7 +29,9 @@ type Publish = <E extends EventChannel>(channel: E, payload: FlowEvents[E]) => v
 
 export async function createProcesses(db: Storage, logs: SessionLogger, publish: Publish, redactor: Redactor,
   home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>,
-  openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void) {
+  openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void,
+  assist: (input: AssistantRequest) => Promise<AssistantReply>,
+  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void) {
   const replay = db.runs.mode === 'replay';
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
@@ -200,7 +202,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     }
     return result;
   }
-  const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved);
+  const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved, acceptedDraft);
   commands?.recover();
   const inspect = replay && catalog ? graphInspection(home, runtime) : undefined;
   const tools = catalog && tests && inspect && commands ?
@@ -214,6 +216,12 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'inbox.decideCommand': input => {
       if (!commands || shuttingDown) throw new Error('Unavailable');
       return commands.decide(input);
+    },
+    'workflows.assist': input => {
+      const record = drafts().get(input.id);
+      if (!sameRevision(input.version, record.draft) || record.conflict || record.applied?.status === 'archived')
+        throw new Error('Stale workflow');
+      return assist(input);
     },
     'workflows.requestPublication': command => request(command),
 

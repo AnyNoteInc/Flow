@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Card } from '@flow/design-system'
 import { Connections, BrowserReadiness } from './connections'
+import { WorkflowReportPage } from './workflow-links'
 import { Chat, useAccount } from './chat'
 import { Processes } from './engine'
 import { Logs } from './logs'
@@ -33,6 +34,7 @@ export function App() {
   const route: Route = resolveRoute(hash)
   const params = new URLSearchParams(hash.split('?')[1])
   const workflow = params.get('workflow')
+  const test = params.get('test')
   const thread = params.get('thread') ?? undefined
   useEffect(() => {
     document.title = `${route.label} · Поток`
@@ -56,7 +58,9 @@ export function App() {
               <p>В этой версии можно настроить подключение Codex, открыть чат или посмотреть журнал.</p>
               <a href="#/chat">Открыть чат</a>
             </Card>}
-          {route.id === 'processes' && workflow && <Suspense fallback={<p>Открываем схему…</p>}><WorkflowPage key={workflow + ':' + params.get('run')} id={workflow} run={params.get('run')} /></Suspense>}
+          {route.id === 'processes' && workflow && test &&
+            <WorkflowReportPage key={hash} id={workflow} test={test} revision={Number(params.get('revision'))} />}
+          {route.id === 'processes' && workflow && !test && <Suspense fallback={<p>Открываем схему…</p>}><WorkflowPage key={workflow + ':' + params.get('run')} id={workflow} run={params.get('run')} /></Suspense>}
           {route.id === 'processes' && !workflow && <Processes selected={params.get('run') ?? undefined}
             log={params.get('tab') === 'log'} step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} />}
           {route.id === 'logs' && <Logs key={thread} thread={thread} />}

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { credentialLiteral } from './sensitive.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
-import { publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, inputSource, publishInput, referenceName, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
+import { workflowLinks, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, inputSource, publishInput, referenceName, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
 import { executionMode } from './execution.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 
@@ -25,7 +25,7 @@ const chatState = chatIdentity.extend({
   busy: z.boolean(),
   memoryEnabled: z.boolean(),
   memoryAvailable: z.boolean(),
-  messages: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), text })).max(100),
+  messages: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), text, links: workflowLinks.optional() })).max(100),
   error: z.enum(['failed', 'interrupted', 'cancelUnconfirmed', 'timeout', 'offline', 'unauthorized']).optional(),
 });
 const computerUseStatus = z.strictObject({
@@ -335,6 +335,7 @@ export const requests = {
   'workflows.test': { args: z.tuple([workflowTestInput]), result: workflowTestResult },
   'workflows.lastTest': { args: z.tuple([workflowTestTarget]), result: workflowTestReport.nullable() },
   'workflows.cancelTest': { args: z.tuple([z.uuid()]), result: done },
+  'workflows.assist': { args: z.tuple([assistantRequest]), result: assistantReply },
   'workflows.requestPublication': { args: z.tuple([publishInput]), result: created },
   'schedules.list': { args: none, result: z.array(schedule) },
   'schedules.save': { args: z.tuple([schedule]), result: done },

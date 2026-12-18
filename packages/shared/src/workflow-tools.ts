@@ -9,6 +9,7 @@ const revision = z.int().positive();
 const node = workflowKey;
 export const patchAction = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('rename'), name: plainInstruction.max(100) }),
+  z.strictObject({ op: z.literal('instruction'), node, prompt: plainInstruction }),
   z.strictObject({ op: z.literal('add'), after: node, step: graphNode }),
   z.strictObject({ op: z.literal('replace'), step: graphNode }),
   z.strictObject({ op: z.literal('remove'), node }),
@@ -29,6 +30,12 @@ export function patchGraph(value: WorkflowDocument, patch: GraphPatch) {
   for (const edit of input.changes) {
     switch (edit.op) {
       case 'rename': graph.name = edit.name; break;
+      case 'instruction': {
+        const step = graph.nodes[find(edit.node)];
+        if (step?.type !== 'agent') throw new Error('Not an agent');
+        step.parameters.prompt = edit.prompt;
+        break;
+      }
       case 'add':
         if (graph.nodes.some(item => item.id === edit.step.id)) throw new Error('Duplicate node');
         graph.nodes.splice(find(edit.after) + 1, 0, edit.step);

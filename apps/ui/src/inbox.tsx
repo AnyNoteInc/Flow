@@ -252,7 +252,7 @@ export function Inbox({ tab, data, replay, itemId }: {
 }) {
   const [message, setMessage] = useState('')
   const queue = tab === 'pending' ? data.pending : tab === 'history' ? data.history : []
-  const cards = itemId ? queue.filter(card => card.id === itemId) : queue
+  const cards = itemId ? [...data.pending, ...data.history].filter(card => card.id === itemId) : queue
   const active = data.runs.find(run => ['queued', 'running'].includes(run.status) && run.workflowId === 'sentry-fix')
   const empty = tab === 'history' ? ['История пуста', 'Принятые решения появятся здесь.'] :
     active ? ['Идёт разбор ошибки', active.event.title] :

@@ -89,3 +89,22 @@ it.each(['approve', 'reject'] as const)('expires %s if the draft was replaced by
   expect(service.decide({ ...command, decision }).status).toBe('expired');
   expect(readFileSync(target, 'utf8')).toBe('untouched');
 });
+
+
+it.each(['approve', 'reject', 'unchanged'] as const)('returns only a draft saved by the originating chat on %s', scenario => {
+  const decision = scenario === 'reject' ? 'reject' : 'approve';
+  const received = vi.fn();
+  const service = commandReview(db, catalog, changed, vi.fn(), received);
+  const threadId = randomUUID();
+  const { cardId } = service.draft('workflow_update', scenario === 'unchanged' ? graph : { ...graph, name: 'Краткая сводка' }, revision, {
+    decision: 'ask', signal: new AbortController().signal, check: vi.fn(),
+    subject: { role: 'chat', threadId, session: randomUUID() },
+  });
+  const { version, digest } = db.commands.get(cardId);
+  service.decide({ id: cardId, version, digest, decision });
+  if (scenario === 'approve') {
+    expect(received).toHaveBeenCalledExactlyOnceWith(threadId, { id, version: revisionOf(catalog.get(id).draft!) });
+  } else {
+    expect(received).not.toHaveBeenCalled();
+  }
+});

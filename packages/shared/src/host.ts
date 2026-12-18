@@ -1,5 +1,5 @@
 import { toolLease } from './tools.js';
-import { plainInstruction, referenceName } from './workflows.js';
+import { workflowLinks, workflowTestTarget, plainInstruction, referenceName } from './workflows.js';
 import { computerPlugin } from './computer.js';
 import { z } from 'zod';
 
@@ -54,7 +54,7 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('login'), auth: method, apiKey: z.string().min(1).optional() }),
   z.strictObject({ id, method: z.literal('logout'), pendingOnly: z.literal(true).optional() }),
   z.strictObject({ id, method: z.literal('grantTools'), threadId: z.uuid(), lease: toolLease.optional() }),
-  z.strictObject({ id, method: z.literal('send'), tools: z.literal(true).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
+  z.strictObject({ id, method: z.literal('send'), focus: workflowTestTarget.optional(), tools: z.literal(true).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
   z.strictObject({ id, method: z.literal('memory'), threadId: id, enabled: z.boolean() }),
   z.strictObject({ id, method: z.literal('memoryReset') }),
   z.strictObject({ id, method: z.literal('newThread'), threadId: id }),
@@ -72,10 +72,10 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('screenAction'), ...screenKey, action: screenAction }),
   z.strictObject({ type: z.literal('screenResumed'), id, ...screenKey }),
   z.strictObject({ type: z.literal('screenResult'), id, ...screenKey, result: z.enum(['done', 'interrupted']) }),
-  z.strictObject({ type: z.literal('answer'), id, text: z.string().min(1).max(256_000) }),
+  z.strictObject({ type: z.literal('answer'), id, links: workflowLinks.optional(), text: z.string().min(1).max(256_000) }),
   z.strictObject({ type: z.literal('computer'), id, plugin: computerPlugin }),
   z.strictObject({ type: z.literal('ok'), id }),
-  z.strictObject({ type: z.literal('fault'), id: id.optional(),
+  z.strictObject({ type: z.literal('fault'), id: id.optional(), links: workflowLinks.optional(),
     code: z.enum(['offline', 'failed', 'unauthorized', 'busy', 'interrupted', 'cancelUnconfirmed', 'timeout']) }),
   z.strictObject({ type: z.literal('restarted') }),
 ]);

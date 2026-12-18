@@ -3,12 +3,12 @@ import type { ToolContext } from '@flow/mcp';
 import { graphDigest } from '@flow/config';
 import {
   describeGraphChanges, sameRevision, type CommandCard, type CommandContent, type CommandDecision, type InternalTool,
-  type VersionedWorkflow, type WorkflowDocument, type GraphRevision,
+  type VersionedWorkflow, type WorkflowDocument, type GraphRevision, type WorkflowTestTarget,
 } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
 
 export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (item: CommandCard) => void,
-  saved: (draft: VersionedWorkflow) => void) {
+  saved: (draft: VersionedWorkflow) => void, accept?: (thread: string, target: WorkflowTestTarget) => void) {
   function valid(command: CommandContent) {
     const { action, workflowId } = command;
     let record;
@@ -41,6 +41,13 @@ export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (i
           { by: 'thread', origin: command.requester, tool: command.tool }));
       }
       updated = db.commands.finish(id, 'approved');
+      if (command.role === 'chat' && accept) {
+        const current = catalog.get(command.workflowId).draft;
+        if (current && current.digest === graphDigest(action.graph) &&
+            db.graphs.author(command.workflowId, current.revision).origin === command.requester) {
+          accept(command.requester, { id: command.workflowId, version: { revision: current.revision, digest: current.digest } });
+        }
+      }
     } catch { /* Leave the verified intent retryable. Never fabricate a second approval. */ }
     changed(updated);
     return updated;

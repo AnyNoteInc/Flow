@@ -83,3 +83,17 @@
 .workflow-report h3 { display: flex; gap: 8px; align-items: center; color: var(--success); }
 .workflow-report summary { cursor: pointer; color: var(--primary); font: var(--label-large); }
 .workflow-report details p { margin-top: 8px; font: var(--body-medium); }
+
+
+.workflow-links, .workflow-links a, .workflow-help form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.workflow-links { margin-top: 12px; }
+.workflow-links a {
+  padding: 10px 14px; font: var(--label-large); background: var(--fill-chip); text-decoration: none;
+  border-radius: var(--radius-pill); line-height: 24px;
+}
+.workflow-links a:hover { background: var(--fill-selected); }
+.chat-follow { align-self: flex-start; margin-left: 16px; flex-shrink: 0; }
+.workflow-help, .workflow-help > .flow-card { display: grid; gap: 12px; }
+.workflow-help > button { justify-self: start; }
+.workflow-help form input { flex: 1 1 240px; }
+.workflow-help p[role=status] { color: var(--primary); }

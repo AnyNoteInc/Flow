@@ -1,0 +1,95 @@
+import { useEffect, useRef, useState } from 'react'
+import { Button, Card } from '@flow/design-system'
+import type { AssistantReply, VersionedWorkflow, WorkflowChatLink, WorkflowTestReport } from '@flow/shared'
+import { Bot, CheckCircle2, Inbox, Spline } from './icons'
+import { workflowLink } from './workflow-shelf'
+import { TestReport } from './workflow-test'
+
+export function WorkflowLinks({ links }: { links: WorkflowChatLink[] }) {
+  return <div className="workflow-links">
+    {links.map((item, i) => item.kind === 'decision' ?
+      <a key={i} href={'#/inbox?item=' + item.cardId}><Inbox size={18} />Решение во «Входящих»</a> :
+      item.kind === 'draft' ? <a key={i} href={workflowLink(item.id)}><Spline size={18} />Текущая схема</a> :
+        <a key={i} href={workflowLink(item.id) + '&test=' + item.testId + '&revision=' + item.version.revision}>
+          <CheckCircle2 size={18} />Отчёт о проверке</a>)}
+  </div>
+}
+
+export function WorkflowReportPage({ id, test, revision }: { id: string; test: string; revision: number }) {
+  const [report, result] = useState<WorkflowTestReport | null>()
+  useEffect(() => {
+    const api = window.flow
+    if (!api) return
+    let current = true
+    void api.workflows.version({ id, revision }).then(version => api.workflows.lastTest({
+      id, version: { revision, digest: version.digest },
+    })).then(value => { if (current) result(value?.testId === test ? value : null) },
+      () => { if (current) result(null) })
+    return () => { current = false }
+  }, [id, test, revision])
+  return <>
+    <a href={workflowLink(id)}>К текущей схеме</a>
+    {report ? <TestReport value={report} /> : report === null ?
+      <p role="alert">Этот отчёт недоступен. На схеме можно повторить проверку.</p> : <p>Открываем отчёт…</p>}
+  </>
+}
+
+export function WorkflowAssistant({ draft, busy, setBusy, refreshed }: {
+  draft: VersionedWorkflow; busy: boolean; setBusy: (value: boolean) => void; refreshed: () => void
+}) {
+  const [expanded, toggle] = useState(false)
+  const [text, setText] = useState('Добавь проверку сводки')
+  const [reply, setReply] = useState<AssistantReply>()
+  const [error, setError] = useState(false)
+  const [generation, setGeneration] = useState<number>()
+  const serial = useRef(0)
+  useEffect(() => {
+    const api = window.flow
+    if (!api) return
+    let received = false
+    let current: number | undefined
+    function update(value: number) {
+      if (value === current) return
+      current = value
+      serial.current++
+      setGeneration(current)
+      setText('Добавь проверку сводки')
+      setReply(undefined)
+      setError(false)
+    }
+    const stop = api.on('chat.changed', info => { received = true; update(info.generation) })
+    void api.chat.state('main').then(info => { if (!received) update(info.generation) }, () => { if (!received) setError(true) })
+    return () => { received = true; serial.current++; stop() }
+  }, [])
+  async function request() {
+    if (busy || generation === undefined || !text.trim() || !window.flow) return
+    const ticket = serial.current
+    setBusy(true)
+    setReply(undefined)
+    setError(false)
+    const { revision, digest, graph } = draft
+    try {
+      const value = await window.flow.workflows.assist({ generation, id: graph.id, version: { revision, digest }, text: text.trim() })
+      if (ticket !== serial.current) return
+      setReply(value)
+      refreshed()
+    } catch { if (ticket === serial.current) setError(true) }
+    finally { setBusy(false) }
+  }
+  return <section className="workflow-help">
+    <Button variant="tonal" aria-expanded={expanded} onClick={() => toggle(!expanded)}>
+      <Bot size={20} />Помощник схемы</Button>
+    {expanded && <Card>
+      <h3>Изменить с Codex</h3>
+      <p>Тестовая запись · Только этот процесс · Память выключена</p>
+      <form onSubmit={event => { event.preventDefault(); void request() }}>
+        <input className="flow-field" aria-label="Правка схемы" value={text} onChange={event => setText(event.target.value)}
+          maxLength={2000} disabled={busy} />
+        <Button type="submit" variant="primary" disabled={generation === undefined || busy || !text.trim()}>Предложить правку</Button>
+      </form>
+      {busy && <p role="status">Codex правит черновик и проверяет его в n8n…</p>}
+      {error && <p role="alert">Не удалось завершить правку. Проверьте версию и используйте «Добавь проверку сводки».</p>}
+      {reply && <><p role="status">{reply.text}</p><WorkflowLinks links={reply.links} /></>}
+    </Card>}
+  </section>
+}

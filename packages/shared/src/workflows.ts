@@ -188,3 +188,16 @@ export const publicationDecision = publicationCard.pick({ id: true, version: tru
 export type PublicationContent = z.infer<typeof publicationContent>;
 export type PublicationCard = z.infer<typeof publicationCard>;
 export type PublicationDecision = z.infer<typeof publicationDecision>;
+
+
+export const workflowChatLink = z.discriminatedUnion('kind', [
+  workflowTestTarget.extend({ kind: z.literal('draft') }),
+  workflowTestInput.extend({ kind: z.literal('test') }),
+  z.strictObject({ kind: z.literal('decision'), cardId: z.uuid() }),
+]);
+export const workflowLinks = z.array(workflowChatLink).max(12);
+export type WorkflowChatLink = z.infer<typeof workflowChatLink>;
+export const assistantRequest = workflowTestTarget.extend({ generation: z.int().nonnegative(), text: plainInstruction });
+export type AssistantRequest = z.infer<typeof assistantRequest>;
+export const assistantReply = z.strictObject({ text: plainInstruction, links: workflowLinks });
+export type AssistantReply = z.infer<typeof assistantReply>;

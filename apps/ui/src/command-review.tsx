@@ -34,6 +34,7 @@ export function CommandReview({ item, onResult }: { item: CommandCard; onResult:
         <pre className="command-graph">{JSON.stringify(action.graph, null, 2)}</pre></details>
     </section>
     <p>Изменится только черновик. Для публикации потребуется отдельное решение.</p>
+    {item.status === 'approved' && <p>Продолжить проверку и согласование можно на схеме или в её помощнике.</p>}
     {failure && <p role="alert">Не удалось применить команду. Проверьте состояние процесса.</p>}
     <footer>
       {item.status === 'applying' && <Button disabled={busy} onClick={() => void decide('retry')}>Повторить применение</Button>}

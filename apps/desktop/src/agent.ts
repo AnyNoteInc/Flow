@@ -1,5 +1,5 @@
 import type { ToolAuthority } from '@flow/mcp';
-import type { ToolSubject } from '@flow/shared';
+import type { WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -61,6 +61,12 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   memory.resetChat();
   const pending = new Map<string, Pending>();
+  const accepted = new Map<string, WorkflowTestTarget>();
+  function acceptedDraft(thread: string, target: WorkflowTestTarget) {
+    if (closing || !hostSession || mode !== 'replay') return;
+    if (accepted.size >= 100) accepted.clear();
+    accepted.set(thread, target);
+  }
   type Scope = Pick<ToolSubject, 'role' | 'workflowId' | 'runId'>;
   const contexts = new Map<string, { session: string; scope: Scope; access?: ReturnType<ToolAuthority['issue']> }>();
   function activeSubject(subject: ToolSubject) {
@@ -91,6 +97,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       'ready' : currentOwner && !smoke ? 'differentAccount' : 'unavailable' };
     if (changed || reset || (account.available && (!value.available || value.method !== account.method))) {
       tools?.clear();
+      accepted.clear();
       chat.generation = ++generation;
       playback?.disconnected();
       memory.resetChat();
@@ -123,6 +130,10 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
           const access = tools.issue(endpoint, { session: ctx.session, account: currentOwner, threadId: message.threadId, ...ctx.scope });
           ctx.access = access;
           lease = access.lease;
+          if (ctx.scope.role === 'chat' && accepted.has(message.threadId)) {
+            lease = { ...lease, accepted: accepted.get(message.threadId) };
+            accepted.delete(message.threadId);
+          }
         }
         worker?.postMessage(hostRequest.parse({ id: message.id, method: 'grantTools', threadId: message.threadId, lease }));
       } catch { pending.get(message.id)?.({ type: 'fault', code: 'unauthorized' }); }
@@ -221,9 +232,12 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   function finish(reply: HostMessage) {
     chat.busy = false;
     if (reply.type === 'answer') {
-      chat.messages.push({ role: 'assistant', text: redactor.text(reply.text, 256_000) });
+      chat.messages.push({ role: 'assistant', text: redactor.text(reply.text, 256_000), ...(reply.links && { links: reply.links }) });
       logs.log('info', 'turn.completed', 'Ответ Codex получен', { source: 'codex-host' });
     } else {
+      if (reply.type === 'fault' && reply.links?.length) {
+        chat.messages.push({ role: 'assistant', text: 'Запрос не завершён. Уже сохранённые результаты доступны по ссылкам.', links: reply.links });
+      }
       chat.error = reply.type === 'fault' && reply.code !== 'busy' ? reply.code : 'failed';
       logs.log('warn', 'turn.failed', 'Запрос Codex прерван', { source: 'codex-host', data: { reason: chat.error } });
     }
@@ -256,7 +270,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     return result;
   }
   async function changeAuth(action: () => Promise<AuthStatus>) {
-    if (closing || changingAuth || chat.busy || memory.changing() || computer.installing()) throw new Error('Чат занят.');
+    if (closing || changingAuth || chat.busy || helping.size || memory.changing() || computer.installing()) throw new Error('Чат занят.');
     changingAuth = true;
     try { return await action(); }
     finally { changingAuth = false; }
@@ -316,7 +330,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     'chat.cancel': async id => {
       ensureThread(id);
       if (chat.busy) {
-        for (const [id, context] of contexts) if (!context.scope.runId) {
+        for (const [id, context] of contexts) if (context.scope.role === 'chat') {
           context.access?.release();
           contexts.delete(id);
         }
@@ -364,6 +378,26 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       return { ...reply.answer, report: redactor.text(reply.answer.report, 500) };
     } finally { signal.removeEventListener('abort', abort); }
   }
+  const helping = new Set<string>();
+  async function assist({ id, version, text, generation: expected }: AssistantRequest): Promise<AssistantReply> {
+    if (expected !== generation || mode !== 'replay' || !hostSession || !tools || !endpoint || closing || changingAuth || !account.available ||
+        helping.has(id) || helping.size >= 4 || redactor.containsSecret(text)) throw new Error('Assistant unavailable');
+    const threadId = 'assistant-' + id;
+    const session = hostSession;
+    helping.add(id);
+    try {
+      const result = await invoke({
+        method: 'send', session, threadId, text, focus: { id, version },
+        memory: { enabled: false, disableOnExternalContext: true, minimumRemaining: 0 },
+      }, 205_000, undefined, { role: 'assistant', workflowId: id });
+      if (generation !== expected || session !== hostSession) throw new Error('Account changed');
+      if (result.type === 'fault' && result.links?.length) return {
+        text: 'Запрос прерван после сохранения черновика. Продолжите проверку и согласование на схеме.', links: result.links,
+      };
+      if (result.type !== 'answer' || redactor.containsSecret(result.text)) throw new Error('Failed');
+      return { text: result.text, links: result.links ?? [] };
+    } finally { helping.delete(id); }
+  }
   async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string }) {
     if (mode !== 'replay' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Graph agent disabled');
     signal.throwIfAborted();
@@ -404,5 +438,5 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       },
     };
   };
-  return { handlers, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject };
+  return { handlers, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }
