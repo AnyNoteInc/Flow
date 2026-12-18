@@ -37,7 +37,12 @@ async function run(args, env = process.env) {
 }
 
 const marker = join(stage, 'prepared.json');
-const settings = { version, platform: process.platform, architectures, updates };
+const components = qa ? '' : updateBase(process.env.FLOW_COMPONENTS_BASE_URL);
+const digests = components ? JSON.parse(process.env.FLOW_N8N_DIGESTS || '{}') : {};
+if (signed && (!components || architectures.some(arch => !/^[a-f0-9]{64}$/.test(digests[process.platform + '-' + arch])))) {
+  throw new Error('Signed releases require a pinned n8n archive for each architecture');
+}
+const settings = { version, platform: process.platform, architectures, updates, components, digests };
 if (!prepared) {
   const [{ bundle }, { installKeyring }, { installSqlite }] = await Promise.all([
     import('./bundle.mjs'), import('./keyring.mjs'), import('./sqlite.mjs'),

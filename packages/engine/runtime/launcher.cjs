@@ -1,0 +1,112 @@
+'use strict';
+// This source runs only in the dedicated Node process. No password or port is passed in argv.
+const { createRequire, registerHooks } = require('node:module');
+const { createHash, randomBytes, timingSafeEqual } = require('node:crypto');
+const { readFileSync, realpathSync } = require('node:fs');
+const { Server } = require('node:http');
+const { dirname, join } = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const sha = value => createHash('sha256').update(value).digest('hex');
+
+// Upstream persists the deployment key to config and the API bearer to SQLite.
+// Adapt these storage paths in memory and disable discovery of profile extensions.
+// Fail closed if a dependency changed.
+// Neither auth checks, role scopes, license checks nor JWT validation are changed.
+function protectStorage(runtime, existingKey) {
+  const sources = new Map();
+  const checked = (name, file, digest, changes) => {
+    const path = realpathSync(join(dirname(runtime.resolve(name)), file));
+    let source = readFileSync(path, 'utf8');
+    if (sha(source) !== digest) throw new Error('Unsupported n8n storage implementation');
+    for (const [pattern, replacement] of changes) {
+      if (source.split(pattern).length !== 2) throw new Error('Unsupported n8n storage format');
+      source = source.replace(pattern, () => replacement);
+    }
+    sources.set(pathToFileURL(path).href, source);
+  };
+  checked('../dist/index.js', 'load-nodes-and-credentials.js',
+    'd7ba9c5599068552e1e4a5452dd6620a217a18650b9fa8a99cc6c18c3e0d26cf', [
+      ['const customDirectories = [this.instanceSettings.customExtensionDir];', 'const customDirectories = [];'],
+    ]);
+  checked('n8n-core', 'instance-settings/instance-settings.js',
+    '03a75948c3567ca7eda87121eac818637247300385f7c9049ada4ce081a21009', [
+      ['const { encryptionKey, tunnelSubdomain, fsStorageMigrated } = settings;',
+        'const { encryptionKey = encryptionKeyFromEnv, tunnelSubdomain, fsStorageMigrated } = settings;'],
+      ['JSON.stringify(this.settings, null,', 'JSON.stringify({ ...this.settings, encryptionKey: undefined }, null,'],
+    ]);
+  // n8n only needs the complete token for the creation response and its own metadata.
+  // Random signed API tokens have high entropy. The database stores a one-way lookup value.
+  const keys = new Map();
+  const remember = value => {
+    if (typeof value !== 'string') return value;
+    const digest = sha(value);
+    if (keys.size < 16) keys.set(digest, value);
+    return digest;
+  };
+  if (existingKey) remember(existingKey);
+  Object.defineProperty(globalThis, '__flowStorage', {
+    value: Object.freeze({ to: remember, from: digest => keys.get(digest) ?? digest, hash: sha }),
+  });
+  checked('@n8n/db', 'entities/api-key.js',
+    'dd2ef7eb13d2dfc85eea2a6ec120e343aa678dcbaede86dcdbe4313687495d0e', [
+      ['(0, typeorm_1.Index)({ unique: true }),\n    (0, typeorm_1.Column)({ type: String })',
+        '(0, typeorm_1.Index)({ unique: true }),\n    (0, typeorm_1.Column)({ type: String, transformer: globalThis.__flowStorage })'],
+    ]);
+  checked('@n8n/db', 'repositories/user.repository.js',
+    '9e4521e3b0f693d35afb15e0c040a9e2d041eaad50a643e67076037932722327', [
+      [".where('apiKey.apiKey = :apiKey', { apiKey })",
+        ".where('apiKey.apiKey = :apiKey', { apiKey: globalThis.__flowStorage.hash(apiKey) })"],
+    ]);
+  registerHooks({
+    load(url, context, next) {
+      const source = sources.get(url);
+      return source ? { format: 'commonjs', source, shortCircuit: true } : next(url, context);
+    },
+  });
+}
+
+function authorizeLoopback(port, gate, proof) {
+  const expected = Buffer.from(gate);
+  const emit = Server.prototype.emit;
+  Server.prototype.emit = function (event, ...args) {
+    const [request, response] = args;
+    if (['request', 'upgrade', 'checkContinue', 'connect'].includes(event) && request.socket?.localPort === port) {
+      const supplied = Buffer.from(String(request.headers['x-flow-engine'] ?? ''));
+      if (event !== 'request' || request.socket.remoteAddress !== '127.0.0.1' ||
+        request.headers.host !== '127.0.0.1:' + port ||
+        supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+        if (event === 'request') { response.writeHead(403); response.end(); }
+        else request.socket.destroy();
+        return true;
+      }
+      // Strip the gate before the webhook node can copy request headers into execution history.
+      delete request.headers['x-flow-engine'];
+      for (let i = request.rawHeaders.length - 2; i >= 0; i -= 2) {
+        if (request.rawHeaders[i].toLowerCase() === 'x-flow-engine') request.rawHeaders.splice(i, 2);
+      }
+      if (request.url === '/healthz/readiness') response.setHeader('x-flow-proof', proof);
+    }
+    return emit.call(this, event, ...args);
+  };
+}
+
+process.once('disconnect', () => process.exit(1));
+process.once('message', async ({ cli, version, nodeMajor, encryptionKey, password, apiKey, gate, proof, bridge }) => {
+  try {
+    const runtime = createRequire(cli);
+    if (process.versions.node.split('.')[0] !== nodeMajor || runtime('../package.json').version !== version) throw new Error('Wrong n8n version');
+    protectStorage(runtime, apiKey);
+    authorizeLoopback(Number(process.env.N8N_PORT), gate, proof);
+    if (bridge) Object.defineProperty(globalThis, '__flowBridge', { value: Object.freeze(bridge) });
+    process.env.N8N_INSTANCE_OWNER_PASSWORD_HASH = await runtime('bcryptjs').hash(password, 10);
+    process.env.N8N_ENCRYPTION_KEY = encryptionKey;
+    process.env.N8N_RUNNERS_AUTH_TOKEN = randomBytes(32).toString('hex');
+    process.argv = [process.execPath, cli, 'start'];
+    runtime(cli);
+  } catch {
+    process.send?.('incompatible');
+    process.exitCode = 1;
+    process.disconnect();
+  }
+});

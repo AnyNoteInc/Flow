@@ -7,6 +7,7 @@ import { createRedactor, createSessionLogger } from '@flow/logging';
 import { openStorage, type Storage } from '@flow/db';
 import { events, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
+import { startEngine } from './engine';
 import { startMcp } from './mcp';
 import { startAgent } from './agent';
 import { createSystemVault, type Vault } from './secrets';
@@ -26,6 +27,7 @@ delete process.env.FLOW_TEST_RUN;
 const base = testHome ?? resolve(process.env.FLOW_HOME || join(homedir(), '.flow'));
 const home = !app.isPackaged && process.env.FLOW_CODEX_MODE === 'smoke' ? smokeHome(base) : base;
 let storage: Storage | undefined;
+let engine: ReturnType<typeof startEngine> | undefined;
 let agent: ReturnType<typeof startAgent> | undefined;
 let gateway: Awaited<ReturnType<typeof startMcp>> | undefined;
 let dailyBackup: NodeJS.Timeout | undefined;
@@ -65,6 +67,14 @@ logs.log('info', 'core.start', 'Ядро «Потока» запущено');
 const userData = join(home, 'state', 'electron');
 app.setPath('userData', userData);
 app.setPath('sessionData', userData);
+if (!process.argv.includes('--store-api-key')) {
+  if (!app.requestSingleInstanceLock()) app.exit(0);
+  app.on('second-instance', () => {
+    if (!mainWindow && storage) openWindow();
+    if (mainWindow?.isMinimized()) mainWindow.restore();
+    mainWindow?.focus();
+  });
+}
 app.setAppLogsPath(join(home, 'logs', 'processes'));
 app.enableSandbox();
 protocol.registerSchemesAsPrivileged([
@@ -74,6 +84,7 @@ protocol.registerSchemesAsPrivileged([
 function createHandlers(db: Storage): Handlers {
   return {
     ...updates(app.getVersion(), app.isPackaged ? UPDATE_BASE_URL : '', () => db.getSettings('updates').updateChannel ?? 'pilot'),
+    'engine.status': () => engine!.status(),
     'logs.list': filter => logs.list(filter),
     'logs.query': filter => logs.query(filter),
     'settings.get': group => db.getSettings(group),
@@ -156,6 +167,10 @@ app.whenReady().then(async () => {
   }
   agent = startAgent({ home, logs, publish, redactor, vault, config,
     readMemory: () => db.getSettings('memory'), endpoint: gateway?.endpoint });
+  engine = startEngine({
+    home, logs, vault, slots: db.getSettings('codex').slots ?? 1,
+    publish: status => publish('engine.changed', status),
+  });
   const handlers = { ...createHandlers(db), ...agent.handlers };
   dailyBackup = setInterval(() => {
     pendingBackup ??= db.backup()
@@ -197,7 +212,8 @@ app.on('window-all-closed', () => {
 app.once('before-quit', (event) => {
   event.preventDefault();
   clearInterval(dailyBackup);
-  void Promise.allSettled([config.close(), pendingBackup, vault.drain(), agent?.close()]).then(async () => {
+  void Promise.allSettled([config.close(), pendingBackup, engine?.close(), agent?.close()]).then(async () => {
+    await vault.drain();
     await gateway?.close();
     logs.log('info', 'core.stop', 'Сеанс завершён');
     await logs.close();

@@ -27,6 +27,7 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
     await search.fill('настро');
     await page.keyboard.press('Enter');
     await page.getByRole('button', { name: 'Тёмная' }).waitFor();
+    assert.equal(await menu.getAttribute('aria-expanded'), 'false', 'Enter must not activate the previous focus target');
     const schemes = [];
     for (const name of ['Светлая', 'Тёмная']) {
       await page.getByRole('button', { name, exact: true }).click();

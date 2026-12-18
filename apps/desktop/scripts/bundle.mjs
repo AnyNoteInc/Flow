@@ -1,9 +1,19 @@
 import { cp, mkdir, readFile, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
+import { updateBase } from './installer.mjs';
 
 export async function bundle(outdir, { replayOnly = false, includeReplay = false, updates = '' } = {}) {
-  const { codex } = JSON.parse(await readFile('../../versions.json', 'utf8'));
+  const [versions, launcher] = await Promise.all([
+    readFile('../../versions.json', 'utf8'), readFile('../../packages/engine/runtime/launcher.cjs', 'utf8'),
+  ]);
+  const { codex, n8n, node } = JSON.parse(versions);
+  const components = replayOnly ? '' : updateBase(process.env.FLOW_COMPONENTS_BASE_URL);
+  const digests = components ? JSON.parse(process.env.FLOW_N8N_DIGESTS || '{}') : {};
+  if (Object.entries(digests).some(([key, value]) =>
+    !/^(darwin-(arm64|x64)|win32-x64|linux-x64)$/.test(key) || !/^[a-f0-9]{64}$/.test(value))) {
+    throw new Error('Invalid n8n component digest');
+  }
   await rm(outdir, { recursive: true, force: true });
   await mkdir(outdir, { recursive: true });
   // A sandboxed preload can require Electron, but cannot import local modules.
@@ -14,6 +24,9 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
     },
     define: {
       CODEX_VERSION: JSON.stringify(codex), QA_REPLAY: JSON.stringify(replayOnly),
+      N8N_VERSION: JSON.stringify(n8n), N8N_NODE: JSON.stringify(node), N8N_LAUNCHER: JSON.stringify(launcher),
+      N8N_BASE: JSON.stringify(components), N8N_DIGESTS: JSON.stringify(digests),
+      QA_ENGINE_ROOT: JSON.stringify(replayOnly && process.env.FLOW_QA_ENGINE === '1' ? resolve('../../packages') : ''),
       UPDATE_BASE_URL: JSON.stringify(updates),
     },
     outdir,

@@ -94,6 +94,8 @@ export function QuickJump({ account }: { account?: AuthStatus }) {
             onChange={event => setQuery(event.target.value)}
             onKeyDown={event => {
               if (event.key === 'Enter' && matches[0] && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                event.stopPropagation()
                 window.location.hash = `/${matches[0].id}`
                 dialog.current?.close()
               }

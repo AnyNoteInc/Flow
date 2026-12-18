@@ -60,6 +60,8 @@ jobs:
       - name: Подготовить ресурсы без ключей подписи
         env:
           TARGET: ${{ matrix.target }}
+          FLOW_COMPONENTS_BASE_URL: ${{ vars.FLOW_COMPONENTS_BASE_URL }}
+          FLOW_N8N_DIGESTS: ${{ vars.FLOW_N8N_DIGESTS }}
           FLOW_UPDATES_BASE_URL: ${{ vars.FLOW_UPDATES_BASE_URL }}
         run: |
           args=(--prepare)
@@ -70,6 +72,8 @@ jobs:
           TARGET: ${{ matrix.target }}
           SIGNED: ${{ github.event_name == 'push' || inputs.signed }}
           FLOW_UPDATES_BASE_URL: ${{ vars.FLOW_UPDATES_BASE_URL }}
+          FLOW_COMPONENTS_BASE_URL: ${{ vars.FLOW_COMPONENTS_BASE_URL }}
+          FLOW_N8N_DIGESTS: ${{ vars.FLOW_N8N_DIGESTS }}
           CSC_LINK: ${{ (github.event_name == 'push' || inputs.signed) && matrix.target == 'mac' && secrets.MAC_CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ (github.event_name == 'push' || inputs.signed) && matrix.target == 'mac' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
           APPLE_API_KEY_P8: ${{ (github.event_name == 'push' || inputs.signed) && matrix.target == 'mac' && secrets.APPLE_API_KEY_P8 || '' }}

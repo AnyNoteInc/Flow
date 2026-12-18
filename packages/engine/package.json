@@ -14,11 +14,14 @@
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",
-    "test:n8n": "node -e \"console.log('Этап 1. Проверка контракта n8n пока не реализована. Действий не выполнено.')\" --",
-    "pack:n8n": "node -e \"console.log('Этап 1. Упаковка n8n пока не реализована. Действий не выполнено.')\" --"
+    "test:n8n": "node scripts/test-n8n.mjs",
+    "pack:n8n": "node scripts/component.mjs --pack",
+    "fetch:n8n": "node scripts/component.mjs"
   },
   "dependencies": {
-    "@flow/shared": "workspace:*"
+    "@flow/shared": "workspace:*",
+    "zod": "4.6.7",
+    "tar": "8.1.9"
   },
   "devDependencies": {
     "@flow/tsconfig": "workspace:*",
@@ -26,6 +29,8 @@
     "typescript": "6.0.3",
     "eslint": "10.17.0",
     "vitest": "5.1.2",
-    "@types/node": "24.19.5"
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "node-gyp": "12.4.0"
   }
 }

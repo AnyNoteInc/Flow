@@ -1,0 +1,125 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { app } from 'electron';
+import { nodeExecutable, obtainComponent, platformId, startSidecar,
+  type EngineVault, type Runtime, type Sidecar, type SidecarOptions } from '@flow/engine';
+import type { EngineStatus } from '@flow/shared';
+import type { SessionLogger } from '@flow/logging';
+import { SecretError, type Vault } from './secrets';
+
+declare const N8N_VERSION: string;
+declare const N8N_NODE: string;
+declare const N8N_LAUNCHER: string;
+declare const N8N_BASE: string;
+declare const N8N_DIGESTS: Record<string, string>;
+declare const QA_REPLAY: boolean;
+declare const QA_ENGINE_ROOT: string;
+
+interface Options extends Pick<SidecarOptions, 'onReady' | 'onDisconnect' | 'bridge'> {
+  home: string;
+  slots: number;
+  vault: Vault;
+  logs: SessionLogger;
+  publish: (status: EngineStatus) => void;
+}
+
+function systemAccess(vault: Vault): EngineVault {
+  const allowed = new Set(['n8n.api', 'n8n.owner', 'n8n.encryption']);
+  return {
+    async get(name) {
+      try {
+        const value = await vault.resolve('${secret:' + name + '}', allowed);
+        if (typeof value !== 'string') throw new Error('Invalid credential');
+        return value;
+      } catch (error) {
+        if (error instanceof SecretError && error.message === 'missing') return;
+        throw error;
+      }
+    },
+    put(name, value) {
+      if (!allowed.has(name)) throw new Error('Unknown credential');
+      return vault.put(name, value);
+    },
+  };
+}
+
+export function startEngine(options: Options) {
+  const { home, slots, vault, logs, publish } = options;
+  const root = join(home, 'state', 'n8n');
+  const abort = new AbortController();
+  const ephemeral = new Map<string, string>();
+  let temporary: string | undefined;
+  let sidecar: Sidecar | undefined;
+  let dispose: (() => Promise<void>) | undefined;
+  let status: EngineStatus = { version: N8N_VERSION, slots, state: 'starting' };
+
+  function onStatus(next: EngineStatus) {
+    status = next;
+    publish(status);
+    const severity = next.state === 'failed' ? 'error' : next.state === 'recovering' ? 'warn' : 'info';
+    const message = {
+      starting: 'Запускаем движок процессов', ready: 'Движок процессов готов', unavailable: 'Компонент n8n недоступен',
+      recovering: 'Перезапускаем движок процессов', failed: 'Не удалось запустить движок процессов', stopped: 'Движок процессов остановлен',
+    };
+    logs.log(severity, 'engine.' + next.state, message[next.state], {
+      data: { version: next.version, slots: next.slots, reason: next.reason ?? null },
+    });
+  }
+
+  async function start() {
+    const test = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
+    const pinned = { version: N8N_VERSION, nodeMajor: N8N_NODE, launcher: N8N_LAUNCHER };
+    let runtime: Runtime;
+    if ((QA_REPLAY || !app.isPackaged) && process.env.FLOW_TEST_ENGINE === '0' ||
+        QA_REPLAY && (!QA_ENGINE_ROOT || process.env.FLOW_TEST_ENGINE !== '1') ||
+        !app.isPackaged && process.env.FLOW_CODEX_MODE === 'smoke') {
+      onStatus({ ...status, state: 'unavailable', reason: 'component' });
+      return;
+    }
+    if (!app.isPackaged || QA_REPLAY) {
+      const packages = QA_REPLAY ? QA_ENGINE_ROOT : resolve(__dirname, '../../../packages');
+      const folder = join(packages, 'engine/.turbo/runtime');
+      runtime = {
+        ...pinned, node: join(folder, nodeExecutable), cli: join(folder, 'node_modules/n8n/bin/n8n'),
+        extensions: join(packages, 'n8n-nodes-flow/dist'),
+      };
+    } else {
+      const sha256 = N8N_DIGESTS[platformId];
+      if (!N8N_BASE || !sha256) {
+        onStatus({ ...status, state: 'unavailable', reason: 'component' });
+        return;
+      }
+      const component = await obtainComponent({
+        ...pinned, root: join(root, 'components'), directoryUrl: N8N_BASE, sha256, signal: abort.signal,
+      });
+      dispose = component.dispose;
+      runtime = component.runtime;
+    }
+    abort.signal.throwIfAborted();
+    if (test) temporary = await mkdtemp(join(root, 'replay-'));
+    abort.signal.throwIfAborted();
+    const storage = test ? {
+      get: async (name: string) => ephemeral.get(name),
+      put: async (name: string, value: string) => { ephemeral.set(name, value); },
+    } : systemAccess(vault);
+    sidecar = startSidecar({
+      runtime, slots, profile: temporary ?? root, vault: storage, onStatus,
+      onReady: options.onReady, onDisconnect: options.onDisconnect, bridge: options.bridge,
+    });
+  }
+  const startup = start().catch(() => {
+    if (!abort.signal.aborted) onStatus({ ...status, state: 'failed', reason: 'component' });
+  });
+  return {
+    status: () => status,
+    api: () => sidecar?.api(),
+    async close() {
+      abort.abort();
+      await startup;
+      await sidecar?.close();
+      ephemeral.clear();
+      if (temporary) await rm(temporary, { recursive: true, force: true });
+      await dispose?.();
+    },
+  };
+}

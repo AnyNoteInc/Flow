@@ -77,6 +77,11 @@ jobs:
           restore-keys: turbo-${{ runner.os }}-e2e-
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build --filter=@flow/desktop...
+      - if: runner.os != 'Windows'
+        run: |
+          pnpm turbo run build --filter=@flow/n8n-nodes-flow
+          pnpm --filter @flow/engine run fetch:n8n
+          echo 'FLOW_QA_ENGINE=1' >> "$GITHUB_ENV"
       - if: runner.os == 'macOS'
         run: pnpm --filter @flow/desktop run test:updates
       - if: runner.os != 'Linux'

@@ -1,0 +1,230 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { lstat, mkdir, readFile, readdir } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { dirname, isAbsolute, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { EngineStatus } from '@flow/shared';
+import { identity, N8nApi, ownerEmail, secret, type EngineVault } from './api.js';
+
+export interface Runtime {
+  node: string;
+  cli: string;
+  launcher: string;
+  version: string;
+  nodeMajor: string;
+  extensions?: string;
+}
+export interface SidecarOptions {
+  runtime: Runtime;
+  profile: string;
+  slots: number;
+  vault: EngineVault;
+  bridge?: { port: number; token: string };
+  onStatus: (status: EngineStatus) => void;
+  onReady?: (api: N8nApi) => Promise<void>;
+  onDisconnect?: () => void;
+  healthInterval?: number;
+  startupTimeout?: number;
+}
+
+function reserve() {
+  const socket = createServer();
+  return new Promise<{ port: number; release: () => void }>((resolve, reject) => {
+    socket.once('error', reject);
+    socket.listen(0, '127.0.0.1', () => {
+      const address = socket.address();
+      if (!address || typeof address === 'string') {
+        socket.close();
+        reject(new Error('No loopback socket'));
+        return;
+      }
+      resolve({ port: address.port, release: () => socket.close() });
+    });
+  });
+}
+async function ports() {
+  const api = await reserve();
+  try {
+    const broker = await reserve();
+    broker.release();
+    return [api.port, broker.port] as const;
+  } finally { api.release(); }
+}
+
+async function prepare(profile: string) {
+  for (const folder of [profile, join(profile, '.n8n'), join(profile, 'tmp')]) {
+    await mkdir(folder, { recursive: true, mode: 0o700 });
+    if (!(await lstat(folder)).isDirectory()) throw new Error('Unsafe n8n profile');
+  }
+  let initialized = false;
+  const state = join(profile, '.n8n');
+  async function inspect(directory: string) {
+    for (const name of await readdir(directory)) {
+      const normalized = name.normalize('NFKC').toLowerCase().replace(/[ .]+$/, '');
+      if (directory === state) {
+        if (['custom', 'nodes', '.env'].includes(normalized)) throw new Error('Untrusted n8n extensions');
+        if (['config', 'database.sqlite'].includes(normalized)) initialized = true;
+      }
+      const path = join(directory, name);
+      const info = await lstat(path);
+      if (info.isDirectory()) await inspect(path);
+      else if (!info.isFile() || info.nlink !== 1) throw new Error('Unsafe n8n profile file');
+    }
+  }
+  for (const name of await readdir(profile)) {
+    const normalized = name.normalize('NFKC').toLowerCase().replace(/[ .]+$/, '');
+    if (['.env', 'node_modules', '.node_modules', '.node_libraries'].includes(normalized)) {
+      throw new Error('Untrusted n8n profile');
+    }
+    if (['components'].includes(normalized) || normalized.startsWith('replay-')) continue;
+    const path = join(profile, name);
+    const info = await lstat(path);
+    if (info.isDirectory()) await inspect(path);
+    else if (!info.isFile() || info.nlink !== 1) throw new Error('Unsafe n8n profile file');
+  }
+  return initialized;
+}
+
+export function n8nEnvironment(profile: string, runtime: Runtime, slots: number, port: number, broker: number) {
+  const local = '127.0.0.1';
+  const tmp = join(profile, 'tmp');
+  const env: NodeJS.ProcessEnv = {
+    HOME: profile, USERPROFILE: profile, TMPDIR: tmp, TMP: tmp, TEMP: tmp, PATH: dirname(runtime.node),
+    NODE_ENV: 'production', NODE_USE_SYSTEM_CA: '1', N8N_USER_FOLDER: profile, N8N_PROTOCOL: 'http',
+    N8N_HOST: local, N8N_LISTEN_ADDRESS: local, N8N_PORT: String(port),
+    N8N_EDITOR_BASE_URL: 'http://' + local + ':' + port, N8N_DISABLE_UI: 'true',
+    N8N_RUNNERS_MODE: 'external', N8N_RUNNERS_BROKER_LISTEN_ADDRESS: local,
+    N8N_RUNNERS_BROKER_PORT: String(broker), EXECUTIONS_MODE: 'regular',
+    N8N_CONCURRENCY_PRODUCTION_LIMIT: String(slots), DB_TYPE: 'sqlite', DB_SQLITE_POOL_SIZE: '2',
+    N8N_DIAGNOSTICS_ENABLED: 'false', N8N_VERSION_NOTIFICATIONS_ENABLED: 'false',
+    N8N_PERSONALIZATION_ENABLED: 'false', N8N_TEMPLATES_ENABLED: 'false',
+    N8N_LICENSE_AUTO_RENEW_ENABLED: 'false', N8N_COMMUNITY_PACKAGES_ENABLED: 'false',
+    N8N_PUBLIC_API_SWAGGERUI_DISABLED: 'true', N8N_BLOCK_ENV_ACCESS_IN_NODE: 'true',
+    N8N_BLOCK_FILE_ACCESS_TO_N8N_FILES: 'true', N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: 'true',
+    N8N_INSTANCE_OWNER_MANAGED_BY_ENV: 'true', N8N_INSTANCE_OWNER_EMAIL: ownerEmail,
+    N8N_INSTANCE_OWNER_FIRST_NAME: 'Flow', N8N_INSTANCE_OWNER_LAST_NAME: 'Local',
+    N8N_LOG_LEVEL: 'error', N8N_LOG_OUTPUT: 'console', N8N_GRACEFUL_SHUTDOWN_TIMEOUT: '3',
+    EXECUTIONS_DATA_PRUNE: 'true', EXECUTIONS_DATA_MAX_AGE: '168',
+    NODES_INCLUDE: JSON.stringify(['n8n-nodes-base.webhook', 'n8n-nodes-base.noOp', 'n8n-nodes-base.if',
+      'n8n-nodes-base.respondToWebhook', 'n8n-nodes-base.wait', 'n8n-nodes-base.set',
+      'CUSTOM.flowAgent', 'CUSTOM.flowApproval', 'CUSTOM.flowWorktree', 'CUSTOM.flowStep']),
+  };
+  if (runtime.extensions) env.N8N_CUSTOM_EXTENSIONS = runtime.extensions;
+  if (process.platform === 'win32') env.SystemRoot = process.env.SystemRoot;
+  return env;
+}
+
+type Reason = NonNullable<EngineStatus['reason']>;
+export function startSidecar(options: SidecarOptions) {
+  const { runtime, profile, vault, slots } = options;
+  if (!Number.isSafeInteger(slots) || slots < 1) throw new Error('Invalid slot count');
+  let status: EngineStatus = { state: 'starting', version: runtime.version, slots };
+  const lifetime = new AbortController();
+  let child: ChildProcess | undefined;
+  let connection: N8nApi | undefined;
+  let attempts = 0;
+  const report = (state: EngineStatus['state'], reason?: Reason) => {
+    status = { state, version: runtime.version, slots, ...(reason ? { reason } : {}) };
+    options.onStatus({ ...status });
+  };
+
+  async function supervise() {
+    while (!lifetime.signal.aborted) {
+      const generation = new AbortController();
+      const signal = AbortSignal.any([lifetime.signal, generation.signal]);
+      let reason: Reason = 'component';
+      let exited: Promise<void> | undefined;
+      let startedAt = 0;
+      try {
+        if (!attempts) report('starting');
+        if (!(await lstat(runtime.node)).isFile() || !(await lstat(runtime.cli)).isFile()) {
+          throw new Error('Missing component');
+        }
+        const manifest = JSON.parse(await readFile(join(dirname(runtime.cli), '..', 'package.json'), 'utf8'));
+        if (manifest.version !== runtime.version) throw new Error('Unexpected n8n version');
+        const extensions = runtime.extensions;
+        if (extensions !== undefined && (!isAbsolute(extensions) || extensions.includes(';') ||
+            !(await lstat(extensions)).isDirectory())) throw new Error('Invalid extensions directory');
+        reason = 'profile';
+        const initialized = await prepare(profile);
+        reason = 'storage';
+        const owner = await identity(vault, initialized);
+        reason = 'boot';
+        const [port, broker] = await ports();
+        const gate = secret();
+        const proof = secret();
+        const api = new N8nApi(port, gate, proof, signal);
+        signal.throwIfAborted();
+        const processHandle = spawn(runtime.node, ['-e', runtime.launcher], {
+          cwd: dirname(runtime.node), windowsHide: true, env: n8nEnvironment(profile, runtime, slots, port, broker),
+          // Do not log arbitrary dependency messages. They can contain user input or credentials.
+          stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+        });
+        child = processHandle;
+        exited = new Promise<void>(resolve => {
+          const stop = () => { generation.abort(); resolve(); };
+          processHandle.once('exit', stop);
+          processHandle.once('error', () => { generation.abort(); if (!processHandle.pid) resolve(); });
+        });
+        processHandle.on('message', message => {
+          if (message === 'incompatible') { reason = 'component'; generation.abort(); }
+        });
+        processHandle.send({ ...owner, cli: runtime.cli, gate, proof, version: runtime.version,
+          nodeMajor: runtime.nodeMajor, bridge: options.bridge }, error => { if (error) generation.abort(); });
+        const deadline = Date.now() + (options.startupTimeout ?? 70_000);
+        while (!await api.healthy()) {
+          if (Date.now() >= deadline) throw new Error('Startup timeout');
+          await delay(200, undefined, { signal });
+        }
+        await api.connect(vault, owner);
+        await options.onReady?.(api);
+        signal.throwIfAborted();
+        connection = api;
+        startedAt = Date.now();
+        report('ready');
+        reason = 'health';
+        let failures = 0;
+        while (!signal.aborted) {
+          await delay(options.healthInterval ?? 5000, undefined, { signal });
+          failures = await api.healthy() ? 0 : failures + 1;
+          if (failures >= 3) break;
+        }
+      } catch {
+        // Only the coarse phase is safe to forward.
+      } finally {
+        generation.abort();
+        if (connection) {
+          connection = undefined;
+          options.onDisconnect?.();
+        }
+        if (child && exited && child.exitCode === null && child.signalCode === null) {
+          child.kill('SIGTERM');
+          const force = setTimeout(() => child?.kill('SIGKILL'), 6000);
+          await exited;
+          clearTimeout(force);
+        }
+        child = undefined;
+      }
+      if (lifetime.signal.aborted) break;
+      if (startedAt && Date.now() - startedAt > 120_000) attempts = 0;
+      if (reason === 'storage' || reason === 'profile' || reason === 'component' || attempts >= 3) {
+        report(reason === 'component' ? 'unavailable' : 'failed', reason);
+        return;
+      }
+      report('recovering', reason);
+      await delay(500 * 2 ** attempts++, undefined, { signal: lifetime.signal }).catch(() => {});
+    }
+  }
+  const done = supervise();
+  return {
+    status: () => ({ ...status }),
+    api: () => connection,
+    pid: () => child?.pid,
+    async close() {
+      lifetime.abort();
+      await done;
+      report('stopped');
+    },
+  };
+}
+export type Sidecar = ReturnType<typeof startSidecar>;

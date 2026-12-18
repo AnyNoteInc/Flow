@@ -624,6 +624,12 @@ importers:
       '@flow/shared':
         specifier: workspace:*
         version: link:../shared
+      tar:
+        specifier: 8.1.9
+        version: 8.1.9
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
       '@flow/eslint-config':
         specifier: workspace:*
@@ -634,9 +640,15 @@ importers:
       '@types/node':
         specifier: 24.19.5
         version: 24.19.5
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       eslint:
         specifier: 10.17.0
         version: 10.17.0(jiti@2.7.0)(supports-color@7.2.0)
+      node-gyp:
+        specifier: 12.4.0
+        version: 12.4.0
       typescript:
         specifier: 6.0.3
         version: 6.0.3

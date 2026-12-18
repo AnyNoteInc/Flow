@@ -246,3 +246,11 @@ dialog::backdrop { background: rgb(16 13 24 / 38%); }
   .inbox-queue > nav { padding-inline: 8px; }
   .inbox-queue > nav a { padding-inline: 6px; }
 }
+
+.engine-panel header h2 { display: flex; align-items: center; gap: 12px; }
+.engine-panel header h2 svg { color: var(--primary); }
+.engine-panel [data-state=ready] { color: var(--success); background: var(--success-container); }
+.engine-panel [data-state=failed], .engine-panel [data-state=unavailable] {
+  color: var(--warning);
+  background: var(--warning-container);
+}

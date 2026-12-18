@@ -142,6 +142,14 @@ const logLine = z.strictObject({
   data: z.record(z.string(), z.json()).optional(),
 });
 
+export const engineStatus = z.strictObject({
+  state: z.enum(['unavailable', 'starting', 'ready', 'recovering', 'failed', 'stopped']),
+  version: z.string().regex(/^\d+\.\d+\.\d+$/),
+  slots: z.int().positive(),
+  reason: z.enum(['component', 'storage', 'boot', 'health', 'profile']).optional(),
+});
+export type EngineStatus = z.infer<typeof engineStatus>;
+
 const inboxItem = z.strictObject({
   id,
   title: text,
@@ -175,6 +183,7 @@ const done = z.null();
 const created = z.strictObject({ id });
 
 export const requests = {
+  'engine.status': { args: none, result: engineStatus },
   'auth.signOut': { args: none, result: authStatus },
   'auth.status': { args: none, result: authStatus },
   'auth.signIn': { args: z.tuple([z.strictObject({ method: authMethod })]), result: authStatus },
@@ -234,6 +243,7 @@ export const requests = {
 };
 
 export const events = {
+  'engine.changed': engineStatus,
   'auth.changed': authStatus,
   'computerUse.changed': computerUseStatus,
   'chat.changed': chatState,

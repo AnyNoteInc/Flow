@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Card } from '@flow/design-system'
 import { Connections, BrowserReadiness } from './connections'
 import { Chat, useAccount } from './chat'
+import { Processes } from './engine'
 import { Logs } from './logs'
 import { Settings, usePreferences } from './settings'
 import { ConfigPanel } from './config'
@@ -62,13 +63,14 @@ export function App() {
         <div className="page" key={route.id}>
           <h1>{route === messages ? 'Входящие' : route.label}</h1>
           {(route === inbox || route === messages) && <Inbox route={route} />}
-          {['overview', 'processes', 'schedule', 'watches', 'activity', 'repos', 'agents'].includes(route.id) &&
+          {['overview', 'schedule', 'watches', 'activity', 'repos', 'agents'].includes(route.id) &&
             <Card className="empty">
               <div className="empty-art"><route.icon size={48} /></div>
               <h2>Раздел в разработке</h2>
               <p>В этой версии можно настроить подключение Codex, открыть чат или посмотреть журнал.</p>
               <a href="#/chat">Открыть чат</a>
             </Card>}
+          {route.id === 'processes' && <Processes />}
           {route.id === 'logs' && <Logs />}
           {route.id === 'settings' && <Settings {...preferences} account={account.account} />}
           {route.id === 'chat' && <Chat {...account} />}
