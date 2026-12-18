@@ -44,7 +44,9 @@ test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }
     });
 
     assert.equal(await page.evaluate(() => window.open('flow://ui/index.html') === null), true);
-    assert.deepEqual(await page.evaluate(() => window.flow.auth.status()), { available: false, method: null });
+    const auth = await page.evaluate(() => window.flow.auth.status());
+    assert.equal(auth.mode, 'replay');
+    assert.equal(auth.available, true);
     await assert.rejects(page.evaluate(() => window.flow.on('other', () => {})));
 
     // Keep Finder/Explorer closed and verify the actual path received by the OS boundary.

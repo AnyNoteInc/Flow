@@ -8,6 +8,15 @@ const authStatus = z.strictObject({
   available: z.boolean(),
   method: authMethod.nullable(),
   version: id.optional(),
+  mode: z.enum(['live', 'replay', 'smoke']).optional(),
+  pending: z.boolean().optional(),
+  online: z.boolean().optional(),
+});
+const chatState = z.strictObject({
+  threadId: id,
+  busy: z.boolean(),
+  messages: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), text })).max(100),
+  error: z.enum(['failed', 'interrupted', 'timeout', 'offline', 'unauthorized']).optional(),
 });
 const computerUseStatus = z.strictObject({
   platformSupported: z.boolean(),
@@ -144,6 +153,7 @@ const done = z.null();
 const created = z.strictObject({ id });
 
 export const requests = {
+  'auth.signOut': { args: none, result: authStatus },
   'auth.status': { args: none, result: authStatus },
   'auth.signIn': { args: z.tuple([z.strictObject({ method: authMethod })]), result: authStatus },
   'computerUse.status': { args: none, result: computerUseStatus },
@@ -173,7 +183,9 @@ export const requests = {
     result: z.strictObject({ runId: id }),
   },
   'runs.cancel': { args: byId, result: done },
-  'chat.send': { args: z.tuple([z.strictObject({ threadId: id, text })]), result: done },
+  'chat.send': { args: z.tuple([z.strictObject({ threadId: id, text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },
+  'chat.state': { args: byId, result: chatState },
+  'chat.cancel': { args: byId, result: done },
   'screen.takeover': { args: byId, result: done },
   'screen.release': { args: byId, result: done },
   'workflows.list': { args: none, result: z.array(workflow) },
@@ -195,6 +207,8 @@ export const requests = {
 };
 
 export const events = {
+  'auth.changed': authStatus,
+  'chat.changed': chatState,
   'config.changed': configReport,
   'settings.changed': z.strictObject({ group: settingsGroup, patch: settingsValues })
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
@@ -233,6 +247,7 @@ export type FlowApi = Methods<RequestChannel> & {
   on<E extends EventChannel>(event: E, callback: (payload: FlowEvents[E]) => void): () => void;
 };
 
+export type ChatState = z.infer<typeof chatState>;
 export type AuthStatus = z.infer<typeof authStatus>;
 export type ComputerUseStatus = z.infer<typeof computerUseStatus>;
 export type ConfigReport = z.infer<typeof configReport>;

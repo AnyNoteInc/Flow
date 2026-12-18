@@ -117,6 +117,8 @@ it('masks overlapping values, escaped JSON and inline images before searching', 
   expect(redactor.text(JSON.stringify({ password: 'private"text' }))).not.toContain('text');
   expect(redactor.text('data:image/png;base64,abcd')).toBe('[скрыто]');
   expect(redactor.text('x'.repeat(5000))).toBe('[скрыто]');
+  const message = 'x'.repeat(5000);
+  expect(redactor.text(message + ' opaque-sensitive-more', 16_000)).toBe(message + ' [скрыто]');
   expect(await logger.query({ source: 'current', text: 'opaque-sensitive' })).toEqual([]);
   expect(await logger.query({ source: 'current', text: 'скрыто' })).toHaveLength(1);
 });

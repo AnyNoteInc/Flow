@@ -1,1 +1,32 @@
-export {}
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { replayTransport, stdioTransport } from '@flow/codex-client';
+import { createHost } from './host.js';
+
+type Port = {
+  postMessage(message: unknown): void;
+  on(event: 'message', receive: (event: { data: unknown }) => void): void;
+};
+
+const port = (process as NodeJS.Process & { parentPort?: Port }).parentPort;
+if (!port) throw new Error('Run the Codex host via utilityProcess');
+const settings = z.object({
+  FLOW_CODEX_MODE: z.enum(['replay', 'live', 'smoke']),
+  FLOW_CODEX_BINARY: z.string().min(1),
+  FLOW_CODEX_VERSION: z.string().min(1),
+  CODEX_HOME: z.string().min(1),
+  HOME: z.string().min(1),
+  FLOW_CHAT_CWD: z.string().min(1),
+}).parse(process.env);
+const version = settings.FLOW_CODEX_VERSION;
+const home = settings.CODEX_HOME;
+const cwd = settings.FLOW_CHAT_CWD;
+const host = createHost({
+  cwd, version, home, smoke: settings.FLOW_CODEX_MODE === 'smoke',
+  post: message => port.postMessage(message),
+  transport: () => settings.FLOW_CODEX_MODE === 'replay'
+    ? replayTransport(home, version, JSON.parse(readFileSync(join(__dirname, 'replay.json'), 'utf8')))
+    : stdioTransport({ home, cwd, binary: settings.FLOW_CODEX_BINARY, profile: settings.HOME }),
+});
+port.on('message', ({ data }) => { void host.handle(data); });

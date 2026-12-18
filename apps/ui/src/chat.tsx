@@ -1,0 +1,176 @@
+import { useEffect, useRef, useState } from 'react'
+import { ArrowUp, Bot, CheckCircle2, CircleAlert, ExternalLink, MessageSquare, Square } from 'lucide-react'
+import { Button, Card, Chip } from '@flow/design-system'
+import { smokePrompt, type AuthStatus, type ChatState } from '@flow/shared'
+import './chat.css'
+
+export function useAccount() {
+  const [account, setAccount] = useState<AuthStatus>()
+  const [failed, setFailed] = useState(false)
+  const [working, setWorking] = useState(false)
+  const api = window.flow
+  useEffect(() => {
+    if (!api) return
+    let current = true
+    const stop = api.on('auth.changed', next => {
+      current = false
+      setAccount(next)
+    })
+    api.auth.status().then(value => { if (current) setAccount(value) }, () => { if (current) setFailed(true) })
+    return () => { current = false; stop() }
+  }, [api])
+  async function run(action: 'chatgpt' | 'apiKey' | 'logout' | 'refresh') {
+    if (!api || working) return
+    setWorking(true)
+    setFailed(false)
+    try {
+      const status = action === 'refresh' ? await api.auth.status() :
+        action === 'logout' ? await api.auth.signOut() : await api.auth.signIn({ method: action })
+      setAccount(status)
+    } catch { setFailed(true) }
+    finally { setWorking(false) }
+  }
+  return { account, failed, working, run }
+}
+
+export type AccountControl = ReturnType<typeof useAccount>
+
+export function CodexAccount({ account, failed, working, run }: AccountControl) {
+  const connected = account?.available
+  const pending = account?.pending
+  const replay = account?.mode === 'replay'
+  return (
+    <Card className="config codex-account">
+      <header>
+        <h2>Codex</h2>
+        {account?.version && <code>v{account.version}</code>}
+      </header>
+      {!window.flow ? <p>Подключение доступно в настольном приложении «Поток».</p> : (
+        <>
+          <div className="account-status" role="status" data-connected={!!connected}>
+            {connected ? <CheckCircle2 size={19} aria-hidden /> : <CircleAlert size={19} aria-hidden />}
+            {replay ? 'Тестовый режим · воспроизведение записи' :
+              !account ? 'Проверяем подключение…' : !account.online ? 'Сервер Codex недоступен' :
+              pending ? 'Завершите вход в браузере' : !connected ? 'Вход не выполнен' :
+              account.method === 'apiKey' ? 'Выполнен вход по ключу API' : 'Выполнен вход через ChatGPT'}
+          </div>
+          {!replay && !connected && <p>
+            {account?.online === false ? 'Проверьте установку Codex и повторите подключение.' :
+              '«Поток» использует отдельный профиль. При входе через ChatGPT содержимое ваших сообщений обрабатывается OpenAI.'}
+          </p>}
+          <div className="account-actions">
+            {connected && <a href="#/chat"><MessageSquare size={16} aria-hidden />Открыть чат</a>}
+            {connected || pending ? (
+              <Button disabled={working} onClick={() => void run('logout')}>{pending ? 'Отменить вход' : 'Выйти'}</Button>
+            ) : account?.online ? (
+              <>
+                <Button variant="primary" disabled={working} onClick={() => void run('chatgpt')}>
+                  {replay ? 'Подключить запись' : 'Войти через ChatGPT'}<ExternalLink size={16} aria-hidden />
+                </Button>
+                {!replay && <Button disabled={working} onClick={() => void run('apiKey')}>Использовать сохранённый ключ API</Button>}
+              </>
+            ) : null}
+            {(!account?.online || pending) && <Button disabled={working} onClick={() => void run('refresh')}>Проверить снова</Button>}
+          </div>
+          {!connected && !pending && !replay && account?.online && <details>
+            <summary>Как сохранить ключ API</summary>
+            <p>Закройте приложение и запустите <code>pnpm --filter @flow/desktop run set-api-key</code> в терминале проекта с тем же FLOW_HOME. Ввод ключа скрыт. После сохранения откройте «Поток» снова.</p>
+          </details>}
+          {failed && <p role="alert">Не удалось изменить подключение. Проверьте доступность сервера и хранилища ключей.</p>}
+        </>
+      )}
+    </Card>
+  )
+}
+
+const errors = {
+  failed: 'Ответ не получен. Проверьте подключение и повторите запрос.',
+  interrupted: 'Ответ остановлен.',
+  timeout: 'Время ожидания ответа истекло.',
+  offline: 'Соединение с Codex прервалось.',
+  unauthorized: 'Чтобы продолжить, войдите в Codex.',
+}
+
+export function Chat({ account }: AccountControl) {
+  const [state, setState] = useState<ChatState>()
+  const [draft, setDraft] = useState('')
+  const [failure, setFailure] = useState(false)
+  const [sending, setSending] = useState(false)
+  const bottom = useRef<HTMLDivElement>(null)
+  const api = window.flow
+  useEffect(() => {
+    if (!api) return
+    let current = true
+    const stop = api.on('chat.changed', next => { current = false; setState(next) })
+    api.chat.state('main').then(value => { if (current) setState(value) }, () => { if (current) setFailure(true) })
+    return () => { current = false; stop() }
+  }, [api])
+  useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [state])
+
+  if (!account?.available) return <Card className="chat-empty">
+    <Bot size={34} aria-hidden />
+    <h2>Чат с Codex</h2>
+    <p>{!api ? 'Чат доступен в настольном приложении.' : !account ? 'Проверяем подключение…' :
+      account.pending ? 'Завершите вход в браузере.' : 'Чтобы начать разговор, подключите Codex.'}</p>
+    <a href="#/connections">Перейти к подключениям</a>
+  </Card>
+
+  async function send() {
+    if (!api || !draft.trim() || state?.busy || sending) return
+    setSending(true)
+    setFailure(false)
+    try {
+      await api.chat.send({ threadId: 'main', text: draft.trim() })
+      setDraft('')
+    } catch { setFailure(true) }
+    finally { setSending(false) }
+  }
+  const smoke = account.mode === 'smoke'
+  const replay = account.mode === 'replay'
+  return (
+    <Card className="chat-shell">
+      <header><h2>Codex</h2><Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : account.method === 'chatgpt' ? 'ChatGPT' : 'Ключ API'}</Chip></header>
+      <div className="chat-content" role="log" aria-label="Сообщения чата">
+        {!state?.messages.length && <div className="chat-empty">
+          <MessageSquare size={34} aria-hidden />
+          <h2>{replay ? 'Проверка чата' : 'Начните разговор'}</h2>
+          <p>{replay ? 'Доступны два сообщения из тестовой записи. Запросы в сеть не отправляются.' :
+            'Для проверки используйте тестовые данные без кода, снимков экрана и секретов.'}</p>
+          <div className="chat-suggestions">
+            {(replay ? ['Проверка связи', 'Продолжить проверку'] : [smokePrompt]).map(prompt =>
+              <Button key={prompt} onClick={() => setDraft(prompt)}>{prompt}</Button>)}
+          </div>
+        </div>}
+        {state?.messages.map((message, index) =>
+          <article key={index} data-role={message.role}>
+            <strong>{message.role === 'user' ? 'Вы' : 'Codex'}</strong>
+            <p>{message.text}</p>
+          </article>)}
+        {state?.busy && <p className="waiting" role="status">Codex готовит ответ…</p>}
+        {state?.error && <p role="alert">{replay && state.error === 'failed' ?
+          'Этого сообщения нет в записи. Попробуйте «Проверка связи».' : errors[state.error]}</p>}
+        <div ref={bottom} />
+      </div>
+      <form className="composer" onSubmit={event => { event.preventDefault(); void send() }}>
+        <textarea aria-label="Сообщение" placeholder="Введите сообщение…" rows={3} value={draft} maxLength={4096}
+          readOnly={smoke} disabled={sending} onChange={event => setDraft(event.target.value)}
+          onKeyDown={event => {
+            if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              void send()
+            }
+          }} />
+        <div>
+          <small>{replay ? 'Воспроизведение без сети' : smoke ? 'Только проверочный запрос' : 'Только текст · без доступа к репозиториям'}</small>
+          {state?.busy ? <Button type="button" onClick={() => { void api?.chat.cancel('main').catch(() => setFailure(true)) }}>
+            <Square size={14} aria-hidden />Остановить
+          </Button> :
+            <Button type="submit" variant="primary" disabled={!draft.trim() || sending || !state} aria-label="Отправить сообщение">
+              <ArrowUp size={19} aria-hidden />Отправить
+            </Button>}
+        </div>
+        {failure && <p role="alert">Не удалось отправить сообщение. Проверьте подключение и уберите возможные секреты.</p>}
+      </form>
+    </Card>
+  )
+}

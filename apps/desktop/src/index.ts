@@ -6,6 +6,8 @@ import { createConfigService } from '@flow/config';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { openStorage, type Storage } from '@flow/db';
 import { events, type EventChannel, type FlowEvents } from '@flow/shared';
+import { enrollApiKey } from './enroll';
+import { startAgent } from './agent';
 import { createSystemVault } from './secrets';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
@@ -14,6 +16,7 @@ import { isUiDocument, serveUi, uiResource, uiUrl } from './ui-protocol';
 let mainWindow: BrowserWindow | undefined;
 const home = resolve(process.env.FLOW_HOME || join(homedir(), '.flow'));
 let storage: Storage | undefined;
+let agent: ReturnType<typeof startAgent> | undefined;
 let dailyBackup: NodeJS.Timeout | undefined;
 let pendingBackup: Promise<void> | undefined;
 
@@ -52,7 +55,6 @@ protocol.registerSchemesAsPrivileged([
 
 function createHandlers(db: Storage): Handlers {
   return {
-    'auth.status': () => ({ available: false, method: null }),
     'logs.list': filter => logs.list(filter),
     'logs.query': filter => logs.query(filter),
     'settings.get': group => db.getSettings(group),
@@ -107,6 +109,16 @@ function openWindow() {
 }
 
 app.whenReady().then(async () => {
+  if (process.argv.includes('--store-api-key')) {
+    try {
+      await enrollApiKey(vault);
+    } catch {
+      process.stderr.write('Ключ не сохранён. Проверьте терминал и доступ к хранилищу ОС.\n');
+      process.exitCode = 1;
+    }
+    app.quit();
+    return;
+  }
   const db = await openStorage(home, {
     migrationsFolder: join(__dirname, 'migrations'),
     nativeBinding: join(__dirname, 'better_sqlite3.node'),
@@ -114,7 +126,8 @@ app.whenReady().then(async () => {
   storage = db;
   logs.configure(db.getSettings('data'));
   logs.log('info', 'storage.ready', 'Базы данных готовы');
-  const handlers = createHandlers(db);
+  agent = startAgent({ home, logs, publish, redactor, vault });
+  const handlers = { ...createHandlers(db), ...agent.handlers };
   dailyBackup = setInterval(() => {
     pendingBackup ??= db.backup()
       .catch(() => logs.log('error', 'backup.failed', 'Не удалось создать резервную копию настроек.'))
@@ -155,8 +168,9 @@ app.on('window-all-closed', () => {
 app.once('before-quit', (event) => {
   event.preventDefault();
   clearInterval(dailyBackup);
-  logs.log('info', 'core.stop', 'Сеанс завершён');
-  void Promise.allSettled([config.close(), pendingBackup, vault.drain(), logs.close()]).then(() => {
+  void Promise.allSettled([config.close(), pendingBackup, vault.drain(), agent?.close()]).then(async () => {
+    logs.log('info', 'core.stop', 'Сеанс завершён');
+    await logs.close();
     storage?.close();
     app.quit();
   });

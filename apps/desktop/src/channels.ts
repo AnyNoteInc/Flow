@@ -1,5 +1,6 @@
 // Explicit preload allowlist. The contract check compares both lists with @flow/shared.
 export const requestChannels = [
+  'auth.signOut',
   'auth.status',
   'auth.signIn',
   'computerUse.status',
@@ -27,6 +28,8 @@ export const requestChannels = [
   'runs.start',
   'runs.cancel',
   'chat.send',
+  'chat.state',
+  'chat.cancel',
   'screen.takeover',
   'screen.release',
   'workflows.list',
@@ -45,6 +48,8 @@ export const requestChannels = [
 ] as const;
 
 export const eventChannels = [
+  'auth.changed',
+  'chat.changed',
   'config.changed',
   'settings.changed',
   'memory.changed',

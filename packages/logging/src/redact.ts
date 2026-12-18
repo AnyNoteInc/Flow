@@ -10,8 +10,8 @@ export function createRedactor() {
   const known = new Set<string>();
   let longestFirst: string[] = [];
 
-  function text(input: string) {
-    if (input.length > 4096 || /data:image\//i.test(input)) return mask;
+  function text(input: string, maxLength = 4096) {
+    if (input.length > maxLength || /data:image\//i.test(input)) return mask;
     let result = input;
     for (const value of longestFirst) result = result.replaceAll(value, mask);
     return result
@@ -19,7 +19,7 @@ export function createRedactor() {
       .replace(headers, '$1: ' + mask)
       .replace(auth, '$1 ' + mask)
       .replace(pairs, '$1' + mask)
-      .replace(/(\w+:\/\/)[^/\s@]+@/g, '$1' + mask + '@')
+      .replace(/(\b[\w+.-]{1,64}:\/\/)[^/\s@]+@/g, '$1' + mask + '@')
       .replace(tokens, mask);
   }
 

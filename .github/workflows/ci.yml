@@ -42,6 +42,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @flow/shared run contract
+      - run: pnpm --filter @flow/desktop run fetch:codex
+      - run: pnpm --filter @flow/desktop run contract:codex
 
   desktop:
     runs-on: macos-latest

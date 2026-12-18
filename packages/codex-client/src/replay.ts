@@ -1,0 +1,65 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import type { Transport } from './rpc.js';
+
+export const transcript = z.strictObject({
+  turns: z.array(z.strictObject({ input: z.string(), answer: z.string().min(1) })).min(1),
+});
+
+// Recording is opt-in and restricted to synthetic test fixtures. Never persist RPC envelopes.
+export function recordTranscript(turns: z.input<typeof transcript>['turns'], sanitize: (text: string) => string) {
+  return transcript.parse({ turns: turns.map(({ input, answer }) => ({ input: sanitize(input), answer: sanitize(answer) })) });
+}
+
+export function replayTransport(home: string, version: string, fixture: unknown): Transport {
+  const { turns } = transcript.parse(fixture);
+  let receive: (message: unknown) => void;
+  let account: 'chatgpt' | 'apiKey' | null = 'chatgpt';
+  const pending = new Map<string, NodeJS.Timeout>();
+  return {
+    start(listener) { receive = listener; },
+    send(message) {
+      const request = z.object({ method: z.string(), id: z.number(), params: z.record(z.string(), z.unknown()) }).safeParse(message);
+      if (!request.success) return;
+      const { method, id, params } = request.data;
+      const respond = (result: unknown) => queueMicrotask(() => receive({ id, result }));
+      switch (method) {
+        case 'initialize': return respond({ userAgent: 'flow/' + version + ' (replay)', codexHome: home });
+        case 'account/read': return respond({ account: account ? { type: account } : null });
+        case 'account/login/start':
+          account = params.type === 'apiKey' ? 'apiKey' : 'chatgpt';
+          return respond({ type: 'apiKey' });
+        case 'account/logout': account = null; return respond({});
+        case 'thread/start': return respond({ thread: { id: randomUUID() }, model: 'replay', cwd: params.cwd,
+          sandbox: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });
+        case 'turn/start': {
+          const { threadId, input } = z.object({
+            threadId: z.string(), input: z.array(z.object({ text: z.string() })),
+          }).parse(params);
+          const turnId = randomUUID();
+          respond({ turn: { id: turnId, status: 'inProgress' } });
+          const recorded = turns.find(turn => turn.input === input[0]?.text);
+          pending.set(turnId, setTimeout(() => {
+            pending.delete(turnId);
+            if (recorded) receive({ method: 'item/completed', params: {
+              threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text: recorded.answer },
+            } });
+            receive({ method: 'turn/completed', params: {
+              threadId, turn: { id: turnId, status: recorded ? 'completed' : 'failed' },
+            } });
+          }, 150));
+          return;
+        }
+        case 'turn/interrupt': {
+          const { threadId, turnId } = z.object({ threadId: z.string(), turnId: z.string() }).parse(params);
+          clearTimeout(pending.get(turnId));
+          pending.delete(turnId);
+          receive({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'interrupted' } } });
+          return respond({});
+        }
+        default: return respond({});
+      }
+    },
+    async close() { for (const timer of pending.values()) clearTimeout(timer); pending.clear(); },
+  };
+}

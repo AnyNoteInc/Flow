@@ -116,3 +116,4 @@ export function createConfigService(home: string, onChange: () => void) {
     },
   };
 }
+export { prepareCodex } from './codex.js';

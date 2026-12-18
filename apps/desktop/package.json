@@ -11,7 +11,10 @@
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build:release": "node scripts/build.mjs --rebuild-sqlite"
+    "build:release": "node scripts/build.mjs --rebuild-sqlite",
+    "fetch:codex": "node scripts/fetch-codex.mjs",
+    "contract:codex": "node scripts/fetch-codex.mjs --contract",
+    "set-api-key": "electron . --store-api-key"
   },
   "dependencies": {
     "@flow/ui": "workspace:*",
@@ -39,6 +42,7 @@
     "playwright": "1.66.1",
     "@electron/rebuild": "4.2.1",
     "better-sqlite3": "13.2.0",
-    "@napi-rs/keyring": "2.1.3"
+    "@napi-rs/keyring": "2.1.3",
+    "tar": "8.1.9"
   }
 }

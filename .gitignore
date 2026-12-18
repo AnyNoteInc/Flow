@@ -12,3 +12,4 @@ test-results/
 .env
 .env.*
 !.env.example
+apps/desktop/vendor/
