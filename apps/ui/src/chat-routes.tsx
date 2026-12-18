@@ -4,7 +4,7 @@ import type { ChatRoute, ChatRouteOption, ChatMessage, Citation, Conversation, H
 import { WorkflowLinks } from './workflow-links'
 import { names, states } from './run-labels'
 
-const choices = { personal: 'Личный чат', design: 'Создание процесса', question: 'Вопросы по коду' } as const
+const choices = { personal: 'Личный чат', design: 'Создание процесса', question: 'Вопросы по коду', watch: 'Наблюдения' } as const
 function routeId(route: ChatRoute) {
   return route.kind === 'process' ? [route.id, route.version.revision, route.version.digest].join(':') : route.kind
 }
@@ -33,7 +33,7 @@ export function RouteSelect({ route, disabled, choose }: {
   return <select className="flow-field route-choice" aria-label="Маршрут чата" value={current} disabled={disabled}
     onChange={event => {
       const value = event.target.value
-      if (value === 'personal' || value === 'design' || value === 'question') choose({ kind: value })
+      if (value === 'personal' || value === 'design' || value === 'question' || value === 'watch') choose({ kind: value })
       else {
         const target = targets?.find(t => routeId(t) === value)
         if (target) choose({ kind: 'process', id: target.id, version: target.version })

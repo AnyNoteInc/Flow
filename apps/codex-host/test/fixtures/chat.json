@@ -1,6 +1,34 @@
 {
   "turns": [
     {
+      "input": "Следи за PAY-241 до Done",
+      "answer": "Слежу за PAY-241. Когда задача перейдёт в Done, уведомление появится во «Входящих».",
+      "calls": [
+        { "name": "watch_create", "arguments": {
+          "source": "jira", "target": "PAY-241", "project": "billing", "condition": { "event": "issue.status", "value": "Done" },
+          "action": { "kind": "notify" }, "onExpiry": "notify", "repeat": false
+        } }
+      ]
+    },
+    {
+      "input": "Подготовь напоминание по PAY-241",
+      "answer": "Запрос на напоминание подготовлен.",
+      "calls": [
+        { "name": "watch_create", "arguments": {
+          "source": "jira", "target": "PAY-241", "project": "billing", "condition": { "event": "issue.status", "value": "Done" },
+          "action": { "kind": "notify" }, "onExpiry": "draft", "repeat": false
+        } }
+      ]
+    },
+    {
+      "input": "Сними наблюдение за PAY-241",
+      "answer": "Наблюдение за PAY-241 снято.",
+      "calls": [
+        { "name": "watch_list", "arguments": { "source": "jira", "target": "PAY-241" } },
+        { "name": "watch_cancel", "arguments": { "id": "$watch", "revision": "$revision" } }
+      ]
+    },
+    {
       "input": "Проверка связи",
       "answer": "Связь с тестовым тредом установлена."
     },

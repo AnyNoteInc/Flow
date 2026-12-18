@@ -220,6 +220,7 @@ export const workflowChatLink = z.discriminatedUnion('kind', [
   workflowTestInput.extend({ kind: z.literal('test') }),
   workflowTestTarget.extend({ kind: z.literal('run'), runId: z.uuid() }),
   z.strictObject({ kind: z.literal('decision'), cardId: z.uuid() }),
+  z.strictObject({ kind: z.literal('watch'), watchId: z.uuid() }),
 ]);
 export const workflowLinks = z.array(workflowChatLink).max(12);
 export type WorkflowChatLink = z.infer<typeof workflowChatLink>;

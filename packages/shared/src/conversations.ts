@@ -6,6 +6,7 @@ export const chatRoute = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('design') }),
   z.strictObject({ kind: z.literal('question') }),
   z.strictObject({ kind: z.literal('process'), id: editableWorkflowId, version: graphRevision }),
+  z.strictObject({ kind: z.literal('watch') }),
 ]);
 export const chatRouteOption = chatRoute.options[3].extend({ name: plainInstruction.max(100) });
 export const sampleQuestion = 'Почему возврат не проходит после удаления заказа?';

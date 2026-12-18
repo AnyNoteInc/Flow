@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChatHistory, RouteSelect, Transcript } from './chat-routes'
 import { ArrowUp, Bot, CheckCircle2, CircleAlert, ExternalLink, MessageSquare, Square, SquarePen } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
-import { sampleQuestion, type ChatRoute, smokePrompt, type AuthStatus, type ChatState } from '@flow/shared'
+import { watchPrompt, stopWatching, sampleQuestion, type ChatRoute, smokePrompt, type AuthStatus, type ChatState } from '@flow/shared'
 import './chat.css'
 
 export function useAccount() {
@@ -208,9 +208,9 @@ export function Chat({ account }: AccountControl) {
   }
   const kind = state.route?.kind ?? 'personal'
   const design = 'Подготовь сводку по billing-api'
-  const examples = kind === 'question' ? [sampleQuestion] : kind === 'design' ? [design] :
+  const examples = kind === 'watch' ? [watchPrompt, 'Подготовь напоминание по PAY-241', stopWatching] : kind === 'question' ? [sampleQuestion] : kind === 'design' ? [design] :
     kind === 'process' ? ['Собери сводку за ночь'] :
-      ['Проверка связи', design, 'Показывай суммы в рублях', 'В какой валюте показать расходы?']
+      ['Проверка связи', design, watchPrompt, 'Показывай суммы в рублях', 'В какой валюте показать расходы?']
   const smoke = account.mode === 'smoke'
   const replay = account.mode === 'replay'
   return (
@@ -236,18 +236,20 @@ export function Chat({ account }: AccountControl) {
       <div className="chat-content" role="log" aria-label="Сообщения чата">
         {!state?.messages.length && <div className="chat-empty">
           <MessageSquare size={34} aria-hidden />
-          <h2>{kind === 'question' ? 'Спросите об учебном проекте' : kind === 'process' ? 'Запустите процесс сообщением' : kind === 'design' ? 'Опишите задачу для процесса' : 'Начните разговор'}</h2>
-          <p>{kind === 'question' ? 'Только чтение. Ответ из записи содержит ссылки на файлы и строки.' : kind === 'process' ? 'Каждое сообщение запустит выбранную версию. Отправок во внешние сервисы нет.' : replay ? 'Выберите запрос из записи. Проверка и согласование процесса пройдут на этом компьютере.' :
+          <h2>{kind === 'watch' ? 'За чем следить?' : kind === 'question' ? 'Спросите об учебном проекте' : kind === 'process' ? 'Запустите процесс сообщением' : kind === 'design' ? 'Опишите задачу для процесса' : 'Начните разговор'}</h2>
+          <p>{kind === 'watch' ? 'Уведомление придёт во «Входящие». Срок по умолчанию — 14 дней.' : kind === 'question' ? 'Только чтение. Ответ из записи содержит ссылки на файлы и строки.' : kind === 'process' ? 'Каждое сообщение запустит выбранную версию. Отправок во внешние сервисы нет.' : replay ? 'Выберите запрос из записи. Проверка и согласование процесса пройдут на этом компьютере.' :
             'Для проверки используйте тестовые данные без кода, снимков экрана и секретов.'}</p>
           <div className="chat-suggestions">
             {(replay ? examples : [smokePrompt]).map(prompt =>
-              <Button key={prompt} disabled={changing} onClick={() => prompt === design && kind !== 'design' ? void choose({ kind: 'design' }, prompt) : setDraft(prompt)}>{prompt}</Button>)}
+              <Button key={prompt} disabled={changing} onClick={() => prompt === watchPrompt && kind !== 'watch' ? void choose({ kind: 'watch' }, prompt) : prompt === design && kind !== 'design' ? void choose({ kind: 'design' }, prompt) : setDraft(prompt)}>{prompt}</Button>)}
           </div>
         </div>}
         <Transcript key={state.generation} generation={state.generation} messages={state.messages} />
 
         {replay && !state.busy && state.messages.at(-1)?.links?.some(link => link.kind === 'draft') &&
           <Button className="chat-follow" variant="tonal" onClick={() => setDraft('Сделай сводку короче')}>Сделай сводку короче</Button>}
+        {replay && kind === 'watch' && !state.busy && state.messages.length > 0 &&
+          <Button className="chat-follow" variant="tonal" onClick={() => setDraft(stopWatching)}>{stopWatching}</Button>}
         {replay && kind === 'personal' && !state.busy && state.messages.at(-2)?.text === 'Показывай суммы в рублях' &&
           <div className="chat-next">
             <p>{state.memoryEnabled ? 'Откройте новый чат и спросите о валюте. В записи осталось 65 % лимита.' :

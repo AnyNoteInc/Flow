@@ -20,7 +20,7 @@ it('validates requests, replies in a replay thread and never opens a live accoun
   expect(post).toHaveBeenCalledWith({ id: 's', type: 'account', method: 'chatgpt', pending: false, session: expect.any(String) });
   const { session } = post.mock.lastCall![0];
   await host.handle({ id: 'q', method: 'send', session, threadId: 't', text: 'Проверка связи' });
-  expect(post).toHaveBeenCalledWith({ id: 'q', type: 'answer', text: fixture.turns[0]?.answer });
+  expect(post).toHaveBeenCalledWith({ id: 'q', type: 'answer', text: 'Связь с тестовым тредом установлена.' });
   await host.handle({ id: 'out', method: 'logout' });
   await host.handle({ id: 'q2', method: 'send', session, threadId: 't', text: 'Проверка связи' });
   expect(post).toHaveBeenCalledWith({ id: 'q2', type: 'fault', code: 'unauthorized' });
@@ -49,7 +49,7 @@ it('replaces a disconnected app-server and reports the new status', async () => 
   await host.handle({ ...message, session: previous, id: 'stale' });
   expect(post).toHaveBeenLastCalledWith({ type: 'fault', id: 'stale', code: 'unauthorized' });
   await host.handle({ ...message, session: current, id: 'fresh' });
-  expect(post).toHaveBeenLastCalledWith({ type: 'answer', id: 'fresh', text: fixture.turns[0]?.answer });
+  expect(post).toHaveBeenLastCalledWith({ type: 'answer', id: 'fresh', text: 'Связь с тестовым тредом установлена.' });
   await host.close();
 });
 

@@ -10,6 +10,7 @@ import { Inbox, useInbox } from './inbox'
 import { QuickJump, Sidebar } from './navigation'
 import { inbox, inboxHistory, messages, resolveRoute, type Route } from './routes'
 
+const Watches = lazy(() => import('./watches').then(module => ({ default: module.Watches })))
 const Schedule = lazy(() => import('./schedule').then(module => ({ default: module.Schedule })))
 const WorkflowPage = lazy(() => import('./workflow-page').then(module => ({ default: module.WorkflowPage })))
 
@@ -53,7 +54,10 @@ export function App() {
             <Inbox key={params.get('item') ?? 'all'} itemId={params.get('item') ?? undefined} tab={route === messages ? 'messages' : route === inboxHistory ? 'history' : 'pending'}
               data={decisions} replay={account.account?.mode === 'replay'} />}
           {route.id === 'schedule' && <Suspense fallback={<p>Открываем расписание…</p>}><Schedule /></Suspense>}
-          {['overview', 'watches', 'activity', 'repos', 'agents'].includes(route.id) &&
+          {route.id === 'watches' && <Suspense fallback={<p>Открываем наблюдения…</p>}>
+            <Watches key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
+          </Suspense>}
+          {['overview', 'activity', 'repos', 'agents'].includes(route.id) &&
             <Card className="empty">
               <div className="empty-art"><route.icon size={48} /></div>
               <h2>Раздел в разработке</h2>

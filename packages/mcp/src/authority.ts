@@ -44,6 +44,8 @@ export function defaultPolicy(name: InternalTool): ToolPolicy {
 }
 
 function allowedFor(subject: ToolSubject, name: InternalTool): ToolPolicy {
+  if (subject.area === 'watch') return name.startsWith('watch_') ? 'allow' : 'deny';
+  if (name.startsWith('watch_') && !subject.runId) return 'deny';
   if (subject.role === 'chat') return 'allow';
   if (subject.role === 'assistant') return ['workflow_list', 'workflow_create'].includes(name) ? 'deny' : 'allow';
   if (name === 'workflow_update') return 'ask';

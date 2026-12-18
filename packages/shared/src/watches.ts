@@ -1,3 +1,4 @@
+import { toolRole } from './tools.ts';
 import { z } from 'zod';
 import { visibleField } from './execution.ts';
 import { digest, editableWorkflowId, graphRevision, plainInstruction, projectName, referenceName, sourceKind } from './workflows.ts';
@@ -67,3 +68,48 @@ export type WatchHit = z.infer<typeof watchHit>;
 export type WatchCheck = z.infer<typeof watchCheck>;
 export type WatchVerdict = z.infer<typeof watchVerdict>;
 export type WatchAction = z.infer<typeof watchAction>;
+
+export const watchTools = {
+  watch_create: watchInput,
+  watch_list: z.strictObject({ source: sourceKind.optional(), target: referenceName.optional(), limit: z.int().min(1).max(50).optional() }),
+  watch_get: watchRef.pick({ id: true }),
+  watch_update: z.strictObject({ id: z.uuid(), patch: watchPatch }),
+  watch_cancel: watchRef,
+};
+
+export const watchSnapshot = z.strictObject({
+  id: z.uuid(), version: revision, createdAt: time, hit: watchHit,
+  status: z.enum(['pending', 'read', 'rejected', 'applying', 'approved', 'expired']),
+  launch: z.strictObject({ runId: z.uuid(), rights: digest }).optional(),
+}).refine(item => item.hit.id === item.id && item.createdAt === item.hit.at &&
+  (item.hit.action.kind === 'run') === !!item.launch);
+export const watchCard = watchSnapshot.safeExtend({ digest });
+export const watchDecision = z.strictObject({
+  id: z.uuid(), version: revision, digest, decision: z.enum(['read', 'approve', 'reject', 'retry']),
+});
+export type WatchCard = z.infer<typeof watchCard>;
+export type WatchDecision = z.infer<typeof watchDecision>;
+
+export const watchPrompt = 'Следи за PAY-241 до Done';
+export const stopWatching = 'Сними наблюдение за PAY-241';
+export const watchExample = watchInput.parse({
+  source: 'jira', project: 'billing', target: 'PAY-241', repeat: false,
+  condition: { event: 'issue.status', value: 'Done' }, action: { kind: 'notify' }, onExpiry: 'notify',
+});
+
+export const watchOperation = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('create'), input: watchInput }),
+  z.strictObject({ op: z.literal('update'), previous: watchDefinition, patch: watchPatch }),
+  z.strictObject({ op: z.literal('cancel'), previous: watchDefinition }),
+]);
+export const watchProposal = z.strictObject({
+  operation: watchOperation, role: toolRole, threadId: z.uuid(), runId: z.uuid().optional(), rights: digest,
+});
+export const watchProposalSnapshot = z.strictObject({
+  id: z.uuid(), version: revision, createdAt: time, proposal: watchProposal,
+  status: z.enum(['pending', 'approved', 'rejected', 'expired']),
+});
+export const watchProposalCard = watchProposalSnapshot.extend({ digest });
+export type WatchOperation = z.infer<typeof watchOperation>;
+export type WatchProposal = z.infer<typeof watchProposal>;
+export type WatchProposalCard = z.infer<typeof watchProposalCard>;

@@ -87,7 +87,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
       const run = db.runs.get(action.runId);
       return !!matches(run, id, action) && run.status === action.priorStatus;
     }
-    if (action.event.source === 'chat' || !published(id, action.version) || db.runs.find(action.runId)) return false;
+    if (['chat', 'watch'].includes(action.event.source) || !published(id, action.version) || db.runs.find(action.runId)) return false;
     if (action.operation === 'retry') {
       const prior = db.runs.get(action.priorId!);
       return !!matches(prior, id, action) && prior.status === action.priorStatus;
@@ -145,7 +145,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
   }, true);
   add('execution_retry', 'Повторить неудачный прогон с новыми разрешениями', ({ id }, ctx) => {
     const run = scoped(id, ctx);
-    if (run.event.source === 'chat') throw new Error('Use a new chat message');
+    if (['chat', 'watch'].includes(run.event.source)) throw new Error('New trigger required');
     return propose(run.workflowId, { operation: 'retry', kind: 'execution', runId: randomUUID(), version: run.version ?? null,
       priorId: id, priorStatus: run.status, priority: run.priority, event: run.event }, ctx);
   }, true);

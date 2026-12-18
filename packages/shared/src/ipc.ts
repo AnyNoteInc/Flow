@@ -1,4 +1,4 @@
-import { watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
+import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
 import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyItem } from './conversations.ts';
 import { z } from 'zod';
@@ -329,6 +329,10 @@ export const requests = {
   'schedules.preview': { args: z.tuple([scheduleTrigger]), result: scheduleDates },
   'schedules.save': { args: z.tuple([triggerInput]), result: versionedWorkflow },
   'schedules.control': { args: z.tuple([scheduleControl]), result: done },
+  'inbox.watchRequests': { args: z.tuple([watchSession]), result: z.array(watchProposalCard) },
+  'inbox.decideWatchRequest': { args: z.tuple([watchSession.extend({ input: watchDecision })]), result: watchProposalCard },
+  'inbox.watches': { args: z.tuple([watchSession]), result: z.array(watchCard) },
+  'inbox.decideWatch': { args: z.tuple([watchSession.extend({ input: watchDecision })]), result: watchCard },
   'watches.list': { args: z.tuple([watchSession]), result: z.array(watchView) },
   'watches.hits': { args: z.tuple([watchSession]), result: z.array(watchHit) },
   'watches.create': { args: z.tuple([watchSession.extend({ input: watchInput, runId: z.uuid().optional() })]), result: watchView },

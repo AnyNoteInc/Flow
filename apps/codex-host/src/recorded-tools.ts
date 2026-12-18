@@ -1,15 +1,16 @@
 import { callGateway } from '@flow/mcp';
 import {
-  graphRevision, workflowChatLink, workflowTestReport, workflowTestTarget, type McpCall,
+  graphRevision, watchRef, workflowChatLink, workflowTestReport, workflowTestTarget, type McpCall,
   type ToolLease, type WorkflowChatLink, type WorkflowTestTarget,
 } from '@flow/shared';
 
-export type RecordedTurn = { links: WorkflowChatLink[]; proposal?: boolean; started?: boolean; target?: WorkflowTestTarget };
+export type RecordedTurn = { links: WorkflowChatLink[]; proposal?: boolean; observation?: boolean; started?: boolean; target?: WorkflowTestTarget };
 
 // Bind only declared slots in a verified recording to receipts from the same
 // thread. User text and model output are never evaluated as instructions here.
 export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: McpCall[], signal: AbortSignal,
   active: () => boolean) {
+  let watch: { id: string; revision: number } | undefined;
   for (const call of calls) {
     if (!active()) throw new Error('Expired tool context');
     signal.throwIfAborted();
@@ -28,10 +29,27 @@ export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: Mcp
       args.id = turn.target.id;
       for (const key of ['expected', 'version']) if (args[key] === '$version') args[key] = turn.target.version;
     }
+    if (call.name === 'watch_cancel' && args.id === '$watch' && args.revision === '$revision') {
+      if (!watch) throw new Error('Ambiguous observation');
+      Object.assign(args, watch);
+    }
     const result = await callGateway(lease, { name: call.name, arguments: args }, signal);
     signal.throwIfAborted();
     if (!active()) throw new Error('Expired tool context');
-    if (result.cardId) {
+    if (result.cardId && call.name.startsWith('watch_')) {
+      turn.links.push(workflowChatLink.parse({ kind: 'decision', cardId: result.cardId }));
+      turn.observation = true;
+      return;
+    }
+    if (call.name === 'watch_list') {
+      const items = Array.isArray(result.items) ? result.items : [];
+      const matches = items.filter(item => item.creator === 'agent' && item.status === 'waiting');
+      if (matches.length === 1 && result.count === items.length)
+        watch = watchRef.parse({ id: matches[0].id, revision: matches[0].revision });
+    } else if (['watch_create', 'watch_cancel'].includes(call.name)) {
+      if (result.error) throw new Error('Observation unavailable');
+      turn.links.push(workflowChatLink.parse({ kind: 'watch', watchId: result.id }));
+    } else if (result.cardId) {
       turn.links.push(workflowChatLink.parse({ kind: 'decision', cardId: result.cardId }));
       if (call.name === 'workflow_run') return;
       if (!['workflow_publish', 'workflow_archive', 'workflow_unpublish'].includes(call.name)) {

@@ -1,0 +1,121 @@
+import { useEffect, useRef, useState } from 'react'
+import { Button, Card, Chip } from '@flow/design-system'
+import type { SourceExample, WatchView } from '@flow/shared'
+import { Eye, GitBranch, Activity, CheckCircle2, SquarePen, Science, Clock } from './icons'
+import { actionLabels, watchCreators, watchDate, watchLabels, watchSources, type WatchData } from './watch-data'
+import { WatchForm, scenarioFor } from './watch-form'
+import './watches.css'
+
+const labels = { jira: CheckCircle2, gitlab: GitBranch, sentry: Activity }
+export function Watches({ data, selected }: { data: WatchData; selected: string | null }) {
+  const [form, edit] = useState<WatchView | 'new'>()
+  const [source, setSource] = useState('')
+  const [creator, setCreator] = useState('')
+  const [activeOnly, setActive] = useState(false)
+  const [busy, wait] = useState(false)
+  const [failed, fail] = useState(false)
+  const [result, show] = useState('')
+  const focus = useRef<HTMLElement>(null)
+  const { items, generation, cards } = data
+  const ready = !data.loading
+  useEffect(() => { if (ready && selected) focus.current?.scrollIntoView({ block: 'nearest' }) }, [ready, selected])
+  const visible = items.filter(item => (!source || item.source === source) && (!creator || item.creator === creator) &&
+    (!activeOnly || item.status === 'waiting'))
+  const count = items.filter(item => item.status === 'waiting').length
+  async function act(item: WatchView, example?: SourceExample) {
+    if (busy || !window.flow || generation === undefined) return
+    fail(false)
+    show('')
+    wait(true)
+    try {
+      if (example) {
+        await window.flow.connectors.sample(example)
+        show('Событие получено. Результаты совпадений появятся во «Входящих».')
+      } else {
+        await window.flow.watches.cancel({ generation, id: item.id, revision: item.revision })
+        show('Наблюдение снято.')
+      }
+    } catch { fail(true) }
+    finally { wait(false) }
+  }
+  if (data.failed) return <Card><p role="alert">Не удалось загрузить наблюдения.</p><Button onClick={data.retry}>Повторить</Button></Card>
+  if (!ready) return <p role="status">Загружаем наблюдения…</p>
+  if (generation === undefined) return <Card>Наблюдения доступны в тестовом профиле. <a href="#/connections">Подключения</a></Card>
+  return <section className="watches">
+    <header className="watch-toolbar">
+      <div>
+        <select className="flow-field" aria-label="Источник наблюдения" value={source} onChange={e => setSource(e.target.value)}>
+          <option value="">Все источники</option>
+          {Object.entries(watchSources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        <select className="flow-field" aria-label="Кто поставил" value={creator} onChange={e => setCreator(e.target.value)}>
+          <option value="">Все авторы</option>
+          {Object.entries(watchCreators).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+        <Button variant={activeOnly ? 'tonal' : 'text'} aria-pressed={activeOnly} onClick={() => setActive(!activeOnly)}>
+          Только активные · {count}</Button>
+      </div>
+      <Button variant="primary" onClick={() => { edit('new'); fail(false); show('') }}><Eye size={19} />Новое наблюдение</Button>
+    </header>
+    {form && <WatchForm generation={generation} item={form === 'new' ? undefined : form} finish={saved => {
+      if (saved) {
+        setSource(''); setCreator(''); setActive(false)
+        show(form === 'new' ? 'Наблюдение создано.' : 'Изменения сохранены.')
+        window.location.hash = '#/watches?id=' + saved.id
+      }
+      edit(undefined)
+    }} />}
+    {failed && <p role="alert">Источник или версия наблюдения недоступны. Проверьте состояние подключения.</p>}
+    {result && <p role="status">{result}</p>}
+    {!visible.length && <Card className="watch-blank">
+      <div><Eye size={32} /></div>
+      <h2>{items.length ? 'Ничего не найдено' : 'Не пропустите ответ'}</h2>
+      <p>{items.length ? 'Попробуйте изменить фильтры.' : 'Узнайте, когда закроют задачу, ответят в обсуждении или повторится ошибка. Результат появится во «Входящих».'}</p>
+      {items.length ? <Button onClick={() => { setSource(''); setCreator(''); setActive(false) }}>Сбросить фильтры</Button> :
+        <Button variant="tonal" onClick={() => edit('new')}>Следить за PAY-241</Button>}
+    </Card>}
+    <div className="watch-list">
+      {visible.map(item => {
+        const Icon = labels[item.source]
+        const active = item.status === 'waiting'
+        const scenario = scenarioFor(item)
+        const notice = cards.find(card => card.hit.watchId === item.id)
+        return <article key={item.id} ref={selected === item.id ? focus : null} className="watch-row"
+          aria-label={watchSources[item.source] + ' · ' + item.target} data-selected={selected === item.id} data-source={item.source}>
+          <div className="watch-symbol"><Icon size={23} /></div>
+          <div className="watch-main">
+            <header>
+              <span>{watchSources[item.source]} · {item.project}</span><span>Автор · {watchCreators[item.creator]}</span>
+              <Chip data-watch={active ? item.error ?? 'waiting' : item.status}>{watchLabels[active ? item.error ?? 'waiting' : item.status]}</Chip>
+            </header>
+            <h2>{item.target} <span>·</span> {scenario?.label ?? item.condition.event}</h2>
+            {item.condition.author && <p>Автор ответа · {item.condition.author}</p>}
+            {item.condition.contains && <p>В тексте «{item.condition.contains}»</p>}
+            {item.condition.meaning && <p>Проверка Codex · {item.condition.meaning}</p>}
+            <p>{actionLabels[item.action.kind]}{item.action.kind === 'run' && ' · ' + item.action.id + ' · версия ' + item.action.version.revision}
+              {' · '}{item.repeat ? 'Каждый раз' : 'Один раз'}</p>
+            <div className="watch-times">
+              <span><Clock size={16} />До {watchDate(item.expiresAt)}</span>
+              <span>{item.checkedAt ? 'Проверено ' + watchDate(item.checkedAt) : 'Ждём первую проверку'}</span>
+            </div>
+            <footer>
+              {item.runId && <a href={'#/processes?run=' + item.runId}>Связанный прогон</a>}
+              {notice && <a href={'#/inbox?item=' + notice.id}>Открыть карточку</a>}
+              {active && scenario && !item.error && <Button disabled={busy} variant="tonal"
+                onClick={() => void act(item, scenario.sample)}><Science size={17} />{scenario.button}</Button>}
+              {active && scenario?.sample.source === 'jira' && item.condition.event === 'issue.status' &&
+                <Button variant="text" disabled={busy} onClick={() => void act(item, { source: 'jira', action: 'reopen' })}>Вернуть в Open</Button>}
+            </footer>
+          </div>
+          {active && <div className="watch-actions">
+            {item.creator !== 'process' && <Button variant="text" disabled={busy || !scenario} onClick={() => {
+              edit(item); fail(false); show('')
+            }}><SquarePen size={17} />Изменить</Button>}
+            <Button disabled={busy} onClick={() => void act(item)}>Снять</Button>
+          </div>}
+        </article>
+      })}
+    </div>
+    <p className="watch-hint"><Science size={18} />События взяты из локальных записей. Подключения к рабочим сервисам нет.</p>
+  </section>
+}

@@ -25,7 +25,7 @@ function fingerprint(event: RoutedEvent) {
   return event.change?.commentId ?? event.state ?? event.fingerprint;
 }
 
-export function watchStore(db: Database.Database, mode: ExecutionMode) {
+export function watchStore(db: Database.Database, mode: ExecutionMode, notify: (hit: WatchHit) => void) {
   function lookup(owner: string, id: string) {
     const row = db.prepare<[string, string, string], Row>(select + ' AND w.owner=? AND w.id=?')
       .get(mode, watchOwner.parse(owner), runId.parse(id));
@@ -107,6 +107,7 @@ export function watchStore(db: Database.Database, mode: ExecutionMode) {
       .run(receipt.id, item.id, eventId ?? null, now, JSON.stringify(receipt));
     if (expired || !item.repeat) write({ ...item, status: expired ? 'expired' : 'triggered', revision: item.revision + 1 });
     if (!result.changes) return;
+    notify(receipt);
     audit(item, expired ? 'expired' : 'triggered', now);
     return receipt;
   }

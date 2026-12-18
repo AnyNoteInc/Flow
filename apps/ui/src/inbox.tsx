@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
+import { useWatches, type WatchData } from './watch-data'
+import { FollowIssue, ObservationCard, ObservationProposal } from './watch-inbox'
 import { CommandReview } from './command-review'
 import { Publication } from './publication'
 import type { CommandCard, PublicationCard, InboxDecision, InboxItem, RunSummary, Verification } from '@flow/shared'
@@ -21,6 +23,7 @@ const runNames = {
 const runLink = (runId: string) => '#/processes?run=' + encodeURIComponent(runId)
 
 export function useInbox() {
+  const watches = useWatches()
   const [items, setItems] = useState<(InboxItem | PublicationCard | CommandCard)[]>([])
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(!!window.flow)
@@ -50,9 +53,10 @@ export function useInbox() {
     refreshRuns()
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
   }, [])
+  const all = [...items, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   return {
-    failed, runs, loading, pending: items.filter(item => item.status === 'pending' || item.status === 'applying'),
-    history: items.filter(item => item.status !== 'pending' && item.status !== 'applying'),
+    watches, failed, runs, loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
+    history: all.filter(item => item.status !== 'pending' && item.status !== 'applying'),
   }
 }
 type InboxData = ReturnType<typeof useInbox>
@@ -117,7 +121,7 @@ function Screenshot({ item, entry }: { item: InboxItem; entry: Verification['scr
   </div>
 }
 
-function ChangeCard({ item, onResult }: { item: InboxItem; onResult: (message: string) => void }) {
+function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: WatchData; onResult: (message: string) => void }) {
   const { content } = item
   const [mode, setMode] = useState<'return' | 'edit'>()
   const [text, setText] = useState('')
@@ -220,6 +224,7 @@ function ChangeCard({ item, onResult }: { item: InboxItem; onResult: (message: s
     </>}
     {error && <p role="alert">Не удалось сохранить решение. Обновите карточку, проверьте снимки и удалите из текста ключи доступа.</p>}
     <div className="run-links">
+      {content.kind === 'change' && <FollowIssue key={watches.generation} issue={content.issue} runId={item.runId} data={watches} />}
       <a className="run-link" href={runLink(item.runId)}>Открыть прогон <ArrowRight size={16} /></a>
       <a className="run-link" href={runLink(item.runId) + '&tab=log'}><Logs size={18} />Журнал</a>
     </div>
@@ -270,8 +275,12 @@ export function Inbox({ tab, data, replay, itemId }: {
       {message && <p className="inbox-notice" role="status">{message}</p>}
       {data.failed ? <p className="inbox-notice" role="alert">Не удалось загрузить «Входящие».</p> :
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
-          tab === 'messages' ? <Drafts /> : cards.length > 0 ? cards.map(item => 'runId' in item ?
-            <ChangeCard key={item.id + '-' + item.version} item={item} onResult={setMessage} /> :
+          tab === 'messages' ? <Drafts /> : cards.length > 0 ? cards.map(item => 'proposal' in item ?
+            <ObservationProposal key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
+            'hit' in item ?
+            <ObservationCard key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
+            'runId' in item ?
+            <ChangeCard watches={data.watches} key={item.id + '-' + item.version} item={item} onResult={setMessage} /> :
               'command' in item ? <CommandReview key={item.id + '-' + item.version} item={item} onResult={setMessage} /> :
               <Publication key={item.id + '-' + item.version} item={item} onResult={setMessage} />) :
             itemId ? <p className="inbox-notice">Запрос не ожидает решения. <a href="#/inbox/history">Открыть историю</a></p> :

@@ -18,8 +18,9 @@ export const mcpEndpoint = z.strictObject({ port: z.int().min(1).max(65535), tok
 export type McpEndpoint = z.infer<typeof mcpEndpoint>;
 const binding = z.strictObject({ session: z.uuid(), threadId: z.uuid() });
 export const toolSubject = binding.extend({
-  account: key.optional(), role: toolRole, runId: z.uuid().optional(), workflowId: editableWorkflowId.optional(),
-}).refine(subject => subject.role === 'chat' ? !subject.runId && !subject.workflowId :
+  area: z.literal('watch').optional(), account: key.optional(), role: toolRole, runId: z.uuid().optional(), workflowId: editableWorkflowId.optional(),
+}).refine(subject => !subject.area || (subject.role === 'chat' && !!subject.account))
+  .refine(subject => subject.role === 'chat' ? !subject.runId && !subject.workflowId :
   subject.role === 'assistant' ? !subject.runId && !!subject.workflowId : !!subject.runId && !!subject.workflowId);
 export type ToolSubject = z.infer<typeof toolSubject>;
 export const toolLease = binding.extend({ grantToken: key, endpoint: mcpEndpoint, accepted: workflowTestTarget.optional() });

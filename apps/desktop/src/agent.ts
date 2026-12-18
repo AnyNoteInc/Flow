@@ -76,7 +76,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (accepted.size >= 100) accepted.clear();
     accepted.set(thread, target);
   }
-  type Scope = Pick<ToolSubject, 'role' | 'workflowId' | 'runId'>;
+  type Scope = Pick<ToolSubject, 'role' | 'workflowId' | 'runId' | 'area'>;
   const contexts = new Map<string, { session: string; scope: Scope; access?: ReturnType<ToolAuthority['issue']> }>();
   function activeSubject(subject: ToolSubject) {
     return !!worker && !closing && !changingAuth && account.available && mode === 'replay' &&
@@ -339,6 +339,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       if (!chat.messages.length) rebuild();
       questionThread = chat.route?.kind === 'question' ? routes.question(safe) : undefined;
       const policy = memory.forChat();
+      if (chat.route?.kind === 'watch' && !routes.claimWatch(requestId, safe)) return null;
       chat.busy = true;
       delete chat.error;
       chat.messages = [...chat.messages.slice(-98), { role: 'user', text: safe }];
@@ -349,7 +350,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       const action = questionThread ?
         invoke({ method: 'question', session: hostSession, threadId: questionThread, text: safe }) :
         invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy }, 205_000, undefined,
-          chat.route?.kind === 'design' ? { role: 'chat' } : undefined);
+          chat.route?.kind === 'design' ? { role: 'chat' } : chat.route?.kind === 'watch' ? { role: 'chat', area: 'watch' } : undefined);
       void action.then(settle,
         () => settle({ type: 'fault', code: 'offline' }));
       return null;

@@ -1,3 +1,4 @@
+import { sessionRuns } from './session-runs';
 import { watchService, type WatchAccount } from './watch-service';
 import { workflowEditor } from './editor';
 import { firstDate, nextDates, scheduleRunner } from './schedules';
@@ -93,11 +94,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     decision: run => db.inbox.latest(run.id),
   });
   const catalog = replay ? workflowCatalog(home, db.graphs, redactor) : undefined;
-  const chatAccess = new Map<string, () => string | undefined>();
-  const graph = graphRuns(catalog, graphAgent, id => {
-    const user = chatAccess.get(id)?.();
-    if (!user) throw new Error('Chat closed');
-    return db.chats.input(id, user);
+  const sessions = sessionRuns();
+  const graph = graphRuns(catalog, graphAgent, ({ id, event }) => {
+    if (event.source === 'watch') sessions.owner(id);
+    if (event.source === 'chat') return db.chats.input(id, sessions.owner(id));
   });
   const queue = createRunQueue({
     store: db.runs, slots, redactor, recoveryIds: work.recoveryIds,
@@ -108,7 +108,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   });
   const power = keepRunsAwake(powerSaveBlocker, () => logs.log('warn', 'power.failed', 'Не удалось изменить запрет сна'));
   queue.events.on('changed', event => {
-    if (event.finishedAt) chatAccess.delete(event.id);
+    if (event.finishedAt) sessions.finish(event.id);
     power.changed(event);
     publish('runs.changed', event);
     if (event.status === 'waiting') {
@@ -225,7 +225,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     return result;
   }
   const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved, acceptedDraft);
-  const watches = replay ? watchService(db, account, publish, logs, redactor) : undefined;
+  const watches = replay && catalog && deploy ? watchService(db, account, publish, logs, redactor, catalog, deploy, sessions.start) : undefined;
   const routing = commands && deploy && catalog && eventRouting({
     db, redactor, commands, queue, deploy, catalog, observe: watches?.engine.observe, builtinReady: () => !shuttingDown && automated &&
       ['active', 'lastValid'].includes(template.summary().state), notify: item => publish('inbox.command', item),
@@ -241,7 +241,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   commands?.recover();
   const inspect = replay && catalog ? graphInspection(home, runtime) : undefined;
   const tools = catalog && tests && inspect && commands ?
-    { ...workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }),
+    { ...watches?.tools, ...workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }),
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && !!sentry && template.summary().state === 'active' }) } : {};
   const handlers: Handlers = {
@@ -392,7 +392,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   };
   return {
     handlers, tools,
-    watchSession() { if (!shuttingDown) watches?.engine.session(); },
+    watchSession() { if (!shuttingDown) watches?.session(); },
     targets(): ChatRouteOption[] {
       if (!catalog || !deploy || shuttingDown) return [];
       return catalog.list().flatMap(({ id, state }) => {
@@ -403,22 +403,14 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         return [{ kind: 'process' as const, id, version: { revision, digest }, name: graph.name }];
       });
     },
-    closeChatRuns() {
-      for (const id of [...chatAccess.keys()]) {
-        chatAccess.delete(id);
-        queue.cancel(id);
-      }
-    },
+    closeSessionRuns() { sessions.revoke(queue.cancel); },
     dispatchMessage({ id, version }: Pick<ChatRouteOption, 'id' | 'version'>, runId: string, current: () => string | undefined) {
       const source = catalog?.get(id).published;
       if (shuttingDown || !current() || !deploy || !source || !sameRevision(source, version) ||
           source.graph.trigger.kind !== 'chat') throw new Error('Chat workflow unavailable');
-      chatAccess.set(runId, current);
-      try {
-        return deploy.enqueue(id, version, {
-          source: 'chat', key: runId, project: source.graph.project, time: new Date().toISOString(), title: 'Сообщение из чата',
-        }, 0, { id: runId, canStart: () => !!chatAccess.get(runId)?.() }).run.id;
-      } catch (error) { chatAccess.delete(runId); throw error; }
+      return sessions.start(runId, current, canStart => deploy.enqueue(id, version, {
+        source: 'chat', key: runId, project: source.graph.project, time: new Date().toISOString(), title: 'Сообщение из чата',
+      }, 0, { id: runId, canStart }).run.id);
     },
     resize: queue.resize,
     configChanged() {

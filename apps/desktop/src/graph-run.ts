@@ -5,12 +5,12 @@ import { expectedNode, localSummary, type GraphAgent } from './summary';
 
 // Keep the precise plan with a started run even when the deployment switches.
 // The execution ID and installed n8n workflow are independently bound by the queue.
-export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgent, chatInput: (id: string) => string) {
+export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgent, privateInput: (run: RunSummary) => string | undefined) {
   type Context = { plan: VersionedWorkflow; summary: ReturnType<typeof localSummary> };
   const jobs = new Map<string, Context>();
   function resolve({ run, request, previous }: StepContext) {
     if (!run.version || !catalog || previous[0]?.kind !== 'dispatch') throw new Error('Missing graph version');
-    const message = run.event.source === 'chat' ? chatInput(run.id) : undefined;
+    const message = privateInput(run);
     const job = jobs.get(run.id) ?? {
       plan: catalog.version(run.workflowId, run.version.revision), summary: localSummary((task, signal) =>
         agent(task, signal, { runId: run.id, workflowId: run.workflowId }),

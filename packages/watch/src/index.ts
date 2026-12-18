@@ -132,15 +132,25 @@ export function createWatcher(options: WatchOptions) {
   pump();
   return {
     get: store.get, list: store.list, hits: store.hits,
-    create(owner: string, input: WatchInput, origin: Origin) {
+    create(owner: string, input: WatchInput, origin: Origin, requestId?: string) {
       checkAlive();
       tick();
       const spec = watchInput.parse(input);
       const { days, maximum } = options.limits();
       const time = now();
       const item = watchDefinition.parse({ ...spec, ...origin, status: 'waiting', createdAt: new Date(time).toISOString(),
-        expiresAt: spec.expiresAt ?? new Date(time + days * day).toISOString(), id: randomUUID(), revision: 1 });
+        expiresAt: spec.expiresAt ?? new Date(time + days * day).toISOString(), id: requestId ?? randomUUID(), revision: 1 });
       validate(item);
+      if (requestId) {
+        // The configuration WAL may have survived an interrupted approval.
+        // Bind an agent-created watch to the same immutable request identity.
+        const previous = store.list(owner).find(value => value.id === requestId);
+        if (previous) {
+          if (previous.creator !== 'agent' || previous.threadId !== origin.threadId || previous.runId !== origin.runId ||
+              previous.source !== spec.source || previous.target !== spec.target) throw new Error('Mismatched observation');
+          return previous;
+        }
+      }
       const result = store.create(owner, item, maximum, time, !permitted(owner, item));
       notify(owner);
       schedule();

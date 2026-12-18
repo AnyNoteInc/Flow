@@ -81,9 +81,19 @@ export function conversationStore(db: Database.Database, mode: ExecutionMode) {
     if (!row) throw new Error('Missing message');
     return plainInstruction.max(320).parse(JSON.parse(String(row)).text);
   }
+  function claimWatch(owner: string, thread: string, requestId: string, text: string) {
+    const payload = JSON.stringify({ route: { kind: 'watch' }, text: plainInstruction.max(320).parse(text) });
+    const args = [digest.parse(owner), mode, runId.parse(requestId)];
+    const result = db.prepare('INSERT OR IGNORE INTO runtime.chat_requests(id,owner,mode,request_id,thread_id,payload) VALUES(?,?,?,?,?,?)')
+      .run(randomUUID(), ...args, runId.parse(thread), payload);
+    if (result.changes) return true;
+    if (!db.prepare('SELECT 1 FROM runtime.chat_requests WHERE owner=? AND mode=? AND request_id=? AND thread_id=? AND payload=?')
+      .get(...args, thread, payload)) throw new Error('Request mismatch');
+    return false;
+  }
   function abandon(id: string) {
     db.prepare('DELETE FROM runtime.chat_requests WHERE id=? AND mode=? AND NOT EXISTS (SELECT 1 FROM runtime.runs WHERE id=?)')
       .run(id, mode, id);
   }
-  return { route, bind, store, list, archive, reserve, abandon, input };
+  return { route, bind, store, list, archive, reserve, claimWatch, abandon, input };
 }

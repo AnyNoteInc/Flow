@@ -1,3 +1,8 @@
+import type { SessionStart } from './session-runs';
+import { watchDecisions } from './watch-decisions';
+import { observationTools } from './watch-tools';
+import type { WorkflowDeployments } from './deployments';
+import type { WorkflowCatalog } from './workflow-catalog';
 import { powerMonitor } from 'electron';
 import { createWatcher, type WatchOptions } from '@flow/watch';
 import type { Storage } from '@flow/db';
@@ -22,7 +27,8 @@ function available(item: WatchDefinition) {
   }
 }
 
-export function watchService(db: Storage, account: WatchAccount, publish: Publish, logs: SessionLogger, redactor: Redactor) {
+export function watchService(db: Storage, account: WatchAccount, publish: Publish, logs: SessionLogger, redactor: Redactor,
+  catalog: WorkflowCatalog, deploy: WorkflowDeployments, start: SessionStart) {
   function user(generation: number) {
     const owner = account.owner(generation);
     if (!owner) throw new Error('Session changed');
@@ -49,7 +55,22 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
           (input.source === 'sentry' && event.issue?.externalId === input.target))) throw new Error('Unrelated run');
   }
 
+  const decide = watchDecisions(db, catalog, deploy, account.owner, start);
+  const changed = () => publish('watches.changed', {});
+  const { tools, apply } = observationTools(engine, account.owner, db, changed);
   const handlers: Handlers = {
+    'inbox.watchRequests': ({ generation }) => db.watchRequests.list(user(generation)),
+    'inbox.decideWatchRequest': ({ generation, input }) => {
+      const owner = user(generation);
+      const result = db.watchRequests.decide(owner, input, (proposal, id) => apply(owner, proposal, id));
+      changed();
+      return result;
+    },
+    'inbox.watches': ({ generation }) => db.notices.list(user(generation)),
+    'inbox.decideWatch': ({ generation, input }) => {
+      try { return decide(user(generation), input); }
+      finally { publish('watches.changed', {}); }
+    },
     'watches.list': ({ generation }) => engine.list(user(generation)),
     'watches.hits': ({ generation }) => engine.hits(user(generation)),
     'watches.create': ({ generation, input, runId }) => {
@@ -64,7 +85,8 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
     },
   };
   return {
-    engine, handlers,
+    session() { engine.session(); publish('watches.changed', {}); },
+    engine, handlers, tools,
     async close() {
       powerMonitor.off('suspend', engine.suspend);
       powerMonitor.off('resume', engine.resume);

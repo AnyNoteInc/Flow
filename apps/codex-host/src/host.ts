@@ -358,7 +358,7 @@ export function createHost(options: HostOptions) {
             } : undefined;
             const text = await client.send(request.threadId, request.text, request.memory, undefined, bind);
             if (request.session !== client.accountRevision) throw new CodexError('unauthorized');
-            const message = turn.started ? 'Передал запрос в очередь. Состояние доступно в прогоне.' : turn.proposal ? 'Отправил предложение правки во «Входящие». Проверить граф можно после вашего решения.' : text;
+            const message = turn.observation ? 'Запрос на изменение наблюдения ждёт вашего решения во «Входящих».' : turn.started ? 'Передал запрос в очередь. Состояние доступно в прогоне.' : turn.proposal ? 'Отправил предложение правки во «Входящие». Проверить граф можно после вашего решения.' : text;
             return send({ id, type: 'answer', text: message, ...(turn.links.length && { links: turn.links }) });
           } catch (error) {
             if (turn.links.length && request.session === client.accountRevision)

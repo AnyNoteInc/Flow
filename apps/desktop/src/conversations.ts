@@ -85,5 +85,10 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
       return readCitation(home, input.citation);
     },
   };
-  return { handlers, record, renew, reset, dispatch, question };
+  function claimWatch(request: string | undefined, text: string) {
+    const { user, history } = context(chat);
+    if (!request) throw new Error('No message identity');
+    return history.claimWatch(user, conversation, request, text);
+  }
+  return { handlers, record, renew, reset, dispatch, question, claimWatch };
 }

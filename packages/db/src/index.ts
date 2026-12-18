@@ -12,6 +12,8 @@ import { toolPermissions } from './permissions.js';
 import { publicationStore } from './publications.js';
 import { graphHistory } from './graphs.js';
 import { conversationStore } from './conversations.js';
+import { watchProposals } from './watch-proposals.js';
+import { watchInbox } from './watch-inbox.js';
 import { watchStore } from './watches.js';
 import { scheduleStore } from './schedules.js';
 import { routingStore } from './routing.js';
@@ -104,11 +106,13 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
     const runs = createRunStore(flow, mode);
     const publications = publicationStore(flow, mode);
     const inbox = createInboxStore(flow, runs);
+    const notices = watchInbox(flow, mode, publications.rights);
     const deliveries = createDeliveryStore(flow, runs, inbox, options.authorizeDelivery);
     return {
       getSettings, setSettings,
       chats: conversationStore(flow, mode),
-      watches: watchStore(flow, mode),
+      watchRequests: watchProposals(flow, mode, () => publications.rights('watch')),
+      notices, watches: watchStore(flow, mode, notices.insert),
       schedules: scheduleStore(flow, mode),
       routing: routingStore(flow, mode, publications.rights),
       runs, inbox, deliveries, permissions: toolPermissions(flow), publications, commands: commandStore(flow, mode, publications.rights), graphs: graphHistory(flow, mode),

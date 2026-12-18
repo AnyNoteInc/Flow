@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Card } from '@flow/design-system'
 import type { AssistantReply, VersionedWorkflow, WorkflowChatLink, WorkflowTestReport } from '@flow/shared'
-import { Bot, CheckCircle2, Inbox, Spline } from './icons'
+import { Bot, CheckCircle2, Inbox, Spline, Eye } from './icons'
 import { workflowLink } from './workflow-shelf'
 import { TestReport } from './workflow-test'
 
 export function WorkflowLinks({ links }: { links: WorkflowChatLink[] }) {
   return <div className="workflow-links">
-    {links.map((item, i) => item.kind === 'decision' ?
+    {links.map((item, i) => item.kind === 'watch' ?
+      <a key={i} href={'#/watches?id=' + item.watchId}><Eye size={18} />Открыть наблюдение</a> : item.kind === 'decision' ?
       <a key={i} href={'#/inbox?item=' + item.cardId}><Inbox size={18} />Решение во «Входящих»</a> :
       item.kind === 'run' ? <a key={i} href={workflowLink(item.id, item.runId)}>Открыть прогон</a> :
       item.kind === 'draft' ? <a key={i} href={workflowLink(item.id)}><Spline size={18} />Текущая схема</a> :
