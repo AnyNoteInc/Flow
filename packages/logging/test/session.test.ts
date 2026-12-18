@@ -10,7 +10,7 @@ let sessions: string;
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'flow-logs-'));
   sessions = join(home, 'logs/sessions');
-  for (const folder of ['sessions', 'processes', 'archive']) await mkdir(join(home, 'logs', folder), { recursive: true });
+  for (const folder of ['sessions', 'processes', 'archive', 'runs', 'codex']) await mkdir(join(home, 'logs', folder), { recursive: true });
 });
 afterEach(async () => { await rm(home, { recursive: true, force: true }); });
 
@@ -141,4 +141,88 @@ it('never runs retention before the saved policy is loaded', async () => {
   current.log('info', 'storage.ready', 'Загрузка завершена');
   await current.close();
   expect(await readdir(sessions)).toHaveLength(2);
+});
+
+it('keeps only valid run/thread files and omits optional undefined keys from disk and the stream', async () => {
+  const run = crypto.randomUUID();
+  const thread = crypto.randomUUID();
+  const onLine = vi.fn();
+  const onError = vi.fn();
+  const logger = createSessionLogger(home, { onLine, onError });
+  logger.log('info', 'run.queued', 'Queued', { run, thread: undefined, data: { workflowId: 'demo' } });
+  logger.log('info', 'turn.completed', 'Agent', {
+    run, thread, source: 'codex-host', data: { repo: 'billing', workflowId: 'demo', screenshot: 'private-frame' },
+  });
+  logger.log('warn', 'unrelated', 'Other', { run: crypto.randomUUID() });
+  logger.log('info', 'bad.input', 'Ignored', { run: '../outside' });
+  await logger.close();
+  expect(onError).toHaveBeenCalledTimes(1);
+  expect(onLine).toHaveBeenCalledTimes(3);
+  expect(onLine.mock.calls[0]![0]).not.toHaveProperty('thread');
+  expect(createRedactor().clean({ nested: { missing: undefined, token: undefined, ok: true } }))
+    .toEqual({ nested: { ok: true } });
+  const lines = await logger.query({ kind: 'run', source: run });
+  expect(lines.map(line => line.event)).toEqual(['turn.completed', 'run.queued']);
+  expect(lines[1]).not.toHaveProperty('thread');
+  expect(await logger.query({ source: 'current', run })).toEqual(lines);
+  expect(await logger.query({ source: run, kind: 'run', thread, emitter: 'codex-host', repo: 'billing',
+    workflowId: 'demo', level: 'info', text: 'agent' })).toEqual(lines.slice(0, 1));
+  expect(await logger.query({ kind: 'thread', source: thread })).toEqual(lines.slice(0, 1));
+  expect(await logger.query({ kind: 'run', source: thread })).toEqual([]);
+  expect(await logger.query({ kind: 'run', source: '../outside' })).toEqual([]);
+  await expect(logger.query({ source: 'current', cursor: 'NaN' })).rejects.toThrow();
+  expect(await logger.list({ kind: 'thread' })).toMatchObject([{ id: thread, kind: 'thread' }]);
+  expect(await logger.list({ kind: 'run' })).toHaveLength(2);
+  for (const file of [join(home, 'logs/runs', run + '.jsonl'), join(home, 'logs/codex', thread + '.jsonl')]) {
+    const serialized = await readFile(file, 'utf8');
+    expect(serialized).not.toContain('private-frame');
+    expect(serialized).not.toContain('"thread":"[скрыто]"');
+    expect(serialized).toContain('turn.completed');
+  }
+});
+
+it('paginates a run across rotated files and restarts even if session sequence numbers repeat', async () => {
+  const run = crypto.randomUUID();
+  let now = new Date('2026-05-01T00:00:00Z');
+  const first = createSessionLogger(home, { now: () => now, maxBytes: 300 });
+  first.log('info', 'one', 'Started', { run });
+  first.log('info', 'two', 'Resumed', { run });
+  now = new Date('2026-05-02T00:00:00Z');
+  first.log('info', 'three', 'Paused', { run });
+  await first.close();
+  const second = createSessionLogger(home, { now: () => now });
+  second.log('info', 'four', 'Finished', { run });
+  await second.close();
+  const filter = { source: run, kind: 'run' as const };
+  const rows = await second.query(filter);
+  expect(rows.map(row => row.event)).toEqual(['four', 'three', 'two', 'one']);
+  expect(await second.query({ ...filter, cursor: '1', cursorSession: second.session })).toEqual(rows.slice(1));
+  expect(await second.query({ ...filter, cursor: '2', cursorSession: first.session })).toEqual(rows.slice(3));
+  expect(await readdir(join(home, 'logs/runs'))).toHaveLength(4);
+});
+
+it('archives only scoped Flow logs and refuses redirected files', async () => {
+  const run = crypto.randomUUID();
+  const thread = crypto.randomUUID();
+  const first = createSessionLogger(home);
+  first.log('info', 'one', 'First', { run, thread });
+  await first.close();
+  const expired = new Date(Date.now() - 31 * 86_400_000);
+  for (const [folder, id] of [['runs', run], ['codex', thread]] as const) {
+    await utimes(join(home, 'logs', folder, id + '.jsonl'), expired, expired);
+  }
+  const target = join(home, 'unrelated');
+  await writeFile(target, 'unrelated');
+  const bad = crypto.randomUUID();
+  await symlink(target, join(home, 'logs', 'runs', bad + '.jsonl'));
+  const onError = vi.fn();
+  const next = createSessionLogger(home, { onError });
+  next.log('info', 'two', 'Invalid', { run: bad });
+  await next.close();
+  expect(onError).toHaveBeenCalledOnce();
+  expect(await readFile(target, 'utf8')).toBe('unrelated');
+  expect(await next.query({ kind: 'run', source: bad })).toEqual([]);
+  expect(await readdir(join(home, 'logs/archive'))).toEqual(expect.arrayContaining([
+    'run_' + run + '.jsonl.gz', 'thread_' + thread + '.jsonl.gz',
+  ]));
 });

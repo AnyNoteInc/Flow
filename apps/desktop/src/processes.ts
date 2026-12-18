@@ -23,15 +23,39 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
   let sentry: ReturnType<typeof startSentry> | undefined;
   let shuttingDown = false;
+  function context(run: string, fields: Record<string, string | number> = {}) {
+    const { workflowId, event } = db.runs.get(run);
+    return { run, data: { workflowId, repo: event.project, ...fields } };
+  }
   const playback = createPlayback(
     view => publish('agent.screen', view),
     (view, message) => logs.log('info', 'screen.' + view.state, message, {
-      source: 'codex-host', run: view.runId, thread: view.threadId,
+      source: 'codex-host', ...context(view.runId), thread: view.threadId,
     }),
   );
   const checks = createVerification(home, db, replay, computer, playback, openReplay);
   const work = rehearsal({
-    home, agent, permission: checks.permission, verify: checks.verify,
+    home, permission: checks.permission, verify: checks.verify,
+    async agent(task, signal) {
+      // The cancellation key is local. Only a successful host reply supplies the
+      // actual thread identity. Never record prompts, comments, patches or frames.
+      const fields = { role: task.role, round: task.round };
+      const label = task.role === 'developer' ? 'Разработчик' : 'Ревьюер';
+      const scope = context(task.runId, fields);
+      logs.log('info', 'codex.turn.start', label + ' · круг ' + task.round, { source: 'codex-host', ...scope });
+      try {
+        const answer = await agent(task, signal);
+        logs.log('info', 'codex.turn.completed', label + ' завершил работу', {
+          ...scope, source: 'codex-host', thread: answer.threadId,
+          data: { ...scope.data, model: answer.model, outcome: answer.outcome },
+        });
+        return answer;
+      } catch (error) {
+        logs.log(signal.aborted ? 'warn' : 'error', 'codex.turn.interrupted', 'Работа агента прервана',
+          { ...scope, source: 'codex-host' });
+        throw error;
+      }
+    },
     delivery: replay ? replayDelivery(db, checks.checkEvidence) : undefined,
     approval: async (run, result) => {
       if (!replay || !run.event.issue || !result.review || !result.verification) throw new Error('Missing evidence');
@@ -56,7 +80,14 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     publish('runs.changed', event);
     if (event.status === 'waiting') {
       const [item] = db.inbox.list({ runId: event.id, status: 'pending' });
-      if (item) publish('inbox.new', item);
+      if (item) {
+        publish('inbox.new', item);
+        logs.log('info', 'inbox.new', item.content.kind === 'computer' ?
+          'Запрошен доступ к тестовому окну' : 'Изменение ждёт вашего решения', {
+          ...context(event.id, { itemId: item.id }),
+          thread: item.content.kind === 'computer' ? item.content.threadId : undefined,
+        });
+      }
     } else if (['failed', 'interrupted', 'cancelled'].includes(event.status)) {
       playback.invalidate(event.id);
       for (const item of db.inbox.expire(event.id)) publish('inbox.changed', item);
@@ -66,9 +97,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     if (kind === 'develop' && status === 'running') playback.discard(runId);
     publish('run.step', { runId, stepId: id, status });
   });
-  queue.events.on('log', ({ run, event, message, thread }) => {
+  queue.events.on('log', ({ run, event, message, thread, stepId, model }) => {
     const level = event.endsWith('.failed') ? 'error' : event.endsWith('.interrupted') ? 'warn' : 'info';
-    logs.log(level, event, message, { source: 'engine', run, thread });
+    const fields = { ...(stepId ? { stepId } : {}), ...(model ? { model } : {}) };
+    logs.log(level, event, message, { source: 'engine', ...context(run, fields), thread });
   });
   if (replay) queue.recover(['engine-check', 'sentry-fix']);
   const bridge = replay ? await openBridge(queue.perform) : undefined;
@@ -123,13 +155,13 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (pending.content.kind === 'computer') {
         logs.log('info', 'inbox.computer.' + raw.decision, raw.decision === 'approve' ?
           'Доступ к тестовому окну разрешён' : 'Доступ к тестовому окну отклонён',
-        { run: item.runId, thread: pending.content.threadId });
+        { ...context(item.runId, { itemId: item.id }), thread: pending.content.threadId });
         return null;
       }
       logs.log('info', 'inbox.' + raw.decision, {
         approve: 'Изменения одобрены', reject: 'Изменения отклонены',
         return: 'Отправлено на доработку', edit: 'Черновик ответа изменён',
-      }[raw.decision], { run: item.runId });
+      }[raw.decision], context(item.runId, { itemId: item.id }));
       return null;
     },
     'runs.list': () => replay ? db.runs.list() : [],

@@ -69,7 +69,7 @@ const settingsValues = z.strictObject({
   launchAtLogin: z.boolean(),
   slots: slotCount,
   logLevel: z.enum(['info', 'debug']),
-  logRetentionDays: z.int().positive(),
+  logRetentionDays: z.int().positive().max(3650),
   updateChannel: z.enum(['pilot', 'stable']),
   memoryEnabled: z.boolean(),
   memoryDisableOnExternalContext: z.literal(true),
@@ -124,13 +124,18 @@ const activityReport = z.strictObject({
 const logLevel = z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']);
 const logSource = z.strictObject({ id, updatedAt: timestamp.optional(), kind: z.enum(['session', 'run', 'thread', 'process']) });
 const logListFilter = logSource.pick({ kind: true }).partial();
-const logQuery = z.strictObject({
+export const logQuery = z.strictObject({
   source: id,
+  kind: z.enum(['session', 'run', 'thread']).optional(),
+  run: z.uuid().optional(),
+  thread: z.uuid().optional(),
+  emitter: id.optional(),
   level: logLevel.optional(),
   repo: id.optional(),
   workflowId: id.optional(),
-  text: text.optional(),
-  cursor: id.optional(),
+  text: text.max(512).optional(),
+  cursor: z.string().regex(/^(?:0|[1-9][0-9]{0,15})$/).refine(value => Number.isSafeInteger(Number(value))).optional(),
+  cursorSession: z.uuid().optional(),
 });
 const logLine = z.strictObject({
   seq: z.int().positive().optional(),
@@ -138,8 +143,8 @@ const logLine = z.strictObject({
   level: logLevel,
   source: id,
   session: id,
-  run: id.optional(),
-  thread: id.optional(),
+  run: z.uuid().optional(),
+  thread: z.uuid().optional(),
   event: id,
   msg: text,
   data: z.record(z.string(), z.json()).optional(),
@@ -336,7 +341,7 @@ export const events = {
   'workflows.changed': workflow,
   'runs.changed': runSummary,
   'run.step': z.strictObject({ runId, stepId: runId, status: runStatus }),
-  'run.log': logLine.extend({ run: id }),
+  'run.log': logLine.extend({ run: z.uuid() }),
   'inbox.new': inboxItem,
   'inbox.changed': inboxItem,
   'agent.screen': screenView,

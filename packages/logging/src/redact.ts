@@ -29,7 +29,7 @@ export function createRedactor() {
     if (typeof value === 'number' || typeof value === 'boolean' || value === null) return value;
     if (Array.isArray(value)) return value.slice(0, 64).map(item => clean(item, depth + 1));
     if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-      return Object.fromEntries(Object.entries(value).slice(0, 64).map(([name, field]) =>
+      return Object.fromEntries(Object.entries(value).filter(([, field]) => field !== undefined).slice(0, 64).map(([name, field]) =>
         [text(name), privateKey.test(name) ? mask : clean(field, depth + 1)]));
     }
     return mask;

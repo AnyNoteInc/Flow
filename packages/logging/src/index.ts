@@ -68,7 +68,7 @@ export function createSessionLogger(home: string, options: Options = {}) {
     },
     async list(filter?: LogListFilter) {
       await pending;
-      return filter?.kind && filter.kind !== 'session' ? [] : files.list();
+      return filter?.kind === 'process' ? [] : files.list(filter?.kind);
     },
     async query(filter: LogQuery) {
       await pending;

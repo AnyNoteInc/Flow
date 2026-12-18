@@ -15,7 +15,7 @@ type StepMetadata = Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>;
 interface QueueEvents {
   changed: [RunSummary];
   step: [RunStep];
-  log: [{ run: string; event: string; message: string; thread?: string }];
+  log: [{ run: string; event: string; message: string; thread?: string; stepId?: string; model?: string }];
 }
 export interface StepContext {
   run: RunSummary;
@@ -98,7 +98,7 @@ export function createRunQueue(options: RunOptions) {
   function emitStep(step: RunStep) {
     events.emit('step', step);
     const suffix = step.status === 'running' ? 'начало' : step.status === 'completed' ? 'готово' : 'остановлено';
-    events.emit('log', { run: step.runId, event: 'step.' + step.kind + '.' + step.status,
+    events.emit('log', { run: step.runId, stepId: step.id, model: step.model ?? undefined, event: 'step.' + step.kind + '.' + step.status,
       thread: step.threadId ?? undefined, message: stepLabels[step.kind] + ' · ' + (step.summary ??
         (step.status === 'waiting' ? 'ожидание' : suffix)) });
   }

@@ -24,6 +24,17 @@ describe('renderer contract', () => {
     expect(requests['memory.codex.setForThread'].args.safeParse(['thread']).success).toBe(false);
   });
 
+  it('bounds filters, scoped log identifiers and paging cursors', () => {
+    const args = requests['logs.query'].args;
+    const key = crypto.randomUUID();
+    expect(args.safeParse([{ source: key, kind: 'run', thread: key, emitter: 'codex-host', cursor: '4', cursorSession: key }]).success).toBe(true);
+    for (const filter of [{ kind: 'folder' }, { run: '../flow.db' }, { thread: 'main' },
+      { text: 'a'.repeat(513) }, { cursor: '../1' }, { cursor: '-3' }, { cursor: '1.5' }, { cursor: '1e3' },
+      { cursor: '9007199254740992' }, { cursor: 'NaN' }, { cursor: '00' }, { path: 'private' }]) {
+      expect(args.safeParse([{ source: 'current', ...filter }]).success).toBe(false);
+    }
+  });
+
   it('does not pass credentials through authentication or settings', () => {
     const args = requests['auth.signIn'].args;
     expect(args.safeParse([{ method: 'apiKey' }]).success).toBe(true);
@@ -42,7 +53,7 @@ describe('renderer contract', () => {
     expect(args.safeParse(['general', { notifications: false }]).success).toBe(true);
     expect(args.safeParse(['codex', { slots: 2 }]).success).toBe(true);
     for (const input of [
-      ['general', {}], ['general', { slots: 2 }], ['codex', { slots: 0 }],
+      ['data', { logRetentionDays: 3651 }], ['data', { logRetentionDays: 0 }], ['general', {}], ['general', { slots: 2 }], ['codex', { slots: 0 }],
       ['codex', { slots: 1.5 }], ['codex', { apiKey: 'unwanted' }],
       ['general', { theme: 'neon' }], ['unknown', { theme: 'dark' }],
     ]) {
