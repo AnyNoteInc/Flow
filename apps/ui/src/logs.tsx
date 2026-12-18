@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, Chip, Field } from '@flow/design-system'
 import type { LogLine, LogSource } from '@flow/shared'
-import { Activity, Search } from 'lucide-react'
+import { Activity, Search } from './icons'
 import './logs.css'
 
 const levels = {

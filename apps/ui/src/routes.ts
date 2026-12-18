@@ -1,7 +1,7 @@
 import {
   Activity, Brain, CalendarDays, Compass, Eye, GitBranch, House, Inbox, Logs,
   MessageSquare, MessagesSquare, Plug, Settings, Sparkle, Spline,
-} from 'lucide-react'
+} from './icons'
 
 export const inbox = { id: 'inbox', label: 'Входящие', icon: Inbox } as const
 export const messages = { id: 'inbox/messages', label: 'Сообщения', icon: MessagesSquare } as const

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Card } from '@flow/design-system'
 import { Connections, BrowserReadiness } from './connections'
 import { Chat, useAccount } from './chat'
@@ -24,7 +24,7 @@ function Inbox({ route }: { route: typeof inbox | typeof messages }) {
           <a href="#/inbox/messages" aria-current={isMessages ? 'page' : undefined}>Сообщения</a>
         </nav>
         <div className="empty">
-          <route.icon size={36} strokeWidth={1.5} aria-hidden="true" />
+          <div className="empty-art"><route.icon size={48} filled /></div>
           <h2>{isMessages ? 'Новых сообщений нет' : 'Нет запросов на одобрение'}</h2>
           <p>{isMessages
             ? 'Здесь появятся письма и сообщения из Telegram и Mattermost.'
@@ -39,6 +39,14 @@ function Inbox({ route }: { route: typeof inbox | typeof messages }) {
 export function App() {
   const preferences = usePreferences()
   const account = useAccount()
+  const [compact, setCompact] = useState<boolean>()
+  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 1060px)').matches)
+  useEffect(() => {
+    const media = matchMedia('(max-width: 1060px)')
+    const resize = () => setNarrow(media.matches)
+    media.addEventListener('change', resize)
+    return () => media.removeEventListener('change', resize)
+  }, [])
   const content = useRef<HTMLElement>(null)
   const route: Route = useSyncExternalStore(subscribe, () => resolveRoute(window.location.hash))
   useEffect(() => {
@@ -48,12 +56,19 @@ export function App() {
 
   return (
     <>
-      <Sidebar route={route} />
+      <Sidebar route={route} collapsed={compact ?? narrow} toggle={() => setCompact(!(compact ?? narrow))} />
       <main ref={content}>
-        <QuickJump />
+        <QuickJump account={account.account} />
         <div className="page" key={route.id}>
           <h1>{route === messages ? 'Входящие' : route.label}</h1>
           {(route === inbox || route === messages) && <Inbox route={route} />}
+          {['overview', 'processes', 'schedule', 'watches', 'activity', 'repos', 'agents'].includes(route.id) &&
+            <Card className="empty">
+              <div className="empty-art"><route.icon size={48} /></div>
+              <h2>Раздел в разработке</h2>
+              <p>В этой версии можно настроить подключение Codex, открыть чат или посмотреть журнал.</p>
+              <a href="#/chat">Открыть чат</a>
+            </Card>}
           {route.id === 'logs' && <Logs />}
           {route.id === 'settings' && <Settings {...preferences} account={account.account} />}
           {route.id === 'chat' && <Chat {...account} />}

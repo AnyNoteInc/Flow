@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, CircleAlert, CircleCheck, Clock, FolderOpen } from 'lucide-react'
+import { ArrowRight, CircleAlert, CircleCheck, Clock, FolderOpen } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
 import type { ConfigReport, FlowApi } from '@flow/shared'
 

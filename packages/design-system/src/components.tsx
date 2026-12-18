@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from 'react'
 
-type ButtonProps = ComponentProps<'button'> & { variant?: 'primary' | 'secondary' }
+type ButtonProps = ComponentProps<'button'> & { variant?: 'primary' | 'secondary' | 'tonal' | 'text' | 'icon' }
 
 export function Button({ variant = 'secondary', type = 'button', className = '', ...props }: ButtonProps) {
   return <button className={`flow-button ${className}`} data-variant={variant} type={type} {...props} />

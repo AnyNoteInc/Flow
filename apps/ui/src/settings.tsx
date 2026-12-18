@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Brain, Check, Database, Download, FolderOpen, Laptop, Moon, Palette, Search, Sun, Trash2 } from 'lucide-react'
+import { Brain, Check, Database, Download, FolderOpen, Laptop, Moon, Palette, Search, Sun, Trash2 } from './icons'
 import { Button, Card, Field } from '@flow/design-system'
 import type { AuthStatus, FlowApi, RequestArgs, SettingsValues } from '@flow/shared'
 import { UpdateSettings } from './updates'
@@ -131,7 +131,7 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
               <div>{themes.map(({ id, icon: Icon, label }) => (
                 <button type="button" key={id} aria-pressed={values.general.theme === id}
                   onClick={() => void change('general', { theme: id })}>
-                  <Icon size={19} aria-hidden />{label}
+                  {values.general.theme === id ? <Check size={20} /> : <Icon size={20} />}{label}
                 </button>
               ))}</div>
             </fieldset>

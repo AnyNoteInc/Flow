@@ -1,191 +1,289 @@
-@import '@fontsource-variable/inter';
-@import '@fontsource-variable/source-serif-4/standard.css';
+@import '@fontsource-variable/roboto';
 @import '@fontsource-variable/jetbrains-mono';
 
+/* Material 3 color roles. The Flow indigo is the source color for both schemes. */
 :root {
-  --font-ui: 'Inter Variable', system-ui, sans-serif;
-  --font-title: 'Source Serif 4 Variable', Georgia, serif;
+  color-scheme: light;
+  --md-sys-color-primary: #5344bd;
+  --md-sys-color-on-primary: #fff;
+  --md-sys-color-primary-container: #e6dfff;
+  --md-sys-color-on-primary-container: #2c176d;
+  --md-sys-color-secondary: #605b74;
+  --md-sys-color-secondary-container: #e4dff8;
+  --md-sys-color-on-secondary-container: #242037;
+  --md-sys-color-tertiary: #006964;
+  --md-sys-color-tertiary-container: #a0f1e9;
+  --md-sys-color-surface: #fbf8ff;
+  --md-sys-color-on-surface: #1c1b21;
+  --md-sys-color-on-surface-variant: #494654;
+  --md-sys-color-surface-container-lowest: #fff;
+  --md-sys-color-surface-container-low: #f5f2fb;
+  --md-sys-color-surface-container: #efecf6;
+  --md-sys-color-surface-container-high: #e9e6f1;
+  --md-sys-color-surface-container-highest: #e4e1eb;
+  --md-sys-color-outline: #787583;
+  --md-sys-color-outline-variant: #cac5d5;
+  --md-sys-color-error: #b3261e;
+  --md-sys-color-on-error: #fff;
+  --md-sys-color-error-container: #ffdad6;
+  --md-sys-color-inverse-surface: #312f36;
+  --md-sys-color-inverse-on-surface: #f4f0f8;
+  --success: #126947;
+  --success-container: #cef3df;
+  --warning: #815000;
+  --warning-container: #ffe8bc;
+  --shadow-level-1: 0 1px 3px #19152d15, 0 1px 2px #19152d0a;
+  --shadow-level-2: 0 2px 6px #19152d1c, 0 1px 2px #19152d12;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --md-sys-color-primary: #c8bfff;
+  --md-sys-color-on-primary: #2d188d;
+  --md-sys-color-primary-container: #42319f;
+  --md-sys-color-on-primary-container: #e7e0ff;
+  --md-sys-color-secondary: #cac3df;
+  --md-sys-color-secondary-container: #48435e;
+  --md-sys-color-on-secondary-container: #e7e0ff;
+  --md-sys-color-tertiary: #7ed5cd;
+  --md-sys-color-tertiary-container: #00504c;
+  --md-sys-color-surface: #141318;
+  --md-sys-color-on-surface: #e6e1eb;
+  --md-sys-color-on-surface-variant: #cac5d5;
+  --md-sys-color-surface-container-lowest: #100e14;
+  --md-sys-color-surface-container-low: #1c1b21;
+  --md-sys-color-surface-container: #222027;
+  --md-sys-color-surface-container-high: #2c2a32;
+  --md-sys-color-surface-container-highest: #37353d;
+  --md-sys-color-outline: #948f9f;
+  --md-sys-color-outline-variant: #494653;
+  --md-sys-color-error: #ffb4ab;
+  --md-sys-color-on-error: #690005;
+  --md-sys-color-error-container: #93000a;
+  --md-sys-color-inverse-surface: #e6e1eb;
+  --md-sys-color-inverse-on-surface: #302f36;
+  --success: #89d9ae;
+  --success-container: #123e31;
+  --warning: #ffca7b;
+  --warning-container: #50340a;
+  --shadow-level-1: 0 1px 3px #0003;
+  --shadow-level-2: 0 2px 6px #0004;
+}
+
+:root {
+  --font-ui: 'Roboto Variable', system-ui, sans-serif;
+  --font-title: var(--font-ui);
   --font-code: 'JetBrains Mono Variable', monospace;
-
-  --text: #1c1a24;
-  --secondary: #3e3b4f;
-  --muted: #625e76;
-  --caption: #6e6a82;
-  --background: #fbfafd;
-  --surface: #fff;
-  --fill: #f6f4fb;
-  --fill-chip: #f4f2fa;
-  --fill-hover: #f3f1fa;
-  --fill-selected: #eee9fd;
-  --rail: #f4f1fb;
-  --rail-text: #3a3650;
-  --rail-rule: #e2ddee;
-  --rail-hover: #ece7fa;
-  --rail-active: #e6dffb;
-  --border: #e7e3f0;
-  --border-light: #ece9f3;
-  --border-field: #dedae9;
-  --border-control: #d9d4e6;
-  --accent: #6d4af0;
-  --accent-text: #5b3fe0;
-  --link: #4b30c9;
-  --link-hover: #3b22a8;
-  --primary: #1f3bf0;
-  --primary-hover: #3550f5;
-  --success: #1e7f4e;
-  --success-indicator: #22a45d;
-  --warning: #9a5b00;
-  --badge: #f5b544;
-  --error: #c23a3a;
-
-  --radius-control: 10px;
+  --headline-large: 400 32px/40px var(--font-ui);
+  --headline-small: 400 24px/32px var(--font-ui);
+  --title-large: 400 22px/28px var(--font-ui);
+  --title-medium: 500 16px/24px var(--font-ui);
+  --body-large: 400 16px/24px var(--font-ui);
+  --body-medium: 400 14px/20px var(--font-ui);
+  --label-large: 500 14px/20px var(--font-ui);
+  --label-medium: 500 12px/16px var(--font-ui);
+  --text: var(--md-sys-color-on-surface);
+  --secondary: var(--md-sys-color-on-surface-variant);
+  --muted: var(--md-sys-color-secondary);
+  --caption: var(--muted);
+  --background: var(--md-sys-color-surface);
+  --surface: var(--md-sys-color-surface-container-lowest);
+  --fill: var(--md-sys-color-surface-container-low);
+  --fill-chip: var(--md-sys-color-surface-container);
+  --fill-hover: color-mix(in srgb, var(--primary) 8%, transparent);
+  --fill-selected: var(--md-sys-color-secondary-container);
+  --rail: var(--fill);
+  --rail-text: var(--secondary);
+  --rail-rule: var(--border);
+  --rail-hover: color-mix(in srgb, var(--text) 8%, transparent);
+  --rail-active: var(--md-sys-color-primary-container);
+  --border: var(--md-sys-color-outline-variant);
+  --border-light: color-mix(in srgb, var(--border) 60%, transparent);
+  --border-field: var(--md-sys-color-outline);
+  --border-control: var(--border-field);
+  --accent: var(--md-sys-color-primary);
+  --accent-text: var(--accent);
+  --link: var(--accent);
+  --link-hover: color-mix(in srgb, var(--link), var(--text) 25%);
+  --primary: var(--accent);
+  --primary-hover: color-mix(in srgb, var(--primary), var(--md-sys-color-on-primary) 8%);
+  --error: var(--md-sys-color-error);
+  --badge: var(--error);
+  --radius-control: 8px;
   --radius-medium: 12px;
-  --radius-card: 16px;
+  --radius-card: 20px;
+  --radius-dialog: 28px;
   --radius-pill: 999px;
-  font-family: var(--font-ui);
+  --ease-standard: cubic-bezier(.2, 0, 0, 1);
+  font: var(--body-large);
   color: var(--text);
   background: var(--background);
+  accent-color: var(--primary);
 }
+:root[data-theme="dark"] { --surface: var(--md-sys-color-surface-container); }
 
 *, *::before, *::after { box-sizing: border-box; }
-body, h1, h2, p { margin: 0; }
-h1, h2 { font: 600 30px/1.25 var(--font-title); letter-spacing: -.01em; }
-h2 { font-size: 20px; }
-a { color: var(--link); }
+body, h1, h2, h3, p { margin: 0; }
+h1 { font: var(--headline-large); }
+h2 { font: var(--title-large); }
+h3 { font: var(--title-medium); }
+a { color: var(--link); text-underline-offset: 3px; }
 a:hover { color: var(--link-hover); }
-button, input { font: inherit; color: inherit; }
-button { cursor: pointer; }
-button:disabled { cursor: default; opacity: .6; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button, select { cursor: pointer; }
+button:disabled, input:disabled, select:disabled { cursor: default; opacity: .6; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 code, kbd { font-family: var(--font-code); }
 kbd {
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 20px;
   color: var(--secondary);
-  border: 1px solid var(--border-control);
+  border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 2px 6px;
-  background: var(--fill-chip);
+  padding: 1px 7px;
 }
-
-.flow-button, .flow-field {
-  min-height: 44px;
-  padding: 0 16px;
-  border: 1px solid var(--border-control);
-  border-radius: var(--radius-control);
-  background: var(--surface);
-  font-size: 14px;
-}
+.flow-button, .flow-field { min-height: 44px; }
 .flow-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  font-weight: 500;
+  gap: 8px;
+  padding: 9px 20px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-control);
+  background: transparent;
+  color: var(--primary);
+  font: var(--label-large);
+  letter-spacing: .1px;
 }
+.flow-button > svg { flex: none; }
+.flow-button:has(> svg:first-child) { padding-left: 16px; }
 .flow-button:enabled:hover { background: var(--fill-hover); }
 .flow-button[data-variant="primary"] {
   background: var(--primary);
-  border-color: var(--primary);
-  color: var(--surface);
-  font-weight: 600;
+  color: var(--md-sys-color-on-primary);
+  border-color: transparent;
 }
 .flow-button[data-variant="primary"]:enabled:hover {
   background: var(--primary-hover);
-  border-color: var(--primary-hover);
+  box-shadow: var(--shadow-level-1);
 }
-.flow-field { min-width: 0; border-color: var(--border-field); }
-.flow-field::placeholder { color: var(--muted); }
-
+.flow-button[data-variant="tonal"] {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+  border-color: transparent;
+}
+.flow-button[data-variant="text"] { border-color: transparent; padding-inline: 12px; }
+.flow-button[data-variant="icon"] { border-color: transparent; padding: 0; width: 44px; color: var(--secondary); }
+.flow-button:enabled:active, .flow-button[data-variant="tonal"]:enabled:hover {
+  box-shadow: inset 0 0 0 60px color-mix(in srgb, currentColor 10%, transparent);
+}
+.flow-button:disabled {
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  border-color: transparent;
+  color: color-mix(in srgb, var(--text) 48%, transparent);
+  opacity: 1;
+}
+.flow-field {
+  min-width: 0;
+  padding: 0 16px;
+  border: 1px solid var(--border-field);
+  border-radius: var(--radius-control);
+  font: var(--body-large);
+  background: transparent;
+}
+.flow-field::placeholder, textarea::placeholder { color: var(--muted); }
+.flow-field:focus, select:focus-visible {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+  outline: none;
+}
 .flow-card {
-  padding: 20px;
-  border: 1px solid var(--border);
+  min-width: 0;
+  padding: 24px;
   border-radius: var(--radius-card);
   background: var(--surface);
+  box-shadow: var(--shadow-level-1);
 }
-.flow-chip {
+.flow-chip, .flow-badge {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
+  font: var(--label-medium);
+  font-variant-numeric: tabular-nums;
+}
+.flow-chip {
+  min-height: 28px;
   padding: 4px 10px;
-  border: 1px solid var(--border-field);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-control);
   background: var(--fill-chip);
-  font-size: 12px;
-  font-weight: 500;
   color: var(--secondary);
 }
 .flow-badge {
-  display: inline-grid;
-  place-items: center;
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0 6px;
+  min-width: 18px;
+  min-height: 18px;
+  padding: 1px 5px;
+  color: var(--md-sys-color-on-error);
+  background: var(--error);
   border-radius: var(--radius-pill);
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  background: var(--badge);
 }
 .flow-nav-link {
   display: flex;
   align-items: center;
-  gap: 14px;
-  min-height: 46px;
-  padding: 0 14px;
-  border-radius: var(--radius-medium);
-  color: var(--text);
+  gap: 16px;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  color: var(--rail-text);
   text-decoration: none;
-  font-size: 16px;
-  font-weight: 500;
+  font: var(--label-large);
+  letter-spacing: .1px;
 }
-.flow-nav-link svg { color: var(--rail-text); flex-shrink: 0; }
+.flow-nav-link svg { flex: none; }
 .flow-nav-link:hover { background: var(--rail-hover); color: var(--text); }
-.flow-nav-link[aria-current] { background: var(--rail-active); font-weight: 600; }
-.flow-nav-link[aria-current] svg { color: var(--accent-text); }
+.flow-nav-link[aria-current] { background: var(--rail-active); color: var(--md-sys-color-on-primary-container); }
+.flow-nav-link[aria-current]:hover { box-shadow: inset 0 0 0 48px var(--fill-hover); }
 .flow-nav-label { flex: 1; }
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --text: #f1eff9;
-  --secondary: #dcd8e8;
-  --muted: #bfb8d1;
-  --caption: #a79fbc;
-  --background: #191821;
-  --surface: #24222f;
-  --fill: #2d2a3d;
-  --fill-chip: #312e40;
-  --fill-hover: #39354c;
-  --fill-selected: #413761;
-  --rail: #211e30;
-  --rail-text: #dcd6f2;
-  --rail-rule: #353149;
-  --rail-hover: #322e44;
-  --rail-active: #453a69;
-  --border: #3f3a53;
-  --border-light: #373348;
-  --border-field: #55506a;
-  --border-control: #575169;
-  --accent: #aa95ff;
-  --accent-text: #c3b3ff;
-  --link: #bdafff;
-  --link-hover: #d4caff;
-  --success: #7ad69e;
-  --warning: #f6bd69;
-  --error: #ff9999;
-}
-:root[data-theme="dark"] .flow-button[data-variant="primary"] { color: #fff; }
-
 .flow-switch {
-  appearance: none; flex: none; width: 40px; height: 24px; border: none; margin: 0;
-  border-radius: 999px; background: var(--muted); cursor: pointer; padding: 3px;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: 52px;
+  height: 32px;
+  padding: 0 6px;
+  border: 2px solid var(--border-control);
+  background: var(--md-sys-color-surface-container-highest);
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  margin: 0;
 }
 .flow-switch::before {
-  content: ''; display: block; height: 18px; width: 18px; border-radius: 50%; background: white;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+  content: '';
+  display: block;
+  width: 16px;
+  height: 16px;
+  background: var(--border-field);
+  border-radius: 50%;
 }
-.flow-switch:checked { background: var(--accent); }
-.flow-switch:checked::before { transform: translateX(16px); }
+.flow-switch:checked { background: var(--accent); border-color: var(--accent); }
+.flow-switch:checked::before {
+  background: var(--md-sys-color-on-primary);
+  transform: translateX(20px) scale(1.5);
+}
+.flow-switch:enabled:hover::before { box-shadow: 0 0 0 6px var(--rail-hover); }
 .flow-switch:disabled { opacity: .5; cursor: default; }
+
 @media (prefers-reduced-motion: no-preference) {
-  .flow-switch::before { transition: transform 120ms ease; }
+  .flow-switch::before { transition: transform 180ms var(--ease-standard); }
+  .flow-button, .flow-switch, .flow-field {
+    transition: background-color 160ms var(--ease-standard), box-shadow 160ms var(--ease-standard), color 160ms;
+  }
+}
+@media (forced-colors: active) {
+  .flow-switch::before { background: ButtonText; }
+  .flow-switch:checked::before { background: Highlight; }
+  .flow-switch::before { forced-color-adjust: none; }
+  .flow-nav-link[aria-current] { border: 2px solid Highlight; }
+  .flow-card { border: 1px solid CanvasText; }
 }

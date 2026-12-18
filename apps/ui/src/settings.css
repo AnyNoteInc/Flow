@@ -18,10 +18,10 @@
   background: transparent;
   font: inherit;
 }
-.preferences button { display: flex; align-items: center; gap: 10px; font-weight: 500; }
+.preferences button { border-radius: var(--radius-pill); display: flex; align-items: center; gap: 10px; font-weight: 500; }
 .preferences button:hover { background: var(--fill-hover); }
 .preferences button[aria-current], .preferences button[aria-pressed=true] {
-  color: var(--accent-text);
+  color: var(--md-sys-color-on-secondary-container);
   background: var(--fill-selected);
 }
 .preferences-form { padding: 24px; display: grid; gap: 24px; }
@@ -42,11 +42,16 @@
 .theme-picker p, .preference-row small {
   display: block; font-size: 14px; font-weight: 400; color: var(--muted); line-height: 1.5; margin-top: 6px;
 }
-.theme-picker div { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.theme-picker div { display: flex; flex-wrap: wrap; gap: 0; margin-top: 18px; }
 .theme-picker button, .preferences select { border-color: var(--border-field); background: var(--surface); }
-.theme-picker button[aria-pressed=true] { border-color: var(--accent); }
+.theme-picker button { min-width: 110px; justify-content: center; border-radius: 0; }
+.theme-picker button:first-child { border-radius: 24px 0 0 24px; }
+.theme-picker button:last-child { border-radius: 0 24px 24px 0; }
+.theme-picker button + button { margin-left: -1px; }
+.theme-picker button:focus-visible { z-index: 1; }
+.theme-picker button:has(+ button) { padding-right: 16px; }
 .preferences select { min-width: 192px; }
-@media (max-width: 1060px) {
+@media (max-width: 1100px) {
   .preferences { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .preferences-groups nav { display: flex; flex-wrap: wrap; }
   .preferences-search { margin-bottom: 2px; }
@@ -60,3 +65,7 @@
 
 .preferences-standalone { grid-template-columns: minmax(0, 1fr); max-width: 900px; }
 .preferences .update-button { border-color: var(--border-control); }
+@media (max-width: 640px) {
+  .theme-picker div { gap: 8px; }
+  .theme-picker div button { border-radius: 24px; margin-left: 0; }
+}

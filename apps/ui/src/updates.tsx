@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { RefreshCw } from './icons'
 import { Button } from '@flow/design-system'
 import type { FlowApi, UpdatesStatus } from '@flow/shared'
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Accessibility, AlertCircle, ArrowUpRight, CheckCircle2, CircleDashed, Download, Monitor,
-  MonitorCheck, Plug, Puzzle, RefreshCw, ShieldCheck, type LucideIcon } from 'lucide-react'
+  MonitorCheck, Plug, Puzzle, RefreshCw, ShieldCheck, type MaterialIcon } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
 import type { ComputerUseStatus } from '@flow/shared'
 import { CodexAccount, type AccountControl } from './chat'
@@ -42,7 +42,7 @@ export function ConnectionNotice({ status }: { status: ComputerUseStatus }) {
 }
 
 function CheckRow({ icon: Icon, name, state, value, action }: {
-  icon: LucideIcon
+  icon: MaterialIcon
   name: string
   state?: boolean
   value: string

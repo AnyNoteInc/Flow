@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Field, NavigationLink } from '@flow/design-system'
-import { Search, UserRound, X } from 'lucide-react'
-import logo from './flow.svg'
+import { Search, Menu, Account, Science, X } from './icons'
+import type { AuthStatus } from '@flow/shared'
 import { groups, inbox, messages, routes, settings, type Route } from './routes'
 
-export function Sidebar({ route }: { route: Route }) {
+export function Sidebar({ route, collapsed = false, toggle, count }: {
+  route: Route; collapsed?: boolean; toggle?: () => void; count?: number
+}) {
   const rail = useRef<HTMLElement>(null)
   const selected = route === messages ? inbox : route
   useEffect(() => {
     const active = rail.current?.querySelector<HTMLAnchorElement>('[aria-current="page"]')
     if (rail.current?.contains(document.activeElement)) active?.focus()
-    active?.scrollIntoView({ block: 'nearest' })
+    if (active?.closest('.rail-items')) active.scrollIntoView({ block: 'nearest' })
   }, [selected])
 
   const link = (item: Route) => (
@@ -19,33 +21,39 @@ export function Sidebar({ route }: { route: Route }) {
       href={`#/${item.id}`}
       active={item === selected}
       label={item.label}
-      icon={<item.icon aria-hidden="true" size={22} strokeWidth={1.7} />}
+      icon={<item.icon filled={item === selected} />}
+      badge={item === inbox ? count : undefined}
     />
   )
 
   return (
-    <nav ref={rail} className="rail" aria-label="Основная навигация">
+    <nav ref={rail} className="rail" data-compact={collapsed} aria-label="Основная навигация">
       <div className="brand">
-        <img src={logo} width="40" height="26" alt="" />
+        <Button variant="icon" aria-label={collapsed ? 'Развернуть меню' : 'Свернуть меню'} onClick={toggle}
+          aria-controls="destinations" aria-expanded={!collapsed}><Menu /></Button>
+        <svg width="36" height="26" viewBox="0 0 40 26" fill="none" aria-hidden="true">
+          <path d="M11 5C6.6 5 3.5 8.4 3.5 13s3.1 8 7.5 8c6 0 12-16 18-16 4.4 0 7.5 3.4 7.5 8s-3.1 8-7.5 8c-6 0-12-16-18-16z"
+            stroke="currentColor" strokeWidth="3.6" strokeLinecap="round" />
+        </svg>
         <span>Поток</span>
       </div>
-      <div className="rail-items">
+      <div className="rail-items" id="destinations">
         {groups.map(group => (
           <div className="rail-group" key={group[0].id}>{group.map(link)}</div>
         ))}
       </div>
       <div className="rail-footer">
         {link(settings)}
-        <div className="profile">
-          <UserRound size={38} aria-hidden="true" />
-          <div>Профиль<small>На этом устройстве</small></div>
-        </div>
       </div>
     </nav>
   )
 }
 
-export function QuickJump() {
+export function QuickJump({ account }: { account?: AuthStatus }) {
+  const replay = account?.mode === 'replay'
+  const connection = !window.flow ? 'Предпросмотр' : !account ? 'Проверка Codex' :
+    replay ? 'Тестовый режим' : !account.available ? 'Войти в Codex' :
+    account.mode === 'smoke' ? 'Разовый сеанс' : 'Codex подключён'
   const dialog = useRef<HTMLDialogElement>(null)
   const [query, setQuery] = useState('')
   const matches = routes.filter(route => route.label.toLowerCase().includes(query.trim().toLowerCase()))
@@ -69,10 +77,13 @@ export function QuickJump() {
         aria-keyshortcuts="Control+K Meta+K"
         onClick={() => dialog.current?.showModal()}
       >
-        <Search size={18} aria-hidden="true" />
-        Перейти в раздел…
+        <Search size={24} aria-hidden="true" />
+        Быстрый переход
         <kbd>{navigator.platform.startsWith('Mac') ? '⌘K' : 'Ctrl K'}</kbd>
       </button>
+      <a href="#/connections" className="profile" data-mode={account?.mode} title="Состояние Codex и вход">
+        {replay ? <Science size={20} /> : <Account />} {connection}
+      </a>
       <dialog ref={dialog} aria-label="Быстрый переход" onClose={() => setQuery('')}>
         <div className="quick-search">
           <Field
@@ -88,7 +99,7 @@ export function QuickJump() {
               }
             }}
           />
-          <Button aria-label="Закрыть" onClick={() => dialog.current?.close()}>
+          <Button variant="icon" aria-label="Закрыть" onClick={() => dialog.current?.close()}>
             <X size={18} aria-hidden="true" />
           </Button>
         </div>

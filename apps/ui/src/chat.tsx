@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Bot, CheckCircle2, CircleAlert, ExternalLink, MessageSquare, Square, SquarePen } from 'lucide-react'
+import { ArrowUp, Bot, CheckCircle2, CircleAlert, ExternalLink, MessageSquare, Square, SquarePen } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
 import { smokePrompt, type AuthStatus, type ChatState } from '@flow/shared'
 import './chat.css'

@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { launch } from './support/launch.mjs';
+
+test('Material surfaces use local assets, keep keyboard access and fit desktop breakpoints', { timeout: 60_000 }, async () => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-material-'));
+  let desktop;
+  try {
+    desktop = await launch(home);
+    const page = await desktop.firstWindow();
+    page.setDefaultTimeout(8_000);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.getByRole('heading', { name: 'Входящие', level: 1 }).waitFor();
+    const nav = page.getByRole('navigation', { name: 'Основная навигация' });
+    const menu = nav.getByRole('button');
+    assert.equal(await menu.getAttribute('aria-expanded'), 'true');
+    await menu.focus();
+    await page.keyboard.press('Space');
+    await nav.locator('[aria-expanded="false"]').waitFor();
+    assert.equal(await nav.getByRole('link', { name: 'Входящие' }).getAttribute('aria-current'), 'page');
+    await page.keyboard.press('ControlOrMeta+k');
+    const search = page.getByRole('textbox', { name: 'Поиск по разделам' });
+    await search.fill('настро');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Тёмная' }).waitFor();
+    const schemes = [];
+    for (const name of ['Светлая', 'Тёмная']) {
+      await page.getByRole('button', { name, exact: true }).click();
+      await page.locator('html[data-theme=' + (name === 'Светлая' ? 'light' : 'dark') + ']').waitFor();
+      const theme = await page.evaluate(async () => {
+        await document.fonts.ready;
+        const active = document.querySelector('nav [aria-current="page"]');
+        const sheet = getComputedStyle(active);
+        return {
+          font: document.fonts.check('16px "Roboto Variable"', 'Поток') && sheet.fontFamily.includes('Roboto Variable'),
+          local: performance.getEntriesByType('resource').every(asset => !/^https?:/.test(asset.name)),
+          path: !!active.querySelector('svg path[d]'),
+          primary: sheet.getPropertyValue('--md-sys-color-primary').trim(),
+          motion: sheet.transitionDuration,
+        };
+      });
+      assert.equal(theme.font && theme.local && theme.path, true);
+      assert.equal(theme.motion, '0s');
+      assert.match(theme.primary, /^#[a-f0-9]{6}$/);
+      schemes.push(theme.primary);
+    }
+    assert.notEqual(schemes[0], schemes[1]);
+    await page.setViewportSize({ width: 860, height: 600 });
+    for (const label of ['Настройки', 'Входящие', 'Журналы', 'Подключения', 'Чат']) {
+      await nav.getByRole('link', { name: label, exact: true }).click();
+      await page.getByRole('heading', { name: label, level: 1, exact: true }).waitFor();
+      assert.equal(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth), true, label);
+    }
+    await menu.click();
+    await nav.locator('[aria-expanded="true"]').waitFor();
+    assert.equal(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+  } finally {
+    await desktop?.close();
+    await rm(home, { recursive: true, force: true });
+  }
+});

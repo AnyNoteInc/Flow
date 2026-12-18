@@ -2,14 +2,13 @@
 .connection-grid .config { align-content: start; }
 .connection-notice {
   display: flex; gap: 12px; align-items: flex-start; padding: 16px 20px; border-radius: var(--radius-medium);
-  color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 22%, var(--border-light));
-  background: color-mix(in srgb, var(--badge) 9%, var(--surface)); font-size: 15px; line-height: 1.5;
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning-container) 52%, var(--surface)); font-size: 15px; line-height: 1.5;
   grid-column: 1 / -1; grid-row: 1;
 }
 .connection-notice strong { font-weight: 600; }
 .connection-notice[data-ready=true] {
-  color: var(--success); background: color-mix(in srgb, var(--success) 6%, var(--surface));
-  border-color: color-mix(in srgb, var(--success) 23%, var(--border-light));
+  color: var(--success); background: color-mix(in srgb, var(--success-container) 60%, var(--surface));
 }
 .connection-notice p { margin-top: 3px; font-size: 14px; color: var(--secondary); }
 .connection-notice svg { flex-shrink: 0; margin-top: 1px; }
