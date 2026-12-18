@@ -209,7 +209,8 @@ export function Chat({ account }: AccountControl) {
   const kind = state.route?.kind ?? 'personal'
   const design = 'Подготовь сводку по billing-api'
   const examples = kind === 'question' ? [sampleQuestion] : kind === 'design' ? [design] :
-    kind === 'process' ? ['Собери сводку за ночь'] : ['Проверка связи', design]
+    kind === 'process' ? ['Собери сводку за ночь'] :
+      ['Проверка связи', design, 'Показывай суммы в рублях', 'В какой валюте показать расходы?']
   const smoke = account.mode === 'smoke'
   const replay = account.mode === 'replay'
   return (
@@ -247,6 +248,12 @@ export function Chat({ account }: AccountControl) {
 
         {replay && !state.busy && state.messages.at(-1)?.links?.some(link => link.kind === 'draft') &&
           <Button className="chat-follow" variant="tonal" onClick={() => setDraft('Сделай сводку короче')}>Сделай сводку короче</Button>}
+        {replay && kind === 'personal' && !state.busy && state.messages.at(-2)?.text === 'Показывай суммы в рублях' &&
+          <div className="chat-next">
+            <p>{state.memoryEnabled ? 'Откройте новый чат и спросите о валюте. В записи осталось 65 % лимита.' :
+              'Память выключена. В новом чате договорённость не сохранится.'}</p>
+            <Button onClick={() => setDraft('Проверь источник из записи')}>Проверить исключение внешних данных</Button>
+          </div>}
         {error === 'change' && <p role="alert">Не удалось изменить настройки чата. Повторите попытку.</p>}
         {state?.busy && <p className="waiting" role="status">Codex готовит ответ…</p>}
         {state?.error && <p role="alert">{replay && state.error === 'failed' ?

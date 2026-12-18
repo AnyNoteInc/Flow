@@ -70,3 +70,5 @@
   .theme-picker div { gap: 8px; }
   .theme-picker div button { border-radius: 24px; margin-left: 0; }
 }
+
+.memory-example { padding: 14px 18px; margin-block: 8px; line-height: 1.5; font-size: 14px; border-radius: var(--radius-medium); background: var(--fill); }

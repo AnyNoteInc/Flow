@@ -37,6 +37,7 @@ export class CodexSession {
   private loginError?: Account['loginError'];
   private accountQueue: Promise<void> = Promise.resolve();
   private threads = new Map<string, string>();
+  private personal = new Set<string>();
   private active = new Map<string, ActiveTurn>();
   private starting = new Map<string, AbortController>();
   private owner?: string;
@@ -160,6 +161,7 @@ export class CodexSession {
     if (this.options.smoke) throw new CodexError('unauthorized');
     const threadId = this.threads.get(local);
     if (this.starting.has(local) || (threadId && this.active.has(threadId))) throw new CodexError('busy');
+    if (threadId && enabled && !this.personal.has(threadId)) throw new CodexError('unauthorized');
     if (threadId) await setThreadMemory(this.rpc, threadId, enabled);
   }
 
@@ -171,6 +173,7 @@ export class CodexSession {
     await this.rpc.call('memory/reset', {});
     const previous = [...this.threads.values()];
     this.threads.clear();
+    this.personal.clear();
     try {
       await Promise.all(previous.map(threadId => this.rpc.call('thread/unsubscribe', { threadId }, 5000)));
     } catch {
@@ -185,6 +188,7 @@ export class CodexSession {
     if (threadId) {
       await this.rpc.call('thread/unsubscribe', { threadId }, 5000);
       this.threads.delete(local);
+      this.personal.delete(threadId);
     }
   }
 
@@ -218,16 +222,22 @@ export class CodexSession {
       let thread = this.threads.get(local);
       if (!thread) {
         const opened = workflow ? await openThread(this.rpc, workflow.cwd, 'workflow', undefined, workflow.profile) :
-          await openThread(this.rpc, this.options.cwd, this.options.smoke ? 'smoke' : 'chat', memory);
+          await openThread(this.rpc, this.options.cwd, this.options.smoke ? 'smoke' : 'chat', bind ? undefined : memory);
         if (starting.signal.aborted || this.accountEpoch !== epoch) {
           await this.rpc.call('thread/unsubscribe', { threadId: opened.threadId }, 2500).catch(() => {});
           checkCancelled();
         }
         thread = opened.threadId;
         this.threads.set(local, thread);
+        if (!workflow && !bind && !this.options.smoke) this.personal.add(thread);
       }
       checkCancelled();
       if (bind) {
+        if (this.personal.has(thread)) {
+          await setThreadMemory(this.rpc, thread, false);
+          checkCancelled();
+          this.personal.delete(thread);
+        }
         await bind(thread);
         checkCancelled();
       }
@@ -238,6 +248,7 @@ export class CodexSession {
   }
 
   private discardThread(threadId: string) {
+    this.personal.delete(threadId);
     for (const [local, remote] of this.threads) if (remote === threadId) this.threads.delete(local);
     void this.rpc.call('thread/unsubscribe', { threadId }, 2500).catch(() => {});
   }
@@ -361,6 +372,7 @@ export class CodexSession {
   }
 
   private invalidate(detach = false) {
+    this.personal.clear();
     this.pluginAccount = undefined;
     this.accountEpoch = randomUUID();
     for (const pending of this.starting.values()) pending.abort();

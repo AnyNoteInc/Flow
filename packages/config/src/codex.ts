@@ -175,7 +175,16 @@ export function prepareCodex(home: string, options: ProfileOptions = {}) {
   return { home: codex, profile, cwd };
 }
 
-export function memoryFolder(home: string) {
+export function memoryFolder(home: string, fixtureOwner?: string) {
+  if (fixtureOwner !== undefined) {
+    if (!/^[0-9a-f]{64}$/.test(fixtureOwner)) throw new Error('Invalid fixture owner');
+    const state = join(home, 'state');
+    const parent = join(state, 'codex-profile');
+    const samples = join(parent, 'memory-fixtures');
+    const path = join(samples, fixtureOwner);
+    for (const dir of [home, state, parent, samples, path]) directory(dir);
+    return path;
+  }
   const codex = join(home, 'state', 'codex');
   for (const dir of [home, join(home, 'state'), codex]) directory(dir);
   const legacy = join(codex, 'memories');

@@ -17,10 +17,11 @@ interface Options {
   online: () => boolean;
   busy?: () => boolean;
   renewed?: () => void;
+  fixtureOwner?: () => string;
   generation: () => number;
 }
 
-export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish, online, generation, busy, renewed }: Options) {
+export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish, online, generation, busy, renewed, fixtureOwner }: Options) {
   let changing = false;
   const personal = () => !chat.route || chat.route.kind === 'personal';
   function resetChat() {
@@ -84,7 +85,7 @@ export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish
     'chat.new': () => startChat(),
     'memory.codex.openFolder': async () => {
       if (!online()) throw new Error('Папка недоступна.');
-      if (await shell.openPath(memoryFolder(home))) throw new Error('Папка недоступна.');
+      if (await shell.openPath(memoryFolder(home, fixtureOwner?.()))) throw new Error('Папка недоступна.');
       return null;
     },
     'memory.codex.status': () => ({ enabled: chat.memoryEnabled, available: chat.memoryAvailable && online() }),

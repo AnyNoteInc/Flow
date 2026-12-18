@@ -165,12 +165,15 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
             save={channel => void change('updates', { updateChannel: channel })} />}
           {section.id === 'memory' && (
             <>
+              {account?.mode === 'replay' && <p className="memory-example">Договорённость в записи действует до перезапуска. Для проверки открывается отдельная тестовая папка.
+                В личном чате выберите «Показывай суммы в рублях». Затем откройте новый чат и спросите о валюте.
+                В примере осталось 65 % лимита. <a href="#/chat">Перейти в чат</a></p>}
               {!available && !smoke && <p className="memory-warning">{account?.memoryAccess === 'differentAccount'
                 ? 'Память этого профиля принадлежит другому аккаунту. Войдите через исходный аккаунт ChatGPT.'
                 : 'Для работы с памятью нужен подтверждённый аккаунт ChatGPT.'}</p>}
               <label className="preference-row">
                 <span>Запоминать чаты<small>{smoke ? 'В проверочном режиме память всегда выключена.' :
-                  'Применять память к новым чатам и запоминать завершённые разговоры. У процессов память всегда выключена.'}</small></span>
+                  'Применять память к новым личным чатам и запоминать завершённые разговоры. У процессов память всегда выключена.'}</small></span>
                 <input className="flow-switch" type="checkbox" role="switch" aria-label="Память Codex"
                   disabled={busy || !available} checked={remember}
                   onChange={event => void change('memory', { memoryEnabled: event.target.checked })} />
@@ -180,7 +183,7 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
                 <strong className="memory-protected"><Check size={17} aria-hidden />Всегда включена</strong>
               </div>
               <label className="preference-row">
-                <span>Запас лимита<small>При меньшем остатке Codex отложит фоновое обновление памяти.</small></span>
+                <span>Запас лимита<small>Для новых чатов. При меньшем остатке Codex отложит фоновое обновление памяти.</small></span>
                 <select aria-label="Запас лимита" disabled={busy || !remember} value={reserve}
                   onChange={event => void change('memory', { memoryMinRemaining: Number(event.target.value) })}>
                   {[...new Set([10, 20, 30, 40, 50, 75, reserve])].sort((a, b) => a - b).map(percent =>

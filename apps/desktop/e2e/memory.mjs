@@ -75,3 +75,84 @@ test('updates the isolated Codex profile, keeps memory per chat and guards reset
     await rm(home, { recursive: true, force: true, maxRetries: 3 });
   }
 });
+
+test('a recorded preference crosses personal threads only, with a confirmed reset and scoped archives', { timeout: 65_000 }, async () => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-preference-'));
+  let desktop;
+  try {
+    desktop = await launchDesktop(home);
+    const page = await desktop.firstWindow();
+    page.setDefaultTimeout(8000);
+    const click = name => page.getByRole('button', { name, exact: true }).click();
+    const ask = async (prompt, answer) => {
+      await click(prompt);
+      await click('Отправить сообщение');
+      await page.locator('.chat-content article[data-role=assistant]').last().getByText(answer, { exact: true }).waitFor();
+    };
+    const learn = () => ask('Показывай суммы в рублях', 'Буду показывать суммы в рублях.');
+    const check = saved => ask('В какой валюте показать расходы?', saved ? 'В рублях, как мы договорились.' : 'Валюта пока не выбрана.');
+    const next = () => click('Новый чат');
+    const state = () => page.evaluate(() => window.flow.chat.state('main'));
+    const history = () => page.evaluate(async () => {
+      const { threadId, generation } = await window.flow.chat.state('main');
+      return window.flow.chat.history({ threadId, generation });
+    });
+    await page.getByRole('link', { name: 'Чат', exact: true }).click();
+    await learn();
+    await next();
+    await check(true);
+    await next();
+    await page.getByRole('switch', { name: 'Память этого чата' }).click();
+    await check(false);
+    await next();
+    await check(true);
+    await desktop.evaluate(({ dialog, shell }) => {
+      dialog.showMessageBox = async () => ({ response: 1 });
+      shell.openPath = async path => { globalThis.fixtureFolder = path; return ''; };
+    });
+    await page.evaluate(() => window.flow.memory.codex.openFolder());
+    const folder = await desktop.evaluate(() => globalThis.fixtureFolder);
+    assert.ok(folder.startsWith(join(home, 'state', 'codex-profile', 'memory-fixtures') + (process.platform === 'win32' ? '\\' : '/')));
+    const marker = join(folder, 'example.md');
+    await writeFile(marker, 'Read-only example', { mode: 0o400 });
+    const prior = await state();
+    await page.evaluate(() => window.flow.memory.codex.reset());
+    assert.equal((await state()).messages.length, 0);
+    assert.notEqual((await state()).generation, prior.generation);
+    await assert.rejects(page.evaluate(generation => window.flow.chat.send({ threadId: 'main', generation, text: 'Проверка связи' }), prior.generation));
+    await check(false);
+    assert.equal((await history()).length, 5);
+    await next();
+    const toggle = page.getByRole('switch', { name: 'Память этого чата' });
+    await toggle.click();
+    await ask('Проверка связи', 'Связь с тестовым тредом установлена.');
+    await toggle.click();
+    await page.getByRole('textbox', { name: 'Сообщение', exact: true }).fill('Показывай суммы в рублях');
+    await click('Отправить сообщение');
+    await page.getByText('Буду показывать суммы в рублях.', { exact: true }).waitFor();
+    await next();
+    await check(true);
+    await page.evaluate(() => window.flow.memory.codex.reset());
+    await learn();
+    await click('Проверить исключение внешних данных');
+    await click('Отправить сообщение');
+    await page.getByText(/В записи использован внешний источник/).waitFor();
+    await next();
+    await check(false);
+    await page.evaluate(() => window.flow.settings.set('memory', { memoryMinRemaining: 75 }));
+    await next();
+    await learn();
+    await next();
+    await check(false);
+    assert.equal(await readFile(marker, 'utf8'), 'Read-only example');
+    await page.evaluate(async () => {
+      await window.flow.auth.signOut({ pendingOnly: false });
+      await window.flow.auth.signIn({ method: 'chatgpt' });
+      await window.flow.memory.codex.openFolder();
+    });
+    assert.notEqual(await desktop.evaluate(() => globalThis.fixtureFolder), folder);
+  } finally {
+    await desktop?.close();
+    await rm(home, { recursive: true, force: true, maxRetries: 4 });
+  }
+});

@@ -178,3 +178,65 @@ it('retires an anonymous workspace thread on account updates when continuity can
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ method: 'thread/unsubscribe' }));
   await session.close();
 });
+
+it('replays an agreement only after closing a personal thread and honours owner, reset and budget', async () => {
+  const cwd = process.cwd();
+  const transport = replayTransport(cwd, 'test', { turns: [
+    { input: 'remember', answer: 'ok', memory: { action: 'remember', remaining: 50 } },
+    { input: 'check', answer: 'unset', memory: { action: 'recall', answer: 'saved' } },
+    { input: 'external', answer: 'ok', memory: { action: 'external', source: 'web' } },
+    { input: 'tool', answer: 'ok', calls: [{ name: 'workflow_list', arguments: {} }] },
+  ] }, async () => {}, { index: 0 });
+  const session = new CodexSession(transport, { cwd, version: 'test', home: cwd });
+  await session.initialize();
+  const ask = (input: string, minimumRemaining = 50, enabled = true) =>
+    session.send('main', input, { minimumRemaining, enabled, disableOnExternalContext: true });
+  const next = () => session.release('main');
+  try {
+    for (const source of ['external', 'tool']) {
+      await ask('remember');
+      await ask(source);
+      await next();
+      expect(await ask('check')).toBe('unset');
+      await next();
+    }
+    await ask('remember', 51);
+    await next();
+    expect(await ask('check')).toBe('unset');
+    await next();
+    await ask('remember');
+    await session.setMemory('main', false);
+    await next();
+    expect(await ask('check')).toBe('unset');
+    await ask('remember');
+    expect(await ask('check')).toBe('unset');
+    await next();
+    expect(await ask('check', 50, false)).toBe('unset');
+    await next();
+    expect(await ask('check')).toBe('saved');
+    await next();
+    expect((await session.workflow('auto', cwd, 'check', { model: 'test', developerInstructions: 'Test' })).answer).toBe('unset');
+    await expect(session.setMemory('auto', true)).rejects.toMatchObject({ code: 'unauthorized' });
+    await session.logout();
+    await session.login();
+    await session.account();
+    expect(await ask('check')).toBe('unset');
+    await session.logout();
+    await session.login();
+    await session.account();
+    expect(await ask('check')).toBe('saved');
+    await ask('remember');
+    await session.resetMemory();
+    expect(await ask('check')).toBe('unset');
+    await next();
+    await ask('external', 50, false);
+    await session.setMemory('main', true);
+    await ask('remember');
+    await next();
+    expect(await ask('check', 50, false)).toBe('unset');
+    await session.setMemory('main', true);
+    await ask('remember');
+    await next();
+    expect(await ask('check')).toBe('saved');
+  } finally { await session.close(); }
+});

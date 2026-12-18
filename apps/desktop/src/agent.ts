@@ -60,6 +60,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   let generation = 0;
   const chat: ChatState = { threadId: 'main', generation, busy: false, messages: [], memoryEnabled: false, memoryAvailable: false };
   const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
+    fixtureOwner: mode === 'replay' ? () => currentOwner ?? '' : undefined,
     renewed: () => { routes.renew(); chat.generation = ++generation; },
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   let questionThread: string | undefined;
