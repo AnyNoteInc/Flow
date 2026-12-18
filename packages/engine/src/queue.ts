@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createRedactor, type Redactor } from '@flow/logging';
 import type { RunStore } from '@flow/db';
 import {
-  executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
+  graphStepLabels, executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
   type RunStep, type RunSummary, type StepKind, type WorkflowId,
 } from '@flow/shared';
 import type { N8nApi } from './api.js';
@@ -39,7 +39,7 @@ const history = z.object({ id: executionId, workflowId: z.string(), status: z.en
   'new', 'running', 'waiting', 'success', 'error', 'canceled', 'crashed', 'unknown',
 ]) });
 const stepLabels: Record<StepKind, string> = {
-  dispatch: 'Запуск в n8n', checkout: 'Подготовка рабочей копии', develop: 'Разработка',
+  ...graphStepLabels, dispatch: 'Запуск в n8n', checkout: 'Подготовка рабочей копии', develop: 'Разработка',
   review: 'Ревью', permission: 'Доступ к браузеру', verify: 'Проверка интерфейса', approval: 'Одобрение', decision: 'Решение',
   publish: 'Создание MR', draft: 'Черновик ответа', cleanup: 'Удаление рабочей копии',
 };
@@ -50,6 +50,7 @@ const outcomes = {
 };
 
 const transitions: Record<StepKind, readonly StepKind[]> = {
+  collect: [], agent: [], wait: [], compose: [],
   dispatch: ['checkout'], checkout: ['develop'], develop: ['review', 'approval'],
   review: ['develop', 'permission', 'verify'], permission: ['verify'], verify: ['approval'], approval: ['decision'],
   decision: ['develop', 'publish', 'cleanup'], publish: ['draft'], draft: ['cleanup'], cleanup: [],

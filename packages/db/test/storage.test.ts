@@ -404,3 +404,35 @@ it('keeps cursors, step writes, target authorizations and de-duplication scoped 
   store = await openStorage(home, { mode: 'replay', migrationsFolder });
   expect(() => store!.deliveries.approved(run.id)).toThrow('Missing delivery authorization');
 });
+
+
+it('upgrades pre-versioned PAY-241 history and keeps queued graph bindings across a restart', async () => {
+  const old = join(home, 'stage1');
+  cpSync(migrationsFolder, old, { recursive: true });
+  const path = join(old, 'runtime/meta/_journal.json');
+  const journal = JSON.parse(readFileSync(path, 'utf8'));
+  journal.entries = journal.entries.slice(0, 5);
+  writeFileSync(path, JSON.stringify(journal));
+  (await start(old)).close();
+  store = undefined;
+  const id = crypto.randomUUID();
+  const input = { source: 'manual' as const, project: 'billing-api', key: 'first', title: 'PAY-241', time: new Date().toISOString() };
+  readDb('state/runtime.db', db => {
+    db.prepare("INSERT INTO events (id,source,dedup_key,payload) VALUES (?,'manual','old',?)").run(id, JSON.stringify(input));
+    db.prepare("INSERT INTO runs (id,workflow_id,event_id,mode,status,priority,started_at) VALUES (?,'sentry-fix',?,'replay','completed',0,?)").run(id, id, Date.now());
+  });
+  const { runs } = await start();
+  expect(runs.get(id)).toMatchObject({ workflowId: 'sentry-fix', status: 'completed', event: input });
+  expect(runs.get(id)).not.toHaveProperty('version');
+  const version = { revision: 2, digest: 'a'.repeat(64) };
+  expect(() => runs.enqueue('digest', input)).toThrow();
+  expect(() => runs.enqueue('engine-check', input, 0, version)).toThrow();
+  const one = runs.enqueue('digest', input, 1, version);
+  const two = runs.enqueue('analysis', input, 1, version);
+  expect(two.run.id).not.toBe(one.run.id);
+  const restarted = (await start()).runs;
+  expect(restarted.claim(1, ['digest'])).toMatchObject({ id: one.run.id, version });
+  expect(() => restarted.begin(one.run.id, 'agent')).toThrow();
+  expect(restarted.begin(one.run.id, 'agent', 'author').nodeId).toBe('author');
+  expect(restarted.get(two.run.id)).toMatchObject({ version, status: 'queued' });
+});

@@ -1,27 +1,29 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  executionId, processEvent, runDetail, runId, runPriority, runStep, runSummary, workflowId,
-  type ExecutionMode, type ProcessEvent, type RunStep, type RunSummary, type StepKind, type WorkflowId,
+  graphRevision, graphStep, workflowKey, executionId, incomingEvent, runDetail, runId, runPriority, runStep, runSummary, workflowId,
+  type GraphRevision, type ExecutionMode, type ProcessEvent, type RunStep, type RunSummary, type StepKind, type WorkflowId,
 } from '@flow/shared';
 
-const select = `SELECT r.id, r.workflow_id AS workflowId, r.priority, r.status, e.payload AS event,
+const select = `SELECT r.id, r.workflow_id AS workflowId, r.priority, r.status, r.graph_revision AS revision, r.graph_digest AS digest, e.payload AS event,
   r.started_at AS createdAt, r.dispatched_at AS startedAt, r.finished_at AS finishedAt
   FROM runtime.runs r INNER JOIN runtime.events e ON r.event_id = e.id AND r.mode = ?`;
-const stepSelect = `SELECT id, run_id AS runId, kind, status, started_at AS startedAt,
+const stepSelect = `SELECT id, run_id AS runId, node_id AS nodeId, kind, status, started_at AS startedAt,
   finished_at AS finishedAt, thread_id AS threadId, model, summary FROM runtime.steps`;
 type RunRow = Omit<RunSummary, 'event' | 'createdAt' | 'startedAt' | 'finishedAt'> & {
-  event: string; createdAt: number; startedAt: number | null; finishedAt: number | null;
+  revision: number | null; digest: string | null; event: string; createdAt: number; startedAt: number | null; finishedAt: number | null;
 };
-type StepRow = Omit<RunStep, 'startedAt' | 'finishedAt'> & { startedAt: number; finishedAt: number | null };
+type StepRow = Omit<RunStep, 'startedAt' | 'finishedAt' | 'nodeId'> & { nodeId: string | null; startedAt: number; finishedAt: number | null };
 type Binding = { executionId: string | null; workflow: string | null };
 const date = (time: number | null) => time === null ? null : new Date(time).toISOString();
 function parseRun(row: RunRow) {
-  return runSummary.parse({ ...row, event: JSON.parse(row.event), createdAt: date(row.createdAt),
+  const { revision, digest, ...rest } = row;
+  return runSummary.parse({ ...rest, ...(revision !== null && { version: { revision, digest } }), event: JSON.parse(row.event), createdAt: date(row.createdAt),
     startedAt: date(row.startedAt), finishedAt: date(row.finishedAt) });
 }
 function parseStep(row: StepRow) {
-  return runStep.parse({ ...row, startedAt: date(row.startedAt), finishedAt: date(row.finishedAt) });
+  const { nodeId, ...rest } = row;
+  return runStep.parse({ ...rest, ...(nodeId !== null && { nodeId }), startedAt: date(row.startedAt), finishedAt: date(row.finishedAt) });
 }
 
 export function createRunStore(db: Database.Database, mode: ExecutionMode) {
@@ -60,9 +62,11 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
     detail: (id: string) => runDetail.parse({ ...get(id), steps: steps(id) }),
     list: () => db.prepare<[string], RunRow>(select + ' ORDER BY r.rowid DESC LIMIT 100').all(mode).map(parseRun),
     active: () => db.prepare<[string], RunRow>(select + " WHERE r.status IN ('running','waiting')").all(mode).map(parseRun),
-    enqueue(workflow: WorkflowId, input: ProcessEvent, priority = 0) {
-      const event = processEvent.parse(input);
-      const key = mode + ':' + event.source + ':' + event.project + ':' + event.key;
+    enqueue(workflow: WorkflowId, input: ProcessEvent, priority = 0, binding?: GraphRevision) {
+      const version = binding && graphRevision.parse(binding);
+      if (['engine-check', 'sentry-fix'].includes(workflow) === !!version) throw new Error('Invalid workflow binding');
+      const event = incomingEvent.parse(input);
+      const key = mode + ':' + (version ? 'graph/' + workflow + ':' : '') + event.source + ':' + event.project + ':' + event.key;
       return db.transaction(() => {
         const existing = db.prepare<[string, string], RunRow>(select + ' WHERE e.dedup_key=?').get(mode, key);
         if (existing) return { run: parseRun(existing), created: false };
@@ -70,8 +74,8 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
         const eventId = randomUUID();
         db.prepare('INSERT INTO runtime.events (id,source,dedup_key,payload) VALUES (?,?,?,?)')
           .run(eventId, event.source, key, JSON.stringify(event));
-        db.prepare(`INSERT INTO runtime.runs (id,workflow_id,event_id,mode,status,priority,started_at)
-          VALUES (?,?,?,?,'queued',?,?)`).run(id, workflowId.parse(workflow), eventId, mode, runPriority.parse(priority), Date.now());
+        db.prepare(`INSERT INTO runtime.runs (id,workflow_id,event_id,mode,status,priority,started_at,graph_revision,graph_digest)
+          VALUES (?,?,?,?,'queued',?,?,?,?)`).run(id, workflowId.parse(workflow), eventId, mode, runPriority.parse(priority), Date.now(), version?.revision ?? null, version?.digest ?? null);
         return { run: get(id), created: true };
       }).immediate();
     },
@@ -96,12 +100,13 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
         WHERE id=? AND mode=? AND status='running' AND execution_id IS NULL`).run(executionId.parse(execution), workflow, id, mode);
       if (!result.changes) throw new Error('Cannot bind execution');
     },
-    begin(id: string, kind: StepKind) {
+    begin(id: string, kind: StepKind, node?: string) {
+      if (graphStep.safeParse(kind).success !== (node !== undefined)) throw new Error('Invalid step binding');
       return db.transaction(() => {
         if (get(id).status !== 'running' || steps(id).length >= 100) throw new Error('Step rejected');
         const step = randomUUID();
-        db.prepare(`INSERT INTO runtime.steps (id,run_id,kind,status,started_at) VALUES (?,?,?,'running',?)`)
-          .run(step, id, kind, Date.now());
+        db.prepare(`INSERT INTO runtime.steps (id,run_id,kind,status,started_at,node_id) VALUES (?,?,?,'running',?,?)`)
+          .run(step, id, kind, Date.now(), node === undefined ? null : workflowKey.parse(node));
         return activeStep(id)!;
       }).immediate();
     },

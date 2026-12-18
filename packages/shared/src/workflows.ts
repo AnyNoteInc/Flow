@@ -1,0 +1,93 @@
+import { z } from 'zod';
+import { credentialLiteral, decodeEscapes, sensitiveKey } from './sensitive.ts';
+
+export const workflowKey = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)
+  .refine(value => !credentialLiteral(value) && !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|constructor|prototype)$/.test(value));
+export const editableWorkflowId = workflowKey.refine(id => !['engine-check', 'sentry-fix'].includes(id));
+export const digest = z.string().regex(/^[0-9a-f]{64}$/);
+export const graphRevision = z.strictObject({ revision: z.int().positive(), digest });
+export type GraphRevision = z.infer<typeof graphRevision>;
+export const projectName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/).refine(s => !credentialLiteral(s));
+export const sourceKind = z.enum(['sentry', 'jira', 'gitlab']);
+export const inputSource = z.enum([...sourceKind.options, 'manual', 'schedule', 'chat', 'watch']);
+export const referenceName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/).refine(s => !credentialLiteral(s));
+function unsafeAssignment(value: string) {
+  return [...value.matchAll(/([\w-]+)["']?\s*[:=]/g)].some(([, key]) => sensitiveKey.test(key!));
+}
+export const plainInstruction = z.string().min(1).max(2000).refine(value =>
+  value === value.trim() && !credentialLiteral(value) && !/[\p{Cc}]/u.test(value.replace(/[\n\t]/g, '')) && !/\{\{|\$\{|^\s*=|:\/\//.test(value) &&
+  !unsafeAssignment(value) && !unsafeAssignment(decodeEscapes(value)));
+const label = plainInstruction.max(100).refine(value => !/[\r\n]/.test(value) && !Object.hasOwn(Object.prototype, value));
+export const timeZoneName = z.string().min(1).max(80).regex(/^[\w/+-]+$/).refine(timeZone => {
+  try { new Intl.DateTimeFormat('ru', { timeZone }); return true; } catch { return false; }
+});
+export const workflowTrigger = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('manual') }),
+  z.strictObject({ kind: z.literal('chat') }),
+  z.strictObject({ kind: z.literal('event'), source: sourceKind, event: referenceName }),
+  z.strictObject({ kind: z.literal('schedule'), cron: z.string().min(9).max(100).regex(/^[0-9*/, -]+$/),
+    timeZone: timeZoneName, catchUp: z.boolean() }),
+]);
+export type WorkflowTrigger = z.infer<typeof workflowTrigger>;
+const coordinate = z.int().min(-20000).max(20000);
+const common = { id: workflowKey, name: label, position: z.tuple([coordinate, coordinate]) };
+export const watchTarget = z.string().regex(/^[A-Za-z0-9][\w./!#-]{0,120}$/).refine(s => !s.includes('..') && !credentialLiteral(s));
+export const graphNode = z.discriminatedUnion('type', [
+  z.strictObject({ ...common, type: z.literal('collect'), parameters: z.strictObject({ source: sourceKind, connection: referenceName }) }),
+  z.strictObject({ ...common, type: z.literal('agent'), parameters: z.strictObject({
+    role: z.enum(['analyst', 'reviewer', 'developer']), model: referenceName, prompt: plainInstruction,
+  }) }),
+  z.strictObject({ ...common, type: z.literal('draft'), parameters: z.strictObject({ channel: referenceName }) }),
+  z.strictObject({ ...common, type: z.literal('wait'), parameters: z.strictObject({
+    source: sourceKind, target: watchTarget, timeoutMinutes: z.int().positive().max(525600),
+  }) }),
+]);
+export type GraphNode = z.infer<typeof graphNode>;
+const link = z.strictObject({ node: label, type: z.literal('main'), index: z.literal(0) });
+// Reject original keys before a record parser can silently strip __proto__.
+const edges = z.preprocess(raw => raw && typeof raw === 'object' &&
+  Object.keys(raw).some(name => !label.safeParse(name).success) ? null : raw,
+  z.record(label, z.strictObject({ main: z.tuple([z.tuple([link])]) })));
+export const workflowDocument = z.strictObject({
+  schemaVersion: z.literal(1), id: editableWorkflowId, name: label, project: projectName, trigger: workflowTrigger,
+  nodes: z.array(graphNode).min(1).max(24), connections: edges,
+}).refine(graph => {
+  // The approved subset is a single path. Neither the node list nor a
+  // user-provided expression can introduce another route or a back edge.
+  const { nodes, connections } = graph;
+  if (new Set(nodes.map(n => n.id)).size !== nodes.length || new Set(nodes.map(n => n.name)).size !== nodes.length ||
+    Object.keys(connections).length !== nodes.length - 1) return false;
+  if (!nodes.some(node => node.type === 'agent') || nodes.filter(n => n.type === 'wait').length > 1) return false;
+  return nodes.every((node, i) => {
+    if ((node.type === 'draft' && i !== nodes.length - 1) || (node.type === 'collect' && i !== 0)) return false;
+    const next = nodes[i + 1];
+    return next ? connections[node.name]?.main[0][0].node === next.name : !Object.hasOwn(connections, node.name);
+  });
+}, 'Нужна непрерывная последовательность шагов с одним выходом и хотя бы одним агентом.');
+export type WorkflowDocument = z.infer<typeof workflowDocument>;
+export function connectSteps(nodes: GraphNode[]): WorkflowDocument['connections'] {
+  return Object.fromEntries(nodes.slice(1).map((node, i) => [nodes[i]!.name, {
+    main: [[{ node: node.name, type: 'main', index: 0 }]],
+  }]));
+}
+export const versionedWorkflow = graphRevision.extend({ graph: workflowDocument });
+export const saveDraftInput = z.strictObject({ graph: workflowDocument, expected: graphRevision.nullable() });
+export const publishInput = z.strictObject({ id: editableWorkflowId, version: graphRevision,
+  action: z.enum(['publish', 'unpublish', 'archive']) });
+export type VersionedWorkflow = z.infer<typeof versionedWorkflow>;
+export const graphStepLabels = { collect: 'Сбор событий', agent: 'Агент Codex', compose: 'Черновик', wait: 'Ожидание ответа' };
+export const graphStep = z.enum(['collect', 'agent', 'compose', 'wait']);
+export function graphOperation(node: GraphNode) { return node.type === 'draft' ? 'compose' : node.type; }
+
+
+export function summaryGraph(id: string, project: string, channel: string): WorkflowDocument {
+  const nodes: GraphNode[] = [
+    { id: 'source', name: 'Ошибки Sentry', type: 'collect', position: [0, 0],
+      parameters: { source: 'sentry', connection: 'sentry' } },
+    { id: 'analyst', name: 'Сводка Codex', type: 'agent', position: [250, 0],
+      parameters: { role: 'analyst', model: 'default', prompt: 'Сгруппируй ошибки за ночь и выдели самые частые.' } },
+    { id: 'message', name: 'Черновик сообщения', type: 'draft', position: [500, 0], parameters: { channel } },
+  ];
+  return workflowDocument.parse({ schemaVersion: 1, id, name: 'Утренняя сводка', project,
+    trigger: { kind: 'manual' }, nodes, connections: connectSteps(nodes) });
+}

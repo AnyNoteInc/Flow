@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { credentialLiteral } from './sensitive.ts';
+import { graphRevision, graphStep, inputSource, publishInput, referenceName, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
 import { executionMode } from './execution.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 
@@ -161,12 +163,13 @@ export const engineStatus = z.strictObject({
 export type EngineStatus = z.infer<typeof engineStatus>;
 
 export const runId = z.uuid();
-export const workflowId = z.enum(['engine-check', 'sentry-fix']);
+export const workflowId = workflowKey;
 export const executionId = z.string().regex(/^[1-9][0-9]{0,18}$/);
 export const runStatus = z.enum(['queued', 'running', 'waiting', 'completed', 'failed', 'cancelled', 'interrupted']);
 export const runPriority = z.int().min(0).max(9);
 export const processEvent = z.strictObject({
-  source: z.enum(['sentry', 'manual']),
+  source: inputSource, eventType: referenceName.optional(), externalId: referenceName.optional(),
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   key: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),
   project: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
   title: text.max(200),
@@ -178,17 +181,19 @@ export const processEvent = z.strictObject({
     link: z.string().regex(/^https:\/\/sentry\.invalid\/issues\/[1-9][0-9]{0,15}\/$/),
   }).optional(),
 });
+export const incomingEvent = processEvent.refine(event =>
+  ![event.key, event.project, event.title, event.issue?.shortId ?? ''].some(credentialLiteral));
 export const stepKind = z.enum(['dispatch', 'checkout', 'develop', 'review', 'permission', 'verify', 'approval', 'decision',
-  'publish', 'draft', 'cleanup']);
+  'publish', 'draft', 'cleanup', ...graphStep.options]);
 export const runStep = z.strictObject({
-  id: runId, runId, kind: stepKind, status: runStatus, startedAt: timestamp, finishedAt: timestamp.nullable(),
+  id: runId, runId, nodeId: workflowKey.optional(), kind: stepKind, status: runStatus, startedAt: timestamp, finishedAt: timestamp.nullable(),
   model: id.nullable(), threadId: id.nullable(), summary: text.max(500).nullable(),
-});
+}).refine(step => graphStep.safeParse(step.kind).success === (step.nodeId !== undefined));
 export const runSummary = z.strictObject({
-  id: runId, workflowId, priority: runPriority, status: runStatus, event: processEvent,
+  id: runId, workflowId, version: graphRevision.optional(), priority: runPriority, status: runStatus, event: processEvent,
   createdAt: timestamp, startedAt: timestamp.nullable(), finishedAt: timestamp.nullable(),
-});
-export const runDetail = runSummary.extend({ steps: z.array(runStep).max(100), delivery: delivery.optional() });
+}).refine(run => ['sentry-fix', 'engine-check'].includes(run.workflowId) === (run.version === undefined));
+export const runDetail = runSummary.safeExtend({ steps: z.array(runStep).max(100), delivery: delivery.optional() });
 export type ProcessEvent = z.infer<typeof processEvent>;
 export type RunStatus = z.infer<typeof runStatus>;
 export type WorkflowId = z.infer<typeof workflowId>;
@@ -313,8 +318,8 @@ export const requests = {
   'screen.takeover': { args: z.tuple([screenCommand]), result: done },
   'screen.release': { args: z.tuple([screenCommand]), result: done },
   'workflows.list': { args: none, result: z.array(workflow) },
-  'workflows.saveDraft': { args: z.tuple([id, z.record(z.string(), z.json())]), result: done },
-  'workflows.requestPublication': { args: byId, result: created },
+  'workflows.saveDraft': { args: z.tuple([saveDraftInput]), result: versionedWorkflow },
+  'workflows.requestPublication': { args: z.tuple([publishInput]), result: created },
   'schedules.list': { args: none, result: z.array(schedule) },
   'schedules.save': { args: z.tuple([schedule]), result: done },
   'watches.list': { args: none, result: z.array(watch) },

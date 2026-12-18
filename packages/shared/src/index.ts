@@ -1,5 +1,6 @@
 export * from './errors.js';
 export * from './ipc.js';
+export * from './workflows.js';
 export * from './process.js';
 export * from './connectors.js';
 export * from './files.js';
