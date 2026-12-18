@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { launch as launchDesktop } from './support/launch.mjs';
+import { launch as launchDesktop, secondInstance } from './support/launch.mjs';
 
 test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-e2e-'));
@@ -12,6 +12,8 @@ test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }
     desktop = await launchDesktop(home);
     const page = await desktop.firstWindow();
     await page.getByRole('heading', { level: 1, name: 'Входящие' }).waitFor();
+    await secondInstance(home, desktop);
+    assert.equal((await readdir(join(home, 'logs/sessions'))).length, 1);
     const security = await desktop.evaluate(({ app, BrowserWindow }) => {
       const preferences = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
       return {
@@ -27,6 +29,23 @@ test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }
       logs: join(home, 'logs', 'processes'),
       sandbox: true, contextIsolation: true, nodeIntegration: false,
     });
+    await desktop.evaluate(({ session }) => {
+      globalThis.downloadBlocked = new Promise(resolve => {
+        const timer = setTimeout(() => resolve(false), 5_000);
+        session.defaultSession.once('will-download', event => {
+          clearTimeout(timer);
+          resolve(event.defaultPrevented);
+          event.preventDefault();
+        });
+      });
+    });
+    await page.evaluate(() => {
+      const link = document.createElement('a');
+      link.download = 'sample.txt';
+      link.href = 'data:text/plain,sample';
+      link.click();
+    });
+    assert.equal(await desktop.evaluate(() => globalThis.downloadBlocked), true);
     assert.deepEqual(await page.evaluate(() => ({
       require: typeof window.require,
       process: typeof window.process,

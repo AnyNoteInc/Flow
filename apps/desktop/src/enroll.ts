@@ -2,7 +2,8 @@ import type { Vault } from './secrets';
 
 // Enrollment is a separate user-invoked terminal action. Never accept a key
 // from a renderer, command line argument, environment variable or file.
-export async function enrollApiKey(vault: Vault) {
+export async function enrollApiKey(vault: Vault, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const tty = process.stdin;
   if (!tty.isTTY || !process.stdout.isTTY) throw new Error('Требуется интерактивный терминал.');
   const wasRaw = tty.isRaw;
@@ -13,6 +14,7 @@ export async function enrollApiKey(vault: Vault) {
     const key = await new Promise<string>((resolve, reject) => {
       let value = '';
       function finish(result?: string) {
+        signal?.removeEventListener('abort', cancel);
         tty.off('data', receive);
         tty.off('end', cancel);
         if (result) resolve(result);
@@ -28,6 +30,7 @@ export async function enrollApiKey(vault: Vault) {
           else return cancel();
         }
       }
+      signal?.addEventListener('abort', cancel, { once: true });
       tty.on('data', receive);
       tty.once('end', cancel);
     });

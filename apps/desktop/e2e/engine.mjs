@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, realpath, rm } from 'node:fs/promises';
+import { once } from 'node:events';
+import { mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -50,9 +51,19 @@ test('the engine follows the Electron lifecycle in an isolated replay profile', 
     assert.equal(await page.locator('main').evaluate(main => main.scrollWidth <= main.clientWidth), true);
     const path = join(home, 'state/n8n');
     assert.ok((await readdir(path)).some(name => name.startsWith('replay-')));
-    await desktop.close();
+    const stopped = once(desktop.process(), 'exit');
+    await desktop.evaluate(({ app }) => {
+      setImmediate(() => { app.quit(); app.quit(); });
+    });
+    const [code] = await stopped;
     desktop = undefined;
+    assert.equal(code, 0);
     assert.deepEqual(await readdir(path), []);
+    const sessions = join(home, 'logs/sessions');
+    const [file] = await readdir(sessions);
+    const lines = (await readFile(join(sessions, file), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(lines.filter(line => line.event === 'core.stop').length, 1);
+    assert.equal(lines.at(-1).event, 'core.stop');
   } finally {
     await desktop?.close();
     await rm(home, { recursive: true, force: true });
