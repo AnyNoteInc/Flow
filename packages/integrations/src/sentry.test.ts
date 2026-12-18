@@ -78,3 +78,29 @@ it('rejects a malformed cursor before routing or persistence', async () => {
   expect(cursor.save).not.toHaveBeenCalled();
   await poller.close();
 });
+
+
+it('runs manual polling even when the preceding background request failed', async () => {
+  const { poller, read, onError } = setup();
+  read.mockRejectedValueOnce(new Error('offline'));
+  const background = poller.resume();
+  const manual = poller.poll(true);
+  await background;
+  await expect(manual).resolves.toEqual(['run']);
+  expect(onError).toHaveBeenCalledOnce();
+  expect(read).toHaveBeenNthCalledWith(2, null, true);
+  await poller.close();
+});
+
+it('validates the entire page before emitting any event or committing the cursor', async () => {
+  const { poller, read, publish, cursor } = setup();
+  read.mockResolvedValueOnce({
+    issues: [issue, { ...issue, id: '242', lastSeen: '2025-01-01T00:00:00Z' }], next: 'sample:242', more: false,
+  });
+  await expect(poller.poll()).rejects.toThrow('timestamps');
+  expect(publish).not.toHaveBeenCalled();
+  expect(cursor.save).not.toHaveBeenCalled();
+  expect(cursor.read()).toBeNull();
+  await expect(poller.poll(true)).resolves.toEqual(['run']);
+  await poller.close();
+});

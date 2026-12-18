@@ -215,6 +215,12 @@ it('records exactly the reviewed version and preserves an immutable, content-fre
   readDb('state/runtime.db', db => {
     const audit = db.prepare('SELECT actor,action,target,fields FROM audit_log ORDER BY id').all();
     expect(audit).toHaveLength(2);
+    const { digest: changed, ...snapshot } = updated;
+    expect(changed).not.toBe(card.digest);
+    const edit = db.prepare("SELECT snapshot,digest,version FROM approvals WHERE decision='edit'").get();
+    expect(edit).toEqual({ version: 1, snapshot: JSON.stringify(snapshot), digest: changed });
+    expect(audit[0]).toMatchObject({ action: 'inbox.edit', target: id,
+      fields: JSON.stringify([card.runId, '1', card.digest, changed]) });
     expect(audit[1]).toMatchObject({ actor: 'user', action: 'inbox.approve', target: id });
     expect(JSON.stringify(audit)).not.toContain('My revised answer');
     expect(JSON.stringify(audit)).toContain(result.digest);

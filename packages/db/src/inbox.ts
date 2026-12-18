@@ -59,19 +59,23 @@ export function createInboxStore(db: Database.Database, runs: RunStore) {
         throw new Error('Review limit reached');
       }
       const ts = Date.now();
-      const { digest: shown, ...value } = item;
-      const snapshot = JSON.stringify(value);
-      const hash = digest(snapshot);
+      const shown = item.digest;
       const result = db.prepare(`UPDATE runtime.inbox_items SET status=?,content=?,version=version+1
         WHERE id=? AND status='pending' AND version=?`)
         .run(outcomes[command.decision], JSON.stringify(item.content), item.id, command.version);
       if (result.changes !== 1) throw new Error('Concurrent approval');
+      const updated = get(item.id);
+      // The unique action key is the version presented to the user. An
+      // edit records its actual next version. Final decisions sign the input.
+      const { digest: hash, ...recorded } = command.decision === 'edit' ? updated : item;
+      const snapshot = JSON.stringify(recorded);
+      if (hash !== digest(snapshot)) throw new Error('Invalid approval snapshot');
       db.prepare(`INSERT INTO runtime.approvals (id,item_id,decision,ts,actor,snapshot,digest,comment,version)
         VALUES (?,?,?,?,'user',?,?,?,?)`).run(randomUUID(), item.id, command.decision, ts, snapshot, hash,
         command.decision === 'return' ? command.patch : null, command.version);
       db.prepare(`INSERT INTO runtime.audit_log (ts,actor,action,target,fields) VALUES (?,'user',?,?,?)`)
         .run(ts, 'inbox.' + command.decision, item.id, JSON.stringify([item.runId, String(command.version), shown, hash]));
-      return get(item.id);
+      return updated;
     }).immediate();
   }
   function decideAndResume(raw: InboxDecision) {

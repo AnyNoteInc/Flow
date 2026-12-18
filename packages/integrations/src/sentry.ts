@@ -58,10 +58,9 @@ export function createSentryPoller(options: {
       if (stopped || asleep) return [...result];
       if (visited.has(page.next)) throw new Error('Sentry cursor cycle');
       visited.add(page.next);
-      for (const row of page.issues) {
-        const event = normalizeIssue(row);
-        if (event) result.add(options.publish(event));
-      }
+      // Normalize the full page before publishing its first event.
+      const events = page.issues.map(normalizeIssue);
+      for (const event of events) if (event) result.add(options.publish(event));
       // Commit last. A crash during delivery replays the page into the same unique event keys.
       options.cursor.save(cursor, page.next);
       if (!page.more) return [...result];
@@ -70,7 +69,11 @@ export function createSentryPoller(options: {
   }
   function poll(inject = false): Promise<string[]> {
     if (stopped || asleep) return Promise.resolve([]);
-    if (pending) return inject ? pending.then(() => poll(true)) : pending;
+    if (pending) {
+      if (!inject) return pending;
+      const retry = () => poll(true);
+      return pending.then(retry, retry);
+    }
     pending = collect(inject).finally(() => { pending = undefined; });
     return pending;
   }
