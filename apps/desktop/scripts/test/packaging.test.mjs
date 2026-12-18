@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -115,8 +116,8 @@ test('signed macOS builds require signed disk images, Hardened Runtime and only 
   verifyMacImages([...images, 'Flow-arm64.zip'], ['arm64', 'x64'], file =>
     verifyMacSignature(file, (program, args) => {
       assert.equal(program, '/usr/bin/codesign');
-      assert.deepEqual(args.slice(0, 2), ['--verify', '--strict']);
-      assert.match(args[2], /anchor apple generic.*1\.2\.840\.113635\.100\.6\.1\.13.*SIMULATED0/);
+      assert.deepEqual(args.slice(0, 3), ['--verify', '--strict', '--test-requirement']);
+      assert.match(args[3], /^=anchor apple generic.*1\.2\.840\.113635\.100\.6\.1\.13.*SIMULATED0/);
       calls.push(args.at(-1));
     }));
   assert.deepEqual(calls, images);
@@ -161,4 +162,21 @@ test('Turbo hashes bundle inputs and limits signing variables to the non-cacheab
 test('a frozen install explicitly declines the transitive n8n build scripts in the workspace', async () => {
   const { allowBuilds } = parse(await readFile('../../pnpm-workspace.yaml', 'utf8'));
   for (const name of ['cpu-features', 'isolated-vm', 'ssh2']) assert.equal(allowBuilds[name], false, name);
+});
+
+if (process.platform === 'darwin') test('real codesign rejects an intact ad-hoc DMG as a Developer ID release', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'flow-signature-'));
+  try {
+    const raw = join(folder, 'test.img');
+    const image = join(folder, 'Flow-arm64.dmg');
+    const opts = { timeout: 30_000, stdio: 'pipe' };
+    // Convert a blank file without mounting a volume or using a signing key.
+    await writeFile(raw, Buffer.alloc(256 * 1024));
+    execFileSync('/usr/bin/hdiutil', ['convert', raw, '-format', 'UDZO', '-o', image, '-quiet'], opts);
+    execFileSync('/usr/bin/codesign', ['--sign', '-', '--identifier', 'org.flow.test', image], opts);
+    execFileSync('/usr/bin/codesign', ['--verify', '--strict', image], opts);
+    assert.throws(() => verifyMacImages([image], ['arm64'], file =>
+      verifyMacSignature(file, (program, args) => execFileSync(program, args, opts))),
+    error => error.status === 3, 'The explicit signing requirement must reject an ad-hoc identity');
+  } finally { await rm(folder, { recursive: true, force: true }); }
 });

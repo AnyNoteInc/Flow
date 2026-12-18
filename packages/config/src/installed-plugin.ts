@@ -4,7 +4,13 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { computerPluginName, desktopBundles, type ComputerPluginName } from '@flow/shared';
 
-export const desktopRequirement = '=anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2" and identifier "com.openai.codex"';
+const desktopRequirement = '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' +
+  ' and certificate leaf[subject.OU] = "2DC432GLL2" and identifier "com.openai.codex"';
+
+// Both staging and cache validation must test the external requirement (-R).
+export function desktopSignatureArgs(bundle: string) {
+  return ['--verify', '--strict', '--test-requirement', desktopRequirement, bundle];
+}
 
 function ordinaryFile(path: string) {
   const stats = lstatSync(path);
@@ -78,7 +84,7 @@ function verifyComputerFiles(codex: string, prepared: boolean): ComputerPluginNa
         const source = exactChild(bundle, 'Contents/Resources/plugins/openai-bundled/plugins/' + name);
         const descriptor = JSON.parse(ordinaryFile(exactChild(source, '.codex-plugin/plugin.json')).toString('utf8'));
         if (descriptor.name !== name || !descriptor.version || (version && descriptor.version !== version)) continue;
-        execFileSync('/usr/bin/codesign', ['--verify', '--strict', '--requirement=' + desktopRequirement, bundle],
+        execFileSync('/usr/bin/codesign', desktopSignatureArgs(bundle),
           { timeout: 15_000, stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } });
         if (samePluginTree(source, copy) && (uninstalled || (cache && version && samePluginTree(source, join(cache, version))))) return name;
       } catch { /* Try the other approved desktop application. */ }

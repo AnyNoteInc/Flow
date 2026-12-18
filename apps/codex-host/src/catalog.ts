@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { desktopBundles, type ComputerPluginName } from '@flow/shared';
-import { catalogEntry, desktopRequirement, installedCache, verifiedComputerPlugin } from '@flow/config';
+import { catalogEntry, desktopSignatureArgs, installedCache, verifiedComputerPlugin } from '@flow/config';
 import { CodexError, marketplaceRoot } from '@flow/codex-client';
 
 const entry = z.object({
@@ -20,7 +20,7 @@ export async function signedCatalog() {
   for (const bundle of desktopBundles) {
     try {
       if (await realpath(bundle) !== bundle) continue;
-      await codesign('/usr/bin/codesign', ['--verify', '--strict', '--requirement=' + desktopRequirement, bundle], {
+      await codesign('/usr/bin/codesign', desktopSignatureArgs(bundle), {
         timeout: 35_000, env: { PATH: '/usr/bin:/bin' },
       });
       const root = join(bundle, 'Contents/Resources/plugins/openai-bundled');

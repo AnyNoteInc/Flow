@@ -154,5 +154,7 @@ export function verifyMacSignature(path, execute = execFileSync) {
   if (team && !/^[A-Z0-9]{10}$/.test(team)) throw new Error('Invalid Apple team ID');
   const requirement = '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' +
     (team ? ' and certificate leaf[subject.OU] = "' + team + '"' : '');
-  execute('/usr/bin/codesign', ['--verify', '--strict', '--requirement=' + requirement, path], { timeout: 120_000 });
+  // --requirements (-r) sets internal signing requirements. Only the
+  // external test (-R) enforces the requested publisher during verification.
+  execute('/usr/bin/codesign', ['--verify', '--strict', '--test-requirement', requirement, path], { timeout: 120_000 });
 }
