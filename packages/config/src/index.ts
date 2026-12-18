@@ -58,8 +58,8 @@ function scan(home: string, previous: ReadonlyMap<string, Loaded>) {
           if (dir === 'packages') pending.push(path);
           if (dir === 'skills') {
             // Even an empty scripts directory requires explicit review.
-            const scripts = lstatSync(join(home, path, 'scripts'), { throwIfNoEntry: false });
-            read(path + '/SKILL.md', Boolean(scripts));
+            const scripts = readdirSync(join(home, path)).some(name => name.toLowerCase() === 'scripts');
+            read(path + '/SKILL.md', scripts);
           }
         } else if (dir === 'agents' && path.endsWith('.md')) read(path);
         else if (dir === 'mcp' && path.endsWith('.toml')) read(path, true);
@@ -87,7 +87,7 @@ export function createConfigService(home: string, onChange: () => void) {
       const [root, name, file] = relative(home, path).split(sep);
       if (!root || root === 'AGENTS.md') return false;
       if (!sources.includes(root) || name?.startsWith('.')) return true;
-      return !!file && (root !== 'skills' || (file !== 'SKILL.md' && file !== 'scripts'));
+      return !!file && (root !== 'skills' || (!['skill.md', 'scripts'].includes(file.toLowerCase())));
     },
   });
 

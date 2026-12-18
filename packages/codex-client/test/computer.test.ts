@@ -71,3 +71,23 @@ it('rejects a plugin with the expected name but a different source', async () =>
   expect((await inspectComputerUse(rpc, '/flow')).installed).toBe(false);
   await rpc.close();
 });
+
+
+it('accepts canonical marketplace, plugin and installedRoot paths below a symlinked home parent', async () => {
+  const { mkdir, mkdtemp, realpath, rm, symlink } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const root = await mkdtemp(join(tmpdir(), 'flow-computer-test-'));
+  try {
+    const real = join(root, 'real');
+    await mkdir(join(real, 'codex'), { recursive: true });
+    await symlink(real, join(root, 'alias'), 'junction');
+    const home = join(root, 'alias/codex');
+    const transport = replayTransport(await realpath(home), 'test', { turns: [{ input: 'hi', answer: 'ok' }] });
+    const rpc = new RpcClient(transport, () => {}, () => {});
+    const result = await installComputerUse(rpc, home, {
+      action: 'install', prepare: async () => 'computer-use', verifyPrepared: () => true, verify: () => true,
+    });
+    expect(result).toMatchObject({ installed: true, enabled: true, mcpReady: true });
+    await rpc.close();
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

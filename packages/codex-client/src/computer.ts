@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { computerPluginName, type ComputerPlugin, type ComputerPluginName } from '@flow/shared';
 import { CodexError, type RpcClient } from './rpc.js';
@@ -12,13 +13,21 @@ export function marketplaceFile(home: string) {
   return join(marketplaceRoot(home), '.agents', 'plugins', 'marketplace.json');
 }
 
+// Only canonicalize the trusted profile prefix. Canonicalizing paths
+// reported by the server would also accept redirected plugin subdirectories.
+function catalogHomes(home: string) {
+  try { return [...new Set([home, realpathSync(home)])]; }
+  catch { return [home]; }
+}
+
 export async function inspectComputerUse(rpc: RpcClient, home: string, cwd?: string, discover = true): Promise<ComputerPlugin> {
   const { marketplaces } = await rpc.call('plugin/installed', { installSuggestionPluginNames: candidates }, 8000);
-  const official = marketplaces.find(item => item.name === catalog && item.path === marketplaceFile(home));
+  const homes = catalogHomes(home);
+  const official = marketplaces.find(item => item.name === catalog && homes.some(root => item.path === marketplaceFile(root)));
   const none = { installed: false, enabled: false, blocked: false, mcpReady: false };
   if (!official) return none;
   const plugins = candidates.map(name => official.plugins.find(item => item.name === name && item.id === name + '@' + catalog &&
-    item.source.type === 'local' && item.source.path === join(marketplaceRoot(home), 'plugins', name)));
+    item.source.type === 'local' && homes.some(root => item.source.path === join(marketplaceRoot(root), 'plugins', name))));
   const match = plugins.find(item => item?.installed && item.enabled) ??
     plugins.find(item => item?.installed) ?? plugins.find(Boolean);
   if (!match) return none;
@@ -68,7 +77,7 @@ export async function installComputerUse(rpc: RpcClient, home: string, command: 
     const root = marketplaceRoot(home);
     if (!command.verifyPrepared(name)) throw new CodexError('unauthorized');
     const added = await rpc.call('marketplace/add', { source: root });
-    if (added.installedRoot !== root) throw new CodexError('failed');
+    if (!catalogHomes(home).some(prefix => added.installedRoot === marketplaceRoot(prefix))) throw new CodexError('failed');
     const candidate = await inspectComputerUse(rpc, home, undefined, false);
     if (candidate.name !== name || candidate.blocked || !command.verifyPrepared(name)) throw new CodexError('unauthorized');
     await rpc.call('plugin/install', { marketplacePath: marketplaceFile(home), pluginName: name }, 60_000);

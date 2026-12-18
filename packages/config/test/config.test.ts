@@ -106,12 +106,12 @@ it('observes edits, keeps the last valid content, recovers and handles removal',
   expect(changed).toHaveBeenCalled();
 });
 
-it('withdraws a skill immediately when scripts appear', async () => {
+it.each(['scripts', 'Scripts', 'SCRIPTS'])('withdraws a skill immediately when %s appear', async folder => {
   const path = 'skills/support/SKILL.md';
   write(path, '---\nname: support\ndescription: Help\n---\nDescribe');
   service = createConfigService(home, changed);
   expect(service.get(path)).toBeDefined();
-  write('skills/support/scripts/task.sh', 'exit 1');
+  write('skills/support/' + folder + '/task.sh', 'exit 1');
   await waitFor(() => expect(service.report().pending).toContain(path));
   expect(service.get(path)).toBeUndefined();
 });

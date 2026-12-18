@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse, stringify } from 'smol-toml';
 import { stringify as yaml } from 'yaml';
@@ -32,8 +32,27 @@ function write(folder: string, name: string, content: string) {
     if (existing.size === Buffer.byteLength(content) && readFileSync(file, 'utf8') === content) return;
   }
   const temp = join(folder, '.' + randomUUID() + '.tmp');
-  writeFileSync(temp, content, { flag: 'wx', mode: 0o600 });
-  renameSync(temp, file);
+  const fd = openSync(temp, 'wx', 0o600);
+  try {
+    try { writeFileSync(fd, content); } finally { closeSync(fd); }
+    renameSync(temp, file);
+  } catch (error) {
+    try { unlinkSync(temp); } catch { /* The next managed scan retries cleanup. */ }
+    throw error;
+  }
+}
+
+// Only generated copies live here. Finder metadata and aborted writes must
+// not prevent startup. Never remove a directory or linked file as debris.
+function managedEntries(folder: string) {
+  return readdirSync(folder, { withFileTypes: true }).filter(entry => {
+    if (entry.name !== '.DS_Store' && !entry.name.endsWith('.tmp')) return true;
+    const file = join(folder, entry.name);
+    const info = lstatSync(file);
+    if (!info.isFile() || info.nlink !== 1) throw new Error('Небезопасный временный файл скилла.');
+    unlinkSync(file);
+    return false;
+  });
 }
 
 function syncInstructions(codex: string, sources?: Sources) {
@@ -62,17 +81,17 @@ function syncInstructions(codex: string, sources?: Sources) {
     const header = skillHeader.parse(parsed.header);
     const folder = join(managed, name);
     directory(folder);
-    if (readdirSync(folder).some(file => file !== 'SKILL.md')) throw new Error('Неизвестный файл скилла.');
+    if (managedEntries(folder).some(file => file.name !== 'SKILL.md')) throw new Error('Неизвестный файл скилла.');
     // Preserve the skill text, but do not propagate executable metadata or scripts.
     const front = yaml({ name: header.name, description: header.description });
     write(folder, 'SKILL.md', '---\n' + front + '---\n' + parsed.content + '\n');
     keep.add(name);
   }
-  for (const entry of readdirSync(managed, { withFileTypes: true })) {
+  for (const entry of managedEntries(managed)) {
     if (keep.has(entry.name)) continue;
     if (!entry.isDirectory()) throw new Error('Небезопасный путь к скиллу.');
     const folder = join(managed, entry.name);
-    const files = readdirSync(folder);
+    const files = managedEntries(folder).map(entry => entry.name);
     if (files.length) {
       const skill = join(folder, 'SKILL.md');
       if (files.length !== 1 || files[0] !== 'SKILL.md' || !lstatSync(skill).isFile()) {
@@ -90,14 +109,17 @@ function managedPlugin(codex: string) {
   const config = join(codex, 'config.toml');
   const name = verifiedComputerPlugin(codex);
   if (!name) return {};
-  const root = catalogRoot(codex);
+  const root = catalogRoot(realpathSync(codex));
   const current = lstatSync(config, { throwIfNoEntry: false });
   if (!current?.isFile() || current.nlink !== 1 || current.size > 1024 * 1024) return {};
-  const previous = parse(readFileSync(config, 'utf8'));
+  let previous;
+  try { previous = parse(readFileSync(config, 'utf8')); }
+  catch { return {}; }
   const markets = previous.marketplaces;
   if (!markets || typeof markets !== 'object' || !('openai-bundled' in markets)) return {};
   const source = markets['openai-bundled'];
-  if (!source || typeof source !== 'object' || !('source' in source) || source.source !== root) return {};
+  if (!source || typeof source !== 'object' || !('source' in source) ||
+      (source.source !== root && source.source !== catalogRoot(codex))) return {};
   const plugins: Record<string, { enabled: boolean }> = {};
   for (const key of [name + '@openai-bundled']) {
     const list = previous.plugins;
