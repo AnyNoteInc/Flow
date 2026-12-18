@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Check, Database, Laptop, Moon, Palette, Search, Sun } from 'lucide-react'
+import { Brain, Check, Database, FolderOpen, Laptop, Moon, Palette, Search, Sun, Trash2 } from 'lucide-react'
 import { Button, Card, Field } from '@flow/design-system'
-import type { FlowApi, RequestArgs, SettingsValues } from '@flow/shared'
+import type { AuthStatus, FlowApi, RequestArgs, SettingsValues } from '@flow/shared'
 import './settings.css'
 
-type Group = 'general' | 'data'
+type Group = 'general' | 'data' | 'memory'
 type Preferences = Record<Group, SettingsValues>
 type Update = RequestArgs<'settings.set'>
 
@@ -13,16 +13,17 @@ export function observeSettings(api: Pick<FlowApi, 'settings' | 'on'>,
   publish: (values: Preferences) => void, fail: () => void) {
   let active = true
   let ready = false
-  const state: Preferences = { general: {}, data: {} }
+  const state: Preferences = { general: {}, data: {}, memory: {} }
   const stop = api.on('settings.changed', ({ group, patch }) => {
-    if (group !== 'general' && group !== 'data') return
+    if (group !== 'general' && group !== 'data' && group !== 'memory') return
     state[group] = { ...state[group], ...patch }
     if (ready) publish({ ...state })
   })
-  Promise.all([api.settings.get('general'), api.settings.get('data')]).then(([general, data]) => {
+  Promise.all([api.settings.get('general'), api.settings.get('data'), api.settings.get('memory')]).then(([general, data, memory]) => {
     if (!active) return
     state.general = { ...general, ...state.general }
     state.data = { ...data, ...state.data }
+    state.memory = { ...memory, ...state.memory }
     ready = true
     publish({ ...state })
   }, () => { if (active) fail() })
@@ -54,6 +55,7 @@ export function usePreferences() {
 
 const sections = [
   { id: 'general', title: 'Общие', icon: Palette, terms: 'тема оформление светлая тёмная системная' },
+  { id: 'memory', title: 'Память', icon: Brain, terms: 'память чат запоминать лимиты codex' },
   { id: 'data', title: 'Данные и журналы', icon: Database, terms: 'уровень подробность срок хранение архив' },
 ] as const
 const themes = [
@@ -62,7 +64,7 @@ const themes = [
   { id: 'system', icon: Laptop, label: 'Системная' },
 ] as const
 
-export function Settings({ values, error, retry }: ReturnType<typeof usePreferences>) {
+export function Settings({ values, error, retry, account }: ReturnType<typeof usePreferences> & { account?: AuthStatus }) {
   const [selected, select] = useState<Group>('general')
   const [filter, setFilter] = useState('')
   const [status, setStatus] = useState<'idle' | 'pending' | 'saved' | 'failed'>('idle')
@@ -85,7 +87,19 @@ export function Settings({ values, error, retry }: ReturnType<typeof usePreferen
       setStatus('failed')
     }
   }
+  async function memoryAction(method: 'openFolder' | 'reset') {
+    if (!api || busy) return
+    setStatus('pending')
+    try {
+      await api.memory.codex[method]()
+      setStatus('idle')
+    } catch { setStatus('failed') }
+  }
   const retention = values.data.logRetentionDays ?? 30
+  const reserve = values.memory.memoryMinRemaining ?? 30
+  const smoke = account?.mode === 'smoke'
+  const available = account?.memoryAccess === 'ready'
+  const remember = available && values.memory.memoryEnabled === true
   return (
     <div className="preferences">
       <div className="preferences-groups">
@@ -117,6 +131,40 @@ export function Settings({ values, error, retry }: ReturnType<typeof usePreferen
                 </button>
               ))}</div>
             </fieldset>
+          )}
+          {section.id === 'memory' && (
+            <>
+              {!available && !smoke && <p className="memory-warning">{account?.memoryAccess === 'differentAccount'
+                ? 'Память этого профиля принадлежит другому аккаунту. Войдите через исходный аккаунт ChatGPT.'
+                : 'Для работы с памятью нужен подтверждённый аккаунт ChatGPT.'}</p>}
+              <label className="preference-row">
+                <span>Память Codex<small>{smoke ? 'В проверочном режиме память всегда выключена.' :
+                  'Применять память к новым чатам и запоминать завершённые разговоры. У процессов память всегда выключена.'}</small></span>
+                <input className="flow-switch" type="checkbox" role="switch" aria-label="Память Codex"
+                  disabled={busy || !available} checked={remember}
+                  onChange={event => void change('memory', { memoryEnabled: event.target.checked })} />
+              </label>
+              <label className="preference-row">
+                <span>Защита от внешних данных<small>Исключать из памяти чаты, в которых использовались веб-поиск или инструменты MCP.</small></span>
+                <input className="flow-switch" type="checkbox" role="switch" aria-label="Защита от внешних данных"
+                  disabled={busy || !remember} checked={values.memory.memoryDisableOnExternalContext !== false}
+                  onChange={event => void change('memory', { memoryDisableOnExternalContext: event.target.checked })} />
+              </label>
+              {remember && !values.memory.memoryDisableOnExternalContext &&
+                <p className="memory-warning">Содержимое писем, веб-страниц и ответов инструментов может попасть в память без проверки.</p>}
+              <label className="preference-row">
+                <span>Запас лимита<small>При меньшем остатке Codex отложит фоновое обновление памяти.</small></span>
+                <select aria-label="Запас лимита" disabled={busy || !remember} value={reserve}
+                  onChange={event => void change('memory', { memoryMinRemaining: Number(event.target.value) })}>
+                  {[...new Set([10, 20, 30, 40, 50, 75, reserve])].sort((a, b) => a - b).map(percent =>
+                    <option value={percent} key={percent}>{percent} %</option>)}
+                </select>
+              </label>
+              <div className="memory-actions">
+                <Button disabled={busy || !available} onClick={() => void memoryAction('openFolder')}><FolderOpen size={17} aria-hidden />Открыть папку</Button>
+                <Button disabled={busy || !available} onClick={() => void memoryAction('reset')}><Trash2 size={17} aria-hidden />Сбросить память Codex</Button>
+              </div>
+            </>
           )}
           {section.id === 'data' && (
             <>

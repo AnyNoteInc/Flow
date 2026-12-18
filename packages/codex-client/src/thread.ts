@@ -1,0 +1,47 @@
+import { realpathSync } from 'node:fs';
+import type { ThreadMemory } from '@flow/shared';
+import { CodexError, type RpcClient } from './rpc.js';
+
+export type ThreadKind = 'chat' | 'workflow' | 'smoke';
+
+export async function setThreadMemory(rpc: RpcClient, threadId: string, enabled: boolean) {
+  await rpc.call('thread/memoryMode/set', { threadId, mode: enabled ? 'enabled' : 'disabled' }, 5000);
+  if (!enabled) await ensureNoSummary(rpc, threadId);
+}
+
+async function ensureNoSummary(rpc: RpcClient, threadId: string) {
+  const { summary } = await rpc.call('thread/memory/read', { threadId }, 5000);
+  if (summary !== null) throw new CodexError('failed');
+}
+
+// A workflow may never inherit the user's chat setting. Apply overrides before
+// loading context, then explicitly disable learning before admitting any turn.
+export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind, memory?: ThreadMemory) {
+  const smoke = kind === 'smoke';
+  const enabled = kind === 'chat' && memory?.enabled === true;
+  const result = await rpc.call('thread/start', {
+    cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: smoke,
+    config: {
+      'web_search': 'disabled', 'features.apps': false, 'features.shell_tool': false,
+      'features.unified_exec': false, 'features.hooks': false, 'features.computer_use': false,
+      'features.plugins': false,
+      'features.memories': enabled,
+      'memories.use_memories': enabled,
+      'memories.generate_memories': enabled,
+      'memories.disable_on_external_context': !enabled || memory.disableOnExternalContext,
+      'memories.min_rate_limit_remaining_percent': memory?.minimumRemaining ?? 30,
+    },
+  });
+  const threadId = result.thread.id;
+  try {
+    if (realpathSync(result.cwd) !== realpathSync(cwd) ||
+        (smoke && result.instructionSources.length !== 0)) throw new CodexError('failed');
+    // Ephemeral threads reject all metadata writes, including memoryMode/set.
+    if (smoke) await ensureNoSummary(rpc, threadId);
+    else await setThreadMemory(rpc, threadId, enabled);
+    return { threadId, instructionSources: result.instructionSources };
+  } catch (error) {
+    await rpc.call('thread/unsubscribe', { threadId }, 2500).catch(() => {});
+    throw error;
+  }
+}

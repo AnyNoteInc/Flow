@@ -1,9 +1,12 @@
+import type { ThreadMemory } from '@flow/shared';
+import { createHash } from 'node:crypto';
+import { openThread, setThreadMemory } from './thread.js';
 import { realpathSync } from 'node:fs';
 import type { Notification } from './protocol.js';
 import { RpcClient, CodexError, type Transport } from './rpc.js';
 
 export type Login = 'apiKey' | 'chatgpt' | null;
-export interface Account { method: Login; pending: boolean; reset?: boolean }
+export interface Account { method: Login; pending: boolean; reset?: boolean; owner?: string }
 export interface SessionOptions {
   cwd: string;
   home: string;
@@ -50,13 +53,19 @@ export class CodexSession {
     const method = account?.type;
     const owner = method ? method + ':' + (userId ?? '') : undefined;
     const reset = !!this.owner && owner !== this.owner;
-    if (reset) this.invalidate();
+    if (reset) this.invalidate(true);
     this.owner = owner;
+    let status: Account;
     if (method === 'apiKey' || method === 'chatgpt') {
       this.loginId = undefined;
-      return { method, pending: false, ...(reset ? { reset } : {}) };
+      status = { method, pending: false };
+      if (method === 'chatgpt' && userId) status.owner = createHash('sha256').update('flow-memory:' + userId).digest('hex');
+    } else status = { method: null, pending: !!this.loginId };
+    if (reset) {
+      status.reset = true;
+      this.options.onAccount?.(status);
     }
-    return { method: null, pending: !!this.loginId };
+    return status;
   }
 
   async login(apiKey?: string) {
@@ -77,10 +86,42 @@ export class CodexSession {
       if (this.active.size || this.starting.size) throw new CodexError('busy');
       await this.rpc.call('account/logout', {});
     }
-    this.invalidate();
+    this.invalidate(true);
   }
 
-  async send(local: string, text: string): Promise<string> {
+  async setMemory(local: string, enabled: boolean) {
+    if (this.options.smoke) throw new CodexError('unauthorized');
+    const threadId = this.threads.get(local);
+    if (this.starting.has(local) || (threadId && this.active.has(threadId))) throw new CodexError('busy');
+    if (threadId) await setThreadMemory(this.rpc, threadId, enabled);
+  }
+
+  async resetMemory() {
+    if (this.options.smoke) throw new CodexError('unauthorized');
+    if (this.active.size || this.starting.size) throw new CodexError('busy');
+    const status = await this.account();
+    if (!status.method || status.reset) throw new CodexError('unauthorized');
+    await this.rpc.call('memory/reset', {});
+    const previous = [...this.threads.values()];
+    this.threads.clear();
+    try {
+      await Promise.all(previous.map(threadId => this.rpc.call('thread/unsubscribe', { threadId }, 5000)));
+    } catch {
+      await this.close();
+      this.options.onExit?.();
+    }
+  }
+
+  async release(local: string) {
+    const threadId = this.threads.get(local);
+    if (this.starting.has(local) || (threadId && this.active.has(threadId))) throw new CodexError('busy');
+    if (threadId) {
+      await this.rpc.call('thread/unsubscribe', { threadId }, 5000);
+      this.threads.delete(local);
+    }
+  }
+
+  async send(local: string, text: string, memory?: ThreadMemory): Promise<string> {
     if (this.starting.has(local) || this.active.has(this.threads.get(local) ?? '')) throw new CodexError('busy');
     const starting = new AbortController();
     this.starting.set(local, starting);
@@ -88,26 +129,17 @@ export class CodexSession {
       if (starting.signal.aborted) throw new CodexError('interrupted');
     }
     try {
-      if (!(await this.account()).method) throw new CodexError('unauthorized');
+      const account = await this.account();
+      if (!account.method || (this.options.smoke && account.method !== 'chatgpt')) throw new CodexError('unauthorized');
       checkCancelled();
       let thread = this.threads.get(local);
       if (!thread) {
-        const response = await this.rpc.call('thread/start', {
-          cwd: this.options.cwd, sandbox: 'read-only', approvalPolicy: 'never',
-          ephemeral: !!this.options.smoke,
-          config: {
-            'web_search': 'disabled', 'features.apps': false, 'features.shell_tool': false,
-            'features.unified_exec': false,
-            ...(this.options.smoke ? {
-              'features.memories': false, 'memories.use_memories': false, 'memories.generate_memories': false,
-              'features.computer_use': false, 'features.plugins': false, 'features.hooks': false,
-            } : {}),
-          },
-        });
-        checkCancelled();
-        if (realpathSync(response.cwd) !== realpathSync(this.options.cwd) ||
-            (this.options.smoke && response.instructionSources.length !== 0)) throw new CodexError('failed');
-        thread = response.thread.id;
+        const opened = await openThread(this.rpc, this.options.cwd, this.options.smoke ? 'smoke' : 'chat', memory);
+        if (starting.signal.aborted) {
+          await this.rpc.call('thread/unsubscribe', { threadId: opened.threadId }, 2500).catch(() => {});
+          checkCancelled();
+        }
+        thread = opened.threadId;
         this.threads.set(local, thread);
       }
       return this.runTurn(thread, text);
@@ -138,7 +170,10 @@ export class CodexSession {
       this.active.set(threadId, active);
       void this.rpc.call('turn/start', { threadId, input: [{ type: 'text', text, text_elements: [] }] })
         .then(({ turn }) => {
-          if (this.active.get(threadId) !== active) return;
+          if (this.active.get(threadId) !== active) {
+            void this.interrupt(threadId, turn.id).catch(() => {});
+            return;
+          }
           active.id = turn.id;
           for (const message of active.early.splice(0)) this.notify(message);
           if (active.cancel && this.active.has(threadId)) return this.interrupt(threadId, turn.id);
@@ -167,7 +202,7 @@ export class CodexSession {
         if (message.params.loginId && message.params.loginId !== this.loginId) return;
         this.loginId = undefined;
       }
-      void this.account().then(status => this.options.onAccount?.(status)).catch(() => {});
+      void this.account().then(status => { if (!status.reset) this.options.onAccount?.(status); }).catch(() => {});
       return;
     }
     const turn = this.active.get(message.params.threadId);
@@ -186,8 +221,13 @@ export class CodexSession {
     }
   }
 
-  private invalidate() {
+  private invalidate(detach = false) {
     for (const pending of this.starting.values()) pending.abort();
+    if (detach) for (const threadId of this.threads.values()) {
+      const turnId = this.active.get(threadId)?.id;
+      const stopped = turnId ? this.interrupt(threadId, turnId).catch(() => {}) : Promise.resolve();
+      void stopped.then(() => this.rpc.call('thread/unsubscribe', { threadId }, 5000)).catch(() => {});
+    }
     this.threads.clear();
     this.loginId = undefined;
     for (const turn of this.active.values()) turn.finish(new CodexError('offline'));

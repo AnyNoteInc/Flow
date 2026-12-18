@@ -54,7 +54,7 @@ export function App() {
           <h1>{route === messages ? 'Входящие' : route.label}</h1>
           {(route === inbox || route === messages) && <Inbox route={route} />}
           {route.id === 'logs' && <Logs />}
-          {route.id === 'settings' && <Settings {...preferences} />}
+          {route.id === 'settings' && <Settings {...preferences} account={account.account} />}
           {route.id === 'chat' && <Chat {...account} />}
           {route.id === 'connections' && <><CodexAccount {...account} /><ConfigPanel /></>}
         </div>

@@ -34,3 +34,5 @@
 }
 .codex-account summary { font-size: 14px; color: var(--link); cursor: pointer; }
 .codex-account details p { margin-top: 8px; overflow-wrap: anywhere; }
+.chat-shell header > div, .memory-toggle { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.memory-toggle { font-size: 14px; font-weight: 500; color: var(--secondary); gap: 8px; }

@@ -8,6 +8,7 @@ export interface ServerOptions {
   home: string;
   cwd: string;
   profile: string;
+  gatewayToken?: string;
 }
 
 export function stdioTransport(options: ServerOptions): Transport {
@@ -24,10 +25,13 @@ export function stdioTransport(options: ServerOptions): Transport {
   // Pass through the network environment, never developer credentials or CODEX_* overrides.
   const env: NodeJS.ProcessEnv = { HOME: profile, USERPROFILE: profile, CODEX_HOME: home,
     TMPDIR: join(profile, 'tmp'), TMP: join(profile, 'tmp'), TEMP: join(profile, 'tmp') };
+  if (options.gatewayToken) env.FLOW_GATEWAY_TOKEN = options.gatewayToken;
   for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'LANG', 'LC_ALL', 'HTTPS_PROXY', 'HTTP_PROXY',
     'NO_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS']) {
     if (process.env[key]) env[key] = process.env[key];
   }
+  const bypass = [env.NO_PROXY, process.env.no_proxy, '127.0.0.1', 'localhost', '::1'].filter(Boolean).join(',');
+  env.NO_PROXY = env.no_proxy = bypass;
   const child = spawn(binary, ['app-server', '--stdio', '--strict-config'], {
     cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
   });

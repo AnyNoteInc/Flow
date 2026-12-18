@@ -29,6 +29,27 @@ export const protocol = {
   },
   'account/login/cancel': { input: z.object({ loginId: id }), output: empty },
   'account/logout': { input: empty, output: empty },
+  'thread/memoryMode/set': {
+    input: z.strictObject({ threadId: id, mode: z.enum(['enabled', 'disabled']) }), output: empty,
+  },
+  'thread/memory/read': {
+    input: z.strictObject({ threadId: id }), output: z.object({ summary: z.string().nullable() }),
+  },
+  'thread/unsubscribe': {
+    input: z.strictObject({ threadId: id }),
+    output: z.object({ status: z.enum(['notLoaded', 'notSubscribed', 'unsubscribed']) }),
+  },
+  'memory/reset': { input: empty, output: empty },
+  'skills/list': {
+    input: z.strictObject({ cwds: z.array(id), forceReload: z.boolean() }),
+    output: z.object({ data: z.array(z.object({ skills: z.array(z.object({ name: id })) })) }),
+  },
+  'mcpServerStatus/list': {
+    input: z.strictObject({ threadId: id.optional(), serverName: id.optional(), cursor: id.optional() }),
+    output: z.object({ data: z.array(z.object({
+      name: id, pluginId: id.nullish(), runtimeStatus: id.nullish(), tools: z.record(id, z.unknown()).optional(),
+    })), nextCursor: id.nullish() }),
+  },
   'thread/start': {
     input: z.strictObject({
       cwd: id, sandbox: z.literal('read-only'), approvalPolicy: z.literal('never'),

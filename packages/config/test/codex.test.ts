@@ -1,0 +1,72 @@
+import {
+  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parse } from 'smol-toml';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createConfigService, memoryOwnership, prepareCodex, smokeHome } from '../src/index.js';
+
+let home: string;
+let sources: ReturnType<typeof createConfigService>;
+beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'flow-profile-')); });
+afterEach(async () => {
+  await sources?.close();
+  rmSync(home, { recursive: true, force: true });
+});
+
+it('uses only verified skills and removes a managed copy as soon as it starts requiring trust', async () => {
+  const source = join(home, 'skills/help');
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, 'SKILL.md'), '---\nname: help\ndescription: Help\ncommand: ignored\n---\nShow help');
+  writeFileSync(join(source, 'ignored.txt'), 'private');
+  sources = createConfigService(home, () => {});
+  const paths = prepareCodex(home, { sources, memory: { memoryEnabled: true }, gatewayPort: 8123 });
+  const copy = join(paths.home, 'skills/flow-managed/help/SKILL.md');
+  const profile = parse(readFileSync(join(paths.home, 'config.toml'), 'utf8'));
+  expect(profile).toMatchObject({
+    features: { memories: true, shell_tool: false },
+    memories: { disable_on_external_context: true, min_rate_limit_remaining_percent: 30 },
+    mcp_servers: { flow: { url: 'http://127.0.0.1:8123/mcp', bearer_token_env_var: 'FLOW_GATEWAY_TOKEN' } },
+  });
+  expect(readFileSync(copy, 'utf8')).toContain('Show help');
+  expect(readFileSync(copy, 'utf8')).not.toContain('command');
+  expect(existsSync(join(paths.home, 'skills/flow-managed/help/ignored.txt'))).toBe(false);
+  mkdirSync(join(source, 'scripts'));
+  await vi.waitFor(() => expect(sources.report().pending).toContain('skills/help/SKILL.md'), { timeout: 5000 });
+  prepareCodex(home, { sources });
+  expect(existsSync(copy)).toBe(false);
+  expect(existsSync(join(source, 'SKILL.md'))).toBe(true);
+});
+
+it('isolates the smoke test from live instructions, credentials, MCP and memory', () => {
+  sources = createConfigService(home, () => {});
+  const live = prepareCodex(home, { sources, memory: { memoryEnabled: true } });
+  const test = prepareCodex(smokeHome(home), { sources, gatewayPort: 1234, memory: { memoryEnabled: true }, smoke: true });
+  expect(test.home).not.toBe(live.home);
+  expect(existsSync(join(live.home, 'AGENTS.md'))).toBe(true);
+  expect(existsSync(join(test.home, 'AGENTS.md'))).toBe(false);
+  const data = parse(readFileSync(join(test.home, 'config.toml'), 'utf8'));
+  expect(data).toMatchObject({ features: { memories: false, plugins: false, computer_use: false },
+    memories: { generate_memories: false, use_memories: false, disable_on_external_context: true } });
+  expect(data.mcp_servers).toBeUndefined();
+});
+
+it('rejects an unsafe profile path before changing external files', () => {
+  sources = createConfigService(home, () => {});
+  const link = join(home, 'state/codex/skills');
+  symlinkSync(join(home, 'skills'), link, 'junction');
+  expect(() => prepareCodex(home, { sources })).toThrow();
+  expect(existsSync(join(home, 'skills/flow-managed'))).toBe(false);
+});
+
+it('binds the memory store to one account and declines missing or mismatched identities', () => {
+  prepareCodex(home);
+  const first = 'a'.repeat(64);
+  const second = 'b'.repeat(64);
+  expect(memoryOwnership(home, '')).toBe(false);
+  expect(memoryOwnership(home, first, true)).toBe(true);
+  expect(memoryOwnership(home, first)).toBe(true);
+  expect(memoryOwnership(home, second, true)).toBe(false);
+  expect(memoryOwnership(home, first)).toBe(true);
+});

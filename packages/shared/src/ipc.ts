@@ -10,11 +10,14 @@ const authStatus = z.strictObject({
   version: id.optional(),
   mode: z.enum(['live', 'replay', 'smoke']).optional(),
   pending: z.boolean().optional(),
+  memoryAccess: z.enum(['ready', 'unavailable', 'differentAccount']).optional(),
   online: z.boolean().optional(),
 });
 const chatState = z.strictObject({
   threadId: id,
   busy: z.boolean(),
+  memoryEnabled: z.boolean(),
+  memoryAvailable: z.boolean(),
   messages: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), text })).max(100),
   error: z.enum(['failed', 'interrupted', 'timeout', 'offline', 'unauthorized']).optional(),
 });
@@ -56,11 +59,13 @@ const settingsValues = z.strictObject({
   logRetentionDays: z.int().positive(),
   updateChannel: z.enum(['pilot', 'stable']),
   memoryEnabled: z.boolean(),
+  memoryDisableOnExternalContext: z.boolean(),
+  memoryMinRemaining: z.int().min(0).max(100),
 }).partial();
 const patches = {
   general: settingsValues.pick({ language: true, theme: true, notifications: true, launchAtLogin: true }),
   codex: settingsValues.pick({ slots: true }),
-  memory: settingsValues.pick({ memoryEnabled: true }),
+  memory: settingsValues.pick({ memoryEnabled: true, memoryDisableOnExternalContext: true, memoryMinRemaining: true }),
   data: settingsValues.pick({ logLevel: true, logRetentionDays: true }),
   updates: settingsValues.pick({ updateChannel: true }),
 };
@@ -77,7 +82,8 @@ export const settingsDefaults = {
   general: { language: 'ru', theme: 'light', notifications: true, launchAtLogin: false },
   codex: { slots: 1 },
   data: { logLevel: 'info', logRetentionDays: 30 },
-  memory: { memoryEnabled: true },
+  // TODO(open-question-3) Corporate use requires an explicit opt-in.
+  memory: { memoryEnabled: false, memoryDisableOnExternalContext: true, memoryMinRemaining: 30 },
   updates: { updateChannel: 'pilot' },
 } satisfies Partial<Record<z.infer<typeof settingsGroup>, z.infer<typeof settingsValues>>>;
 
@@ -168,6 +174,7 @@ export const requests = {
   'memory.codex.status': { args: none, result: memoryStatus },
   'memory.codex.setForThread': { args: z.tuple([id, z.boolean()]), result: done },
   'memory.codex.reset': { args: none, result: done },
+  'memory.codex.openFolder': { args: none, result: done },
   'memory.list': { args: z.tuple([memoryScope.optional()]), result: z.array(memoryEntry) },
   'memory.search': { args: z.tuple([text]), result: z.array(memoryEntry) },
   'memory.update': { args: z.tuple([id, text]), result: done },
@@ -185,6 +192,7 @@ export const requests = {
   'runs.cancel': { args: byId, result: done },
   'chat.send': { args: z.tuple([z.strictObject({ threadId: id, text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },
   'chat.state': { args: byId, result: chatState },
+  'chat.new': { args: none, result: done },
   'chat.cancel': { args: byId, result: done },
   'screen.takeover': { args: byId, result: done },
   'screen.release': { args: byId, result: done },

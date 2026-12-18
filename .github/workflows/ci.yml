@@ -44,6 +44,8 @@ jobs:
       - run: pnpm --filter @flow/shared run contract
       - run: pnpm --filter @flow/desktop run fetch:codex
       - run: pnpm --filter @flow/desktop run contract:codex
+      - run: pnpm turbo run build --filter=@flow/config --filter=@flow/codex-client --filter=@flow/mcp-gateway
+      - run: pnpm --filter @flow/desktop run probe:codex
 
   desktop:
     runs-on: macos-latest

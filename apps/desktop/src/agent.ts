@@ -2,49 +2,76 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, shell, utilityProcess } from 'electron';
-import { prepareCodex } from '@flow/config';
+import { prepareCodex, memoryOwnership, type createConfigService } from '@flow/config';
 import type { Redactor, SessionLogger } from '@flow/logging';
-import { hostMessage, hostRequest, smokePrompt, type HostRequest, type HostMessage,
-  type AuthStatus, type ChatState, type FlowEvents, type EventChannel } from '@flow/shared';
+import { hostMessage, hostRequest, smokePrompt, type HostMessage,
+  type AuthStatus, type ChatState, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
+import { manageMemory, type AgentCommand } from './agent-memory';
 import type { Handlers } from './gateway';
 import { loginUrl } from './oauth';
 import type { Vault } from './secrets';
 
 declare const CODEX_VERSION: string;
-type WithoutId<T> = T extends { id: string } ? Omit<T, 'id'> : never;
-type Command = WithoutId<HostRequest>;
 type Pending = (reply: HostMessage) => void;
 interface Options {
   home: string;
+  config: ReturnType<typeof createConfigService>;
+  readMemory: () => SettingsValues;
+  endpoint?: McpEndpoint;
   vault: Vault;
   logs: SessionLogger;
   redactor: Redactor;
   publish: <E extends EventChannel>(channel: E, data: FlowEvents[E]) => void;
 }
 
-export function startAgent({ home, vault, logs, redactor, publish }: Options) {
-  const paths = prepareCodex(home);
+export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint }: Options) {
   const requested = process.env.FLOW_CODEX_MODE;
   const mode = !app.isPackaged && (requested === 'replay' || requested === 'smoke') ? requested : 'live';
+  const smoke = mode === 'smoke';
+  let currentOwner: string | undefined;
+  function canUseMemory(claim = false) {
+    if (mode === 'replay') return true;
+    if (smoke || !currentOwner) return false;
+    try { return memoryOwnership(home, currentOwner, claim); } catch { return false; }
+  }
+  function effectiveMemory() {
+    const settings = readMemory();
+    return canUseMemory() ? settings : { ...settings, memoryEnabled: false };
+  }
+  function rebuild(memory: SettingsValues = effectiveMemory()) {
+    if (memory.memoryEnabled && !canUseMemory(true)) throw new Error('Память другого профиля недоступна.');
+    return prepareCodex(home, { sources: config, memory, gatewayPort: endpoint?.port, smoke });
+  }
+  const paths = rebuild();
   const binary = join(app.isPackaged ? process.resourcesPath : join(__dirname, '..', 'vendor'),
     'codex', 'bin', process.platform === 'win32' ? 'codex.exe' : 'codex');
   const offline: AuthStatus = { available: false, online: false, method: null, mode, version: CODEX_VERSION };
   let account = offline;
   let generation = 0;
-  const chat: ChatState = { threadId: 'main', busy: false, messages: [] };
+  const chat: ChatState = { threadId: 'main', busy: false, messages: [], memoryEnabled: false, memoryAvailable: false };
+  const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
+    publish: () => publish('chat.changed', chat), online: () => account.available && canUseMemory() });
+  memory.resetChat();
   const pending = new Map<string, Pending>();
   let worker: Electron.UtilityProcess | undefined;
   let closing = false;
   let restarts = 0;
   let scheduled: NodeJS.Timeout | undefined;
 
-  function updateAccount(value: AuthStatus, reset = false) {
-    if (reset || (account.available && (!value.available || value.method !== account.method))) {
+  function updateAccount(value: AuthStatus, reset = false, owner?: string) {
+    const changed = currentOwner !== owner;
+    currentOwner = owner;
+    if (changed) {
+      try { rebuild(); } catch {
+        currentOwner = undefined;
+        logs.log('error', 'profile.failed', 'Память профиля недоступна');
+      }
+    }
+    value = { ...value, memoryAccess: !value.available ? 'unavailable' : canUseMemory() ?
+      'ready' : currentOwner && !smoke ? 'differentAccount' : 'unavailable' };
+    if (changed || reset || (account.available && (!value.available || value.method !== account.method))) {
       generation++;
-      chat.messages = [];
-      chat.busy = false;
-      delete chat.error;
-      publish('chat.changed', chat);
+      memory.resetChat();
     }
     account = value;
     publish('auth.changed', account);
@@ -58,7 +85,7 @@ export function startAgent({ home, vault, logs, redactor, publish }: Options) {
     if (!result.success) return;
     const message = result.data;
     if (message.type === 'account') {
-      updateAccount({ ...offline, online: true, method: message.method, available: !!message.method, pending: message.pending }, message.reset);
+      updateAccount({ ...offline, online: true, method: message.method, available: !!message.method, pending: message.pending }, message.reset, message.owner);
     }
     if (message.type === 'restarted') {
       logs.log('warn', 'server.restarted', 'Сервер Codex перезапущен', { source: 'codex-host' });
@@ -73,7 +100,8 @@ export function startAgent({ home, vault, logs, redactor, publish }: Options) {
       HOME: paths.profile, USERPROFILE: paths.profile, CODEX_HOME: paths.home,
       FLOW_CODEX_MODE: mode, FLOW_CODEX_VERSION: CODEX_VERSION, FLOW_CODEX_BINARY: binary, FLOW_CHAT_CWD: paths.cwd,
     };
-    for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'LANG', 'LC_ALL', 'HTTPS_PROXY', 'HTTP_PROXY',
+    if (mode === 'live' && endpoint) env.FLOW_GATEWAY_TOKEN = endpoint.token;
+    for (const key of ['no_proxy', 'PATH', 'SystemRoot', 'WINDIR', 'LANG', 'LC_ALL', 'HTTPS_PROXY', 'HTTP_PROXY',
       'NO_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS']) {
       if (process.env[key]) env[key] = process.env[key];
     }
@@ -92,7 +120,7 @@ export function startAgent({ home, vault, logs, redactor, publish }: Options) {
     });
   }
 
-  async function invoke(command: Command, timeoutMs = 35_000): Promise<HostMessage> {
+  async function invoke(command: AgentCommand, timeoutMs = 35_000): Promise<HostMessage> {
     if (!closing) spawnHost();
     const child = worker;
     if (!child) return { type: 'fault', code: 'offline' };
@@ -134,9 +162,11 @@ export function startAgent({ home, vault, logs, redactor, publish }: Options) {
   }
 
   const handlers: Handlers = {
+    ...memory.handlers,
     'auth.status': status,
     'auth.signIn': async ({ method }) => {
       if (account.available || account.pending) return account;
+      if (smoke && method !== 'chatgpt') throw new Error('Для проверки нужен вход через ChatGPT.');
       const key = method === 'apiKey' && mode !== 'replay'
         ? await vault.resolve('${secret:openai}', new Set(['openai'])) : undefined;
       const reply = await invoke({ method: 'login', auth: method, apiKey: typeof key === 'string' ? key : undefined });
@@ -152,21 +182,21 @@ export function startAgent({ home, vault, logs, redactor, publish }: Options) {
       return account;
     },
     'auth.signOut': async () => {
-      if (chat.busy) throw new Error('Чат занят.');
+      if (chat.busy || memory.changing()) throw new Error('Чат занят.');
       const reply = await invoke({ method: 'logout' });
       if (reply.type !== 'account') throw new Error('Не удалось завершить сеанс.');
-      chat.messages = [];
-      delete chat.error;
-      publish('chat.changed', chat);
+      memory.resetChat();
       return account;
     },
     'chat.state': id => { ensureThread(id); return chat; },
     'chat.send': ({ threadId, text }) => {
       ensureThread(threadId);
-      if (chat.busy || !account.available) throw new Error('Чат недоступен.');
+      if (chat.busy || memory.changing() || !account.available) throw new Error('Чат недоступен.');
       const safe = redactor.text(text.trim(), 16_000);
       if (mode === 'smoke' && safe !== smokePrompt) throw new Error('Допустим только проверочный запрос.');
       if (safe !== text.trim()) throw new Error('Возможные секретные данные.');
+      if (!chat.messages.length) rebuild();
+      const policy = memory.forChat();
       chat.busy = true;
       delete chat.error;
       chat.messages = [...chat.messages.slice(-98), { role: 'user', text: safe }];
@@ -174,7 +204,7 @@ export function startAgent({ home, vault, logs, redactor, publish }: Options) {
       logs.log('info', 'turn.start', 'Сообщение передано Codex', { source: 'codex-host' });
       const started = generation;
       const settle = (reply: HostMessage) => { if (generation === started) finish(reply); };
-      void invoke({ method: 'send', threadId, text: safe }, 165_000).then(settle,
+      void invoke({ method: 'send', threadId, text: safe, memory: policy }, 205_000).then(settle,
         () => settle({ type: 'fault', code: 'offline' }));
       return null;
     },
@@ -193,5 +223,10 @@ export function startAgent({ home, vault, logs, redactor, publish }: Options) {
       worker?.kill();
     }
   }
-  return { handlers, status, close };
+  function gatewayLost() {
+    endpoint = undefined;
+    worker?.kill();
+    rebuild();
+  }
+  return { handlers, status, close, rebuild, saveMemory: memory.save, gatewayLost };
 }

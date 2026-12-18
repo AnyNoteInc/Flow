@@ -69,7 +69,7 @@ export function createHost(options: HostOptions) {
       const client = await connect();
       switch (request.method) {
         case 'login': {
-          if (request.auth === 'apiKey' && !request.apiKey) throw new CodexError('unauthorized');
+          if (request.auth === 'apiKey' && (options.smoke || !request.apiKey)) throw new CodexError('unauthorized');
           const url = await client.login(request.auth === 'apiKey' ? request.apiKey : undefined);
           if (url) return send({ id, type: 'loginUrl', url });
           break;
@@ -77,9 +77,18 @@ export function createHost(options: HostOptions) {
         case 'logout': await client.logout(); break;
         case 'send': {
           if (options.smoke && request.text !== smokePrompt) throw new CodexError('unauthorized');
-          const text = await client.send(request.threadId, request.text);
+          const text = await client.send(request.threadId, request.text, request.memory);
           return send({ id, type: 'answer', text });
         }
+        case 'memory':
+          await client.setMemory(request.threadId, request.enabled);
+          return send({ id, type: 'ok' });
+        case 'memoryReset':
+          await client.resetMemory();
+          return send({ id, type: 'ok' });
+        case 'newThread':
+          await client.release(request.threadId);
+          return send({ id, type: 'ok' });
         case 'cancel':
           await client.cancel(request.threadId);
           return send({ id, type: 'ok' });

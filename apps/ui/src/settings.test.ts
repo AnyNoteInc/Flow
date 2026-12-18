@@ -10,7 +10,7 @@ it('preserves live settings when an older IPC read resolves last', async () => {
   const ready = new Promise<SettingsValues>(done => { resolve = done })
   const api = {
     settings: {
-      get: (group: string) => group === 'general' ? ready : Promise.resolve({ logLevel: 'info' }),
+      get: (group: string) => group === 'general' ? ready : Promise.resolve(group === 'data' ? { logLevel: 'info' } : { memoryEnabled: false }),
     },
     on: (_event: string, callback: typeof receive) => { receive = callback; return stop },
   } as unknown as FlowApi
@@ -18,7 +18,7 @@ it('preserves live settings when an older IPC read resolves last', async () => {
   receive({ group: 'general', patch: { theme: 'dark' } })
   resolve({ theme: 'light', language: 'ru' })
   await vi.waitFor(() => expect(publish).toHaveBeenCalledWith({
-    general: { theme: 'dark', language: 'ru' }, data: { logLevel: 'info' },
+    general: { theme: 'dark', language: 'ru' }, data: { logLevel: 'info' }, memory: { memoryEnabled: false },
   }))
   close()
   expect(stop).toHaveBeenCalledOnce()

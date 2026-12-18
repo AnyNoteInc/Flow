@@ -2,11 +2,12 @@ import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, session, shell } from 'electron';
-import { createConfigService } from '@flow/config';
+import { createConfigService, smokeHome } from '@flow/config';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { openStorage, type Storage } from '@flow/db';
 import { events, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
+import { startMcp } from './mcp';
 import { startAgent } from './agent';
 import { createSystemVault } from './secrets';
 import { requestChannels } from './channels';
@@ -14,9 +15,11 @@ import { dispatch, type Handlers } from './gateway';
 import { isUiDocument, serveUi, uiResource, uiUrl } from './ui-protocol';
 
 let mainWindow: BrowserWindow | undefined;
-const home = resolve(process.env.FLOW_HOME || join(homedir(), '.flow'));
+const base = resolve(process.env.FLOW_HOME || join(homedir(), '.flow'));
+const home = !app.isPackaged && process.env.FLOW_CODEX_MODE === 'smoke' ? smokeHome(base) : base;
 let storage: Storage | undefined;
 let agent: ReturnType<typeof startAgent> | undefined;
+let gateway: Awaited<ReturnType<typeof startMcp>> | undefined;
 let dailyBackup: NodeJS.Timeout | undefined;
 let pendingBackup: Promise<void> | undefined;
 
@@ -29,6 +32,10 @@ function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
 
 const config = createConfigService(home, () => {
   const report = config.report();
+  try { agent?.rebuild(); } catch {
+    logs.log('error', 'profile.failed', 'Не удалось обновить профиль Codex');
+    report.errors.push({ path: 'state/codex', message: 'Не удалось обновить профиль Codex.' });
+  }
   publish('config.changed', report);
   logs.log(report.errors.length ? 'warn' : 'info', 'config.changed', 'Файлы настроек изменились', {
     data: { loaded: report.loaded.length, pending: report.pending.length, errors: report.errors.length },
@@ -58,8 +65,9 @@ function createHandlers(db: Storage): Handlers {
     'logs.list': filter => logs.list(filter),
     'logs.query': filter => logs.query(filter),
     'settings.get': group => db.getSettings(group),
-    'settings.set': (...args) => {
-      db.setSettings(...args);
+    'settings.set': async (...args) => {
+      if (args[0] === 'memory' && agent) await agent.saveMemory(args[1], () => db.setSettings(...args));
+      else db.setSettings(...args);
       if (args[0] === 'data') logs.configure(args[1]);
       logs.log('info', 'settings.changed', 'Настройки сохранены', {
         data: { group: args[0], fields: Object.keys(args[1]) },
@@ -126,7 +134,13 @@ app.whenReady().then(async () => {
   storage = db;
   logs.configure(db.getSettings('data'));
   logs.log('info', 'storage.ready', 'Базы данных готовы');
-  agent = startAgent({ home, logs, publish, redactor, vault });
+  if (app.isPackaged || process.env.FLOW_CODEX_MODE !== 'smoke') {
+    gateway = await startMcp(home, logs, redactor, () => {
+      try { agent?.gatewayLost(); } catch { logs.log('error', 'profile.failed', 'Не удалось отключить шлюз'); }
+    });
+  }
+  agent = startAgent({ home, logs, publish, redactor, vault, config,
+    readMemory: () => db.getSettings('memory'), endpoint: gateway?.endpoint });
   const handlers = { ...createHandlers(db), ...agent.handlers };
   dailyBackup = setInterval(() => {
     pendingBackup ??= db.backup()
@@ -169,6 +183,7 @@ app.once('before-quit', (event) => {
   event.preventDefault();
   clearInterval(dailyBackup);
   void Promise.allSettled([config.close(), pendingBackup, vault.drain(), agent?.close()]).then(async () => {
+    await gateway?.close();
     logs.log('info', 'core.stop', 'Сеанс завершён');
     await logs.close();
     storage?.close();

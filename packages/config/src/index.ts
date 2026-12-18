@@ -116,4 +116,4 @@ export function createConfigService(home: string, onChange: () => void) {
     },
   };
 }
-export { prepareCodex } from './codex.js';
+export { prepareCodex, chatMemory, memoryFolder, memoryOwnership, smokeHome } from './codex.js';

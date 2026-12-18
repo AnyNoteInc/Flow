@@ -3,17 +3,37 @@ import { z } from 'zod';
 // Private messages over Electron's utilityProcess port. Never exposed by preload.
 const id = z.string().min(1).max(256);
 const method = z.enum(['chatgpt', 'apiKey']);
+export const threadMemory = z.strictObject({
+  enabled: z.boolean(),
+  disableOnExternalContext: z.boolean(),
+  minimumRemaining: z.int().min(0).max(100),
+});
+export type ThreadMemory = z.infer<typeof threadMemory>;
+export const mcpEndpoint = z.strictObject({
+  port: z.int().min(1).max(65535),
+  token: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type McpEndpoint = z.infer<typeof mcpEndpoint>;
+export const gatewayMessage = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('ready'), endpoint: mcpEndpoint }),
+  z.strictObject({ type: z.literal('denied') }),
+  z.strictObject({ type: z.literal('error') }),
+]);
 export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('status') }),
   z.strictObject({ id, method: z.literal('login'), auth: method, apiKey: z.string().min(1).optional() }),
   z.strictObject({ id, method: z.literal('logout') }),
-  z.strictObject({ id, method: z.literal('send'), threadId: id, text: z.string().min(1).max(16_000) }),
+  z.strictObject({ id, method: z.literal('send'), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
+  z.strictObject({ id, method: z.literal('memory'), threadId: id, enabled: z.boolean() }),
+  z.strictObject({ id, method: z.literal('memoryReset') }),
+  z.strictObject({ id, method: z.literal('newThread'), threadId: id }),
   z.strictObject({ id, method: z.literal('cancel'), threadId: id }),
   z.strictObject({ id, method: z.literal('shutdown') }),
 ]);
 
 export const hostMessage = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('account'), id: id.optional(), method: method.nullable(), pending: z.boolean(), reset: z.boolean().optional() }),
+  z.strictObject({ type: z.literal('account'), id: id.optional(), method: method.nullable(), pending: z.boolean(),
+    reset: z.boolean().optional(), owner: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
   z.strictObject({ type: z.literal('loginUrl'), id, url: z.url({ protocol: /^https$/ }) }),
   z.strictObject({ type: z.literal('answer'), id, text: z.string().min(1).max(256_000) }),
   z.strictObject({ type: z.literal('ok'), id }),

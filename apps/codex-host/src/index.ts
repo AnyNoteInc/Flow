@@ -18,6 +18,7 @@ const settings = z.object({
   CODEX_HOME: z.string().min(1),
   HOME: z.string().min(1),
   FLOW_CHAT_CWD: z.string().min(1),
+  FLOW_GATEWAY_TOKEN: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 }).parse(process.env);
 const version = settings.FLOW_CODEX_VERSION;
 const home = settings.CODEX_HOME;
@@ -27,6 +28,7 @@ const host = createHost({
   post: message => port.postMessage(message),
   transport: () => settings.FLOW_CODEX_MODE === 'replay'
     ? replayTransport(home, version, JSON.parse(readFileSync(join(__dirname, 'replay.json'), 'utf8')))
-    : stdioTransport({ home, cwd, binary: settings.FLOW_CODEX_BINARY, profile: settings.HOME }),
+    : stdioTransport({ home, cwd, binary: settings.FLOW_CODEX_BINARY, profile: settings.HOME,
+      gatewayToken: settings.FLOW_CODEX_MODE === 'live' ? settings.FLOW_GATEWAY_TOKEN : undefined }),
 });
 port.on('message', ({ data }) => { void host.handle(data); });

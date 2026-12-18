@@ -9,3 +9,4 @@ minimumReleaseAgeExclude:
   - electron@45.8.2
   - playwright-core@1.66.1
   - playwright@1.66.1
+  - "@modelcontextprotocol/sdk@1.32.3"

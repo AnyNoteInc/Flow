@@ -30,6 +30,10 @@ export function replayTransport(home: string, version: string, fixture: unknown)
           account = params.type === 'apiKey' ? 'apiKey' : 'chatgpt';
           return respond({ type: 'apiKey' });
         case 'account/logout': account = null; return respond({});
+        case 'thread/memory/read': return respond({ summary: null });
+        case 'thread/unsubscribe': return respond({ status: 'unsubscribed' });
+        case 'mcpServerStatus/list': return respond({ data: [] });
+        case 'skills/list': return respond({ data: [{ skills: [] }] });
         case 'thread/start': return respond({ thread: { id: randomUUID() }, model: 'replay', cwd: params.cwd,
           sandbox: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });
         case 'turn/start': {

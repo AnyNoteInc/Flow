@@ -14,7 +14,8 @@
     "build:release": "node scripts/build.mjs --rebuild-sqlite",
     "fetch:codex": "node scripts/fetch-codex.mjs",
     "contract:codex": "node scripts/fetch-codex.mjs --contract",
-    "set-api-key": "electron . --store-api-key"
+    "set-api-key": "electron . --store-api-key",
+    "probe:codex": "node scripts/probe-codex.mjs"
   },
   "dependencies": {
     "@flow/ui": "workspace:*",

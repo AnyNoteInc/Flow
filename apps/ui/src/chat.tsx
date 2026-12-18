@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Bot, CheckCircle2, CircleAlert, ExternalLink, MessageSquare, Square } from 'lucide-react'
+import { ArrowUp, Bot, CheckCircle2, CircleAlert, ExternalLink, MessageSquare, Square, SquarePen } from 'lucide-react'
 import { Button, Card, Chip } from '@flow/design-system'
 import { smokePrompt, type AuthStatus, type ChatState } from '@flow/shared'
 import './chat.css'
@@ -67,12 +67,12 @@ export function CodexAccount({ account, failed, working, run }: AccountControl) 
                 <Button variant="primary" disabled={working} onClick={() => void run('chatgpt')}>
                   {replay ? 'Подключить запись' : 'Войти через ChatGPT'}<ExternalLink size={16} aria-hidden />
                 </Button>
-                {!replay && <Button disabled={working} onClick={() => void run('apiKey')}>Использовать сохранённый ключ API</Button>}
+                {account.mode === 'live' && <Button disabled={working} onClick={() => void run('apiKey')}>Использовать сохранённый ключ API</Button>}
               </>
             ) : null}
             {(!account?.online || pending) && <Button disabled={working} onClick={() => void run('refresh')}>Проверить снова</Button>}
           </div>
-          {!connected && !pending && !replay && account?.online && <details>
+          {!connected && !pending && account?.mode === 'live' && account.online && <details>
             <summary>Как сохранить ключ API</summary>
             <p>Закройте приложение и запустите <code>pnpm --filter @flow/desktop run set-api-key</code> в терминале проекта с тем же FLOW_HOME. Ввод ключа скрыт. После сохранения откройте «Поток» снова.</p>
           </details>}
@@ -96,6 +96,8 @@ export function Chat({ account }: AccountControl) {
   const [draft, setDraft] = useState('')
   const [failure, setFailure] = useState(false)
   const [sending, setSending] = useState(false)
+  const [changing, setChanging] = useState(false)
+  const [changeError, setChangeError] = useState(false)
   const bottom = useRef<HTMLDivElement>(null)
   const api = window.flow
   useEffect(() => {
@@ -115,8 +117,21 @@ export function Chat({ account }: AccountControl) {
     <a href="#/connections">Перейти к подключениям</a>
   </Card>
 
+  async function updateConversation(enable?: boolean) {
+    if (!api || changing || sending || state?.busy) return
+    setChanging(true)
+    setChangeError(false)
+    try {
+      if (enable === undefined) {
+        await api.chat.new()
+        setDraft('')
+        setFailure(false)
+      } else await api.memory.codex.setForThread('main', enable)
+    } catch { setChangeError(true) }
+    finally { setChanging(false) }
+  }
   async function send() {
-    if (!api || !draft.trim() || state?.busy || sending) return
+    if (!api || !draft.trim() || state?.busy || sending || changing) return
     setSending(true)
     setFailure(false)
     try {
@@ -129,7 +144,22 @@ export function Chat({ account }: AccountControl) {
   const replay = account.mode === 'replay'
   return (
     <Card className="chat-shell">
-      <header><h2>Codex</h2><Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : account.method === 'chatgpt' ? 'ChatGPT' : 'Ключ API'}</Chip></header>
+      <header>
+        <div><h2>Codex</h2><Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : account.method === 'chatgpt' ? 'ChatGPT' : 'Ключ API'}</Chip></div>
+        <div>
+          {!smoke && <label className="memory-toggle" title={state?.memoryAvailable ?
+            'Изменение применяется к этому чату. Ранее загруженный контекст сохранится до начала нового чата.' :
+            'Включите память в настройках, чтобы использовать её в новых чатах.'}>
+            Память
+            <input className="flow-switch" type="checkbox" role="switch" aria-label="Память этого чата"
+              checked={state?.memoryEnabled === true} disabled={!state?.memoryAvailable || changing || sending || state.busy}
+              onChange={event => void updateConversation(event.target.checked)} />
+          </label>}
+          <Button disabled={!state?.messages.length || state.busy || changing || sending} onClick={() => void updateConversation()}>
+            <SquarePen size={16} aria-hidden />Новый чат
+          </Button>
+        </div>
+      </header>
       <div className="chat-content" role="log" aria-label="Сообщения чата">
         {!state?.messages.length && <div className="chat-empty">
           <MessageSquare size={34} aria-hidden />
@@ -146,13 +176,14 @@ export function Chat({ account }: AccountControl) {
             <strong>{message.role === 'user' ? 'Вы' : 'Codex'}</strong>
             <p>{message.text}</p>
           </article>)}
+        {changeError && <p role="alert">Не удалось изменить настройки чата. Повторите попытку.</p>}
         {state?.busy && <p className="waiting" role="status">Codex готовит ответ…</p>}
         {state?.error && <p role="alert">{replay && state.error === 'failed' ?
           'Этого сообщения нет в записи. Попробуйте «Проверка связи».' : errors[state.error]}</p>}
         <div ref={bottom} />
       </div>
       <form className="composer" onSubmit={event => { event.preventDefault(); void send() }}>
-        <textarea aria-label="Сообщение" placeholder="Введите сообщение…" rows={3} value={draft} maxLength={4096}
+        <textarea aria-label="Сообщение" placeholder="Введите сообщение…" rows={3} value={draft} maxLength={16000}
           readOnly={smoke} disabled={sending} onChange={event => setDraft(event.target.value)}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -165,7 +196,7 @@ export function Chat({ account }: AccountControl) {
           {state?.busy ? <Button type="button" onClick={() => { void api?.chat.cancel('main').catch(() => setFailure(true)) }}>
             <Square size={14} aria-hidden />Остановить
           </Button> :
-            <Button type="submit" variant="primary" disabled={!draft.trim() || sending || !state} aria-label="Отправить сообщение">
+            <Button type="submit" variant="primary" disabled={!draft.trim() || sending || changing || !state} aria-label="Отправить сообщение">
               <ArrowUp size={19} aria-hidden />Отправить
             </Button>}
         </div>

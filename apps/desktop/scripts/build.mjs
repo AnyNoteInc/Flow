@@ -6,7 +6,10 @@ import { build } from 'esbuild';
 // A sandboxed preload can require Electron, but cannot import local modules.
 await rm('dist', { recursive: true, force: true });
 await build({
-  entryPoints: { index: 'src/index.ts', preload: 'src/preload.ts', 'codex-host': '../codex-host/dist/index.js' },
+  entryPoints: {
+    index: 'src/index.ts', preload: 'src/preload.ts',
+    'codex-host': '../codex-host/dist/index.js', 'mcp-gateway': '../mcp-gateway/dist/index.js',
+  },
   define: { CODEX_VERSION: JSON.stringify(JSON.parse(await readFile('../../versions.json', 'utf8')).codex) },
   outdir: 'dist',
   outExtension: { '.js': '.cjs' },

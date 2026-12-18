@@ -174,3 +174,18 @@ kbd {
   --error: #ff9999;
 }
 :root[data-theme="dark"] .flow-button[data-variant="primary"] { color: #fff; }
+
+.flow-switch {
+  appearance: none; flex: none; width: 40px; height: 24px; border: none; margin: 0;
+  border-radius: 999px; background: var(--muted); cursor: pointer; padding: 3px;
+}
+.flow-switch::before {
+  content: ''; display: block; height: 18px; width: 18px; border-radius: 50%; background: white;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%);
+}
+.flow-switch:checked { background: var(--accent); }
+.flow-switch:checked::before { transform: translateX(16px); }
+.flow-switch:disabled { opacity: .5; cursor: default; }
+@media (prefers-reduced-motion: no-preference) {
+  .flow-switch::before { transition: transform 120ms ease; }
+}
