@@ -4,11 +4,11 @@ import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pruneEvidence } from '@flow/screen';
 import type { Storage } from '@flow/db';
-import { settingsDefaults, type RequestResult } from '@flow/shared';
+import { settingsDefaults, type BackupEntry, type RequestResult } from '@flow/shared';
 import type { Handlers } from './gateway';
 
 const files = ['runtime.db', 'runtime.db-wal', 'runtime.db-shm', 'runtime.db-journal'];
-const folders = ['runs', 'browser', 'codex', 'codex-profile', 'n8n'];
+const folders = ['runs', 'browser', 'codex', 'codex-profile', 'n8n', 'mail'];
 
 export function temporaryProfile(home: string) {
   const path = realpathSync(home);
@@ -74,7 +74,11 @@ export function backupSeal(home: string, path: string) {
 }
 
 export function maintenance(home: string, db: Storage, simulated: boolean, confirm: () => Promise<boolean>,
-  close: () => void, failure: () => void) {
+  close: () => void, failure: () => void, restore?: {
+    owner(generation: number): string | undefined;
+    session(): string | undefined;
+    confirm(copy: BackupEntry): Promise<boolean>;
+  }) {
   const allowed = simulated && temporaryProfile(home);
   let pending: Promise<unknown> | undefined;
   let cleaning: Promise<void> = Promise.resolve();
@@ -85,7 +89,30 @@ export function maintenance(home: string, db: Storage, simulated: boolean, confi
     pending = action;
     return action;
   }
+  function verifiedOwner(generation: number) {
+    const owner = restore?.owner(generation);
+    return allowed && owner && db.memory(owner).bound() && restore?.session() ? owner : undefined;
+  }
   const handlers: Handlers = {
+    'settings.backups': ({ generation }) => db.restoreChoices(!!verifiedOwner(generation)),
+    'settings.restore': ({ generation, ref }) => exclusive(async (): Promise<RequestResult<'settings.restore'>> => {
+      const owner = verifiedOwner(generation);
+      const session = restore?.session();
+      if (!owner || !restore || !session) throw new Error('Recovery unavailable');
+      const selected = db.restoreChoices(true).entries.find(row => row.path === ref.path && row.digest === ref.digest);
+      if (!selected) throw new Error('Missing recovery receipt');
+      const check = () => {
+        if (verifiedOwner(generation) !== owner || restore.session() !== session || !temporaryProfile(home) ||
+            db.verifyCopy(ref.path) !== ref.digest) throw new Error('Changed recovery context');
+      };
+      if (!await restore.confirm(selected)) return { confirmed: false };
+      check();
+      const backup = await db.snapshot('before-restore');
+      check();
+      commit = db.prepareRestore(ref, backup);
+      close();
+      return { confirmed: true, backup };
+    }),
     'settings.storage': () => {
       const data = { ...settingsDefaults.data, ...db.getSettings('data') };
       return { resetAvailable: allowed, ...db.backups(), workspace: data.workspace, runRetentionDays: data.runRetentionDays };
@@ -96,6 +123,7 @@ export function maintenance(home: string, db: Storage, simulated: boolean, confi
       if (!await confirm()) return { confirmed: false };
       const reset = plan(home);
       const backup = await db.snapshot('before-reset');
+      db.verifyCopy(backup);
       const seal = backupSeal(home, backup);
       commit = () => {
         if (seal !== backupSeal(home, backup)) throw new Error('Snapshot missing');

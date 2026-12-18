@@ -1,0 +1,149 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Database from 'better-sqlite3';
+import { defaultProcessMemory, standardLimits } from '@flow/shared';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { openStorage, type Storage } from '../src/index.js';
+
+let db: Storage, home: string, dir: string, now: number;
+const owner = 'f'.repeat(64);
+const day = 86_400_000;
+const open = () => openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../migrations'), now: () => now });
+const read = (path: string) => readFileSync(join(home, path));
+const entry = (path: string) => {
+  const result = db.restoreChoices(true).entries.find(item => item.path === path)!;
+  return { path, digest: result.digest };
+};
+
+beforeEach(async () => {
+  now = Date.parse('2026-12-01T09:00Z');
+  home = mkdtempSync(join(tmpdir(), 'flow-daily-'));
+  dir = join(home, 'backups');
+  mkdirSync(join(home, 'state'));
+  mkdirSync(dir);
+  db = await open();
+  db.memory(owner).claim();
+});
+afterEach(() => { vi.restoreAllMocks(); db.close(); rmSync(home, { recursive: true, force: true }); });
+
+it('rotates only seven verified UTC days, preserves manual copies and does not delete unrelated files', async () => {
+  const manual = await db.snapshot('manual');
+  const personal = join(dir, 'flow-2001-01-01.db');
+  writeFileSync(personal, 'belongs to someone else');
+  for (let i = 0; i < 10; i++) {
+    db.setSettings('codex', { slots: i + 1 });
+    await Promise.all([db.backup(), db.backup()]);
+    now += day;
+  }
+  const choices = db.restoreChoices(true);
+  expect(choices.entries.map(row => row.path)).toContain(manual);
+  expect(choices.entries.filter(row => row.path.startsWith('backups/flow-'))).toHaveLength(7);
+  expect(choices.entries[0]?.path).toBe('backups/flow-2026-12-10.db');
+  expect(existsSync(join(dir, 'flow-2026-12-03.db'))).toBe(false);
+  expect(readFileSync(personal, 'utf8')).toBe('belongs to someone else');
+});
+
+it('does not count broken receipts against retention and regenerates a corrupted daily snapshot without overwriting it', async () => {
+  for (let i = 0; i < 7; i++) { await db.backup(); now += day; }
+  const choices = db.restoreChoices(true).entries;
+  const first = choices.at(-1)!;
+  for (const copy of choices.slice(0, -1)) writeFileSync(join(home, copy.path), 'broken');
+  await db.backup();
+  const eighth = db.restoreChoices(true).entries[0]!;
+  writeFileSync(join(home, eighth.path), 'other');
+  await db.backup();
+  expect(read(eighth.path).toString()).toBe('other');
+  const latest = db.restoreChoices(true).entries;
+  expect(latest).toHaveLength(2);
+  expect(latest.at(-1)).toEqual(first);
+  expect(latest[0]?.path).toMatch(/2026-12-08-/);
+});
+
+it('restores final WAL settings after close, retaining last-minute revocations and compatible project roots', async () => {
+  db.setSettings('general', { theme: 'dark' });
+  db.setSettings('codex', { slots: 4 });
+  db.memory(owner).configure({ ...defaultProcessMemory, automatic: ['workflow'] });
+  const chosen = entry(await db.snapshot('manual'));
+  expect(existsSync(join(home, 'flow.db-wal'))).toBe(true);
+  db.setSettings('general', { theme: 'light' });
+  db.setSettings('codex', { slots: 2 });
+  const project = { id: 'catalog-api', source: 'clone' as const };
+  db.repos.save({ ...project, remote: 'https://gitlab.invalid/store/catalog-api.git', defaultBranch: 'main',
+    setup: '', test: '', perimeter: true, enabled: true, links: {}, agents: [], workflows: [] }, null, db.access.epoch());
+  const root = { ...project, workspace: 'workspace' as const, identity: owner, metadata: '1'.repeat(64), commit: '1'.repeat(40) };
+  db.repos.beginBinding(root, randomUUID());
+  db.repos.bind(root);
+  const before = await db.snapshot('before-restore');
+  const recover = db.prepareRestore(chosen, before);
+  expect(recover).toThrow(/Close current/);
+  db.permissions.set('chat', 'watch_create', 'deny');
+  db.setSettings('memory', { memoryEnabled: false });
+  db.setSettings('watches', { watchLimits: { ...standardLimits, semantic: false } });
+  db.memory(owner).configure({ ...defaultProcessMemory, automatic: [], cleanup: false });
+  const epoch = db.access.epoch();
+  db.close();
+  recover();
+  expect(() => recover()).toThrow();
+  expect(readdirSync(home).filter(name => name.endsWith('.tmp'))).toEqual([]);
+  db = await open();
+  expect(db.getSettings('general').theme).toBe('dark');
+  expect(db.getSettings('codex').slots).toBe(4);
+  expect(db.permissions.policy('chat', 'watch_create')).toBe('deny');
+  expect(db.access.epoch()).toBeGreaterThan(epoch);
+  expect(db.getSettings('memory').memoryEnabled).toBe(false);
+  expect(db.getSettings('watches').watchLimits?.semantic).toBe(false);
+  expect(db.memory(owner).settings()).toMatchObject({ automatic: [], cleanup: false });
+  expect(db.repos.binding(project.id, 'workspace', 'clone')).toMatchObject(root);
+  expect(entry(before).digest).toHaveLength(64);
+  expect(entry(chosen.path)).toEqual(chosen);
+});
+
+it.each(['digest', 'unregistered', 'hardlink', 'symlink', 'wal', 'late', 'final', 'prior', 'active', 'audit'])(
+  'keeps the working database on an unsafe restore · %s', async cause => {
+    db.setSettings('general', { theme: 'dark' });
+    const selected = entry(await db.snapshot('manual'));
+    db.setSettings('general', { theme: 'light' });
+    const safety = await db.snapshot('before-restore');
+    const target = join(home, selected.path);
+    if (cause === 'digest') selected.digest = '1'.repeat(64);
+    if (cause === 'unregistered') {
+      selected.path = 'backups/manual-' + randomUUID() + '.db';
+      writeFileSync(join(home, selected.path), readFileSync(target));
+    }
+    if (cause === 'hardlink') linkSync(target, join(dir, 'other'));
+    if (cause === 'symlink') { rmSync(target); symlinkSync(join(home, safety), target); }
+    if (cause === 'wal') writeFileSync(target + '-wal', 'unexpected');
+    if (cause === 'audit') {
+      const side = new Database(join(home, 'state/runtime.db'));
+      try { side.exec("CREATE TRIGGER refuse BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'unavailable'); END;"); }
+      finally { side.close(); }
+    }
+    if (['late', 'final', 'prior', 'active'].includes(cause)) {
+      const recover = db.prepareRestore(selected, safety);
+      db.close();
+      const previous = read('flow.db');
+      if (cause === 'late') writeFileSync(target, 'replaced');
+      if (cause === 'active') writeFileSync(join(home, 'flow.db-wal'), 'hold');
+      if (cause === 'final' || cause === 'prior') {
+        const finish = Database.prototype.close;
+        vi.spyOn(Database.prototype, 'close').mockImplementation(function (this: Database.Database) {
+          const path = this.name;
+          const result = finish.call(this);
+          if (path.includes('flow.db.restore-')) {
+            const mutate = cause === 'final' ? path : join(home, readdirSync(home)
+              .find(name => name.startsWith('flow.db.restore-') && name.endsWith('.tmp') && join(home, name) !== path)!);
+            writeFileSync(mutate, Buffer.alloc(readFileSync(mutate).length));
+          }
+          return result;
+        });
+      }
+      expect(recover).toThrow();
+      expect(read('flow.db')).toEqual(previous);
+      if (cause === 'active') rmSync(join(home, 'flow.db-wal'));
+      vi.restoreAllMocks();
+      db = await open();
+    } else expect(() => db.prepareRestore(selected, safety)).toThrow();
+    expect(db.getSettings('general').theme).toBe('light');
+  });

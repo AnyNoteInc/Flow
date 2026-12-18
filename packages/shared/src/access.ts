@@ -31,7 +31,16 @@ export const accessSettings = z.strictObject({
     permitted: z.boolean(), online: z.boolean(), effectiveMinutes: pollMinutes,
   })).max(3),
 });
-export const backupFile = z.string().regex(/^backups\/(?:manual|before-reset|before-import)-[a-f0-9-]{36}\.db$/);
+export const backupFile = z.string().regex(/^backups\/(?:manual|before-reset|before-import|before-restore)-[a-f0-9-]{36}\.db$/);
+export const restorePath = z.union([backupFile, z.string().regex(/^backups\/flow-\d{4}-\d{2}-\d{2}(?:-[a-f0-9-]{36})?\.db$/)]);
+export const backupRef = z.strictObject({ path: restorePath, digest: z.string().regex(/^[a-f0-9]{64}$/) });
+export const backupEntry = backupRef.extend({ createdAt: z.iso.datetime(), bytes: z.int().positive() });
+export const backupList = z.strictObject({
+  available: z.boolean(), daily: z.int().positive(), entries: z.array(backupEntry).max(100),
+});
+export type BackupRef = z.infer<typeof backupRef>;
+export type BackupEntry = z.infer<typeof backupEntry>;
+export type BackupList = z.infer<typeof backupList>;
 export const resetResult = z.discriminatedUnion('confirmed', [
   z.strictObject({ confirmed: z.literal(false) }),
   z.strictObject({ confirmed: z.literal(true), backup: backupFile }),

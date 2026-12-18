@@ -73,3 +73,25 @@ it.each(['backup', 'directory'])('retains state after a %s substitution between 
   expect(existsSync(join(home, 'state/runtime.db'))).toBe(true);
   expect(existsSync(join(home, 'state/runs'))).toBe(true);
 });
+
+it('does not schedule restoration after an account change or for a non-test context', async () => {
+  const owner = 'a'.repeat(64);
+  db.memory(owner).claim();
+  let session = 'first';
+  const options = {
+    owner: () => owner, session: () => session,
+    confirm: vi.fn(async () => { session = 'second'; return true; }),
+  };
+  const test = maintenance(home, db, true, async () => true, close, vi.fn(), options);
+  await test.handlers['settings.backup']!();
+  const generation = 0;
+  const { path, digest } = (await test.handlers['settings.backups']!({ generation })).entries[0]!;
+  const input = { generation, ref: { path, digest } };
+  await expect(test.handlers['settings.restore']!(input)).rejects.toThrow();
+  expect(options.confirm).toHaveBeenCalledOnce();
+  const outside = maintenance(home, db, false, async () => true, close, vi.fn(), options);
+  expect(await outside.handlers['settings.backups']!({ generation })).toMatchObject({ entries: [], available: false });
+  await expect(outside.handlers['settings.restore']!(input)).rejects.toThrow();
+  expect(close).not.toHaveBeenCalled();
+  expect(test.resetting()).toBe(false);
+});

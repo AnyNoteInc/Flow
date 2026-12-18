@@ -122,11 +122,12 @@ export function settingsTransfer({ home, db, account, external, redactor, runtim
         if (!await services.confirm(selected.preview)) return { confirmed: false };
         verify();
         const backup = await db.snapshot('before-import');
+        db.verifyCopy(backup);
         const seal = backupSeal(home, backup);
         const { value, plan } = verify();
         let committed = false;
         await services.prepare(value, plan.groups, () => {
-          if (committed || seal !== backupSeal(home, backup)) throw new Error('Changed backup');
+          if (committed || seal !== backupSeal(home, backup) || !db.verifyCopy(backup)) throw new Error('Changed backup');
           const checkedPlan = verify().plan;
           checkedPlan.commit(choice.digest);
           committed = true;

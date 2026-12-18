@@ -6,7 +6,7 @@ import { mailCard, mailDecision, mailState } from './mail.ts';
 import { profileQuery, profileRead, profileAction, profileSave, profileDirectory, profileCard, profileRow } from './profiles.ts';
 import { teamList, teamAction, material } from './packages.ts';
 import { processMemorySettings, memoryPreferences, configureMemory, memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
-import { standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
+import { backupList, backupRef, standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
 import { presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
@@ -302,6 +302,8 @@ export const requests = {
   'settings.editAccess': { args: z.tuple([accessEdit]), result: accessSettings },
   'settings.storage': { args: none, result: storageSummary },
   'settings.backup': { args: none, result: backupFile },
+  'settings.backups': { args: z.tuple([memorySession]), result: backupList },
+  'settings.restore': { args: z.tuple([memorySession.extend({ ref: backupRef })]), result: resetResult },
   'settings.reset': { args: none, result: resetResult },
   'settings.system': { args: none, result: systemSettings },
   'settings.preview': { args: z.tuple([systemPreview]), result: previewResult },

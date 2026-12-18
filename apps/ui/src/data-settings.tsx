@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@flow/design-system'
 import { standardLimits, type StorageSummary, type WatchLimits } from '@flow/shared'
 import { Switch, type SettingProps } from './profile-settings'
+import { RecoverySettings } from './recovery-settings'
 import { ImportSettings } from './import-settings'
 import { Database, Trash2 } from './icons'
 
@@ -96,9 +97,10 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
         'Последняя копия · ' + new Date(info.lastBackup).toLocaleString('ru-RU') + ' · Всего ' + info.backups}</small></span>
       <Button disabled={busy || pending} variant="tonal" onClick={() => void run('backup')}><Database size={17} />Создать копию</Button>
     </div>
+    <RecoverySettings key={attempt} api={api} disabled={busy || pending} />
     <div className="preference-note">
       <strong>Сброс временного состояния</strong>
-      <p>{info?.resetAvailable ? 'После подтверждения проверим копию настроек и закроем приложение. Прогоны, чаты, память Codex и решения удалятся. Файлы процессов и журналы сохранятся.' :
+      <p>{info?.resetAvailable ? 'После подтверждения проверим копию настроек и закроем приложение. Удалятся прогоны, чаты, учебная почта, память Codex, кандидаты и статистика использования. Заметки Markdown, настройки, файлы процессов и журналы сохранятся.' :
         'Сброс доступен только в отдельном временном тестовом профиле.'}</p>
       <Button className="reset-state" disabled={!info?.resetAvailable || busy || pending} variant="text"
         onClick={() => void run('reset')}><Trash2 size={17} />Сбросить состояние</Button>

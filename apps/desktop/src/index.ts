@@ -310,14 +310,27 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       if (shutdown.exiting() || !mainWindow) return false;
       const { response } = await dialog.showMessageBox(mainWindow, {
         type: 'warning', message: 'Сбросить временное состояние «Потока»?',
-        detail: 'Остановим прогоны и закроем приложение. Удалятся история чатов, прогоны, решения, снимки и локальная память Codex. Настройки, файлы процессов, журналы и резервная копия сохранятся.',
+        detail: 'Остановим прогоны и закроем приложение. Удалятся история чатов, прогоны, предложения, решения, учебная почта, снимки и память Codex. Настройки, Markdown в memory/, процессы, журналы и резервная копия сохранятся.',
         buttons: ['Отмена', 'Сбросить и закрыть'], defaultId: 0, cancelId: 0,
       });
       return response === 1 && !shutdown.exiting();
     }, () => {
-      logs.log('info', 'storage.reset', 'Подтверждён сброс временного состояния');
+      logs.log('info', 'storage.shutdown', 'Подтверждено обслуживание при закрытии');
       setTimeout(() => app.quit(), 250);
-    }, () => logs.log('warn', 'storage.retention.failed', 'Не удалось очистить устаревшие снимки'));
+    }, () => logs.log('warn', 'storage.retention.failed', 'Не удалось очистить устаревшие снимки'), {
+      owner: generation => agent?.owner(generation),
+      session: () => shutdown.exiting() ? undefined : agent?.sessionId(),
+      async confirm(copy) {
+        if (!mainWindow || shutdown.exiting()) return false;
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: 'warning', message: 'Восстановить настройки и закрыть «Поток»?',
+          detail: 'Копия от ' + new Date(copy.createdAt).toLocaleString('ru-RU') + ' · ' + copy.path +
+            '. Остановим прогоны и сохраним текущую базу. Права, подключения, настройки памяти, доверие, наблюдения, правила и расписания останутся текущими. Тексты Markdown останутся без изменений.',
+          buttons: ['Отмена', 'Восстановить и закрыть'], defaultId: 0, cancelId: 0,
+        });
+        return response === 1 && !shutdown.exiting();
+      },
+    });
     logs.configure(db.getSettings('data'));
     logs.attachIndex(db.logs);
     logs.log('info', 'storage.ready', 'Базы данных готовы');

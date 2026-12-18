@@ -6,7 +6,8 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import {
   digest, executionMode, type ExecutionMode, maxLogRetentionDays, maxProcessSlots, requests, connectorCursor, sourceKind, type SourceKind, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
 } from '@flow/shared';
-import { backup, backupReport, verifiedBackup, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
+import { recoveryStore } from './backups.js';
+import { type BackupPurpose, backup, backupReport, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
 import { createDeliveryStore, type AuthorizeDelivery } from './delivery.js';
 import { createInboxStore } from './inbox.js';
 import { commandStore } from './commands.js';
@@ -46,11 +47,13 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
   try {
     const runtime = openFile(runtimeFile, options.nativeBinding);
     let identity;
+    let migrating = false;
     try {
       identity = checkDatabasePath(runtimeFile);
       const configPlan = migrationPlan(flow, join(options.migrationsFolder, 'flow'));
       const runtimePlan = migrationPlan(runtime, join(options.migrationsFolder, 'runtime'));
-      if (existing) await backup(flow, backupFolder, configPlan.pending || runtimePlan.pending);
+      migrating = configPlan.pending || runtimePlan.pending;
+      if (existing && migrating) await backup(flow, backupFolder, true);
       if (runtimePlan.pending) runtimePlan.apply();
       if (configPlan.pending) configPlan.apply();
     } finally {
@@ -70,6 +73,8 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
     if (flow.prepare("SELECT 1 FROM runtime.sqlite_master WHERE type='table' AND name='activity_source'").get()) {
       flow.prepare('INSERT OR REPLACE INTO runtime.activity_source(singleton,mode) VALUES(1,?)').run(mode);
     }
+    const recovery = recoveryStore(home, flow, options);
+    if (existing && !migrating) await recovery.daily();
     const db = drizzle(flow);
     const audit = flow.prepare(
       'INSERT INTO runtime.audit_log (ts, actor, action, target, fields) VALUES (?, ?, ?, ?, ?)',
@@ -151,10 +156,11 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
       runs, inbox, deliveries, permissions, repos: repositoryStore(flow), access: accessStore(flow, permissions), publications, commands: commandStore(flow, mode, publications.rights), graphs: graphHistory(flow, mode),
       cursor, sentry: cursor('sentry'),
 
-      backup: () => backup(flow, backupFolder, false),
+      backup: recovery.daily,
+      restoreChoices: recovery.list, prepareRestore: recovery.prepare, verifyCopy: recovery.verifyCopy,
       backups: () => backupReport(backupFolder),
-      async snapshot(purpose: 'manual' | 'before-reset' | 'before-import') {
-        const path = await verifiedBackup(flow, backupFolder, purpose, options.nativeBinding);
+      async snapshot(purpose: BackupPurpose) {
+        const path = await recovery.snapshot(purpose);
         audit.run(Date.now(), 'user', 'storage.backup', purpose, '[]');
         return path;
       },

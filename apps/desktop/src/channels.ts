@@ -15,6 +15,8 @@ export const requestChannels = [
   'settings.editAccess',
   'settings.storage',
   'settings.backup',
+  'settings.backups',
+  'settings.restore',
   'settings.reset',
   'settings.system',
   'settings.preview',

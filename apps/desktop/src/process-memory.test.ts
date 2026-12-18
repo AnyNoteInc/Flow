@@ -247,3 +247,24 @@ it('checks the complete receipt for a rule on every read, including after a file
     .replace('workflow: engine-check', 'agent: developer'));
   expect(flow.library.list().items[0]!.entry.confirmedBy).toBe('file');
 });
+
+it('rebuilds search after runtime reset without treating missing usage data as inactivity', async () => {
+  const first = fixture().session();
+  await first.suggest({ origin, text, generation });
+  const { id, version, digest } = first.cards()[0]!;
+  first.decide({ id, version, digest, decision: 'approve' });
+  const [item] = first.library.list().items;
+  const ref = { id: item!.entry.id, revision: item!.revision };
+  first.index.record([{ ...ref, thread: randomUUID(), run: randomUUID() }]);
+  expect(first.index.get(ref.id).lastUsed).not.toBeNull();
+  await first.suggest({ origin, text: 'Черновая заметка.', generation });
+  expect(first.cards()).toHaveLength(1);
+  db.close();
+  rmSync(join(home, 'state', 'runtime.db'));
+  db = await openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
+  const next = fixture().session();
+  expect(next.cards()).toEqual([]);
+  const result = next.library.list('Сроки');
+  expect(result.items).toHaveLength(1);
+  expect(result.items[0]).toMatchObject({ entry: { id: ref.id, text }, lastUsed: null, lastRun: null });
+});

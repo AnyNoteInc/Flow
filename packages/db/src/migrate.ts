@@ -1,5 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { lstatSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstatSync, readFileSync, readdirSync, renameSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
@@ -9,6 +9,7 @@ import { readMigrationFiles } from 'drizzle-orm/migrator';
 export interface DatabaseOptions {
   migrationsFolder: string;
   nativeBinding?: string;
+  now?: () => number;
 }
 
 export function checkDirectory(path: string) {
@@ -88,7 +89,7 @@ export function backupReport(folder: string) {
   let newest = 0;
   let backups = 0;
   for (const file of readdirSync(folder)) {
-    if (!/^(?:flow|before-migration|manual|before-reset|before-import)-[a-f0-9-]+\.db$/.test(file)) continue;
+    if (!/^(?:flow|before-migration|manual|before-reset|before-import|before-restore)-[a-f0-9-]+\.db$/.test(file)) continue;
     const info = regularFile(join(folder, file));
     if (info?.size) {
       backups++;
@@ -99,14 +100,18 @@ export function backupReport(folder: string) {
 }
 
 // A reset must not accept yesterday's daily backup or a partial file.
-export async function verifiedBackup(db: Database.Database, folder: string, purpose: 'manual' | 'before-reset' | 'before-import', nativeBinding?: string) {
-  if (purpose !== 'manual' && purpose !== 'before-reset' && purpose !== 'before-import') throw new Error('Unknown backup');
+export type BackupPurpose = 'manual' | 'before-reset' | 'before-import' | 'before-restore';
+export async function verifiedBackup(db: Database.Database, folder: string, purpose: BackupPurpose | 'daily',
+  nativeBinding?: string, time = Date.now()) {
+  if (!['manual', 'before-reset', 'before-import', 'before-restore', 'daily'].includes(purpose)) throw new Error('Unknown backup');
   function check() {
     checkDirectory(dirname(folder));
     checkDirectory(folder);
   }
   check();
-  const name = purpose + '-' + randomUUID() + '.db';
+  const base = 'flow-' + new Date(time).toISOString().slice(0, 10);
+  const name = purpose === 'daily' ? base + (regularFile(join(folder, base + '.db')) ? '-' + randomUUID() : '') + '.db' :
+    purpose + '-' + randomUUID() + '.db';
   const destination = join(folder, name);
   const temporary = join(folder, '.' + randomUUID() + '.tmp');
   try {
@@ -115,10 +120,11 @@ export async function verifiedBackup(db: Database.Database, folder: string, purp
     check();
     const identity = checkDatabasePath(temporary);
     if (!identity?.size) throw new Error('Empty backup');
-    const reader = new Database(temporary, { readonly: true, fileMustExist: true, nativeBinding });
+    const reader = new Database(temporary, { fileMustExist: true, nativeBinding });
     try {
       reader.pragma('trusted_schema = OFF');
-      if (reader.pragma('integrity_check', { simple: true }) !== 'ok' ||
+      if (reader.pragma('journal_mode=DELETE', { simple: true }) !== 'delete' ||
+          reader.pragma('integrity_check', { simple: true }) !== 'ok' ||
           reader.prepare('PRAGMA foreign_key_check').get() ||
           !reader.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").get() ||
           reader.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='runs'").get())
@@ -128,8 +134,14 @@ export async function verifiedBackup(db: Database.Database, folder: string, purp
     const verified = checkDatabasePath(temporary);
     if (verified?.dev !== identity.dev || verified.ino !== identity.ino || verified.size !== identity.size || checkDatabasePath(destination))
       throw new Error('Backup changed during verification');
+    const content = readFileSync(temporary);
+    const digest = createHash('sha256').update(content).digest('hex');
+    check();
+    const latest = checkDatabasePath(temporary);
+    if (latest?.dev !== verified.dev || latest.ino !== verified.ino || latest.mtimeMs !== verified.mtimeMs ||
+        latest.size !== content.length || checkDatabasePath(destination)) throw new Error('Copy modified before publication');
     renameSync(temporary, destination);
-    return 'backups/' + name;
+    return { path: 'backups/' + name, digest, bytes: content.length };
   } finally {
     check();
     for (const suffix of ['', '-wal', '-shm']) if (regularFile(temporary + suffix)) unlinkSync(temporary + suffix);
