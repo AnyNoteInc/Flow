@@ -1,6 +1,6 @@
 import { chatRoutes, type ChatServices } from './conversations';
 import type { ToolAuthority } from '@flow/mcp';
-import type { WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply } from '@flow/shared';
+import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -26,13 +26,14 @@ interface Options {
   endpoint?: McpEndpoint;
   tools?: ToolAuthority;
   conversations?: ChatServices;
+  watchSession?: () => void;
   vault: Vault;
   logs: SessionLogger;
   redactor: Redactor;
   publish: <E extends EventChannel>(channel: E, data: FlowEvents[E]) => void;
 }
 
-export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint, tools, conversations }: Options) {
+export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint, tools, conversations, watchSession }: Options) {
   const requested = process.env.FLOW_CODEX_MODE;
   const mode = QA_REPLAY ? 'replay' : !app.isPackaged && (requested === 'replay' || requested === 'smoke') ? requested : 'live';
   const smoke = mode === 'smoke';
@@ -116,6 +117,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       logs.log('info', 'codex.ready', 'Соединение с сервером Codex установлено', { source: 'codex-host' });
     }
     account = value;
+    if (changed || reset) watchSession?.();
     publish('auth.changed', account);
   }
   function disconnect() {
@@ -287,7 +289,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (closing || changingAuth || chat.busy || helping.size || memory.changing() || computer.installing()) throw new Error('Чат занят.');
     changingAuth = true;
     try { return await action(); }
-    finally { changingAuth = false; }
+    finally { changingAuth = false; watchSession?.(); }
   }
   const handlers: Handlers = {
     ...computer.handlers,
@@ -423,6 +425,28 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       return { text: result.text, links: result.links ?? [] };
     } finally { helping.delete(id); }
   }
+  function owner(expected?: number) {
+    if (closing || changingAuth || mode !== 'replay' || !hostSession || !account.available || (expected !== undefined && expected !== generation))
+      return;
+    return currentOwner;
+  }
+  async function checkWatch(user: string, input: WatchCheck, signal: AbortSignal) {
+    const session = hostSession;
+    if (owner() !== user || !session || changingAuth || redactor.containsSecret(JSON.stringify(input))) throw new Error('Watch disabled');
+    const threadId = randomUUID();
+    signal.throwIfAborted();
+    const abort = () => { void invoke({ method: 'cancel', threadId }, 4000).catch(() => {}); };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      const reply = await invoke({ method: 'watchCheck', input, threadId, session }, 20_000);
+      signal.throwIfAborted();
+      if (session !== hostSession || owner() !== user || reply.type !== 'watchVerdict') {
+        abort();
+        throw new Error('Watch check failed');
+      }
+      return reply.verdict;
+    } finally { signal.removeEventListener('abort', abort); }
+  }
   async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string }) {
     if (mode !== 'replay' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Graph agent disabled');
     signal.throwIfAborted();
@@ -463,5 +487,5 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       },
     };
   };
-  return { handlers, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, checkWatch, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

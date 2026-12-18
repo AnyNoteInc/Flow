@@ -76,6 +76,7 @@ export const requestChannels = [
   'schedules.preview',
   'schedules.control',
   'watches.list',
+  'watches.hits',
   'watches.create',
   'watches.update',
   'watches.cancel',
@@ -106,5 +107,6 @@ export const eventChannels = [
   'inbox.changed',
   'agent.screen',
   'connector.status',
+  'watches.changed',
   'watch.hit',
 ] as const;

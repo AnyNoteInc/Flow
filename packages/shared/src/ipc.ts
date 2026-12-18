@@ -1,3 +1,4 @@
+import { watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
 import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyItem } from './conversations.ts';
 import { z } from 'zod';
@@ -238,16 +239,8 @@ const workflow = z.strictObject({
   state: z.enum(['loading', 'active', 'lastValid', 'unavailable', 'invalid', 'offline']),
 });
 export type WorkflowSummary = z.infer<typeof workflow>;
-const watchInput = z.strictObject({
-  source: id,
-  target: text,
-  condition: text,
-  expiresAt: timestamp.optional(),
-});
-const watch = watchInput.extend({
-  id,
-  status: z.enum(['waiting', 'triggered', 'expired', 'denied']),
-});
+const watchSession = z.strictObject({ generation: z.int().nonnegative() });
+
 const namedItem = z.strictObject({ id, name: text });
 
 // Arguments travel as tuples. A command returning Promise<void> sends null on the wire.
@@ -336,10 +329,11 @@ export const requests = {
   'schedules.preview': { args: z.tuple([scheduleTrigger]), result: scheduleDates },
   'schedules.save': { args: z.tuple([triggerInput]), result: versionedWorkflow },
   'schedules.control': { args: z.tuple([scheduleControl]), result: done },
-  'watches.list': { args: none, result: z.array(watch) },
-  'watches.create': { args: z.tuple([watchInput]), result: created },
-  'watches.update': { args: z.tuple([id, watchInput.partial()]), result: done },
-  'watches.cancel': { args: byId, result: done },
+  'watches.list': { args: z.tuple([watchSession]), result: z.array(watchView) },
+  'watches.hits': { args: z.tuple([watchSession]), result: z.array(watchHit) },
+  'watches.create': { args: z.tuple([watchSession.extend({ input: watchInput, runId: z.uuid().optional() })]), result: watchView },
+  'watches.update': { args: z.tuple([watchSession.extend({ id: z.uuid(), patch: watchPatch })]), result: watchView },
+  'watches.cancel': { args: z.tuple([watchSession.extend(watchRef.shape)]), result: done },
   'repos.add': {
     args: z.tuple([z.strictObject({ remote: text, defaultBranch: text, perimeter: z.boolean() })]),
     result: created,
@@ -371,6 +365,7 @@ export const events = {
   'inbox.changed': inboxItem,
   'agent.screen': screenView,
   'connector.status': z.strictObject({ id, status: z.enum(['online', 'offline', 'error']) }),
+  'watches.changed': z.strictObject({}),
   'watch.hit': z.strictObject({ watchId: id, expired: z.boolean() }),
 };
 

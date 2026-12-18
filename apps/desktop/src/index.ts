@@ -245,12 +245,13 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     }
     if (shutdown.exiting()) return;
     agent = startAgent({ home, logs, publish, redactor, vault, config,
+      watchSession: () => processes?.watchSession(),
       conversations: replay ? { history: db.chats, targets: () => processes?.targets() ?? [],
         disconnect: () => processes?.closeChatRuns(),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) } : undefined,
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint });
     processes = await createProcesses(db, logs, publish, redactor, home, agent.workflow, agent.computerStatus, agent.openReplay,
-      agent.graphAgent, () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft);
+      agent.graphAgent, () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent);
     if (shutdown.exiting()) return;
     engine = startEngine({
       home, logs, vault, ...processes.engine,

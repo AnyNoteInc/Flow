@@ -915,6 +915,9 @@ importers:
 
   packages/watch:
     dependencies:
+      '@flow/db':
+        specifier: workspace:*
+        version: link:../db
       '@flow/shared':
         specifier: workspace:*
         version: link:../shared

@@ -13,17 +13,18 @@
     "build": "tsc",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run src"
   },
   "dependencies": {
+    "@flow/db": "workspace:*",
     "@flow/shared": "workspace:*"
   },
   "devDependencies": {
-    "@flow/tsconfig": "workspace:*",
     "@flow/eslint-config": "workspace:*",
-    "typescript": "6.0.3",
+    "@flow/tsconfig": "workspace:*",
+    "@types/node": "24.19.5",
     "eslint": "10.17.0",
-    "vitest": "5.1.2",
-    "@types/node": "24.19.5"
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
   }
 }

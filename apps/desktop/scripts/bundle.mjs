@@ -1,16 +1,24 @@
 import { createHash } from 'node:crypto';
-import { cp, mkdir, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { updateBase } from './installer.mjs';
 
 export async function bundle(outdir, { replayOnly = false, includeReplay = false, updates = '' } = {}) {
-  const [versions, launcher, transcript, chat, question] = await Promise.all([
+  const fixtures = [
+    ['TEST_TRANSCRIPT', 'workflow', 'workflow-replay.json'],
+    ['TEST_CHAT', 'chat', 'replay.json'],
+    ['TEST_QUESTION', 'question', 'question-replay.json'],
+    ['TEST_WATCH', 'watch', 'watch-replay.json'],
+  ];
+  const [versions, launcher, recordings] = await Promise.all([
     readFile('../../versions.json', 'utf8'), readFile('../../packages/engine/runtime/launcher.cjs', 'utf8'),
-    includeReplay ? readFile('../codex-host/test/fixtures/workflow.json') : undefined,
-    includeReplay ? readFile('../codex-host/test/fixtures/chat.json') : undefined,
-    includeReplay ? readFile('../codex-host/test/fixtures/question.json') : undefined,
+    Promise.all(fixtures.map(async ([name, file, output]) => {
+      const data = includeReplay ? await readFile('../codex-host/test/fixtures/' + file + '.json') : undefined;
+      return { name, output, data, digest: JSON.stringify(data ? createHash('sha256').update(data).digest('hex') : '') };
+    })),
   ]);
+
   const { codex, n8n, node } = JSON.parse(versions);
   const components = replayOnly ? '' : updateBase(process.env.FLOW_COMPONENTS_BASE_URL);
   const digests = components ? JSON.parse(process.env.FLOW_N8N_DIGESTS || '{}') : {};
@@ -29,9 +37,7 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
     },
     define: {
       CODEX_VERSION: JSON.stringify(codex), QA_REPLAY: JSON.stringify(replayOnly),
-      TEST_QUESTION: JSON.stringify(question ? createHash('sha256').update(question).digest('hex') : ''),
-      TEST_CHAT: JSON.stringify(chat ? createHash('sha256').update(chat).digest('hex') : ''),
-      TEST_TRANSCRIPT: JSON.stringify(transcript ? createHash('sha256').update(transcript).digest('hex') : ''),
+      ...Object.fromEntries(recordings.map(({ name, digest }) => [name, digest])),
       N8N_VERSION: JSON.stringify(n8n), N8N_NODE: JSON.stringify(node), N8N_LAUNCHER: JSON.stringify(launcher),
       N8N_BASE: JSON.stringify(components), N8N_DIGESTS: JSON.stringify(digests),
       QA_ENGINE_ROOT: JSON.stringify(replayOnly && process.env.FLOW_QA_ENGINE === '1' ? resolve('../../packages') : ''),
@@ -48,8 +54,6 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
   await Promise.all([
     cp('../ui/dist', join(outdir, 'ui'), { recursive: true }),
     cp('../../packages/db/migrations', join(outdir, 'migrations'), { recursive: true }),
-    includeReplay ? cp('../codex-host/test/fixtures/question.json', join(outdir, 'question-replay.json')) : undefined,
-    includeReplay ? cp('../codex-host/test/fixtures/chat.json', join(outdir, 'replay.json')) : undefined,
-    includeReplay ? cp('../codex-host/test/fixtures/workflow.json', join(outdir, 'workflow-replay.json')) : undefined,
+    ...recordings.map(({ data, output }) => data && writeFile(join(outdir, output), data)),
   ]);
 }

@@ -1,1 +1,190 @@
-export {}
+import { randomUUID } from 'node:crypto';
+import type { Storage } from '@flow/db';
+import {
+  watchDefinition, watchInput, watchPatch, watchVerdict, watchCheck,
+  type SourceKind, type WatchDefinition, type WatchInput, type WatchHit,
+  type WatchPatch, type WatchView, type WatchRef, type WatchCheck, type WatchVerdict, type RoutedEvent,
+} from '@flow/shared';
+
+const day = 86_400_000;
+type Origin = Pick<WatchDefinition, 'creator' | 'runId' | 'threadId'>;
+type Limits = { maximum: number; days: number; semantic: boolean };
+export interface WatchOptions {
+  store: Storage['watches'];
+  limits: () => Limits;
+  current: () => string | undefined;
+  permitted: (owner: string, item: WatchDefinition) => boolean;
+  check: (owner: string, input: WatchCheck, signal: AbortSignal) => Promise<WatchVerdict>;
+  notify: (owner?: string, hit?: WatchHit) => void;
+  sensitive: (text: string) => boolean;
+  failed: () => void;
+  now?: () => number;
+}
+
+export function exact(item: WatchDefinition, event: RoutedEvent, previous: string | null) {
+  const { condition } = item;
+  const actor = event.change?.actor;
+  if (item.source !== event.source || item.target !== event.externalId || item.project !== event.project ||
+      condition.event !== event.eventType || condition.field !== event.change?.field || event.change?.baseline ||
+      !actor || actor === 'self' || (condition.author && condition.author !== actor)) return false;
+  if (condition.value && (condition.value !== event.state || previous === condition.value)) return false;
+  if (condition.contains && !event.title.toLowerCase().includes(condition.contains.toLowerCase())) return false;
+  if (condition.event.endsWith('.comment')) return !!event.change?.commentId && previous !== event.change.commentId;
+  if (condition.event === 'jql.added') return !!event.state && previous !== event.state;
+  if (condition.event === 'issue.frequency') return (event.change?.current ?? 0) > (event.change?.previous ?? 0);
+  return true;
+}
+
+export function createWatcher(options: WatchOptions) {
+  const { store, permitted, notify, now = Date.now } = options;
+  let timer: NodeJS.Timeout | undefined;
+  let closed = false;
+  let asleep = false;
+  let working: Promise<void> | undefined;
+  let active: { id: string; abort: AbortController } | undefined;
+  function checkAlive() {
+    if (closed) throw new Error('Watcher closed');
+  }
+  function validate(item: WatchDefinition) {
+    const { semantic } = options.limits();
+    if ((!semantic && item.condition.meaning) || options.sensitive(JSON.stringify(item)))
+      throw new Error('Unavailable observation');
+  }
+  function emit(items: { owner: string; hit: WatchHit }[]) {
+    for (const { owner, hit } of items) {
+      if (active?.id === hit.watchId) active.abort.abort();
+      notify(owner, hit);
+    }
+  }
+  function schedule() {
+    clearTimeout(timer);
+    if (closed || asleep) return;
+    const next = store.active()[0];
+    if (!next) return;
+    const wait = Math.max(1, Math.min(day, Date.parse(next.item.expiresAt) - now()));
+    timer = setTimeout(() => {
+      try { tick(); } catch { options.failed(); }
+    }, wait);
+    timer.unref();
+  }
+  function tick() {
+    if (closed || asleep) return;
+    emit(store.expire(now()));
+    schedule();
+  }
+
+  // Persist candidates before acknowledging the page. A verdict has no
+  // authority to change the recorded condition, action or deadline.
+  async function drain() {
+    while (!closed && !asleep) {
+      const owner = options.current();
+      if (!owner) return;
+      const work = store.check(owner);
+      if (!work) return;
+      const { item, eventId, event } = work;
+      if (Date.parse(item.expiresAt) <= now()) { tick(); continue; }
+      const abort = new AbortController();
+      active = { id: item.id, abort };
+      let verdict: WatchVerdict | 'denied' | 'check' = 'denied';
+      try {
+        if (permitted(owner, item) && options.limits().semantic) {
+          const request = watchCheck.parse({ meaning: item.condition.meaning, text: event.title });
+          if (options.sensitive(JSON.stringify(request))) throw new Error('Unsafe input');
+          const result = watchVerdict.parse(await options.check(owner, request, abort.signal));
+          if (options.sensitive(result.summary)) throw new Error('Unsafe verdict');
+          verdict = result;
+        }
+      } catch { verdict = 'check'; }
+      finally { active = undefined; }
+      if (closed || asleep) return;
+      if (abort.signal.aborted || owner !== options.current()) continue;
+      if (!permitted(owner, item) || !options.limits().semantic) verdict = 'denied';
+      const hit = store.resolve(owner, item, eventId, now(), verdict);
+      notify(owner, hit);
+      schedule();
+    }
+  }
+  function pump() {
+    if (working || closed || asleep) return;
+    const user = options.current();
+    if (!user || !store.check(user)) return;
+    let failed = false;
+    working = drain().catch(() => { failed = true; options.failed(); }).finally(() => {
+      working = undefined;
+      if (!failed) pump();
+    });
+  }
+  function modify(owner: string, ref: WatchRef, patch: Partial<WatchDefinition>) {
+    const fields: Partial<WatchView> = store.get(owner, ref.id);
+    delete fields.checkedAt;
+    delete fields.error;
+    const updated = watchDefinition.parse({ ...fields, ...patch });
+    if (updated.status !== 'cancelled') validate(updated);
+    const next = store.revise(owner, ref, patch, now(), !permitted(owner, updated));
+    if (active?.id === ref.id) active.abort.abort();
+    notify(owner);
+    schedule();
+    pump();
+    return next;
+  }
+  store.restore(now(), permitted);
+  tick();
+  pump();
+  return {
+    get: store.get, list: store.list, hits: store.hits,
+    create(owner: string, input: WatchInput, origin: Origin) {
+      checkAlive();
+      tick();
+      const spec = watchInput.parse(input);
+      const { days, maximum } = options.limits();
+      const time = now();
+      const item = watchDefinition.parse({ ...spec, ...origin, status: 'waiting', createdAt: new Date(time).toISOString(),
+        expiresAt: spec.expiresAt ?? new Date(time + days * day).toISOString(), id: randomUUID(), revision: 1 });
+      validate(item);
+      const result = store.create(owner, item, maximum, time, !permitted(owner, item));
+      notify(owner);
+      schedule();
+      return result;
+    },
+    update(owner: string, id: string, input: WatchPatch) {
+      checkAlive();
+      tick();
+      const { revision, ...patch } = watchPatch.parse(input);
+      return modify(owner, { id, revision }, patch);
+    },
+    cancel(owner: string, ref: WatchRef) {
+      checkAlive();
+      tick();
+      return modify(owner, ref, { status: 'cancelled' });
+    },
+    observe(id: string) {
+      checkAlive();
+      tick();
+      emit(store.observe(id, now(), (owner, item, event, previous) => {
+        if (!permitted(owner, item) || (item.condition.meaning && !options.limits().semantic)) return 'denied';
+        if (!exact(item, event, previous)) return 'ignore';
+        return item.condition.meaning ? 'check' : 'match';
+      }));
+      schedule();
+      pump();
+    },
+    checked(source: SourceKind, online: boolean) {
+      if (closed) return;
+      store.checked(source, now(), online);
+      notify();
+      pump();
+    },
+    tick,
+    session() { active?.abort.abort(); pump(); },
+    suspend() { asleep = true; clearTimeout(timer); active?.abort.abort(); },
+    resume() { asleep = false; tick(); pump(); },
+    async idle() { while (working) await working; },
+    async close() {
+      closed = true;
+      active?.abort.abort();
+      clearTimeout(timer);
+      await working;
+    },
+  };
+}
+export type Watcher = ReturnType<typeof createWatcher>;

@@ -1,3 +1,4 @@
+import { watchService, type WatchAccount } from './watch-service';
 import { workflowEditor } from './editor';
 import { firstDate, nextDates, scheduleRunner } from './schedules';
 import { eventRouting } from './routing';
@@ -35,7 +36,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>,
   openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void,
   assist: (input: AssistantRequest) => Promise<AssistantReply>,
-  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void) {
+  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void, account: WatchAccount) {
   const replay = db.runs.mode === 'replay';
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
@@ -224,12 +225,17 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     return result;
   }
   const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved, acceptedDraft);
+  const watches = replay ? watchService(db, account, publish, logs, redactor) : undefined;
   const routing = commands && deploy && catalog && eventRouting({
-    db, redactor, commands, queue, deploy, catalog, builtinReady: () => !shuttingDown && automated &&
+    db, redactor, commands, queue, deploy, catalog, observe: watches?.engine.observe, builtinReady: () => !shuttingDown && automated &&
       ['active', 'lastValid'].includes(template.summary().state), notify: item => publish('inbox.command', item),
   });
   const sources = replay && routing ? startSources(home, db, logs, routing.accept,
-    (id, online) => publish('connector.status', { id, status: online ? 'online' : 'offline' }), routing.validate) : undefined;
+    (id, online) => {
+      watches?.engine.checked(id, online);
+      publish('connector.status', { id, status: online ? 'online' : 'offline' });
+    }, routing.validate) : undefined;
+  routing?.recover();
   sources?.enable('jira');
   sources?.enable('gitlab');
   commands?.recover();
@@ -239,6 +245,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && !!sentry && template.summary().state === 'active' }) } : {};
   const handlers: Handlers = {
+    ...watches?.handlers,
     'schedules.list': () => schedules?.list() ?? [],
     'schedules.preview': trigger => nextDates(trigger).map(date => date.toISOString()),
     'schedules.save': ({ id, version, trigger }) => {
@@ -385,6 +392,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   };
   return {
     handlers, tools,
+    watchSession() { if (!shuttingDown) watches?.engine.session(); },
     targets(): ChatRouteOption[] {
       if (!catalog || !deploy || shuttingDown) return [];
       return catalog.list().flatMap(({ id, state }) => {
@@ -459,7 +467,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       template.disconnect();
       const stopping = sources?.close();
       sentry = undefined;
-      try { await Promise.allSettled([queue.close(), stopping, tests?.close(), deploy?.close(), inspect?.close(), editor?.close()]); }
+      try { await Promise.allSettled([queue.close(), stopping, watches?.close(), tests?.close(), deploy?.close(), inspect?.close(), editor?.close()]); }
       finally {
         power.close();
         await Promise.all([checks.close(), bridge?.close()]);
