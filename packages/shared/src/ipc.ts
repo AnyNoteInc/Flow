@@ -59,12 +59,14 @@ const settingsGroup = z.enum([
   'repos', 'workflows', 'watches', 'permissions', 'packages', 'data', 'updates',
 ]);
 // Only explicitly supported, non-secret settings may cross the bridge.
+export const maxProcessSlots = 64; // Matches the maximum number of simultaneous node bridge calls.
+export const slotCount = z.int().positive().max(maxProcessSlots);
 const settingsValues = z.strictObject({
   language: z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/),
   theme: z.enum(['system', 'light', 'dark']),
   notifications: z.boolean(),
   launchAtLogin: z.boolean(),
-  slots: z.int().positive(),
+  slots: slotCount,
   logLevel: z.enum(['info', 'debug']),
   logRetentionDays: z.int().positive(),
   updateChannel: z.enum(['pilot', 'stable']),
@@ -145,7 +147,7 @@ const logLine = z.strictObject({
 export const engineStatus = z.strictObject({
   state: z.enum(['unavailable', 'starting', 'ready', 'recovering', 'failed', 'stopped']),
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
-  slots: z.int().positive(),
+  slots: slotCount,
   reason: z.enum(['component', 'storage', 'boot', 'health', 'profile']).optional(),
 });
 export type EngineStatus = z.infer<typeof engineStatus>;
@@ -230,7 +232,11 @@ export const decision = z.discriminatedUnion('decision', [
 export type Verification = z.infer<typeof verification>;
 export type ApprovalContent = z.infer<typeof approvalContent>;
 export type InboxDecision = z.infer<typeof decision>;
-const workflow = z.strictObject({ id, name: text, draft: z.boolean() });
+const workflow = z.strictObject({
+  id, name: text, draft: z.boolean(),
+  state: z.enum(['loading', 'active', 'lastValid', 'unavailable', 'invalid', 'offline']),
+});
+export type WorkflowSummary = z.infer<typeof workflow>;
 const schedule = z.strictObject({ id, workflowId: id, cron: text, timeZone: text });
 const watchInput = z.strictObject({
   source: id,
@@ -324,6 +330,7 @@ export const events = {
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': z.strictObject({ scope: memoryScope, id }),
   'log.append': logLine,
+  'workflows.changed': workflow,
   'runs.changed': runSummary,
   'run.step': z.strictObject({ runId, stepId: runId, status: runStatus }),
   'run.log': logLine.extend({ run: id }),

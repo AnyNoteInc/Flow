@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
-import type { EngineStatus, RunDetail, RunSummary, StepKind } from '@flow/shared'
+import { useEngine } from './engine-status'
+import { Sample } from './sample'
+import type { RunDetail, RunSummary, StepKind } from '@flow/shared'
 import { AgentScreen } from './agent-screen'
 import { ArrowRight, CheckCircle2, CircleDashed, Spline, Square } from './icons'
 import './processes.css'
@@ -19,24 +21,6 @@ const issues = {
   health: 'Движок перестал отвечать. Проверьте журнал сеанса.',
   profile: 'Нельзя открыть локальную папку движка. Проверьте её содержимое и права.',
   boot: 'Не удалось запустить локальный процесс. Подробности доступны в журнале сеанса.',
-}
-
-export function useEngine() {
-  const [status, setStatus] = useState<EngineStatus>()
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    const api = window.flow
-    if (!api) return
-    let initial = true
-    const stop = api.on('engine.changed', update => {
-      initial = false
-      setFailed(false)
-      setStatus(update)
-    })
-    api.engine.status().then(value => { if (initial) setStatus(value) }, () => { if (initial) setFailed(true) })
-    return () => { initial = false; stop() }
-  }, [])
-  return { status, failed }
 }
 
 export function EnginePanel({ status, failed }: ReturnType<typeof useEngine>) {
@@ -136,7 +120,9 @@ export function Processes({ replay, selected }: { replay: boolean; selected?: st
       <a href="#/processes">Все прогоны</a><ArrowRight size={17} />
       <span>{detail?.workflowId === 'sentry-fix' ? 'Разбор ошибок' : 'Проверка движка'}</span>
       {detail?.event.issue && <Chip>{detail.event.issue.shortId}</Chip>}
-    </div> : <div className="process-overview">
+    </div> : <>
+      {replay && <Sample full />}
+      <div className="process-overview">
       <Card className="process-start">
         <div>
           <h2>Проверка движка</h2>
@@ -148,7 +134,7 @@ export function Processes({ replay, selected }: { replay: boolean; selected?: st
         </Button>}
       </Card>
       <EnginePanel {...engine} />
-    </div>}
+    </div></>}
     {(failed || error) && <p className="process-error" role="alert">{failed ? 'Не удалось прочитать историю прогонов.' :
       'Не удалось изменить состояние прогона. Проверьте подключение движка.'}</p>}
     <div className="process-workspace" data-focused={focused}>

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { app, powerSaveBlocker } from 'electron';
-import { readIssueWorkflow } from '@flow/config';
-import { createRunQueue, installCheck, installWorkflow, openBridge, rehearsal, type RehearsalOptions, type N8nApi } from '@flow/engine';
+import { issueTemplate } from './issue-template';
+import { createRunQueue, installCheck, openBridge, rehearsal, type RehearsalOptions, type N8nApi } from '@flow/engine';
 import { createPlayback, type OpenReplay } from '@flow/screen';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
@@ -70,7 +70,25 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   });
   if (replay) queue.recover(['engine-check', 'sentry-fix']);
   const bridge = replay ? await openBridge(queue.perform) : undefined;
+  const template = issueTemplate({
+    home,
+    attach(api, workflow) {
+      if (shuttingDown || !automated) throw new Error('Disabled workflow');
+      queue.attach(api, workflow);
+      sentry = startSentry(home, db, logs, event => queue.enqueue('sentry-fix', event, 3).run.id,
+        online => publish('connector.status', { id: 'sentry', status: online ? 'online' : 'offline' }));
+    },
+    onChange(summary) {
+      publish('workflows.changed', summary);
+      if (summary.state === 'active') logs.log('info', 'workflow.active', 'Процесс «Разбор ошибок» готов');
+      else if (summary.draft || summary.state === 'unavailable') {
+        logs.log('warn', 'workflow.' + summary.state, summary.state === 'lastValid' ?
+          'Шаблон изменён. Используем последнюю проверенную версию.' : 'Не удалось загрузить процесс «Разбор ошибок».');
+      }
+    },
+  });
   const handlers: Handlers = {
+    'workflows.list': () => automated ? [template.summary()] : [],
     'screen.status': id => replay ? playback.status(id) : null,
     'screen.takeover': async id => {
       if (!replay || shuttingDown) throw new Error('Inactive');
@@ -132,6 +150,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   };
   return {
     handlers,
+    resize: queue.resize,
+    configChanged() { if (!shuttingDown && automated) void template.refresh(); },
     screenClosed() {
       const run = playback.heldBy();
       if (run && !shuttingDown && db.runs.get(run).status === 'running') queue.cancel(run);
@@ -140,23 +160,13 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       slots, bridge: bridge?.credentials,
       async onReady(api: N8nApi) {
         if (!replay || shuttingDown) return;
-        const installed = [await installCheck(api)];
-        if (automated) {
-          try {
-            const graph = readIssueWorkflow(home);
-            installed.push(await installWorkflow(api, 'sentry-fix', graph));
-          } catch {
-            logs.log('warn', 'workflow.unavailable', 'Не удалось загрузить тестовый процесс «Разбор ошибок».');
-          }
-        }
+        const check = await installCheck(api);
         if (shuttingDown) return;
-        queue.connect(api, installed);
-        if (installed.some(item => item.name === 'sentry-fix')) {
-          sentry = startSentry(home, db, logs, event => queue.enqueue('sentry-fix', event, 3).run.id,
-            online => publish('connector.status', { id: 'sentry', status: online ? 'online' : 'offline' }));
-        }
+        queue.connect(api, [check]);
+        if (automated) await template.connect(api);
       },
       onDisconnect() {
+        template.disconnect();
         void sentry?.close();
         sentry = undefined;
         queue.disconnect();
@@ -164,6 +174,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     async close() {
       shuttingDown = true;
+      template.disconnect();
       const stopping = sentry?.close();
       sentry = undefined;
       try { await Promise.all([queue.close(), stopping]); }

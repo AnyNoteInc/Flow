@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { nodeRequest, nodeResult, type NodeRequest, type NodeResult } from '@flow/shared';
+import { maxProcessSlots, nodeRequest, nodeResult, type NodeRequest, type NodeResult } from '@flow/shared';
 import { secret } from './api.js';
 
 export async function openBridge(perform: (request: NodeRequest, transport?: AbortSignal) => Promise<NodeResult>) {
@@ -47,7 +47,7 @@ export async function openBridge(perform: (request: NodeRequest, transport?: Abo
       else res.destroy();
     });
   });
-  server.maxConnections = 64;
+  server.maxConnections = maxProcessSlots;
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);

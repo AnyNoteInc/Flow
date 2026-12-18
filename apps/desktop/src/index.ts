@@ -50,6 +50,7 @@ const config = createConfigService(home, () => {
     logs.log('error', 'profile.failed', 'Не удалось обновить профиль Codex');
     report.errors.push({ path: 'state/codex', message: 'Не удалось обновить профиль Codex.' });
   }
+  processes?.configChanged();
   publish('config.changed', report);
   logs.log(report.errors.length ? 'warn' : 'info', 'config.changed', 'Файлы настроек изменились', {
     data: { loaded: report.loaded.length, pending: report.pending.length, errors: report.errors.length },
@@ -97,7 +98,12 @@ function createHandlers(db: Storage): Handlers {
     'settings.get': group => db.getSettings(group),
     'settings.set': async (...args) => {
       if (args[0] === 'memory' && agent) await agent.saveMemory(args[1], () => db.setSettings(...args));
-      else db.setSettings(...args);
+      else if (args[0] === 'codex' && engine && processes) {
+        const target = engine;
+        const next = args[1].slots;
+        if (next === undefined) throw new Error('Missing limit');
+        await processes.resize(next, () => target.resize(next, () => db.setSettings(...args)));
+      } else db.setSettings(...args);
       if (args[0] === 'data') logs.configure(args[1]);
       logs.log('info', 'settings.changed', 'Настройки сохранены', {
         data: { group: args[0], fields: Object.keys(args[1]) },

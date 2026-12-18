@@ -223,6 +223,14 @@ it('rejects a fabricated approval before a successful review and verification', 
   await expect(queue.perform({ ...base, kind: 'approval',
     resumeUrl: 'http://127.0.0.1:4234/webhook-waiting/1?signature=' + '0'.repeat(64) })).rejects.toThrow('Transition');
   expect(requestApproval).not.toHaveBeenCalled();
+  await queue.perform({ ...base, kind: 'develop' });
+  expect((await queue.perform({ ...base, kind: 'review' })).outcome).toBe('return');
+  await queue.perform({ ...base, kind: 'develop' });
+  await expect(queue.perform({ ...base, kind: 'review' })).rejects.toThrow('Review round limit');
+  await queue.reconcile();
+  expect(storage.runs.get(run.id).status).toBe('failed');
+  expect(storage.runs.detail(run.id).steps.filter(step => step.kind === 'develop')).toHaveLength(3);
+  expect(requestApproval).not.toHaveBeenCalled();
 });
 
 
@@ -247,4 +255,29 @@ it('interrupts a running operation on authenticated node disconnect and releases
   expect(storage.runs.get(run.id).status).toBe('interrupted');
   const next = queue.enqueue('sentry-fix', input('next'));
   expect(storage.runs.get(next.run.id).status).toBe('running');
+});
+
+
+it('resizes local slots for new work without cancelling current runs', async () => {
+  const one = queue.enqueue('sentry-fix', input('slot-one')).run;
+  const two = queue.enqueue('sentry-fix', input('slot-two')).run;
+  expect(storage.runs.get(two.id).status).toBe('queued');
+  await queue.resize(2, async () => {});
+  expect(storage.runs.get(two.id).status).toBe('running');
+  let confirm!: () => void;
+  const resize = queue.resize(1, () => new Promise<void>(resolve => { confirm = resolve; }));
+  const last = queue.enqueue('sentry-fix', input('slot-three')).run;
+  expect(storage.runs.get(one.id).status).toBe('running');
+  expect(storage.runs.get(two.id).status).toBe('running');
+  queue.cancel(one.id);
+  await queue.reconcile();
+  expect(storage.runs.get(last.id).status).toBe('queued');
+  confirm();
+  await resize;
+  expect(storage.runs.get(last.id).status).toBe('queued');
+  queue.cancel(two.id);
+  await queue.reconcile();
+  expect(storage.runs.get(last.id).status).toBe('running');
+  await expect(queue.resize(0, async () => {})).rejects.toThrow();
+  await expect(queue.resize(65, async () => {})).rejects.toThrow();
 });

@@ -66,6 +66,7 @@ export const eventChannels = [
   'settings.changed',
   'memory.changed',
   'log.append',
+  'workflows.changed',
   'runs.changed',
   'run.step',
   'run.log',

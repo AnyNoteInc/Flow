@@ -122,8 +122,34 @@ function authorizeLoopback(port, gate, proof) {
   };
 }
 
+// n8n reads the environment once. Resize only the production queue of the
+// pinned local service. In-flight executions keep their permits. The Flow
+// scheduler applies the same limit to new work and owns admission ordering.
+function resizeProduction(runtime, limit) {
+  const servicePath = '../dist/concurrency/concurrency-control.service.js';
+  const queuePath = '../dist/concurrency/concurrency-queue.js';
+  if (sha(readFileSync(runtime.resolve(servicePath))) !== '14a18d001cffe7a7ef8e9d423be94512f44ff1a9a6a38a184978f71bd0b42655' ||
+      sha(readFileSync(runtime.resolve(queuePath))) !== 'a806679cec2cb32f5e8362d663a75f1400130a12ef4ba8d2ac3174437dc62b37') {
+    throw new Error('Unknown concurrency implementation');
+  }
+  const { ConcurrencyControlService } = runtime(servicePath);
+  const service = runtime('@n8n/di').Container.get(ConcurrencyControlService);
+  const queue = service.queues?.get('production');
+  const previous = Number(process.env.N8N_CONCURRENCY_PRODUCTION_LIMIT);
+  if (!service.isEnabled || !queue || !Number.isSafeInteger(queue.currentCapacity) ||
+      service.limits.get('production') !== previous || previous <= 0) throw new Error('Invalid queue');
+  const increase = limit - previous;
+  const waiting = queue.getAll().size;
+  const release = Math.min(waiting, Math.max(queue.currentCapacity + waiting + increase, 0));
+  queue.capacity += increase;
+  service.limits.set('production', limit);
+  process.env.N8N_CONCURRENCY_PRODUCTION_LIMIT = String(limit);
+  for (let i = 0; i < release; i++) queue.resolveNext();
+  return service.limits.get('production');
+}
+
 process.once('disconnect', () => process.exit(1));
-process.once('message', async ({ cli, version, nodeMajor, encryptionKey, password, apiKey, gate, proof, bridge }) => {
+process.once('message', async ({ cli, version, nodeMajor, encryptionKey, password, apiKey, gate, proof, bridge, maxSlots }) => {
   try {
     const runtime = createRequire(cli);
     if (process.versions.node.split('.')[0] !== nodeMajor || runtime('../package.json').version !== version) throw new Error('Wrong n8n version');
@@ -135,6 +161,13 @@ process.once('message', async ({ cli, version, nodeMajor, encryptionKey, passwor
     process.env.N8N_RUNNERS_AUTH_TOKEN = randomBytes(32).toString('hex');
     process.argv = [process.execPath, cli, 'start'];
     runtime(cli);
+    process.on('message', command => {
+      if (command?.type !== 'slots' || !Number.isSafeInteger(command.id) || !Number.isSafeInteger(maxSlots) ||
+          !Number.isSafeInteger(command.slots) || command.slots < 1 || command.slots > maxSlots) return;
+      let slots;
+      try { slots = resizeProduction(runtime, command.slots); } catch { /* The core reconciles a failed change. */ }
+      process.send?.({ type: 'slots', id: command.id, slots, ok: slots === command.slots });
+    });
   } catch {
     process.send?.('incompatible');
     process.exitCode = 1;

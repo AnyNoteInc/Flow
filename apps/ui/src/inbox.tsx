@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
 import type { InboxDecision, InboxItem, RunSummary, Verification } from '@flow/shared'
 import { Activity, ArrowRight, Check, CheckCircle2, Clock, GitBranch, Inbox as InboxIcon,
-  MessagesSquare, Monitor, Science, SquarePen } from './icons'
+  MessagesSquare, Monitor, SquarePen } from './icons'
 import { ConfigPanel } from './config'
-import { useEngine } from './engine'
+import { Sample } from './sample'
 import './inbox.css'
 
 const stateNames = {
@@ -231,39 +231,6 @@ function Pulse({ runs, pending }: { runs: RunSummary[]; pending: number }) {
         <Chip data-run={run.status}>{runNames[run.status]}</Chip>
       </a>)}
     </section>}
-  </Card>
-}
-
-function Sample() {
-  const { status } = useEngine()
-  const [starting, setStarting] = useState(false)
-  const [failed, setFailed] = useState(false)
-  if (!status || status.state === 'unavailable') return null
-  async function inject(screen = false) {
-    if (!window.flow) return
-    setStarting(true)
-    setFailed(false)
-    try {
-      if (screen) {
-        let current = await window.flow.computerUse.status()
-        if (!current.simulated || !current.platformSupported) throw new Error('Unavailable')
-        if (current.canInstall) current = await window.flow.computerUse.install()
-        if (!current.simulated || current.reason !== 'ready') throw new Error('Unavailable')
-      }
-      await window.flow.runs.start({ workflowId: 'sentry-fix' })
-    } catch { setFailed(true) } finally { setStarting(false) }
-  }
-  return <Card className="sample-start">
-    <h2><Science size={22} />Разбор ошибок</h2>
-    <p>Проверьте процесс на примере повторной оплаты. Данные останутся на этом компьютере.</p>
-    <Button variant="tonal" disabled={starting || status.state !== 'ready'} onClick={() => void inject()}>
-      {starting ? 'Создаём…' : status.state === 'starting' ? 'Запускаем движок…' : 'Подать тестовую ошибку'}
-    </Button>
-    {navigator.platform.startsWith('Mac') || navigator.platform.startsWith('Win') ?
-      <Button variant="text" disabled={starting || status.state !== 'ready'} onClick={() => void inject(true)}>
-        <Monitor size={18} />Запустить с показом экрана
-      </Button> : null}
-    {(failed || status.state === 'failed') && <p role="alert">Процесс недоступен. Проверьте движок и шаблон в разделе «Процессы».</p>}
   </Card>
 }
 

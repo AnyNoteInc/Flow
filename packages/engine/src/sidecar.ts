@@ -3,7 +3,7 @@ import { lstat, mkdir, readFile, readdir } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { EngineStatus } from '@flow/shared';
+import { maxProcessSlots, slotCount, type EngineStatus } from '@flow/shared';
 import { validateExtensions } from './extensions.js';
 import { identity, N8nApi, ownerEmail, secret, type EngineVault } from './api.js';
 
@@ -24,6 +24,7 @@ export interface SidecarOptions {
   onStatus: (status: EngineStatus) => void;
   onReady?: (api: N8nApi) => Promise<void>;
   onDisconnect?: () => void;
+  resizeTimeout?: number;
   healthInterval?: number;
   startupTimeout?: number;
 }
@@ -117,8 +118,35 @@ export function n8nEnvironment(profile: string, runtime: Runtime, slots: number,
 
 type Reason = NonNullable<EngineStatus['reason']>;
 export function startSidecar(options: SidecarOptions) {
-  const { runtime, profile, vault, slots } = options;
-  if (!Number.isSafeInteger(slots) || slots < 1) throw new Error('Invalid slot count');
+  const { runtime, profile, vault } = options;
+  let slots = slotCount.parse(options.slots);
+  let resizeId = 0;
+  let connectedChild: ChildProcess | undefined;
+  let invalidate: (() => void) | undefined;
+  let sizing = false;
+  function resizeProcess(target: ChildProcess, value: number) {
+    return new Promise<void>((resolve, reject) => {
+      const id = ++resizeId;
+      const timer = setTimeout(failed, options.resizeTimeout ?? 5000);
+      function finish(ok: boolean) {
+        clearTimeout(timer);
+        target.off('message', receive);
+        target.off('exit', failed);
+        if (ok) resolve();
+        else reject(new Error('Cannot resize n8n'));
+      }
+      function failed() { finish(false); }
+      function receive(reply: unknown) {
+        if (reply && typeof reply === 'object' && 'type' in reply && reply.type === 'slots' &&
+          'id' in reply && reply.id === id) finish('ok' in reply && reply.ok === true &&
+            'slots' in reply && reply.slots === value);
+      }
+      target.on('message', receive);
+      target.once('exit', failed);
+      try { target.send({ type: 'slots', id, slots: value }, error => { if (error) failed(); }); }
+      catch { failed(); }
+    });
+  }
   let status: EngineStatus = { state: 'starting', version: runtime.version, slots };
   const lifetime = new AbortController();
   let child: ChildProcess | undefined;
@@ -136,6 +164,7 @@ export function startSidecar(options: SidecarOptions) {
       let reason: Reason = 'component';
       let exited: Promise<void> | undefined;
       let startedAt = 0;
+      let attaching = false;
       try {
         if (!attempts) report('starting');
         if (!(await lstat(runtime.node)).isFile() || !(await lstat(runtime.cli)).isFile()) {
@@ -155,6 +184,7 @@ export function startSidecar(options: SidecarOptions) {
         const proof = secret();
         const api = new N8nApi(port, gate, proof, signal);
         signal.throwIfAborted();
+        const initialSlots = slots;
         const processHandle = spawn(runtime.node, ['-e', runtime.launcher], {
           cwd: dirname(runtime.node), windowsHide: true, env: n8nEnvironment(profile, runtime, slots, port, broker),
           // Do not log arbitrary dependency messages. They can contain user input or credentials.
@@ -170,13 +200,23 @@ export function startSidecar(options: SidecarOptions) {
           if (message === 'incompatible') { reason = 'component'; generation.abort(); }
         });
         processHandle.send({ ...owner, cli: runtime.cli, gate, proof, version: runtime.version,
-          nodeMajor: runtime.nodeMajor, bridge: options.bridge }, error => { if (error) generation.abort(); });
+          nodeMajor: runtime.nodeMajor, bridge: options.bridge, maxSlots: maxProcessSlots }, error => { if (error) generation.abort(); });
         const deadline = Date.now() + (options.startupTimeout ?? 70_000);
         while (!await api.healthy()) {
           if (Date.now() >= deadline) throw new Error('Startup timeout');
           await delay(200, undefined, { signal });
         }
         await api.connect(vault, owner);
+        signal.throwIfAborted();
+        let applied = initialSlots;
+        while (applied !== slots) {
+          applied = slots;
+          await resizeProcess(processHandle, applied);
+          signal.throwIfAborted();
+        }
+        connectedChild = processHandle;
+        invalidate = () => generation.abort();
+        attaching = true;
         await options.onReady?.(api);
         signal.throwIfAborted();
         connection = api;
@@ -193,10 +233,11 @@ export function startSidecar(options: SidecarOptions) {
         // Only the coarse phase is safe to forward.
       } finally {
         generation.abort();
-        if (connection) {
-          connection = undefined;
-          options.onDisconnect?.();
-        }
+        connectedChild = undefined;
+        invalidate = undefined;
+        connection = undefined;
+        // Registration may have attached the run queue before activation failed.
+        if (attaching) options.onDisconnect?.();
         if (child && exited && child.exitCode === null && child.signalCode === null) {
           child.kill('SIGTERM');
           const force = setTimeout(() => child?.kill('SIGKILL'), 6000);
@@ -220,6 +261,32 @@ export function startSidecar(options: SidecarOptions) {
     status: () => ({ ...status }),
     api: () => connection,
     pid: () => child?.pid,
+    async resize(limit: number, commit?: () => void) {
+      slotCount.parse(limit);
+      if (sizing || lifetime.signal.aborted) throw new Error('Cannot resize');
+      if (slots === limit) { commit?.(); return; }
+      const target = connectedChild;
+      sizing = true;
+      try {
+        if (target) {
+          await resizeProcess(target, limit);
+          if (target !== connectedChild || lifetime.signal.aborted) throw new Error('Engine restarted');
+        }
+        commit?.();
+        slots = limit;
+      } catch (error) {
+        // A lost acknowledgement may follow a successful change. Verify the
+        // prior limit even if the primary request timed out. Recycle an
+        // unresponsive generation rather than running with an unknown limit.
+        if (target && target === connectedChild && !lifetime.signal.aborted) {
+          try { await resizeProcess(target, slots); }
+          catch { if (target === connectedChild) invalidate?.(); }
+        }
+        throw error;
+      } finally { sizing = false; }
+      status = { ...status, slots };
+      options.onStatus({ ...status });
+    },
     async close() {
       lifetime.abort();
       await done;

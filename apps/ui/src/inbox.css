@@ -107,3 +107,15 @@
 .screenshot dialog header { margin: 0 4px 12px 10px; }
 .screenshot dialog img { max-height: 73vh; object-fit: contain; }
 .sample-start .flow-button { white-space: normal; height: auto; min-height: 40px; }
+
+
+.sample-start > div { display: grid; align-content: center; gap: 10px; }
+.sample-start[data-full=true] { grid-template-columns: minmax(0, 1fr) auto; gap: 16px; }
+.sample-start[data-full=true] h2 { font: var(--title-large); }
+.sample-start[data-full=true] [role=alert] { color: var(--error); }
+.sample-start[data-template=lastValid] [role=alert] { color: var(--warning); }
+.sample-start p { font: var(--body-medium); overflow-wrap: anywhere; }
+@media (max-width: 990px) {
+  .sample-start[data-full=true] { grid-template-columns: minmax(0, 1fr); }
+  .sample-start[data-full=true] > div:nth-child(2) { display: flex; flex-wrap: wrap; }
+}

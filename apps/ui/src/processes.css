@@ -23,6 +23,7 @@
 .run-list h2, .run-list p { padding: 12px; }
 .run-list button {
   display: grid;
+  border: 0;
   text-align: left;
   width: 100%;
   padding: 12px;

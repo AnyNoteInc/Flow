@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import {
-  requests, sentryCursor, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
+  maxProcessSlots, requests, sentryCursor, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
 } from '@flow/shared';
 import { backup, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
 import { createInboxStore } from './inbox.js';
@@ -51,11 +51,12 @@ export async function openStorage(home: string, options: DatabaseOptions) {
 
     function getSettings(group: SettingsGroup): SettingsValues {
       const row = db.select().from(settings).where(eq(settings.name, group)).get();
-      // Early profiles allowed opting into learning from tool output.
-      // Upgrade that field only. Incoming IPC and all other fields stay strict.
+      // Older profiles allowed arbitrary slot counts and external memory.
       const raw = row?.value;
       const normalized = group === 'memory' && (raw as Record<string, unknown> | undefined)?.memoryDisableOnExternalContext === false
-        ? { ...raw, memoryDisableOnExternalContext: true } : raw;
+        ? { ...raw, memoryDisableOnExternalContext: true } :
+        group === 'codex' && typeof raw?.slots === 'number' && raw.slots > maxProcessSlots ?
+          { ...raw, slots: maxProcessSlots } : raw;
       const value = row ? requests['settings.set'].args.parse([group, normalized])[1] : {};
       return { ...defaults[group], ...value };
     }

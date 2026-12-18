@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, realpath, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { launch } from './support/launch.mjs';
+
+test('rejects edited templates, recovers the approved graph without a restart and preserves waiting decisions', {
+  timeout: 125_000, skip: process.env.FLOW_QA_ENGINE !== '1',
+}, async () => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-template-'));
+  let app;
+  try {
+    const original = await readFile(new URL('../../../packages/config/src/defaults/sentry-fix.json', import.meta.url), 'utf8');
+    const changed = JSON.stringify({ ...JSON.parse(original), name: 'unpublished' });
+    const file = join(home, 'workflows', 'sentry-fix.json');
+    await mkdir(join(home, 'workflows'));
+    await writeFile(file, changed);
+    app = await launch(home, { engine: true, sentry: true });
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(20_000);
+    await page.getByRole('link', { name: 'Процессы', exact: true }).click();
+    await page.locator('.engine-panel [data-state=ready]').waitFor({ timeout: 65_000 });
+    const sample = page.locator('.sample-start');
+    await sample.getByText(/Шаблон не загружен/).waitFor();
+    assert.equal(await sample.getByRole('button', { name: 'Подать тестовую ошибку' }).isDisabled(), true);
+    await assert.rejects(page.evaluate(() => window.flow.runs.start({ workflowId: 'sentry-fix' })));
+    assert.deepEqual(await page.evaluate(() => window.flow.runs.list()), []);
+    assert.equal(await readFile(file, 'utf8'), changed);
+
+    await writeFile(file, original);
+    await page.locator('[data-template=active]').waitFor();
+    await page.locator('.run-list button').first().click();
+    await page.getByRole('link', { name: 'Перейти во «Входящие»' }).waitFor();
+    const [run] = await page.evaluate(() => window.flow.runs.list());
+    const detail = await page.evaluate(id => window.flow.runs.get(id), run.id);
+    const review = detail.steps.filter(step => step.kind === 'develop' || step.kind === 'review');
+    assert.deepEqual(review.map(step => step.model), ['replay-developer', 'replay-reviewer', 'replay-developer', 'replay-reviewer']);
+    assert.equal(new Set(review.map(step => step.threadId)).size, 4);
+    assert.equal(detail.status, 'waiting');
+    const [approval] = await page.evaluate(() => window.flow.inbox.list({ status: 'pending' }));
+    assert.equal(approval.runId, detail.id);
+    await page.getByRole('link', { name: 'Все прогоны' }).click();
+    await writeFile(file, changed);
+    await page.locator('[data-template=lastValid]').waitFor();
+    assert.equal((await page.evaluate(() => window.flow.inbox.list({ status: 'pending' })))[0].digest, approval.digest);
+    await writeFile(file, original);
+    await page.locator('[data-template=active]').waitFor();
+    assert.equal((await page.evaluate(() => window.flow.runs.list())).length, 1);
+    await page.getByRole('link', { name: 'Настройки', exact: true }).click();
+    await page.getByRole('button', { name: 'Агенты и процессы' }).click();
+    await page.getByRole('combobox', { name: 'Число слотов' }).selectOption('2');
+    await page.getByText('Сохранено на этом устройстве', { exact: true }).waitFor();
+    assert.equal((await page.evaluate(() => window.flow.settings.get('codex'))).slots, 2);
+    assert.equal((await page.evaluate(() => window.flow.engine.status())).slots, 2);
+    await assert.rejects(page.evaluate(() => window.flow.settings.set('codex', { slots: 1000000 })), /INVALID_REQUEST/);
+    await page.getByRole('combobox', { name: 'Число слотов' }).selectOption('1');
+    await page.getByText('Сохранено на этом устройстве', { exact: true }).waitFor();
+    assert.equal((await page.evaluate(() => window.flow.engine.status())).slots, 1);
+  } finally {
+    await app?.close();
+    await rm(home, { recursive: true, force: true, maxRetries: 3 });
+  }
+});

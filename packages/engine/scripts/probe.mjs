@@ -52,6 +52,9 @@ async function checkDirectory(path) {
 try {
   const first = await ready();
   assert.equal(values.size, 3);
+  await sidecar.resize(2);
+  assert.equal(sidecar.status().slots, 2);
+  assert.equal(sidecar.api(), first);
   const path = 'flow-' + randomUUID();
   const result = await first.request('POST', 'workflows', {
     name: 'Flow probe',
@@ -86,6 +89,9 @@ try {
   assert.ok(phases.includes('recovering') && original !== sidecar.pid());
   await assert.rejects(first.request('GET', resource));
   assert.equal((await second.request('GET', resource)).id, result.id);
+  assert.equal(sidecar.status().slots, 2);
+  await sidecar.resize(1);
+  assert.equal(sidecar.status().slots, 1);
   await second.request('POST', resource + '/deactivate', {});
 } finally {
   const pid = sidecar.pid();

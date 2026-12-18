@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createRedactor, type Redactor } from '@flow/logging';
 import type { RunStore } from '@flow/db';
 import {
-  executionId, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
+  executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
   type RunStep, type RunSummary, type StepKind, type WorkflowId,
 } from '@flow/shared';
 import type { N8nApi } from './api.js';
@@ -77,9 +77,9 @@ interface Lease {
 }
 
 export function createRunQueue(options: RunOptions) {
-  const { slots, store } = options;
+  const { store } = options;
+  let slots = slotCount.parse(options.slots);
   const redactor = options.redactor ?? createRedactor();
-  if (!Number.isSafeInteger(slots) || slots < 1) throw new Error('Invalid slots');
   const events = new EventEmitter<QueueEvents>();
   const leases = new Map<string, Lease>();
   const workflows = new Map<WorkflowId, InstalledWorkflow>();
@@ -88,6 +88,7 @@ export function createRunQueue(options: RunOptions) {
   let timer: NodeJS.Timeout | undefined;
   let closed = false;
   let pumping = false;
+  let resizing = false;
   let enabled = false;
 
   function changed(run: RunSummary) {
@@ -150,7 +151,7 @@ export function createRunQueue(options: RunOptions) {
   }
 
   function pump() {
-    if (pumping || closed || !enabled || !api) return;
+    if (pumping || resizing || closed || !enabled || !api) return;
     pumping = true;
     try {
       for (;;) {
@@ -284,6 +285,23 @@ export function createRunQueue(options: RunOptions) {
       api = client;
       timer = setInterval(() => { void reconcile(); }, options.interval ?? 400);
       timer.unref();
+      pump();
+    },
+    async resize(limit: number, apply: () => Promise<void>) {
+      if (closed || resizing) throw new Error('Cannot resize queue');
+      slotCount.parse(limit);
+      resizing = true;
+      try {
+        await apply();
+        slots = limit;
+      } finally {
+        resizing = false;
+        pump();
+      }
+    },
+    attach(client: Client, workflow: InstalledWorkflow) {
+      if (closed || !enabled || api !== client || workflows.has(workflow.name)) throw new Error('Stale workflow registration');
+      workflows.set(workflow.name, workflow);
       pump();
     },
     disconnect,

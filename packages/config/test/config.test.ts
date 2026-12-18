@@ -172,3 +172,21 @@ it('upgrades a previously bundled workflow without overwriting a locally edited 
   expect(backups).toHaveLength(1);
   expect(readFileSync(join(dir, backups[0]!), 'utf8')).toBe(original);
 });
+
+
+it('refreshes eligibility when the same workflow JSON is restored with safe metadata', async () => {
+  const file = join(home, 'workflows/sentry-fix.json');
+  const body = readFileSync(new URL('../src/defaults/sentry-fix.json', import.meta.url), 'utf8');
+  write('workflows/sentry-fix.json', body + ' '.repeat(70_000));
+  service = createConfigService(home, changed);
+  expect(service.report().errors.map(item => item.path)).toContain('workflows/sentry-fix.json');
+  writeFileSync(file, body);
+  await waitFor(() => expect(service.report().errors).toEqual([]));
+  const extra = join(home, 'copy');
+  linkSync(file, extra);
+  writeFileSync(file, body + ' ');
+  await waitFor(() => expect(service.report().errors.map(item => item.path)).toContain('workflows/sentry-fix.json'));
+  unlinkSync(file);
+  writeFileSync(file, body);
+  await waitFor(() => expect(service.report().errors).toEqual([]));
+});

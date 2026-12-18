@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { create } from 'tar';
-import { link, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
+import { link, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -169,3 +169,92 @@ it('rejects a resume without the exact local origin, path and signature before m
   }
   expect(request).not.toHaveBeenCalled();
 });
+
+
+it('detaches a partially registered engine before reconnecting to a fresh child', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'flow-recovery-'));
+  const connections: N8nApi[] = [];
+  const vault = new Map<string, string>();
+  let attached: N8nApi | undefined;
+  let conflict = false;
+  const disconnected = vi.fn(() => { attached = undefined; });
+  const healthy = vi.spyOn(N8nApi.prototype, 'healthy').mockResolvedValue(true);
+  const connect = vi.spyOn(N8nApi.prototype, 'connect').mockResolvedValue(undefined);
+  let engine: ReturnType<typeof startSidecar> | undefined;
+  try {
+    const bin = join(root, 'bin');
+    await mkdir(bin);
+    await writeFile(join(bin, 'n8n'), '');
+    await writeFile(join(root, 'package.json'), JSON.stringify({ version }));
+    engine = startSidecar({
+      runtime: { ...runtime, cli: join(bin, 'n8n'), node: await realpath(process.execPath),
+        launcher: 'process.on("message", () => {});' },
+      vault: { get: async name => vault.get(name), put: async (name, value) => vault.set(name, value) },
+      slots: 1, profile: join(root, 'profile'), onStatus() {}, onDisconnect: disconnected,
+      async onReady(api) {
+        if (attached) conflict = true;
+        attached = api;
+        connections.push(api);
+        if (connections.length === 1) throw new Error('Interrupted graph registration');
+      },
+    });
+    await vi.waitFor(() => expect(engine?.status().state).toBe('ready'), { timeout: 8000 });
+    expect(conflict).toBe(false);
+    expect(disconnected).toHaveBeenCalledOnce();
+    expect(connections).toHaveLength(2);
+    expect(connections[0]).not.toBe(connections[1]);
+    expect(engine.api()).toBe(connections[1]);
+  } finally {
+    await engine?.close();
+    connect.mockRestore();
+    healthy.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+  expect(attached).toBeUndefined();
+  expect(disconnected).toHaveBeenCalledTimes(2);
+}, 15_000);
+
+
+it('restores acknowledged capacity on a delayed response and a failed settings transaction', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'flow-resize-'));
+  const output = join(root, 'state.json');
+  const vault = new Map<string, string>();
+  const healthy = vi.spyOn(N8nApi.prototype, 'healthy').mockResolvedValue(true);
+  const connect = vi.spyOn(N8nApi.prototype, 'connect').mockResolvedValue(undefined);
+  let engine: ReturnType<typeof startSidecar> | undefined;
+  try {
+    const bin = join(root, 'bin');
+    await mkdir(bin);
+    await writeFile(join(bin, 'n8n'), '');
+    await writeFile(join(root, 'package.json'), JSON.stringify({ version }));
+    const launcher = `
+      process.on('message', msg => {
+        if (msg.type !== 'slots') return;
+        require('node:fs').writeFileSync(${JSON.stringify(output)}, String(msg.slots));
+        setTimeout(() => process.send({ ...msg, ok: true }), msg.id === 1 ? 520 : 0);
+      });`;
+    engine = startSidecar({
+      runtime: { ...runtime, cli: join(bin, 'n8n'), node: await realpath(process.execPath), launcher },
+      vault: { get: async name => vault.get(name), put: async (name, value) => vault.set(name, value) },
+      slots: 1, profile: join(root, 'profile'), onStatus() {}, resizeTimeout: 300,
+    });
+    await vi.waitFor(() => expect(engine?.status().state).toBe('ready'), { timeout: 5000 });
+    const commit = vi.fn();
+    await expect(engine.resize(3, commit)).rejects.toThrow();
+    expect(commit).not.toHaveBeenCalled();
+    expect(await readFile(output, 'utf8')).toBe('1');
+    expect(engine.status().slots).toBe(1);
+    await expect(engine.resize(4, () => { throw new Error('Disk full'); })).rejects.toThrow('Disk full');
+    expect(await readFile(output, 'utf8')).toBe('1');
+    await engine.resize(2, commit);
+    expect(commit).toHaveBeenCalledOnce();
+    await new Promise(resolve => setTimeout(resolve, 350));
+    expect(engine.status().slots).toBe(2);
+    expect(await readFile(output, 'utf8')).toBe('2');
+  } finally {
+    await engine?.close();
+    connect.mockRestore();
+    healthy.mockRestore();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 12_000);

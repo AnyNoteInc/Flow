@@ -3,6 +3,7 @@ import { join, relative, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { watch } from 'chokidar';
 import type { ConfigReport } from '@flow/shared';
+import { issueWorkflowPath } from './workflows.js';
 import { prepareHome, sources } from './home.js';
 import { errorLine, parseFile } from './parser.js';
 
@@ -18,7 +19,8 @@ function scan(home: string, previous: ReadonlyMap<string, Loaded>) {
     try {
       const absolute = join(home, path);
       const stats = lstatSync(absolute);
-      if (!stats.isFile() || stats.size > 4 * 1024 * 1024) throw new Error('Invalid file');
+      const limit = path === issueWorkflowPath ? 65536 : 4 * 1024 * 1024;
+      if (!stats.isFile() || stats.nlink !== 1 || stats.size > limit) throw new Error('Invalid file');
       const value = parseFile(path, readFileSync(absolute, 'utf8'));
       if (requiresTrust) pending.push(path);
       else active.set(path, value);

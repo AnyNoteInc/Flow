@@ -41,15 +41,17 @@ function upgrade(path: string, source: string) {
 }
 
 // User-edited workflows stay local pending human publication.
-export function readIssueWorkflow(home: string) {
+export function readIssueWorkflow(home: string, seed = true) {
   if (!lstatSync(home).isDirectory() || !lstatSync(join(home, 'workflows')).isDirectory()) {
     throw new Error('Unsafe workflow directory');
   }
   const path = join(home, issueWorkflowPath);
-  try { writeFileSync(path, current, exclusive); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  if (seed) {
+    try { writeFileSync(path, current, exclusive); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  }
   let source = read(path);
-  if (previous.has(createHash('sha256').update(source).digest('hex'))) {
+  if (seed && previous.has(createHash('sha256').update(source).digest('hex'))) {
     upgrade(path, source);
     source = read(path);
   }

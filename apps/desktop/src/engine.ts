@@ -54,8 +54,13 @@ export function startEngine(options: Options) {
   let status: EngineStatus = { version: N8N_VERSION, slots, state: 'starting' };
 
   function onStatus(next: EngineStatus) {
+    const resized = next.slots !== status.slots && status.state === next.state;
     status = next;
     publish(status);
+    if (resized) {
+      logs.log('info', 'engine.slots', 'Изменён лимит параллельных прогонов', { data: { slots: next.slots } });
+      return;
+    }
     const severity = next.state === 'failed' ? 'error' : next.state === 'recovering' ? 'warn' : 'info';
     const message = {
       starting: 'Запускаем движок процессов', ready: 'Движок процессов готов', unavailable: 'Компонент n8n недоступен',
@@ -113,6 +118,12 @@ export function startEngine(options: Options) {
   return {
     status: () => status,
     api: () => sidecar?.api(),
+    async resize(limit: number, commit: () => void) {
+      await startup;
+      if (abort.signal.aborted) throw new Error('Engine closed');
+      if (sidecar) await sidecar.resize(limit, commit);
+      else { commit(); onStatus({ ...status, slots: limit }); }
+    },
     async close() {
       abort.abort();
       await startup;

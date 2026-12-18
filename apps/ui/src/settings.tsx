@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Brain, Check, Database, Download, FolderOpen, Laptop, Moon, Palette, Search, Sun, Trash2 } from './icons'
+import { Brain, Check, Database, Download, FolderOpen, Laptop, Moon, Palette, Search, Spline, Sun, Trash2 } from './icons'
 import { Button, Card, Field } from '@flow/design-system'
 import type { AuthStatus, FlowApi, RequestArgs, SettingsValues } from '@flow/shared'
 import { UpdateSettings } from './updates'
 import './settings.css'
 
-type Group = 'general' | 'data' | 'memory' | 'updates'
+type Group = 'general' | 'codex' | 'data' | 'memory' | 'updates'
 type Preferences = Record<Group, SettingsValues>
 type Update = RequestArgs<'settings.set'>
 
@@ -14,18 +14,19 @@ export function observeSettings(api: Pick<FlowApi, 'settings' | 'on'>,
   publish: (values: Preferences) => void, fail: () => void) {
   let active = true
   let ready = false
-  const state: Preferences = { general: {}, data: {}, memory: {}, updates: {} }
+  const state: Preferences = { general: {}, data: {}, memory: {}, updates: {}, codex: {} }
   const stop = api.on('settings.changed', ({ group, patch }) => {
-    if (group !== 'general' && group !== 'data' && group !== 'memory' && group !== 'updates') return
+    if (group !== 'general' && group !== 'data' && group !== 'codex' && group !== 'memory' && group !== 'updates') return
     state[group] = { ...state[group], ...patch }
     if (ready) publish({ ...state })
   })
   Promise.all([api.settings.get('general'), api.settings.get('data'), api.settings.get('memory'),
-    api.settings.get('updates')]).then(([general, data, memory, updates]) => {
+    api.settings.get('updates'), api.settings.get('codex')]).then(([general, data, memory, updates, codex]) => {
     if (!active) return
     state.general = { ...general, ...state.general }
     state.data = { ...data, ...state.data }
     state.memory = { ...memory, ...state.memory }
+    state.codex = { ...codex, ...state.codex }
     state.updates = { ...updates, ...state.updates }
     ready = true
     publish({ ...state })
@@ -58,6 +59,7 @@ export function usePreferences() {
 
 const sections = [
   { id: 'general', title: 'Общие', icon: Palette, terms: 'тема оформление светлая тёмная системная' },
+  { id: 'codex', title: 'Агенты и процессы', icon: Spline, terms: 'параллельно количество слотов n8n codex лимит' },
   { id: 'memory', title: 'Память', icon: Brain, terms: 'память чат запоминать лимиты codex' },
   { id: 'updates', title: 'Обновления', icon: Download, terms: 'канал стабильный пилот версия' },
   { id: 'data', title: 'Данные и журналы', icon: Database, terms: 'уровень подробность срок хранение архив' },
@@ -136,6 +138,24 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
               ))}</div>
             </fieldset>
           )}
+          {section.id === 'codex' && <>
+            <label className="preference-row">
+              <span>Одновременные прогоны<small>На каждый слот выделяется отдельная рабочая копия. Новый лимит действует сразу. Текущие прогоны продолжат работу.</small></span>
+              <select aria-label="Число слотов" value={values.codex.slots ?? 1} disabled={busy}
+                onChange={event => void change('codex', { slots: Number(event.target.value) })}>
+                {Array.from(new Set([1, 2, 3, 4, 6, 8, values.codex.slots ?? 1])).sort((a, b) => a - b)
+                  .map(count => <option key={count} value={count}>{count}</option>)}
+              </select>
+            </label>
+            <div className="preference-row">
+              <span>Проверка в браузере<small>Доступ к окну получает один прогон за раз. Остальные могут работать с кодом.</small></span>
+              <strong>1 окно</strong>
+            </div>
+            <div className="preference-row">
+              <span>Память Codex в процессах<small>Настройки памяти личных чатов на автоматические прогоны не влияют.</small></span>
+              <strong>Выключена</strong>
+            </div>
+          </>}
           {section.id === 'updates' && <UpdateSettings api={api} busy={busy} key={values.updates.updateChannel}
             save={channel => void change('updates', { updateChannel: channel })} />}
           {section.id === 'memory' && (
