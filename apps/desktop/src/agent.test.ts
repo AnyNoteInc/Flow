@@ -102,3 +102,48 @@ it('serializes authentication, blocks sends during logout, and propagates failed
     vi.unstubAllGlobals();
   }
 });
+
+it('retires pending host requests on shutdown before a late child exit can access the closed database', async () => {
+  vi.stubGlobal('QA_REPLAY', true);
+  vi.stubGlobal('CODEX_VERSION', 'test');
+  const home = await mkdtemp(join(tmpdir(), 'flow-exit-'));
+  const config = createConfigService(home, vi.fn());
+  const redactor = createRedactor();
+  const logs = createSessionLogger(home, { redactor });
+  const publish = vi.fn();
+  const readMemory = vi.fn(() => ({}));
+  let ready = false;
+  const session = randomUUID();
+  const worker = Object.assign(new EventEmitter(), {
+    postMessage(request: HostRequest) {
+      if (request.method === 'shutdown') worker.emit('message', { id: request.id, type: 'ok' });
+      if (request.method === 'status' && !ready) {
+        ready = true;
+        worker.emit('message', { id: request.id, type: 'account', method: 'chatgpt', pending: false, session });
+      }
+    },
+    kill: vi.fn(),
+  });
+  fork.mockReturnValue(worker);
+  const agent = startAgent({ home, config, redactor, logs, publish, readMemory,
+    vault: { put: vi.fn(), resolve: vi.fn(), remove: vi.fn(), drain: vi.fn() } });
+  try {
+    expect(await agent.status()).toMatchObject({ available: true });
+    const pending = agent.status();
+    await agent.close();
+    expect(worker.kill).toHaveBeenCalledOnce();
+    expect(await pending).toMatchObject({ available: false });
+    publish.mockClear();
+    readMemory.mockClear().mockImplementation(() => { throw new Error('Database closed'); });
+    expect(() => worker.emit('exit', 0)).not.toThrow();
+    worker.emit('message', { type: 'account', method: 'chatgpt', pending: false, session, reset: true });
+    expect(await agent.status()).toMatchObject({ available: false });
+    expect(publish).not.toHaveBeenCalled();
+    expect(readMemory).not.toHaveBeenCalled();
+  } finally {
+    await config.close();
+    await logs.close();
+    await rm(home, { recursive: true, force: true });
+    vi.unstubAllGlobals();
+  }
+});

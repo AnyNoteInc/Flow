@@ -66,6 +66,9 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   let scheduled: NodeJS.Timeout | undefined;
 
   function updateAccount(value: AuthStatus, reset = false, owner?: string) {
+    // Completing a shutdown request or reaping a child may happen after
+    // SQLite has closed. Never rebuild the profile or reset chat on exit.
+    if (closing) return;
     const changed = currentOwner !== owner;
     if (!value.available) hostSession = undefined;
     currentOwner = owner;
@@ -98,6 +101,10 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (!result.success) return;
     const message = result.data;
     if ('id' in message && message.id && !pending.has(message.id)) return;
+    if (closing) {
+      if ((message.type === 'ok' || message.type === 'fault') && message.id) pending.get(message.id)?.(message);
+      return;
+    }
     if (message.type === 'screenResumed') {
       if (mode === 'replay' && playback?.threadId === message.threadId && playback.runId === message.runId) {
         const resume = resumes.get(message.id);
@@ -141,6 +148,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     worker = child;
     child.on('message', receive);
     child.once('exit', () => {
+      child.off('message', receive);
       if (worker !== child) return;
       worker = undefined;
       disconnect();
@@ -151,6 +159,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   }
 
   async function invoke(command: AgentCommand, timeoutMs = 35_000, onResume?: () => void): Promise<HostMessage> {
+    if (closing && command.method !== 'shutdown') return { type: 'fault', code: 'offline' };
     if (!closing) spawnHost();
     const child = worker;
     if (!child) return { type: 'fault', code: 'offline' };
@@ -171,7 +180,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   }
 
   async function status() {
-    if (changingAuth) return account;
+    if (closing || changingAuth) return account;
     const result = await invoke({ method: 'status' });
     if (result.type === 'fault' && result.code !== 'busy' && !changingAuth) updateAccount(offline);
     return account;
@@ -234,6 +243,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       const key = method === 'apiKey' && mode !== 'replay'
         ? await vault.resolve('${secret:openai}', new Set(['openai'])) : undefined;
       const reply = await mutateAccount({ method: 'login', auth: method, apiKey: typeof key === 'string' ? key : undefined });
+      if (closing) throw new Error('Сеанс завершён.');
       if (reply.type === 'loginUrl' && method === 'chatgpt' && mode !== 'replay') {
         try {
           await shell.openExternal(loginUrl(reply.url));
@@ -248,6 +258,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     'auth.signOut': ({ pendingOnly }) => changeAuth(async () => {
       if (pendingOnly && !account.pending) return account;
       const reply = await mutateAccount({ method: 'logout', pendingOnly: pendingOnly || account.pending ? true : undefined });
+      if (closing) throw new Error('Сеанс завершён.');
       if (pendingOnly && reply.type === 'account' && reply.method) return account;
       if (reply.type !== 'account' || reply.method || reply.pending) throw new Error('Не удалось завершить сеанс.');
       memory.resetChat();
@@ -286,14 +297,24 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
 
   async function close() {
     closing = true;
+    account = offline;
+    hostSession = undefined;
+    ++generation;
     computer.close();
     clearTimeout(scheduled);
-    if (worker) {
-      await invoke({ method: 'shutdown' }, 4000);
-      worker?.kill();
+    disconnect();
+    playback = undefined;
+    const child = worker;
+    if (child) {
+      try { await invoke({ method: 'shutdown' }, 4000); }
+      finally {
+        child.off('message', receive);
+        if (worker === child) child.kill();
+      }
     }
   }
   function gatewayLost() {
+    if (closing) return;
     endpoint = undefined;
     worker?.kill();
     rebuild();
