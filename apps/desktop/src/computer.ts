@@ -62,11 +62,17 @@ export function monitorComputer(options: Options) {
     const result = await options.invoke({ method: 'computerStatus' }, 40_000);
     return emit(epoch === options.generation() && result.type === 'computer' ? result.plugin : undefined);
   }
+  function refresh() {
+    return pending ??= read().finally(() => { pending = undefined; });
+  }
   function status() {
-    return installing ?? (pending ??= read().finally(() => { pending = undefined; }));
+    // Only the initiating install request should fail. Observers share a
+    // fresh inspection after failure, preserving the specific plugin state.
+    return installing ? installing.catch(() => refresh()) : refresh();
   }
   async function install() {
-    const before = await (pending ?? read());
+    if (closed || options.busy()) throw new Error('Установка недоступна.');
+    const before = await refresh();
     if (!before.canInstall || options.busy() || closed) throw new Error('Установка недоступна.');
     const epoch = options.generation();
     if (!before.simulated) {
@@ -90,7 +96,11 @@ export function monitorComputer(options: Options) {
     options.logs.log('info', 'computer.install', 'Статус плагина Computer Use обновлён', { source: 'codex-host' });
     return emit(result.plugin);
   }
-  function check() { if (!closed) void status().catch(() => emit()); }
+  function check() {
+    if (!closed) void status().catch(() => {
+      if (!closed && (!last || !options.account().available)) emit();
+    });
+  }
   const handlers: Handlers = {
     'computerUse.status': status,
     'computerUse.install': () => installing ??= install().finally(() => { installing = undefined; }),

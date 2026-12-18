@@ -50,10 +50,11 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     'codex', 'bin', process.platform === 'win32' ? 'codex.exe' : 'codex');
   const offline: AuthStatus = { available: false, online: false, method: null, mode, version: CODEX_VERSION };
   let account = offline;
+  let changingAuth = false;
   let generation = 0;
   const chat: ChatState = { threadId: 'main', busy: false, messages: [], memoryEnabled: false, memoryAvailable: false };
   const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
-    publish: () => publish('chat.changed', chat), online: () => account.available && canUseMemory() });
+    publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   memory.resetChat();
   const pending = new Map<string, Pending>();
   const resumes = new Map<string, () => void>();
@@ -166,8 +167,9 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   }
 
   async function status() {
+    if (changingAuth) return account;
     const result = await invoke({ method: 'status' });
-    if (result.type === 'fault') updateAccount(offline);
+    if (result.type === 'fault' && result.code !== 'busy' && !changingAuth) updateAccount(offline);
     return account;
   }
 
@@ -190,13 +192,19 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
 
   const computer = monitorComputer({
     account: () => account, refreshAccount: status, generation: () => generation, invoke, logs,
-    busy: () => chat.busy || memory.changing(), publish: state => publish('computerUse.changed', state),
+    busy: () => changingAuth || chat.busy || memory.changing(), publish: state => publish('computerUse.changed', state),
   });
+  async function changeAuth(action: () => Promise<AuthStatus>) {
+    if (closing || changingAuth || chat.busy || memory.changing() || computer.installing()) throw new Error('Чат занят.');
+    changingAuth = true;
+    try { return await action(); }
+    finally { changingAuth = false; }
+  }
   const handlers: Handlers = {
     ...computer.handlers,
     ...memory.handlers,
     'auth.status': status,
-    'auth.signIn': async ({ method }) => {
+    'auth.signIn': ({ method }) => changeAuth(async () => {
       if (account.available || account.pending) return account;
       if (smoke && method !== 'chatgpt') throw new Error('Для проверки нужен вход через ChatGPT.');
       const key = method === 'apiKey' && mode !== 'replay'
@@ -212,18 +220,17 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
         if (!account.available) updateAccount({ ...offline, online: true, pending: true });
       } else if (reply.type !== 'account') throw new Error('Не удалось начать вход.');
       return account;
-    },
-    'auth.signOut': async () => {
-      if (chat.busy || memory.changing() || computer.installing()) throw new Error('Чат занят.');
+    }),
+    'auth.signOut': () => changeAuth(async () => {
       const reply = await invoke({ method: 'logout' });
       if (reply.type !== 'account') throw new Error('Не удалось завершить сеанс.');
       memory.resetChat();
       return account;
-    },
+    }),
     'chat.state': id => { ensureThread(id); return chat; },
     'chat.send': ({ threadId, text }) => {
       ensureThread(threadId);
-      if (chat.busy || memory.changing() || computer.installing() || !account.available) throw new Error('Чат недоступен.');
+      if (closing || changingAuth || chat.busy || memory.changing() || computer.installing() || !account.available) throw new Error('Чат недоступен.');
       const safe = text.trim();
       if (mode === 'smoke' && safe !== smokePrompt) throw new Error('Допустим только проверочный запрос.');
       if (redactor.containsSecret(safe)) throw new Error('Возможные секретные данные.');
@@ -292,7 +299,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       },
       async interrupt() {
         if (closing || playback !== current) throw new Error('Inactive replay');
-        const result = await invoke({ method: 'screenInterrupt', ...key }, 6500);
+        const result = await invoke({ method: 'screenInterrupt', ...key }, 12_000);
         if (result.type === 'fault' && result.code === 'busy') return false;
         if (result.type !== 'ok') throw new Error('Not interrupted');
         return true;

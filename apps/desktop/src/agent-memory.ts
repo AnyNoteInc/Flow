@@ -15,10 +15,11 @@ interface Options {
   invoke: (command: AgentCommand) => Promise<HostMessage>;
   publish: () => void;
   online: () => boolean;
+  busy?: () => boolean;
   generation: () => number;
 }
 
-export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish, online, generation }: Options) {
+export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish, online, generation, busy }: Options) {
   let changing = false;
   function resetChat() {
     chat.messages = [];
@@ -29,7 +30,7 @@ export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish
   }
 
   async function exclusive(action: () => Promise<void>) {
-    if (changing || chat.busy) throw new Error('Чат занят.');
+    if (changing || chat.busy || busy?.()) throw new Error('Чат занят.');
     changing = true;
     try {
       await action();
