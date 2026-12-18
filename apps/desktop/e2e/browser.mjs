@@ -195,6 +195,13 @@ test('two agent slots never own the screen together and cancellation frees a pau
     assert.equal((await page.evaluate(id => window.flow.screen.status(id), ids[0])).state, 'paused');
     assert.equal(await page.evaluate(id => window.flow.screen.status(id), ids[1]), null);
     assert.equal((await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)), 2);
+    const paused = await page.evaluate(id => window.flow.screen.status(id), ids[0]);
+    await page.evaluate(command => window.flow.screen.release(command), revision(paused));
+    const resumed = await ready(ids[0]);
+    assert.equal(resumed.threadId, first);
+    await page.evaluate(command => window.flow.screen.takeover(command), resumed);
+    assert.equal(await page.evaluate(id => window.flow.screen.status(id), ids[1]), null);
+    assert.equal((await page.evaluate(id => window.flow.screen.status(id), ids[0])).state, 'paused');
     await page.evaluate(id => window.flow.runs.cancel(id), ids[0]);
     await ready(ids[1]);
     assert.equal((await page.evaluate(id => window.flow.screen.status(id), ids[1])).threadId, second);

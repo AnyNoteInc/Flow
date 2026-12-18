@@ -351,3 +351,89 @@ it('keeps an active lease bound to its exact graph during a version switch', asy
   expect(storage.runs.get(first.id)).toMatchObject({ status: 'completed', version: entry.version });
   expect(storage.runs.binding(first.id).workflow).toBe('workflow1');
 });
+
+
+it('shares slots between independent versions, preserves priority and drains from four to two', async () => {
+  const owners = new Map<string, string>();
+  const complete = new Set<string>();
+  let sequence = 0;
+  const local = {
+    ...client,
+    webhook: async (path: string) => {
+      const executionId = String(++sequence);
+      owners.set(executionId, path.slice('webhook/'.length));
+      return { executionId };
+    },
+    request: async (_method: string, path: string) => {
+      const id = path.split('/')[1]!;
+      return { id, workflowId: owners.get(id), status: complete.has(id) ? 'success' : 'running' };
+    },
+  };
+  const entries = ['one', 'two', 'three', 'four', 'five', 'six'].map((name, i) => ({
+    id: 'copy-' + name, name, path: 'copy-' + name, canStart: () => true,
+    version: { revision: i + 1, digest: String(i).repeat(64) },
+  }));
+  await queue.close();
+  queue = createRunQueue({
+    store: storage.runs, slots: 2, interval: 60_000, authorize: () => true,
+    execute: async ({ run }) => ({ result: { runId: run.id, outcome: 'next' }, meta: { threadId: run.id } }),
+  });
+  queue.connect(local, entries);
+  const runs = entries.map((entry, i) => queue.enqueue(entry.name, input('shared'), i, entry.version).run);
+  const ids = () => queue.occupancy().running.map(r => r.workflowId).sort();
+  await queue.reconcile();
+  expect(ids()).toEqual(['one', 'two']);
+  expect(queue.occupancy().queued.map(r => r.workflowId)).toEqual(['six', 'five', 'four', 'three']);
+  await expect(queue.perform({ runId: runs[1]!.id, executionId: '1', nodeId: 'agent', kind: 'agent' })).rejects.toThrow();
+  await Promise.all(runs.slice(0, 2).map((run, i) =>
+    queue.perform({ runId: run.id, executionId: String(i + 1), kind: 'agent', nodeId: 'agent' })));
+  expect(runs.slice(0, 2).map(r => storage.runs.detail(r.id).steps[1]!.threadId)).toEqual([runs[0]!.id, runs[1]!.id]);
+  await queue.resize(4, async () => {});
+  await queue.reconcile();
+  expect(ids()).toEqual(['five', 'one', 'six', 'two']);
+  await queue.resize(2, async () => {});
+  for (const id of ['1', '2', '3']) {
+    complete.add(id);
+    await queue.reconcile();
+    expect(owners.size).toBe(id === '3' ? 5 : 4);
+  }
+  await queue.reconcile();
+  expect(ids()).toEqual(['five', 'four']);
+  expect(queue.occupancy().queued.map(r => r.workflowId)).toEqual(['three']);
+  queue.disconnect();
+  await queue.close();
+  expect(storage.runs.get(runs[2]!.id).status).toBe('interrupted');
+  expect(queue.occupancy()).toEqual({ slots: 2, draining: [], running: [], waiting: [], queued: [] });
+});
+
+it('does not reserve a slot during cleanup of a cancelled waiter', async () => {
+  await queue.close();
+  let end!: () => void;
+  const gate = new Promise<void>(done => { end = done; });
+  queue = createRunQueue({ slots: 1, store: storage.runs, interval: 60_000,
+    execute: async () => { throw new Error('Unexpected step'); },
+    cleanup: async run => { if (run.event.key === 'cancel') await gate; },
+  });
+  queue.connect(client, available);
+  queue.enqueue('sentry-fix', input('one'));
+  const { run } = queue.enqueue('sentry-fix', input('cancel'));
+  queue.cancel(run.id);
+  try {
+    await queue.resize(2, async () => {});
+    const { run: other } = queue.enqueue('sentry-fix', input('next'));
+    expect(storage.runs.get(other.id).status).toBe('running');
+    expect(queue.occupancy().draining).toHaveLength(0);
+  } finally { end(); }
+});
+
+it('refuses to attach the same agent thread to two different runs', async () => {
+  const one = queue.enqueue('sentry-fix', input('one')).run;
+  const two = queue.enqueue('sentry-fix', input('two')).run;
+  await queue.resize(2, async () => {});
+  await queue.reconcile();
+  const first = storage.runs.begin(one.id, 'checkout');
+  storage.runs.complete(first.id, { threadId: one.id });
+  const second = storage.runs.begin(two.id, 'checkout');
+  expect(() => storage.runs.complete(second.id, { threadId: one.id })).toThrow('another run');
+  storage.runs.complete(second.id, { threadId: two.id });
+});

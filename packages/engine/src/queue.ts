@@ -87,6 +87,7 @@ export function createRunQueue(options: RunOptions) {
   const leases = new Map<string, Lease>();
   const workflows = new Map<WorkflowId, InstalledWorkflow>();
   const cleaning = new Set<Promise<void>>();
+  const draining = new Set<string>();
   let api: Client | undefined;
   let timer: NodeJS.Timeout | undefined;
   let closed = false;
@@ -110,9 +111,10 @@ export function createRunQueue(options: RunOptions) {
     if (!result) return;
     const lease = leases.get(id);
     leases.delete(id);
+    // Reserve a slot through cleanup only if this run actually owned it.
+    // An aborted queued job or an archived approval must not block other graphs.
+    if (result.occupied) draining.add(id);
     lease?.controller.abort();
-    if (result.step) emitStep(result.step);
-    changed(result.run);
     const binding = store.binding(id);
     const client = api;
     const stop = status !== 'completed' && lease && binding.executionId && client &&
@@ -125,7 +127,9 @@ export function createRunQueue(options: RunOptions) {
       catch { events.emit('log', { run: id, event: 'cleanup.failed', message: 'Не удалось очистить рабочую копию' }); }
     })();
     cleaning.add(pending);
-    void pending.finally(() => { cleaning.delete(pending); pump(); });
+    void pending.finally(() => { cleaning.delete(pending); draining.delete(id); pump(); });
+    if (result.step) emitStep(result.step);
+    changed(result.run);
   }
 
   async function dispatch(run: RunSummary, client: Client, lease: Lease) {
@@ -160,7 +164,7 @@ export function createRunQueue(options: RunOptions) {
     try {
       for (;;) {
         const ready = new Set([...workflows.keys(), ...[...leases.values()].map(item => item.workflow.name)]);
-        const run = store.claim(slots - cleaning.size, [...ready]);
+        const run = store.claim(slots - draining.size, [...ready]);
         if (!run) break;
         const existing = leases.get(run.id);
         const workflow = existing?.workflow ?? workflows.get(run.workflowId);
@@ -170,6 +174,7 @@ export function createRunQueue(options: RunOptions) {
         };
         leases.set(run.id, lease);
         changed(run);
+        if (lease.controller.signal.aborted) continue;
         lease.dispatched = dispatch(run, api, lease).catch(() => {
           if (!lease.controller.signal.aborted) finish(run.id, 'failed');
         });
@@ -207,6 +212,7 @@ export function createRunQueue(options: RunOptions) {
     const step = store.begin(id, request.kind, request.nodeId);
     emitStep(step);
     const task = Promise.resolve().then(async () => {
+      lease.controller.signal.throwIfAborted();
       const { result, meta } = await options.execute(context);
       lease.controller.signal.throwIfAborted();
       const output = nodeResult.parse(result);
@@ -286,6 +292,11 @@ export function createRunQueue(options: RunOptions) {
   }
   return {
     events, perform, reconcile,
+    occupancy() {
+      const active = store.active();
+      return { slots, draining: [...draining], queued: store.queued(),
+        running: active.filter(run => run.status === 'running'), waiting: active.filter(run => run.status === 'waiting') };
+    },
     async recover(allowed: WorkflowId[]) {
       if (api) throw new Error('Already online');
       const stranded = new Set<string>();

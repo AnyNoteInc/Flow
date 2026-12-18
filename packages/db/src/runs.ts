@@ -61,6 +61,8 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
     mode, get, binding, activeStep,
     detail: (id: string) => runDetail.parse({ ...get(id), steps: steps(id) }),
     list: () => db.prepare<[string], RunRow>(select + ' ORDER BY r.rowid DESC LIMIT 100').all(mode).map(parseRun),
+    queued: () => db.prepare<[string], RunRow>(select +
+      " WHERE r.status='queued' ORDER BY r.priority DESC,r.started_at,r.rowid LIMIT 100").all(mode).map(parseRun),
     unstarted: () => db.prepare<[string], RunRow>(select +
       " WHERE r.status='queued' AND r.graph_revision IS NOT NULL AND r.execution_id IS NULL").all(mode).map(parseRun),
     active: () => db.prepare<[string], RunRow>(select + " WHERE r.status IN ('running','waiting')").all(mode).map(parseRun),
@@ -113,7 +115,12 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
       }).immediate();
     },
     complete(stepId: string, meta?: Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>) {
-      return db.transaction(() => setStep(stepId, 'completed', meta)).immediate();
+      return db.transaction(() => {
+        if (meta?.threadId && db.prepare(`SELECT 1 FROM runtime.steps s JOIN runtime.runs r ON s.run_id=r.id
+          WHERE s.thread_id=? AND r.mode=? AND s.run_id<>(SELECT run_id FROM runtime.steps WHERE id=?) LIMIT 1`)
+          .get(meta.threadId, mode, stepId)) throw new Error('Thread belongs to another run');
+        return setStep(stepId, 'completed', meta);
+      }).immediate();
     },
     wait(id: string) {
       return db.transaction(() => {
@@ -138,7 +145,7 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
         const step = activeStep(id);
         if (status === 'completed' && (step || current.status !== 'running')) throw new Error('Incomplete execution');
         db.prepare('UPDATE runtime.runs SET status=?,finished_at=? WHERE id=?').run(status, Date.now(), id);
-        return { run: get(id), step: step && setStep(step.id, status) };
+        return { run: get(id), step: step && setStep(step.id, status), occupied: current.status === 'running' };
       }).immediate();
     },
     stranded: () => db.prepare<[string], RunRow>(select + ` WHERE r.status IN ('running','waiting')
