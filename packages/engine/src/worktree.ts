@@ -7,7 +7,7 @@ import { runId } from '@flow/shared';
 const configFile = 'checkout.json';
 const marker = '.flow-rehearsal';
 const identity = z.strictObject({ ino: z.number(), dev: z.number() });
-const ownership = z.strictObject({ id: runId, repo: identity, tree: identity });
+const ownership = z.strictObject({ id: runId, home: identity, repo: identity, tree: identity });
 const base = { currency: 'RUB', preventDuplicateCharge: false, checkRepeatedSubmit: false };
 const serialize = (value: typeof base) => JSON.stringify(value, null, 2) + '\n';
 type Identity = { ino: number; dev: number };
@@ -74,6 +74,7 @@ export async function createSampleWorktree(home: string, id: string) {
   const root = join(home, 'workspace');
   const repos = join(root, 'repos');
   const trees = join(root, 'worktrees');
+  const homeIdentity = await directory(home);
   const rootIdentity = await directory(root);
   const reposIdentity = await directory(repos);
   const treesIdentity = await directory(trees);
@@ -84,12 +85,13 @@ export async function createSampleWorktree(home: string, id: string) {
   const branch = 'flow/payment-' + id;
   let treeIdentity: Identity | undefined;
   let closed = false;
-  async function check() {
+  async function check(includeTree = true) {
+    await directory(home, homeIdentity);
     await directory(root, rootIdentity);
     await directory(repos, reposIdentity);
     await directory(trees, treesIdentity);
     await directory(repo, repoIdentity);
-    if (treeIdentity) await directory(path, treeIdentity);
+    if (treeIdentity && includeTree) await directory(path, treeIdentity);
   }
   async function close() {
     if (closed) return;
@@ -97,13 +99,14 @@ export async function createSampleWorktree(home: string, id: string) {
     closed = true;
     // Both directories belong to this run. Removing both also removes the worktree registration.
     if (treeIdentity) await rm(path, { recursive: true, force: true });
+    await check(false);
     await rm(repo, { recursive: true, force: true });
   }
   try {
     await mkdir(path, { mode: 0o700 });
     treeIdentity = await directory(path);
     await check();
-    await writeFile(join(repo, marker), JSON.stringify({ id, repo: repoIdentity, tree: treeIdentity }),
+    await writeFile(join(repo, marker), JSON.stringify({ id, home: homeIdentity, repo: repoIdentity, tree: treeIdentity }),
       { flag: 'wx', mode: 0o600 });
     const origin = git(repo, repo);
     await origin.raw(['init', '--quiet', '--initial-branch=main', '.']);
@@ -206,10 +209,12 @@ async function workspace(home: string) {
   const root = join(home, 'workspace');
   const repos = join(root, 'repos');
   const trees = join(root, 'worktrees');
+  const homeId = await directory(home);
   const rootId = await directory(root);
   const reposId = await directory(repos);
   const treesId = await directory(trees);
   return { repos, trees, async check() {
+    await directory(home, homeId);
     await directory(root, rootId);
     await directory(repos, reposId);
     await directory(trees, treesId);
@@ -243,6 +248,7 @@ export async function removeStrandedSample(home: string, id: string) {
   if (sample) {
     const recorded = ownership.parse(JSON.parse(await regular(join(repo, marker))));
     if (recorded.id !== id) throw new Error('Mismatched sample owner');
+    await directory(home, recorded.home);
     await directory(repo, recorded.repo);
     if (tree) await directory(path, recorded.tree);
   } else {

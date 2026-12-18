@@ -122,3 +122,21 @@ it('validates both registration links before removing a legacy sample', async ()
   expect(await readdir(repos)).toEqual([]);
   await expect(access(tree.path)).rejects.toThrow();
 });
+
+
+it('does not follow a replacement link at the root of FLOW_HOME during normal or crash cleanup', async () => {
+  const id = randomUUID();
+  const tree = await createSampleWorktree(home, id);
+  const moved = home + '-moved';
+  await rename(home, moved);
+  try {
+    await symlink(moved, home, 'junction');
+    await expect(tree.close()).rejects.toThrow();
+    await expect(removeStrandedSample(home, id)).rejects.toThrow();
+    expect(await readdir(join(moved, 'workspace/worktrees'))).toEqual([id]);
+    expect(await readdir(join(moved, 'workspace/repos'))).toEqual(['sample-' + id]);
+  } finally {
+    await rm(home, { force: true, recursive: true });
+    await rename(moved, home);
+  }
+});
