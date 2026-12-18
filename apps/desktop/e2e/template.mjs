@@ -3,12 +3,11 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, realpath, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
-import { launch } from './support/launch.mjs';
+import { testProfiles } from './support/stage-three.mjs';
 
-test('rejects edited templates, recovers the approved graph without a restart and preserves waiting decisions', {
+testProfiles('rejects edited templates, recovers the approved graph without a restart and preserves waiting decisions', {
   timeout: 125_000,
-}, async () => {
+}, async launch => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-template-'));
   let app;
   try {

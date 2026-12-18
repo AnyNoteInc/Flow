@@ -58,10 +58,13 @@ test('recorded issue opens an approval, protects revisions and resumes the same 
     await assert.rejects(send({ id: revised.id, version: revised.version, digest: revised.digest, decision: 'return', patch: 'Ещё раз' }));
     await card.getByText('Лимит доработок достигнут.', { exact: false }).waitFor();
     await card.getByRole('button', { name: 'Отклонить' }).click();
-    await badge.waitFor({ state: 'detached' });
+    await card.waitFor({ state: 'detached' });
     await assert.rejects(send({ id: revised.id, version: revised.version, digest: revised.digest, decision: 'approve' }));
     await until(page, () => window.flow.runs.list(), list => list[0]?.status === 'completed');
     assert.deepEqual(await page.evaluate(pending), []);
+    // The edited draft contains credential-like assignments. It may be
+    // reviewed by a person but should not be passed to an automatic summary.
+    await badge.waitFor({ state: 'detached' });
     const run = await page.evaluate(id => window.flow.runs.get(id), first.runId);
     assert.equal(run.steps.filter(step => step.kind === 'develop').length, 3);
     assert.equal(run.steps.filter(step => step.kind === 'approval').length, 2);

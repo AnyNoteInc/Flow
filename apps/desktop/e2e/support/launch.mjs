@@ -1,11 +1,17 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomBytes } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { realpath, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
 import { _electron as electron } from 'playwright';
 
 async function options(home, { engine = false, sentry = false } = {}) {
+  // Exercise the same temporary profile boundary as consumeTestProfile,
+  // also in development where Electron would otherwise accept arbitrary names.
+  const [folder, root] = await Promise.all([realpath(home), realpath(tmpdir())]);
+  if (folder !== home || dirname(folder) !== root || !/^flow-[a-z0-9]+-[a-zA-Z0-9]{6}$/.test(basename(folder)))
+    throw new Error('Expected an isolated Flow test profile');
   const executablePath = process.env.FLOW_E2E_BINARY;
   const token = randomBytes(32).toString('hex');
   if (executablePath) await writeFile(join(home, '.flow-test-run'), token, { mode: 0o600, flag: 'wx' });

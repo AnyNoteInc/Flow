@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
 import { instructionPresets, sameRevision, type VersionedWorkflow, type WorkflowTestFailure, type WorkflowTestReport, type WorkflowDocument } from '@flow/shared'
 import { CheckCircle2, Science, Square } from './icons'
+import './workflow.css'
 
 const reasons: Record<WorkflowTestFailure, string> = {
   unavailable: 'Локальная проверка недоступна. Проверьте состояние n8n.',

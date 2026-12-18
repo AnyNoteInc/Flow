@@ -57,6 +57,7 @@ interface Job {
   session: string;
   batch?: MailBatch;
   notes: MemoryProposal[];
+  keys: string[];
   review?: MailCard;
   written: Map<string, string>;
   completed?: number;
@@ -106,34 +107,54 @@ export function mailWorkflow(home: string, db: Storage, fixture: MailFixture, re
     } else if (!job.written.size || !files(job).every(item => job.written.get(scopeName(item.scope)) === item.revision))
       throw new Error('Summary changed');
   }
+  function prepared(job: Job) {
+    const { library } = memory.session();
+    const snapshots = new Map<string, ReturnType<typeof library.snapshot>>();
+    const preserved: number[] = [];
+    // Bind each line to the unedited proposal. A restart before the transfer
+    // must reuse a reviewed correction, even after a partial Markdown write.
+    job.keys = job.notes.map(entryId);
+    job.notes = job.notes.map((note, i) => {
+      const key = scopeName(note.scope);
+      const doc = snapshots.get(key) ?? library.snapshot(note.scope);
+      snapshots.set(key, doc);
+      const existing = doc.entries.find(row => row.id === job.keys[i]);
+      if (!existing) return note;
+      if (!memory.safe(existing) || existing.confirmedBy !== 'user' || existing.by !== note.by ||
+          existing.category !== note.category || !runId.safeParse(existing.source.id).success ||
+          JSON.stringify({ ...existing.source, id: note.source.id }) !== JSON.stringify(memoryProposal.parse(note).source) ||
+          (existing.expiresAt && Date.parse(existing.expiresAt) <= Date.now())) throw new Error('Changed note');
+      preserved.push(i);
+      return { ...note, text: existing.text };
+    });
+    const files = [...snapshots.values()].map(({ scope, revision }) => ({ scope, revision }));
+    return { files, notes: job.notes, preserved };
+  }
   function preview(job: Job, action: MailSnapshot['action']) {
     const step = db.runs.activeStep(job.id);
     if (!step || !job.batch?.files.length || !job.notes.length) throw new Error('Incomplete rehearsal');
     job.review = db.mail.create(job.owner, { runId: job.id, step: step.id, action, letters: job.batch.files,
-      notes: action === 'remember' ? job.notes : [], files: action === 'remember' ? files(job) : [] });
+      ...(action === 'remember' ? prepared(job) : { notes: [], files: [], preserved: [] }) });
   }
   function save(job: Job, time: string) {
     const { library } = memory.session();
     const expected = new Map(job.review!.mail.files.map(file => [scopeName(file.scope), file.revision]));
-    for (const note of job.notes) {
+    for (const [i, note] of job.notes.entries()) {
       if (!memory.safe(note)) throw new Error('Unsafe memory');
-      const id = entryId(note);
+      const id = job.keys[i]!;
       const document = library.snapshot(note.scope);
       const key = scopeName(note.scope);
       if (expected.get(key) !== document.revision) throw new Error('Concurrent memory change');
       const existing = document.entries.find(item => item.id === id);
-      if (existing && (existing.text !== note.text || existing.confirmedBy !== 'user' ||
-        existing.by !== note.by || existing.category !== note.category || !runId.safeParse(existing.source.id).success ||
-        JSON.stringify({ ...existing.source, id: note.source.id }) !== JSON.stringify(memoryProposal.parse(note).source) ||
-        (existing.expiresAt && Date.parse(existing.expiresAt) <= Date.now())))
-        throw new Error('Changed note');
+      if (!!existing !== job.review!.mail.preserved.includes(i) || (existing && (existing.text !== note.text ||
+          (existing.expiresAt && Date.parse(existing.expiresAt) <= Date.now())))) throw new Error('Changed note');
       if (!existing) expected.set(key, library.change(note.scope, document.revision, id, memoryEntry.parse({
         ...note, id, confirmedAt: time, confirmedBy: 'user', pinned: false, expiresAt: null,
       })));
     }
-    for (const note of job.notes) {
+    for (const [i, note] of job.notes.entries()) {
       const doc = library.snapshot(note.scope);
-      if (!doc.revision || doc.revision !== expected.get(scopeName(note.scope)) || !doc.entries.some(entry => entry.id === entryId(note) && entry.text === note.text))
+      if (!doc.revision || doc.revision !== expected.get(scopeName(note.scope)) || !doc.entries.some(entry => entry.id === job.keys[i] && entry.text === note.text))
         throw new Error('Incomplete memory');
       job.written.set(scopeName(note.scope), doc.revision);
     }
@@ -175,7 +196,7 @@ export function mailWorkflow(home: string, db: Storage, fixture: MailFixture, re
     }
     if (phase === 'remember' || phase === 'trash') {
       if (phase === 'remember') box.deliver();
-      else validate(job, { ...job.review!.mail, action: 'trash', notes: [], files: [] });
+      else validate(job, { ...job.review!.mail, action: 'trash', notes: [], files: [], preserved: [] });
       preview(job, phase);
       return output('Ожидается решение');
     }
@@ -204,7 +225,7 @@ export function mailWorkflow(home: string, db: Storage, fixture: MailFixture, re
       if (!online || current || !sameRevision(input.version, version)) throw new Error('Workflow unavailable');
       definition(home);
       const id = randomUUID();
-      current = { id, owner: user, session: sessionId, written: new Map(), notes: [] };
+      current = { id, owner: user, session: sessionId, written: new Map(), notes: [], keys: [] };
       try {
         queue().enqueue(workflow, { source: 'manual', key: id, project: 'mail', title: 'Разбор учебной почты',
           time: new Date().toISOString() }, 0, version, { id, canStart: () => owner() === user && session() === sessionId && current?.id === id });
@@ -223,6 +244,15 @@ export function mailWorkflow(home: string, db: Storage, fixture: MailFixture, re
       const job = current;
       if (!job || actor(generation) !== job.owner || job.session !== session() || job.review?.digest !== input.digest || job.review.id !== input.id ||
           job.review.version !== input.version || !db.mail.pending(job.owner, job.review)) throw new Error('Stale mail decision');
+      if (input.decision === 'edit') {
+        if (job.review.mail.action !== 'remember' || input.texts.length !== job.notes.length ||
+            job.notes.some((note, i) => !memory.safe({ ...note, text: input.texts[i]! }))) throw new Error('Unsafe mail edit');
+        validate(job, job.review.mail);
+        job.review = db.mail.edit(job.owner, job.review, input);
+        job.notes = job.review.mail.notes;
+        notify();
+        return null;
+      }
       if (input.decision === 'approve') {
         try { validate(job, job.review.mail); }
         catch (error) { queue().cancel(job.id); throw error; }

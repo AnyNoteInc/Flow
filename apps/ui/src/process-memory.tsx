@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Badge, Button, Card, Chip, Field } from '@flow/design-system'
-import type { IndexedMemory, MemoryPage, MemoryScope } from '@flow/shared'
+import { runId, type IndexedMemory, type MemoryPage, type MemoryScope } from '@flow/shared'
 import { memoryFeedback, Remember, scopeLabel } from './memory-review'
 import { useOwnerGeneration } from './owner'
 import { ArrowRight, RefreshCw, Search, SquarePen, Trash2 } from './icons'
@@ -18,6 +18,7 @@ const sourceNames = { run: 'Прогон', step: 'Шаг', log: 'Журнал', 
 function Source({ row }: { row: IndexedMemory }) {
   const { source } = row.entry
   const target = ['step', 'run', 'log'].includes(source.kind) ||
+    (source.kind === 'mail' && runId.safeParse(source.id).success) ||
     (source.kind === 'chat' && !['manual', 'personal'].includes(source.id))
   const link = source.seq ? '#/logs?session=' + source.session + '&seq=' + source.seq :
     '#/processes?run=' + source.id + (source.step ? '&step=' + source.step : '')

@@ -2,9 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
 import Database from 'better-sqlite3';
-import { launch } from './support/launch.mjs';
+import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
 
 const find = 'Найди PAY-241 через docs';
@@ -12,8 +11,8 @@ const comment = 'Оставь учебный комментарий к PAY-241';
 const config = '[mcp_servers.docs]\ncommand="flow-search"\nenabled_tools=["search","add_comment"]\n' +
   '[mcp_servers.docs.flow]\nagents=["chat","analyst"]\n';
 
-test('a reviewed MCP source is visible to new threads only and consent is tied to one call', { timeout: 100_000 }, async () => {
-  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-ext-chat-'));
+testProfiles('a reviewed MCP source is visible to new threads only and consent is tied to one call', { timeout: 100_000 }, async launch => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-extchat-'));
   const file = join(home, 'mcp/docs.toml');
   let app, page;
   const open = async () => {
@@ -80,9 +79,30 @@ test('a reviewed MCP source is visible to new threads only and consent is tied t
     await domain.selectOption('deny');
     await section.getByText('Закрыт', { exact: true }).first().waitFor();
     await blocked();
+    await page.evaluate(() => window.flow.settings.export());
     await domain.selectOption('allow');
     await section.getByText('Разрешён', { exact: true }).first().waitFor();
     await blocked();
+    await start();
+    await send(find);
+    assert.match((await result()).messages.at(-1).text, /Исправление на проверке/);
+    await app.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async (_window, data) => ({ response: data.detail.includes('stdio/flow-search') ? 1 : 0 });
+    });
+    const imported = await page.evaluate(async () => {
+      const { id, digest } = await window.flow.settings.import('flow.export.toml');
+      const { generation } = await window.flow.chat.state('main');
+      return window.flow.settings.applyImport({ id, digest, generation });
+    });
+    assert.ok(imported.confirmed && imported.imported.includes('permissions') && !imported.refreshRequired);
+    await until(page, () => document.querySelector('select[aria-label="Узел stdio/flow-search"]')?.value === 'deny');
+    // No call while denied. Reopening the domain must not revive the previous thread.
+    await domain.selectOption('allow');
+    await section.getByText('Разрешён', { exact: true }).first().waitFor();
+    await blocked();
+    await start();
+    await send(find);
+    assert.match((await result()).messages.at(-1).text, /Исправление на проверке/);
     await app.close();
     const log = await readFile(join(home, 'logs/codex', id + '.jsonl'), 'utf8');
     for (const { action } of rows) assert.ok(log.includes(action), action);
@@ -101,7 +121,7 @@ test('a reviewed MCP source is visible to new threads only and consent is tied t
     await writeFile(file, config.replace('flow-search', 'other-binary'));
     await card().getByText('Недоступен в учебном профиле').waitFor();
     await blocked();
-    assert.equal(audit().filter(row => row.action === 'mcp.completed').length, 3);
+    assert.equal(audit().filter(row => row.action === 'mcp.completed').length, 5);
   } finally {
     try { await app?.close(); } finally { await rm(home, { recursive: true, force: true }); }
   }

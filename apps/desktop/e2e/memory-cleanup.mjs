@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
-import { launch } from './support/launch.mjs';
+import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
 
 async function wake(desktop, now) {
@@ -21,7 +20,7 @@ async function wake(desktop, now) {
 const file = '---\nscope: workflow\nworkflow: weekly\n---\n\n' +
   '- В отчёте указать срок. <!-- id:m-first src:file/a by:user ok:file 2026-11-01 pin:1 -->\n' +
   '- В отчёте указать срок. <!-- id:m-second src:file/b by:user ok:file 2026-11-02 -->\n';
-test('weekly maintenance survives sleep and restart and only a reviewed duplicate disappears', { timeout: 70_000 }, async () => {
+testProfiles('weekly maintenance survives sleep and restart and only a reviewed duplicate disappears', { timeout: 70_000 }, async launch => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-weekly-'));
   const path = join(home, 'memory/workflows/weekly.md');
   let desktop;

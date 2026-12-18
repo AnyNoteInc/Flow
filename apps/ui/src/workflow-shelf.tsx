@@ -4,11 +4,9 @@ import { summaryGraph, type WorkflowSummary } from '@flow/shared'
 import { ArrowRight, Science, Spline } from './icons'
 import { MailTemplate } from './mail-review'
 import { Rules } from './rules'
+import { workflowLink } from './routes'
 import './workflow.css'
 
-export function workflowLink(id: string, run?: string) {
-  return '#/processes?workflow=' + encodeURIComponent(id) + (run ? '&run=' + encodeURIComponent(run) : '')
-}
 export function WorkflowShelf() {
   const [items, setItems] = useState<WorkflowSummary[]>([])
   const [attempt, setAttempt] = useState(0)

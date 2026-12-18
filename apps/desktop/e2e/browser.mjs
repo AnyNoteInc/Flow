@@ -26,28 +26,33 @@ test('requests scoped replay permission, protects the profile and reveals only r
     app = await launch(home, { engine: true, sentry: true });
     const page = await app.firstWindow();
     page.setDefaultTimeout(20_000);
-    const first = page.getByRole('article').first();
+    // A completed run may leave a separate memory proposal in the Inbox.
+    // Track only the payment decision, including its scoped screen request.
+    const payment = page.getByRole('article', { name: 'Повторная оплата', exact: true });
     const pending = () => page.evaluate(() => window.flow.inbox.list({ status: 'pending' }));
-    await first.getByRole('button', { name: 'Принять' }).waitFor({ timeout: 60_000 });
+    await payment.getByRole('button', { name: 'Принять' }).waitFor({ timeout: 60_000 });
     assert.equal((await pending())[0].content.verification.mode, 'skipped');
-    await first.getByRole('button', { name: 'Отклонить' }).click();
-    await first.waitFor({ state: 'detached' });
+    await payment.getByRole('button', { name: 'Отклонить' }).click();
+    await payment.waitFor({ state: 'detached' });
 
     const screen = page.getByRole('button', { name: 'Запустить с показом экрана' });
-    const allow = first.getByRole('button', { name: 'Разрешить' });
+    const allow = payment.getByRole('button', { name: 'Разрешить' });
     await screen.click();
     await allow.waitFor();
     const [permission] = await pending();
     assert.equal(permission.content.kind, 'computer');
     const invalid = { id: permission.id, version: permission.version, digest: permission.digest, decision: 'edit', patch: 'ok' };
     await assert.rejects(page.evaluate(command => window.flow.inbox.decide(command), invalid));
-    await first.getByRole('button', { name: 'Отклонить' }).click();
-    await first.getByText(/Вы отклонили доступ/).waitFor();
+    await payment.getByRole('button', { name: 'Отклонить' }).click();
+    await payment.getByText(/Вы отклонили доступ/).waitFor();
     assert.deepEqual(await readdir(join(home, 'state/browser')), []);
     assert.deepEqual(await readdir(join(home, 'state/runs')), []);
-    await first.getByRole('button', { name: 'Отклонить' }).click();
-    await first.waitFor({ state: 'detached' });
+    await payment.getByRole('button', { name: 'Отклонить' }).click();
+    await payment.waitFor({ state: 'detached' });
 
+    assert.deepEqual(await pending(), []);
+    const proposal = page.getByRole('article', { name: 'Предложение памяти' }).first();
+    await proposal.waitFor();
     await page.evaluate(() => window.flow.settings.set('data', { workspace: 'workspace-alt' }));
     await screen.click();
     await allow.waitFor();
@@ -113,7 +118,7 @@ test('requests scoped replay permission, protects the profile and reveals only r
     assert.ok(finished.actions.at(-1).includes('один заказ'));
     await assert.rejects(page.evaluate(id => window.flow.screen.release(id), revision(paused)));
     await page.getByRole('link', { name: 'Перейти во «Входящие»' }).click();
-    const before = first.getByRole('button', { name: 'Перед оплатой' });
+    const before = payment.getByRole('button', { name: 'Перед оплатой' });
     await before.waitFor();
     await before.click();
     const dialog = page.getByRole('dialog', { name: 'Перед оплатой' });
@@ -140,8 +145,10 @@ test('requests scoped replay permission, protects the profile and reveals only r
     await assert.rejects(preview({ id: change.id, key: 'before' }));
     await assert.rejects(page.evaluate(value => window.flow.inbox.decide(value), { ...base, decision: 'approve' }));
     assert.equal((await pending())[0].id, change.id);
-    await first.getByRole('button', { name: 'Отклонить' }).click();
-    await first.waitFor({ state: 'detached' });
+    await payment.getByRole('button', { name: 'Отклонить' }).click();
+    await payment.waitFor({ state: 'detached' });
+    assert.deepEqual(await pending(), []);
+    assert.ok(await proposal.isVisible());
     assert.equal((await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)), 1);
     await app.close();
     app = undefined;

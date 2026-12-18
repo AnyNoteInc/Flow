@@ -5,7 +5,7 @@ import { serverPeer, trainingSecrets } from './server-peer';
 import { serverTrust, type ServerTrust } from './server-trust';
 import { projectWorkspaces, type ProjectWorkspaces } from './project-workspaces';
 import { prepareWorkspace } from '@flow/engine';
-import { maintenance } from './maintenance';
+import { authorizeLocalRestore, maintenance } from './maintenance';
 import { roleBindings, type RoleBindings } from './role-bindings';
 import { profileService, type ProfileService } from './profiles';
 import { teamPackages, type TeamPackages } from './team-packages';
@@ -296,6 +296,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     const db = await openStorage(home, {
       mode: replay ? 'replay' : 'live',
       authorizeDelivery: replay ? authorizeReplayDelivery : undefined,
+      authorizeRestore: replay ? authorizeLocalRestore : undefined,
       migrationsFolder: join(__dirname, 'migrations'),
       nativeBinding: join(bindings, 'better_sqlite3.node'),
     });
@@ -448,11 +449,17 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         return response === 1 && !shutdown.exiting();
       },
       async prepare(value, groups, commit) {
+        function applyChanges() {
+          commit();
+          // Withdraw permissions from existing thread catalogs at commit time.
+          // A later grant may only reach a new thread, even without a turn in between.
+          if (groups.includes('permissions')) tools?.refresh();
+        }
         const apply = async () => {
           const limit = value.codex.slots;
           if (groups.includes('codex') && db.getSettings('codex').slots !== limit)
-            await manager.resize(limit, () => localEngine.resize(limit, commit));
-          else commit();
+            await manager.resize(limit, () => localEngine.resize(limit, applyChanges));
+          else applyChanges();
         };
         if (groups.includes('memory')) await localAgent.saveMemory(value.memory, apply);
         else await apply();

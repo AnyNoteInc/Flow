@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { MailCard, MailState } from '@flow/shared'
+import { scopeName, type MailCard, type MailState } from '@flow/shared'
 import { Button, Card, Chip } from '@flow/design-system'
 import { ArrowRight, MessageSquare } from './icons'
 import { useOwnerGeneration } from './owner'
@@ -48,33 +48,65 @@ export function MailReview({ card, generation, onResult }: {
   card: MailCard; generation: number; onResult: (text: string) => void
 }) {
   const [busy, lock] = useState(false)
-  const [error, fail] = useState(false)
+  const [error, fail] = useState('')
+  const [draft, edit] = useState<string[]>()
   const { id, version, digest, mail } = card
   const save = mail.action === 'remember'
-  async function send(decision: 'approve' | 'reject') {
+  const allSaved = save && mail.preserved.length === mail.notes.length
+  const texts = draft?.map(text => text.trim())
+  async function send(decision: 'approve' | 'reject' | 'edit') {
     if (busy || !window.flow) return
     lock(true)
+    fail('')
     try {
+      if (decision === 'edit') {
+        if (texts) await window.flow.inbox.decideMail({ generation, input: { id, version, digest, decision, texts } })
+        return
+      }
       await window.flow.inbox.decideMail({ generation, input: { id, version, digest, decision } })
       onResult(decision === 'reject' ? 'Письма останутся во входящих.' :
         save ? 'Проверяем сохранённые записи.' : 'Перенос в учебную корзину подтверждён.')
-    } catch { fail(true) }
+    } catch {
+      fail(decision === 'edit' ? 'Правка не принята. Проверьте текст, повторы и текущую версию.' :
+        'Письма или память изменились. Откройте прогон и проверьте результат.')
+    }
     finally { lock(false) }
   }
   return <article className="decision-card" aria-label={save ? 'Сводка по письмам' : 'Перенос писем'}>
-    <header className="decision-source"><Chip>Учебная почта</Chip><a href={'#/processes?run=' + mail.runId}>К прогону</a></header>
-    <h2>{save ? 'Сохранить в памяти?' : 'Переместить письма в учебную корзину?'}</h2>
-    {save ? <div className="decision-draft">
-      {mail.notes.map((note, i) => <p key={i}><strong>{note.category === 'lesson' ? 'Урок для роли' : 'Сводка процесса'}</strong> · {note.text}</p>)}
-    </div> : <p>Сводка сохранена и проверена. Перенос затронет только указанные версии писем. Их можно восстановить из корзины.</p>}
+    <header className="decision-source"><Chip>Учебная почта</Chip><span>Версия {version}</span>
+      <a href={'#/processes?run=' + mail.runId}>К прогону</a></header>
+    <h2>{allSaved ? 'Сверить сохранённые записи?' : save ? 'Сохранить в памяти?' : 'Переместить письма в учебную корзину?'}</h2>
+    {save ? mail.files.map(({ scope, revision }) => {
+      const key = scopeName(scope)
+      const role = scope.kind === 'agent'
+      const destination = role || scope.kind === 'workflow' ?
+        'memory/' + (role ? 'agents' : 'workflows') + '/' + scope.key + '.md' : key
+      return <section className="decision-draft decision-editor mail-notes" key={key}>
+        <h3>{role ? 'Урок для роли' : 'Сводка процесса'} · <code>{destination}</code></h3>
+        <small>{revision ? 'Добавить недостающие записи · исходная версия ' + revision.slice(0, 10) : 'Создать файл'}</small>
+        {mail.notes.map((note, i) => scopeName(note.scope) !== key ? null : mail.preserved.includes(i) ?
+          <p key={i}><strong>Уже в файле</strong> · {note.text}</p> : draft ?
+          <label key={i}>{role ? 'Текст урока' : 'Сводка цепочки ' + (i + 1)}
+            <textarea value={draft[i]} disabled={busy} rows={3} maxLength={1200} onChange={event => {
+              fail('')
+              edit(draft.map((text, index) => index === i ? event.target.value : text))
+            }} />
+          </label> : <p key={i}>{note.text}</p>)}
+      </section>
+    }) : <p>Сводка сохранена и проверена. Перенос затронет только указанные версии писем. Их можно восстановить из корзины.</p>}
     <p>Обработано писем — {mail.letters.length}. Вложения пропущены.</p>
     <ul>{mail.letters.map(letter => <li key={letter.id}>{letter.subject} · {letter.id} · <code>{letter.digest.slice(0, 10)}</code></li>)}</ul>
-    {error && <p role="alert">Письма или память изменились. Откройте прогон и проверьте результат.</p>}
-    <footer>
-      <Button variant="primary" disabled={busy || error} onClick={() => void send('approve')}>
-        {save ? 'Сохранить в памяти' : 'Переместить в корзину'}
+    {error && <p role="alert">{error}</p>}
+    <footer>{draft ? <>
+      <Button variant="primary" disabled={busy || texts?.some(text => !text) ||
+        texts?.every((text, i) => text === mail.notes[i]?.text)} onClick={() => void send('edit')}>Обновить предложение</Button>
+      <Button disabled={busy} onClick={() => { fail(''); edit(undefined) }}>Отмена</Button>
+    </> : <>
+      <Button variant="primary" disabled={busy} onClick={() => void send('approve')}>
+        {allSaved ? 'Записи верны' : save ? 'Сохранить в памяти' : 'Переместить в корзину'}
       </Button>
+      {save && !allSaved && <Button disabled={busy} onClick={() => { fail(''); edit(mail.notes.map(note => note.text)) }}>Исправить</Button>}
       <Button variant="text" disabled={busy} onClick={() => void send('reject')}>{save ? 'Отклонить' : 'Оставить письма'}</Button>
-    </footer>
+    </>}</footer>
   </article>
 }

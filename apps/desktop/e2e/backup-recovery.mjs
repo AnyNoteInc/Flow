@@ -2,11 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
-import { launch } from './support/launch.mjs';
+import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
 
-test('recovery only after a verified close, then state reset retains Markdown but no candidate or historical usage', { timeout: 125_000 }, async () => {
+testProfiles('recovery only after a verified close, then state reset retains Markdown but no candidate or historical usage', { timeout: 125_000 }, async launch => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-restore-'));
   const file = join(home, 'memory/user.md');
   let desktop, page;

@@ -141,3 +141,9 @@
 .remember-action { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--secondary); font: var(--body-small); }
 .remember-action .flow-button { min-height: 32px; padding: 4px 10px; font: var(--label-medium); }
 .decision-draft textarea { width: 100%; font: var(--body-medium); }
+
+.decision-draft.mail-notes { gap: 8px; padding: 14px; }
+.mail-notes h3 { min-height: 0; }
+.mail-notes small { color: var(--secondary); }
+.mail-notes p { padding-inline-start: 12px; border-inline-start: 3px solid var(--success); }
+.mail-notes textarea { background: var(--surface); min-width: 0; }

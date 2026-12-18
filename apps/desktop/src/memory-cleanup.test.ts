@@ -30,6 +30,7 @@ afterEach(() => { vi.restoreAllMocks(); db.close(); rmSync(home, { recursive: tr
 
 function fixture(raw = line('first', ' pin:1') + line('second')) {
   let session = randomUUID();
+  let zone = 'UTC';
   const sessionId = () => session;
   const redactor = createRedactor();
   const changed = vi.fn();
@@ -39,11 +40,12 @@ function fixture(raw = line('first', ' pin:1') + line('second')) {
   const agent = vi.fn<(task: GraphAgentTask, signal: AbortSignal) => Promise<typeof answer>>().mockResolvedValue(answer);
   const release = vi.fn(), failed = vi.fn();
   const job = weeklyMemoryCleanup({ db, memories, agent, sessionId, redactor, changed,
-    reserve: () => release, failed, zone: () => 'UTC' });
+    reserve: () => release, failed, zone: () => zone });
   writeFileSync(file, heading + raw);
   expect(job.tick(now)).toBe(deadline);
   async function tick(at = deadline) { now = at; job.tick(now); await job.idle(); }
-  return { flow, job, tick, agent, answer, release, failed, switchUser() { session = randomUUID(); } };
+  return { flow, job, tick, agent, answer, release, failed, switchUser() { session = randomUUID(); },
+    setZone(value: string) { zone = value; } };
 }
 
 it('catches up once after multiple weeks, sends counts only and does not re-create a rejected item', async () => {
@@ -125,4 +127,45 @@ it.each(['session', 'disabled', 'reply', 'changed'])('discards a late or invalid
     await f.tick(deadline + week);
     expect(f.agent).toHaveBeenCalledOnce();
   }
+});
+
+it.each([
+  ['America/Los_Angeles', '2026-12-21T17:00Z'],
+  ['Asia/Kathmandu', '2026-12-28T03:15Z'],
+  ['Pacific/Kiritimati', '2026-12-27T19:00Z'],
+])('drops work started in the old zone and replans for local Monday at 09:00 in %s', async (zone, next) => {
+  const f = fixture();
+  const pending = f.tick();
+  f.setZone(zone);
+  await pending;
+  expect(f.release).toHaveBeenCalledOnce();
+  expect(f.flow.cards()).toEqual([]);
+  const target = Date.parse(next);
+  expect(f.job.tick(now)).toBe(target);
+  await f.tick(target - 1);
+  expect(f.agent).toHaveBeenCalledOnce();
+  await f.tick(target);
+  await f.tick(target);
+  expect(f.agent).toHaveBeenCalledTimes(2);
+  expect(f.flow.cards()).toHaveLength(1);
+  expect(f.job.tick(now)).toBe(target + week);
+  expect(f.failed).not.toHaveBeenCalled();
+});
+
+it.each([
+  [2, '2027-03-14T07:00Z', '2027-03-21T06:00Z'],
+  [1, '2027-11-07T05:00Z', '2027-11-14T06:00Z'],
+] as const)('handles a missing or repeated Sunday hour %i once per cleanup period', async (hour, first, second) => {
+  const f = fixture();
+  f.setZone('America/New_York');
+  f.flow.index.configure({ ...f.flow.index.settings(), weekday: 7, hour });
+  const target = Date.parse(first);
+  now = target - 86400000;
+  expect(f.job.tick(now)).toBe(target);
+  await f.tick(target);
+  await f.tick(target + 3600000);
+  expect(f.job.tick(now)).toBe(Date.parse(second));
+  expect(f.agent).toHaveBeenCalledOnce();
+  expect(f.flow.cards()).toHaveLength(1);
+  expect(f.release).toHaveBeenCalledOnce();
 });

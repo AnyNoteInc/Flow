@@ -2,12 +2,11 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
-import { launch } from './support/launch.mjs';
+import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
 
-test('profiles detect conflicts, recover checked instructions and require review of nested skill changes',
-  { timeout: 95_000 }, async () => {
+testProfiles('profiles detect conflicts, recover checked instructions and require review of nested skill changes',
+  { timeout: 95_000 }, async launch => {
     const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-profile-'));
     const file = join(home, 'agents/reviewer.md');
     const text = '---\nname: reviewer\ntitle: Проверка оплат\nmodel: detailed\nskills: [checklist]\nmcp: [docs]\nsandbox: read-only\ncomputer_use: false\n---\nСверяй состав заказа и оплаты.\n';

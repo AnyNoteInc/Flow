@@ -6,7 +6,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import {
   digest, executionMode, type ExecutionMode, maxLogRetentionDays, maxProcessSlots, requests, connectorCursor, sourceKind, type SourceKind, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
 } from '@flow/shared';
-import { recoveryStore } from './backups.js';
+import { recoveryStore, type AuthorizeRestore } from './backups.js';
 import { type BackupPurpose, backup, backupReport, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
 import { createDeliveryStore, type AuthorizeDelivery } from './delivery.js';
 import { createInboxStore } from './inbox.js';
@@ -34,7 +34,9 @@ import { settings } from './schema.js';
 const defaults: Partial<Record<SettingsGroup, SettingsValues>> = settingsDefaults;
 
 // The caller must prepare FLOW_HOME before startup. Only the main process owns this handle.
-export async function openStorage(home: string, options: DatabaseOptions & { mode: ExecutionMode; authorizeDelivery?: AuthorizeDelivery }) {
+export async function openStorage(home: string, options: DatabaseOptions & {
+  mode: ExecutionMode; authorizeDelivery?: AuthorizeDelivery; authorizeRestore?: AuthorizeRestore;
+}) {
   const mode = executionMode.parse(options.mode);
   const flowFile = join(home, 'flow.db');
   const runtimeFile = join(home, 'state', 'runtime.db');

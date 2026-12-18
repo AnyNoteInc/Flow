@@ -1,13 +1,15 @@
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { NoticeKind } from '@flow/shared'
-import { Connections, BrowserReadiness } from './connections'
-import { WorkflowReportPage } from './workflow-links'
-import { Chat, useAccount } from './chat'
+import { useAccount } from './account'
 import { usePreferences } from './preferences'
 import { Inbox, useInbox } from './inbox'
 import { QuickJump, Sidebar } from './navigation'
 import { inbox, inboxHistory, messages, resolveRoute, type Route } from './routes'
 
+const Chat = lazy(() => import('./chat').then(module => ({ default: module.Chat })))
+const Connections = lazy(() => import('./connections').then(module => ({ default: module.Connections })))
+const BrowserReadiness = lazy(() => import('./connections').then(module => ({ default: module.BrowserReadiness })))
+const WorkflowReportPage = lazy(() => import('./workflow-links').then(module => ({ default: module.WorkflowReportPage })))
 const Memory = lazy(() => import('./process-memory').then(module => ({ default: module.Memory })))
 const Settings = lazy(() => import('./settings').then(module => ({ default: module.Settings })))
 const Processes = lazy(() => import('./engine').then(module => ({ default: module.Processes })))
@@ -89,8 +91,9 @@ export function App() {
           {route.id === 'activity' && <Suspense fallback={<p>Загружаем активность…</p>}>
             <Activity replay={account.account?.mode === 'replay'} />
           </Suspense>}
-          {route.id === 'processes' && workflow && test &&
-            <WorkflowReportPage key={hash} id={workflow} test={test} revision={Number(params.get('revision'))} />}
+          {route.id === 'processes' && workflow && test && <Suspense fallback={<p>Открываем отчёт…</p>}>
+            <WorkflowReportPage key={hash} id={workflow} test={test} revision={Number(params.get('revision'))} />
+          </Suspense>}
           {route.id === 'processes' && workflow && !test && <Suspense fallback={<p>Открываем схему…</p>}>{workflow === 'mail-digest' && params.get('template') === '1' ? <MailPage run={params.get('run')} /> :
             <WorkflowPage key={workflow + ':' + params.get('run')} id={workflow} run={params.get('run')} />}</Suspense>}
           {route.id === 'processes' && !workflow && <Suspense fallback={<p>Открываем процессы…</p>}>
@@ -110,9 +113,10 @@ export function App() {
             <Suspense fallback={<p>Загружаем настройки…</p>}>
               <Settings {...preferences} account={account.account} initial={route.id === 'settings' ? undefined : route.id} />
             </Suspense>}
-          {route.id === 'chat' && <Chat {...account} />}
-          {route.id === 'connections' && <Connections {...account} />}
-          {route.id === 'browser' && <BrowserReadiness {...account} />}
+          {route.id === 'chat' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} /></Suspense>}
+          {(route.id === 'connections' || route.id === 'browser') && <Suspense fallback={<p>Проверяем подключения…</p>}>
+            {route.id === 'connections' ? <Connections {...account} /> : <BrowserReadiness {...account} />}
+          </Suspense>}
         </div>
       </main>
     </>

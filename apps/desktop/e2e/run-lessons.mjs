@@ -2,11 +2,10 @@ import assert from 'node:assert/strict';
 import { access, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import test from 'node:test';
-import { launch } from './support/launch.mjs';
+import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
 
-test('a reviewed lesson changes the next patch, then forgetting it restores the control', { timeout: 165_000 }, async () => {
+testProfiles('a reviewed lesson changes the next patch, then forgetting it restores the control', { timeout: 165_000 }, async launch => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-lessons-'));
   const notes = join(home, 'memory/agents/developer.md');
   let desktop;

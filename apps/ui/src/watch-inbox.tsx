@@ -3,7 +3,7 @@ import { Button, Chip } from '@flow/design-system'
 import { issueStatusWatch, type WatchCard, type WatchProposalCard, type WatchDecision } from '@flow/shared'
 import { Eye } from './icons'
 import { actionLabels, watchDate, watchSources, type WatchData } from './watch-data'
-import { workflowLink } from './workflow-shelf'
+import { workflowLink } from './routes'
 
 export function FollowIssue({ project, issue, runId, data }: { project: string; issue: string; runId: string; data: WatchData }) {
   const [busy, setBusy] = useState(false)

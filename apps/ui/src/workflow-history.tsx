@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
 import { describeGraphChanges, type RunSummary, type VersionedWorkflow, type WorkflowRecord } from '@flow/shared'
-import { workflowLink } from './workflow-shelf'
+import { workflowLink } from './routes'
 import { stateNames } from './workflow-canvas'
 
 const actors = { file: 'Из файла', user: 'Вы', thread: 'Codex', system: 'Система' }

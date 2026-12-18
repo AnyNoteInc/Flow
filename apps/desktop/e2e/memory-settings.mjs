@@ -2,11 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
-import { launch } from './support/launch.mjs';
+import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
 
-test('memory settings apply only to new proven diagnostics and survive a restart', { timeout: 125_000 }, async () => {
+testProfiles('memory settings apply only to new proven diagnostics and survive a restart', { timeout: 125_000 }, async launch => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-rules-'));
   let desktop;
   try {

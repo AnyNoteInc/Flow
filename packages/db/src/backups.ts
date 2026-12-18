@@ -36,8 +36,14 @@ function bytes(path: string, expected?: number) {
   } finally { closeSync(fd); }
 }
 
-export function recoveryStore(home: string, db: Database.Database, options: DatabaseOptions & { mode: ExecutionMode }) {
-  const { mode, nativeBinding, migrationsFolder, now = () => Date.now() } = options;
+export type AuthorizeRestore = (home: string, mode: ExecutionMode) => boolean;
+
+export function recoveryStore(home: string, db: Database.Database, options: DatabaseOptions & {
+  mode: ExecutionMode; authorizeRestore?: AuthorizeRestore;
+}) {
+  const { mode, nativeBinding, migrationsFolder, now = () => Date.now(), authorizeRestore } = options;
+  // The host controls eligibility. A receipt proves integrity, never permission.
+  const allowed = () => authorizeRestore?.(home, mode) === true;
   const folder = join(home, 'backups');
   const active = join(home, 'flow.db');
   const homeId = identity(home), folderId = identity(folder), original = identity(active);
@@ -64,15 +70,16 @@ export function recoveryStore(home: string, db: Database.Database, options: Data
     checked(row);
     return row.digest;
   }
-  function list(available: boolean) {
+  function list(requested: boolean) {
+    const available = requested && registered && allowed();
     const entries: ReturnType<typeof backupEntry.parse>[] = [];
-    if (available && registered) for (const row of db.prepare<[string], Receipt>(
+    if (available) for (const row of db.prepare<[string], Receipt>(
       'SELECT * FROM backup_receipts WHERE mode=? ORDER BY created_at DESC,rowid DESC').iterate(mode)) {
       if (!valid(row)) continue;
       entries.push(backupEntry.parse({ path: row.path, digest: row.digest, bytes: row.bytes, createdAt: new Date(row.created_at).toISOString() }));
       if (entries.length === 100) break;
     }
-    return { available: available && registered, daily: dailyLimit, entries };
+    return { available, daily: dailyLimit, entries };
   }
   async function snapshot(purpose: BackupPurpose | 'daily') {
     check();
@@ -144,10 +151,11 @@ export function recoveryStore(home: string, db: Database.Database, options: Data
   // Only the process holding the profile lock may schedule recovery. The
   // returned action can commit exactly once, after both WAL handles close.
   function prepare(raw: BackupRef, safety: string) {
+    if (!allowed()) throw new Error('Restoration unavailable');
     const ref = backupRef.parse(raw);
     const selected = receipt(ref.path);
     const fallback = receipt(safety);
-    if (mode !== 'replay' || !safety.startsWith('backups/before-restore-') ||
+    if (!safety.startsWith('backups/before-restore-') ||
         selected.digest !== ref.digest || selected.path === safety) throw new Error('Wrong recovery receipt');
     checked(selected);
     checked(fallback);
@@ -158,6 +166,7 @@ export function recoveryStore(home: string, db: Database.Database, options: Data
     return () => {
       if (db.open || finished) throw new Error('Close current database first');
       finished = true;
+      if (!allowed()) throw new Error('Restoration unavailable');
       check();
       const current = bytes(active);
       const source = checked(selected);
@@ -193,7 +202,7 @@ export function recoveryStore(home: string, db: Database.Database, options: Data
           checked(fallback);
           if (!bytes(active, current.length).equals(current)) throw new Error('Current database changed');
           target.same();
-          if (hash(bytes(target.path)) !== seal) throw new Error('Changed restored contents');
+          if (!allowed() || hash(bytes(target.path)) !== seal) throw new Error('Changed restored contents');
           renameSync(target.path, active);
         } catch (error) { target.remove(); throw error; }
       } finally { prior.remove(); }

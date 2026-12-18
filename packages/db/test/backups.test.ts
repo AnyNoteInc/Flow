@@ -10,7 +10,9 @@ import { openStorage, type Storage } from '../src/index.js';
 let db: Storage, home: string, dir: string, now: number;
 const owner = 'f'.repeat(64);
 const day = 86_400_000;
-const open = () => openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../migrations'), now: () => now });
+let eligible: boolean;
+const open = (enabled = true) => openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../migrations'),
+  authorizeRestore: enabled ? (root, mode) => eligible && root === home && mode === 'replay' : undefined, now: () => now });
 const read = (path: string) => readFileSync(join(home, path));
 const entry = (path: string) => {
   const result = db.restoreChoices(true).entries.find(item => item.path === path)!;
@@ -18,6 +20,7 @@ const entry = (path: string) => {
 };
 
 beforeEach(async () => {
+  eligible = true;
   now = Date.parse('2026-12-01T09:00Z');
   home = mkdtempSync(join(tmpdir(), 'flow-daily-'));
   dir = join(home, 'backups');
@@ -100,7 +103,7 @@ it('restores final WAL settings after close, retaining last-minute revocations a
   expect(entry(chosen.path)).toEqual(chosen);
 });
 
-it.each(['digest', 'unregistered', 'hardlink', 'symlink', 'wal', 'late', 'final', 'prior', 'active', 'audit'])(
+it.each(['digest', 'unregistered', 'hardlink', 'symlink', 'wal', 'late', 'final', 'prior', 'active', 'audit', 'revoked'])(
   'keeps the working database on an unsafe restore · %s', async cause => {
     db.setSettings('general', { theme: 'dark' });
     const selected = entry(await db.snapshot('manual'));
@@ -120,18 +123,19 @@ it.each(['digest', 'unregistered', 'hardlink', 'symlink', 'wal', 'late', 'final'
       try { side.exec("CREATE TRIGGER refuse BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'unavailable'); END;"); }
       finally { side.close(); }
     }
-    if (['late', 'final', 'prior', 'active'].includes(cause)) {
+    if (['late', 'final', 'prior', 'active', 'revoked'].includes(cause)) {
       const recover = db.prepareRestore(selected, safety);
       db.close();
       const previous = read('flow.db');
       if (cause === 'late') writeFileSync(target, 'replaced');
       if (cause === 'active') writeFileSync(join(home, 'flow.db-wal'), 'hold');
-      if (cause === 'final' || cause === 'prior') {
+      if (cause === 'final' || cause === 'prior' || cause === 'revoked') {
         const finish = Database.prototype.close;
         vi.spyOn(Database.prototype, 'close').mockImplementation(function (this: Database.Database) {
           const path = this.name;
           const result = finish.call(this);
           if (path.includes('flow.db.restore-')) {
+            if (cause === 'revoked') { eligible = false; return result; }
             const mutate = cause === 'final' ? path : join(home, readdirSync(home)
               .find(name => name.startsWith('flow.db.restore-') && name.endsWith('.tmp') && join(home, name) !== path)!);
             writeFileSync(mutate, Buffer.alloc(readFileSync(mutate).length));
@@ -141,9 +145,37 @@ it.each(['digest', 'unregistered', 'hardlink', 'symlink', 'wal', 'late', 'final'
       }
       expect(recover).toThrow();
       expect(read('flow.db')).toEqual(previous);
+      if (cause === 'revoked') {
+        expect(eligible).toBe(false);
+        expect(readdirSync(home).filter(name => name.startsWith('flow.db.restore-'))).toEqual([]);
+      }
       if (cause === 'active') rmSync(join(home, 'flow.db-wal'));
       vi.restoreAllMocks();
       db = await open();
     } else expect(() => db.prepareRestore(selected, safety)).toThrow();
     expect(db.getSettings('general').theme).toBe('light');
   });
+
+it('requires an explicit restore policy even for a valid same-mode copy', async () => {
+  const selected = entry(await db.snapshot('manual'));
+  const safety = await db.snapshot('before-restore');
+  db.close();
+  db = await open(false);
+  expect(db.verifyCopy(selected.path)).toBe(selected.digest);
+  expect(db.restoreChoices(true)).toMatchObject({ available: false, entries: [] });
+  expect(() => db.prepareRestore(selected, safety)).toThrow('unavailable');
+});
+
+it('honours revocation while the application is closing without replacing the current database', async () => {
+  const selected = entry(await db.snapshot('manual'));
+  db.setSettings('general', { theme: 'dark' });
+  const apply = db.prepareRestore(selected, await db.snapshot('before-restore'));
+  db.close();
+  const original = read('flow.db');
+  eligible = false;
+  expect(apply).toThrow('unavailable');
+  expect(read('flow.db')).toEqual(original);
+  db = await open();
+  expect(db.restoreChoices(true)).toMatchObject({ available: false, entries: [] });
+  expect(db.getSettings('general').theme).toBe('dark');
+});

@@ -3,7 +3,7 @@ import { Button, Card, Chip } from '@flow/design-system'
 import type { ScheduleView, VersionedWorkflow, WorkflowSummary } from '@flow/shared'
 import { CalendarDays, Clock } from './icons'
 import { defaultSchedule, showTime, TriggerForm } from './schedule-form'
-import { workflowLink } from './workflow-shelf'
+import { workflowLink } from './routes'
 import { schedulePresets, triggerText } from './trigger-text'
 import './schedule.css'
 

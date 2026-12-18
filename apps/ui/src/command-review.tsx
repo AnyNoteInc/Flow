@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
 import type { CommandCard } from '@flow/shared'
 import { triggerText } from './trigger-text'
-import { workflowLink } from './workflow-shelf'
+import { workflowLink } from './routes'
 
 const operations = { start: 'Запуск процесса', stop: 'Остановка прогона', retry: 'Повтор прогона' }
 const state = { applying: 'Одобрено · Не применено', pending: 'Ожидает решения', approved: 'Одобрено', rejected: 'Отклонено', expired: 'Устарело' }

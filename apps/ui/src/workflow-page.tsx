@@ -11,7 +11,7 @@ import './schedule.css'
 import { WorkflowTest } from './workflow-test'
 import { WorkflowSteps } from './workflow-steps'
 import { Versions, WorkflowRuns } from './workflow-history'
-import { workflowLink } from './workflow-shelf'
+import { workflowLink } from './routes'
 
 export function revisionOf(value: GraphRevision): GraphRevision {
   return { revision: value.revision, digest: value.digest }

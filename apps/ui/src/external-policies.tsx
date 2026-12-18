@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
 import { toolPolicy, toolRole, type ExternalPermission, type EditExternalPermission, type ToolMatrix, type ToolRole } from '@flow/shared'
-import { serverRoles } from './mcp-servers'
+import { serverRoles } from './setting-groups'
 import { useOwnerGeneration } from './owner'
 
 const labels = { deny: 'Запретить', ask: 'Спросить', allow: 'Разрешить' }

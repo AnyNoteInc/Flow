@@ -34,3 +34,7 @@ export type Route = (typeof routes)[number]
 export function resolveRoute(hash: string): Route {
   return routes.find(route => hash.split('?')[0] === `#/${route.id}`) ?? inbox
 }
+
+export function workflowLink(id: string, run?: string) {
+  return '#/processes?workflow=' + encodeURIComponent(id) + (run ? '&run=' + encodeURIComponent(run) : '')
+}

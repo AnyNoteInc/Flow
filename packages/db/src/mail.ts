@@ -35,8 +35,33 @@ export function mailReviews(db: Database.Database, runs: RunStore) {
       VALUES(?,?,?,'pending',?,?)`).run(review.id, mode, review.action === 'remember' ? 'Сохранить сводку?' : 'Переместить в корзину?', ts, content);
     return mailCard.parse({ id: review.id, version: 1, createdAt: review.createdAt, digest: hash(review), status: 'pending', mail: review });
   }
+  function edit(owner: string, card: ReturnType<typeof mailCard.parse>, raw: MailDecision) {
+    const input = mailDecision.parse(raw);
+    if (input.decision !== 'edit' || card.mail.action !== 'remember' || card.id !== input.id ||
+        card.version !== input.version || card.digest !== input.digest || input.texts.length !== card.mail.notes.length)
+      throw new Error('Invalid mail edit');
+    // Scope, authorship, batch identities, file revisions and external provenance
+    // never come from the editor. Only the proposed lines can change.
+    const notes = card.mail.notes.map((note, i) => ({ ...note, text: input.texts[i]! }));
+    if (card.mail.preserved.some(i => notes[i]!.text !== card.mail.notes[i]!.text) ||
+        notes.every((note, i) => note.text === card.mail.notes[i]!.text)) throw new Error('Invalid mail edit');
+    const mail = mailSnapshot.parse({ ...card.mail, notes, version: card.version + 1 });
+    const next = mailCard.parse({ ...card, mail, digest: hash(mail), version: mail.version });
+    return db.transaction(() => {
+      if (!pending(owner, card)) throw new Error('Stale mail edit');
+      const now = Date.now();
+      db.prepare(`INSERT INTO runtime.approvals(id,item_id,ts,actor,decision,digest,version)
+        VALUES(?,?,?,'user','edit',?,?)`).run(randomUUID(), card.id, now, card.digest, card.version);
+      db.prepare(`UPDATE runtime.inbox_items SET version=?, content=json_set(content,'$.digest',?) WHERE id=?`)
+        .run(next.version, next.digest, card.id);
+      db.prepare(`INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user','mail.remember.edited',?,?)`)
+        .run(now, card.id, JSON.stringify([mail.runId, card.digest, next.digest]));
+      return next;
+    }).immediate();
+  }
   function decide(owner: string, card: ReturnType<typeof mailCard.parse>, raw: MailDecision) {
     const input = mailDecision.parse(raw);
+    if (input.decision === 'edit') throw new Error('Mail edit cannot resume a run');
     return db.transaction(() => {
       if (card.id !== input.id || !pending(owner, card) || card.version !== input.version || card.digest !== input.digest) throw new Error('Stale mail decision');
       const status = input.decision === 'approve' ? 'approved' : 'rejected';
@@ -80,5 +105,5 @@ export function mailReviews(db: Database.Database, runs: RunStore) {
       .pluck().get(mode);
     return row ? JSON.parse(String(row))[0] : null;
   }
-  return { create, pending, decide, receipt, held, expire, transfer, unfinished };
+  return { create, pending, edit, decide, receipt, held, expire, transfer, unfinished };
 }

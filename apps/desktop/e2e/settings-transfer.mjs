@@ -2,11 +2,10 @@ import assert from 'node:assert/strict';
 import { appendFile, copyFile, mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
-import { launch } from './support/launch.mjs';
+import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
 
-test('exports only a stable root snapshot from the active training account', { timeout: 45_000 }, async () => {
+testProfiles('exports only a stable root snapshot from the active training account', { timeout: 45_000 }, async launch => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-export-'));
   let desktop;
   try {
@@ -33,7 +32,7 @@ test('exports only a stable root snapshot from the active training account', { t
   }
 });
 
-test('imports the reviewed file on another profile with native confirmation and a verified backup', { timeout: 135_000 }, async () => {
+testProfiles('imports the reviewed file on another profile with native confirmation and a verified backup', { timeout: 135_000 }, async launch => {
   const base = await realpath(tmpdir());
   const [source, destination] = await Promise.all(['one', 'two'].map(key => mkdtemp(join(base, 'flow-' + key + '-'))));
   let desktop;

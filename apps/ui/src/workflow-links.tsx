@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Card } from '@flow/design-system'
 import type { AssistantReply, VersionedWorkflow, WorkflowChatLink, WorkflowTestReport } from '@flow/shared'
 import { Bot, CheckCircle2, Inbox, Spline, Eye } from './icons'
-import { workflowLink } from './workflow-shelf'
+import { workflowLink } from './routes'
 import { TestReport } from './workflow-test'
 
 export function WorkflowLinks({ links }: { links: WorkflowChatLink[] }) {

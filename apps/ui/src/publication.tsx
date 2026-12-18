@@ -4,7 +4,7 @@ import {
   sameRevision, type PublicationCard, type PublishInput, type WorkflowActor, type WorkflowRecord, type WorkflowTestReport,
 } from '@flow/shared'
 import { Check, Inbox as InboxIcon } from './icons'
-import { workflowLink } from './workflow-shelf'
+import { workflowLink } from './routes'
 import { TestReport } from './workflow-test'
 import { triggerText } from './trigger-text'
 

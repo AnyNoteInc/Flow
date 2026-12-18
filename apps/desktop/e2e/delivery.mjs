@@ -97,7 +97,7 @@ test('a changed worktree between review and approval stops publication', options
 });
 
 test('a new signed-in training user cannot edit, return or approve a former session review', options, async () => {
-  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-pair-ownership-'));
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-owner-'));
   let desktop;
   try {
     desktop = await launch(home, playback);

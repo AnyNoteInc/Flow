@@ -36,6 +36,7 @@ export const directories: Partial<Record<SettingsGroup, FileArea[]>> = {
   agents: ['agents', 'skills'], mcp: ['mcp'], packages: ['packages'], workflows: ['workflows'],
 }
 export const roleNames = { analyst: 'Аналитик', developer: 'Разработчик', reviewer: 'Ревьюер' }
+export const serverRoles = { ...roleNames, chat: 'Чат', assistant: 'Помощник процесса' }
 export function groupsFor(query: string) {
   const normalize = (text: string) => text.toLowerCase().replaceAll('ё', 'е')
   const terms = normalize(query.trim()).split(/\s+/)

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ToolCard } from '@flow/shared'
 import { Button, Chip } from '@flow/design-system'
-import { serverRoles } from './mcp-servers'
+import { serverRoles } from './setting-groups'
 
 export function useToolCards(generation?: number) {
   const [data, set] = useState<{ generation: number; items: ToolCard[] }>()

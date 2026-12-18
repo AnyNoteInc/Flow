@@ -288,7 +288,7 @@ export function Inbox({ tab, data, replay, itemId }: {
           tab === 'messages' ? <Drafts memory={data.memoryDrafts} /> : cards.length > 0 ? cards.map(item => 'toolRequest' in item ?
             <ToolApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> :
             'mail' in item ?
-            <MailReview key={item.id} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
+            <MailReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
             'fileRevision' in item ?
             <MemoryReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
             'proposal' in item ?

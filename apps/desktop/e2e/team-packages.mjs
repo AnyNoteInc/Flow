@@ -2,13 +2,12 @@ import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
 import { summaryGraph } from '@flow/shared';
-import { launch } from './support/launch.mjs';
+import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
 
-test('a team package can be previewed, declined, updated and rolled back without granting its server or publishing its workflow',
-  { timeout: 80_000 }, async () => {
+testProfiles('a team package can be previewed, declined, updated and rolled back without granting its server or publishing its workflow',
+  { timeout: 80_000 }, async launch => {
     const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-package-'));
     const base = join(home, 'packages/payments');
     const file = join(base, 'agents/reviewer.md');

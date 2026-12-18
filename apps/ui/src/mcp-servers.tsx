@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
 import type { ServerCard, ServerDecision, ServerDirectory } from '@flow/shared'
 import { useOwnerGeneration } from './owner'
-import { roleNames } from './setting-groups'
+import { serverRoles } from './setting-groups'
 
 const statuses = { unknown: 'Нужен список', pending: 'Не подтверждён', approved: 'Подтверждён', revoked: 'Доступ отозван',
   unsupported: 'Недоступен в учебном профиле', offline: 'Шлюз недоступен' }
-export const serverRoles = { ...roleNames, chat: 'Чат', assistant: 'Помощник процесса' }
 const origins = { user: 'Ваш файл', 'built-in': 'Встроенный', team: 'Набор команды', repo: 'Репозиторий' }
 
 function ServerPanel({ generation }: { generation: number }) {

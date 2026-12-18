@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { pruneEvidence } from '@flow/screen';
 import type { Storage } from '@flow/db';
-import { settingsDefaults, type BackupEntry, type RequestResult } from '@flow/shared';
+import { settingsDefaults, type BackupEntry, type ExecutionMode, type RequestResult } from '@flow/shared';
 import type { Handlers } from './gateway';
 
 const files = ['runtime.db', 'runtime.db-wal', 'runtime.db-shm', 'runtime.db-journal'];
@@ -14,6 +14,10 @@ export function temporaryProfile(home: string) {
   const path = realpathSync(home);
   return lstatSync(home).isDirectory() && realpathSync(tmpdir()) === dirname(path) &&
     /^flow-[a-z0-9]+-[a-zA-Z0-9]{6}$/.test(basename(path));
+}
+
+export function authorizeLocalRestore(home: string, mode: ExecutionMode) {
+  return mode === 'replay' && temporaryProfile(home);
 }
 
 function identity(path: string) {

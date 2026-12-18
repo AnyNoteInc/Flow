@@ -2,12 +2,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
-import { launch } from './support/launch.mjs';
+import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
 
-test('a read-only question resolves verified lines in its own revision and revokes history on access change',
-  { timeout: 80_000 }, async () => {
+testProfiles('a read-only question resolves verified lines in its own revision and revokes history on access change',
+  { timeout: 80_000 }, async launch => {
     const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-code-'));
     let app;
     try {

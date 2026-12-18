@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
-import { maintenance } from './maintenance';
+import { authorizeLocalRestore, maintenance } from './maintenance';
 
 const close = vi.fn();
 let db: Storage;
@@ -14,7 +14,8 @@ let confirmation: boolean;
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'flow-reset-'));
   for (const dir of ['backups', 'logs', 'state/runs', 'state/electron', 'workflows']) mkdirSync(join(home, dir), { recursive: true });
-  db = await openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
+  db = await openStorage(home, { mode: 'replay', authorizeRestore: authorizeLocalRestore,
+    migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
   db.setSettings('general', { theme: 'dark' });
   writeFileSync(join(home, 'logs/test.log'), 'keep');
   confirmation = true;
@@ -94,4 +95,10 @@ it('does not schedule restoration after an account change or for a non-test cont
   await expect(outside.handlers['settings.restore']!(input)).rejects.toThrow();
   expect(close).not.toHaveBeenCalled();
   expect(test.resetting()).toBe(false);
+});
+
+it('offers recovery only to an isolated temporary training profile', () => {
+  expect(authorizeLocalRestore(home, 'replay')).toBe(true);
+  expect(authorizeLocalRestore(home, 'live')).toBe(false);
+  expect(authorizeLocalRestore(join(home, 'state'), 'replay')).toBe(false);
 });

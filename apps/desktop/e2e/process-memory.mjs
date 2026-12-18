@@ -7,7 +7,7 @@ import { launch } from './support/launch.mjs';
 import { until } from './support/workflow.mjs';
 
 test('memory decisions bind a reviewed version across edits, retries and manual conflicts', { timeout: 60_000 }, async () => {
-  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-memory-review-'));
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-memoryreview-'));
   const file = join(home, 'memory/user.md');
   let app;
   try {
@@ -75,7 +75,7 @@ test('memory decisions bind a reviewed version across edits, retries and manual 
 
 
 test('process memory can promote an actual personal fixture, survive its reset and forget across restarts', { timeout: 80_000 }, async () => {
-  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-memory-list-'));
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-memorylist-'));
   let app;
   const file = join(home, 'memory/user.md');
   const note = 'Показывай суммы в рублях';
