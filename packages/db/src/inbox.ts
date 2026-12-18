@@ -117,11 +117,19 @@ export function createInboxStore(db: Database.Database, runs: RunStore) {
       comment: row.comment ?? undefined, content: item.content, digest: row.digest, itemId: item.id,
     };
   }
+  function feedback(id: string) {
+    return list({ runId: runId.parse(id) }).reverse().flatMap(item => {
+      if (item.content.kind !== 'change' || !['returned', 'approved', 'rejected'].includes(item.status)) return [];
+      const record = reviewed(item);
+      return [{ card: item.id, decision: record.decision, round: item.content.round, comment: record.comment,
+        edited: item.version > 2, draft: item.version > 2 ? item.content.draft : undefined, proof: item.content.proof }];
+    });
+  }
   function expire(run: string) {
     const ids = db.prepare<[string, string], { id: string }>(`UPDATE runtime.inbox_items SET status='expired',version=version+1
       WHERE run_id=? AND status='pending' AND run_id IN (SELECT id FROM runtime.runs WHERE mode=?) RETURNING id`)
       .all(runId.parse(run), runs.mode);
     return ids.map(row => get(row.id));
   }
-  return { create, list, get, decide, decideAndResume, expire, granted, latest };
+  return { create, list, get, feedback, decide, decideAndResume, expire, granted, latest };
 }

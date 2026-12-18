@@ -35,6 +35,7 @@ import type { Handlers } from './gateway';
 import { repositoryHandlers } from './repositories';
 import { mailWorkflow } from './mail-workflow';
 import type { MailFixture } from './mailbox';
+import { runLessons } from './run-lessons';
 import { memoryTools } from './memory-tools';
 import type { RoleBindings } from './role-bindings';
 import type { ProcessMemories } from './process-memory';
@@ -132,12 +133,18 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const mail = catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
   const permitted = (run: ReturnType<typeof db.runs.get>) => mail?.matches(run) ? mail.permitted(run) : runPermitted(db, run);
+  const lessons = runLessons(db, memories, work.checkSession, graphAgent, redactor, logs);
   const queue: ReturnType<typeof createRunQueue> = createRunQueue({
     store: db.runs, slots, redactor, canRun: permitted, recoveryIds: work.recoveryIds,
     authorize: ctx => mail?.matches(ctx.run) ? mail.authorize(ctx) : ctx.run.version ? graph.authorize(ctx) :
       (ctx.request.kind !== 'checkout' || db.access.enabled('sentry')) && work.authorize(ctx),
     execute: ctx => mail?.matches(ctx.run) ? mail.execute(ctx) : (ctx.run.version ? graph : work).execute(ctx),
-    cleanup: async run => { if (!mail?.matches(run)) await (run.version ? graph : work).cleanup(run); },
+    async cleanup(run) {
+      if (mail?.matches(run)) return;
+      if (run.version) return graph.cleanup(run);
+      try { await lessons.reflect(run); }
+      finally { await work.cleanup(run); }
+    },
     validateCompletion: (run, steps) => mail?.matches(run) ? mail.complete(run, steps.length) : (run.version ? graph : work).validateCompletion(run, steps),
   });
   const power = keepRunsAwake(powerSaveBlocker, () => logs.log('warn', 'power.failed', 'Не удалось изменить запрет сна'));
@@ -303,7 +310,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && !!sentry && template.summary().state === 'active' }) } : {};
   const access = replay && controls(db, tools, id => connected.has(id), edit => {
-    revokeTools();
+    revokeTools(); lessons.revoke();
     if (edit.kind === 'domain' || edit.kind === 'source') {
       configureSources();
       tests?.accessChanged();
@@ -515,7 +522,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     closeSessionRuns() {
       if (shuttingDown) return;
-      viewed.clear(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
+      viewed.clear(); lessons.revoke(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
       for (const id of work.expiredSessions()) queue.cancel(id);
     },
     dispatchMessage({ id, version }: Pick<ChatRouteOption, 'id' | 'version'>, runId: string, current: () => string | undefined) {
@@ -574,6 +581,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     async close() {
       shuttingDown = true;
+      lessons.close();
       if (schedules) {
         powerMonitor.off('suspend', schedules.suspend);
         powerMonitor.off('resume', schedules.resume);

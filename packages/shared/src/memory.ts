@@ -128,3 +128,14 @@ export const memoryToolInputs = {
     category: z.enum(['fact', 'lesson']), text: memoryText, reason: memoryText.max(500),
   }),
 };
+
+// A reflection is not allowed to introduce an arbitrary scope, project,
+// source identifier or authority to change a file.
+export const memoryLesson = z.strictObject({
+  target: z.enum(['author', 'process']),
+  category: z.enum(['lesson', 'preference']),
+  text: memoryText.max(400),
+  reason: memoryText.max(240),
+});
+export const lessonsOutput = z.strictObject({ proposals: z.array(memoryLesson).max(3) });
+export type MemoryLesson = z.infer<typeof memoryLesson>;
