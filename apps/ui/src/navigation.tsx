@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Button, Field, NavigationLink } from '@flow/design-system'
 import { Search, Menu, Account, Science, X } from './icons'
 import type { AuthStatus } from '@flow/shared'
@@ -58,18 +59,27 @@ export function QuickJump({ account }: { account?: AuthStatus }) {
   const [query, setQuery] = useState('')
   const matches = routes.filter(route => route.label.toLowerCase().includes(query.trim().toLowerCase()))
 
+  const openSearch = useCallback(() => {
+    const search = dialog.current
+    if (!search || search.open) return
+    // A native close event can arrive after the next opening. Reset before
+    // showModal focuses the field so a delayed event cannot erase new input.
+    flushSync(() => setQuery(''))
+    search.showModal()
+  }, [])
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.code === 'KeyK') {
         event.preventDefault()
         if (event.repeat) return
         if (dialog.current?.open) dialog.current.close()
-        else dialog.current?.showModal()
+        else openSearch()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [openSearch])
 
   return (
     <header className="toolbar">
@@ -77,7 +87,7 @@ export function QuickJump({ account }: { account?: AuthStatus }) {
         className="quick-jump"
         aria-haspopup="dialog"
         aria-keyshortcuts="Control+K Meta+K"
-        onClick={() => { if (!dialog.current?.open) dialog.current?.showModal() }}
+        onClick={openSearch}
       >
         <Search size={24} aria-hidden="true" />
         Быстрый переход
@@ -86,7 +96,7 @@ export function QuickJump({ account }: { account?: AuthStatus }) {
       <a href="#/connections" className="profile" data-mode={account?.mode} title="Состояние Codex и вход">
         {replay ? <Science size={20} /> : <Account />} {connection}
       </a>
-      <dialog ref={dialog} aria-label="Быстрый переход" onClose={() => setQuery('')}>
+      <dialog ref={dialog} aria-label="Быстрый переход">
         <div className="quick-search">
           <Field
             autoFocus

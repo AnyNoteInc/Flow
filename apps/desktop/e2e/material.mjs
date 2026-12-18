@@ -30,7 +30,19 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
     await page.keyboard.press('ControlOrMeta+k');
     await search.waitFor();
     assert.equal(await search.inputValue(), '');
+    // A native dialog queues its close event. Reopening in the same task
+    // must clear the old filter before focus and ignore the delayed close.
+    await search.fill('жур');
+    const reopened = await search.evaluate(field => {
+      const toggle = () => window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyK', ctrlKey: true, cancelable: true }));
+      toggle();
+      toggle();
+      return { value: field.value, focused: field === document.activeElement };
+    });
+    assert.deepEqual(reopened, { value: '', focused: true });
     await search.fill('настро');
+    await search.evaluate(field => field.closest('dialog').dispatchEvent(new Event('close')));
+    assert.equal(await search.inputValue(), 'настро');
     await page.keyboard.press('Enter');
     await page.getByRole('button', { name: 'Тёмная' }).waitFor();
     assert.equal(await menu.getAttribute('aria-expanded'), 'false', 'Enter must not activate the previous focus target');
