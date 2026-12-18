@@ -17,6 +17,7 @@ interface LibraryOptions {
   current(): boolean;
   sensitive(value: string): boolean;
   project(key: string): boolean;
+  verifiesRule?(entry: MemoryEntry): boolean;
   teams?(): Map<string, string>;
   teamContent?(key: string, text: string | null): boolean;
   index: {
@@ -79,6 +80,15 @@ export function memoryLibrary(options: LibraryOptions) {
     const data = read(path);
     if (scope.kind === 'team' && options.teamContent && !options.teamContent(scope.key, data)) throw new Error('Unverified team memory');
     const parsed = parseMarkdown(scope, data);
+    // A handwritten ok:rule comment is not evidence. Keep the file readable
+    // after state reset, but drop the trusted origin and its source link.
+    for (const entry of parsed.document.entries) {
+      if (entry.confirmedBy === 'rule' && !options.verifiesRule?.(entry)) {
+        entry.confirmedBy = 'file';
+        entry.by = 'user';
+        entry.source = { kind: 'file', id: 'manual', external: 'unknown', internal: entry.source.internal, repo: entry.source.repo };
+      }
+    }
     if (parsed.document.entries.some(entry => options.sensitive(JSON.stringify(entry)) || options.sensitive(entry.text))) throw new Error('Unsafe note');
     return { ...parsed, path, data };
   }

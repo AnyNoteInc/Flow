@@ -25,3 +25,23 @@ it('prevents mismatched documents, duplicate notes and automated acceptance of e
   for (const patch of [{ budget: -1 }, { automatic: ['people'] }, { automatic: ['repo', 'repo'] }, { hour: 24 }])
     expect(processMemorySettings.safeParse({ ...defaultProcessMemory, ...patch }).success).toBe(false);
 });
+
+it('requires a local diagnostic for rule receipts across origins, data classes and scopes', () => {
+  const source = { kind: 'step', id: '221430c4-1840-4a22-89c8-dfe650537bf4', step: 'b949d2c7-8020-41b8-a9c5-79e2b7511285',
+    external: 'no', repo: 'billing-api', internal: false };
+  const allowed = (patch: object = {}, data: object = {}) => memoryEntry.safeParse({
+    ...base, by: 'engine', confirmedBy: 'rule', ...patch, source: { ...source, ...data },
+  }).success;
+  for (const kind of ['repo', 'agent', 'workflow']) {
+    const scope = { kind, key: 'billing-api' };
+    expect(allowed({ scope })).toBe(true);
+    for (const category of ['preference', 'lesson']) expect(allowed({ scope, category })).toBe(false);
+    for (const external of ['unknown', 'yes']) expect(allowed({ scope }, { external })).toBe(false);
+    for (const kind of ['run', 'chat', 'mail', 'cleanup', 'inbox', 'log', 'file']) expect(allowed({ scope }, { kind })).toBe(false);
+    for (const by of ['user', 'analyst', 'developer', 'reviewer']) expect(allowed({ scope, by })).toBe(false);
+    for (const meta of [{ internal: true }, { step: undefined }, { id: 'PAY-241' }, { seq: 3 }])
+      expect(allowed({ scope }, meta)).toBe(false);
+  }
+  for (const scope of [{ kind: 'user' }, { kind: 'people' }, { kind: 'team', key: 'billing-api' }, { kind: 'repo', key: 'other' }])
+    expect(allowed({ scope })).toBe(false);
+});

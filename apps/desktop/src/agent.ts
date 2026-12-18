@@ -524,7 +524,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     signal.addEventListener('abort', abort, { once: true });
     try {
       const reply = await invoke({ method: 'graphAgent', task }, job ? 100_000 : 20_000, undefined, job && {
-        ...job, role: task.role, profileSlot: task.binding?.slot, externalContext: task.context?.some(row => row.source.external === 'yes'),
+        ...job, role: task.role, profileSlot: task.binding?.slot, externalContext: task.context?.some(row => row.source.external !== 'no'),
       });
       signal.throwIfAborted();
       if (reply.type !== 'graphAgent' || redactor.containsSecret(reply.answer.report)) { abort(); throw new Error('Graph agent failed'); }

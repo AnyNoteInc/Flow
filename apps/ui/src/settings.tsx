@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, FolderOpen, Laptop, Moon, Search, Sun, Trash2 } from './icons'
 import { Button, Card, Field } from '@flow/design-system'
+import { MemorySettings } from './memory-settings'
 import { ProfileEditor } from './profile-editor'
 import { TeamSettings } from './team-settings'
 import { AccessPanel, accessGroups } from './access-settings'
@@ -163,6 +164,7 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
                 <Button disabled={busy || !available} onClick={() => void memoryAction('openFolder')}><FolderOpen size={17} aria-hidden />Открыть папку</Button>
                 <Button disabled={busy || !available} onClick={() => void memoryAction('reset')}><Trash2 size={17} aria-hidden />Сбросить память Codex</Button>
               </div>
+              <MemorySettings />
             </>
           )}
           {section.id === 'data' && (

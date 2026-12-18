@@ -62,7 +62,7 @@ function Entry({ row, generation, notify }: {
       <label>Текст заметки<textarea value={text} maxLength={1200} rows={3} onChange={e => change(e.target.value)} /></label>
       <label>Действует по дату включительно (UTC)<Field type="date" value={until} onChange={e => date(e.target.value)} /></label>
     </div> : <p>{entry.text}</p>}
-    <div className="note-meta"><Source row={row} /><span>Принято {formatDate(confirmedAt)}</span>
+    <div className="note-meta"><Source row={row} /><span>{entry.confirmedBy === 'rule' ? 'Принято по правилу' : 'Принято'} {formatDate(confirmedAt)}</span>
       {row.lastUsed && row.lastRun ? <a href={'#/processes?run=' + row.lastRun}>Последний прогон · {formatDate(row.lastUsed)}</a> :
         <span>Нет данных об использовании</span>}</div>
     {error && <p role="alert">Проверьте текст и обновите список. Возможно, файл изменился.</p>}

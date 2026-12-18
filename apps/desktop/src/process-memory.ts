@@ -50,7 +50,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
     if (!index.bound() && emptyLibrary(home)) index.claim();
     if (!index.bound()) throw new Error('Память принадлежит другому профилю.');
     const current = () => account.owner() === owner;
-    const library = memoryLibrary({ home, index, current, sensitive, project, teams,
+    const library = memoryLibrary({ home, index, current, sensitive, project, teams, verifiesRule: index.inbox.verifiesRule,
       teamContent: (key, data) => trainingFiles(key)['.flow/memory.md'] === data });
     // The legacy three-file question example has no .flow directory.
     function snapshot(scope: MemoryScope) {
@@ -60,7 +60,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
     function apply(card: MemoryCard): MemoryOutcome {
       if (!current() || !safe(card.proposal) || card.status !== 'applying') throw new Error('Нет доступа к памяти.');
       const { scope } = card.proposal;
-      const confirmedAt = index.inbox.approvedAt(card.id, card.version, card.digest);
+      const { confirmedAt, confirmedBy } = index.inbox.approval(card.id, card.version, card.digest);
       const document = snapshot(scope);
       if (scope.kind === 'team') {
         const valid = document.revision === card.fileRevision;
@@ -70,7 +70,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
       const id = card.target?.id ?? 'm-' + card.id;
       const previous = document.entries.find(item => item.id === id);
       const entry = card.target?.operation === 'forget' ? null : memoryEntry.parse({
-        ...card.proposal, id, confirmedBy: 'user', confirmedAt,
+        ...card.proposal, id, confirmedBy, confirmedAt,
         pinned: card.target ? previous?.pinned ?? false : false, expiresAt: card.target ? previous?.expiresAt ?? null : null,
       });
       // A power loss can leave the file committed but the index and receipt
@@ -100,14 +100,38 @@ export function processMemories(home: string, db: Storage, account: Account, red
       if (result === 'edit') return 'pending';
       return apply(index.inbox.get(card.id));
     }
-    function propose(input: MemoryProposal, reason: string): MemoryOutcome {
+    function submit(input: MemoryProposal, reason: string, diagnosticRevision?: number): MemoryOutcome {
       const parsed = memoryProposal.parse(input);
       if (!current() || !safe(parsed) || sensitive(reason)) throw new Error('Недопустимая заметка.');
       const file = snapshot(parsed.scope);
       if (file.entries.some(entry => entry.text === parsed.text)) return 'duplicate';
-      const card = index.inbox.propose({ proposal: parsed, reason: memoryText.parse(reason), fileRevision: file.revision });
-      if (card) changed();
-      return card ? 'pending' : 'duplicate';
+      const data = { proposal: parsed, reason: memoryText.parse(reason), fileRevision: file.revision };
+      const card = diagnosticRevision === undefined ? index.inbox.propose(data) : index.inbox.diagnostic(data, diagnosticRevision);
+      if (!card) return 'duplicate';
+      try { return card.status === 'applying' ? apply(card) : 'pending'; }
+      finally { changed(); }
+    }
+    function propose(input: MemoryProposal, reason: string) { return submit(input, reason); }
+    // Capture the current user and policy when the user starts the local
+    // n8n diagnostic. Never derive a fact from a title, log or agent output.
+    function observeDiagnostic(id: string) {
+      const initial = db.runs.get(id);
+      if (initial.workflowId !== 'engine-check' || !['queued', 'running'].includes(initial.status)) throw new Error('Not a new check');
+      const auth = account.sessionId();
+      const { revision } = index.preferences();
+      return () => {
+        if (!auth || auth !== account.sessionId() || !current()) return;
+        const run = db.runs.detail(id);
+        const [step] = run.steps;
+        if (run.status !== 'completed' || run.workflowId !== 'engine-check' || run.retryOf || run.event.source !== 'manual' ||
+            run.event.project !== 'demo' || run.event.issue || run.event.externalId || run.event.change ||
+            run.steps.length !== 1 || step?.kind !== 'dispatch' || step.status !== 'completed' || step.threadId ||
+            !db.runs.binding(id).executionId) return;
+        return submit({ scope: { kind: 'workflow', key: 'engine-check' }, category: 'fact', by: 'engine',
+          source: { kind: 'step', id, step: step.id, internal: false, external: 'no' },
+          text: 'Локальная проверка n8n проходит через тестовый вебхук без внешних сервисов.' },
+        'Встроенная проверка завершилась успешно. Участвовал только локальный движок.', revision);
+      };
     }
     async function suggest({ origin, text, generation }: SuggestMemory) {
       if (origin.kind === 'codex') {
@@ -165,7 +189,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
       } finally { changed(); }
       return null;
     }
-    return { owner, current, index, library, propose, suggest, decide, cards, page, change, recover };
+    return { owner, current, index, library, observeDiagnostic, propose, suggest, decide, cards, page, change, recover };
   }
   function session(generation?: number) {
     const owner = account.owner(generation);
@@ -201,6 +225,13 @@ export function processMemories(home: string, db: Storage, account: Account, red
     return result;
   }
   const handlers: Handlers = {
+    'memory.settings': input => session(input.generation).index.preferences(),
+    'memory.configure': ({ generation, value, revision }) => {
+      const { index } = session(generation);
+      index.configure(value, revision);
+      changed();
+      return index.preferences();
+    },
     'memory.codex.notes': ({ generation }) => account.personalNotes?.(generation) ?? [],
     'memory.list': input => session(input.generation).page(input),
     'memory.search': input => session(input.generation).page(input, input.text),

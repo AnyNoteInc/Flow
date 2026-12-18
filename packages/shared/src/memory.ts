@@ -26,12 +26,18 @@ export const memoryProposal = z.strictObject({
   scope: memoryScope, source: memorySource, by: workflowKey,
   category: z.enum(['fact', 'lesson', 'preference']), text: memoryText,
 });
+// Structural guard only. The core also requires a new, authenticated
+// receipt from a successful local diagnostic. Matching strings are not proof.
+export function localFactEligible({ scope, by, category, source }: MemoryProposal) {
+  return by === 'engine' && category === 'fact' && source.external === 'no' && !source.internal &&
+    source.kind === 'step' && !!source.step && z.uuid().safeParse(source.id).success &&
+    !source.session && !source.seq && (scope.kind === 'workflow' || scope.kind === 'agent' ||
+      scope.kind === 'repo' && scope.key === source.repo);
+}
 export const memoryEntry = memoryProposal.extend({
   id: memoryId, confirmedBy: z.enum(['user', 'rule', 'team', 'file']),
   confirmedAt: z.iso.datetime(), pinned: z.boolean(), expiresAt: z.iso.datetime().nullable(),
-}).refine(entry => entry.confirmedBy !== 'rule' || (entry.category !== 'preference' &&
-  entry.source.external === 'no' && !['people', 'user', 'team'].includes(entry.scope.kind) &&
-  !['mail', 'chat', 'file'].includes(entry.source.kind)));
+}).refine(entry => entry.confirmedBy !== 'rule' || localFactEligible(entry));
 export const memoryDocument = z.strictObject({
   scope: memoryScope, revision: digest.nullable(), entries: z.array(memoryEntry).max(1000),
 }).refine(doc => (doc.revision !== null || !doc.entries.length) &&
@@ -70,6 +76,11 @@ export function scopeName(scope: MemoryScope): string {
 
 
 export const memorySession = z.strictObject({ generation: z.int().nonnegative() });
+export const memoryPreferences = z.strictObject({
+  value: processMemorySettings, revision: z.int().nonnegative(),
+});
+export const configureMemory = memorySession.extend(memoryPreferences.shape);
+export type MemoryPreferences = z.infer<typeof memoryPreferences>;
 const origin = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('codex') }),
   z.strictObject({ kind: z.literal('chat'), run: z.uuid() }),

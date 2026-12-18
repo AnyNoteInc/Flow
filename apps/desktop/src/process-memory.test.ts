@@ -174,3 +174,76 @@ it('rejects an old personal preview when the account changes during the read', a
   expect(db.memory(owner).inbox.list()).toEqual([]);
   expect(db.memory(other).inbox.list()).toEqual([]);
 });
+
+function diagnostic(test: ReturnType<typeof fixture>, extra = {}) {
+  const flow = test.session();
+  const { id } = db.runs.enqueue('engine-check', { source: 'manual', key: randomUUID(), project: 'demo',
+    title: 'Произвольные данные не могут стать памятью.', time: new Date().toISOString(), ...extra }).run;
+  const offer = flow.observeDiagnostic(id);
+  db.runs.claim(1, ['engine-check']);
+  const step = db.runs.begin(id, 'dispatch');
+  db.runs.bind(id, '123', 'check');
+  db.runs.complete(step.id);
+  db.runs.finish(id, 'completed');
+  return { id, offer, step };
+}
+
+it('never elevates existing candidates, manual suggestions or changed rules during a diagnostic', () => {
+  const test = fixture();
+  const flow = test.session();
+  const { index } = flow;
+  const { value, revision } = index.preferences();
+  const first = diagnostic(test);
+  index.configure({ ...value, automatic: ['workflow', 'repo', 'agent'] }, revision);
+  expect(() => index.configure(value, revision)).toThrow();
+  expect(first.offer()).toBe('pending');
+  expect(() => flow.observeDiagnostic(first.id)).toThrow();
+  const next = diagnostic(test);
+  expect(next.offer()).toBe('duplicate');
+  expect(flow.cards()).toHaveLength(1);
+  const { proposal } = flow.cards()[0]!;
+  expect(flow.propose({ ...proposal, text: 'Подмена происхождения.' }, 'Не от движка.')).toBe('pending');
+  expect(flow.library.list().items).toEqual([]);
+});
+it.each(['session', 'external', 'secret', 'onlyAgent', 'manual', 'allowed'])('checks actual provenance and configured scope for %s', scenario => {
+  const test = fixture();
+  const flow = test.session();
+  const auto = scenario !== 'manual';
+  if (auto) flow.index.configure({ ...flow.index.settings(), automatic: scenario === 'onlyAgent' ? ['agent'] : ['workflow'] });
+  const { id, offer, step } = diagnostic(test, scenario === 'external' ? { source: 'sentry' } : {});
+  if (scenario === 'secret') test.redactor.protect('проверка n8n');
+  if (scenario === 'session') test.reconnect();
+  if (scenario === 'secret') expect(offer).toThrow();
+  else offer();
+  if (scenario === 'allowed') {
+    const { entry } = flow.library.list().items[0]!;
+    expect(entry).toMatchObject({ category: 'fact', confirmedBy: 'rule', by: 'engine', source: { external: 'no', id, step: step.id } });
+    expect(entry.text).not.toContain('Произвольные');
+    expect(flow.cards()).toEqual([]);
+  } else {
+    expect(flow.library.list().items).toEqual([]);
+    expect(flow.cards()).toHaveLength(['manual', 'onlyAgent'].includes(scenario) ? 1 : 0);
+  }
+});
+
+it('checks the complete receipt for a rule on every read, including after a file or scope change', () => {
+  const test = fixture();
+  const flow = test.session();
+  flow.index.configure({ ...flow.index.settings(), automatic: ['workflow'] });
+  expect(diagnostic(test).offer()).toBe('accepted');
+  const path = join(home, 'memory/workflows/engine-check.md');
+  const first = readFileSync(path, 'utf8');
+  const original = flow.library.list().items[0]!.entry;
+  expect(original.confirmedBy).toBe('rule');
+  for (const text of [first.replace('проверка', 'подмена'), first.replace(original.source.id, randomUUID()),
+    first.replace(original.id, 'm-' + randomUUID())]) {
+    writeFileSync(path, text);
+    expect(flow.library.list().items[0]!.entry).toMatchObject({
+      confirmedBy: 'file', source: { kind: 'file', external: 'unknown' },
+    });
+  }
+  rmSync(path);
+  writeFileSync(join(home, 'memory/agents/developer.md'), first.replace('scope: workflow', 'scope: agent')
+    .replace('workflow: engine-check', 'agent: developer'));
+  expect(flow.library.list().items[0]!.entry.confirmedBy).toBe('file');
+});

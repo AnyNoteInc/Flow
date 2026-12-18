@@ -58,6 +58,11 @@ async function exercise(body) {
 test('two n8n approvals per mail batch preserve exact EML, use the lesson once and stop on empty input',
   { timeout: 130_000 }, () => exercise(async ({ open, box, file, lesson }) => {
     const { page, session, initial, status, start, next, decide } = await open();
+    // Mail is always external, even with all local diagnostic rules on.
+    await page.evaluate(async session => {
+      const { revision, value } = await window.flow.memory.settings(session);
+      return window.flow.memory.configure({ ...session, revision, value: { ...value, automatic: ['workflow', 'agent', 'repo'] } });
+    }, session);
     assert.equal(initial.inbox, 5);
     assert.equal(initial.ignored, 1);
     const eml = await readFile(box('inbox', 'm01.eml'));

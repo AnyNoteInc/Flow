@@ -133,6 +133,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const mail = catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
   const permitted = (run: ReturnType<typeof db.runs.get>) => mail?.matches(run) ? mail.permitted(run) : runPermitted(db, run);
+  const diagnostics = new Map<string, () => void>();
   const lessons = runLessons(db, memories, work.checkSession, graphAgent, redactor, logs);
   const queue: ReturnType<typeof createRunQueue> = createRunQueue({
     store: db.runs, slots, redactor, canRun: permitted, recoveryIds: work.recoveryIds,
@@ -140,6 +141,12 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       (ctx.request.kind !== 'checkout' || db.access.enabled('sentry')) && work.authorize(ctx),
     execute: ctx => mail?.matches(ctx.run) ? mail.execute(ctx) : (ctx.run.version ? graph : work).execute(ctx),
     async cleanup(run) {
+      const diagnostic = diagnostics.get(run.id);
+      diagnostics.delete(run.id);
+      if (diagnostic && !shuttingDown && run.status === 'completed') {
+        try { diagnostic(); }
+        catch { logs.log('warn', 'memory.diagnostic.skipped', 'Не удалось подготовить заметку о проверке', { run: run.id }); }
+      }
       if (mail?.matches(run)) return;
       if (run.version) return graph.cleanup(run);
       try { await lessons.reflect(run); }
@@ -495,6 +502,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       const { run } = queue.enqueue(workflowId, {
         source: 'manual', key: randomUUID(), title: 'Проверка движка', project: 'demo', time: new Date().toISOString(),
       }, priority);
+      try {
+        if (account.owner()) diagnostics.set(run.id, memories.session().observeDiagnostic(run.id));
+      } catch { logs.log('warn', 'memory.diagnostic.unavailable', 'Библиотека памяти недоступна', { run: run.id }); }
       return { runId: run.id };
     },
     'runs.cancel': id => {
@@ -522,7 +532,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     closeSessionRuns() {
       if (shuttingDown) return;
-      viewed.clear(); lessons.revoke(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
+      viewed.clear(); diagnostics.clear(); lessons.revoke(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
       for (const id of work.expiredSessions()) queue.cancel(id);
     },
     dispatchMessage({ id, version }: Pick<ChatRouteOption, 'id' | 'version'>, runId: string, current: () => string | undefined) {

@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  memoryCandidate, memoryCard, memoryDecision, memoryProposal, runId, scopeName, type ExecutionMode,
-  type MemoryCandidate, type MemoryDecision, type MemoryProposal,
+  localFactEligible, type MemoryPreferences, memoryCandidate, memoryCard, memoryDecision, memoryProposal, runId, scopeName, type ExecutionMode,
+  type MemoryCandidate, type MemoryDecision, type MemoryEntry, type MemoryProposal,
 } from '@flow/shared';
 
 type Suggestion = Pick<MemoryCandidate, 'proposal' | 'fileRevision' | 'reason' | 'target'>;
@@ -25,7 +25,7 @@ function parse(row: Row) {
   return memoryCard.parse({ ...card, kind: 'memory', status: row.status });
 }
 
-export function memoryInbox(db: Database.Database, owner: string, mode: ExecutionMode) {
+export function memoryInbox(db: Database.Database, owner: string, mode: ExecutionMode, preferences: () => MemoryPreferences) {
   const base = 'owner=? AND mode=?';
   const select = 'SELECT id,status,card FROM runtime.memory_candidates WHERE ' + base;
   const key = base + ' AND id=?';
@@ -37,12 +37,25 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
     return db.prepare<[string, string], Row>(select + " AND status IN ('pending','applying') ORDER BY ts DESC LIMIT 150")
       .all(owner, mode).map(parse);
   }
-  function approvedAt(id: string, version: number, digest: string, actor: 'user' | 'rule' = 'user') {
-    const ts = db.prepare(`SELECT a.ts FROM runtime.approvals a JOIN runtime.memory_candidates c ON c.id=a.item_id
+  function approval(id: string, version: number, digest: string) {
+    const row = db.prepare<[string, string, string, number, string], { ts: number; actor: 'user' | 'rule' }>(
+      `SELECT a.ts, a.actor FROM runtime.approvals a JOIN runtime.memory_candidates c ON c.id=a.item_id
       WHERE c.owner=? AND c.mode=? AND a.item_id=? AND a.version=? AND a.digest=?
-      AND a.decision='approve' AND a.actor=?`).pluck().get(owner, mode, runId.parse(id), version, digest, actor);
-    if (typeof ts !== 'number') throw new Error('No memory approval');
-    return new Date(ts).toISOString();
+      AND a.decision='approve' AND a.actor IN ('user','rule')`).get(owner, mode, runId.parse(id), version, digest);
+    if (!row) throw new Error('No memory approval');
+    return { confirmedAt: new Date(row.ts).toISOString(), confirmedBy: row.actor };
+  }
+  function approvedAt(id: string, version: number, digest: string, actor: 'user' | 'rule' = 'user') {
+    const receipt = approval(id, version, digest);
+    if (receipt.confirmedBy !== actor) throw new Error('Different actor');
+    return receipt.confirmedAt;
+  }
+  function verifiesRule(entry: MemoryEntry) {
+    const { id, confirmedAt, scope, text, source, category, by } = entry;
+    const receipt = db.prepare(`SELECT a.snapshot FROM runtime.approvals a JOIN runtime.memory_candidates c ON c.id=a.item_id
+      WHERE c.owner=? AND c.mode=? AND a.item_id=? AND a.ts=? AND a.actor='rule' AND a.decision='approve'
+      AND c.status IN ('applying','accepted')`).pluck().get(owner, mode, id.slice(2), Date.parse(confirmedAt));
+    return receipt === JSON.stringify(hash(memoryProposal.parse({ scope, text, source, category, by })));
   }
   function get(id: string) {
     const row = db.prepare<[string, string, string], Row>(select + ' AND id=?').get(owner, mode, runId.parse(id));
@@ -80,7 +93,22 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       return get(id);
     }).immediate();
   }
-  function decide(raw: MemoryDecision, revision: string | null, actor: 'user' | 'rule' = 'user') {
+  // A rule can only ever approve a newly created local fact. No existing
+  // candidate can acquire a rule receipt, even if a caller replays its input.
+  function diagnostic(raw: Suggestion, expected: number) {
+    return db.transaction(() => {
+      if (raw.target || !localFactEligible(raw.proposal)) throw new Error('Not a diagnostic');
+      const card = propose(raw);
+      if (!card) return;
+      const { value, revision } = preferences();
+      if (revision !== expected || !value.automatic.some(kind => kind === card.proposal.scope.kind)) return card;
+      const { id, version, digest } = card;
+      recordDecision({ id, version, digest, decision: 'approve' }, raw.fileRevision, 'rule');
+      return get(id);
+    }).immediate();
+  }
+  function decide(raw: MemoryDecision, revision: string | null) { return recordDecision(raw, revision, 'user'); }
+  function recordDecision(raw: MemoryDecision, revision: string | null, actor: 'user' | 'rule') {
     const decision = memoryDecision.parse(raw);
     return db.transaction(() => {
       const { id, version, digest } = decision;
@@ -103,8 +131,9 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       if (action !== 'conflict') {
         // The immutable receipt records the hash of the reviewed data, never
         // private notes which the owner may later choose to forget.
-        db.prepare(`INSERT INTO runtime.approvals(id,item_id,decision,ts,actor,digest,version)
-          VALUES(?,?,?,?,?,?,?)`).run(randomUUID(), id, action, now, actor, digest, version);
+        const evidence = actor === 'rule' ? JSON.stringify(hash(card.proposal)) : null;
+        db.prepare(`INSERT INTO runtime.approvals(id,item_id,decision,ts,actor,digest,version,snapshot)
+          VALUES(?,?,?,?,?,?,?,?)`).run(randomUUID(), id, action, now, actor, digest, version, evidence);
       }
       if (action === 'edit' || action === 'conflict') {
         const next = signed({ id, version: version + 1, createdAt: card.createdAt,
@@ -140,5 +169,5 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       AND json_extract(content,'$.owner')=? ORDER BY created_at DESC LIMIT 100`).pluck().all(mode, owner)
       .map(value => memoryProposal.parse(JSON.parse(String(value)).proposal));
   }
-  return { list, get, hasCapacity, propose, decide, finish, drafts, approvedAt };
+  return { list, get, hasCapacity, propose, diagnostic, decide, finish, drafts, approvedAt, approval, verifiesRule };
 }

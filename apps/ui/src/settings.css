@@ -120,3 +120,12 @@
 .repo-wide { grid-column: 1 / -1; }
 .repository-list article { border: 1px solid var(--border-light); }
 .repository-list .preference-note { min-width: 0; }
+
+.memory-rules { display: grid; gap: 16px; border: 0; margin: 6px 0 0; min-width: 0; padding: 0; }
+.memory-rules legend { width: 100%; border-top: 1px solid var(--border-light); font-size: 20px; font-weight: 600; padding: 24px 0 20px; }
+.memory-rules h3 { font-size: 16px; margin: 8px 0; }
+.memory-rules p { color: var(--muted); line-height: 1.5; margin: 0; }
+.memory-rules input[type=number] { width: 124px; }
+.memory-rule-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.memory-rule-actions [role=status] { color: var(--success); }
+.memory-rule-actions [role=alert] { color: var(--error); }

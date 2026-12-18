@@ -3,7 +3,7 @@ import { memoryInbox } from './memory-inbox.js';
 import type Database from 'better-sqlite3';
 import {
   defaultProcessMemory, digest, indexedMemory, memoryDocument, memoryId, memoryScope, type MemoryScope, memoryRef, type MemoryRef, memoryUsage,
-  processMemorySettings, runId, scopeName, type ExecutionMode, type MemoryDocument, type MemoryEntry, type MemoryUsage, type ProcessMemorySettings,
+  memoryPreferences, processMemorySettings, runId, scopeName, type ExecutionMode, type MemoryDocument, type MemoryEntry, type MemoryUsage, type ProcessMemorySettings,
 } from '@flow/shared';
 
 const stamp = ({ id, text, scope, source }: MemoryEntry) =>
@@ -33,16 +33,20 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
       db.prepare('INSERT OR IGNORE INTO memory_library VALUES(1,?,?,?)').run(owner, mode, Date.now());
       if (!bound()) throw new Error('Профиль памяти принадлежит другому пользователю.');
     }
-    function settings() {
-      const raw = db.prepare('SELECT value FROM memory_settings WHERE ' + where).pluck().get(owner, mode);
-      return processMemorySettings.parse(typeof raw === 'string' ? JSON.parse(raw) : defaultProcessMemory);
+    function preferences() {
+      const row = db.prepare<[string, string], { value: string; revision: number }>(
+        'SELECT value, updated_at AS revision FROM memory_settings WHERE ' + where).get(owner, mode);
+      return memoryPreferences.parse({ value: row ? JSON.parse(row.value) : defaultProcessMemory, revision: row?.revision ?? 0 });
     }
-    function configure(input: ProcessMemorySettings) {
+    function settings() { return preferences().value; }
+    function configure(input: ProcessMemorySettings, expected?: number) {
       const value = processMemorySettings.parse(input);
       db.transaction(() => {
+        const { revision } = preferences();
+        if (expected !== undefined && revision !== expected) throw new Error('Memory settings changed');
         db.prepare(`INSERT INTO memory_settings VALUES(?,?,?,?) ON CONFLICT(owner,mode)
           DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`)
-          .run(owner, mode, JSON.stringify(value), Date.now());
+          .run(owner, mode, JSON.stringify(value), Math.max(Date.now(), revision + 1));
         db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user','memory.settings','processes','[]')")
           .run(Date.now());
       }).immediate();
@@ -145,6 +149,6 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
       }
     }
 
-    return { beginChange, recoverChanges, inbox: memoryInbox(db, owner, mode), bound, claim, settings, configure, rebuild, get, list, capture, record, used, usedEntries };
+    return { beginChange, recoverChanges, inbox: memoryInbox(db, owner, mode, preferences), bound, claim, preferences, settings, configure, rebuild, get, list, capture, record, used, usedEntries };
   };
 }

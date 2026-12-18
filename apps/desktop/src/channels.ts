@@ -46,6 +46,8 @@ export const requestChannels = [
   'profiles.get',
   'profiles.save',
   'profiles.review',
+  'memory.settings',
+  'memory.configure',
   'memory.codex.status',
   'memory.codex.setForThread',
   'memory.codex.reset',

@@ -12,7 +12,7 @@ export const sections: Section[] = [
   { id: 'agents', title: 'Агенты и скиллы', icon: Sparkle, source: 'agents/ · skills/ · AGENTS.md',
     terms: 'роли разработчик аналитик ревьюер инструкции профили навыки skills' },
   { id: 'memory', title: 'Память', icon: Brain, source: 'flow.db · settings',
-    terms: 'чат запоминать лимиты codex порог запас внешние инструменты папка сброс' },
+    terms: 'чат запоминать лимиты codex порог запас внешние инструменты папка сброс процессы бюджет контекст автоматическое принятие фактов уборка расписание' },
   { id: 'mcp', title: 'MCP-серверы', icon: Puzzle, source: 'mcp/ · flow.db',
     terms: 'шлюз допуск права инструменты вызов доверие подключить' },
   { id: 'connectors', title: 'Подключения', icon: Plug, source: 'flow.db · connectors',
