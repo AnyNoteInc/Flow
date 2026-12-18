@@ -306,8 +306,12 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) } : undefined,
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint });
     const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null));
-    processes = await createProcesses(db, logs, publish, redactor, home, agent.workflow, agent.computerStatus, agent.openReplay,
-      agent.graphAgent, () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear());
+    processes = await createProcesses(db, logs, publish, redactor, home,
+      (task, signal) => memories.execute(task.runId, task.role, context => agent!.workflow({ ...task, context }, signal)),
+      agent.computerStatus, agent.openReplay,
+      (task, signal, job) => job ? memories.execute(job.runId, task.role, context =>
+        agent!.graphAgent({ ...task, context }, signal, job)) : agent!.graphAgent(task, signal),
+      () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear());
     if (shutdown.exiting()) return;
     upkeep.collect();
     engine = startEngine({

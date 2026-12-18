@@ -1,4 +1,4 @@
-import { memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
+import { indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
 import { presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
@@ -306,6 +306,7 @@ export const requests = {
   'inbox.memory': { args: z.tuple([memorySession]), result: z.array(memoryCard).max(150) },
   'inbox.decideMemory': { args: z.tuple([memorySession.extend({ input: memoryDecision })]), result: memoryOutcome },
   'inbox.memoryDrafts': { args: z.tuple([memorySession]), result: z.array(memoryProposal).max(100) },
+  'memory.used': { args: z.tuple([memorySession.extend({ run: z.uuid() })]), result: z.array(indexedMemory).max(100) },
   'memory.codex.status': { args: none, result: memoryStatus },
   'memory.codex.setForThread': { args: z.tuple([id, z.boolean()]), result: done },
   'memory.codex.reset': { args: none, result: done },

@@ -89,3 +89,11 @@ export type SuggestMemory = z.infer<typeof suggestMemory>;
 export type MemoryCard = z.infer<typeof memoryCard>;
 export type MemoryDecision = z.infer<typeof memoryDecision>;
 export type MemoryOutcome = z.infer<typeof memoryOutcome>;
+
+
+export const memoryContext = memoryRef.extend({ scope: memoryScope, text: memoryText, source: memorySource });
+export const memoryPacket = z.array(memoryContext).max(32).refine(entries =>
+  new Set(entries.map(item => item.id)).size === entries.length &&
+  entries.every(item => !item.source.internal && item.scope.kind !== 'people') &&
+  JSON.stringify(entries).length <= 16_384);
+export type MemoryPacket = z.infer<typeof memoryPacket>;

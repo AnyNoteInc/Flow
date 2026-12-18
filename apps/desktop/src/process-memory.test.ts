@@ -24,10 +24,11 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); db.close(); rmSync(home, { recursive: true, force: true }); });
 function fixture() {
   let user = owner;
+  let session = randomUUID();
   const redactor = createRedactor();
   const logs = { query: vi.fn().mockResolvedValue([]) };
-  const service = processMemories(home, db, { owner: () => user }, redactor, logs, vi.fn());
-  return { ...service, redactor, logs, switchOwner() { user = other; } };
+  const service = processMemories(home, db, { owner: () => user, sessionId: () => session }, redactor, logs, vi.fn());
+  return { ...service, redactor, logs, reconnect() { session = randomUUID(); }, switchOwner() { user = other; } };
 }
 it('guards metadata, attribution, account changes and the immutable receipt timestamp on retry', async () => {
   const test = fixture();
@@ -97,4 +98,41 @@ it('does not adopt a changed pin as part of a recovered approval', async () => {
   writeFileSync(file, modified);
   expect(flow.decide(choice)).toBe('conflict');
   expect(readFileSync(file, 'utf8')).toBe(modified);
+});
+
+
+it('records only the notes actually supplied to a successful process thread', async () => {
+  const test = fixture();
+  const flow = test.session();
+  const { id } = db.runs.enqueue('sentry-fix', { source: 'sentry', key: 'x', project: 'billing', title: 'PAY-241',
+    time: new Date().toISOString() }).run;
+  const suggestion = { ...origin, scope: { kind: 'agent' as const, key: 'developer' } };
+  await flow.suggest({ generation, origin: suggestion, text });
+  const [card] = flow.cards();
+  const seen: string[] = [];
+  const work = async (notes?: { text: string }[]) => {
+    seen.push(...(notes ?? []).map(item => item.text));
+    return { threadId: randomUUID() };
+  };
+  await test.execute(id, 'developer', work);
+  expect(seen).toEqual([]);
+  flow.decide({ id: card!.id, version: card!.version, digest: card!.digest, decision: 'approve' });
+  await test.execute(id, 'reviewer', work);
+  await expect(test.execute(id, 'developer', async () => {
+    test.reconnect();
+    return { threadId: randomUUID() };
+  })).rejects.toThrow('Memory access expired');
+  await expect(test.execute(id, 'developer', async () => {
+    for (const enabled of [false, true]) db.access.change({ kind: 'repo', enabled, epoch: db.access.epoch() },
+      { id: 'billing-api', branch: 'main', remote: 'https://gitlab.invalid/billing/billing-api' });
+    return { threadId: randomUUID() };
+  })).rejects.toThrow('Memory access expired');
+  await expect(test.execute(id, 'developer', async () => { throw new Error('No thread'); })).rejects.toThrow();
+  expect(flow.index.used(id)).toEqual([]);
+  await test.execute(id, 'developer', work);
+  expect(seen).toEqual([text]);
+  expect(flow.index.used(id)).toEqual(['m-' + card!.id]);
+  test.switchOwner();
+  await test.execute(id, 'developer', work);
+  expect(seen).toEqual([text]);
 });

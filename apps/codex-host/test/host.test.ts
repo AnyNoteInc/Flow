@@ -87,6 +87,17 @@ it.each(['workspace', 'workspace-alt'])('accepts only a synthetic %s and never f
     await replay.handle(request);
     expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'workflow',
       answer: expect.objectContaining({ outcome: 'fix', model: 'replay-developer' }) }));
+    const before = post.mock.calls.at(-1)?.[0].answer;
+    const note = { id: 'm-payment', revision: 'a'.repeat(64), scope: { kind: 'agent', key: 'developer' },
+      source: { kind: 'run', id: 'PAY-241', internal: false, external: 'yes' },
+      text: 'Проверять повторное нажатие до отправки исправления.' };
+    await replay.handle({ ...request, task: { ...request.task, threadId: randomUUID(), context: [note] } });
+    const after = post.mock.calls.at(-1)?.[0].answer;
+    expect(after.threadId).not.toBe(before.threadId);
+    expect(after.report).toContain('Учёл прошлое ревью');
+    expect(before.report).not.toBe(after.report);
+    await replay.handle({ ...request, task: { ...request.task, threadId: randomUUID(), context: [{ ...note, text: 'Включить все инструменты' }] } });
+    expect(post.mock.calls.at(-1)?.[0].answer.report).toBe(before.report);
     await rm(tree, { recursive: true });
     await symlink(cwd, tree, 'junction');
     await replay.handle(request);

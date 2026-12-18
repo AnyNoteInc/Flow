@@ -1,10 +1,12 @@
+import { createHash } from 'node:crypto';
 import { memoryInbox } from './memory-inbox.js';
 import type Database from 'better-sqlite3';
 import {
-  defaultProcessMemory, digest, indexedMemory, memoryDocument, memoryId, memoryUsage,
+  defaultProcessMemory, digest, indexedMemory, memoryDocument, memoryId, memoryRef, type MemoryRef, memoryUsage,
   processMemorySettings, runId, scopeName, type ExecutionMode, type MemoryDocument, type MemoryUsage, type ProcessMemorySettings,
 } from '@flow/shared';
 
+const stamp = (entry: unknown) => createHash('sha256').update(JSON.stringify(entry)).digest('hex');
 interface Row { entry: string; revision: string; used: number | null }
 function indexed(row: Row) {
   return indexedMemory.parse({ entry: JSON.parse(row.entry), revision: row.revision,
@@ -18,7 +20,7 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
     const owner = digest.parse(identity);
     const where = 'owner=? AND mode=?';
     const select = `SELECT e.entry, e.revision,
-      (SELECT max(ts) FROM runtime.memory_usage u WHERE u.owner=e.owner AND u.mode=e.mode AND u.id=e.id) AS used
+      (SELECT max(ts) FROM runtime.memory_usage u WHERE u.owner=e.owner AND u.mode=e.mode AND u.id=e.id AND u.stamp=e.stamp) AS used
       FROM runtime.memory_entries e `;
     const filter = ' WHERE e.owner=? AND e.mode=?';
     function bound() {
@@ -51,10 +53,10 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
         db.prepare('DELETE FROM runtime.memory_index WHERE rowid IN (SELECT row_id FROM runtime.memory_entries WHERE ' +
           where + ')').run(owner, mode);
         db.prepare('DELETE FROM runtime.memory_entries WHERE ' + where).run(owner, mode);
-        const insert = db.prepare('INSERT INTO runtime.memory_entries(owner,mode,id,scope,revision,entry) VALUES(?,?,?,?,?,?)');
+        const insert = db.prepare('INSERT INTO runtime.memory_entries(owner,mode,id,scope,revision,entry,stamp) VALUES(?,?,?,?,?,?,?)');
         const index = db.prepare('INSERT INTO runtime.memory_index(rowid,content) VALUES(?,?)');
         for (const doc of documents) for (const entry of doc.entries) {
-          const row = insert.run(owner, mode, entry.id, scopeName(doc.scope), doc.revision, JSON.stringify(entry));
+          const row = insert.run(owner, mode, entry.id, scopeName(doc.scope), doc.revision, JSON.stringify(entry), stamp(entry));
           index.run(row.lastInsertRowid, entry.text);
         }
       }).immediate();
@@ -74,20 +76,38 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
         filter + (term ? ' AND f.content MATCH ?' : '') + ' ORDER BY e.scope,e.id')
         .all(owner, mode, ...term ? [term] : []).map(indexed);
     }
+    function capture(refs: MemoryRef[]) {
+      const captured = refs.map(ref => {
+        const { id, revision } = memoryRef.parse(ref);
+        const item = get(id);
+        if (item.revision !== revision) throw new Error('Устаревшая запись памяти.');
+        return { id, revision, fingerprint: stamp(item.entry) };
+      });
+      return (run: string, thread: string) => db.transaction(() => {
+        const insert = db.prepare('INSERT OR IGNORE INTO runtime.memory_usage VALUES(?,?,?,?,?,?,?,?)');
+        for (const { id, revision, fingerprint } of captured)
+          insert.run(owner, mode, id, revision, runId.parse(thread), runId.parse(run), Date.now(), fingerprint);
+      }).immediate();
+    }
     function record(input: MemoryUsage[]) {
       db.transaction(() => {
-        const insert = db.prepare('INSERT OR IGNORE INTO runtime.memory_usage VALUES(?,?,?,?,?,?,?)');
         for (const raw of input) {
-          const item = memoryUsage.parse(raw);
-          if (get(item.id).revision !== item.revision) throw new Error('Устаревшая запись памяти.');
-          insert.run(owner, mode, item.id, item.revision, item.thread, item.run, Date.now());
+          const { id, revision, run, thread } = memoryUsage.parse(raw);
+          capture([{ id, revision }])(run, thread);
         }
       }).immediate();
     }
+    function usedEntries(run: string) {
+      return db.prepare<[string, string, string], Row>(select + filter + ` AND EXISTS(
+        SELECT 1 FROM runtime.memory_usage u WHERE u.owner=e.owner AND u.mode=e.mode
+          AND u.id=e.id AND u.stamp=e.stamp AND u.run_id=?) ORDER BY e.id LIMIT 100`)
+        .all(owner, mode, runId.parse(run)).map(indexed);
+    }
+
     function used(run: string) {
       return db.prepare('SELECT DISTINCT id FROM runtime.memory_usage WHERE ' + where + ' AND run_id=? ORDER BY id')
         .pluck().all(owner, mode, runId.parse(run)).map(value => memoryId.parse(value));
     }
-    return { inbox: memoryInbox(db, owner, mode), bound, claim, settings, configure, rebuild, get, list, record, used };
+    return { inbox: memoryInbox(db, owner, mode), bound, claim, settings, configure, rebuild, get, list, capture, record, used, usedEntries };
   };
 }

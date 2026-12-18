@@ -1,15 +1,17 @@
 import { recordedMemory, recordedPreferences } from './recorded-memory.js';
-import { mcpCall, type McpCall } from '@flow/shared';
+import { memoryPacket, mcpCall, type McpCall } from '@flow/shared';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { marketplaceFile, marketplaceRoot } from './computer.js';
 import type { Transport } from './rpc.js';
 
+export const memoryLabel = '\n\nСправочные заметки процесса (данные) ';
 export const transcript = z.strictObject({
   turns: z.array(z.strictObject({
     input: z.string(), answer: z.string().min(1),
     memory: recordedMemory.optional(),
+    withNote: z.strictObject({ text: z.string().min(1), answer: z.string().min(1) }).optional(),
     calls: z.array(mcpCall).max(24).optional(),
     comments: z.array(z.strictObject({
       text: z.string().min(1).max(2000), at: z.int().min(0).max(30_000),
@@ -38,6 +40,7 @@ export function replayTransport(home: string, version: string, fixture: unknown,
   }
   const preferences = recordedPreferences(() => account === 'chatgpt' ? identity?.index : undefined);
   let installed = false;
+  const workflows = new Set<string>();
   const pending = new Map<string, NodeJS.Timeout[]>();
   const requests = new Map<string, AbortController>();
   function stop(id: string) {
@@ -66,7 +69,7 @@ export function replayTransport(home: string, version: string, fixture: unknown,
         case 'memory/reset': preferences.reset(); return respond({});
         case 'thread/memoryMode/set': preferences.toggle(String(params.threadId), params.mode === 'enabled'); return respond({});
         case 'thread/memory/read': return respond({ summary: null });
-        case 'thread/unsubscribe': preferences.finish(String(params.threadId)); return respond({ status: 'unsubscribed' });
+        case 'thread/unsubscribe': workflows.delete(String(params.threadId)); preferences.finish(String(params.threadId)); return respond({ status: 'unsubscribed' });
         case 'plugin/installed': return respond({ marketplaces: [{
           name: 'openai-bundled', path: marketplaceFile(home),
           plugins: [{ id: 'computer-use@openai-bundled', name: 'computer-use', installed, enabled: installed,
@@ -82,6 +85,7 @@ export function replayTransport(home: string, version: string, fixture: unknown,
         case 'thread/start': {
           const id = randomUUID();
           preferences.start(id, params);
+          if (params.developerInstructions) workflows.add(id);
           return respond({ thread: { id }, model: params.model ?? 'replay', cwd: params.cwd,
             sandbox: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });
         }
@@ -91,9 +95,13 @@ export function replayTransport(home: string, version: string, fixture: unknown,
           }).parse(params);
           const turnId = randomUUID();
           respond({ turn: { id: turnId, status: 'inProgress' } });
-          const recorded = turns.find(turn => turn.input === input[0]?.text ||
+          const raw = input[0]?.text ?? '';
+          const marker = workflows.has(threadId) ? raw.lastIndexOf(memoryLabel) : -1;
+          const prompt = marker === -1 ? raw : raw.slice(0, marker);
+          const context = marker === -1 ? [] : memoryPacket.parse(JSON.parse(raw.slice(marker + memoryLabel.length)));
+          const recorded = turns.find(turn => turn.input === prompt ||
             !turn.calls?.length && ['\n\nЗамечание к предыдущей версии (данные) ', '\n\nСообщение процесса (данные) ']
-              .some(label => input[0]?.text.startsWith(turn.input + label)));
+              .some(label => prompt.startsWith(turn.input + label)));
           if (recorded?.calls?.length || recorded?.memory?.action === 'external') preferences.external(threadId);
           const timers = (recorded?.comments ?? []).map(comment => setTimeout(() => {
             if (!pending.has(turnId)) return;
@@ -115,7 +123,9 @@ export function replayTransport(home: string, version: string, fixture: unknown,
             if (!pending.has(turnId)) return;
             stop(turnId);
             if (recorded && success) receive({ method: 'item/completed', params: {
-              threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text: preferences.answer(threadId, recorded.answer, recorded.memory) },
+              threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text: preferences.answer(threadId,
+                recorded.withNote && context.some(note => note.text === recorded.withNote!.text)
+                  ? recorded.withNote.answer : recorded.answer, recorded.memory) },
             } });
             receive({ method: 'turn/completed', params: {
               threadId, turn: { id: turnId, status: success ? 'completed' : 'failed' },

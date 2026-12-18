@@ -162,3 +162,5 @@ export function memoryLibrary(options: LibraryOptions) {
   return { list, refresh, snapshot, change };
 }
 export type MemoryLibrary = ReturnType<typeof memoryLibrary>;
+
+export { selectContext, type MemoryTask } from './context.js';

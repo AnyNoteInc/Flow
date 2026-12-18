@@ -1,3 +1,4 @@
+import { memoryPacket } from './memory.js';
 import { workspaceLocation } from './access.js';
 import { rolePreset } from './preferences.js';
 import { watchCheck, watchVerdict } from './watches.js';
@@ -19,6 +20,7 @@ export type ThreadMemory = z.infer<typeof threadMemory>;
 
 
 export const graphAgentTask = z.strictObject({
+  context: memoryPacket.optional(),
   threadId: z.uuid(), model: referenceName, prompt: plainInstruction,
   effort: rolePreset.shape.effort.optional(), instruction: rolePreset.shape.instruction.optional(),
   role: z.enum(['analyst', 'developer', 'reviewer']), input: plainInstruction,
@@ -27,6 +29,7 @@ export type GraphAgentTask = z.infer<typeof graphAgentTask>;
 export const graphAgentAnswer = z.strictObject({ threadId: z.uuid(), model: referenceName, report: plainInstruction });
 export type GraphAgentAnswer = z.infer<typeof graphAgentAnswer>;
 export const workflowTask = z.strictObject({
+  context: memoryPacket.optional(),
   runId: z.uuid(), threadId: z.uuid(), role: z.enum(['developer', 'reviewer']),
   round: z.int().min(1).max(3), workspace: workspaceLocation.optional(),
   comment: z.string().max(1000).optional(),

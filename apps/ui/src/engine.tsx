@@ -1,3 +1,4 @@
+import { UsedMemory } from './used-memory'
 import { Remember } from './memory-review'
 import { names, states } from './run-labels'
 import { useEffect, useRef, useState } from 'react'
@@ -173,6 +174,7 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
           <a href={'#/processes?run=' + detail.id} aria-current={!journal ? 'page' : undefined}>Шаги</a>
           <a href={'#/processes?run=' + detail.id + '&tab=log'} aria-current={journal ? 'page' : undefined}>Журнал</a>
         </nav>
+        {replay && <UsedMemory key={detail.id} run={detail.id} />}
         {journal ? <Logs key={detail.id} run={detail.id} finished={!!detail.finishedAt} /> : <>
         {detail.delivery && <DeliveryResult result={detail.delivery} />}
         {focused && detail.workflowId === 'sentry-fix' && <ProcessPath detail={detail} />}

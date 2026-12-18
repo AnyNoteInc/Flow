@@ -92,3 +92,18 @@ it('upgrades a stage two profile without assigning old rows or losing chat, run,
     expect(result.pragma('integrity_check', { simple: true })).toBe('ok');
   } finally { result.close(); }
 });
+
+
+it('tracks the exact supplied note through neighboring edits, hiding replacement text after changes', async () => {
+  const index = (await open()).memory(owner);
+  const run = randomUUID();
+  index.rebuild([doc]);
+  const commit = index.capture([{ id: entry.id, revision: owner }]);
+  index.rebuild([{ ...doc, revision: other, entries: [...doc.entries, { ...doc.entries[0]!, id: 'm-second' }] }]);
+  commit(run, randomUUID());
+  expect(index.usedEntries(run).map(item => item.entry.id)).toEqual([entry.id]);
+  index.rebuild([{ ...doc, revision: 'c'.repeat(64), entries: [{ ...doc.entries[0]!, text: 'Не передавали в тред.' }] }]);
+  expect(index.used(run)).toEqual([entry.id]);
+  expect(index.usedEntries(run)).toEqual([]);
+  expect(index.get(entry.id).lastUsed).toBeNull();
+});

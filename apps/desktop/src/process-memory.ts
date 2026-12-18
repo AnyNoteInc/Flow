@@ -1,9 +1,9 @@
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { memoryLibrary } from '@flow/memory';
+import { memoryLibrary, selectContext } from '@flow/memory';
 import {
-  memoryEntry, memoryProposal, memoryText, type MemoryCard, type MemoryDecision, type MemoryOutcome,
+  memoryEntry, memoryProposal, memoryText, type MemoryPacket, type MemoryCard, type MemoryDecision, type MemoryOutcome,
   type MemoryProposal, type MemoryScope, type SuggestMemory,
 } from '@flow/shared';
 import type { Storage } from '@flow/db';
@@ -11,7 +11,7 @@ import type { Redactor, SessionLogger } from '@flow/logging';
 import { localProject } from './access';
 import type { Handlers } from './gateway';
 
-type Account = { owner(expected?: number): string | undefined };
+type Account = { owner(expected?: number): string | undefined; sessionId(): string | undefined };
 type Index = ReturnType<Storage['memory']>;
 
 function emptyLibrary(home: string) {
@@ -130,7 +130,36 @@ export function processMemories(home: string, db: Storage, account: Account, red
     if (!active || owner !== active.owner) active = create(owner, db.memory(owner));
     return active;
   }
+  // The caller chooses the task, never the memory owner or allowed scopes.
+  // Draft tests have no run and receive no real process memory.
+  async function execute<T extends { threadId: string }>(runId: string, role: string, work: (context?: MemoryPacket) => Promise<T>) {
+    const owner = account.owner();
+    const sessionId = account.sessionId();
+    const rights = db.access.epoch();
+    if (!sessionId || !owner || !db.memory(owner).bound()) return work();
+    const flow = session();
+    const run = db.runs.get(runId);
+    if (run.event.source === 'chat') db.chats.input(runId, owner);
+    const repo = run.workflowId === 'sentry-fix' ? localProject.id : run.event.project;
+    if (!project(repo)) return work();
+    const context = selectContext(flow.library.list().items, {
+      role, repo, workflow: run.workflowId, title: run.event.title, now: Date.now(), budget: flow.index.settings().budget,
+    });
+    if (!context.length) return work();
+    const record = flow.index.capture(context.map(({ id, revision }) => ({ id, revision })));
+    const result = await work(context);
+    if (!flow.current() || !project(repo) || account.sessionId() !== sessionId || db.access.epoch() !== rights)
+      throw new Error('Memory access expired');
+    record(runId, result.threadId);
+    changed();
+    return result;
+  }
   const handlers: Handlers = {
+    'memory.used': ({ generation, run }) => {
+      const flow = session(generation);
+      flow.library.refresh();
+      return flow.index.usedEntries(run).filter(item => safe(item.entry));
+    },
     'memory.suggest': input => session(input.generation).suggest(input),
     'inbox.memoryDrafts': ({ generation }) => session(generation).index.inbox.drafts().filter(safe),
     'inbox.memory': ({ generation }) => session(generation).cards(),
@@ -139,6 +168,6 @@ export function processMemories(home: string, db: Storage, account: Account, red
       finally { changed(); }
     },
   };
-  return { handlers, session, safe };
+  return { handlers, session, safe, execute };
 }
 export type ProcessMemories = ReturnType<typeof processMemories>;
