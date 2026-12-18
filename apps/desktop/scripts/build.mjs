@@ -1,3 +1,4 @@
+import { installSqlite } from './sqlite.mjs';
 import { cp, rm } from 'node:fs/promises';
 import { build } from 'esbuild';
 
@@ -14,3 +15,5 @@ await build({
   external: ['electron'],
 });
 await cp('../ui/dist', 'dist/ui', { recursive: true });
+await cp('../../packages/db/migrations', 'dist/migrations', { recursive: true });
+await installSqlite(process.argv.includes('--rebuild-sqlite'));

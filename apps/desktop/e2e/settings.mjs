@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, realpath, rm, readdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { _electron as electron } from 'playwright';
+import Database from 'better-sqlite3';
+
+test('settings survive restart, appear immediately and are audited in a separate database', { timeout: 60_000 }, async () => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-settings-'));
+  let desktop;
+  async function launch() {
+    desktop = await electron.launch({
+      args: ['.'], chromiumSandbox: true,
+      env: { ...process.env, FLOW_HOME: home, FLOW_CODEX_MODE: 'replay' },
+    });
+    const page = await desktop.firstWindow();
+    page.setDefaultTimeout(6000);
+    await page.getByRole('link', { name: 'Настройки' }).click();
+    await page.getByRole('button', { name: 'Тёмная' }).waitFor();
+    return page;
+  }
+  try {
+    let page = await launch();
+    await assert.rejects(page.evaluate(() => window.flow.settings.set('general', { slots: 1 })), /INVALID_REQUEST/);
+    await assert.rejects(page.evaluate(() => window.flow.settings.set('general', { token: 'test' })), /INVALID_REQUEST/);
+    await page.getByRole('button', { name: 'Тёмная' }).click();
+    await page.locator('html[data-theme=dark]').waitFor();
+    await page.getByRole('searchbox').fill('срок');
+    await page.getByLabel('Срок до архивации').selectOption('14');
+    await page.getByLabel('Подробность журнала').selectOption('debug');
+    await page.getByText('Сохранено на этом устройстве').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.flow.settings.get('data')), { logRetentionDays: 14, logLevel: 'debug' });
+    await desktop.close();
+    desktop = undefined;
+
+    page = await launch();
+    await page.locator('html[data-theme=dark]').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Тёмная' }).getAttribute('aria-pressed'), 'true');
+    await page.getByRole('button', { name: 'Данные и журналы' }).click();
+    assert.equal(await page.getByLabel('Срок до архивации').inputValue(), '14');
+    assert.equal(await page.getByLabel('Подробность журнала').inputValue(), 'debug');
+    const runtime = new Database(join(home, 'state/runtime.db'), { readonly: true });
+    try {
+      const rows = runtime.prepare("SELECT fields FROM audit_log WHERE action = 'settings.changed' ORDER BY id").pluck().all();
+      assert.deepEqual(rows, ['["theme"]', '["logRetentionDays"]', '["logLevel"]']);
+    } finally {
+      runtime.close();
+    }
+    const backups = await readdir(join(home, 'backups'));
+    assert.ok(backups.some(file => /^flow-.*\.db$/.test(file)));
+  } finally {
+    await desktop?.close();
+    await rm(home, { recursive: true, force: true, maxRetries: 3 });
+  }
+});

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Card } from '@flow/design-system'
+import { Settings, usePreferences } from './settings'
 import { ConfigPanel } from './config'
 import { QuickJump, Sidebar } from './navigation'
 import { inbox, messages, resolveRoute, type Route } from './routes'
@@ -33,6 +34,7 @@ function Inbox({ route }: { route: typeof inbox | typeof messages }) {
 }
 
 export function App() {
+  const preferences = usePreferences()
   const content = useRef<HTMLElement>(null)
   const route: Route = useSyncExternalStore(subscribe, () => resolveRoute(window.location.hash))
   useEffect(() => {
@@ -48,6 +50,7 @@ export function App() {
         <div className="page" key={route.id}>
           <h1>{route === messages ? 'Входящие' : route.label}</h1>
           {(route === inbox || route === messages) && <Inbox route={route} />}
+          {route.id === 'settings' && <Settings {...preferences} />}
           {route.id === 'connections' && <ConfigPanel />}
         </div>
       </main>

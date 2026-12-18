@@ -7,10 +7,11 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "electron .",
-    "e2e": "node --test e2e/shell.mjs",
+    "e2e": "node --test --test-concurrency=1 \"e2e/*.mjs\"",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:release": "node scripts/build.mjs --rebuild-sqlite"
   },
   "dependencies": {
     "@flow/ui": "workspace:*",
@@ -35,6 +36,8 @@
     "@types/node": "24.19.5",
     "electron": "45.8.2",
     "esbuild": "0.28.2",
-    "playwright": "1.66.1"
+    "playwright": "1.66.1",
+    "@electron/rebuild": "4.2.1",
+    "better-sqlite3": "13.2.0"
   }
 }

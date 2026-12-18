@@ -1,0 +1,53 @@
+.preferences {
+  display: grid;
+  grid-template-columns: minmax(210px, 248px) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+  font-size: 14px;
+}
+.preferences-groups, .preferences-groups nav { display: grid; gap: 6px; }
+.preferences-search { display: flex; align-items: center; position: relative; margin-bottom: 10px; }
+.preferences-search svg { position: absolute; left: 14px; color: var(--muted); }
+.preferences-search input { width: 100%; padding-left: 40px; }
+.preferences button, .preferences select {
+  border-radius: var(--radius-control);
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  color: var(--secondary);
+  background: transparent;
+  font: inherit;
+}
+.preferences button { display: flex; align-items: center; gap: 10px; font-weight: 500; }
+.preferences button:hover { background: var(--fill-hover); }
+.preferences button[aria-current], .preferences button[aria-pressed=true] {
+  color: var(--accent-text);
+  background: var(--fill-selected);
+}
+.preferences-form { padding: 24px; display: grid; gap: 24px; }
+.preferences-form header, .preference-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.preferences-form header { border-bottom: 1px solid var(--border-light); padding-bottom: 18px; }
+.preferences-form code { font-size: 12px; color: var(--muted); }
+.preferences-form footer { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.preferences-form footer[data-state=saved] { color: var(--success); }
+.preferences-form footer[data-state=failed] { color: var(--error); }
+.theme-picker, .theme-picker legend { border: 0; margin: 0; padding: 0; min-width: 0; }
+.theme-picker legend, .preference-row span { font-size: 15px; font-weight: 600; }
+.theme-picker p, .preference-row small {
+  display: block; font-size: 14px; font-weight: 400; color: var(--muted); line-height: 1.5; margin-top: 6px;
+}
+.theme-picker div { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+.theme-picker button, .preferences select { border-color: var(--border-field); background: var(--surface); }
+.theme-picker button[aria-pressed=true] { border-color: var(--accent); }
+.preferences select { min-width: 192px; }
+@media (max-width: 1060px) {
+  .preferences { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .preferences-groups nav { display: flex; flex-wrap: wrap; }
+  .preferences-search { margin-bottom: 2px; }
+}

@@ -1,21 +1,28 @@
 import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { app, BrowserWindow, ipcMain, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, protocol, session, shell } from 'electron';
 import { createConfigService } from '@flow/config';
-import { events } from '@flow/shared';
+import { openStorage, type Storage } from '@flow/db';
+import { events, type EventChannel, type FlowEvents } from '@flow/shared';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
 import { isUiDocument, serveUi, uiResource, uiUrl } from './ui-protocol';
 
 let mainWindow: BrowserWindow | undefined;
 const home = resolve(process.env.FLOW_HOME || join(homedir(), '.flow'));
-const config = createConfigService(home, () => {
+let storage: Storage | undefined;
+let dailyBackup: NodeJS.Timeout | undefined;
+let pendingBackup: Promise<void> | undefined;
+
+function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
   const contents = mainWindow?.webContents;
   if (!contents || contents.isDestroyed() || !isUiDocument(contents.getURL())) return;
-  const update = events['config.changed'].safeParse(config.report());
-  if (update.success) contents.send('config.changed', update.data);
-});
+  const update = events[channel].safeParse(payload);
+  if (update.success) contents.send(channel, update.data);
+}
+
+const config = createConfigService(home, () => publish('config.changed', config.report()));
 
 const userData = join(home, 'state', 'electron');
 app.setPath('userData', userData);
@@ -26,16 +33,24 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'flow', privileges: { standard: true, secure: true } },
 ]);
 
-const handlers: Handlers = {
-  'auth.status': () => ({ available: false, method: null }),
-  'config.report': () => config.report(),
-  'config.openFolder': async () => {
-    if (!(await lstat(home)).isDirectory()) throw new Error('Недоступная папка «Потока».');
-    const failure = await shell.openPath(home);
-    if (failure) throw new Error('Не удалось открыть папку «Потока».');
-    return null;
-  },
-};
+function createHandlers(db: Storage): Handlers {
+  return {
+    'auth.status': () => ({ available: false, method: null }),
+    'settings.get': group => db.getSettings(group),
+    'settings.set': (...args) => {
+      db.setSettings(...args);
+      publish('settings.changed', { group: args[0], patch: args[1] });
+      return null;
+    },
+    'config.report': () => config.report(),
+    'config.openFolder': async () => {
+      if (!(await lstat(home)).isDirectory()) throw new Error('Недоступная папка «Потока».');
+      const failure = await shell.openPath(home);
+      if (failure) throw new Error('Не удалось открыть папку «Потока».');
+      return null;
+    },
+  };
+}
 
 function openWindow() {
   const window = new BrowserWindow({
@@ -68,7 +83,19 @@ function openWindow() {
   });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  const db = await openStorage(home, {
+    migrationsFolder: join(__dirname, 'migrations'),
+    nativeBinding: join(__dirname, 'better_sqlite3.node'),
+  });
+  storage = db;
+  const handlers = createHandlers(db);
+  dailyBackup = setInterval(() => {
+    pendingBackup ??= db.backup()
+      .catch(() => console.error('Не удалось создать резервную копию настроек.'))
+      .finally(() => { pendingBackup = undefined; });
+  }, 24 * 60 * 60 * 1000);
+  dailyBackup.unref();
   const renderer = session.defaultSession;
   renderer.protocol.handle('flow', serveUi);
   renderer.setPermissionCheckHandler(() => false);
@@ -84,6 +111,9 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (!mainWindow) openWindow();
   });
+}).catch(() => {
+  dialog.showErrorBox('Поток', 'Не удалось подготовить приложение. Проверьте доступ к папке и версию базы данных.');
+  app.quit();
 });
 
 app.on('window-all-closed', () => {
@@ -91,5 +121,9 @@ app.on('window-all-closed', () => {
 });
 app.once('before-quit', (event) => {
   event.preventDefault();
-  void config.close().finally(() => app.quit());
+  clearInterval(dailyBackup);
+  void Promise.allSettled([config.close(), pendingBackup]).then(() => {
+    storage?.close();
+    app.quit();
+  });
 });

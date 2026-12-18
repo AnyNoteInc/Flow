@@ -61,7 +61,17 @@ const settingsArgs = z.union([
   z.tuple([z.literal('memory'), patches.memory]),
   z.tuple([z.literal('data'), patches.data]),
   z.tuple([z.literal('updates'), patches.updates]),
-]).refine(([, patch]) => Object.values(patch).some(value => value !== undefined));
+]).refine(([, patch]) => Object.keys(patch).length > 0 &&
+  Object.values(patch).every(value => value !== undefined));
+
+export const settingsDefaults = {
+  general: { language: 'ru', theme: 'light', notifications: true, launchAtLogin: false },
+  codex: { slots: 1 },
+  data: { logLevel: 'info', logRetentionDays: 30 },
+  memory: { memoryEnabled: true },
+  updates: { updateChannel: 'pilot' },
+} satisfies Partial<Record<z.infer<typeof settingsGroup>, z.infer<typeof settingsValues>>>;
+
 
 const memoryStatus = z.strictObject({ enabled: z.boolean(), available: z.boolean() });
 const memoryScope = z.enum(['user', 'repo', 'agent', 'workflow', 'people', 'team']);

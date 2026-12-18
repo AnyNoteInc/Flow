@@ -1,1 +1,77 @@
-export {}
+import { join } from 'node:path';
+import { eq } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import {
+  requests, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
+} from '@flow/shared';
+import { backup, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
+import { settings } from './schema.js';
+
+const defaults: Partial<Record<SettingsGroup, SettingsValues>> = settingsDefaults;
+
+// The caller must prepare FLOW_HOME before startup. Only the main process owns this handle.
+export async function openStorage(home: string, options: DatabaseOptions) {
+  const flowFile = join(home, 'flow.db');
+  const runtimeFile = join(home, 'state', 'runtime.db');
+  const backupFolder = join(home, 'backups');
+  checkDirectory(home);
+  checkDirectory(join(home, 'state'));
+  checkDirectory(backupFolder);
+  const existing = !!checkDatabasePath(flowFile)?.size;
+  const flow = openFile(flowFile, options.nativeBinding);
+  try {
+    const runtime = openFile(runtimeFile, options.nativeBinding);
+    let identity;
+    try {
+      identity = checkDatabasePath(runtimeFile);
+      const configPlan = migrationPlan(flow, join(options.migrationsFolder, 'flow'));
+      const runtimePlan = migrationPlan(runtime, join(options.migrationsFolder, 'runtime'));
+      if (existing) await backup(flow, backupFolder, configPlan.pending || runtimePlan.pending);
+      if (runtimePlan.pending) runtimePlan.apply();
+      if (configPlan.pending) configPlan.apply();
+    } finally {
+      runtime.close();
+    }
+    // Recheck the path after async backup, before SQLite reopens the attached file.
+    checkDirectory(home);
+    const current = checkDatabasePath(runtimeFile);
+    if (!identity || !current || current.ino !== identity.ino || current.dev !== identity.dev) {
+      throw new Error('База состояния изменилась во время запуска.');
+    }
+    // A single SQL transaction rolls both writes back on an error. With two WAL
+    // files SQLite cannot guarantee cross-file atomicity after an OS crash.
+    flow.prepare('ATTACH DATABASE ? AS runtime').run(runtimeFile);
+    const db = drizzle(flow);
+    const audit = flow.prepare(
+      'INSERT INTO runtime.audit_log (ts, actor, action, target, fields) VALUES (?, ?, ?, ?, ?)',
+    );
+
+    function getSettings(group: SettingsGroup): SettingsValues {
+      const row = db.select().from(settings).where(eq(settings.name, group)).get();
+      const value = row ? requests['settings.set'].args.parse([group, row.value])[1] : {};
+      return { ...defaults[group], ...value };
+    }
+
+    function setSettings(...args: RequestArgs<'settings.set'>) {
+      const [name, patch] = requests['settings.set'].args.parse(args);
+      flow.transaction(() => {
+        const updatedAt = Date.now();
+        const value = { ...getSettings(name), ...patch };
+        db.insert(settings).values({ name, value, updatedAt })
+          .onConflictDoUpdate({ target: settings.name, set: { value, updatedAt } }).run();
+        audit.run(updatedAt, 'user', 'settings.changed', name, JSON.stringify(Object.keys(patch)));
+      }).immediate();
+    }
+
+    return {
+      getSettings, setSettings,
+      backup: () => backup(flow, backupFolder, false),
+      close: () => { flow.close(); },
+    };
+  } catch (error) {
+    flow.close();
+    throw error;
+  }
+}
+
+export type Storage = Awaited<ReturnType<typeof openStorage>>;

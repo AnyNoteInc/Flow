@@ -11,12 +11,14 @@
   },
   "scripts": {
     "build": "tsc",
-    "lint": "eslint src",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "lint": "eslint src test",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "vitest run"
   },
   "dependencies": {
-    "@flow/shared": "workspace:*"
+    "@flow/shared": "workspace:*",
+    "better-sqlite3": "13.2.0",
+    "drizzle-orm": "0.45.4"
   },
   "devDependencies": {
     "@flow/tsconfig": "workspace:*",
@@ -24,6 +26,7 @@
     "typescript": "6.0.3",
     "eslint": "10.17.0",
     "vitest": "5.1.2",
-    "@types/node": "24.19.5"
+    "@types/node": "24.19.5",
+    "@types/better-sqlite3": "9.6.0"
   }
 }

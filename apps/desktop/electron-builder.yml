@@ -10,3 +10,5 @@ electronFuses:
   onlyLoadAppFromAsar: true
   enableCookieEncryption: true
   grantFileProtocolExtraPrivileges: false
+asarUnpack:
+  - dist/*.node

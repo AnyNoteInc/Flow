@@ -143,3 +143,34 @@ kbd {
 .flow-nav-link[aria-current] { background: var(--rail-active); font-weight: 600; }
 .flow-nav-link[aria-current] svg { color: var(--accent-text); }
 .flow-nav-label { flex: 1; }
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --text: #f1eff9;
+  --secondary: #dcd8e8;
+  --muted: #bfb8d1;
+  --caption: #a79fbc;
+  --background: #191821;
+  --surface: #24222f;
+  --fill: #2d2a3d;
+  --fill-chip: #312e40;
+  --fill-hover: #39354c;
+  --fill-selected: #413761;
+  --rail: #211e30;
+  --rail-text: #dcd6f2;
+  --rail-rule: #353149;
+  --rail-hover: #322e44;
+  --rail-active: #453a69;
+  --border: #3f3a53;
+  --border-light: #373348;
+  --border-field: #55506a;
+  --border-control: #575169;
+  --accent: #aa95ff;
+  --accent-text: #c3b3ff;
+  --link: #bdafff;
+  --link-hover: #d4caff;
+  --success: #7ad69e;
+  --warning: #f6bd69;
+  --error: #ff9999;
+}
+:root[data-theme="dark"] .flow-button[data-variant="primary"] { color: #fff; }
