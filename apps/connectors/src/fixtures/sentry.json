@@ -1,0 +1,17 @@
+{
+  "issues": [
+    {
+      "id": "241",
+      "shortId": "PAY-241",
+      "title": "Повторная оплата",
+      "project": { "slug": "billing" },
+      "level": "error",
+      "status": "unresolved",
+      "firstSeen": "2026-12-18T08:38:00Z",
+      "lastSeen": "2026-12-18T08:39:00Z",
+      "fingerprint": ["checkout", "duplicate-payment"]
+    }
+  ],
+  "next": "sample:241",
+  "more": false
+}

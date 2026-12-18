@@ -289,6 +289,9 @@ importers:
       '@flow/engine':
         specifier: workspace:*
         version: link:../../packages/engine
+      '@flow/integrations':
+        specifier: workspace:*
+        version: link:../../packages/integrations
       '@flow/logging':
         specifier: workspace:*
         version: link:../../packages/logging

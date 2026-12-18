@@ -31,6 +31,7 @@
     "@flow/connectors": "workspace:*",
     "@flow/db": "workspace:*",
     "@flow/engine": "workspace:*",
+    "@flow/integrations": "workspace:*",
     "@flow/n8n-nodes-flow": "workspace:*",
     "@flow/logging": "workspace:*",
     "@flow/mcp-gateway": "workspace:*",

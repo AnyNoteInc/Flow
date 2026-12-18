@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { app } from 'electron';
+import { app, powerSaveBlocker } from 'electron';
 import { createRunQueue, installCheck, openBridge, type N8nApi } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import type { EventChannel, FlowEvents } from '@flow/shared';
+import { keepRunsAwake } from './power';
 import type { Handlers } from './gateway';
 
 declare const QA_REPLAY: boolean;
@@ -16,7 +17,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     store: db.runs, slots, redactor,
     execute: async () => { throw new Error('No process nodes available'); },
   });
-  queue.events.on('changed', event => publish('runs.changed', event));
+  const power = keepRunsAwake(powerSaveBlocker, () => logs.log('warn', 'power.failed', 'Не удалось изменить запрет сна'));
+  queue.events.on('changed', event => {
+    power.changed(event);
+    publish('runs.changed', event);
+  });
   queue.events.on('step', ({ runId, id, status }) => publish('run.step', { runId, stepId: id, status }));
   queue.events.on('log', ({ run, event, message, thread }) => {
     const level = event.endsWith('.failed') ? 'error' : event.endsWith('.interrupted') ? 'warn' : 'info';
@@ -53,8 +58,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       onDisconnect: () => queue.disconnect(),
     },
     async close() {
-      await queue.close();
-      await bridge?.close();
+      try { await queue.close(); }
+      finally { power.close(); await bridge?.close(); }
     },
   };
 }

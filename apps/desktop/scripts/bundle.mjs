@@ -21,6 +21,7 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
     entryPoints: {
       index: 'src/index.ts', preload: 'src/preload.ts',
       'codex-host': '../codex-host/dist/index.js', 'mcp-gateway': '../mcp-gateway/dist/index.js',
+      ...(includeReplay ? { connectors: '../connectors/dist/index.js' } : {}),
     },
     define: {
       CODEX_VERSION: JSON.stringify(codex), QA_REPLAY: JSON.stringify(replayOnly),

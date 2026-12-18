@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openStorage } from '@flow/db';
+import { createSentryPoller } from '@flow/integrations';
+import { recordedSentry } from '../../connectors/dist/recordings.js';
 import { createRunQueue, edge, installWorkflow, openBridge, rehearsal, startSidecar, webhookNodes } from '@flow/engine';
 import { createHost } from '../../codex-host/dist/host.js';
 
@@ -15,6 +17,7 @@ const { n8n, node, codex } = JSON.parse(await readFile('../../versions.json', 'u
 const values = new Map();
 let host, storage, engine, queue, bridge;
 const received = [];
+let resumeSignature;
 async function checkToken(dir, token) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
@@ -115,6 +118,7 @@ try {
     assert.equal(url.pathname, '/webhook-waiting/' + execution);
     assert.ok(/^[0-9a-zA-Z_-]{64}$/.test(url.searchParams.get('signature')));
     const signature = url.searchParams.get('signature');
+    resumeSignature = signature;
     await checkToken(home, signature);
     const result = await resume(execution, location, id);
     await checkToken(home, signature);
@@ -122,10 +126,20 @@ try {
   };
   const installed = await installWorkflow(api, 'sentry-fix', graph());
   queue.connect(api, [installed]);
-  const start = () => queue.enqueue('sentry-fix', {
-    source: 'sentry', key: randomUUID(), project: 'demo', title: 'Sample', time: new Date().toISOString(),
-  }).run.id;
-  const run = start();
+  const read = recordedSentry();
+  const poller = createSentryPoller({
+    minutes: 1, cursor: storage.sentry, publish: event => queue.enqueue('sentry-fix', event).run.id,
+    read: async (cursor, inject) => {
+      const page = await read(cursor, inject);
+      return { ...page, issues: [...page.issues, ...page.issues] };
+    },
+    onError: () => assert.fail('Sentry sample unavailable'),
+  });
+  const [run] = await poller.poll();
+  assert.ok(run);
+  assert.equal(storage.runs.list().length, 1);
+  assert.equal(storage.runs.get(run).event.issue.shortId, 'PAY-241');
+  assert.deepEqual(await poller.poll(), []);
   await sleepUntil(() => ['waiting', 'failed', 'interrupted'].includes(storage.runs.get(run).status), 35);
   assert.equal(storage.runs.get(run).status, 'waiting');
   assert.equal((await readdir(join(home, 'workspace/worktrees'))).length, 1);
@@ -140,7 +154,9 @@ try {
   assert.equal(storage.runs.get(run).status, 'completed');
   assert.deepEqual(await readdir(join(home, 'workspace/worktrees')), []);
   injectFailure = true;
-  const failed = start();
+  const [failed] = await poller.poll(true);
+  await poller.close();
+  assert.equal(storage.runs.list().length, 2);
   await sleepUntil(() => storage.runs.get(failed).status === 'failed', 12);
   await queue.reconcile();
   assert.deepEqual(await readdir(join(home, 'workspace/worktrees')), []);
@@ -152,5 +168,6 @@ try {
   await engine?.close();
   await host?.close();
   storage?.close();
-  await rm(home, { recursive: true, force: true });
+  try { if (resumeSignature) await checkToken(home, resumeSignature); }
+  finally { await rm(home, { recursive: true, force: true }); }
 }

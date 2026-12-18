@@ -161,6 +161,12 @@ export const processEvent = z.strictObject({
   project: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
   title: text.max(200),
   time: timestamp,
+  issue: z.strictObject({
+    type: z.literal('issue.created'), externalId: z.string().regex(/^[1-9][0-9]{0,15}$/),
+    shortId: z.string().regex(/^[A-Z0-9]{1,20}-[A-Z0-9]{1,12}$/),
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    link: z.string().regex(/^https:\/\/sentry\.invalid\/issues\/[1-9][0-9]{0,15}\/$/),
+  }).optional(),
 });
 export const stepKind = z.enum(['dispatch', 'checkout', 'develop', 'review', 'verify', 'approval', 'decision',
   'publish', 'draft', 'cleanup']);

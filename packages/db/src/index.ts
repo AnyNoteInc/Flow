@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import {
-  requests, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
+  requests, sentryCursor, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
 } from '@flow/shared';
 import { backup, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
 import { createRunStore } from './runs.js';
@@ -73,6 +73,20 @@ export async function openStorage(home: string, options: DatabaseOptions) {
     return {
       getSettings, setSettings,
       runs: createRunStore(flow),
+      sentry: {
+        read() {
+          const value = flow.prepare("SELECT cursor FROM runtime.connector_cursors WHERE source='sentry:replay'").pluck().get();
+          return value === undefined ? null : sentryCursor.parse(value);
+        },
+        save(previous: string | null, current: string) {
+          const next = sentryCursor.parse(current);
+          const change = previous === null ?
+            flow.prepare("INSERT OR IGNORE INTO runtime.connector_cursors VALUES ('sentry:replay',?,?)").run(next, Date.now()) :
+            flow.prepare("UPDATE runtime.connector_cursors SET cursor=?,updated_at=? WHERE source='sentry:replay' AND cursor=?")
+              .run(next, Date.now(), sentryCursor.parse(previous));
+          if (!change.changes) throw new Error('Cursor changed');
+        },
+      },
       backup: () => backup(flow, backupFolder, false),
       close: () => { flow.close(); },
     };

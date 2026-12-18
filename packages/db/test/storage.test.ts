@@ -164,3 +164,15 @@ it('separates replay from other modes on claim, restart and cancellation', async
   expect((await start()).runs.stranded()).toEqual([]);
   readDb('state/runtime.db', db => expect(db.prepare('SELECT status FROM runs').pluck().get()).toBe('waiting'));
 });
+
+it('persists a replay cursor across restarts and refuses a stale acknowledgement', async () => {
+  const first = (await start()).sentry;
+  expect(first.read()).toBeNull();
+  expect(() => first.save(null, 'untrustedCursor')).toThrow();
+  first.save(null, 'sample:241');
+  const second = (await start()).sentry;
+  expect(second.read()).toBe('sample:241');
+  second.save('sample:241', 'sample:242');
+  expect(() => second.save('sample:241', 'sample:240')).toThrow('Cursor changed');
+  expect(second.read()).toBe('sample:242');
+});
