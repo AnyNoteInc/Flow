@@ -30,7 +30,7 @@ export function useAccount() {
     setFailed(false)
     try {
       const status = action === 'refresh' ? await api.auth.status() :
-        action === 'logout' ? await api.auth.signOut() : await api.auth.signIn({ method: action })
+        action === 'logout' ? await api.auth.signOut({ pendingOnly: !!account?.pending }) : await api.auth.signIn({ method: action })
       if (request === serial.current) setAccount(status)
     } catch { if (request === serial.current) setFailed(true) }
     finally { setWorking(false) }
@@ -101,6 +101,7 @@ export function CodexAccount({ account, failed, working, run }: AccountControl) 
 const errors = {
   failed: 'Ответ не получен. Проверьте подключение и повторите запрос.',
   interrupted: 'Ответ остановлен.',
+  cancelUnconfirmed: 'Не удалось подтвердить остановку. Связь с этим тредом закрыта.',
   timeout: 'Время ожидания ответа истекло.',
   offline: 'Соединение с Codex прервалось.',
   unauthorized: 'Чтобы продолжить, войдите в Codex.',
@@ -109,6 +110,7 @@ const errors = {
 export function Chat({ account }: AccountControl) {
   const [state, setState] = useState<ChatState>()
   const [draft, setDraft] = useState('')
+  const generation = useRef<number | undefined>(undefined)
   const [loadFailed, setLoadFailed] = useState(false)
   const [retry, setRetry] = useState(0)
   const [error, setError] = useState<'send' | 'cancel' | 'change'>()
@@ -122,6 +124,10 @@ export function Chat({ account }: AccountControl) {
     const request = ++serial.current
     function receive(next: ChatState) {
       serial.current++
+      if (next.generation !== generation.current) {
+        setDraft('')
+        generation.current = next.generation
+      }
       setLoadFailed(false)
       setError(undefined)
       setState(next)
@@ -161,13 +167,13 @@ export function Chat({ account }: AccountControl) {
     finally { setChanging(false) }
   }
   async function send() {
-    if (!api || !draft.trim() || state?.busy || sending || changing) return
+    if (!api || !draft.trim() || !state || state.busy || sending || changing) return
     setSending(true)
     const request = ++serial.current
     setError(undefined)
     try {
-      await api.chat.send({ threadId: 'main', text: draft.trim() })
-      setDraft('')
+      await api.chat.send({ threadId: state.threadId, generation: state.generation, text: draft.trim() })
+      if (generation.current === state.generation) setDraft('')
     } catch { if (request === serial.current) setError('send') }
     finally { setSending(false) }
   }

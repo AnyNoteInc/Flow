@@ -17,13 +17,13 @@ const authStatus = z.strictObject({
   memoryAccess: z.enum(['ready', 'unavailable', 'differentAccount']).optional(),
   online: z.boolean().optional(),
 });
-const chatState = z.strictObject({
-  threadId: id,
+const chatIdentity = z.strictObject({ threadId: id, generation: z.int().nonnegative() });
+const chatState = chatIdentity.extend({
   busy: z.boolean(),
   memoryEnabled: z.boolean(),
   memoryAvailable: z.boolean(),
   messages: z.array(z.strictObject({ role: z.enum(['user', 'assistant']), text })).max(100),
-  error: z.enum(['failed', 'interrupted', 'timeout', 'offline', 'unauthorized']).optional(),
+  error: z.enum(['failed', 'interrupted', 'cancelUnconfirmed', 'timeout', 'offline', 'unauthorized']).optional(),
 });
 const computerUseStatus = z.strictObject({
   platform: z.enum(['darwin', 'win32', 'linux', 'other']),
@@ -267,7 +267,7 @@ const created = z.strictObject({ id });
 
 export const requests = {
   'engine.status': { args: none, result: engineStatus },
-  'auth.signOut': { args: none, result: authStatus },
+  'auth.signOut': { args: z.tuple([z.strictObject({ pendingOnly: z.boolean() })]), result: authStatus },
   'auth.status': { args: none, result: authStatus },
   'auth.signIn': { args: z.tuple([z.strictObject({ method: authMethod })]), result: authStatus },
   'computerUse.status': { args: none, result: computerUseStatus },
@@ -305,7 +305,7 @@ export const requests = {
   'runs.list': { args: none, result: z.array(runSummary).max(100) },
   'runs.get': { args: z.tuple([runId]), result: runDetail },
   'runs.cancel': { args: z.tuple([runId]), result: done },
-  'chat.send': { args: z.tuple([z.strictObject({ threadId: id, text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },
+  'chat.send': { args: z.tuple([chatIdentity.extend({ text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },
   'chat.state': { args: byId, result: chatState },
   'chat.new': { args: none, result: done },
   'chat.cancel': { args: byId, result: done },

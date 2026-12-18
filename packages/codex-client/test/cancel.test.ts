@@ -29,8 +29,8 @@ async function controlledTurn(cancelTimeout?: number, code = 'interrupted') {
   const item = () => receive({ method: 'item/completed', params: {
     threadId, turnId: 'first', item: { type: 'agentMessage', phase: 'final_answer', text: 'stale answer' },
   } });
-  const complete = () => receive({ method: 'turn/completed', params: {
-    threadId, turn: { id: 'first', status: 'completed' },
+  const complete = (status = 'completed') => receive({ method: 'turn/completed', params: {
+    threadId, turn: { id: 'first', status },
   } });
   const acknowledge = () => receive({ id: interruptId, result: {} });
   const refuse = (id = interruptId) => receive({ id, error: { code: -1 } });
@@ -84,7 +84,7 @@ it('handles early completion buffered before the turn/start reply', async () => 
 
 
 it.each(['failed', 'timeout'])('retires the thread when interruption is unconfirmed (%s)', async code => {
-  const turn = await controlledTurn(60);
+  const turn = await controlledTurn(60, 'cancelUnconfirmed');
   turn.start();
   await tick();
   const cancellation = turn.client.cancel('local');
@@ -142,5 +142,21 @@ it('does not signal a successful handover when the transport dies before termina
   await expect(cancelling).rejects.toMatchObject({ code: 'offline' });
   await turn.rejected;
   await expect(turn.client.send('local', 'again')).rejects.toMatchObject({ code: 'offline' });
+  await turn.client.close();
+});
+
+it('ignores an in-progress turn mislabeled as a completion while interrupt is pending', async () => {
+  const turn = await controlledTurn();
+  turn.start();
+  await tick();
+  let done = false;
+  const cancellation = turn.client.cancel('local').then(() => { done = true; });
+  await tick();
+  turn.complete('inProgress');
+  turn.acknowledge();
+  await tick();
+  expect(done).toBe(false);
+  turn.complete('interrupted');
+  await Promise.all([turn.rejected, cancellation]);
   await turn.client.close();
 });

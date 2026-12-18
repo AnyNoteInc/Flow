@@ -136,3 +136,32 @@ it('reports credential storage failures without forwarding the app-server error 
   expect(notify).toHaveBeenCalledWith({ method: 'account/login/completed',
     params: { loginId: 'l1', success: false, error: 'credentials' } });
 });
+
+it('cancels a pending browser login without ever logging out a completed session during cleanup', async () => {
+  const cwd = process.cwd();
+  const replay = replayTransport(cwd, 'test', { turns: [{ input: 'ping', answer: 'ok' }] });
+  let receive!: (reply: object) => void;
+  const calls: string[] = [];
+  const session = new CodexSession({
+    start(listener, closed) { receive = listener; replay.start(listener, closed); },
+    send(request) {
+      const { id, method } = request as { id: number; method: string };
+      calls.push(method);
+      if (method === 'account/login/start') {
+        receive({ id, result: { type: 'chatgpt', authUrl: 'https://example.invalid/sign-in', loginId: 'pending' } });
+      } else if (method === 'account/login/cancel') receive({ id, result: {} });
+      else replay.send(request);
+    },
+    close: () => replay.close(),
+  }, { cwd, home: cwd, version: 'test' });
+  await session.initialize();
+  await session.login();
+  await session.logout(true);
+  expect(calls).toContain('account/login/cancel');
+  await session.login();
+  expect((await session.account()).method).toBe('chatgpt');
+  await session.logout(true);
+  expect(calls.filter(call => call === 'account/login/cancel')).toHaveLength(1);
+  expect(calls).not.toContain('account/logout');
+  await session.close();
+});

@@ -104,7 +104,9 @@ export const notification = z.discriminatedUnion('method', [
     threadId: id, turnId: id,
     item: z.object({ type: z.literal('agentMessage'), text: z.string(), phase: z.string().nullish() }),
   }) }),
-  z.object({ method: z.literal('turn/completed'), params: z.object({ threadId: id, turn }) }),
+  z.object({ method: z.literal('turn/completed'), params: z.object({
+    threadId: id, turn: turn.extend({ status: turn.shape.status.exclude(['inProgress']) }),
+  }) }),
   z.object({ method: z.literal('account/login/completed'), params: z.object({
     success: z.boolean(), loginId: id.nullish(),
     error: z.string().transform(value => /keyring|keychain|persist|saved locally|credential store/i.test(value)

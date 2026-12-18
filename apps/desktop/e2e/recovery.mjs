@@ -70,9 +70,32 @@ test('UI prefers fresh notifications, scopes errors to the matching request and 
     await page.getByRole('button', { name: 'Остановить' }).click();
     await page.getByText(/Не удалось подтвердить остановку/).waitFor();
     assert.equal(await page.getByText(/Не удалось отправить/).count(), 0);
+    const uncertain = { ...state.chat, busy: false, error: 'cancelUnconfirmed' };
+    await notify('chat.changed', uncertain);
+    await page.getByText(/Связь с этим тредом закрыта/).waitFor();
+    assert.equal(await page.getByText('Ответ остановлен.').count(), 0);
+    await desktop.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('chat.cancel');
+      ipcMain.handle('chat.cancel', event => new Promise(resolve => {
+        globalThis.failCancel = () => resolve({ ok: false });
+        event.sender.send('chat.changed', globalThis.uncertain);
+      }));
+    });
+    await desktop.evaluate((_electron, value) => { globalThis.uncertain = value; }, uncertain);
+    await notify('chat.changed', { ...state.chat, busy: true });
+    await page.getByRole('button', { name: 'Остановить' }).click();
+    await page.getByText(/Связь с этим тредом закрыта/).waitFor();
+    await desktop.evaluate(() => globalThis.failCancel());
+    await page.getByRole('button', { name: 'Отправить сообщение' }).waitFor();
+    assert.equal(await page.getByText('Ответ остановлен.').count(), 0);
     await notify('chat.changed', state.chat);
     await page.getByRole('button', { name: 'Отправить сообщение' }).waitFor();
-    assert.equal(await page.locator('.chat-shell [role=alert]').count(), 0);
+    await page.locator('.chat-shell [role=alert]').waitFor({ state: 'hidden' });
+    const input = page.getByRole('textbox', { name: 'Сообщение' });
+    await input.fill('Черновик предыдущего собеседника');
+    await notify('chat.changed', { ...state.chat, generation: state.chat.generation + 1 });
+    await page.waitForFunction(() => document.querySelector('.composer textarea').value === '');
+    assert.equal(await input.inputValue(), '');
 
     await go('Настройки');
     await page.getByRole('button', { name: 'Тёмная', exact: true }).click();

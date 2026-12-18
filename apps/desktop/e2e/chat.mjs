@@ -22,9 +22,9 @@ test('replay chat stays offline, preserves a thread across navigation and clears
     await page.getByRole('textbox', { name: 'Сообщение', exact: true }).fill('Продолжить проверку');
     await page.keyboard.press('Enter');
     await page.getByText('Второе сообщение получено в том же треде.').waitFor();
-    await assert.rejects(page.evaluate(() => window.flow.chat.send({ threadId: 'main', text: 'Authorization: Bearer dummy' })));
-    for (const value of ['postgres://u:p@ss@host', 'Bearer part:second!last', 'a%3Faccess_token%3Dsynthetic']) {
-      await assert.rejects(page.evaluate(text => window.flow.chat.send({ threadId: 'main', text }), value));
+    const { generation } = await page.evaluate(() => window.flow.chat.state('main'));
+    for (const text of ['Authorization: Bearer dummy', 'postgres://u:p@ss@host', 'Bearer part:second!last', 'a%3Faccess_token%3Dsynthetic']) {
+      await assert.rejects(page.evaluate(input => window.flow.chat.send(input), { threadId: 'main', generation, text }));
     }
     await assert.rejects(page.evaluate(() => window.flow.chat.state('other')));
     await page.getByRole('link', { name: 'Подключения', exact: true }).click();
@@ -33,6 +33,8 @@ test('replay chat stays offline, preserves a thread across navigation and clears
     assert.deepEqual((await page.evaluate(() => window.flow.chat.state('main'))).messages, []);
     await page.getByRole('button', { name: 'Подключить запись' }).click();
     await page.getByRole('link', { name: 'Открыть чат' }).waitFor();
+    assert.notEqual((await page.evaluate(() => window.flow.chat.state('main'))).generation, generation);
+    await assert.rejects(page.evaluate(input => window.flow.chat.send(input), { threadId: 'main', generation, text: 'Проверка связи' }));
     await desktop.close();
     desktop = undefined;
     const folder = join(home, 'logs/sessions');

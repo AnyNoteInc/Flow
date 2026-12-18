@@ -25,7 +25,24 @@
           "type": "object",
           "properties": {
             "args": {
-              "$ref": "#/$defs/__schema0"
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "pendingOnly": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "pendingOnly"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
             },
             "result": {
               "$ref": "#/$defs/__schema3"
@@ -1226,6 +1243,9 @@
                     "threadId": {
                       "$ref": "#/$defs/__schema5"
                     },
+                    "generation": {
+                      "$ref": "#/$defs/__schema69"
+                    },
                     "text": {
                       "type": "string",
                       "minLength": 1,
@@ -1235,6 +1255,7 @@
                   },
                   "required": [
                     "threadId",
+                    "generation",
                     "text"
                   ],
                   "additionalProperties": false
@@ -1261,7 +1282,7 @@
               "$ref": "#/$defs/__schema30"
             },
             "result": {
-              "$ref": "#/$defs/__schema69"
+              "$ref": "#/$defs/__schema70"
             }
           },
           "required": [
@@ -1319,7 +1340,7 @@
             "result": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/__schema71"
+                  "$ref": "#/$defs/__schema72"
                 },
                 {
                   "type": "null"
@@ -1340,7 +1361,7 @@
               "type": "array",
               "prefixItems": [
                 {
-                  "$ref": "#/$defs/__schema74"
+                  "$ref": "#/$defs/__schema75"
                 }
               ],
               "items": false,
@@ -1364,7 +1385,7 @@
               "type": "array",
               "prefixItems": [
                 {
-                  "$ref": "#/$defs/__schema74"
+                  "$ref": "#/$defs/__schema75"
                 }
               ],
               "items": false,
@@ -1390,7 +1411,7 @@
             "result": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/__schema75"
+                "$ref": "#/$defs/__schema76"
               }
             }
           },
@@ -1415,7 +1436,7 @@
                     "type": "string"
                   },
                   "additionalProperties": {
-                    "$ref": "#/$defs/__schema76"
+                    "$ref": "#/$defs/__schema77"
                   }
                 }
               ],
@@ -1440,7 +1461,7 @@
               "$ref": "#/$defs/__schema30"
             },
             "result": {
-              "$ref": "#/$defs/__schema77"
+              "$ref": "#/$defs/__schema78"
             }
           },
           "required": [
@@ -1458,7 +1479,7 @@
             "result": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/__schema78"
+                "$ref": "#/$defs/__schema79"
               }
             }
           },
@@ -1475,7 +1496,7 @@
               "type": "array",
               "prefixItems": [
                 {
-                  "$ref": "#/$defs/__schema78"
+                  "$ref": "#/$defs/__schema79"
                 }
               ],
               "items": false,
@@ -1513,7 +1534,7 @@
                     "$ref": "#/$defs/__schema27"
                   },
                   "expiresAt": {
-                    "$ref": "#/$defs/__schema79"
+                    "$ref": "#/$defs/__schema80"
                   },
                   "id": {
                     "$ref": "#/$defs/__schema5"
@@ -1564,7 +1585,7 @@
                       "$ref": "#/$defs/__schema27"
                     },
                     "expiresAt": {
-                      "$ref": "#/$defs/__schema79"
+                      "$ref": "#/$defs/__schema80"
                     }
                   },
                   "required": [
@@ -1580,7 +1601,7 @@
               "maxItems": 1
             },
             "result": {
-              "$ref": "#/$defs/__schema77"
+              "$ref": "#/$defs/__schema78"
             }
           },
           "required": [
@@ -1611,7 +1632,7 @@
                       "$ref": "#/$defs/__schema27"
                     },
                     "expiresAt": {
-                      "$ref": "#/$defs/__schema79"
+                      "$ref": "#/$defs/__schema80"
                     }
                   },
                   "additionalProperties": false
@@ -1679,7 +1700,7 @@
               "maxItems": 1
             },
             "result": {
-              "$ref": "#/$defs/__schema77"
+              "$ref": "#/$defs/__schema78"
             }
           },
           "required": [
@@ -1733,7 +1754,7 @@
             "result": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/__schema80"
+                "$ref": "#/$defs/__schema81"
               }
             }
           },
@@ -1752,7 +1773,7 @@
             "result": {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/__schema80"
+                "$ref": "#/$defs/__schema81"
               }
             }
           },
@@ -1836,7 +1857,7 @@
           "$ref": "#/$defs/__schema6"
         },
         "chat.changed": {
-          "$ref": "#/$defs/__schema69"
+          "$ref": "#/$defs/__schema70"
         },
         "config.changed": {
           "$ref": "#/$defs/__schema29"
@@ -1877,7 +1898,7 @@
           "$ref": "#/$defs/__schema36"
         },
         "workflows.changed": {
-          "$ref": "#/$defs/__schema75"
+          "$ref": "#/$defs/__schema76"
         },
         "runs.changed": {
           "$ref": "#/$defs/__schema63"
@@ -1956,7 +1977,7 @@
           "$ref": "#/$defs/__schema43"
         },
         "agent.screen": {
-          "$ref": "#/$defs/__schema71"
+          "$ref": "#/$defs/__schema72"
         },
         "connector.status": {
           "type": "object",
@@ -2045,10 +2066,10 @@
               "type": "object",
               "properties": {
                 "code": {
-                  "$ref": "#/$defs/__schema81"
+                  "$ref": "#/$defs/__schema82"
                 },
                 "message": {
-                  "$ref": "#/$defs/__schema82"
+                  "$ref": "#/$defs/__schema83"
                 }
               },
               "required": [
@@ -3342,10 +3363,18 @@
       "additionalProperties": false
     },
     "__schema69": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "__schema70": {
       "type": "object",
       "properties": {
         "threadId": {
           "$ref": "#/$defs/__schema5"
+        },
+        "generation": {
+          "$ref": "#/$defs/__schema69"
         },
         "busy": {
           "type": "boolean"
@@ -3360,7 +3389,7 @@
           "maxItems": 100,
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema70"
+            "$ref": "#/$defs/__schema71"
           }
         },
         "error": {
@@ -3368,6 +3397,7 @@
           "enum": [
             "failed",
             "interrupted",
+            "cancelUnconfirmed",
             "timeout",
             "offline",
             "unauthorized"
@@ -3376,6 +3406,7 @@
       },
       "required": [
         "threadId",
+        "generation",
         "busy",
         "memoryEnabled",
         "memoryAvailable",
@@ -3383,7 +3414,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema70": {
+    "__schema71": {
       "type": "object",
       "properties": {
         "role": {
@@ -3403,7 +3434,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema71": {
+    "__schema72": {
       "type": "object",
       "properties": {
         "runId": {
@@ -3428,7 +3459,7 @@
           ]
         },
         "revision": {
-          "$ref": "#/$defs/__schema72"
+          "$ref": "#/$defs/__schema73"
         },
         "frame": {
           "anyOf": [
@@ -3444,7 +3475,7 @@
           "maxItems": 24,
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema73"
+            "$ref": "#/$defs/__schema74"
           }
         },
         "next": {
@@ -3471,16 +3502,16 @@
       ],
       "additionalProperties": false
     },
-    "__schema72": {
+    "__schema73": {
       "type": "integer",
       "exclusiveMinimum": 0,
       "maximum": 9007199254740991
     },
-    "__schema73": {
+    "__schema74": {
       "maxLength": 180,
       "$ref": "#/$defs/__schema27"
     },
-    "__schema74": {
+    "__schema75": {
       "type": "object",
       "properties": {
         "runId": {
@@ -3490,7 +3521,7 @@
           "$ref": "#/$defs/__schema42"
         },
         "revision": {
-          "$ref": "#/$defs/__schema72"
+          "$ref": "#/$defs/__schema73"
         }
       },
       "required": [
@@ -3500,7 +3531,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema75": {
+    "__schema76": {
       "type": "object",
       "properties": {
         "id": {
@@ -3532,7 +3563,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema76": {
+    "__schema77": {
       "anyOf": [
         {
           "type": "string"
@@ -3549,7 +3580,7 @@
         {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema76"
+            "$ref": "#/$defs/__schema77"
           }
         },
         {
@@ -3558,12 +3589,12 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/__schema76"
+            "$ref": "#/$defs/__schema77"
           }
         }
       ]
     },
-    "__schema77": {
+    "__schema78": {
       "type": "object",
       "properties": {
         "id": {
@@ -3575,7 +3606,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema78": {
+    "__schema79": {
       "type": "object",
       "properties": {
         "id": {
@@ -3599,10 +3630,10 @@
       ],
       "additionalProperties": false
     },
-    "__schema79": {
+    "__schema80": {
       "$ref": "#/$defs/__schema34"
     },
-    "__schema80": {
+    "__schema81": {
       "type": "object",
       "properties": {
         "id": {
@@ -3618,7 +3649,7 @@
       ],
       "additionalProperties": false
     },
-    "__schema81": {
+    "__schema82": {
       "type": "string",
       "enum": [
         "FORBIDDEN",
@@ -3628,7 +3659,7 @@
         "INTERNAL_ERROR"
       ]
     },
-    "__schema82": {
+    "__schema83": {
       "type": "string",
       "enum": [
         "Доступ к действию запрещён.",

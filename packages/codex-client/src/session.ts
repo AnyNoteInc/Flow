@@ -1,5 +1,5 @@
 import type { ThreadMemory } from '@flow/shared';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { inspectComputerUse, installComputerUse, type ComputerAction } from './computer.js';
 import { openThread, setThreadMemory, type WorkflowProfile } from './thread.js';
 import { realpathSync } from 'node:fs';
@@ -40,8 +40,12 @@ export class CodexSession {
   private active = new Map<string, ActiveTurn>();
   private starting = new Map<string, AbortController>();
   private owner?: string;
+  private ownerEpoch?: string;
   private pluginAccount?: string;
-  private accountEpoch = 0;
+  private accountEpoch = randomUUID();
+
+  // Ephemeral binding for main ↔ host. Contains no account identifiers.
+  get accountRevision() { return this.accountEpoch; }
 
   constructor(transport: Transport, private readonly options: SessionOptions) {
     this.rpc = new RpcClient(transport, message => this.notify(message), () => {
@@ -78,13 +82,16 @@ export class CodexSession {
     const personal = method === 'chatgpt' &&
       ['free', 'go', 'plus', 'pro', 'prolite', 'promax'].includes(account?.planType ?? '');
     const owner = method ? JSON.stringify([method, userId, personal, account?.workspaceName]) : undefined;
-    const reset = !!this.owner && owner !== this.owner;
+    // Some providers omit userId. After an account event, matching plan
+    // and workspace strings alone cannot establish continuity of ownership.
+    const reset = !!this.owner && (owner !== this.owner || (!userId && this.ownerEpoch !== this.accountEpoch));
     if (reset) this.invalidate(true);
     // Never expose the plugin identity to the UI or reuse the personal-memory key.
     this.pluginAccount = method === 'chatgpt' && userId && (personal || account?.workspaceName?.trim())
       ? createHash('sha256').update(JSON.stringify([userId, account?.planType, account?.workspaceName])).digest('hex')
       : undefined;
     this.owner = owner;
+    this.ownerEpoch = this.accountEpoch;
     let status: Account;
     if (method === 'apiKey' || method === 'chatgpt') {
       this.loginId = undefined;
@@ -113,7 +120,9 @@ export class CodexSession {
     }
   }
 
-  async logout() {
+  async logout(pendingOnly = false) {
+    // A login timeout must never sign out a session established in the meantime.
+    if (pendingOnly && !this.loginId) return;
     if (this.loginId) {
       await this.rpc.call('account/login/cancel', { loginId: this.loginId });
       this.loginId = undefined;
@@ -195,10 +204,12 @@ export class CodexSession {
     workflow?: { cwd: string; profile: WorkflowProfile }, onStarted?: () => void): Promise<string> {
     if (this.starting.has(local) || this.active.has(this.threads.get(local) ?? '')) throw new CodexError('busy');
     const starting = new AbortController();
+    const epoch = this.accountEpoch;
     this.starting.set(local, starting);
-    function checkCancelled() {
+    const checkCancelled = () => {
       if (starting.signal.aborted) throw new CodexError('interrupted');
-    }
+      if (epoch !== this.accountEpoch) throw new CodexError('unauthorized');
+    };
     try {
       const account = await this.account();
       if (!account.method || (this.options.smoke && account.method !== 'chatgpt')) throw new CodexError('unauthorized');
@@ -207,13 +218,14 @@ export class CodexSession {
       if (!thread) {
         const opened = workflow ? await openThread(this.rpc, workflow.cwd, 'workflow', undefined, workflow.profile) :
           await openThread(this.rpc, this.options.cwd, this.options.smoke ? 'smoke' : 'chat', memory);
-        if (starting.signal.aborted) {
+        if (starting.signal.aborted || this.accountEpoch !== epoch) {
           await this.rpc.call('thread/unsubscribe', { threadId: opened.threadId }, 2500).catch(() => {});
           checkCancelled();
         }
         thread = opened.threadId;
         this.threads.set(local, thread);
       }
+      checkCancelled();
       return this.runTurn(thread, text, onStarted);
     } finally {
       if (this.starting.get(local) === starting) this.starting.delete(local);
@@ -299,7 +311,7 @@ export class CodexSession {
         if (current.terminal) return;
         if (this.active.get(threadId) === current) {
           this.discardThread(threadId);
-          current.finish(new CodexError('interrupted'));
+          current.finish(new CodexError('cancelUnconfirmed'));
         }
         throw error;
       } finally { clearTimeout(timer); }
@@ -319,7 +331,7 @@ export class CodexSession {
         this.loginError = message.params.success ? undefined : message.params.error ?? 'failed';
         this.loginId = undefined;
       }
-      this.accountEpoch++;
+      this.accountEpoch = randomUUID();
       void this.account().then(status => { if (!status.reset) this.options.onAccount?.(status); }).catch(() => {});
       return;
     }
@@ -345,7 +357,7 @@ export class CodexSession {
 
   private invalidate(detach = false) {
     this.pluginAccount = undefined;
-    this.accountEpoch++;
+    this.accountEpoch = randomUUID();
     for (const pending of this.starting.values()) pending.abort();
     if (detach) for (const threadId of this.threads.values()) {
       const turnId = this.active.get(threadId)?.id;

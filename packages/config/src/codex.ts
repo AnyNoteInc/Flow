@@ -46,7 +46,7 @@ function write(folder: string, name: string, content: string) {
 // not prevent startup. Never remove a directory or linked file as debris.
 function managedEntries(folder: string) {
   return readdirSync(folder, { withFileTypes: true }).filter(entry => {
-    if (entry.name !== '.DS_Store' && !entry.name.endsWith('.tmp')) return true;
+    if (entry.isDirectory() || (entry.name !== '.DS_Store' && !entry.name.endsWith('.tmp'))) return true;
     const file = join(folder, entry.name);
     const info = lstatSync(file);
     if (!info.isFile() || info.nlink !== 1) throw new Error('Небезопасный временный файл скилла.');

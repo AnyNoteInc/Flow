@@ -51,8 +51,9 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   const offline: AuthStatus = { available: false, online: false, method: null, mode, version: CODEX_VERSION };
   let account = offline;
   let changingAuth = false;
+  let hostSession: string | undefined;
   let generation = 0;
-  const chat: ChatState = { threadId: 'main', busy: false, messages: [], memoryEnabled: false, memoryAvailable: false };
+  const chat: ChatState = { threadId: 'main', generation, busy: false, messages: [], memoryEnabled: false, memoryAvailable: false };
   const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   memory.resetChat();
@@ -66,6 +67,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
 
   function updateAccount(value: AuthStatus, reset = false, owner?: string) {
     const changed = currentOwner !== owner;
+    if (!value.available) hostSession = undefined;
     currentOwner = owner;
     if (changed) {
       try { rebuild(); } catch {
@@ -76,7 +78,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     value = { ...value, memoryAccess: !value.available ? 'unavailable' : canUseMemory() ?
       'ready' : currentOwner && !smoke ? 'differentAccount' : 'unavailable' };
     if (changed || reset || (account.available && (!value.available || value.method !== account.method))) {
-      generation++;
+      chat.generation = ++generation;
       playback?.disconnected();
       memory.resetChat();
     }
@@ -112,6 +114,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       return;
     }
     if (message.type === 'account') {
+      hostSession = message.session;
       updateAccount({ ...offline, online: true, method: message.method, available: !!message.method, pending: message.pending, loginError: message.loginError }, message.reset, message.owner);
     }
     if (message.type === 'restarted') {
@@ -202,6 +205,15 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       // account replies with an expired id cannot modify the local session.
       const synced = await invoke({ method: 'status' }, 95_000);
       if (synced.type !== 'account') updateAccount(offline);
+      if (command.method === 'login' && command.auth === 'chatgpt' && synced.type === 'account' && synced.pending) {
+        // No browser received the stale login URL. Retire that pending login
+        // without logging out an account that completed during the status read.
+        const cancelled = await invoke({ method: 'logout', pendingOnly: true });
+        if (cancelled.type === 'account' && !cancelled.method && !cancelled.pending) {
+          updateAccount({ ...account, loginError: 'failed' });
+        }
+        return cancelled;
+      }
       return synced;
     }
     return result;
@@ -226,22 +238,25 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
         try {
           await shell.openExternal(loginUrl(reply.url));
         } catch {
-          await mutateAccount({ method: 'logout' });
+          await mutateAccount({ method: 'logout', pendingOnly: true });
           throw new Error('Не удалось открыть страницу входа.');
         }
         if (!account.available) updateAccount({ ...offline, online: true, pending: true });
       } else if (reply.type !== 'account') throw new Error('Не удалось начать вход.');
       return account;
     }),
-    'auth.signOut': () => changeAuth(async () => {
-      const reply = await mutateAccount({ method: 'logout' });
+    'auth.signOut': ({ pendingOnly }) => changeAuth(async () => {
+      if (pendingOnly && !account.pending) return account;
+      const reply = await mutateAccount({ method: 'logout', pendingOnly: pendingOnly || account.pending ? true : undefined });
+      if (pendingOnly && reply.type === 'account' && reply.method) return account;
       if (reply.type !== 'account' || reply.method || reply.pending) throw new Error('Не удалось завершить сеанс.');
       memory.resetChat();
       return account;
     }),
     'chat.state': id => { ensureThread(id); return chat; },
-    'chat.send': ({ threadId, text }) => {
+    'chat.send': ({ threadId, text, generation: expected }) => {
       ensureThread(threadId);
+      if (expected !== generation || !hostSession) throw new Error('Аккаунт изменился.');
       if (closing || changingAuth || chat.busy || memory.changing() || computer.installing() || !account.available) throw new Error('Чат недоступен.');
       const safe = text.trim();
       if (mode === 'smoke' && safe !== smokePrompt) throw new Error('Допустим только проверочный запрос.');
@@ -255,7 +270,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       logs.log('info', 'turn.start', 'Сообщение передано Codex', { source: 'codex-host' });
       const started = generation;
       const settle = (reply: HostMessage) => { if (generation === started) finish(reply); };
-      void invoke({ method: 'send', threadId, text: safe, memory: policy }, 205_000).then(settle,
+      void invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy }, 205_000).then(settle,
         () => settle({ type: 'fault', code: 'offline' }));
       return null;
     },

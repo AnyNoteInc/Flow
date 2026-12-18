@@ -8,7 +8,7 @@ export interface Transport {
 }
 
 export class CodexError extends Error {
-  constructor(readonly code: 'offline' | 'failed' | 'unauthorized' | 'busy' | 'interrupted' | 'timeout') {
+  constructor(readonly code: 'offline' | 'failed' | 'unauthorized' | 'busy' | 'interrupted' | 'cancelUnconfirmed' | 'timeout') {
     super(code);
   }
 }

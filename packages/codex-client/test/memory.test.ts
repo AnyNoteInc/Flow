@@ -16,7 +16,7 @@ function fixture() {
     send, start(listener, closed) { receive = listener; fake.start(listener, closed); },
     close: () => fake.close(),
   };
-  return { cwd, send, transport, responses };
+  return { cwd, send, transport, responses, notify: (raw: unknown) => receive(raw) };
 }
 
 it('forces workflow memory off before exposing any text, even with an enabled chat profile', async () => {
@@ -130,4 +130,51 @@ it('constrains workflow roles and verifies memory before sending any replay inpu
     expect(sequence.indexOf('turn/start')).toBeGreaterThan(sequence.indexOf('thread/memory/read'));
     await session.release('local');
   } finally { await session.close(); }
+});
+
+it('blocks turn/start immediately on account/updated while the new account read is still pending', async () => {
+  const cwd = process.cwd();
+  const fake = replayTransport(cwd, 'test', { turns: [{ input: 'prior draft', answer: 'unexpected' }] });
+  let receive!: (message: unknown) => void;
+  let resume!: () => void;
+  let readAccount: (() => void) | undefined;
+  const calls: string[] = [];
+  let changing = false;
+  const session = new CodexSession({
+    start(listener, closed) { receive = listener; fake.start(listener, closed); },
+    send(request) {
+      const { method } = request as { method: string };
+      calls.push(method);
+      if (method === 'thread/start') resume = () => fake.send(request);
+      else if (method === 'account/read' && changing) readAccount = () => fake.send(request);
+      else fake.send(request);
+    },
+    close: () => fake.close(),
+  }, { cwd, home: cwd, version: 'test' });
+  await session.initialize();
+  const pending = session.send('main', 'prior draft');
+  await vi.waitFor(() => expect(calls).toContain('thread/start'));
+  changing = true;
+  receive({ method: 'account/updated', params: {} });
+  await vi.waitFor(() => expect(readAccount).toBeDefined());
+  resume();
+  await expect(pending).rejects.toMatchObject({ code: 'unauthorized' });
+  expect(calls).not.toContain('turn/start');
+  expect(calls).toContain('thread/unsubscribe');
+  readAccount!();
+  await session.close();
+});
+
+it('retires an anonymous workspace thread on account updates when continuity cannot be verified', async () => {
+  const { cwd, transport, send, notify } = fixture();
+  const onAccount = vi.fn();
+  const session = new CodexSession(transport, { cwd, home: cwd, version: 'test', onAccount });
+  await session.initialize();
+  await session.send('main', 'hi');
+  await session.account();
+  expect(onAccount).not.toHaveBeenCalled();
+  notify({ method: 'account/updated', params: {} });
+  await vi.waitFor(() => expect(onAccount).toHaveBeenCalledWith({ method: 'chatgpt', pending: false, reset: true }));
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ method: 'thread/unsubscribe' }));
+  await session.close();
 });

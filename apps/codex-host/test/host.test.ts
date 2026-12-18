@@ -14,14 +14,15 @@ it('validates requests, replies in a replay thread and never opens a live accoun
   const home = process.cwd();
   const host = createHost({ home, cwd: home, version: 'test', post,
     transport: () => replayTransport(home, 'test', fixture) });
-  await host.handle({ id: 'bad', method: 'send', threadId: 't', text: 'x', untrusted: true });
+  await host.handle({ id: 'bad', method: 'send', session: randomUUID(), threadId: 't', text: 'x', untrusted: true });
   expect(post).not.toHaveBeenCalled();
   await host.handle({ id: 's', method: 'status' });
-  expect(post).toHaveBeenCalledWith({ id: 's', type: 'account', method: 'chatgpt', pending: false });
-  await host.handle({ id: 'q', method: 'send', threadId: 't', text: 'Проверка связи' });
+  expect(post).toHaveBeenCalledWith({ id: 's', type: 'account', method: 'chatgpt', pending: false, session: expect.any(String) });
+  const { session } = post.mock.lastCall![0];
+  await host.handle({ id: 'q', method: 'send', session, threadId: 't', text: 'Проверка связи' });
   expect(post).toHaveBeenCalledWith({ id: 'q', type: 'answer', text: fixture.turns[0]?.answer });
   await host.handle({ id: 'out', method: 'logout' });
-  await host.handle({ id: 'q2', method: 'send', threadId: 't', text: 'Проверка связи' });
+  await host.handle({ id: 'q2', method: 'send', session, threadId: 't', text: 'Проверка связи' });
   expect(post).toHaveBeenCalledWith({ id: 'q2', type: 'fault', code: 'unauthorized' });
   await host.close();
 });
@@ -38,9 +39,17 @@ it('replaces a disconnected app-server and reports the new status', async () => 
   });
   const host = createHost({ home, cwd: home, version: 'test', post, transport, restartDelay: 1 });
   await host.handle({ id: 's', method: 'status' });
+  const previous = post.mock.lastCall![0].session;
   crash();
   await vi.waitFor(() => expect(post).toHaveBeenCalledWith({ type: 'restarted' }));
   expect(transport).toHaveBeenCalledTimes(2);
+  const current = post.mock.lastCall![0].session;
+  expect(current).not.toEqual(previous);
+  const message = { method: 'send', threadId: 't', text: 'Проверка связи' };
+  await host.handle({ ...message, session: previous, id: 'stale' });
+  expect(post).toHaveBeenLastCalledWith({ type: 'fault', id: 'stale', code: 'unauthorized' });
+  await host.handle({ ...message, session: current, id: 'fresh' });
+  expect(post).toHaveBeenLastCalledWith({ type: 'answer', id: 'fresh', text: fixture.turns[0]?.answer });
   await host.close();
 });
 
@@ -49,7 +58,9 @@ it('limits a smoke check to the approved synthetic message', async () => {
   const home = process.cwd();
   const host = createHost({ home, cwd: home, version: 'test', post, smoke: true,
     transport: () => replayTransport(home, 'test', fixture) });
-  await host.handle({ id: 'q', method: 'send', threadId: 't', text: 'Arbitrary text' });
+  await host.handle({ id: 's', method: 'status' });
+  const { session } = post.mock.lastCall![0];
+  await host.handle({ id: 'q', method: 'send', session, threadId: 't', text: 'Arbitrary text' });
   expect(post).toHaveBeenCalledWith({ id: 'q', type: 'fault', code: 'unauthorized' });
   await host.close();
 });

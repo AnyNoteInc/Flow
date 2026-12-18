@@ -49,7 +49,7 @@ export function createHost(options: HostOptions) {
       const session = new CodexSession(options.transport(restricted), {
         smoke: options.smoke, cwd: options.cwd, home: options.home, version: options.version,
         onAccount: status => {
-          if (!closing && connection === pending) send({ type: 'account', ...status });
+          if (!closing && connection === pending) send({ type: 'account', ...status, session: session.accountRevision });
         },
         onExit() {
           if (closing || connection !== pending) return;
@@ -65,7 +65,7 @@ export function createHost(options: HostOptions) {
               if (closing || connection !== next) return;
               failures = 0;
               send({ type: 'restarted' });
-              send({ type: 'account', ...status });
+              send({ type: 'account', ...status, session: client.accountRevision });
             }).catch(() => {});
           }, options.restartDelay ?? (500 * 2 ** (failures - 1)));
         },
@@ -104,7 +104,10 @@ export function createHost(options: HostOptions) {
         replacement = connect(prepared);
         client = await replacement;
         if (owner !== await client.authorizePluginChange()) throw new CodexError('unauthorized');
+        const account = await client.account();
+        if (account.reset || connection !== replacement) throw new CodexError('unauthorized');
         send({ type: 'restarted' });
+        send({ type: 'account', ...account, session: client.accountRevision });
       }
       const name = prepared;
       return await client.computerUse({
@@ -232,9 +235,11 @@ export function createHost(options: HostOptions) {
           if (url) return send({ id, type: 'loginUrl', url });
           break;
         }
-        case 'logout': await client.logout(); break;
+        case 'logout': await client.logout(request.pendingOnly); break;
         case 'send': {
-          if (options.smoke && request.text !== smokePrompt) throw new CodexError('unauthorized');
+          if (request.session !== client.accountRevision || (options.smoke && request.text !== smokePrompt)) {
+            throw new CodexError('unauthorized');
+          }
           const text = await client.send(request.threadId, request.text, request.memory);
           return send({ id, type: 'answer', text });
         }
@@ -253,7 +258,7 @@ export function createHost(options: HostOptions) {
       }
       const status = await client.account();
       failures = 0;
-      send({ type: 'account', id, ...status });
+      send({ type: 'account', id, ...status, session: client.accountRevision });
     } catch (error) {
       send({ type: 'fault', id, code: error instanceof CodexError ? error.code : 'failed' });
     } finally {

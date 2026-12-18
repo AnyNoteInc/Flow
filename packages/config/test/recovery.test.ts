@@ -83,3 +83,24 @@ it('removes stale managed temp files and Finder metadata but does not follow a l
     expect(readFileSync(join(folder, 'SKILL.md'), 'utf8')).toContain('Test');
   } finally { await sources.close(); }
 });
+
+it('preserves a normal skill directory with a .tmp suffix and removes only its obsolete managed copy', async () => {
+  const folder = join(root, 'skills/example.tmp');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'SKILL.md'), '---\nname: example\ndescription: Example\n---\nTest');
+  const sources = createConfigService(root, vi.fn());
+  const managed = join(root, 'state/codex/skills/flow-managed');
+  try {
+    for (let i = 0; i < 2; i++) {
+      prepareCodex(root, { sources });
+      expect(readdirSync(managed)).toEqual(['example.tmp']);
+      expect(readdirSync(join(managed, 'example.tmp'))).toEqual(['SKILL.md']);
+    }
+  } finally { await sources.close(); }
+  rmSync(folder, { recursive: true });
+  const empty = createConfigService(root, vi.fn());
+  try {
+    prepareCodex(root, { sources: empty });
+    expect(readdirSync(managed)).toEqual([]);
+  } finally { await empty.close(); }
+});

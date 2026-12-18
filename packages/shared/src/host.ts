@@ -49,8 +49,8 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('computerInstall') }),
   z.strictObject({ id, method: z.literal('computerReload') }),
   z.strictObject({ id, method: z.literal('login'), auth: method, apiKey: z.string().min(1).optional() }),
-  z.strictObject({ id, method: z.literal('logout') }),
-  z.strictObject({ id, method: z.literal('send'), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
+  z.strictObject({ id, method: z.literal('logout'), pendingOnly: z.literal(true).optional() }),
+  z.strictObject({ id, method: z.literal('send'), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
   z.strictObject({ id, method: z.literal('memory'), threadId: id, enabled: z.boolean() }),
   z.strictObject({ id, method: z.literal('memoryReset') }),
   z.strictObject({ id, method: z.literal('newThread'), threadId: id }),
@@ -59,7 +59,7 @@ export const hostRequest = z.discriminatedUnion('method', [
 ]);
 
 export const hostMessage = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('account'), id: id.optional(), method: method.nullable(), pending: z.boolean(),
+  z.strictObject({ type: z.literal('account'), id: id.optional(), session: z.uuid(), method: method.nullable(), pending: z.boolean(),
     loginError: z.enum(['credentials', 'failed']).optional(), reset: z.boolean().optional(), owner: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
   z.strictObject({ type: z.literal('loginUrl'), id, url: z.url({ protocol: /^https$/ }) }),
   z.strictObject({ type: z.literal('workflow'), id, answer: workflowAnswer }),
@@ -70,7 +70,7 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('computer'), id, plugin: computerPlugin }),
   z.strictObject({ type: z.literal('ok'), id }),
   z.strictObject({ type: z.literal('fault'), id: id.optional(),
-    code: z.enum(['offline', 'failed', 'unauthorized', 'busy', 'interrupted', 'timeout']) }),
+    code: z.enum(['offline', 'failed', 'unauthorized', 'busy', 'interrupted', 'cancelUnconfirmed', 'timeout']) }),
   z.strictObject({ type: z.literal('restarted') }),
 ]);
 export type HostMessage = z.infer<typeof hostMessage>;

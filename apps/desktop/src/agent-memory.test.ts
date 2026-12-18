@@ -7,7 +7,7 @@ vi.mock('electron', () => ({ dialog: { showMessageBox: confirm }, shell: {} }));
 function controller() {
   const invoke = vi.fn(async () => ({ id: 'r', type: 'ok' as const }));
   let generation = 0;
-  const chat = { threadId: 'main', busy: false, memoryEnabled: true, memoryAvailable: true,
+  const chat = { threadId: 'main', generation, busy: false, memoryEnabled: true, memoryAvailable: true,
     messages: [{ role: 'user' as const, text: 'hello' }] };
   const rebuild = vi.fn();
   const memory = manageMemory({ home: '', smoke: false, chat, read: () => ({ memoryEnabled: true }),
