@@ -281,3 +281,29 @@ it('resizes local slots for new work without cancelling current runs', async () 
   await expect(queue.resize(0, async () => {})).rejects.toThrow();
   await expect(queue.resize(65, async () => {})).rejects.toThrow();
 });
+
+
+it('recovers owned directories without an in-memory job, even after a crash during cleanup', async () => {
+  const { rehearsal } = await import('./rehearsal.js');
+  const { createSampleWorktree } = await import('./worktree.js');
+  const { readdirSync } = await import('node:fs');
+  await queue.close();
+  const repos = join(root, 'workspace/repos');
+  const trees = join(root, 'workspace/worktrees');
+  for (const path of [repos, trees, join(repos, 'sample-manual')]) mkdirSync(path, { recursive: true });
+  for (const key of ['running', 'terminal']) {
+    const run = storage.runs.enqueue('sentry-fix', input(key)).run;
+    storage.runs.claim(2, ['sentry-fix']);
+    await createSampleWorktree(root, run.id);
+    if (key === 'terminal') storage.runs.finish(run.id, 'failed');
+  }
+  storage.close();
+  storage = await openStorage(root, { migrationsFolder: join(import.meta.dirname, '../../db/migrations') });
+  queue = createRunQueue({ store: storage.runs, slots: 1, ...rehearsal({
+    home: root, agent: vi.fn(), approval: vi.fn(), decision: vi.fn(),
+  }) });
+  await queue.recover(['sentry-fix']);
+  expect(storage.runs.list().map(run => run.status).sort()).toEqual(['failed', 'interrupted']);
+  expect(readdirSync(trees)).toEqual([]);
+  expect(readdirSync(repos)).toEqual(['sample-manual']);
+});

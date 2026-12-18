@@ -31,6 +31,7 @@ export interface RunOptions {
   authorize?: (context: StepContext) => boolean;
   execute: (ctx: StepContext) => Promise<{ result: NodeResult; meta?: StepMetadata }>;
   cleanup?: (run: RunSummary) => Promise<void>;
+  recoveryIds?: () => Promise<Set<string>>;
   validateCompletion?: (run: RunSummary, steps: RunStep[]) => boolean;
 }
 const launched = z.object({ executionId });
@@ -274,9 +275,25 @@ export function createRunQueue(options: RunOptions) {
   }
   return {
     events, perform, reconcile,
-    recover(allowed: WorkflowId[]) {
+    async recover(allowed: WorkflowId[]) {
       if (api) throw new Error('Already online');
-      for (const run of store.stranded()) if (allowed.includes(run.workflowId)) finish(run.id, 'interrupted');
+      const stranded = new Set<string>();
+      for (const run of store.stranded()) if (allowed.includes(run.workflowId)) {
+        stranded.add(run.id);
+        finish(run.id, 'interrupted');
+      }
+      await Promise.allSettled(cleaning);
+      // A second crash can occur after the terminal DB transaction and
+      // before cleanup. Only retry owned fixtures of known terminal runs.
+      if (!options.recoveryIds || !options.cleanup) return;
+      for (const id of await options.recoveryIds()) {
+        if (stranded.has(id)) continue;
+        let run: RunSummary;
+        try { run = store.get(id); } catch { continue; }
+        if (!allowed.includes(run.workflowId) || !run.finishedAt) continue;
+        try { await options.cleanup(run); }
+        catch { events.emit('log', { run: id, event: 'cleanup.failed', message: 'Не удалось очистить рабочую копию' }); }
+      }
     },
     connect(client: Client, available: InstalledWorkflow[]) {
       if (closed || api || !available.length) throw new Error('Cannot attach engine');

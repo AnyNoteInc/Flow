@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { access, link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { access, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { createSampleWorktree } from './worktree.js';
+import { createSampleWorktree, removeStrandedSample } from './worktree.js';
 
 let home: string;
 beforeEach(async () => {
@@ -80,4 +80,45 @@ it('rejects redirected Git object storage and a changed worktree registry before
     await writeFile(join(root, 'worktrees', id, 'commondir'), displaced);
     await expect(tree.commit(diff)).rejects.toThrow('Worktree changed');
   } finally { await tree.close(); }
+});
+
+
+it('cleans only matching owned paths after restart, rejecting replacements and links', async () => {
+  const id = randomUUID();
+  const tree = await createSampleWorktree(home, id);
+  const other = await createSampleWorktree(home, randomUUID());
+  const moved = join(home, 'original');
+  await rename(tree.path, moved);
+  await mkdir(tree.path);
+  await writeFile(join(tree.path, 'keep'), 'safe');
+  await expect(removeStrandedSample(home, id)).rejects.toThrow();
+  expect(await readFile(join(tree.path, 'keep'), 'utf8')).toBe('safe');
+  await rename(tree.path, join(home, 'saved'));
+  await symlink(other.path, tree.path, 'junction');
+  await expect(removeStrandedSample(home, id)).rejects.toThrow();
+  await unlink(tree.path);
+  await rename(moved, tree.path);
+  await removeStrandedSample(home, id);
+  await removeStrandedSample(home, id);
+  await expect(access(tree.path)).rejects.toThrow();
+  await other.apply(1);
+  await other.close();
+});
+
+it('validates both registration links before removing a legacy sample', async () => {
+  const id = randomUUID();
+  const tree = await createSampleWorktree(home, id);
+  const repos = await realpath(join(home, 'workspace/repos'));
+  const old = join(repos, 'sample-aBc123');
+  await rename(join(repos, 'sample-' + id), old);
+  await unlink(join(old, '.flow-rehearsal'));
+  const registry = join(old, '.git/worktrees', id);
+  await writeFile(join(tree.path, '.git'), 'gitdir: ' + registry + '\n');
+  const link = join(registry, 'gitdir');
+  await writeFile(link, join(home, 'outside'));
+  await expect(removeStrandedSample(home, id)).rejects.toThrow();
+  await writeFile(link, join(await realpath(tree.path), '.git') + '\n');
+  await removeStrandedSample(home, id);
+  expect(await readdir(repos)).toEqual([]);
+  await expect(access(tree.path)).rejects.toThrow();
 });

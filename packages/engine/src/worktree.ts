@@ -1,9 +1,13 @@
-import { lstat, mkdir, mkdtemp, opendir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, opendir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, normalize } from 'node:path';
+import { z } from 'zod';
 import { simpleGit } from 'simple-git';
 import { runId } from '@flow/shared';
 
 const configFile = 'checkout.json';
+const marker = '.flow-rehearsal';
+const identity = z.strictObject({ ino: z.number(), dev: z.number() });
+const ownership = z.strictObject({ id: runId, repo: identity, tree: identity });
 const base = { currency: 'RUB', preventDuplicateCharge: false, checkRepeatedSubmit: false };
 const serialize = (value: typeof base) => JSON.stringify(value, null, 2) + '\n';
 type Identity = { ino: number; dev: number };
@@ -73,7 +77,8 @@ export async function createSampleWorktree(home: string, id: string) {
   const rootIdentity = await directory(root);
   const reposIdentity = await directory(repos);
   const treesIdentity = await directory(trees);
-  const repo = await mkdtemp(join(repos, 'sample-'));
+  const repo = join(repos, 'sample-' + id);
+  await mkdir(repo, { mode: 0o700 });
   const repoIdentity = await directory(repo);
   const path = join(trees, id);
   const branch = 'flow/payment-' + id;
@@ -97,6 +102,9 @@ export async function createSampleWorktree(home: string, id: string) {
   try {
     await mkdir(path, { mode: 0o700 });
     treeIdentity = await directory(path);
+    await check();
+    await writeFile(join(repo, marker), JSON.stringify({ id, repo: repoIdentity, tree: treeIdentity }),
+      { flag: 'wx', mode: 0o600 });
     const origin = git(repo, repo);
     await origin.raw(['init', '--quiet', '--initial-branch=main', '.']);
     await writeFile(join(repo, configFile), serialize(base), { flag: 'wx', mode: 0o600 });
@@ -189,4 +197,79 @@ function checkPayments(config: typeof base) {
     tests.push('Новый заказ оплачивается, повтор подтверждённого заказа отклонён');
   }
   return tests;
+}
+
+
+// Recovery never invokes Git or follows a path supplied by a marker or .git.
+// Rebuild every deletion path from the trusted home and the run identifier.
+async function workspace(home: string) {
+  const root = join(home, 'workspace');
+  const repos = join(root, 'repos');
+  const trees = join(root, 'worktrees');
+  const rootId = await directory(root);
+  const reposId = await directory(repos);
+  const treesId = await directory(trees);
+  return { repos, trees, async check() {
+    await directory(root, rootId);
+    await directory(repos, reposId);
+    await directory(trees, treesId);
+  } };
+}
+
+export async function sampleIds(home: string) {
+  const { repos, trees } = await workspace(home);
+  const ids = new Set<string>();
+  for (const name of await readdir(repos)) {
+    if (name.startsWith('sample-') && runId.safeParse(name.slice(7)).success) ids.add(name.slice(7));
+  }
+  for (const name of await readdir(trees)) if (runId.safeParse(name).success) ids.add(name);
+  return ids;
+}
+
+async function optionalDirectory(path: string) {
+  try { return await directory(path); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+}
+
+export async function removeStrandedSample(home: string, id: string) {
+  runId.parse(id);
+  const { repos, trees, check } = await workspace(home);
+  const path = join(trees, id);
+  let repo = join(repos, 'sample-' + id);
+  const tree = await optionalDirectory(path);
+  let sample = await optionalDirectory(repo);
+  if (sample) {
+    const recorded = ownership.parse(JSON.parse(await regular(join(repo, marker))));
+    if (recorded.id !== id) throw new Error('Mismatched sample owner');
+    await directory(repo, recorded.repo);
+    if (tree) await directory(path, recorded.tree);
+  } else {
+    if (!tree) return;
+    // Earlier builds used mkdtemp names. Require a bidirectional Git link,
+    // the original fixture and the run-specific branch for these only.
+    const link = await regular(join(path, '.git'));
+    if (!link.startsWith('gitdir: ')) throw new Error('Missing sample registration');
+    const target = normalize(link.slice(8).trim());
+    const name = basename(dirname(dirname(dirname(target))));
+    if (!/^sample-[a-zA-Z0-9]{6}$/.test(name)) throw new Error('Unrecognized sample repository');
+    repo = join(repos, name);
+    sample = await directory(repo);
+    const registry = join(repo, '.git/worktrees', id);
+    await metadata(join(repo, '.git'));
+    if (target !== join(await realpath(repos), name, '.git/worktrees', id) ||
+        normalize((await regular(join(registry, 'gitdir'))).trim()) !== join(await realpath(trees), id, '.git') ||
+        (await regular(join(registry, 'HEAD'))).trim() !== 'ref: refs/heads/flow/payment-' + id ||
+        await regular(join(repo, configFile)) !== serialize(base)) throw new Error('Foreign sample repository');
+  }
+  await check();
+  await directory(repo, sample);
+  if (tree) {
+    await directory(path, tree);
+    await rm(path, { recursive: true });
+  }
+  await check();
+  await directory(repo, sample);
+  await rm(repo, { recursive: true });
 }

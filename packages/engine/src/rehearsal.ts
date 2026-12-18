@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { workflowAnswer, type Verification, type WorkflowAnswer, type WorkflowTask, type RunSummary, type NodeResult } from '@flow/shared';
-import { createSampleWorktree, type SampleWorktree } from './worktree.js';
+import { createSampleWorktree, removeStrandedSample, sampleIds, type SampleWorktree } from './worktree.js';
 import type { RunOptions, StepContext } from './queue.js';
 
 export interface WorkResult {
@@ -41,7 +41,10 @@ export function rehearsal(options: RehearsalOptions) {
   async function cleanup(run: RunSummary) {
     const job = jobs.get(run.id);
     jobs.delete(run.id);
-    try { await job?.tree.close(); }
+    try {
+      if (job) await job.tree.close();
+      else if (run.workflowId === 'sentry-fix') await removeStrandedSample(options.home, run.id);
+    }
     finally { await options.cleanup?.(run); }
   }
 
@@ -140,7 +143,7 @@ export function rehearsal(options: RehearsalOptions) {
     }
   }
   return {
-    execute, cleanup,
+    execute, cleanup, recoveryIds: () => sampleIds(options.home),
     authorize: ({ run, request }) => {
       const job = jobs.get(run.id);
       if (request.kind === 'decision') return job?.phase === 'waiting';
@@ -149,5 +152,5 @@ export function rehearsal(options: RehearsalOptions) {
       return true;
     },
     validateCompletion: (run, steps) => run.workflowId === 'engine-check' || steps.at(-1)?.kind === 'cleanup',
-  } satisfies Pick<RunOptions, 'execute' | 'cleanup' | 'authorize' | 'validateCompletion'>;
+  } satisfies Pick<RunOptions, 'execute' | 'cleanup' | 'recoveryIds' | 'authorize' | 'validateCompletion'>;
 }

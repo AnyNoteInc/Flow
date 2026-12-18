@@ -102,7 +102,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     const fields = { ...(stepId ? { stepId } : {}), ...(model ? { model } : {}) };
     logs.log(level, event, message, { source: 'engine', ...context(run, fields), thread });
   });
-  if (replay) queue.recover(['engine-check', 'sentry-fix']);
+  if (replay) await queue.recover(['engine-check', 'sentry-fix']);
   const bridge = replay ? await openBridge(queue.perform) : undefined;
   const template = issueTemplate({
     home,
