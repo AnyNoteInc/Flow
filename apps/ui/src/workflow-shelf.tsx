@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
 import { summaryGraph, type WorkflowSummary } from '@flow/shared'
 import { ArrowRight, Science, Spline } from './icons'
+import { Rules } from './rules'
 import './workflow.css'
 
 export function workflowLink(id: string, run?: string) {
@@ -11,6 +12,7 @@ export function WorkflowShelf() {
   const [items, setItems] = useState<WorkflowSummary[]>([])
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
+  const [rules, toggleRules] = useState(() => window.location.hash.includes('rules=1'))
   const [creating, setCreating] = useState(false)
   useEffect(() => {
     const api = window.flow
@@ -41,9 +43,13 @@ export function WorkflowShelf() {
   return <section className="flow-shelf" aria-label="Каталог процессов">
     <div className="workflow-toolbar">
       <div><h2>Мои процессы</h2><p>Настройте шаги и проверьте результат перед запуском.</p></div>
-      <Button variant="primary" onClick={() => void create()} disabled={creating}>
+      <div className="workflow-actions">
+        <Button aria-expanded={rules} onClick={() => toggleRules(!rules)}>Правила событий</Button>
+        <Button variant="primary" onClick={() => void create()} disabled={creating}>
         <Science size={20} />{creating ? 'Создаём…' : 'Создать сводку'}</Button>
+      </div>
     </div>
+    {rules && <Rules workflows={items} />}
     {failed && <p role="alert">Не удалось обновить каталог. <Button onClick={() => setAttempt(a => a + 1)}>Повторить</Button></p>}
     <div className="workflow-cards">
       {items.map(item => <Card key={item.id}>

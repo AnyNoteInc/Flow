@@ -17,6 +17,7 @@ export function Sample({ full = false }: { full?: boolean }) {
   const [template, setTemplate] = useState<WorkflowSummary>()
   const [computer, setComputer] = useState<ComputerUseStatus>()
   const [starting, setStarting] = useState(false)
+  const [feedback, showFeedback] = useState('')
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     const api = window.flow
@@ -40,6 +41,7 @@ export function Sample({ full = false }: { full?: boolean }) {
   async function inject(screen = false) {
     if (!window.flow || !runnable || starting) return
     setStarting(true)
+    showFeedback('')
     setFailed(false)
     try {
       if (screen) {
@@ -48,8 +50,11 @@ export function Sample({ full = false }: { full?: boolean }) {
         if (current.canInstall) current = await window.flow.computerUse.install()
         if (!current.simulated || current.reason !== 'ready') throw new Error('Unavailable')
       }
-      await window.flow.runs.start({ workflowId: 'sentry-fix' })
-      if (full) window.location.hash = '#/inbox'
+      const result = await window.flow.rules.sample()
+      if (result.kind === 'skipped') showFeedback('Событие принято. Подходящего запуска нет. Проверьте правила событий.')
+      else if (result.kind === 'pending') showFeedback('Событие принято. Доставка отложена до готовности процесса или освобождения места во «Входящих».')
+      else if (result.kind === 'card') window.location.hash = '#/inbox?item=' + result.cardId
+      else if (full) window.location.hash = '#/inbox'
     } catch { setFailed(true) } finally { setStarting(false) }
   }
   return <Card className="sample-start" data-full={full} data-template={template.state}>
@@ -70,6 +75,7 @@ export function Sample({ full = false }: { full?: boolean }) {
         <Monitor size={18} />Запустить с показом экрана
       </Button>}
     </div>
+    {feedback && <p role="status">{feedback}</p>}
     {(failed || status.state === 'failed') && <p role="alert">Проверьте движок и подключение Codex.</p>}
   </Card>
 }

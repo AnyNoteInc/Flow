@@ -80,7 +80,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
   }
   function current(command: CommandContent) {
     const { action, workflowId: id } = command;
-    if (action.kind !== 'execution' || tool[action.operation] !== command.tool ||
+    if (command.role === 'rule' || action.kind !== 'execution' || tool[action.operation] !== command.tool ||
         db.permissions.policy(command.role, command.tool) === 'deny' ||
         command.rights !== db.publications.rights(id) || redactor.containsSecret(JSON.stringify(action.event))) return false;
     if (action.operation === 'stop') {
@@ -102,15 +102,19 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
   }
   function execute(command: CommandContent) {
     const { action, workflowId: id } = command;
-    if (action.kind !== 'execution' || !current(command)) throw new Error('Stale operation');
+    if (command.role === 'rule' || action.kind !== 'execution' || !current(command)) throw new Error('Stale operation');
     if (action.operation === 'stop') return queue.cancel(action.runId);
     const origin = { id: action.runId, retryOf: action.priorId, canStart: () =>
-      command.rights === db.publications.rights(id) && db.permissions.policy(command.role, command.tool) !== 'deny' &&
+      command.role !== 'rule' && command.rights === db.publications.rights(id) && db.permissions.policy(command.role, command.tool) !== 'deny' &&
       published(id, action.version) };
     if (action.version) deploy.enqueue(id, action.version, action.event, action.priority, origin);
     else queue.enqueue(id, action.event, action.priority, undefined, origin);
   }
-  commands.register('execution', { current, execute, applied });
+  commands.register('execution', { current, execute, applied,
+    available: ({ action, workflowId }) => action.kind === 'execution' &&
+      (action.operation === 'stop' || (action.version ?
+        !['offline', 'applying'].includes(deploy.state(workflowId)) : builtinReady())),
+  });
 
   function propose(id: string, raw: ExecutionAction, ctx: ToolContext) {
     const action = executionAction.parse(raw);

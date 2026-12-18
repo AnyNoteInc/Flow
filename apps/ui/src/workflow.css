@@ -104,3 +104,14 @@
 }
 .workflow-external h3 { font: var(--label-large); color: var(--primary); }
 .workflow-external ul { margin: 0; padding-inline-start: 20px; }
+
+.event-rules { display: grid; gap: 16px; padding: 20px; min-width: 0; }
+.event-rules > header, .event-rules > section, .event-rules footer, .event-rules label.rule-switch {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+}
+.event-rules section > div { flex: 1 1 280px; overflow-wrap: anywhere; }
+.event-rules p { font: var(--body-medium); color: var(--muted); }
+.event-rules form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); gap: 16px; }
+.event-rules label { display: grid; gap: 6px; font: var(--label-large); min-width: 0; }
+.event-rules .flow-field { width: 100%; min-width: 0; }
+.event-rules footer { grid-column: 1 / -1; justify-content: flex-end; }

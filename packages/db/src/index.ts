@@ -11,6 +11,7 @@ import { commandStore } from './commands.js';
 import { toolPermissions } from './permissions.js';
 import { publicationStore } from './publications.js';
 import { graphHistory } from './graphs.js';
+import { routingStore } from './routing.js';
 import { createRunStore } from './runs.js';
 export type { RunOrigin, RunStore } from './runs.js';
 import { settings } from './schema.js';
@@ -87,6 +88,7 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
     const deliveries = createDeliveryStore(flow, runs, inbox, options.authorizeDelivery);
     return {
       getSettings, setSettings,
+      routing: routingStore(flow, mode, publications.rights),
       runs, inbox, deliveries, permissions: toolPermissions(flow), publications, commands: commandStore(flow, mode, publications.rights), graphs: graphHistory(flow, mode),
       sentry: {
         read() {
@@ -96,8 +98,8 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
         save(previous: string | null, current: string) {
           const next = sentryCursor.parse(current);
           const change = previous === null ?
-            flow.prepare("INSERT OR IGNORE INTO runtime.connector_cursors VALUES (?,?,?)").run(cursorKey, next, Date.now()) :
-            flow.prepare("UPDATE runtime.connector_cursors SET cursor=?,updated_at=? WHERE source=? AND cursor=?")
+            flow.prepare("INSERT OR IGNORE INTO runtime.connector_cursors(source,cursor,updated_at) VALUES (?,?,?)").run(cursorKey, next, Date.now()) :
+            flow.prepare("UPDATE runtime.connector_cursors SET cursor=?,updated_at=?,revision=revision+1 WHERE source=? AND cursor=?")
               .run(next, Date.now(), cursorKey, sentryCursor.parse(previous));
           if (!change.changes) throw new Error('Cursor changed');
         },

@@ -20,15 +20,15 @@ function setup() {
 }
 afterEach(() => vi.useRealTimers());
 
-it('routes only new unresolved billing errors and derives stable day and fingerprint keys', () => {
+it('normalizes all issue states and leaves project and severity filtering to rules', () => {
   const original = normalizeIssue(issue);
   expect(original?.issue?.shortId).toBe('PAY-241');
   expect(normalizeIssue({ ...issue, lastSeen: '2026-12-30T03:00:00Z' })?.key).toBe(original?.key);
   expect(normalizeIssue({ ...issue, fingerprint: ['other'] })?.key).not.toBe(original?.key);
   expect(normalizeIssue({ ...issue, firstSeen: '2025-12-30T12:42:00Z' })?.key).not.toBe(original?.key);
-  expect(normalizeIssue({ ...issue, status: 'resolved' })).toBeUndefined();
-  expect(normalizeIssue({ ...issue, level: 'warning' })).toBeUndefined();
-  expect(normalizeIssue({ ...issue, project: { slug: 'another' } })).toBeUndefined();
+  expect(normalizeIssue({ ...issue, status: 'resolved' }).fingerprint).not.toBe(original.fingerprint);
+  expect(normalizeIssue({ ...issue, level: 'warning' }).level).toBe('warning');
+  expect(normalizeIssue({ ...issue, project: { slug: 'another' } }).project).toBe('another');
   expect(() => normalizeIssue({ ...issue, id: '../../file' })).toThrow();
 });
 

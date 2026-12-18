@@ -5,7 +5,7 @@ import {
   type GraphRevision, type ExecutionMode, type ProcessEvent, type RunStep, type RunSummary, type StepKind, type WorkflowId,
 } from '@flow/shared';
 
-export interface RunOrigin { id: string; retryOf?: string }
+export interface RunOrigin { id: string; retryOf?: string; sourceEventId?: string }
 const select = `SELECT r.id, r.retry_of AS retry, r.workflow_id AS workflowId, r.priority, r.status, r.graph_revision AS revision, r.graph_digest AS digest, e.payload AS event,
   r.started_at AS createdAt, r.dispatched_at AS startedAt, r.finished_at AS finishedAt
   FROM runtime.runs r INNER JOIN runtime.events e ON r.event_id = e.id AND r.mode = ?`;
@@ -75,14 +75,15 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
     queued: () => db.prepare<[string], RunRow>(select +
       " WHERE r.status='queued' ORDER BY r.priority DESC,r.started_at,r.rowid LIMIT 100").all(mode).map(parseRun),
     unstarted: () => db.prepare<[string], RunRow>(select +
-      " WHERE r.status='queued' AND (r.graph_revision IS NOT NULL OR r.retry_of IS NOT NULL) AND r.execution_id IS NULL").all(mode).map(parseRun),
+      " WHERE r.status='queued' AND (r.graph_revision IS NOT NULL OR r.retry_of IS NOT NULL OR e.origin_id IS NOT NULL) AND r.execution_id IS NULL").all(mode).map(parseRun),
     active: () => db.prepare<[string], RunRow>(select + " WHERE r.status IN ('running','waiting')").all(mode).map(parseRun),
     enqueue(workflow: WorkflowId, input: ProcessEvent, priority = 0, binding?: GraphRevision, origin?: RunOrigin) {
       const version = binding && graphRevision.parse(binding);
       if (['engine-check', 'sentry-fix'].includes(workflow) === !!version) throw new Error('Invalid workflow binding');
       const event = incomingEvent.parse(input);
       const id = origin ? runId.parse(origin.id) : randomUUID();
-      const key = origin?.retryOf ? mode + ':retry/' + id : mode + ':' + (version ? 'graph/' + workflow + ':' : '') + event.source + ':' + event.project + ':' + event.key;
+      const key = origin?.sourceEventId ? mode + ':source/' + runId.parse(origin.sourceEventId) + '/' + workflow :
+        origin?.retryOf ? mode + ':retry/' + id : mode + ':' + (version ? 'graph/' + workflow + ':' : '') + event.source + ':' + event.project + ':' + event.key;
       return db.transaction(() => {
         if (origin?.retryOf) {
           const prior = get(origin.retryOf);
@@ -96,8 +97,13 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
           return { run: parseRun(existing), created: false };
         }
         const eventId = randomUUID();
-        db.prepare('INSERT INTO runtime.events (id,source,dedup_key,payload) VALUES (?,?,?,?)')
-          .run(eventId, event.source, key, JSON.stringify(event));
+        if (origin?.sourceEventId) {
+          const destination = db.prepare(`SELECT 1 FROM runtime.event_destinations d JOIN runtime.events e ON e.id=d.event_id
+            WHERE e.id=? AND e.mode=? AND d.workflow_id=? AND d.run_id=?`).get(origin.sourceEventId, mode, workflow, id);
+          if (!destination || origin.retryOf) throw new Error('Invalid event destination');
+        }
+        db.prepare('INSERT INTO runtime.events (id,source,dedup_key,payload,origin_id) VALUES (?,?,?,?,?)')
+          .run(eventId, event.source, key, JSON.stringify(event), origin?.sourceEventId ?? null);
         db.prepare(`INSERT INTO runtime.runs (id,workflow_id,event_id,mode,status,priority,started_at,graph_revision,graph_digest,retry_of)
           VALUES (?,?,?,?,'queued',?,?,?,?,?)`).run(id, workflowId.parse(workflow), eventId, mode, runPriority.parse(priority), Date.now(), version?.revision ?? null, version?.digest ?? null, origin?.retryOf ?? null);
         return { run: get(id), created: true };

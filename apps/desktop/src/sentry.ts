@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { powerMonitor, utilityProcess } from 'electron';
 import { createSentryPoller } from '@flow/integrations';
-import { connectorRequest, connectorResponse, type ProcessEvent, type SentryPage } from '@flow/shared';
+import { connectorRequest, connectorResponse, type RoutedEvent, type SentryPage } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { SessionLogger } from '@flow/logging';
 
 export function startSentry(home: string, db: Storage, logs: SessionLogger,
-  route: (event: ProcessEvent) => string, status: (online: boolean) => void) {
+  route: (event: RoutedEvent) => string | undefined, status: (online: boolean) => void) {
   let worker: Electron.UtilityProcess | undefined;
   let pending: { id: string; accept: (value?: SentryPage) => void } | undefined;
   let closed = false;

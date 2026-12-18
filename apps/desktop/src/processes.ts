@@ -1,4 +1,5 @@
 import { workflowEditor } from './editor';
+import { eventRouting } from './routing';
 import { executionTools } from './execution-tools';
 import { commandReview } from './command-review';
 import { workflowTools } from './workflow-tools';
@@ -133,11 +134,13 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     attach(api, workflow) {
       if (shuttingDown || !automated) throw new Error('Disabled workflow');
       queue.attach(api, workflow);
-      sentry = startSentry(home, db, logs, event => queue.enqueue('sentry-fix', event, 3).run.id,
-        online => publish('connector.status', { id: 'sentry', status: online ? 'online' : 'offline' }));
     },
     onChange(summary) {
       publish('workflows.changed', summary);
+      if (summary.state === 'active' && sentry && !shuttingDown) {
+        routing?.recover();
+        commands?.recover('execution');
+      }
       if (summary.state === 'active') logs.log('info', 'workflow.active', 'Процесс «Разбор ошибок» готов');
       else if (summary.draft || summary.state === 'unavailable') {
         logs.log('warn', 'workflow.' + summary.state, summary.state === 'lastValid' ?
@@ -206,6 +209,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     return result;
   }
   const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved, acceptedDraft);
+  const routing = commands && deploy && catalog && eventRouting({
+    db, redactor, commands, queue, deploy, catalog, builtinReady: () => !shuttingDown && automated &&
+      ['active', 'lastValid'].includes(template.summary().state), notify: item => publish('inbox.command', item),
+  });
   commands?.recover();
   const inspect = replay && catalog ? graphInspection(home, runtime) : undefined;
   const tools = catalog && tests && inspect && commands ?
@@ -213,6 +220,19 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && !!sentry && template.summary().state === 'active' }) } : {};
   const handlers: Handlers = {
+    'rules.sample': async () => {
+      if (!sentry || shuttingDown || !routing) throw new Error('Unavailable');
+      const id = await sentry.sample();
+      const outcomes = routing.results(id);
+      return outcomes[0] ?? { kind: db.routing.deliveries(id).some(route => !route.delivered) ? 'pending' : 'skipped' };
+    },
+    'rules.list': () => routing?.list() ?? [],
+    'rules.save': rule => {
+      if (!routing || shuttingDown) throw new Error('Unavailable');
+      const result = routing.save(rule);
+      publish('rules.changed', result);
+      return result;
+    },
     'inbox.commands': () => commands ? db.commands.list() : [],
     'inbox.retryCommand': id => {
       if (!commands || shuttingDown) throw new Error('Unavailable');
@@ -220,7 +240,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     'inbox.decideCommand': input => {
       if (!commands || shuttingDown) throw new Error('Unavailable');
-      return commands.decide(input);
+      const result = commands.decide(input);
+      routing?.flush();
+      return result;
     },
     'workflows.edit': target => editor && !shuttingDown ? editor.open(target) : { status: 'unavailable' },
     'workflows.assist': input => {
@@ -302,7 +324,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     'runs.start': async ({ workflowId, priority, version }) => {
       if (version && deploy && !shuttingDown) return { runId: deploy.enqueue(workflowId, version, undefined, priority).run.id };
-      if (workflowId === 'sentry-fix' && sentry && !shuttingDown) return { runId: await sentry.sample() };
+      if (workflowId === 'sentry-fix' && sentry && routing && !shuttingDown && ['active', 'lastValid'].includes(template.summary().state)) {
+        const result = routing.results(await sentry.sample()).find(item => item.kind === 'run' && item.workflowId === workflowId);
+        if (result?.kind !== 'run') throw new Error('No authorized run');
+        return { runId: result.runId };
+      }
       if (!replay || workflowId !== 'engine-check') throw new Error('Disabled workflow');
       const { run } = queue.enqueue(workflowId, {
         source: 'manual', key: randomUUID(), title: 'Проверка движка', project: 'demo', time: new Date().toISOString(),
@@ -336,7 +362,13 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         queue.connect(api, [check]);
         if (automated) await template.connect(api);
         await deploy?.connect(api);
-        if (!shuttingDown) commands?.recover('execution');
+        if (shuttingDown) return;
+        if (automated && routing) {
+          sentry = startSentry(home, db, logs, routing.accept,
+            online => publish('connector.status', { id: 'sentry', status: online ? 'online' : 'offline' }));
+          routing.recover();
+        }
+        commands?.recover('execution');
       },
       onDisconnect() {
         deploy?.disconnect();

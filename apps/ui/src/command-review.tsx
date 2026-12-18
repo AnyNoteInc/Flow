@@ -9,7 +9,7 @@ export function CommandReview({ item, onResult }: { item: CommandCard; onResult:
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState(false)
   const { id, version, digest, command: { workflowId, action, changes, requester } } = item
-  const title = action.kind === 'draft' ? 'Правка черновика' : operations[action.operation]
+  const title = action.kind === 'draft' ? 'Правка черновика' : action.kind === 'route' ? 'Запуск по правилу' : operations[action.operation]
   async function decide(decision: 'approve' | 'reject' | 'retry') {
     if (!window.flow || busy) return
     setFailure(false)
@@ -28,13 +28,13 @@ export function CommandReview({ item, onResult }: { item: CommandCard; onResult:
       <time dateTime={item.createdAt}>{new Date(item.createdAt).toLocaleString('ru-RU')}</time>
     </header>
     <h2>{action.kind === 'draft' ? action.graph.name : action.event.title}</h2>
-    <p>Тред Codex · {requester.slice(0, 8)}</p>
+    <p>{action.kind === 'route' ? 'Правило · ' + action.rule.id : 'Тред Codex · ' + requester.slice(0, 8)}</p>
     <section className="publication-details">
       <ul>{changes.map((line, i) => <li key={i}>{line}</li>)}</ul>
       {action.kind === 'draft' ? <details><summary>Все параметры предлагаемой версии</summary>
         <pre className="command-graph">{JSON.stringify(action.graph, null, 2)}</pre></details> : <>
-        <p>{action.event.project} · {action.version ? 'Версия ' + action.version.revision : 'Встроенный процесс'} · Приоритет {action.priority}</p>
-        <p>Прогон {action.runId.slice(0, 8)}{action.priorId && <> · Повтор <a href={workflowLink(workflowId, action.priorId)}>{action.priorId.slice(0, 8)}</a></>}</p>
+        <p>{action.event.project} · {action.version ? 'Версия ' + action.version.revision : 'Встроенный процесс'} · Приоритет {action.kind === 'route' ? action.rule.priority : action.priority}</p>
+        <p>Прогон {action.runId.slice(0, 8)}{action.kind === 'execution' && action.priorId && <> · Повтор <a href={workflowLink(workflowId, action.priorId)}>{action.priorId.slice(0, 8)}</a></>}</p>
         <details><summary>Входные данные</summary><pre className="command-graph">{JSON.stringify(action.event, null, 2)}</pre></details>
       </>}
     </section>

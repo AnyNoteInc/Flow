@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { processEvent, sentryCursor, sentryIssue, sentryPage,
-  type ProcessEvent, type SentryIssue, type SentryPage } from '@flow/shared';
+import { routedEvent, sentryCursor, sentryIssue, sentryPage,
+  type RoutedEvent, type SentryIssue, type SentryPage } from '@flow/shared';
 
 export type SentryReader = (after: string | null, inject: boolean) => Promise<unknown>;
 interface Cursor {
@@ -18,18 +18,18 @@ export function sentryClient(reader: SentryReader) {
   };
 }
 
-export function normalizeIssue(input: SentryIssue): ProcessEvent | undefined {
+export function normalizeIssue(input: SentryIssue): RoutedEvent {
   const issue = sentryIssue.parse(input);
-  if (issue.project.slug !== 'billing' || issue.status !== 'unresolved' || !['error', 'fatal'].includes(issue.level)) return;
   if (Date.parse(issue.lastSeen) < Date.parse(issue.firstSeen)) throw new Error('Invalid issue timestamps');
-  const fingerprint = createHash('sha256').update(JSON.stringify(issue.fingerprint?.length ?
-    issue.fingerprint : [issue.title])).digest('hex');
+  const fingerprint = createHash('sha256').update(JSON.stringify([issue.fingerprint?.length ? issue.fingerprint : [issue.title], issue.level, issue.status])).digest('hex');
   // Use the event's first-seen day rather than poll time. A replay after sleep or
   // a crash will hit the same unique key, even if the local date changed.
   const window = Math.floor(Date.parse(issue.firstSeen) / 86_400_000);
-  return processEvent.parse({
+  return routedEvent.parse({
+    eventType: issue.status === 'unresolved' ? 'issue.created' : 'issue.updated', externalId: issue.id, fingerprint,
+    level: issue.level, state: issue.status,
     source: 'sentry', project: issue.project.slug, key: issue.id + ':' + fingerprint + ':' + window,
-    time: issue.firstSeen, title: issue.title.length <= 200 ? issue.title : 'Ошибка ' + issue.shortId,
+    time: issue.lastSeen, title: issue.title,
     issue: { type: 'issue.created', externalId: issue.id, shortId: issue.shortId,
       fingerprint, link: 'https://sentry.invalid/issues/' + issue.id + '/' },
   });
@@ -39,7 +39,7 @@ export function createSentryPoller(options: {
   read: SentryReader;
   cursor: Cursor;
   minutes: number;
-  publish: (event: ProcessEvent) => string;
+  publish: (event: RoutedEvent) => string | undefined;
   onError: () => void;
 }) {
   if (!Number.isInteger(options.minutes) || options.minutes < 1 || options.minutes > 5) throw new Error('Invalid poll interval');
@@ -60,7 +60,10 @@ export function createSentryPoller(options: {
       visited.add(page.next);
       // Normalize the full page before publishing its first event.
       const events = page.issues.map(normalizeIssue);
-      for (const event of events) if (event) result.add(options.publish(event));
+      for (const event of events) {
+        const run = options.publish(event);
+        if (run) result.add(run);
+      }
       // Commit last. A crash during delivery replays the page into the same unique event keys.
       options.cursor.save(cursor, page.next);
       if (!page.more) return [...result];

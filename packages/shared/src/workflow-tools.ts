@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { appliedVersion, connectSteps, digest, editableWorkflowId, graphNode, graphRevision, plainInstruction, saveDraftInput, workflowDocument,
   workflowKey, workflowTestTarget, type WorkflowDocument } from './workflows.ts';
+import { routeAction } from './routing.ts';
 import { incomingEvent, runPriority, runStatus } from './execution.ts';
 import { internalTool, toolDescription, toolRole, type InternalTool } from './tools.ts';
 
@@ -96,13 +97,15 @@ export const executionAction = z.strictObject({
 export type ExecutionAction = z.infer<typeof executionAction>;
 
 export const commandAction = z.discriminatedUnion('kind', [
-  executionAction,
+  executionAction, routeAction,
   saveDraftInput.extend({ kind: z.literal('draft') }),
 ]);
 export const commandContent = z.strictObject({
-  action: commandAction, requester: z.uuid(), role: toolRole, tool: internalTool, workflowId: workflowKey,
+  action: commandAction, requester: z.uuid(), role: toolRole.or(z.literal('rule')), tool: internalTool, workflowId: workflowKey,
   current: appliedVersion.nullable(), rights: digest, changes: z.array(z.string().max(240)).max(100),
-});
+}).refine(value => (value.role === 'rule') === (value.action.kind === 'route') &&
+  (value.action.kind !== 'route' || (value.tool === 'workflow_run' && value.action.rule.workflowId === value.workflowId &&
+    value.requester === value.action.eventId && value.action.rule.inbox === 'ask')));
 export const commandSnapshot = z.strictObject({
   id: z.uuid(), version: z.int().positive(), createdAt: z.iso.datetime(),
   status: z.enum(['pending', 'applying', 'approved', 'rejected', 'expired']), command: commandContent,

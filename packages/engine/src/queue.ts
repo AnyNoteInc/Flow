@@ -361,7 +361,7 @@ export function createRunQueue(options: RunOptions) {
       if (redactor.text(event.key) !== event.key || redactor.text(event.project) !== event.project) {
         throw new Error('Unsafe event identifier');
       }
-      const record = store.enqueue(workflow, { ...event, title: redactor.text(event.title, 200) }, priority, version, origin);
+      const record = store.enqueue(workflow, { ...event, title: redactor.text(event.title, 320) }, priority, version, origin);
       if (record.created) {
         if (origin?.canStart) admissions.set(record.run.id, origin.canStart);
         changed(record.run);

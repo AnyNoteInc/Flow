@@ -5,6 +5,7 @@
     { "idx": 0, "version": "6", "when": 1797595200000, "tag": "0000_settings", "breakpoints": true },
     { "idx": 1, "version": "6", "when": 1797595200001, "tag": "0001_sources", "breakpoints": true },
     { "idx": 2, "version": "6", "when": 1797595300001, "tag": "0002_workflow_index", "breakpoints": true },
-    { "idx": 3, "version": "6", "when": 1797595400001, "tag": "0003_access_revision", "breakpoints": true }
+    { "idx": 3, "version": "6", "when": 1797595400001, "tag": "0003_access_revision", "breakpoints": true },
+    { "idx": 4, "version": "6", "when": 1797595500001, "tag": "0004_routing", "breakpoints": true }
   ]
 }

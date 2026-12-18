@@ -8,6 +8,7 @@ import {
 import type { WorkflowCatalog } from './workflow-catalog';
 
 export interface CommandHandler {
+  available?: (command: CommandContent) => boolean;
   current: (command: CommandContent) => boolean;
   applied: (command: CommandContent) => boolean;
   execute: (command: CommandContent) => void;
@@ -38,7 +39,10 @@ export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (i
       if (action.kind !== 'draft') {
         const handler = handlers.get(action.kind);
         if (!handler) throw new Error('Unavailable');
-        if (!handler.applied(command) && valid(command)) handler.execute(command);
+        if (!handler.applied(command)) {
+          if (handler.available && !handler.available(command)) return card;
+          if (valid(command)) handler.execute(command);
+        }
         updated = db.commands.finish(id, handler.applied(command) ? 'approved' : 'expired');
         changed(updated);
         return updated;

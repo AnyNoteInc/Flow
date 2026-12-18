@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
 import { editorResult, workflowLinks, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
@@ -212,7 +213,7 @@ export const approvalContent = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('computer'), threadId: runId, action: text.max(320) }),
 ]);
 export const inboxSnapshot = z.strictObject({
-  id: runId, runId, title: text.max(200), createdAt: timestamp, version: z.int().positive(),
+  id: runId, runId, title: processEvent.shape.title, createdAt: timestamp, version: z.int().positive(),
   status: z.enum(['pending', 'approved', 'returned', 'rejected', 'expired']),
   content: approvalContent,
 });
@@ -319,6 +320,9 @@ export const requests = {
   'workflows.edit': { args: z.tuple([workflowTestTarget]), result: editorResult },
   'workflows.assist': { args: z.tuple([assistantRequest]), result: assistantReply },
   'workflows.requestPublication': { args: z.tuple([publishInput]), result: created },
+  'rules.sample': { args: none, result: routeResult },
+  'rules.list': { args: none, result: z.array(routeRule).max(100) },
+  'rules.save': { args: z.tuple([routeRule]), result: routeRule },
   'schedules.list': { args: none, result: z.array(schedule) },
   'schedules.save': { args: z.tuple([schedule]), result: done },
   'watches.list': { args: none, result: z.array(watch) },
@@ -344,6 +348,7 @@ export const events = {
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': z.strictObject({ scope: memoryScope, id }),
   'log.append': logLine,
+  'rules.changed': routeRule,
   'workflows.changed': workflow,
   'runs.changed': runSummary,
   'run.step': z.strictObject({ runId, stepId: runId, status: runStatus }),

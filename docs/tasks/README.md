@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 0. Каркас | [stage-0-skeleton.md](stage-0-skeleton.md) | S0-01…11 реализованы. Выпуск S0-12 отложен по решению пользователя |
 | 1. Первый процесс | [stage-1-first-process.md](stage-1-first-process.md) | Локальные проверки пройдены. CI для S1-11 отложен по решению пользователя |
-| 2. Процессы и управление | [stage-2-processes.md](stage-2-processes.md) | текущий, S2-14 — маршруты событий и правила входящих |
+| 2. Процессы и управление | [stage-2-processes.md](stage-2-processes.md) | текущий, S2-15 — расписания и привязки |
 | 3. Код, инструменты и память процессов | [stage-3-code-tools-memory.md](stage-3-code-tools-memory.md) | крупно |
 | 4. Связь | [stage-4-comms.md](stage-4-comms.md) | крупно |
 | 5. Режим «Команда» | [stage-5-team.md](stage-5-team.md) | крупно |
