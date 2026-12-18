@@ -77,3 +77,9 @@
   .workflow-layout { grid-template-columns: minmax(0, 1fr); }
   .workflow-canvas { min-height: 300px; }
 }
+
+.workflow-test { padding: 8px 16px; border-radius: var(--radius-card); background: var(--fill); }
+.workflow-report { display: grid; gap: 10px; padding: 18px; overflow-wrap: anywhere; }
+.workflow-report h3 { display: flex; gap: 8px; align-items: center; color: var(--success); }
+.workflow-report summary { cursor: pointer; color: var(--primary); font: var(--label-large); }
+.workflow-report details p { margin-top: 8px; font: var(--body-medium); }

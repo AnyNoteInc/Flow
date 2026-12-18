@@ -223,7 +223,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     if (shutdown.exiting()) return;
     agent = startAgent({ home, logs, publish, redactor, vault, config,
       readMemory: () => db.getSettings('memory'), endpoint: gateway?.endpoint });
-    processes = await createProcesses(db, logs, publish, redactor, home, agent.workflow, agent.computerStatus, agent.openReplay);
+    processes = await createProcesses(db, logs, publish, redactor, home, agent.workflow, agent.computerStatus, agent.openReplay,
+      agent.graphAgent, () => engine?.testRuntime());
     if (shutdown.exiting()) return;
     engine = startEngine({
       home, logs, vault, ...processes.engine,

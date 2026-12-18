@@ -137,3 +137,28 @@ export const templateTopology = z.array(z.strictObject({
   id: workflowKey, name: label, next: z.array(workflowKey).max(8),
 })).max(64);
 export type TemplateTopology = z.infer<typeof templateTopology>;
+
+
+export const workflowTestTarget = z.strictObject({ id: editableWorkflowId, version: graphRevision });
+export const workflowTestInput = workflowTestTarget.extend({ testId: z.uuid() });
+export const workflowTestFailure = z.enum(['unavailable', 'stale', 'missingFixture', 'forbidden', 'cancelled',
+  'timeout', 'unexpectedStep', 'engine', 'agent', 'busy']);
+export const workflowValidation = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), fixture: digest }),
+  z.strictObject({ ok: z.literal(false), reason: workflowTestFailure }),
+]);
+export const workflowTestReport = workflowTestInput.extend({
+  ok: z.literal(true), fixture: digest, finishedAt: z.iso.datetime(),
+  executionId: z.string().regex(/^[1-9][0-9]{0,18}$/),
+  steps: z.array(workflowKey).min(1).max(24), events: z.int().nonnegative().max(1000),
+  summary: plainInstruction, channel: referenceName.optional(), sent: z.literal(0),
+});
+export const workflowTestResult = z.discriminatedUnion('ok', [
+  workflowTestReport, z.strictObject({ ok: z.literal(false), reason: workflowTestFailure }),
+]);
+export type WorkflowTestTarget = z.infer<typeof workflowTestTarget>;
+export type WorkflowTestInput = z.infer<typeof workflowTestInput>;
+export type WorkflowValidation = z.infer<typeof workflowValidation>;
+export type WorkflowTestReport = z.infer<typeof workflowTestReport>;
+export type WorkflowTestResult = z.infer<typeof workflowTestResult>;
+export type WorkflowTestFailure = z.infer<typeof workflowTestFailure>;

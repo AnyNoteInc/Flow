@@ -3,7 +3,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createRedactor } from '@flow/logging';
 import { CodexError, CodexSession, replayTransport, type Transport } from '@flow/codex-client';
-import { hostMessage, hostRequest, smokePrompt, workflowAnswer, type ComputerPluginName, type HostMessage, type WorkflowTask } from '@flow/shared';
+import { hostMessage, hostRequest, smokePrompt, workflowAnswer, graphAgentAnswer, type GraphAgentTask, type ComputerPluginName, type HostMessage, type WorkflowTask } from '@flow/shared';
 
 export interface HostOptions {
   cwd: string;
@@ -168,6 +168,28 @@ export function createHost(options: HostOptions) {
     }
   }
 
+  async function graphAgent(task: GraphAgentTask) {
+    if (!options.workflowFixture || closing || options.smoke || workflows.has(task.threadId)) throw new CodexError('unauthorized');
+    const { cwd, home, version } = options;
+    const client = new CodexSession(replayTransport(home, version, options.workflowFixture), { cwd, home, version });
+    workflows.set(task.threadId, client);
+    try {
+      await client.initialize();
+      if (closing || workflows.get(task.threadId) !== client) throw new CodexError('interrupted');
+      const { threadId, answer } = await client.workflow(task.threadId, cwd, task.input, {
+        model: task.model,
+        developerInstructions: task.role + '. ' + task.prompt + '\nВнешние инструменты запрещены.',
+      });
+      const result = graphAgentAnswer.parse({ ...JSON.parse(answer), threadId, model: task.model });
+      if (createRedactor().containsSecret(result.report)) throw new CodexError('failed');
+      return result;
+    } finally {
+      if (workflows.get(task.threadId) === client) workflows.delete(task.threadId);
+      await client.release(task.threadId).catch(() => {});
+      await client.close();
+    }
+  }
+
   async function close() {
     closing = true;
     clearTimeout(retry);
@@ -197,6 +219,9 @@ export function createHost(options: HostOptions) {
         }
         await screen.stop(request);
         return send({ type: 'ok', id });
+      }
+      if (request.method === 'graphAgent') {
+        return send({ id, type: 'graphAgent', answer: await graphAgent(request.task) });
       }
       if (request.method === 'workflow') {
         const answer = await workflow(request.task);

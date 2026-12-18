@@ -1,3 +1,4 @@
+import { parseRecording } from './recording.js';
 import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -25,10 +26,15 @@ const settings = z.object({
 const version = settings.FLOW_CODEX_VERSION;
 const home = settings.CODEX_HOME;
 const cwd = settings.FLOW_CHAT_CWD;
+declare const TEST_TRANSCRIPT: string;
+function recordedWorkflows() {
+  const source = readFileSync(join(__dirname, 'workflow-replay.json'));
+  return parseRecording(source, TEST_TRANSCRIPT);
+}
 const host = createHost({
   cwd, version, home, smoke: settings.FLOW_CODEX_MODE === 'smoke',
   workflowFixture: settings.FLOW_CODEX_MODE === 'replay'
-    ? JSON.parse(readFileSync(join(__dirname, 'workflow-replay.json'), 'utf8')) : undefined,
+    ? recordedWorkflows() : undefined,
   verifyComputer: () => settings.FLOW_CODEX_MODE === 'replay' || !!verifiedComputerPlugin(home),
   prepareComputer: settings.FLOW_CODEX_MODE === 'replay' ? async () => 'computer-use' :
     settings.FLOW_CODEX_MODE === 'live' ? () => prepareComputerCatalog(home) : undefined,

@@ -1,0 +1,126 @@
+import { join } from 'node:path';
+import { EngineTimeout, confirmLabStep, executeDraft, withLab, type N8nApi, type PerformStep, type Runtime } from '@flow/engine';
+import type { Storage } from '@flow/db';
+import {
+  sameRevision, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
+  type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation,
+} from '@flow/shared';
+import { expectedNode, localSummary, summaryFixture, TestFailure, type GraphAgent } from './summary';
+import type { WorkflowCatalog } from './workflow-catalog';
+
+interface Options {
+  home: string;
+  catalog: WorkflowCatalog;
+  history: Storage['graphs'];
+  runtime: () => Runtime | undefined;
+  agent: GraphAgent;
+  transcript: string;
+  timeout?: number;
+}
+
+export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, agent: GraphAgent, signal: AbortSignal) {
+  const steps: string[] = [];
+  let execution: string | undefined;
+  let engine: { api: Pick<N8nApi, 'request'>; id: string } | undefined;
+  let running = false;
+  let failure: TestFailure | undefined;
+  const summary = localSummary(agent);
+  const perform: PerformStep = async (request, transport) => {
+    const cancellation = transport ? AbortSignal.any([signal, transport]) : signal;
+    if (running || failure || !engine || input.id !== document.graph.id || request.runId !== input.testId ||
+        (execution && request.executionId !== execution)) {
+      failure = new TestFailure('unexpectedStep');
+      throw failure;
+    }
+    running = true;
+    try {
+      cancellation.throwIfAborted();
+      const node = expectedNode(document, input.version, steps.length, request);
+      await confirmLabStep(engine.api, request.executionId, engine.id);
+      execution = request.executionId;
+      await summary.apply(node, cancellation);
+      cancellation.throwIfAborted();
+      steps.push(node.id);
+      return { runId: request.runId, outcome: 'next' };
+    } catch (error) {
+      failure = error instanceof TestFailure ? error : new TestFailure('unexpectedStep');
+      throw failure;
+    } finally { running = false; }
+  };
+  return {
+    perform, failure: () => failure,
+    bind(api: Pick<N8nApi, 'request'>, id: string) {
+      if (engine) throw new TestFailure('unexpectedStep');
+      engine = { api, id };
+    },
+    finish(id: string) {
+      if (failure) throw failure;
+      if (id !== execution || running || steps.length !== document.graph.nodes.length) throw new TestFailure('unexpectedStep');
+      return { executionId: id, steps, ...summary.result() };
+    },
+  };
+}
+
+export function workflowTests(options: Options) {
+  const { history, catalog } = options;
+  const fixtures = summaryFixture(options.transcript);
+  let pending: { id: string; controller: AbortController; result: Promise<WorkflowTestResult> } | undefined;
+  let closed = false;
+  function validate(graph: WorkflowDocument): WorkflowValidation {
+    if (closed) return { ok: false, reason: 'unavailable' };
+    return fixtures.validate(graph);
+  }
+  function checked(target: WorkflowTestTarget) {
+    const saved = history.tested(target.id, target.version);
+    return saved?.fixture === fixtures.fixture ? saved : null;
+  }
+  function current(input: WorkflowTestInput) {
+    const { draft, applied } = catalog.get(input.id);
+    if (!draft || !sameRevision(input.version, draft) || applied?.status === 'archived') throw new TestFailure('stale');
+    return draft;
+  }
+  async function run(input: WorkflowTestInput, controller: AbortController): Promise<WorkflowTestResult> {
+    const deadline = AbortSignal.timeout(options.timeout ?? 75_000);
+    const signal = AbortSignal.any([controller.signal, deadline]);
+    let plan: ReturnType<typeof testPlan> | undefined;
+    try {
+      const runtime = options.runtime();
+      if (!runtime) throw new TestFailure('unavailable');
+      const document = current(input);
+      const validation = validate(document.graph);
+      if (!validation.ok) return validation;
+      history.forgetTest(input.id, input.version);
+      const guard = testPlan(input, document, options.agent, signal);
+      plan = guard;
+      const execution = await withLab(runtime, join(options.home, 'state', 'n8n'), signal,
+        api => executeDraft(api, document.graph, input.testId, id => guard.bind(api, id)), guard.perform);
+      signal.throwIfAborted();
+      current(input);
+      const report = workflowTestReport.parse({ ok: true, ...input, ...plan.finish(execution),
+        fixture: fixtures.fixture, finishedAt: new Date().toISOString() });
+      history.recordTest(report);
+      return report;
+    } catch (error) {
+      const reason = controller.signal.aborted ? 'cancelled' : deadline.aborted || error instanceof EngineTimeout ? 'timeout' :
+        plan?.failure()?.reason ?? (error instanceof TestFailure ? error.reason : 'engine');
+      return { ok: false, reason };
+    }
+  }
+  function test(input: WorkflowTestInput): Promise<WorkflowTestResult> {
+    if (closed || pending) return Promise.resolve({ ok: false, reason: closed ? 'unavailable' : 'busy' });
+    const controller = new AbortController();
+    const result = run(input, controller).finally(() => { pending = undefined; });
+    pending = { id: input.testId, controller, result };
+    return result;
+  }
+  return {
+    validate, checked, test,
+    cancel(id: string) { if (pending?.id === id) pending.controller.abort(); },
+    async close() {
+      closed = true;
+      pending?.controller.abort();
+      await pending?.result;
+    },
+  };
+}
+export type WorkflowTests = ReturnType<typeof workflowTests>;

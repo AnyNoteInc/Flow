@@ -8,3 +8,9 @@ export * from './workflow.js';
 export * from './worktree.js';
 
 export * from './rehearsal.js';
+
+export * from './lab.js';
+
+export { cleanLabs, ephemeralProfile } from './profile.js';
+
+export { EngineTimeout } from './loopback.js';

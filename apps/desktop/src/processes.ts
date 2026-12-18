@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { powerSaveBlocker } from 'electron';
+import type { Runtime } from '@flow/engine';
+import type { GraphAgent } from './summary';
+import { workflowTests } from './workflow-tests';
 import { workflowCatalog } from './workflow-catalog';
 import { issueTopology } from '@flow/config';
 import { issueTemplate } from './issue-template';
@@ -15,11 +18,12 @@ import { startSentry } from './sentry';
 import { keepRunsAwake } from './power';
 import type { Handlers } from './gateway';
 
+declare const TEST_TRANSCRIPT: string;
 type Publish = <E extends EventChannel>(channel: E, payload: FlowEvents[E]) => void;
 
 export async function createProcesses(db: Storage, logs: SessionLogger, publish: Publish, redactor: Redactor,
   home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>,
-  openReplay: OpenReplay) {
+  openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined) {
   const replay = db.runs.mode === 'replay';
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
@@ -124,6 +128,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
   });
   const catalog = replay ? workflowCatalog(home, db.graphs, redactor) : undefined;
+  const tests = catalog && workflowTests({ home, catalog, history: db.graphs, runtime, agent: graphAgent, transcript: TEST_TRANSCRIPT });
+  function testing() {
+    if (!tests || shuttingDown) throw new Error('Unavailable');
+    return tests;
+  }
   function reconcileFiles(notify = false) {
     if (!catalog || shuttingDown) return;
     try {
@@ -141,6 +150,15 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     return result;
   }
   const handlers: Handlers = {
+    'workflows.validate': graph => testing().validate(graph),
+    'workflows.lastTest': target => testing().checked(target),
+    'workflows.cancelTest': id => { testing().cancel(id); return null; },
+    'workflows.test': async input => {
+      const result = await testing().test(input);
+      logs.log(result.ok ? 'info' : 'warn', 'workflow.test', result.ok ? 'Черновик проверен' : 'Проверка остановлена',
+        { data: { workflowId: input.id, revision: input.version.revision, result: result.ok ? 'ok' : result.reason } });
+      return result;
+    },
     'workflows.list': () => [...(automated ? [template.summary()] : []), ...(catalog?.list() ?? [])],
     'workflows.builtin': () => replay ? issueTopology() : [],
     'workflows.get': id => drafts().get(id),
@@ -239,7 +257,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       template.disconnect();
       const stopping = sentry?.close();
       sentry = undefined;
-      try { await Promise.allSettled([queue.close(), stopping]); }
+      try { await Promise.allSettled([queue.close(), stopping, tests?.close()]); }
       finally {
         power.close();
         await Promise.all([checks.close(), bridge?.close()]);

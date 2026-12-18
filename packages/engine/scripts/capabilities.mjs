@@ -90,7 +90,7 @@ async function start(editor) {
     try { await exited; } finally { clearTimeout(timeout); }
   });
   child.send({ ...owner, cli: runtime.cli, gate, proof, version, nodeMajor, maxSlots: 1 });
-  const api = new N8nApi(port, gate, proof, controller.signal);
+  const api = new N8nApi(port, gate, proof, controller.signal, globalThis.fetch);
   for (let i = 0; i < 350 && !await api.healthy(); i++) await wait(200, undefined, { signal: controller.signal });
   await api.connect(vault, owner);
   const request = (path, method, data, headers = {}) => fetch(base + path, { method, redirect: 'error',

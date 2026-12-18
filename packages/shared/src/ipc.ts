@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { credentialLiteral } from './sensitive.ts';
-import { graphRevision, graphStep, inputSource, publishInput, referenceName, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
+import { workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, inputSource, publishInput, referenceName, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
 import { executionMode } from './execution.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 
@@ -323,6 +323,10 @@ export const requests = {
   'workflows.version': { args: z.tuple([revisionRef]), result: versionedWorkflow },
   'workflows.restore': { args: z.tuple([restoreDraft]), result: versionedWorkflow },
   'workflows.saveDraft': { args: z.tuple([saveDraftInput]), result: versionedWorkflow },
+  'workflows.validate': { args: z.tuple([workflowDocument]), result: workflowValidation },
+  'workflows.test': { args: z.tuple([workflowTestInput]), result: workflowTestResult },
+  'workflows.lastTest': { args: z.tuple([workflowTestTarget]), result: workflowTestReport.nullable() },
+  'workflows.cancelTest': { args: z.tuple([z.uuid()]), result: done },
   'workflows.requestPublication': { args: z.tuple([publishInput]), result: created },
   'schedules.list': { args: none, result: z.array(schedule) },
   'schedules.save': { args: z.tuple([schedule]), result: done },

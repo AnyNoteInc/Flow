@@ -6,7 +6,7 @@ import { prepareCodex, memoryOwnership, type createConfigService } from '@flow/c
 import type { OpenReplay } from '@flow/screen';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { hostMessage, hostRequest, smokePrompt, type HostMessage,
-  type AuthStatus, type ChatState, type WorkflowTask, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
+  type AuthStatus, type ChatState, type WorkflowTask, type GraphAgentTask, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
 import { monitorComputer } from './computer';
 import { manageMemory, type AgentCommand } from './agent-memory';
 import type { Handlers } from './gateway';
@@ -331,6 +331,18 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       return { ...reply.answer, report: redactor.text(reply.answer.report, 500) };
     } finally { signal.removeEventListener('abort', abort); }
   }
+  async function graphAgent(task: GraphAgentTask, signal: AbortSignal) {
+    if (mode !== 'replay' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Graph agent disabled');
+    signal.throwIfAborted();
+    const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000).catch(() => {}); };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      const reply = await invoke({ method: 'graphAgent', task }, 20_000);
+      signal.throwIfAborted();
+      if (reply.type !== 'graphAgent' || redactor.containsSecret(reply.answer.report)) { abort(); throw new Error('Graph agent failed'); }
+      return reply.answer;
+    } finally { signal.removeEventListener('abort', abort); }
+  }
   const openReplay: OpenReplay = (runId, threadId, emit, disconnected) => {
     if (mode !== 'replay' || closing || playback) throw new Error('Replay unavailable');
     const key = { runId, threadId };
@@ -359,5 +371,5 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       },
     };
   };
-  return { handlers, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow };
+  return { handlers, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent };
 }

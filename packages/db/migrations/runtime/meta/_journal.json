@@ -9,6 +9,7 @@
     { "idx": 4, "version": "6", "when": 1797595600000, "tag": "0004_delivery", "breakpoints": true },
     { "idx": 5, "version": "6", "when": 1797595700000, "tag": "0005_graph_binding", "breakpoints": true },
     { "idx": 6, "version": "6", "when": 1797595800000, "tag": "0006_workflow_history", "breakpoints": true },
-    { "idx": 7, "version": "6", "when": 1797595900000, "tag": "0007_pending_graphs", "breakpoints": true }
+    { "idx": 7, "version": "6", "when": 1797595900000, "tag": "0007_pending_graphs", "breakpoints": true },
+    { "idx": 8, "version": "6", "when": 1797596000000, "tag": "0008_workflow_tests", "breakpoints": true }
   ]
 }

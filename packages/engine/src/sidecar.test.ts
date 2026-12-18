@@ -47,7 +47,7 @@ describe('n8n boundaries', () => {
   it('blocks owner login on a port without the child proof and never follows redirects', async () => {
     const request = vi.fn(async () => new Response(null, { status: 200 }));
     vi.stubGlobal('fetch', request);
-    const api = new N8nApi(65000, 'gate', 'proof', new AbortController().signal);
+    const api = new N8nApi(65000, 'gate', 'proof', new AbortController().signal, request);
     const vault = { get: async () => undefined, put: async () => {} };
     await expect(api.connect(vault, await identity(vault))).rejects.toThrow('Unexpected');
     expect(request).toHaveBeenCalledTimes(1);
@@ -62,7 +62,7 @@ describe('n8n boundaries', () => {
     const request = vi.fn().mockResolvedValueOnce(new Response(null, { status: 500 }))
       .mockResolvedValueOnce(new Response(null, { status: 404 }));
     vi.stubGlobal('fetch', request);
-    const api = new N8nApi(60000, 'gate', 'proof', new AbortController().signal);
+    const api = new N8nApi(60000, 'gate', 'proof', new AbortController().signal, request);
     await expect(api.webhook('webhook/a', {})).rejects.toThrow('500');
     await expect(api.webhook('webhook-waiting/25', {})).rejects.toThrow('404');
     expect(request).toHaveBeenCalledTimes(2);
@@ -160,7 +160,7 @@ it('accepts only the bundled node entry points and refuses nested or linked exte
 it('rejects a resume without the exact local origin, path and signature before making a request', async () => {
   const request = vi.fn();
   vi.stubGlobal('fetch', request);
-  const api = new N8nApi(4032, 'a', 'b', new AbortController().signal);
+  const api = new N8nApi(4032, 'a', 'b', new AbortController().signal, request);
   const base = 'http://127.0.0.1:4032/webhook-waiting/12';
   const query = '?signature=' + '1'.repeat(64);
   for (const url of [base, base + '?signature=a', base + query + '&extra=1', base.replace('4032', '4033') + query,

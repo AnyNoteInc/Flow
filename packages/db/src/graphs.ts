@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
   appliedVersion, describeGraphChanges, editableWorkflowId, graphRevision, sameRevision, versionedWorkflow, workflowActor,
-  workflowChange, type AppliedVersion, type ExecutionMode, type GraphRevision, type VersionedWorkflow, type WorkflowActor,
+  workflowTestReport, type WorkflowTestReport, workflowChange, type AppliedVersion, type ExecutionMode, type GraphRevision, type VersionedWorkflow, type WorkflowActor,
 } from '@flow/shared';
 
 type Row = { document: string; revision: number; digest: string; status: string; ts: number; author: string; summary: string };
@@ -49,6 +49,24 @@ export function graphHistory(db: Database.Database, mode: ExecutionMode) {
   }
   return {
     applied, latest, history, get,
+    tested(id: string, version: GraphRevision) {
+      const saved = db.prepare('SELECT report FROM runtime.workflow_tests WHERE mode=? AND workflow_id=? AND revision=?')
+        .pluck().get(mode, id, version.revision);
+      if (typeof saved !== 'string') return null;
+      const report = workflowTestReport.parse(JSON.parse(saved));
+      return report.id === id && sameRevision(version, report.version) ? report : null;
+    },
+    forgetTest(id: string, version: GraphRevision) {
+      if (!sameRevision(get(id, version.revision), version)) throw new Error('Wrong test version');
+      db.prepare('DELETE FROM runtime.workflow_tests WHERE mode=? AND workflow_id=? AND revision=?').run(mode, id, version.revision);
+    },
+    recordTest(result: WorkflowTestReport) {
+      const report = workflowTestReport.parse(result);
+      if (!sameRevision(get(report.id, report.version.revision), report.version)) throw new Error('Wrong test version');
+      db.prepare(`INSERT INTO runtime.workflow_tests(mode, workflow_id, revision, test_id, report) VALUES (?,?,?,?,?)
+        ON CONFLICT(mode,workflow_id,revision) DO UPDATE SET test_id=excluded.test_id, report=excluded.report`)
+        .run(mode, report.id, report.version.revision, report.testId, JSON.stringify(report));
+    },
     ids() {
       const prefix = 'workflows/' + mode + '/';
       const known = db.prepare<[string], string>('SELECT DISTINCT workflow_id FROM runtime.workflow_changes WHERE mode=?').pluck().all(mode);

@@ -1,3 +1,4 @@
+import { loopback } from './loopback.js';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
@@ -38,12 +39,12 @@ export class EngineResponseError extends Error {
 export type Method = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
 type HeaderMap = Record<string, string>;
 
-async function decode(response: Response): Promise<unknown> {
+async function readBody(response: Response) {
   if (!response.ok) {
     await response.body?.cancel();
     throw new EngineResponseError(response.status);
   }
-  if (!response.body || response.status === 204) return null;
+  if (!response.body || response.status === 204) return '';
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
@@ -57,8 +58,13 @@ async function decode(response: Response): Promise<unknown> {
     }
     chunks.push(value);
   }
-  if (!length) return null;
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown; }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function decode(response: Response): Promise<unknown> {
+  const body = await readBody(response);
+  if (!body) return null;
+  try { return JSON.parse(body) as unknown; }
   catch { throw new Error('Invalid n8n response'); }
 }
 
@@ -67,10 +73,15 @@ export class N8nApi {
   readonly #gate: string;
   readonly #proof: string;
   readonly #signal: AbortSignal;
+  readonly #sendLocal: typeof loopback;
   #apiKey?: string;
+  #testSession?: HeaderMap;
+  #testKey?: string;
+  #next = 0;
   #browserId = secret();
 
-  constructor(readonly port: number, gate: string, proof: string, signal: AbortSignal) {
+  constructor(readonly port: number, gate: string, proof: string, signal: AbortSignal, sendLocal = loopback) {
+    this.#sendLocal = sendLocal;
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid n8n endpoint');
     this.#origin = 'http://127.0.0.1:' + port;
     this.#gate = gate;
@@ -79,7 +90,7 @@ export class N8nApi {
   }
 
   async #send(method: Method, path: string, headers: HeaderMap, data?: unknown, timeout = 10_000) {
-    const response = await fetch(this.#origin + path, {
+    const response = await this.#sendLocal(this.#origin + path, {
       method, redirect: 'error',
       headers: { 'content-type': 'application/json', ...headers, 'x-flow-engine': this.#gate },
       signal: AbortSignal.any([this.#signal, AbortSignal.timeout(timeout)]),
@@ -96,7 +107,7 @@ export class N8nApi {
     } catch { return false; }
   }
 
-  async connect(vault: EngineVault, owner: Awaited<ReturnType<typeof identity>>) {
+  async connect(vault: EngineVault, owner: Awaited<ReturnType<typeof identity>>, isolatedTest = false) {
     if (!await this.healthy()) throw new Error('Unexpected n8n listener');
     if (owner.apiKey) {
       this.#apiKey = owner.apiKey;
@@ -114,6 +125,7 @@ export class N8nApi {
     await login.body?.cancel();
     if (!login.ok || !cookie) throw new EngineResponseError(login.status);
     const session = { ...headers, cookie };
+    if (isolatedTest) this.#testSession = session;
     const response = await this.#send('POST', '/rest/api-keys', session,
       { label: 'flow-' + secret().slice(0, 10), scopes, expiresAt: null });
     const parsed = apiKeyResponse.safeParse(await decode(response));
@@ -121,6 +133,42 @@ export class N8nApi {
     this.#apiKey = parsed.data.data.rawApiKey;
     await vault.put('n8n.api', this.#apiKey);
     workflowList.parse(await this.request('GET', 'workflows?limit=1'));
+  }
+
+  async allowTestWorkflow(workflowId: string) {
+    if (!this.#testSession || !/^[\w-]{1,128}$/.test(workflowId)) throw new Error('Not a test workflow');
+    await decode(await this.#send('PATCH', '/rest/mcp/workflows/toggle-access', this.#testSession,
+      { workflowIds: [workflowId], availableInMCP: true }));
+  }
+
+  async #rpc(method: string, params: unknown) {
+    const id = ++this.#next;
+    if (!this.#testKey) throw new Error('Missing local MCP connection');
+    const response = await this.#send('POST', '/mcp-server/http', {
+      accept: 'application/json, text/event-stream', authorization: 'Bearer ' + this.#testKey,
+      'mcp-protocol-version': '2025-06-18',
+    }, { jsonrpc: '2.0', id, method, params }, 35_000);
+    const body = await readBody(response);
+    const message = body.startsWith('{') ? JSON.parse(body) :
+      body.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => JSON.parse(line.slice(5))).find(item => item.id === id);
+    if (message?.id !== id || message.error || !message.result) throw new Error('Invalid local MCP reply');
+    return message.result;
+  }
+
+  async testTool(name: 'test_workflow' | 'search_nodes' | 'get_node_types' | 'validate_node_config' | 'get_workflow_versions_diff',
+    args: Record<string, unknown>): Promise<unknown> {
+    if (!this.#testSession) throw new Error('Test tools disabled');
+    if (!this.#testKey) {
+      const response = await this.#send('GET', '/rest/mcp/api-key', this.#testSession);
+      this.#testKey = z.object({ data: z.object({ apiKey: z.string().min(24).max(4096) }) }).parse(await decode(response)).data.apiKey;
+      const setup = await this.#rpc('initialize', {
+        protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'flow-test', version: '1' },
+      });
+      if (!setup.capabilities?.tools) throw new Error('Unsupported MCP');
+    }
+    const result = await this.#rpc('tools/call', { name, arguments: args });
+    if (result.isError || !result.structuredContent) throw new Error('Local tool failed');
+    return result.structuredContent;
   }
 
   async request(method: Method, path: string, data?: unknown) {

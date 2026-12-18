@@ -1,7 +1,6 @@
-import { mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { app } from 'electron';
-import { nodeExecutable, obtainComponent, platformId, startSidecar,
+import { cleanLabs, ephemeralProfile, nodeExecutable, obtainComponent, platformId, startSidecar,
   type EngineVault, type Runtime, type Sidecar, type SidecarOptions } from '@flow/engine';
 import type { EngineStatus } from '@flow/shared';
 import type { SessionLogger } from '@flow/logging';
@@ -48,7 +47,8 @@ export function startEngine(options: Options) {
   const root = join(home, 'state', 'n8n');
   const abort = new AbortController();
   const ephemeral = new Map<string, string>();
-  let temporary: string | undefined;
+  let temporary: Awaited<ReturnType<typeof ephemeralProfile>> | undefined;
+  let isolatedRuntime: Runtime | undefined;
   let sidecar: Sidecar | undefined;
   let dispose: (() => Promise<void>) | undefined;
   let status: EngineStatus = { version: N8N_VERSION, slots, state: 'starting' };
@@ -101,14 +101,18 @@ export function startEngine(options: Options) {
       runtime = component.runtime;
     }
     abort.signal.throwIfAborted();
-    if (test) temporary = await mkdtemp(join(root, 'replay-'));
+    if (test) {
+      await cleanLabs(root);
+      temporary = await ephemeralProfile(root, 'replay');
+      isolatedRuntime = runtime;
+    }
     abort.signal.throwIfAborted();
     const storage = test ? {
       get: async (name: string) => ephemeral.get(name),
       put: async (name: string, value: string) => { ephemeral.set(name, value); },
     } : systemAccess(vault);
     sidecar = startSidecar({
-      runtime, slots, profile: temporary ?? root, vault: storage, onStatus,
+      runtime, slots, profile: temporary?.path ?? root, vault: storage, onStatus,
       onReady: options.onReady, onDisconnect: options.onDisconnect, bridge: options.bridge,
     });
   }
@@ -116,6 +120,7 @@ export function startEngine(options: Options) {
     if (!abort.signal.aborted) onStatus({ ...status, state: 'failed', reason: 'component' });
   });
   return {
+    testRuntime: () => abort.signal.aborted ? undefined : isolatedRuntime,
     status: () => status,
     api: () => sidecar?.api(),
     async resize(limit: number, commit: () => void) {
@@ -129,7 +134,7 @@ export function startEngine(options: Options) {
       await startup;
       await sidecar?.close();
       ephemeral.clear();
-      if (temporary) await rm(temporary, { recursive: true, force: true });
+      await temporary?.close();
       await dispose?.();
     },
   };

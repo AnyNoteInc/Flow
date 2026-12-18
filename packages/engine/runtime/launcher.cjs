@@ -173,15 +173,30 @@ function resizeProduction(runtime, limit) {
   return service.limits.get('production');
 }
 
+// Only generated, allowlisted graphs run here. A disposable instance may
+// initiate TCP connections solely to its private node bridge, even during boot.
+function limitTestSockets(port) {
+  const { Socket } = require('node:net');
+  const connect = Socket.prototype.connect;
+  Socket.prototype.connect = function (...args) {
+    const options = Array.isArray(args[0]) ? args[0][0] : args[0];
+    if (!port || options?.host !== '127.0.0.1' || options.path || Number(options.port) !== port) {
+      throw new Error('External network unavailable');
+    }
+    return connect.apply(this, args);
+  };
+}
+
 // The production sidecar evaluates this file with node -e. Requiring the
 // module in tests must not install process handlers or start the server.
 if (module.parent) module.exports = { createExecutionTransformer, resizeQueue };
 else {
   process.once('disconnect', () => process.exit(1));
-  process.once('message', async ({ cli, version, nodeMajor, encryptionKey, password, apiKey, gate, proof, bridge, maxSlots }) => {
+  process.once('message', async ({ cli, version, nodeMajor, encryptionKey, password, apiKey, gate, proof, bridge, isolated, maxSlots }) => {
     try {
       const runtime = createRequire(cli);
       if (process.versions.node.split('.')[0] !== nodeMajor || runtime('../package.json').version !== version) throw new Error('Wrong n8n version');
+      if (isolated) limitTestSockets(bridge?.port);
       protectStorage(runtime, apiKey);
       authorizeLoopback(Number(process.env.N8N_PORT), gate, proof);
       if (bridge) Object.defineProperty(globalThis, '__flowBridge', { value: Object.freeze(bridge) });

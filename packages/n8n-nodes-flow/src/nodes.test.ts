@@ -80,3 +80,11 @@ it('rejects an unsuccessful or unrelated acknowledgement without leaking reply d
     expect(ctx.putExecutionToWait).not.toHaveBeenCalled();
   }
 });
+
+
+it.each(['collect', 'agent', 'compose'])('binds %s to the current node instead of the input payload', async operation => {
+  const ctx = context(operation, [{ json: { runId, nodeId: 'fake' } }]);
+  Object.assign(ctx, { getNode: () => ({ id: 'real' }) });
+  await new FlowStep().execute.call(ctx);
+  expect(JSON.parse(String(request.mock.calls[0]![1]!.body))).toEqual({ kind: operation, runId, nodeId: 'real', executionId: '12' });
+});

@@ -1,0 +1,84 @@
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  digest, graphAgentAnswer, graphOperation, sameRevision, workflowDocument, type GraphAgentAnswer, type GraphAgentTask,
+  type GraphNode, type GraphRevision, type NodeRequest, type VersionedWorkflow, type WorkflowDocument,
+  type WorkflowTestFailure, type WorkflowValidation,
+} from '@flow/shared';
+
+export type GraphAgent = (task: GraphAgentTask, signal: AbortSignal) => Promise<GraphAgentAnswer>;
+export class TestFailure extends Error {
+  constructor(readonly reason: WorkflowTestFailure) { super(reason); }
+}
+
+const recorded = {
+  event: { project: 'billing-api', source: 'sentry', type: 'issue.created' },
+  connections: { sentry: { operation: 'listIssues', status: 200, body: [
+    'PAY-241 · Повторная оплата', 'PAY-243 · Ошибка подтверждения', 'PAY-244 · Повторная оплата',
+  ] } },
+  channel: 'billing',
+};
+
+export function summaryFixture(transcript: string) {
+  const fixture = createHash('sha256').update(JSON.stringify({ recorded, transcript })).digest('hex');
+  function validate(value: WorkflowDocument): WorkflowValidation {
+    const parsed = workflowDocument.safeParse(value);
+    if (!parsed.success) return { ok: false, reason: 'forbidden' };
+    if (!digest.safeParse(transcript).success) return { ok: false, reason: 'unavailable' };
+    const { nodes, project, trigger } = parsed.data;
+    const source = nodes[0];
+    const message = nodes.at(-1);
+    if (project !== recorded.event.project || source?.type !== 'collect' || source.parameters.source !== recorded.event.source ||
+      source.parameters.connection !== 'sentry' || message?.type !== 'draft' || message.parameters.channel !== recorded.channel ||
+      nodes.some(node => node.type === 'wait') || (trigger.kind === 'event' &&
+        (trigger.source !== recorded.event.source || trigger.event !== recorded.event.type)))
+      return { ok: false, reason: 'missingFixture' };
+    return { ok: true, fixture };
+  }
+  return { validate, fixture };
+}
+
+export function expectedNode(document: VersionedWorkflow, version: GraphRevision, index: number, request: NodeRequest) {
+  const node = document.graph.nodes[index];
+  if (!node || !sameRevision(document, version) || node.id !== request.nodeId || graphOperation(node) !== request.kind)
+    throw new TestFailure('unexpectedStep');
+  return node;
+}
+
+export function localSummary(agent: GraphAgent) {
+  let events: string[] | undefined;
+  let summary: string | undefined;
+  let channel: string | undefined;
+  // The receiver offers only local drafts. Never construct an outbound connector.
+  const drafts: Array<{ channel: string; body: string }> = [];
+  async function apply(node: GraphNode, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (node.type === 'collect') {
+      if (node.parameters.connection !== 'sentry' || node.parameters.source !== 'sentry' || events) throw new TestFailure('missingFixture');
+      const http = recorded.connections.sentry;
+      events = [...http.body];
+      return { summary: 'Получено событий — ' + events.length };
+    }
+    if (!events) throw new TestFailure('unexpectedStep');
+    if (node.type === 'agent') {
+      const input = summary ? 'Проверь сводку по billing-api.\n' + summary :
+        'Подготовь сводку по billing-api.\n' + events.join('\n');
+      try {
+        const answer = graphAgentAnswer.parse(await agent({ ...node.parameters, threadId: randomUUID(), input }, signal));
+        signal.throwIfAborted();
+        if (answer.model !== node.parameters.model) throw new Error('Unexpected model');
+        summary = answer.report;
+        return { model: answer.model, threadId: answer.threadId, summary };
+      } catch { throw new TestFailure('agent'); }
+    }
+    if (node.type !== 'draft' || !summary || node.parameters.channel !== recorded.channel || drafts.length)
+      throw new TestFailure('unexpectedStep');
+    channel = node.parameters.channel;
+    drafts.push({ channel, body: summary });
+    return { summary: 'Подготовлен черновик для #' + channel };
+  }
+  function result() {
+    if (!events || !summary || !channel || drafts.length !== 1) throw new TestFailure('unexpectedStep');
+    return { summary, channel, events: events.length, sent: 0 as const };
+  }
+  return { apply, result };
+}

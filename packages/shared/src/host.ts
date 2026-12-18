@@ -1,3 +1,4 @@
+import { plainInstruction, referenceName } from './workflows.js';
 import { computerPlugin } from './computer.js';
 import { z } from 'zod';
 
@@ -20,6 +21,13 @@ export const gatewayMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('denied') }),
   z.strictObject({ type: z.literal('error') }),
 ]);
+export const graphAgentTask = z.strictObject({
+  threadId: z.uuid(), model: referenceName, prompt: plainInstruction,
+  role: z.enum(['analyst', 'developer', 'reviewer']), input: plainInstruction,
+});
+export type GraphAgentTask = z.infer<typeof graphAgentTask>;
+export const graphAgentAnswer = z.strictObject({ threadId: z.uuid(), model: referenceName, report: plainInstruction });
+export type GraphAgentAnswer = z.infer<typeof graphAgentAnswer>;
 export const workflowTask = z.strictObject({
   runId: z.uuid(), threadId: z.uuid(), role: z.enum(['developer', 'reviewer']),
   round: z.int().min(1).max(3),
@@ -40,6 +48,7 @@ export type ScreenAction = z.infer<typeof screenAction>;
 const screenKey = { runId: z.uuid(), threadId: z.uuid() };
 export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('status') }),
+  z.strictObject({ id, method: z.literal('graphAgent'), task: graphAgentTask }),
   z.strictObject({ id, method: z.literal('workflow'), task: workflowTask }),
   z.strictObject({ id, method: z.literal('screenPlay'), ...screenKey,
     resume: z.strictObject({ index: screenAction.shape.index, changed: z.boolean() }).optional() }),
@@ -62,6 +71,7 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('account'), id: id.optional(), session: z.uuid(), method: method.nullable(), pending: z.boolean(),
     loginError: z.enum(['credentials', 'failed']).optional(), reset: z.boolean().optional(), owner: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
   z.strictObject({ type: z.literal('loginUrl'), id, url: z.url({ protocol: /^https$/ }) }),
+  z.strictObject({ type: z.literal('graphAgent'), id, answer: graphAgentAnswer }),
   z.strictObject({ type: z.literal('workflow'), id, answer: workflowAnswer }),
   z.strictObject({ type: z.literal('screenAction'), ...screenKey, action: screenAction }),
   z.strictObject({ type: z.literal('screenResumed'), id, ...screenKey }),

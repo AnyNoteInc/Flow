@@ -17,6 +17,7 @@ export interface Runtime {
 }
 export interface SidecarOptions {
   runtime: Runtime;
+  isolated?: 'test' | 'editor';
   profile: string;
   slots: number;
   vault: EngineVault;
@@ -176,6 +177,7 @@ export function startSidecar(options: SidecarOptions) {
         if (extensions !== undefined) await validateExtensions(extensions);
         reason = 'profile';
         const initialized = await prepare(profile);
+        if (initialized && options.isolated) throw new Error('Expected an empty profile');
         reason = 'storage';
         const owner = await identity(vault, initialized);
         reason = 'boot';
@@ -185,8 +187,14 @@ export function startSidecar(options: SidecarOptions) {
         const api = new N8nApi(port, gate, proof, signal);
         signal.throwIfAborted();
         const initialSlots = slots;
+        const env = n8nEnvironment(profile, runtime, slots, port, broker);
+        if (options.isolated) {
+          const test = options.isolated === 'test';
+          Object.assign(env, { N8N_MCP_MANAGED_BY_ENV: 'true', N8N_DISABLE_UI: String(test),
+            N8N_MCP_ACCESS_ENABLED: String(test), N8N_MCP_PREFERENCES_ENABLED: 'false', N8N_MCP_BUILDER_ENABLED: String(test) });
+        }
         const processHandle = spawn(runtime.node, ['-e', runtime.launcher], {
-          cwd: dirname(runtime.node), windowsHide: true, env: n8nEnvironment(profile, runtime, slots, port, broker),
+          cwd: dirname(runtime.node), windowsHide: true, env,
           // Do not log arbitrary dependency messages. They can contain user input or credentials.
           stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
         });
@@ -200,13 +208,13 @@ export function startSidecar(options: SidecarOptions) {
           if (message === 'incompatible') { reason = 'component'; generation.abort(); }
         });
         processHandle.send({ ...owner, cli: runtime.cli, gate, proof, version: runtime.version,
-          nodeMajor: runtime.nodeMajor, bridge: options.bridge, maxSlots: maxProcessSlots }, error => { if (error) generation.abort(); });
+          nodeMajor: runtime.nodeMajor, bridge: options.bridge, isolated: !!options.isolated, maxSlots: maxProcessSlots }, error => { if (error) generation.abort(); });
         const deadline = Date.now() + (options.startupTimeout ?? 70_000);
         while (!await api.healthy()) {
           if (Date.now() >= deadline) throw new Error('Startup timeout');
           await delay(200, undefined, { signal });
         }
-        await api.connect(vault, owner);
+        await api.connect(vault, owner, options.isolated === 'test');
         signal.throwIfAborted();
         let applied = initialSlots;
         while (applied !== slots) {
@@ -248,7 +256,7 @@ export function startSidecar(options: SidecarOptions) {
       }
       if (lifetime.signal.aborted) break;
       if (startedAt && Date.now() - startedAt > 120_000) attempts = 0;
-      if (reason === 'storage' || reason === 'profile' || reason === 'component' || attempts >= 3) {
+      if (options.isolated || reason === 'storage' || reason === 'profile' || reason === 'component' || attempts >= 3) {
         report(reason === 'component' ? 'unavailable' : 'failed', reason);
         return;
       }
