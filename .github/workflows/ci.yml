@@ -58,7 +58,9 @@ jobs:
     name: Приложение · ${{ matrix.os }}
     needs: checks
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 45
+    env:
+      FLOW_QA_ENGINE: '1'
     strategy:
       fail-fast: false
       matrix:
@@ -77,12 +79,8 @@ jobs:
           restore-keys: turbo-${{ runner.os }}-e2e-
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build --filter=@flow/desktop...
-      - if: runner.os != 'Windows'
-        run: |
-          pnpm turbo run build --filter=@flow/n8n-nodes-flow
-          pnpm --filter @flow/engine run fetch:n8n
-          pnpm --filter @flow/desktop run test:nodes
-          echo 'FLOW_QA_ENGINE=1' >> "$GITHUB_ENV"
+      - run: pnpm --filter @flow/engine run fetch:n8n
+      - run: pnpm --filter @flow/desktop run test:nodes
       - if: runner.os == 'macOS'
         run: pnpm --filter @flow/desktop run test:updates
       - if: runner.os != 'Linux'

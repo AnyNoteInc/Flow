@@ -18,7 +18,7 @@ async function until(page, probe, input) {
 }
 
 test('requests scoped replay permission, protects the profile and reveals only recorded evidence', {
-  timeout: 120_000, skip: process.env.FLOW_QA_ENGINE !== '1' || !['darwin', 'win32'].includes(process.platform),
+  timeout: 120_000, skip: !['darwin', 'win32'].includes(process.platform),
 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-browser-'));
   let app;
@@ -150,7 +150,7 @@ test('requests scoped replay permission, protects the profile and reveals only r
 
 
 test('two agent slots never own the screen together and cancellation frees a paused tester', {
-  timeout: 115_000, skip: process.env.FLOW_QA_ENGINE !== '1' || !['darwin', 'win32'].includes(process.platform),
+  timeout: 115_000, skip: !['darwin', 'win32'].includes(process.platform),
 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-slots-'));
   let app;

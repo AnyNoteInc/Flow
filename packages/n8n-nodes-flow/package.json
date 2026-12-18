@@ -13,7 +13,7 @@
     "build": "tsc --emitDeclarationOnly && node scripts/build.mjs",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run src"
   },
   "dependencies": {
     "@flow/shared": "workspace:*"

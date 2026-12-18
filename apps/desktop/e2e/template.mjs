@@ -6,7 +6,7 @@ import test from 'node:test';
 import { launch } from './support/launch.mjs';
 
 test('rejects edited templates, recovers the approved graph without a restart and preserves waiting decisions', {
-  timeout: 125_000, skip: process.env.FLOW_QA_ENGINE !== '1',
+  timeout: 125_000,
 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-template-'));
   let app;

@@ -7,7 +7,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "dev": "electron .",
-    "e2e": "node scripts/package.mjs --qa --dir",
+    "qa:prepare": "pnpm --dir ../.. exec turbo run build --filter=@flow/desktop... && pnpm --filter @flow/engine run fetch:n8n",
+    "e2e": "pnpm run qa:prepare && node scripts/package.mjs --qa --dir",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run src",
@@ -18,7 +19,7 @@
     "probe:codex": "node scripts/probe-codex.mjs",
     "package": "node scripts/package.mjs",
     "package:dir": "node scripts/package.mjs --dir",
-    "e2e:dev": "node --test --test-concurrency=1 \"e2e/*.mjs\"",
+    "e2e:dev": "pnpm run qa:prepare && node --test --test-concurrency=1 \"e2e/*.mjs\"",
     "verify:release": "node scripts/verify-release.mjs",
     "smoke:release": "node scripts/smoke-release.mjs",
     "test:nodes": "node scripts/test-nodes.mjs",

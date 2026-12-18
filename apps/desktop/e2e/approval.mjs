@@ -21,7 +21,7 @@ async function until(page, probe, expected) {
 }
 
 test('recorded issue opens an approval, protects revisions and resumes the same n8n execution after feedback', {
-  timeout: 150_000, skip: process.env.FLOW_QA_ENGINE !== '1',
+  timeout: 150_000,
 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-approval-'));
   let desktop;

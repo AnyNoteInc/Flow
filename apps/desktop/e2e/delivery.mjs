@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 
-const options = { timeout: 150_000, skip: process.env.FLOW_QA_ENGINE !== '1' };
+const options = { timeout: 150_000 };
 const playback = { engine: true, sentry: true };
 const pending = () => window.flow.inbox.list({ status: 'pending' });
 const draftList = () => window.flow.inbox.drafts();

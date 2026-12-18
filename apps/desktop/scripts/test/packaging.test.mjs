@@ -122,3 +122,37 @@ test('signed macOS builds require signed disk images, Hardened Runtime and only 
   assert.throws(() => verifyMacImages([], ['arm64'], () => {}));
   assert.throws(() => verifyMacImages(images, ['arm64', 'x64'], () => { throw new Error('Unsigned'); }), /Unsigned/);
 });
+
+
+test('component manifests use LF and two spaces, including the Windows build', async () => {
+  const { componentChecksums } = await import('../../../../packages/engine/scripts/checksums.mjs');
+  for (const platform of ['win32-x64', 'linux-x64', 'darwin-arm64', 'darwin-x64']) {
+    const dir = await mkdtemp(join(tmpdir(), 'flow-component-'));
+    try {
+      const data = Buffer.from([0, 10, 13, 26, 255]);
+      const filename = 'n8n-2.0.1-' + platform + '.tar.gz';
+      await writeFile(join(dir, filename), data);
+      await componentChecksums(dir, platform);
+      const text = await readFile(join(dir, 'SHA256SUMS-' + platform + '.txt'), 'utf8');
+      assert.equal(text, createHash('sha256').update(data).digest('hex') + '  ' + filename + '\n');
+      await writeFile(join(dir, 'unexpected.tar.gz'), data);
+      await assert.rejects(componentChecksums(dir, platform), /Unexpected/);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }
+});
+
+test('Turbo hashes bundle inputs and limits signing variables to the non-cacheable packaging step', async () => {
+  const { tasks } = JSON.parse(await readFile('../../turbo.json', 'utf8'));
+  const bundle = await readFile('scripts/bundle.mjs', 'utf8');
+  for (const [, name] of bundle.matchAll(/process\.env\.(FLOW_[A-Z0-9_]+)/g)) {
+    assert.ok(tasks.build.env.includes(name), name);
+    assert.ok(tasks.package.passThroughEnv.includes(name), name);
+  }
+  const installer = await readFile('scripts/installer.mjs', 'utf8');
+  const keys = Array.from(installer.matchAll(/'(CSC_[A-Z_]+|APPLE_API_[A-Z_]+|AZURE_[A-Z_]+)'/g), match => match[1]);
+  assert.equal(tasks.package.cache, false);
+  for (const name of [...keys, 'MAC_TEAM_ID']) {
+    assert.ok(tasks.package.passThroughEnv.includes(name), name);
+    assert.ok(!tasks.build.env.includes(name));
+  }
+});

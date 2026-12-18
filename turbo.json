@@ -7,6 +7,12 @@
       ],
       "outputs": [
         "dist/**"
+      ],
+      "env": [
+        "FLOW_COMPONENTS_BASE_URL",
+        "FLOW_N8N_DIGESTS",
+        "FLOW_QA_ENGINE",
+        "FLOW_UPDATES_BASE_URL"
       ]
     },
     "typecheck": {
@@ -31,7 +37,9 @@
       ],
       "passThroughEnv": [
         "FLOW_HOME",
-        "FLOW_CODEX_MODE"
+        "FLOW_CODEX_MODE",
+        "FLOW_TEST_ENGINE",
+        "FLOW_TEST_SENTRY"
       ]
     },
     "package": {
@@ -46,7 +54,27 @@
         "NO_PROXY",
         "CSC_IDENTITY_AUTO_DISCOVERY",
         "ELECTRON_CACHE",
-        "ELECTRON_BUILDER_CACHE"
+        "ELECTRON_BUILDER_CACHE",
+        "FLOW_COMPONENTS_BASE_URL",
+        "FLOW_N8N_DIGESTS",
+        "FLOW_QA_ENGINE",
+        "GITHUB_REF_TYPE",
+        "GITHUB_REF_NAME",
+        "CSC_LINK",
+        "CSC_KEY_PASSWORD",
+        "WIN_CSC_LINK",
+        "WIN_CSC_KEY_PASSWORD",
+        "APPLE_API_KEY",
+        "APPLE_API_KEY_ID",
+        "APPLE_API_ISSUER",
+        "MAC_TEAM_ID",
+        "AZURE_TENANT_ID",
+        "AZURE_CLIENT_ID",
+        "AZURE_CLIENT_SECRET",
+        "AZURE_SIGNING_ENDPOINT",
+        "AZURE_SIGNING_PUBLISHER",
+        "AZURE_SIGNING_ACCOUNT",
+        "AZURE_SIGNING_PROFILE"
       ]
     },
     "contract": {

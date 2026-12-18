@@ -11,6 +11,7 @@ const { Arch, Platform, build } = createRequire(import.meta.url)('electron-build
 const prepareOnly = process.argv.includes('--prepare');
 const prepared = process.argv.includes('--prepared');
 const qa = process.argv.includes('--qa');
+if (qa) process.env.FLOW_QA_ENGINE = '1';
 const dir = process.argv.includes('--dir');
 const signed = process.argv.includes('--signed');
 const mac = process.platform === 'darwin';

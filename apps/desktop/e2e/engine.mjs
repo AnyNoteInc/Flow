@@ -7,7 +7,7 @@ import test from 'node:test';
 import { launch } from './support/launch.mjs';
 
 test('the engine follows the Electron lifecycle in an isolated replay profile', {
-  timeout: 125_000, skip: process.env.FLOW_QA_ENGINE !== '1',
+  timeout: 125_000,
 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-engine-'));
   let desktop;

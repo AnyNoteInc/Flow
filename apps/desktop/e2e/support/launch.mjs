@@ -17,7 +17,15 @@ async function options(home, { engine = false, sentry = false } = {}) {
 }
 
 export async function launch(home, flags) {
-  return electron.launch(await options(home, flags));
+  const desktop = await electron.launch(await options(home, flags));
+  // Report only lifecycle signals, never renderer or application contents.
+  const watch = page => page.once('crash', () => console.error('Electron renderer crashed'));
+  desktop.windows().forEach(watch);
+  desktop.on('window', watch);
+  desktop.process().once('exit', (code, signal) => {
+    if (code !== 0 || signal) console.error('Unexpected Electron exit', { code, signal });
+  });
+  return desktop;
 }
 
 export async function secondInstance(home, desktop) {
