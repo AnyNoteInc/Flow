@@ -11,6 +11,7 @@ import { Inbox, useInbox } from './inbox'
 import { QuickJump, Sidebar } from './navigation'
 import { inbox, inboxHistory, messages, resolveRoute, type Route } from './routes'
 
+const Activity = lazy(() => import('./activity').then(module => ({ default: module.Activity })))
 const Overview = lazy(() => import('./overview').then(module => ({ default: module.Overview })))
 const Watches = lazy(() => import('./watches').then(module => ({ default: module.Watches })))
 const Schedule = lazy(() => import('./schedule').then(module => ({ default: module.Schedule })))
@@ -82,7 +83,10 @@ export function App() {
           {route.id === 'overview' && <Suspense fallback={<p>Открываем обзор…</p>}>
             <Overview replay={account.account?.mode === 'replay'} />
           </Suspense>}
-          {['activity', 'repos', 'agents'].includes(route.id) &&
+          {route.id === 'activity' && <Suspense fallback={<p>Загружаем активность…</p>}>
+            <Activity replay={account.account?.mode === 'replay'} />
+          </Suspense>}
+          {['repos', 'agents'].includes(route.id) &&
             <Card className="empty">
               <div className="empty-art"><route.icon size={48} /></div>
               <h2>Раздел в разработке</h2>

@@ -20,6 +20,7 @@
     { "idx": 15, "version": "6", "when": 1797596700000, "tag": "0015_observation", "breakpoints": true },
     { "idx": 16, "version": "6", "when": 1797596800000, "tag": "0016_run_retention", "breakpoints": true },
     { "idx": 17, "version": "6", "when": 1797596900000, "tag": "0017_log_search", "breakpoints": true },
-    { "idx": 18, "version": "6", "when": 1797597000000, "tag": "0018_run_overview", "breakpoints": true }
+    { "idx": 18, "version": "6", "when": 1797597000000, "tag": "0018_run_overview", "breakpoints": true },
+    { "idx": 19, "version": "6", "when": 1797597100000, "tag": "0019_activity", "breakpoints": true }
   ]
 }

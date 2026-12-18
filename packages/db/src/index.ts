@@ -18,6 +18,7 @@ import { watchInbox } from './watch-inbox.js';
 import { watchStore } from './watches.js';
 import { scheduleStore } from './schedules.js';
 import { routingStore } from './routing.js';
+import { activityStore } from './activity.js';
 import { logIndex } from './log-index.js';
 import { createRunStore } from './runs.js';
 export type { RunOrigin, RunStore } from './runs.js';
@@ -58,6 +59,11 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
     // A single SQL transaction rolls both writes back on an error. With two WAL
     // files SQLite cannot guarantee cross-file atomicity after an OS crash.
     flow.prepare('ATTACH DATABASE ? AS runtime').run(runtimeFile);
+    // The sole core writer tags new audit rows with its runtime mode. Old
+    // migration fixtures may predate the activity projection.
+    if (flow.prepare("SELECT 1 FROM runtime.sqlite_master WHERE type='table' AND name='activity_source'").get()) {
+      flow.prepare('INSERT OR REPLACE INTO runtime.activity_source(singleton,mode) VALUES(1,?)').run(mode);
+    }
     const db = drizzle(flow);
     const audit = flow.prepare(
       'INSERT INTO runtime.audit_log (ts, actor, action, target, fields) VALUES (?, ?, ?, ?, ?)',
@@ -116,7 +122,7 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
     const notices = watchInbox(flow, mode, publications.rights);
     const deliveries = createDeliveryStore(flow, runs, inbox, options.authorizeDelivery);
     return {
-      getSettings, setSettings, logs: logIndex(flow),
+      getSettings, setSettings, logs: logIndex(flow), activity: activityStore(flow, mode),
       trackSetting(action: 'settings.export', group: SettingsGroup) {
         audit.run(Date.now(), 'user', action, group, '[]');
       },
@@ -156,3 +162,5 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
 }
 
 export type Storage = Awaited<ReturnType<typeof openStorage>>;
+
+export { retainedActivity, type RetainedActivity } from './activity.js';

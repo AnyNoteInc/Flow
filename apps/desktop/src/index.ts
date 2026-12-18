@@ -1,3 +1,4 @@
+import { activityService } from './activity';
 import { prepareWorkspace } from '@flow/engine';
 import { maintenance } from './maintenance';
 import { localProject } from './access';
@@ -87,11 +88,15 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   let gateway: Awaited<ReturnType<typeof startMcp>> | undefined;
   let dailyBackup: NodeJS.Timeout | undefined;
   let upkeep: ReturnType<typeof maintenance> | undefined;
+  let activity: ReturnType<typeof activityService> | undefined;
   let pendingBackup: Promise<void> | undefined;
 
   const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
   const system = systemPreferences(replay, kind => publish('settings.notice', kind));
   function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
+    if (channel === 'agent.screen') activity?.screen(payload as FlowEvents['agent.screen']);
+    if (['runs.changed', 'run.step', 'runs.capacity', 'settings.changed', 'settings.accessChanged', 'schedules.changed',
+      'agent.screen', 'inbox.changed', 'inbox.publication', 'inbox.command', 'watches.changed', 'chat.changed'].includes(channel)) activity?.schedule();
     const contents = mainWindow?.webContents;
     if (!contents || contents.isDestroyed() || !isUiDocument(contents.getURL())) return;
     const update = events[channel].safeParse(payload);
@@ -122,6 +127,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     redactor,
     deferRetention: true,
     onLine: line => {
+      if (line.event === 'activity.record') activity?.written(line);
+      if (line.source === 'mcp-gateway') activity?.schedule();
       publish('log.append', line);
       if (line.run) publish('run.log', { ...line, run: line.run });
     },
@@ -142,6 +149,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     await finalize([
       [() => config.close(), () => pendingBackup, () => processes?.close(), () => engine?.close(), () => agent?.close()],
       [() => vault.drain(), () => gateway?.close()],
+      [() => activity?.close()],
       [() => logs.log('info', 'core.stop', 'Сеанс завершён')],
       [() => logs.close()],
       [() => storage?.close()],
@@ -258,6 +266,10 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     logs.configure(db.getSettings('data'));
     logs.attachIndex(db.logs);
     logs.log('info', 'storage.ready', 'Базы данных готовы');
+    if (replay) {
+      activity = activityService(db, logs, () => publish('activity.changed', null));
+      await activity.start();
+    }
     const tools = replay ? toolAuthority({
       policy: (role, name) => db.permissions.policy(role, name) ?? defaultPolicy(name),
       sensitive: value => redactor.containsSecret(value),
@@ -287,7 +299,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     }
     if (shutdown.exiting()) return;
     agent = startAgent({ home, logs, publish, redactor, vault, config,
-      watchSession: () => processes?.watchSession(),
+      watchSession: () => processes?.watchSession(), noteMessage: activity?.message,
       conversations: replay ? { history: db.chats, repo: () => db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
         disconnect: () => processes?.closeSessionRuns(),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) } : undefined,
@@ -300,9 +312,10 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       home, logs, vault, ...processes.engine,
       publish: status => publish('engine.changed', status),
     });
-    const handlers = { ...createHandlers(db), ...upkeep.handlers, ...agent.handlers, ...processes.handlers };
+    const handlers = { ...createHandlers(db), ...upkeep.handlers, ...activity?.handlers, ...agent.handlers, ...processes.handlers };
     dailyBackup = setInterval(() => {
       upkeep?.collect();
+      activity?.daily();
       pendingBackup ??= db.backup()
         .catch(() => logs.log('error', 'backup.failed', 'Не удалось создать резервную копию настроек.'))
         .finally(() => { pendingBackup = undefined; });

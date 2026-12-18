@@ -27,13 +27,14 @@ interface Options {
   tools?: ToolAuthority;
   conversations?: ChatServices;
   watchSession?: () => void;
+  noteMessage?: () => void;
   vault: Vault;
   logs: SessionLogger;
   redactor: Redactor;
   publish: <E extends EventChannel>(channel: E, data: FlowEvents[E]) => void;
 }
 
-export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint, tools, conversations, watchSession }: Options) {
+export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint, tools, conversations, watchSession, noteMessage }: Options) {
   const requested = process.env.FLOW_CODEX_MODE;
   const mode = QA_REPLAY ? 'replay' : !app.isPackaged && (requested === 'replay' || requested === 'smoke') ? requested : 'live';
   const smoke = mode === 'smoke';
@@ -332,7 +333,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       if (mode === 'smoke' && safe !== smokePrompt) throw new Error('Допустим только проверочный запрос.');
       if (redactor.containsSecret(safe)) throw new Error('Возможные секретные данные.');
       if (chat.route?.kind === 'process') {
-        routes.dispatch(chat.route, requestId, safe);
+        if (routes.dispatch(chat.route, requestId, safe)) noteMessage?.();
         publish('chat.changed', chat);
         return null;
       }
@@ -340,6 +341,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       questionThread = chat.route?.kind === 'question' ? routes.question(safe) : undefined;
       const policy = memory.forChat();
       if (chat.route?.kind === 'watch' && !routes.claimWatch(requestId, safe)) return null;
+      noteMessage?.();
       chat.busy = true;
       delete chat.error;
       chat.messages = [...chat.messages.slice(-98), { role: 'user', text: safe }];

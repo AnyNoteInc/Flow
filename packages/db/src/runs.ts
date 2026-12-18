@@ -165,7 +165,12 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
       return db.transaction(() => {
         if (get(id).status !== 'running' || steps(id).length >= 100) throw new Error('Step rejected');
         const step = randomUUID();
-        db.prepare('UPDATE runtime.runs SET control_revision=control_revision+1 WHERE id=?').run(id);
+        // Cancellation targets the whole run. Keep it valid while the same slot
+        // moves through read-only graph steps. A new wait, decision or external
+        // action invalidates a command based on the preceding state.
+        if (!['dispatch', 'collect', 'agent', 'compose'].includes(kind)) {
+          db.prepare('UPDATE runtime.runs SET control_revision=control_revision+1 WHERE id=?').run(id);
+        }
         db.prepare(`INSERT INTO runtime.steps (id,run_id,kind,status,started_at,node_id) VALUES (?,?,?,'running',?,?)`)
           .run(step, id, kind, Date.now(), node === undefined ? null : workflowKey.parse(node));
         return activeStep(id)!;

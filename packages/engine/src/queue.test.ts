@@ -558,3 +558,18 @@ it('pauses admissions across a restart, preserves priority, rejects stale change
   expect(phases[0]?.until).toBe(phases[1]?.since);
   expect(phases[1]?.until).toEqual(expect.any(Number));
 });
+
+it('keeps a stop valid during local analysis but invalidates it across a new permission boundary', () => {
+  const run = storage.runs.enqueue('summary', input('info'), 0, { revision: 1, digest: '1'.repeat(64) }).run;
+  storage.runs.claim(1, ['summary']);
+  const revision = storage.runs.detail(run.id).controlRevision;
+  const collect = storage.runs.begin(run.id, 'collect', 'source');
+  storage.runs.complete(collect.id);
+  const agent = storage.runs.begin(run.id, 'agent', 'analyst');
+  expect(storage.runs.detail(run.id).controlRevision).toBe(revision);
+  storage.runs.complete(agent.id);
+  storage.runs.begin(run.id, 'wait', 'wait-for-reply');
+  expect(() => queue.control({ kind: 'cancel', runId: run.id, revision })).toThrow('Stale cancellation');
+  queue.control({ kind: 'cancel', runId: run.id, revision: storage.runs.detail(run.id).controlRevision });
+  expect(storage.runs.get(run.id).status).toBe('cancelled');
+});

@@ -53,6 +53,7 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
       links: [{ ...route, kind: 'run', runId: id }],
     }];
     record();
+    return true;
   }
   function question(text: string) {
     context(chat);

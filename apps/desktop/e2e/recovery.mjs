@@ -47,7 +47,7 @@ test('UI prefers fresh notifications, scopes errors to the matching request and 
       replace('settings.set', delayed);
       let failList = true;
       replace('runs.list', () => failList ? { ok: false } : ok([run]));
-      replace('runs.get', () => failList ? ok({ ...run, steps: [] }) : { ok: false });
+      replace('runs.get', () => failList ? ok({ ...run, controlRevision: 0, steps: [] }) : { ok: false });
       globalThis.switchFailure = () => { failList = false; };
     }, { computer: state.computer, run });
 

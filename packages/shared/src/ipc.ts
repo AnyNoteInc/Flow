@@ -130,15 +130,7 @@ const memoryStatus = z.strictObject({ enabled: z.boolean(), available: z.boolean
 const memoryScope = z.enum(['user', 'repo', 'agent', 'workflow', 'people', 'team']);
 const memoryEntry = z.strictObject({ id, scope: memoryScope, text, source: text });
 
-const activityQuery = z.strictObject({
-  from: z.iso.date(),
-  to: z.iso.date(),
-  who: z.enum(['me', 'agents', 'all']),
-  groupBy: z.enum(['process', 'repo', 'agent', 'channel']).optional(),
-});
-const activityReport = z.strictObject({
-  entries: z.array(z.strictObject({ date: z.iso.date(), group: id, count: z.int().nonnegative() })),
-});
+import { activityQuery, activityReport, dayQuery, dayReport } from './activity.ts';
 
 const logLevel = z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']);
 const logSource = z.strictObject({ id, updatedAt: timestamp.optional(), archived: z.boolean().optional(), kind: z.enum(['session', 'run', 'thread', 'process']) });
@@ -317,6 +309,7 @@ export const requests = {
   'memory.search': { args: z.tuple([text]), result: z.array(memoryEntry) },
   'memory.update': { args: z.tuple([id, text]), result: done },
   'memory.forget': { args: byId, result: done },
+  'activity.day': { args: z.tuple([dayQuery]), result: dayReport },
   'activity.query': { args: z.tuple([activityQuery]), result: activityReport },
   'logs.list': { args: z.tuple([logListFilter.optional()]), result: z.array(logSource) },
   'logs.query': { args: z.tuple([logQuery]), result: z.array(logLine) },
@@ -403,6 +396,7 @@ export const events = {
   'settings.changed': z.strictObject({ group: settingsGroup, patch: settingsValues })
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': z.strictObject({ scope: memoryScope, id }),
+  'activity.changed': done,
   'log.append': logLine,
   'schedules.changed': done,
   'rules.changed': routeRule,
