@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { installedCache, verifiedComputerPlugin } from '@flow/config';
+import { installedCache, verifiedComputerPlugin, verifiedComputerCatalog } from '@flow/config';
 import { marketplaceRoot, replayTransport, stdioTransport } from '@flow/codex-client';
 import { prepareComputerCatalog } from './catalog.js';
 import { createHost } from './host.js';
@@ -33,11 +33,14 @@ const host = createHost({
   prepareComputer: settings.FLOW_CODEX_MODE === 'replay' ? async () => 'computer-use' :
     settings.FLOW_CODEX_MODE === 'live' ? () => prepareComputerCatalog(home) : undefined,
   post: message => port.postMessage(message),
-  transport: () => settings.FLOW_CODEX_MODE === 'replay'
+  disablePlugins: () => settings.FLOW_CODEX_MODE === 'live' &&
+    !![installedCache(home), marketplaceRoot(home)].some(path => lstatSync(path, { throwIfNoEntry: false })) &&
+    !verifiedComputerPlugin(home),
+  verifyPrepared: name => settings.FLOW_CODEX_MODE === 'live' && verifiedComputerCatalog(home) === name,
+  transport: disablePlugins => settings.FLOW_CODEX_MODE === 'replay'
     ? replayTransport(home, version, JSON.parse(readFileSync(join(__dirname, 'replay.json'), 'utf8')))
     : stdioTransport({ home, cwd, binary: settings.FLOW_CODEX_BINARY, profile: settings.HOME,
-      disablePlugins: settings.FLOW_CODEX_MODE === 'smoke' ||
-        ((existsSync(installedCache(home)) || existsSync(marketplaceRoot(home))) && !verifiedComputerPlugin(home)),
+      disablePlugins,
       credentials: settings.FLOW_CODEX_MODE === 'live' ? 'keyring' : 'ephemeral',
       gatewayToken: settings.FLOW_CODEX_MODE === 'live' ? settings.FLOW_GATEWAY_TOKEN : undefined }),
 });

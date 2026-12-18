@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import workflowFixture from './fixtures/workflow.json' with { type: 'json' };
 import { expect, it, vi } from 'vitest';
 import { replayTransport } from '@flow/codex-client';
+import { assertOwnedCatalog } from '../src/catalog.js';
 import { createHost } from '../src/host.js';
 import fixture from './fixtures/chat.json' with { type: 'json' };
 
@@ -83,4 +84,93 @@ it('accepts only a synthetic linked workspace and never falls back to a live tra
     await Promise.all([replay.close(), live.close()]);
     await rm(home, { recursive: true, force: true });
   }
+});
+
+it.each([true, false])('only restarts a restricted server for a freshly verified catalog (%s)', async verified => {
+  const home = process.cwd();
+  const post = vi.fn();
+  const trace: string[] = [];
+  const exits: Array<() => void> = [];
+  let trusted = false;
+  const transport = vi.fn((restricted: boolean) => {
+    const client = replayTransport(home, 'test', fixture);
+    const mode = restricted ? 'restricted' : 'enabled';
+    trace.push(mode + ':open');
+    return {
+      ...client,
+      start(listener: (message: unknown) => void, closed: () => void) {
+        exits.push(closed);
+        client.start(listener, closed);
+      },
+      send(request: object) {
+        const { method } = request as { method: string };
+        trace.push(mode + ':' + method);
+        if (method === 'plugin/install') trusted = true;
+        client.send(request);
+      },
+      async close() { trace.push(mode + ':closed'); await client.close(); },
+    };
+  });
+  const host = createHost({ home, cwd: home, version: 'test', post, transport,
+    disablePlugins: () => !trusted, verifyComputer: () => trusted,
+    prepareComputer: async () => { trace.push('staged'); return 'computer-use'; },
+    verifyPrepared: name => verified && name === 'computer-use',
+  });
+  try {
+    await host.handle({ id: 'status', method: 'status' });
+    await host.handle({ id: 'repair', method: 'computerInstall' });
+    expect(transport).toHaveBeenNthCalledWith(1, true);
+    expect(trace).not.toContain('restricted:plugin/installed');
+    expect(trace).not.toContain('restricted:marketplace/add');
+    if (!verified) {
+      expect(post).toHaveBeenLastCalledWith({ id: 'repair', type: 'fault', code: 'unauthorized' });
+      expect(transport).toHaveBeenCalledOnce();
+      expect(trusted).toBe(false);
+      return;
+    }
+    expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'repair', type: 'computer',
+      plugin: expect.objectContaining({ installed: true, enabled: true, mcpReady: true }) }));
+    expect(transport).toHaveBeenNthCalledWith(2, false);
+    expect(trace.indexOf('restricted:closed')).toBeGreaterThan(trace.indexOf('staged'));
+    expect(trace.indexOf('enabled:open')).toBeGreaterThan(trace.indexOf('restricted:closed'));
+    for (const method of ['marketplace/add', 'plugin/install', 'config/mcpServer/reload']) {
+      expect(trace).toContain('enabled:' + method);
+    }
+    exits[0]!();
+    await host.handle({ id: 'status-2', method: 'computerStatus' });
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'computer' }));
+  } finally { await host.close(); }
+});
+
+it('resets the crash budget after each successful background restart', async () => {
+  const home = process.cwd();
+  const post = vi.fn();
+  const crashes: Array<() => void> = [];
+  const host = createHost({ home, cwd: home, version: 'test', post, restartDelay: 1, transport() {
+    const client = replayTransport(home, 'test', fixture);
+    return { ...client, start(listener, closed) {
+      crashes.push(closed);
+      client.start(listener, closed);
+    } };
+  } });
+  try {
+    await host.handle({ id: 'status', method: 'status' });
+    for (let index = 0; index < 5; index++) {
+      crashes[index]!();
+      await vi.waitFor(() => expect(post.mock.calls.filter(([item]) => item.type === 'restarted')).toHaveLength(index + 1));
+    }
+  } finally { await host.close(); }
+});
+
+it('does not replace an existing catalog without its regular ownership marker', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'flow-catalog-'));
+  try {
+    const marker = join(root, '.flow-catalog');
+    await expect(assertOwnedCatalog(root)).rejects.toMatchObject({ code: 'unauthorized' });
+    await writeFile(marker, 'unknown');
+    await expect(assertOwnedCatalog(root)).rejects.toMatchObject({ code: 'unauthorized' });
+    await writeFile(marker, 'computer-use');
+    await expect(assertOwnedCatalog(root)).resolves.toBeUndefined();
+  } finally { await rm(root, { recursive: true, force: true }); }
 });

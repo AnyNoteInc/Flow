@@ -9,7 +9,9 @@ export interface HostOptions {
   cwd: string;
   home: string;
   version: string;
-  transport: () => Transport;
+  transport: (disablePlugins: boolean) => Transport;
+  disablePlugins?: () => boolean;
+  verifyPrepared?: (name: ComputerPluginName) => boolean;
   smoke?: boolean;
   workflowFixture?: unknown;
   verifyComputer?: () => boolean;
@@ -24,37 +26,96 @@ export function createHost(options: HostOptions) {
   let closing = false;
   let retry: NodeJS.Timeout | undefined;
   let failures = 0;
+  let restricted = false;
+  let changingPlugin = false;
   const send = (message: HostMessage) => options.post(hostMessage.parse(message));
 
-  function connect() {
+  function connect(prepared?: ComputerPluginName): Promise<CodexSession> {
     if (closing) throw new CodexError('offline');
     if (connection) return connection;
     clearTimeout(retry);
-    const session = new CodexSession(options.transport(), {
-      smoke: options.smoke, cwd: options.cwd, home: options.home, version: options.version,
-      onAccount: status => send({ type: 'account', ...status }),
-      onExit() {
-        if (closing) return;
-        connection = undefined;
-        void session.close();
-        send({ type: 'fault', code: 'offline' });
-        if (++failures > 3) return;
-        retry = setTimeout(() => {
-          void Promise.resolve().then(connect).then(async client => {
-            const status = await client.account();
-            send({ type: 'restarted' });
-            send({ type: 'account', ...status });
-          }).catch(() => {});
-        }, options.restartDelay ?? (500 * 2 ** (failures - 1)));
-      },
-    });
-    const pending = session.initialize().then(() => session).catch(async error => {
+    const pending: Promise<CodexSession> = Promise.resolve().then(open).catch(error => {
       if (connection === pending) connection = undefined;
-      await session.close();
       throw error;
     });
     connection = pending;
     return pending;
+
+    async function open() {
+      if (closing || connection !== pending) throw new CodexError('offline');
+      if (prepared && !options.verifyPrepared?.(prepared)) throw new CodexError('unauthorized');
+      restricted = !!options.smoke || (!prepared && !!options.disablePlugins?.());
+      const session = new CodexSession(options.transport(restricted), {
+        smoke: options.smoke, cwd: options.cwd, home: options.home, version: options.version,
+        onAccount: status => {
+          if (!closing && connection === pending) send({ type: 'account', ...status });
+        },
+        onExit() {
+          if (closing || connection !== pending) return;
+          connection = undefined;
+          void pending.then(client => client.close()).catch(() => {});
+          send({ type: 'fault', code: 'offline' });
+          if (++failures > 3) return;
+          retry = setTimeout(() => {
+            void Promise.resolve().then(async () => {
+              const next = connect();
+              const client = await next;
+              const status = await client.account();
+              if (closing || connection !== next) return;
+              failures = 0;
+              send({ type: 'restarted' });
+              send({ type: 'account', ...status });
+            }).catch(() => {});
+          }, options.restartDelay ?? (500 * 2 ** (failures - 1)));
+        },
+      });
+      try {
+        await session.initialize();
+        return session;
+      } catch (error) {
+        await session.close();
+        throw error;
+      }
+    }
+  }
+
+  async function changePlugin(method: 'computerInstall' | 'computerReload') {
+    if (!options.prepareComputer || !options.verifyComputer || options.smoke) throw new CodexError('unauthorized');
+    if (changingPlugin) throw new CodexError('busy');
+    changingPlugin = true;
+    let replacement: Promise<CodexSession> | undefined;
+    try {
+      const previous = connect();
+      let client = await previous;
+      let prepared: ComputerPluginName | undefined;
+      if (restricted) {
+        if (method !== 'computerInstall') throw new CodexError('unauthorized');
+        const owner = await client.authorizePluginChange();
+        prepared = await options.prepareComputer();
+        if (closing || connection !== previous || owner !== await client.authorizePluginChange()) {
+          throw new CodexError('unauthorized');
+        }
+        connection = undefined;
+        await client.close();
+        // The disabled CLI switches cannot be changed by reloading MCP.
+        // Recheck the signed catalog and cache immediately before the new spawn.
+        replacement = connect(prepared);
+        client = await replacement;
+        if (owner !== await client.authorizePluginChange()) throw new CodexError('unauthorized');
+        send({ type: 'restarted' });
+      }
+      const name = prepared;
+      return await client.computerUse({
+        action: method === 'computerReload' ? 'reload' : 'install',
+        prepare: name ? async () => name : options.prepareComputer, verify: options.verifyComputer,
+      });
+    } catch (error) {
+      if (replacement && replacement === connection) {
+        connection = undefined;
+        await replacement.then(client => client.close()).catch(() => {});
+      }
+      throw error;
+    } finally { changingPlugin = false; }
   }
 
   function workingDirectory(run: string) {
@@ -140,6 +201,10 @@ export function createHost(options: HostOptions) {
         await active.close();
         return send({ id, type: 'ok' });
       }
+      if (request.method === 'computerInstall' || request.method === 'computerReload') {
+        return send({ id, type: 'computer', plugin: await changePlugin(request.method) });
+      }
+      if (changingPlugin) throw new CodexError('busy');
       const client = await connect();
       switch (request.method) {
         case 'computerStatus':
@@ -148,13 +213,6 @@ export function createHost(options: HostOptions) {
             installed: false, enabled: false, blocked: false, mcpReady: false,
           } });
           return send({ id, type: 'computer', plugin: await client.computerUse() });
-        case 'computerReload':
-        case 'computerInstall':
-          if (!options.prepareComputer || !options.verifyComputer) throw new CodexError('unauthorized');
-          return send({ id, type: 'computer', plugin: await client.computerUse({
-            action: request.method === 'computerReload' ? 'reload' : 'install',
-            prepare: options.prepareComputer, verify: options.verifyComputer,
-          }) });
         case 'login': {
           if (request.auth === 'apiKey' && (options.smoke || !request.apiKey)) throw new CodexError('unauthorized');
           const url = await client.login(request.auth === 'apiKey' ? request.apiKey : undefined);

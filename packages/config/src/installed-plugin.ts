@@ -49,7 +49,7 @@ export function catalogEntry(name: ComputerPluginName) {
     policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' } };
 }
 
-export function verifiedComputerPlugin(codex: string): ComputerPluginName | undefined {
+function verifyComputerFiles(codex: string, prepared: boolean): ComputerPluginName | undefined {
   if (process.platform !== 'darwin') return;
   try {
     const root = exactChild(codex, '.tmp/bundled-marketplaces/openai-bundled');
@@ -59,20 +59,39 @@ export function verifiedComputerPlugin(codex: string): ComputerPluginName | unde
     const expected = { name: 'openai-bundled', plugins: [catalogEntry(name)] };
     if (!isDeepStrictEqual(JSON.parse(ordinaryFile(file).toString('utf8')), expected)) return;
     const copy = exactChild(root, 'plugins/' + name);
-    const cache = exactChild(codex, 'plugins/cache/openai-bundled/' + name);
-    const versions = readdirSync(directory(cache));
-    const version = versions[0];
-    if (versions.length !== 1 || !version) return;
+    for (const parent of ['plugins', 'plugins/cache']) {
+      const entry = lstatSync(join(codex, parent), { throwIfNoEntry: false });
+      if (entry && !entry.isDirectory()) return;
+    }
+    const uninstalled = prepared && !lstatSync(installedCache(codex), { throwIfNoEntry: false });
+    let cache: string | undefined;
+    let version: string | undefined;
+    if (!uninstalled) {
+      cache = exactChild(codex, 'plugins/cache/openai-bundled/' + name);
+      const versions = readdirSync(directory(cache));
+      version = versions[0];
+      if (versions.length !== 1 || !version) return;
+    }
     for (const bundle of desktopBundles) {
       try {
         if (realpathSync(bundle) !== bundle) continue;
         const source = exactChild(bundle, 'Contents/Resources/plugins/openai-bundled/plugins/' + name);
         const descriptor = JSON.parse(ordinaryFile(exactChild(source, '.codex-plugin/plugin.json')).toString('utf8'));
-        if (descriptor.name !== name || descriptor.version !== version) continue;
+        if (descriptor.name !== name || !descriptor.version || (version && descriptor.version !== version)) continue;
         execFileSync('/usr/bin/codesign', ['--verify', '--strict', '--requirement=' + desktopRequirement, bundle],
           { timeout: 15_000, stdio: 'ignore', env: { PATH: '/usr/bin:/bin' } });
-        if (samePluginTree(source, copy) && samePluginTree(source, join(cache, version))) return name;
+        if (samePluginTree(source, copy) && (uninstalled || (cache && version && samePluginTree(source, join(cache, version))))) return name;
       } catch { /* Try the other approved desktop application. */ }
     }
   } catch { /* Missing or unverifiable registration. Never activate it. */ }
+}
+
+export function verifiedComputerPlugin(codex: string) {
+  return verifyComputerFiles(codex, false);
+}
+
+// The only cache-free exception is for a user-requested install, immediately
+// after verifying and staging the marketplace from the signed application.
+export function verifiedComputerCatalog(codex: string) {
+  return verifyComputerFiles(codex, true);
 }

@@ -45,6 +45,21 @@ export async function signedCatalog() {
   throw new CodexError('unauthorized');
 }
 
+const marker = '.flow-catalog';
+
+export async function assertOwnedCatalog(root: string) {
+  try {
+    const entry = await lstat(root);
+    if (!entry.isDirectory()) throw new CodexError('unauthorized');
+    const path = join(root, marker);
+    const metadata = await lstat(path);
+    if (!metadata.isFile() || metadata.nlink !== 1 || metadata.size > 64 ||
+        !['unified-computer-use', 'computer-use'].includes(await readFile(path, 'utf8'))) {
+      throw new CodexError('unauthorized');
+    }
+  } catch { throw new CodexError('unauthorized'); }
+}
+
 // Called only by the user-initiated installer. Never write into the desktop app,
 // its plugin cache, or the user's own Codex configuration.
 export async function prepareComputerCatalog(home: string): Promise<ComputerPluginName> {
@@ -58,9 +73,7 @@ export async function prepareComputerCatalog(home: string): Promise<ComputerPlug
   const existing = await lstat(root).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
   });
-  const marker = '.flow-catalog';
-  if (existing && (!existing.isDirectory() || !(await lstat(join(root, marker))).isFile() ||
-      !['unified-computer-use', 'computer-use'].includes(await readFile(join(root, marker), 'utf8')))) throw new CodexError('unauthorized');
+  if (existing) await assertOwnedCatalog(root);
 
   const stage = await mkdtemp(join(parent, '.flow-staging-'));
   try {

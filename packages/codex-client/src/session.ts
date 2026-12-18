@@ -116,20 +116,23 @@ export class CodexSession {
     this.invalidate(true);
   }
 
+  async authorizePluginChange() {
+    if (this.options.smoke) throw new CodexError('unauthorized');
+    const status = await this.account();
+    if (status.method !== 'chatgpt' || status.reset) throw new CodexError('unauthorized');
+    if (this.active.size || this.starting.size) throw new CodexError('busy');
+    return status.owner;
+  }
+
   async computerUse(command?: ComputerAction) {
     if (this.options.smoke) throw new CodexError('unauthorized');
     if (!command) return inspectComputerUse(this.rpc, this.options.home, this.options.cwd);
-    const check = async () => {
-      const status = await this.account();
-      if (status.method !== 'chatgpt' || status.reset) throw new CodexError('unauthorized');
-    };
-    await check();
-    if (this.active.size || this.starting.size) throw new CodexError('busy');
+    await this.authorizePluginChange();
     return installComputerUse(this.rpc, this.options.home, {
       ...command,
       prepare: async () => {
         const name = await command.prepare();
-        await check();
+        await this.authorizePluginChange();
         return name;
       },
     }, this.options.cwd);
