@@ -2,6 +2,7 @@ import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool
 import { serverDecision, serverDirectory } from './trust.ts';
 import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
 import { mailCard, mailDecision, mailState } from './mail.ts';
+import { teamList, teamAction, material } from './packages.ts';
 import { memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
 import { presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
@@ -318,6 +319,9 @@ export const requests = {
   'mcp.setPermission': { args: z.tuple([editExternalPermission]), result: toolMatrix },
   'inbox.tools': { args: z.tuple([memorySession]), result: z.array(toolCard).max(80) },
   'inbox.decideTool': { args: z.tuple([toolChoice]), result: done },
+  'packages.list': { args: z.tuple([memorySession.extend({ project: workflowKey.optional() })]), result: teamList },
+  'packages.decide': { args: z.tuple([teamAction]), result: teamList },
+  'packages.draft': { args: z.tuple([memorySession.extend({ project: workflowKey.optional(), item: material })]), result: versionedWorkflow },
   'memory.codex.status': { args: none, result: memoryStatus },
   'memory.codex.setForThread': { args: z.tuple([id, z.boolean()]), result: done },
   'memory.codex.reset': { args: none, result: done },

@@ -476,6 +476,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   };
   return {
     handlers, tools,
+    stageWorkflow(graph: Parameters<ReturnType<typeof drafts>['save']>[0]['graph']) {
+      if (drafts().files.ids().includes(graph.id)) throw new Error('Existing workflow file');
+      return saved(drafts().save({ graph, expected: null }, { by: 'file', tool: 'import' }));
+    },
     watchSession() { if (!shuttingDown) watches?.session(); },
     targets(): ChatRouteOption[] {
       if (!catalog || !deploy || shuttingDown) return [];

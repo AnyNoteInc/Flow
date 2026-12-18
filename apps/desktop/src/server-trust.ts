@@ -6,6 +6,7 @@ import {
   secretRef, serverCard, serverDirectory, serverSnapshot, type ServerCard, type ServerDecision, type UpstreamAction,
   type ServerSnapshot, type SourceIssue,
 } from '@flow/shared';
+import type { TeamPackages } from './team-packages';
 import type { Handlers } from './gateway';
 
 export interface Discovery {
@@ -20,7 +21,7 @@ function declaration(input: ServerSource, integrity?: string) {
   const { flow } = value;
   const options = {
     name, origin, requested: value.enabled_tools ?? null, disabled: value.disabled_tools ?? [],
-    ask: flow?.ask ?? [], roles: flow?.agents ?? [], projects: flow?.projects ?? [], workflows: flow?.workflows ?? [],
+    ask: flow?.ask ?? [], roles: flow?.agents ?? [], projects: origin.kind === 'repo' ? [origin.key] : flow?.projects ?? [], workflows: flow?.workflows ?? [],
     credentials: flow?.token,
   };
   if ('url' in value) {
@@ -38,7 +39,7 @@ function strings(value: unknown): string[] {
 }
 
 export function serverTrust(home: string, db: Storage, owner: (generation?: number) => string | undefined,
-  redactor: Redactor, changed: () => void, connector?: Discovery) {
+  redactor: Redactor, changed: () => void, connector?: Discovery, teams?: Pick<TeamPackages, 'servers'>) {
   const root = pinnedDirectory(home);
   const calls = new Map<AbortController, () => void>();
   function recheck() {
@@ -52,11 +53,29 @@ export function serverTrust(home: string, db: Storage, owner: (generation?: numb
     const store = db.confirmations(user, 'mcp');
     const sources = readServerSources(home, redactor.containsSecret, { kind: 'user' }, root);
     const errors: SourceIssue[] = [...sources.errors];
+    if (teams) {
+      const library = teams.servers(user);
+      const names = new Set(sources.entries.map(item => item.name));
+      errors.push(...library.errors);
+      // Keep project overrides ahead of broader aliases even near the hard
+      // server limit. An unrelated syntax error suspends lower layers without
+      // revoking approvals for their intact, versioned declarations.
+      const preferred = [
+        ...library.entries.filter(entry => entry.origin.kind === 'repo'),
+        ...sources.entries,
+        ...library.entries.filter(entry => entry.origin.kind === 'team' && !names.has(entry.name)),
+      ];
+      for (const entry of preferred.slice(64))
+        errors.push({ path: entry.path, line: 1, retained: false, message: 'В профиле доступно до 64 серверов.' });
+      sources.entries = preferred.slice(0, 64);
+    }
+
     const valid: { path: string; digest: string; server: ServerSnapshot; usable: boolean }[] = [];
     for (const source of sources.entries) {
       const { path, name } = source;
       try {
-        if (sources.entries.filter(row => row.name === name).length !== 1) throw new Error('Duplicate server');
+        if (sources.entries.filter(row => row.name === name && (source.origin.kind === 'repo'
+          ? row.origin.kind === 'repo' && row.origin.key === source.origin.key : row.origin.kind !== 'repo')).length !== 1) throw new Error('Duplicate server');
         const server = declaration(source, integrity);
         if (strings(server).some(value => redactor.containsSecret(secretRef.safeParse(value).success ? value.slice(9, -1) : value))) throw new Error('Unsafe fields');
         const usable = demoEndpoint(server) &&
@@ -76,12 +95,12 @@ export function serverTrust(home: string, db: Storage, owner: (generation?: numb
       const entry = store.read(path)!;
       const known = server.requested ?? entry.inventory;
       const tools = known?.filter(tool => !server.disabled.includes(tool)) ?? [];
-      const status = !usable || (known && (!tools.length || !tools.every(supportedTool))) ? 'unsupported' :
+      const status = server.origin.kind === 'team' && sources.errors.length ? 'offline' : !usable || (known && (!tools.length || !tools.every(supportedTool))) ? 'unsupported' :
         !known ? 'unknown' : entry.approved ? 'approved' : entry.revoked ? 'revoked' : 'pending';
       return serverCard.parse({ ...entry.ref, status, server, tools });
     });
     for (const error of errors) error.retained = !!store.read(error.path);
-    return serverDirectory.parse({ items, errors });
+    return serverDirectory.parse({ items, errors: errors.slice(0, 128) });
   }
   function current(generation: number) {
     const user = owner(generation);

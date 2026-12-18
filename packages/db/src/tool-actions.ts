@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  digest, externalToolName, toolCard, toolPolicy, toolReview, toolRole, type ToolCard, type ToolPolicy, type ToolReview, type ToolRole,
+  digest, sourceKey, externalToolName, toolCard, toolPolicy, toolReview, toolRole, type ToolCard, type ToolPolicy, type ToolReview, type ToolRole,
 } from '@flow/shared';
 
 const reviewRecord = toolReview.pick({ id: true, threadId: true, runId: true }).extend({ role: toolRole, digest }).strip();
@@ -9,19 +9,24 @@ const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const fingerprint = (item: ToolReview) => hash(JSON.stringify(toolReview.parse(item)));
 
 export function toolActions(db: Database.Database, mode: string) {
-  function resolve(account: string, domain: string, role?: ToolRole) {
+  function resolve(account: string, domain: string, role?: ToolRole, path?: string) {
     const owner = hash(digest.parse(account) + mode);
-    const scope = 'peer:' + owner + ':' + (role ? toolRole.parse(role) : 'domain');
+    const partition = path && role ? hash(owner + '/' + sourceKey.parse(path)) : owner;
+    const scope = 'peer:' + partition + ':' + (role ? toolRole.parse(role) : 'domain');
     const key = role ? externalToolName.parse(domain) : hash(domain);
     return { scope, key };
   }
-  function policy(user: string, target: string, role?: ToolRole) {
-    const { scope, key } = resolve(user, target, role);
+  function policy(user: string, target: string, role?: ToolRole, path?: string): ToolPolicy | undefined {
+    const { scope, key } = resolve(user, target, role, path);
     const row = db.prepare('SELECT policy FROM permissions WHERE scope=? AND target=?').pluck().get(scope, key);
-    return row === undefined ? undefined : toolPolicy.parse(row);
+    if (row !== undefined) return toolPolicy.parse(row);
+    if (path && role) {
+      const previous = policy(user, target, role);
+      return previous === 'allow' ? undefined : previous;
+    }
   }
-  function set(user: string, epoch: number, target: string, value: ToolPolicy, role?: ToolRole) {
-    const { scope, key } = resolve(user, target, role);
+  function set(user: string, epoch: number, target: string, value: ToolPolicy, role?: ToolRole, path?: string) {
+    const { scope, key } = resolve(user, target, role, path);
     db.transaction(() => {
       if (db.prepare('SELECT epoch FROM access_revision WHERE id=1').pluck().get() !== epoch) throw new Error('Stale access');
       db.prepare(`INSERT INTO permissions(scope,target,policy) VALUES(?,?,?)

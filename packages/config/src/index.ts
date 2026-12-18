@@ -86,23 +86,27 @@ export function createConfigService(home: string, onChange: () => void, sensitiv
   let closed = false;
 
   const watcher = watch(home, {
-    depth: 2,
+    depth: 8,
     followSymlinks: false,
     ignoreInitial: true,
     ignored: path => {
       const [root, name, file] = relative(home, path).split(sep);
       if (!root || root === 'AGENTS.md') return false;
       if (!sources.includes(root) || name?.startsWith('.')) return true;
-      return !!file && (root !== 'skills' || (!['skill.md', 'scripts'].includes(file.toLowerCase())));
+      if (root === 'packages') return !!file && !['agents', 'mcp', 'workflows', 'skills'].includes(file);
+      return !!file && (root !== 'skills' || !['skill.md', 'scripts', 'assets', 'references'].includes(file.toLowerCase()));
     },
   });
 
-  function scheduleScan() {
+  let inspectLayers = false;
+  function scheduleScan(_event?: string, path?: string) {
+    if (path && ['packages', 'skills', 'agents'].includes(relative(home, path).split(sep)[0]!)) inspectLayers = true;
     if (closed) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       const next = scan(home, current.active);
-      if (isDeepStrictEqual(current, next)) return;
+      if (!inspectLayers && isDeepStrictEqual(current, next)) return;
+      inspectLayers = false;
       current = next;
       onChange();
     }, 100);
@@ -145,3 +149,5 @@ export { settingsDirectory, writeGroupExport } from './group-export.js';
 export * from './training-project.js';
 
 export * from './server-sources.js';
+
+export * from './layers.js';

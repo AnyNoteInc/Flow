@@ -4,6 +4,7 @@ import { Accessibility, AlertCircle, ArrowUpRight, CheckCircle2, CircleDashed, D
 import { Button, Card, Chip } from '@flow/design-system'
 import type { ComputerUseStatus } from '@flow/shared'
 import { CodexAccount, type AccountControl } from './chat'
+import { TeamSettings } from './team-settings'
 import { McpServers } from './mcp-servers'
 import { ConfigPanel } from './config'
 import './connections.css'
@@ -153,12 +154,17 @@ function Computer({ account }: AccountControl) {
 }
 
 export function Connections(props: AccountControl) {
+  const [open, show] = useState(false)
   return <>
     <div className="connection-grid">
       <CodexAccount {...props} />
       <Computer {...props} />
     </div>
     <McpServers />
+    <details className="preference-note" onToggle={event => show(event.currentTarget.open)}>
+      <summary>Наборы команды</summary>
+      {open && <TeamSettings />}
+    </details>
     <ConfigPanel />
   </>
 }

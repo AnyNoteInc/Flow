@@ -199,3 +199,18 @@ it('revokes in-flight calls before the gateway can dispatch a delayed tools/call
   await expect(request).rejects.toThrow();
   expect(called).not.toHaveBeenCalled();
 });
+
+it('keeps repository overrides ahead of global aliases at the server limit', () => {
+  for (let i = 0; i < 63; i++) writeFileSync(join(home, 'mcp/s' + i + '.toml'), declared.replaceAll('docs', 's' + i));
+  const repo = { name: 'docs', path: 'repo/catalog-api/mcp/docs.toml',
+    origin: { kind: 'repo' as const, key: 'catalog-api' }, fingerprint: digest,
+    value: { url: 'https://catalog.invalid/mcp', enabled_tools: ['search'], flow: { agents: ['analyst'] } } };
+  const instance = serverTrust(home, db, () => user, createRedactor(), vi.fn(), { integrity: digest, discover },
+    { servers: () => ({ entries: [repo], errors: [] }) });
+  try {
+    const { items, errors } = instance.scan(user);
+    expect(items).toHaveLength(64);
+    expect(items[0]).toMatchObject({ path: repo.path, server: { projects: ['catalog-api'] } });
+    expect(errors).toHaveLength(1);
+  } finally { instance.close(); }
+});

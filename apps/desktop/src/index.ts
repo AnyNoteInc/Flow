@@ -5,6 +5,7 @@ import { serverTrust, type ServerTrust } from './server-trust';
 import { projectWorkspaces, type ProjectWorkspaces } from './project-workspaces';
 import { prepareWorkspace } from '@flow/engine';
 import { maintenance } from './maintenance';
+import { teamPackages, type TeamPackages } from './team-packages';
 import { processMemories } from './process-memory';
 import { localProject } from './access';
 import { preferences, systemPreferences } from './preferences';
@@ -88,6 +89,7 @@ function startEnrollment(vault: Vault) {
 function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>, bindings: string) {
   let storage: Storage | undefined;
   let servers: ServerTrust | undefined;
+  let teams: TeamPackages | undefined;
   let external: ExternalTools | undefined;
   let projects: ProjectWorkspaces | undefined;
   let processes: Awaited<ReturnType<typeof createProcesses>> | undefined;
@@ -125,6 +127,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     const owner = agent?.owner();
     if (!owner || !servers) return report;
     const confirmed = new Set(servers.scan(owner).items.filter(item => item.status === 'approved').map(item => item.path));
+    for (const team of teams?.collect(owner).teams ?? [])
+      if (!team.damaged && team.state === 'approved') confirmed.add('packages/' + team.name);
     report.pending = report.pending.filter(path => !confirmed.has(path));
     report.loaded.push(...confirmed);
     report.loaded.sort();
@@ -334,12 +338,20 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         disconnect: () => processes?.closeSessionRuns(),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) } : undefined,
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint });
+    if (replay) teams = teamPackages(home, db, agent.owner, redactor, () => {
+      servers?.refresh();
+      processes?.profilesChanged();
+      publish('config.changed', configReport());
+    }, graph => {
+      if (!processes) throw new Error('Workflows not ready');
+      return processes.stageWorkflow(graph);
+    });
     if (replay) servers = serverTrust(home, db, agent.owner, redactor, () => {
       tools?.refresh();
       external?.refresh();
       publish('mcp.changed', null);
       publish('config.changed', configReport());
-    }, gateway?.endpoint ? serverPeer(gateway.upstream, redactor, trainingSecrets) : undefined);
+    }, gateway?.endpoint ? serverPeer(gateway.upstream, redactor, trainingSecrets) : undefined, teams);
     if (servers) external = externalTools({
       home, db, servers, owner: agent.owner, redactor,
       current: subject => !!agent?.activeSubject(subject) && !!gateway?.available() && !shutdown.exiting(),
@@ -362,7 +374,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       home, logs, vault, ...processes.engine,
       publish: status => publish('engine.changed', status),
     });
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...upkeep.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...upkeep.handlers, ...teams?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     dailyBackup = setInterval(() => {
       upkeep?.collect();
       activity?.daily();

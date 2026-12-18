@@ -10,7 +10,7 @@ export const sourceOrigin = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('team'), key: workflowKey }),
   z.strictObject({ kind: z.literal('repo'), key: workflowKey }),
 ]);
-export const sourceKey = z.string().max(180).regex(/^[a-z0-9_-]+(?:\/[a-z0-9_-]+)*(?:\.[a-z]+)?$/i)
+export const sourceKey = z.string().max(180).regex(/^[a-z0-9_-]+(?:\/[a-z0-9_-]+)*(?:\.[a-z0-9_-]+)*$/i)
   .refine(path => path.split('/').every(part => !credentialLiteral(part)));
 export const sourceRef = z.strictObject({ path: sourceKey, revision: z.int().positive(), digest });
 export const sourceIssue = z.strictObject({

@@ -40,7 +40,8 @@ export function externalTools(options: Options) {
     const domain = server.transport === 'https' ? new URL(server.target).origin : 'stdio/' + server.target;
     const domainPolicy = db.toolActions.policy(actor, domain) ?? 'allow';
     const requiresReview = server.ask.includes(tool) || tool !== 'search';
-    const selected = db.toolActions.policy(actor, name, role) ?? (requiresReview ? 'ask' : 'allow');
+    const policy = db.toolActions.policy(actor, name, role, path);
+    const selected = requiresReview && policy !== 'deny' ? 'ask' : policy ?? 'allow';
     const denied = role === 'assistant' || (role === 'chat' && !!(server.projects.length || server.workflows.length)) ||
       domainPolicy === 'deny' || !server.roles.includes(role) || !card.tools.includes(tool) || selected === 'deny';
     return { path, revision, digest, role, tool, name, domain, selected, domainPolicy, requiresReview,
@@ -60,7 +61,7 @@ export function externalTools(options: Options) {
     if (input.change.kind === 'domain') db.toolActions.set(actor, input.epoch, item.domain, input.change.policy);
     else {
       if (input.change.policy === 'allow' && item.requiresReview) throw new ToolRefusal('denied');
-      db.toolActions.set(actor, input.epoch, item.name, input.change.policy, item.role);
+      db.toolActions.set(actor, input.epoch, item.name, input.change.policy, item.role, item.path);
     }
     permissionsChanged();
     refresh();
@@ -74,12 +75,18 @@ export function externalTools(options: Options) {
     return authorizedStep(home, db, subject).graph.project;
   }
 
+  function selected(cards: ServerCard[], project?: string) {
+    const overrides = new Set(cards.filter(card => card.server.origin.kind === 'repo' &&
+      card.server.origin.key === project).map(card => card.server.name));
+    return cards.filter(card => card.server.origin.kind === 'repo' ?
+      card.server.origin.key === project : !overrides.has(card.server.name));
+  }
   function policy(subject: ToolSubject, card: ServerCard, name: string) {
     const actor = subject.account;
     if (!actor || db.runs.mode !== 'replay' || actor !== owner() || !current(subject)) return 'deny';
-    const currentCard = servers.scan(actor).items.find(row => row.path === card.path);
-    if (!currentCard || currentCard.status !== 'approved' || !isDeepStrictEqual(currentCard, card)) return 'deny';
     const id = project(subject);
+    const currentCard = selected(servers.scan(actor).items, id).find(row => row.path === card.path);
+    if (!currentCard || currentCard.status !== 'approved' || !isDeepStrictEqual(currentCard, card)) return 'deny';
     if ((card.server.projects.length && (!id || !card.server.projects.includes(id))) ||
       (card.server.workflows.length && (!subject.workflowId || !card.server.workflows.includes(subject.workflowId)))) return 'deny';
     return entry(actor, card, subject.role, name).effective;
@@ -135,7 +142,7 @@ export function externalTools(options: Options) {
   function operations(subject: ToolSubject): ExternalOperation[] {
     if (!subject.account || subject.area || !current(subject) || subject.account !== owner()) return [];
     const actor = subject.account;
-    return servers.scan(actor).items.filter(item => item.status === 'approved').flatMap(card =>
+    return selected(servers.scan(actor).items, project(subject)).filter(item => item.status === 'approved').flatMap(card =>
       card.tools.map(tool => {
         const info = manifests.find(item => item.name === tool)!;
         const allowed = () => policy(subject, card, tool);

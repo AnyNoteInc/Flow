@@ -11,6 +11,7 @@ import { createDeliveryStore, type AuthorizeDelivery } from './delivery.js';
 import { createInboxStore } from './inbox.js';
 import { commandStore } from './commands.js';
 import { toolActions } from './tool-actions.js';
+import { teamPackages } from './packages.js';
 import { confirmations } from './confirmations.js';
 import { repositoryStore } from './repositories.js';
 import { accessStore } from './access.js';
@@ -132,6 +133,7 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
         audit.run(Date.now(), 'user', action, group, '[]');
       },
       toolActions: toolActions(flow, mode),
+      packages: (owner: string) => teamPackages(flow, mode, owner),
       confirmations: (owner: string, kind: Parameters<typeof confirmations>[3]) => confirmations(flow, mode, owner, kind),
       mail: mailReviews(flow, runs), memory: processMemoryStore(flow, mode), chats: conversationStore(flow, mode),
       watchRequests: watchProposals(flow, mode, () => publications.rights('watch')),

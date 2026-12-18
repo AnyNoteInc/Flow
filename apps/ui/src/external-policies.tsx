@@ -73,7 +73,7 @@ function ToolPermissions({ generation }: { generation: number }) {
         {toolRole.options.map(key => <option value={key} key={key}>{serverRoles[key]}</option>)}
       </select>
     </div>
-    {rows.map(item => <label key={item.name} className="preference-row">
+    {rows.map(item => <label key={item.path + item.name} className="preference-row">
       <span><code>{item.name}</code><small>{item.path} · Версия {item.revision}</small>
         <Chip>{result[item.effective]}</Chip></span>
       <select aria-label={item.name} disabled={busy || role === 'assistant'} value={item.selected}

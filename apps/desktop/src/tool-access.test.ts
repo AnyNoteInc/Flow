@@ -207,3 +207,15 @@ it('never sends a recorded billing query to a catalog server with the same alias
   }
   expect(call).not.toHaveBeenCalled();
 });
+
+it('isolates policies for two origins sharing one alias and preserves older prohibitions', async () => {
+  const name = toolAlias('docs', 'search');
+  db.toolActions.set(owner, db.access.epoch(), name, 'deny', 'analyst');
+  expect(db.toolActions.policy(owner, name, 'analyst', 'mcp/docs.toml')).toBe('deny');
+  db.toolActions.set(owner, db.access.epoch(), name, 'allow', 'analyst', 'repo/catalog-api/mcp/docs.toml');
+  expect(db.toolActions.policy(owner, name, 'analyst', 'repo/catalog-api/mcp/docs.toml')).toBe('allow');
+  expect(db.toolActions.policy(owner, name, 'analyst', 'mcp/docs.toml')).toBe('deny');
+  db.toolActions.set(owner, db.access.epoch(), name, 'ask', 'analyst', 'mcp/docs.toml');
+  expect(db.toolActions.policy(owner, name, 'analyst', 'mcp/docs.toml')).toBe('ask');
+  expect(db.toolActions.policy(owner, name, 'analyst', 'repo/catalog-api/mcp/docs.toml')).toBe('allow');
+});
