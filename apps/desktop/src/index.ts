@@ -1,4 +1,5 @@
 import { activityService } from './activity';
+import { projectWorkspaces, type ProjectWorkspaces } from './project-workspaces';
 import { prepareWorkspace } from '@flow/engine';
 import { maintenance } from './maintenance';
 import { processMemories } from './process-memory';
@@ -83,6 +84,7 @@ function startEnrollment(vault: Vault) {
 
 function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>, bindings: string) {
   let storage: Storage | undefined;
+  let projects: ProjectWorkspaces | undefined;
   let processes: Awaited<ReturnType<typeof createProcesses>> | undefined;
   let engine: ReturnType<typeof startEngine> | undefined;
   let agent: ReturnType<typeof startAgent> | undefined;
@@ -149,7 +151,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     await upkeep?.drain();
     await finalize([
       [() => config.close(), () => pendingBackup, () => processes?.close(), () => engine?.close(), () => agent?.close()],
-      [() => vault.drain(), () => gateway?.close()],
+      [() => projects?.close(), () => vault.drain(), () => gateway?.close()],
       [() => activity?.close()],
       [() => logs.log('info', 'core.stop', 'Сеанс завершён')],
       [() => logs.close()],
@@ -180,6 +182,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           const target = engine;
           const next = args[1].slots;
           await processes.resize(next, () => target.resize(next, () => db.setSettings(...args)));
+          projects?.resize();
         } else db.setSettings(...args);
         if (args[0] === 'watches') processes?.configureSources();
         if (args[0] === 'codex' && args[1].presets) processes?.profilesChanged();
@@ -252,7 +255,11 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     });
     storage = db;
     if (shutdown.exiting()) return;
-    if (replay) await prepareWorkspace(home, db.getSettings('data').workspace ?? 'workspace');
+    if (replay) {
+      await prepareWorkspace(home, db.getSettings('data').workspace ?? 'workspace');
+      projects = projectWorkspaces(home, db);
+      projects.recover();
+    }
     upkeep = maintenance(home, db, replay, async () => {
       if (shutdown.exiting() || !mainWindow) return false;
       const { response } = await dialog.showMessageBox(mainWindow, {

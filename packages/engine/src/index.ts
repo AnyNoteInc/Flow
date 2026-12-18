@@ -20,3 +20,5 @@ export * from './deploy.js';
 export * from './inspect.js';
 
 export * from './editor.js';
+
+export * from './project-tree.js';

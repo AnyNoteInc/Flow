@@ -18,6 +18,7 @@ interface LibraryOptions {
   sensitive(value: string): boolean;
   project(key: string): boolean;
   teams?(): Map<string, string>;
+  teamContent?(key: string, text: string | null): boolean;
   index: {
     bound(): boolean;
     rebuild(documents: MemoryDocument[]): void;
@@ -76,6 +77,7 @@ export function memoryLibrary(options: LibraryOptions) {
     const scope = memoryScope.parse(raw);
     const path = file(scope);
     const data = read(path);
+    if (scope.kind === 'team' && options.teamContent && !options.teamContent(scope.key, data)) throw new Error('Unverified team memory');
     const parsed = parseMarkdown(scope, data);
     if (parsed.document.entries.some(entry => options.sensitive(JSON.stringify(entry)) || options.sensitive(entry.text))) throw new Error('Unsafe note');
     return { ...parsed, path, data };

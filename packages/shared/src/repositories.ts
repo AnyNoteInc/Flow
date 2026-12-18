@@ -46,3 +46,18 @@ export type RepositoryRecord = z.infer<typeof repositoryRecord>;
 export type RepositoryTarget = z.infer<typeof repositoryTarget>;
 export type RepositoryRegistry = z.infer<typeof repositoryRegistry>;
 export type RepositorySave = z.infer<typeof repositorySave>;
+
+
+// Core-only identities. Neither a path nor an inode comes from the renderer.
+export const repositoryCommit = z.string().regex(/^[0-9a-f]{40}$/);
+export const rootDigest = z.string().regex(/^[0-9a-f]{64}$/);
+export const repositoryBinding = z.strictObject({
+  id: workflowKey, workspace: workspaceLocation, source: repositoryConfig.shape.source,
+  identity: rootDigest, metadata: rootDigest, commit: repositoryCommit,
+});
+export const repositorySlot = z.strictObject({
+  id: workflowKey, revision: z.int().positive(), run: z.uuid(), workspace: workspaceLocation,
+  commit: repositoryCommit, identity: rootDigest,
+});
+export type RepositoryBinding = z.infer<typeof repositoryBinding>;
+export type RepositorySlot = z.infer<typeof repositorySlot>;

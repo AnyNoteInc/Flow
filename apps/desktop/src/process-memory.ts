@@ -8,6 +8,8 @@ import {
 } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
+import { trainingFiles } from '@flow/config';
+import { checkedRoot } from './project-workspaces';
 import { localProject } from './access';
 import type { Handlers } from './gateway';
 
@@ -24,7 +26,19 @@ function emptyLibrary(home: string) {
 export function processMemories(home: string, db: Storage, account: Account, redactor: Redactor, logs: Pick<SessionLogger, 'query'>, changed: () => void) {
   let active: ReturnType<typeof create> | undefined;
   const sensitive = (text: string) => redactor.containsSecret(text);
-  const project = (key: string) => key === localProject.id && db.access.repo(key);
+  function project(key: string) {
+    if (key === localProject.id) return db.access.repo(key);
+    const item = db.repos.get(key);
+    return !!item && !!checkedRoot(home, db, item);
+  }
+  function teams() {
+    const teams = new Map<string, string>();
+    for (const item of db.repos.list()) {
+      const available = checkedRoot(home, db, item);
+      if (available) teams.set(item.id, available.root);
+    }
+    return teams;
+  }
   function allowed(scope: MemoryScope) {
     return scope.kind !== 'repo' && scope.kind !== 'team' || project(scope.key);
   }
@@ -36,10 +50,11 @@ export function processMemories(home: string, db: Storage, account: Account, red
     if (!index.bound() && emptyLibrary(home)) index.claim();
     if (!index.bound()) throw new Error('Память принадлежит другому профилю.');
     const current = () => account.owner() === owner;
-    const library = memoryLibrary({ home, index, current, sensitive, project });
-    // Until a checkout exists a team proposal is a first-file MR draft.
+    const library = memoryLibrary({ home, index, current, sensitive, project, teams,
+      teamContent: (key, data) => trainingFiles(key)['.flow/memory.md'] === data });
+    // The legacy three-file question example has no .flow directory.
     function snapshot(scope: MemoryScope) {
-      if (scope.kind === 'team' && allowed(scope)) return { scope, entries: [], revision: null };
+      if (scope.kind === 'team' && scope.key === localProject.id && allowed(scope)) return { scope, entries: [], revision: null };
       return library.snapshot(scope);
     }
     function apply(card: MemoryCard): MemoryOutcome {
@@ -165,9 +180,11 @@ export function processMemories(home: string, db: Storage, account: Account, red
     const owner = account.owner();
     const sessionId = account.sessionId();
     const rights = db.access.epoch();
+    const run = db.runs.get(runId);
+    const registered = db.repos.get(run.event.project);
+    if (registered && !checkedRoot(home, db, registered)) throw new Error('Project unavailable');
     if (!sessionId || !owner || !db.memory(owner).bound()) return work();
     const flow = session();
-    const run = db.runs.get(runId);
     if (run.event.source === 'chat') db.chats.input(runId, owner);
     const repo = run.workflowId === 'mail-digest' && run.event.project === 'mail' ? undefined : run.workflowId === 'sentry-fix' ? localProject.id : run.event.project;
     if (repo && !project(repo)) return work();
