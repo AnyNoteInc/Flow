@@ -123,6 +123,13 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
   });
   const catalog = replay ? workflowCatalog(home, db.graphs, redactor) : undefined;
+  function reconcileFiles(notify = false) {
+    if (!catalog || shuttingDown) return;
+    try {
+      for (const item of catalog.list()) if (notify) publish('workflows.changed', item);
+    } catch { logs.log('warn', 'workflow.scan.failed', 'Не удалось прочитать каталог процессов'); }
+  }
+  reconcileFiles();
   function drafts() {
     if (!catalog || shuttingDown) throw new Error('Drafts unavailable');
     return catalog;
@@ -201,7 +208,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   return {
     handlers,
     resize: queue.resize,
-    configChanged() { if (!shuttingDown && automated) void template.refresh(); },
+    configChanged() {
+      reconcileFiles(true);
+      if (!shuttingDown && automated) void template.refresh();
+    },
     screenClosed() {
       const run = playback.heldBy();
       if (run && !shuttingDown && db.runs.get(run).status === 'running') queue.cancel(run);

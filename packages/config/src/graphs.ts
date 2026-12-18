@@ -62,7 +62,7 @@ export function graphFiles(home: string) {
     return sha(bytes);
   }
   return {
-    read, write,
+    read, write, draftHash: (id: string) => contents(target(id, true))?.hash,
     ids() {
       check();
       const names = readdirSync(root).flatMap(file => {

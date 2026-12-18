@@ -28,24 +28,33 @@ export function workflowCatalog(home: string, history: Storage['graphs'], redact
         history.rebuild(published);
       } else if (source || approved) conflict = true;
     } catch { conflict = true; }
-    const raw = files.read(id);
+    let raw: ReturnType<typeof files.read>;
+    let damagedDraft: string | undefined;
+    try { raw = files.read(id); }
+    catch {
+      // A malformed regular file can be restored only against its exact bytes.
+      // Unsafe links and replacement directories still fail this second check.
+      damagedDraft = files.draftHash(id);
+      if (!damagedDraft) throw new Error('Changed draft');
+    }
     let draft: VersionedWorkflow | null = null;
+    if (raw) safe(raw.graph);
+    history.reconcile(id, raw);
     if (raw) {
-      safe(raw.graph);
       const latest = history.latest(id);
       draft = latest && latest.digest === raw.digest ? version(id, latest.revision) :
         history.remember({ graph: raw.graph, revision: Math.max(latest?.revision ?? 0, approved?.revision ?? 0) + 1,
           digest: raw.digest }, { by: 'file', tool: 'import' });
     }
-    const record = workflowRecord.parse({ id, published, applied: approved, draft, conflict, changes: history.history(id) });
-    return { record, hash: raw?.hash ?? null };
+    const record = workflowRecord.parse({ id, published, applied: approved, draft, conflict, damagedDraft, changes: history.history(id) });
+    return { record, hash: raw?.hash ?? damagedDraft ?? null };
   }
   function get(id: string) { return read(id).record; }
-  function save(raw: { graph: WorkflowDocument; expected: GraphRevision | null }, actor: WorkflowActor = { by: 'user', tool: 'edit' }) {
+  function save(raw: { graph: WorkflowDocument; expected: GraphRevision | null }, actor: WorkflowActor = { by: 'user', tool: 'edit' }, damaged?: string) {
     const { graph, expected } = saveDraftInput.parse(raw);
     safe(graph);
     const { record, hash } = read(graph.id);
-    if (!sameRevision(expected, record.draft) || record.applied?.status === 'archived') throw new Error('Stale draft');
+    if (record.damagedDraft !== damaged || !sameRevision(expected, record.draft) || record.applied?.status === 'archived') throw new Error('Stale draft');
     const digest = graphDigest(graph);
     if (record.draft?.digest === digest) return record.draft;
     const revision = Math.max(record.changes[0]?.revision ?? 0, record.applied?.revision ?? 0) + 1;
@@ -53,18 +62,18 @@ export function workflowCatalog(home: string, history: Storage['graphs'], redact
   }
   function summary(id: string): WorkflowSummary {
     try {
-      const { draft, published, applied, conflict } = get(id);
+      const { draft, published, applied, conflict, damagedDraft } = get(id);
       return { id, name: draft?.graph.name ?? published?.graph.name ?? id, draft: !!draft && !sameRevision(draft, applied),
-        state: conflict ? 'invalid' : applied?.status === 'active' ? 'active' : 'offline' };
+        state: conflict || damagedDraft || !(draft || published) ? 'invalid' : applied?.status === 'active' ? 'active' : 'offline' };
     } catch { return { id, name: id, draft: false, state: 'invalid' }; }
   }
   return {
     files, get, version, save, summary,
-    list: () => files.ids().map(summary),
-    restore({ id, revision, expected }: { id: string; revision: number; expected: GraphRevision | null },
+    list: () => [...new Set([...files.ids(), ...history.ids()])].sort().map(summary),
+    restore({ id, revision, expected, damagedDraft }: { id: string; revision: number; expected: GraphRevision | null; damagedDraft?: string },
       actor: WorkflowActor = { by: 'user', tool: 'restore' }) {
       const source = version(id, revision);
-      return save({ graph: source.graph, expected }, actor);
+      return save({ graph: source.graph, expected }, actor, damagedDraft);
     },
   };
 }

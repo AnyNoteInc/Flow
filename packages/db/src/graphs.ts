@@ -49,14 +49,39 @@ export function graphHistory(db: Database.Database, mode: ExecutionMode) {
   }
   return {
     applied, latest, history, get,
+    ids() {
+      const prefix = 'workflows/' + mode + '/';
+      const known = db.prepare<[string], string>('SELECT DISTINCT workflow_id FROM runtime.workflow_changes WHERE mode=?').pluck().all(mode);
+      const paths = db.prepare<[string], string>('SELECT path FROM config_index WHERE path LIKE ?').pluck().all(prefix + '%.json');
+      return [...known, ...paths.map(path => path.slice(prefix.length, -5))].filter(id => editableWorkflowId.safeParse(id).success);
+    },
     remember(item: VersionedWorkflow, actor: WorkflowActor, persist?: () => void) {
+      const { graph, revision, digest } = versionedWorkflow.parse(item);
+      const id = graph.id;
+      const last = Math.max(latest(id)?.revision ?? 0, applied(id)?.revision ?? 0);
+      if (revision !== last + 1) throw new Error('Concurrent version');
+      if (persist) {
+        // Commit intent separately: a successful rename can outlive a failed
+        // SQLite commit. Only the exact file can reconcile this author.
+        db.prepare('INSERT INTO runtime.workflow_writes VALUES(?,?,?,?,?)')
+          .run(mode, id, revision, digest, JSON.stringify(workflowActor.parse(actor)));
+        persist();
+      }
       return db.transaction(() => {
-        const id = item.graph.id;
-        const last = Math.max(latest(id)?.revision ?? 0, applied(id)?.revision ?? 0);
-        if (item.revision !== last + 1) throw new Error('Concurrent version');
         const stored = record(item, actor);
-        persist?.();
+        if (persist) db.prepare('DELETE FROM runtime.workflow_writes WHERE mode=? AND workflow_id=?').run(mode, id);
         return stored;
+      }).immediate();
+    },
+    reconcile(id: string, file?: { graph: VersionedWorkflow['graph']; digest: string; hash: string }) {
+      const row = db.prepare<[string, string], { revision: number; digest: string; author: string }>(
+        'SELECT revision,digest,author FROM runtime.workflow_writes WHERE mode=? AND workflow_id=?').get(mode, id);
+      if (!row) return;
+      db.transaction(() => {
+        if (file?.graph.id === id && row.digest === file.digest && row.digest === file.hash) {
+          record({ graph: file.graph, digest: row.digest, revision: row.revision }, workflowActor.parse(JSON.parse(row.author)));
+        }
+        db.prepare('DELETE FROM runtime.workflow_writes WHERE mode=? AND workflow_id=?').run(mode, id);
       }).immediate();
     },
     rebuild(item: VersionedWorkflow) {

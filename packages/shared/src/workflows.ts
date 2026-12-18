@@ -105,10 +105,10 @@ export const workflowChange = graphRevision.extend({ actor: workflowActor, time:
 export const workflowRecord = z.strictObject({
   id: editableWorkflowId, draft: versionedWorkflow.nullable(), published: versionedWorkflow.nullable(),
   applied: appliedVersion.nullable(), changes: z.array(workflowChange).max(100),
-  conflict: z.boolean(),
+  conflict: z.boolean(), damagedDraft: digest.optional(),
 });
 export const revisionRef = z.strictObject({ id: editableWorkflowId, revision: z.int().positive() });
-export const restoreDraft = revisionRef.extend({ expected: graphRevision.nullable() });
+export const restoreDraft = revisionRef.extend({ expected: graphRevision.nullable(), damagedDraft: digest.optional() });
 export type WorkflowRecord = z.infer<typeof workflowRecord>;
 export type WorkflowChange = z.infer<typeof workflowChange>;
 

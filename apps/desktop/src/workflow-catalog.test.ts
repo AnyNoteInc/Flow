@@ -86,3 +86,40 @@ it('does not persist a protected literal in a document or its change history', (
   expect(catalog.list()).toEqual([]);
   expect(db.graphs.history(id)).toEqual([]);
 });
+
+
+it('lists deleted drafts and permits restoring a broken regular file only after confirming its current hash', async () => {
+  catalog.save({ graph, expected: null });
+  db.close();
+  writeFileSync(file, '{');
+  await open();
+  const { damagedDraft, changes } = catalog.get(id);
+  expect(damagedDraft).toHaveLength(64);
+  expect(changes).toHaveLength(1);
+  expect(() => catalog.save({ graph, expected: null })).toThrow();
+  writeFileSync(file, '{{');
+  expect(() => catalog.restore({ id, revision: 1, expected: null, damagedDraft })).toThrow();
+  expect(catalog.restore({ id, revision: 1, expected: null, damagedDraft: catalog.get(id).damagedDraft }).revision).toBe(2);
+  unlinkSync(file);
+  expect(catalog.list()[0]).toMatchObject({ id, state: 'invalid' });
+  expect(catalog.restore({ id, revision: 1, expected: null }).revision).toBe(3);
+});
+
+
+it('reconciles an interrupted write only if the on-disk bytes match the recorded intent', async () => {
+  const { graphDigest } = await import('@flow/config');
+  const actor = { by: 'thread' as const, tool: 'update', origin: crypto.randomUUID() };
+  const first = { graph, revision: 1, digest: graphDigest(graph) };
+  expect(() => db.graphs.remember(first, actor, () => {
+    catalog.files.write(graph, true, null);
+    throw new Error('After rename');
+  })).toThrow('After rename');
+  db.close();
+  await open();
+  expect(catalog.get(id).changes[0]).toMatchObject({ actor, revision: 1, digest: first.digest });
+  const next = { ...graph, name: 'Другая версия' };
+  expect(() => db.graphs.remember({ graph: next, revision: 2, digest: graphDigest(next) }, actor,
+    () => { throw new Error('Before rename'); })).toThrow('Before rename');
+  writeFileSync(file, JSON.stringify({ ...graph, name: 'Ручная правка' }));
+  expect(catalog.get(id).changes[0]?.actor.by).toBe('file');
+});

@@ -1505,6 +1505,9 @@
                 },
                 "conflict": {
                   "type": "boolean"
+                },
+                "damagedDraft": {
+                  "$ref": "#/$defs/__schema67"
                 }
               },
               "required": [
@@ -1585,6 +1588,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "damagedDraft": {
+                      "$ref": "#/$defs/__schema67"
                     }
                   },
                   "required": [
