@@ -1,7 +1,7 @@
 import { firstDate } from './schedules';
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  digest, graphAgentAnswer, graphOperation, sameRevision, workflowDocument, type GraphAgentAnswer, type GraphAgentTask,
+  digest, graphAgentAnswer, graphOperation, sameRevision, workflowDocument, type ReplyOutcome, type GraphAgentAnswer, type GraphAgentTask,
   type GraphNode, type GraphRevision, type NodeRequest, type VersionedWorkflow, type WorkflowDocument,
   type WorkflowTestFailure, type WorkflowValidation,
 } from '@flow/shared';
@@ -31,7 +31,8 @@ export function summaryFixture(transcript: string) {
     const message = nodes.at(-1);
     if (project !== recorded.event.project || source?.type !== 'collect' || source.parameters.source !== recorded.event.source ||
       source.parameters.connection !== 'sentry' || message?.type !== 'draft' || message.parameters.channel !== recorded.channel ||
-      nodes.some(node => node.type === 'wait') || (trigger.kind === 'event' &&
+      nodes.some((node, i) => node.type === 'wait' && (i !== nodes.length - 2 || node.parameters.source !== 'gitlab' ||
+        node.parameters.target !== 'mr-17')) || (trigger.kind === 'event' &&
         (trigger.source !== recorded.event.source || trigger.event !== recorded.event.type)))
       return { ok: false, reason: 'missingFixture' };
     return { ok: true, fixture };
@@ -52,7 +53,7 @@ export function localSummary(agent: GraphAgent, message?: string) {
   let channel: string | undefined;
   // The receiver offers only local drafts. Never construct an outbound connector.
   const drafts: Array<{ channel: string; body: string }> = [];
-  async function apply(node: GraphNode, signal: AbortSignal) {
+  async function apply(node: GraphNode, signal: AbortSignal, response?: ReplyOutcome) {
     signal.throwIfAborted();
     if (node.type === 'collect') {
       if (node.parameters.connection !== 'sentry' || node.parameters.source !== 'sentry' || events) throw new TestFailure('missingFixture');
@@ -73,11 +74,13 @@ export function localSummary(agent: GraphAgent, message?: string) {
         return { model: answer.model, threadId: answer.threadId, summary };
       } catch { throw new TestFailure('agent'); }
     }
+    if (node.type === 'wait' && summary) return { summary: 'Ожидание ответа в MR' };
     if (node.type !== 'draft' || !summary || node.parameters.channel !== recorded.channel || drafts.length)
       throw new TestFailure('unexpectedStep');
     channel = node.parameters.channel;
-    drafts.push({ channel, body: summary });
-    return { summary: 'Подготовлен черновик для #' + channel };
+    const prefix = response === 'timeout' ? 'Напоминание об ответе на MR !17' : response === 'reply' ? 'Ответ на MR !17 получен' : '';
+    drafts.push({ channel, body: prefix ? prefix + '\n' + summary : summary });
+    return { summary: (prefix ? prefix + ' · Черновик для #' : 'Подготовлен черновик для #') + channel };
   }
   function result() {
     if (!events || !summary || !channel || drafts.length !== 1) throw new TestFailure('unexpectedStep');

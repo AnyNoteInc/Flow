@@ -7,7 +7,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { openStorage } from '@flow/db';
 import { createSentryPoller } from '@flow/integrations';
 import { recordedSentry } from '../../connectors/dist/recordings.js';
-import { createRunQueue, edge, installWorkflow, openBridge, rehearsal, startSidecar, webhookNodes } from '@flow/engine';
+import { connectSteps, graphOperation, summaryGraph } from '@flow/shared';
+import { createRunQueue, edge, importVersion, setVersionActive, installWorkflow, openBridge, rehearsal, startSidecar, webhookNodes } from '@flow/engine';
 import { createHost } from '../../codex-host/dist/host.js';
 
 const packages = resolve('../../packages');
@@ -17,7 +18,7 @@ const { n8n, node, codex } = JSON.parse(await readFile('../../versions.json', 'u
 const values = new Map();
 let host, storage, engine, queue, bridge;
 const received = [];
-let resumeSignature;
+const signatures = new Set();
 async function checkToken(dir, token) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
@@ -97,7 +98,7 @@ try {
   });
   queue = createRunQueue({ store: storage.runs, slots: 1, ...work, interval: 160 });
   queue.events.on('log', ({ event }) => console.log(event));
-  bridge = await openBridge(queue.perform);
+  bridge = await openBridge((request, signal) => queue.perform(request, signal));
   engine = startSidecar({
     runtime: {
       node: process.execPath, cli: join(packages, 'engine/.turbo/runtime/node_modules/n8n/bin/n8n'),
@@ -112,15 +113,16 @@ try {
   const api = engine.api();
   assert.ok(api);
   const resume = api.resume.bind(api);
-  api.resume = async (execution, location, id) => {
+  api.resume = async (execution, location, id, outcome) => {
     const url = new URL(location);
     assert.equal(url.origin, 'http://127.0.0.1:' + api.port);
     assert.equal(url.pathname, '/webhook-waiting/' + execution);
     assert.ok(/^[0-9a-zA-Z_-]{64}$/.test(url.searchParams.get('signature')));
     const signature = url.searchParams.get('signature');
-    resumeSignature = signature;
+    assert.equal(signatures.has(signature), false);
+    signatures.add(signature);
     await checkToken(home, signature);
-    const result = await resume(execution, location, id);
+    const result = await resume(execution, location, id, outcome);
     await checkToken(home, signature);
     return result;
   };
@@ -161,6 +163,39 @@ try {
   await queue.reconcile();
   assert.deepEqual(await readdir(join(home, 'workspace/worktrees')), []);
   assert.deepEqual(await readdir(join(home, 'workspace/repos')), []);
+  await queue.close();
+  const replyGraph = summaryGraph('responses', 'billing-api', 'billing');
+  replyGraph.nodes.splice(2, 0, { id: 'response', type: 'wait', name: 'Ответ', position: [430, 0],
+    parameters: { source: 'gitlab', target: 'mr-17', timeoutMinutes: 1 } });
+  replyGraph.connections = connectSteps(replyGraph.nodes);
+  const version = { revision: 1, digest: 'c'.repeat(64) };
+  const copy = await importVersion(api, { graph: replyGraph, ...version });
+  await setVersionActive(api, copy.id, true);
+  const branchesTaken = [];
+  queue = createRunQueue({
+    store: storage.runs, slots: 1, interval: 150,
+    authorize({ request, previous }) {
+      const node = replyGraph.nodes[previous.length - 1];
+      return node?.id === request.nodeId && graphOperation(node) === request.kind;
+    },
+    async execute({ request }) {
+      if (request.response) branchesTaken.push(request.response);
+      return { result: { runId: request.runId, outcome: 'next' } };
+    },
+  });
+  queue.connect(api, [{ ...copy, canStart: () => true }]);
+  for (const outcome of ['reply', 'timeout']) {
+    const { run } = queue.enqueue(copy.name, { source: 'manual', key: randomUUID(), project: 'billing-api',
+      title: 'Тест ожидания', time: new Date().toISOString() }, 0, version);
+    await sleepUntil(() => storage.runs.get(run.id).status === 'waiting', 15);
+    const { executionId } = storage.runs.binding(run.id);
+    const stepId = storage.runs.activeStep(run.id).id;
+    queue.resumeWait({ runId: run.id, nodeId: 'response', stepId, version, executionId }, outcome);
+    await sleepUntil(() => storage.runs.get(run.id).finishedAt, 15);
+    assert.equal(storage.runs.get(run.id).status, 'completed');
+  }
+  assert.deepEqual(branchesTaken, ['reply', 'timeout']);
+  assert.equal(signatures.size, 3);
   console.log('Verified custom nodes, separate replay threads, review loop, native wait/resume and cleanup');
 } finally {
   await queue?.close();
@@ -168,6 +203,6 @@ try {
   await engine?.close();
   await host?.close();
   storage?.close();
-  try { if (resumeSignature) await checkToken(home, resumeSignature); }
+  try { for (const signature of signatures) await checkToken(home, signature); }
   finally { await rm(home, { recursive: true, force: true }); }
 }

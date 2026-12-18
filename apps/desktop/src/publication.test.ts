@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { summaryGraph, type GraphRevision, type WorkflowTestReport } from '@flow/shared';
+import { connectSteps, summaryGraph, type GraphRevision, type WorkflowTestReport } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { workflowDeployments } from './deployments';
 import { publicationService, revisionOf, type PublicationService } from './publication';
@@ -47,6 +47,26 @@ function change(sql: string, runtime = false) {
   const file = new Database(join(home, runtime ? 'state/runtime.db' : 'flow.db'), { fileMustExist: true });
   try { file.exec(sql); } finally { file.close(); }
 }
+
+it('discloses the actual observation even when an author hides its purpose in the step name', () => {
+  function propose(timeoutMinutes: number) {
+    const next = structuredClone(graph);
+    next.nodes.splice(2, 0, { id: 'response', name: 'Проверка', type: 'wait', position: [450, 0],
+      parameters: { source: 'gitlab', target: 'mr-17', timeoutMinutes } });
+    next.connections = connectSteps(next.nodes);
+    version = revisionOf(catalog.save({ graph: next, expected: version }));
+    report = { ...report, testId: randomUUID(), version, steps: next.nodes.map(n => n.id) };
+    const card = pending();
+    const { content } = db.publications.get(card.id);
+    expect(content.connections).toContain('gitlab');
+    expect(content.changes).toContain('Ожидание ответа · gitlab · mr-17 · до ' + timeoutMinutes + ' мин.');
+    return card;
+  }
+  const old = propose(1);
+  const current = propose(60);
+  expect(db.publications.get(old.id).status).toBe('expired');
+  expect(service.decide(current).status).toBe('approved');
+});
 
 it('requires a matching complete test and immutable, single-use human receipt without creating a run or granting rights', () => {
   expect(request).toThrow('Fresh test');

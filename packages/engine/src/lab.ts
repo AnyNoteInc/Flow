@@ -57,20 +57,25 @@ export async function withLab<T>(runtime: Runtime, root: string, signal: AbortSi
 
 // Project a strict domain graph into a fresh execution plan. No names, expressions,
 // secrets, instructions, URLs or credential references become executable n8n input.
-export function graphNodes(value: WorkflowDocument) {
+export function graphNodes(value: WorkflowDocument, preview = false) {
   return workflowDocument.parse(value).nodes.map((step, index) => ({
-    id: step.id, name: 'Step ' + (index + 1), type: 'CUSTOM.flowStep', typeVersion: 1,
-    position: step.position, parameters: { operation: graphOperation(step) },
+    id: step.id, name: 'Step ' + (index + 1), type: step.type === 'wait' ? 'CUSTOM.flowWait' : 'CUSTOM.flowStep', typeVersion: 1,
+    position: step.position, parameters: { operation: preview && step.type === 'wait' ? 'preview' : graphOperation(step) },
   }));
 }
-export function linearConnections(nodes: { name: string }[]) {
-  return Object.fromEntries(nodes.slice(1).map((next, i) => [nodes[i]!.name, edge(next.name)]));
+export function linearConnections(nodes: { name: string; type: string }[]) {
+  return Object.fromEntries(nodes.slice(1).map((next, i) => {
+    const source = nodes[i]!;
+    const links = edge(next.name);
+    if (source.type === 'CUSTOM.flowWait') links.main.push(...edge(next.name).main);
+    return [source.name, links];
+  }));
 }
 export function draftGraph(graph: WorkflowDocument) {
   const nodes = [
     { id: randomUUID(), name: 'Receive', type: 'n8n-nodes-base.webhook', typeVersion: 2, position: [-250, 0],
       webhookId: randomUUID(), parameters: { httpMethod: 'POST', path: randomUUID(), responseMode: 'onReceived' } },
-    ...graphNodes(graph),
+    ...graphNodes(graph, true),
   ];
   return { name: 'Flow test', nodes, connections: linearConnections(nodes), settings: { executionOrder: 'v1' } };
 }

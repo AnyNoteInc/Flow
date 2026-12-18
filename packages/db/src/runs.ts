@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
   sameRevision, graphRevision, graphStep, workflowKey, executionId, incomingEvent, runDetail, runId, runPriority, runStep, runSummary, workflowId,
-  type GraphRevision, type ExecutionMode, type ProcessEvent, type RunStep, type RunSummary, type StepKind, type WorkflowId,
+  type ReplyOutcome, type GraphRevision, type ExecutionMode, type ProcessEvent, type RunStep, type RunSummary, type StepKind, type WorkflowId,
 } from '@flow/shared';
 
 export interface RunOrigin { id: string; retryOf?: string; sourceEventId?: string }
@@ -156,9 +156,17 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
     wait(id: string) {
       return db.transaction(() => {
         const step = activeStep(id);
-        if ((step?.kind !== 'approval' && step?.kind !== 'permission') || step.status !== 'running') throw new Error('Missing approval step');
+        if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'wait') || step.status !== 'running') throw new Error('Missing approval step');
         setStatus(id, 'running', 'waiting');
         return setStep(step.id, 'waiting');
+      }).immediate();
+    },
+    resolveWait(id: string, stepId: string, outcome: ReplyOutcome) {
+      return db.transaction(() => {
+        const step = activeStep(id);
+        if (step?.kind !== 'wait' || step.id !== stepId || step.status !== 'waiting') throw new Error('Stale reply');
+        setStatus(id, 'waiting', 'queued');
+        return setStep(step.id, 'completed', { summary: outcome === 'reply' ? 'Получен ответ в MR' : 'Срок истёк без ответа' });
       }).immediate();
     },
     resume(id: string) {

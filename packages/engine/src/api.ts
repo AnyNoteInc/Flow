@@ -1,3 +1,4 @@
+import type { ReplyOutcome } from '@flow/shared';
 import { loopback } from './loopback.js';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -194,12 +195,12 @@ export class N8nApi {
     return decode(await this.#send(method, '/api/v1/' + path, { 'x-n8n-api-key': this.#apiKey }, data));
   }
 
-  async resume(execution: string, location: string, runId: string) {
+  async resume(execution: string, location: string, runId: string, outcome?: ReplyOutcome) {
     const url = new URL(location);
     if (!/^[1-9][0-9]{0,18}$/.test(execution) || url.origin !== this.#origin || url.username || url.password ||
         url.pathname !== '/webhook-waiting/' + execution || url.hash ||
         !/^\?signature=[0-9a-f]{64}$/.test(url.search)) throw new Error('Invalid resume URL');
-    const response = await this.#send('POST', url.pathname + url.search, {}, { runId }, 20_000);
+    const response = await this.#send('POST', url.pathname + url.search, {}, { runId, response: outcome }, 20_000);
     // The built-in waiting endpoint may acknowledge with plain text. Reconcile its
     // outcome from execution history instead of treating an empty reply as a failure.
     await response.body?.cancel();

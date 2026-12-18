@@ -437,3 +437,43 @@ it('refuses to attach the same agent thread to two different runs', async () => 
   expect(() => storage.runs.complete(second.id, { threadId: one.id })).toThrow('another run');
   storage.runs.complete(second.id, { threadId: two.id });
 });
+
+it('binds a reply to one pause, checks branch, and reacquires capacity before resuming', async () => {
+  await queue.close();
+  const store = storage.runs;
+  queue = createRunQueue({
+    slots: 1, store, interval: 60_000, authorize: () => true,
+    execute: async ({ run }) => ({ result: { runId: run.id, outcome: 'next' } }),
+  });
+  const version = { revision: 3, digest: 'a'.repeat(64) };
+  queue.connect(client, [{ name: 'summary', id: 'workflow1', path: 'flow-test', version, canStart: () => true }]);
+  const runId = queue.enqueue('summary', input('first'), 0, version).run.id;
+  const other = queue.enqueue('summary', input('other'), 0, version).run.id;
+  const resumeUrl = 'http://127.0.0.1:4234/webhook-waiting/1?signature=' + '0'.repeat(64);
+  const payload = { runId, nodeId: 'response', executionId: '1', kind: 'wait' as const };
+  await expect(queue.perform({ ...payload, preview: true })).rejects.toThrow();
+  await expect(queue.perform({ ...payload, resumeUrl, preview: true })).rejects.toThrow();
+  await queue.perform({ ...payload, resumeUrl });
+  const ref = { ...payload, version, stepId: store.activeStep(runId)!.id };
+  expect(() => queue.resumeWait(ref, 'reply')).toThrow();
+  status = 'waiting';
+  await queue.reconcile();
+  expect(store.get(other).status).toBe('running');
+  expect(() => queue.resume(runId)).toThrow();
+  for (const change of [{ executionId: '2' }, { stepId: 'stale' }, { nodeId: 'other' }, { runId: other },
+    { version: { ...version, revision: 4 } }]) expect(() => queue.resumeWait({ ...ref, ...change }, 'timeout')).toThrow();
+  queue.resumeWait(ref, 'reply');
+  expect(() => queue.resumeWait(ref, 'timeout')).toThrow();
+  expect(store.get(runId).status).toBe('queued');
+  expect(client.resume).not.toHaveBeenCalled();
+  status = 'success';
+  await queue.reconcile();
+  await queue.reconcile();
+  expect(client.resume).toHaveBeenCalledExactlyOnceWith('1', resumeUrl, runId, 'reply');
+  const compose = { runId, nodeId: 'compose', executionId: '1', kind: 'compose' as const };
+  await expect(queue.perform(compose)).rejects.toThrow();
+  await expect(queue.perform({ ...compose, response: 'timeout' })).rejects.toThrow();
+  await queue.perform({ ...compose, response: 'reply' });
+  expect(() => queue.resumeWait(ref, 'reply')).toThrow();
+  expect(JSON.stringify(store.detail(runId))).not.toContain('signature');
+});

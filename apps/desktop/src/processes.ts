@@ -95,9 +95,13 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   });
   const catalog = replay ? workflowCatalog(home, db.graphs, redactor) : undefined;
   const sessions = sessionRuns();
+  let watches: ReturnType<typeof watchService> | undefined = undefined;
   const graph = graphRuns(catalog, graphAgent, ({ id, event }) => {
     if (event.source === 'watch') sessions.owner(id);
     if (event.source === 'chat') return db.chats.input(id, sessions.owner(id));
+  }, (ctx, node) => {
+    if (!watches) throw new Error('Watch unavailable');
+    watches.waits.register(ctx, node);
   });
   const queue = createRunQueue({
     store: db.runs, slots, redactor, recoveryIds: work.recoveryIds,
@@ -109,6 +113,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const power = keepRunsAwake(powerSaveBlocker, () => logs.log('warn', 'power.failed', 'Не удалось изменить запрет сна'));
   queue.events.on('changed', event => {
     if (event.finishedAt) sessions.finish(event.id);
+    watches?.waits.changed(event);
     power.changed(event);
     publish('runs.changed', event);
     if (event.status === 'waiting') {
@@ -225,7 +230,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     return result;
   }
   const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved, acceptedDraft);
-  const watches = replay && catalog && deploy ? watchService(db, account, publish, logs, redactor, catalog, deploy, sessions.start) : undefined;
+  watches = replay && catalog && deploy ? watchService(db, account, publish, logs, redactor, catalog, deploy, sessions.start, queue) : undefined;
   const routing = commands && deploy && catalog && eventRouting({
     db, redactor, commands, queue, deploy, catalog, observe: watches?.engine.observe, builtinReady: () => !shuttingDown && automated &&
       ['active', 'lastValid'].includes(template.summary().state), notify: item => publish('inbox.command', item),
@@ -403,7 +408,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         return [{ kind: 'process' as const, id, version: { revision, digest }, name: graph.name }];
       });
     },
-    closeSessionRuns() { sessions.revoke(queue.cancel); },
+    closeSessionRuns() { if (!shuttingDown) { watches?.waits.revoke(); sessions.revoke(queue.cancel); } },
     dispatchMessage({ id, version }: Pick<ChatRouteOption, 'id' | 'version'>, runId: string, current: () => string | undefined) {
       const source = catalog?.get(id).published;
       if (shuttingDown || !current() || !deploy || !source || !sameRevision(source, version) ||

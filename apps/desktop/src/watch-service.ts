@@ -1,3 +1,5 @@
+import type { RunQueue } from '@flow/engine';
+import { replyWaits, type ReplyWaits } from './reply-wait';
 import type { SessionStart } from './session-runs';
 import { watchDecisions } from './watch-decisions';
 import { observationTools } from './watch-tools';
@@ -28,23 +30,28 @@ function available(item: WatchDefinition) {
 }
 
 export function watchService(db: Storage, account: WatchAccount, publish: Publish, logs: SessionLogger, redactor: Redactor,
-  catalog: WorkflowCatalog, deploy: WorkflowDeployments, start: SessionStart) {
+  catalog: WorkflowCatalog, deploy: WorkflowDeployments, start: SessionStart, queue: RunQueue) {
   function user(generation: number) {
     const owner = account.owner(generation);
     if (!owner) throw new Error('Session changed');
     return owner;
   }
+  let replies: ReplyWaits | undefined = undefined;
   const engine = createWatcher({
     store: db.watches, limits: () => ({ maximum: 100, days: 14, semantic: true }),
     current: account.owner, permitted: (_, item) => available(item),
     check: account.checkWatch, sensitive: text => redactor.containsSecret(text),
     failed: () => logs.log('error', 'watch.failed', 'Не удалось проверить наблюдения'),
     notify(owner, hit) {
+      if (owner && hit) replies?.received(owner, hit);
       if (owner && owner !== account.owner()) return;
       if (hit) publish('watch.hit', { watchId: hit.watchId, expired: hit.expired });
       publish('watches.changed', {});
     },
   });
+  const waits = replyWaits(db.runs, queue, engine, account.owner,
+    () => logs.log('error', 'watch.cancel.failed', 'Не удалось завершить ожидание ответа'));
+  replies = waits;
   powerMonitor.on('suspend', engine.suspend);
   powerMonitor.on('resume', engine.resume);
 
@@ -80,13 +87,13 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
     },
     'watches.update': ({ generation, id, patch }) => engine.update(user(generation), id, patch),
     'watches.cancel': ({ generation, id, revision }) => {
-      engine.cancel(user(generation), { id, revision });
+      waits.cancelled(engine.cancel(user(generation), { id, revision }));
       return null;
     },
   };
   return {
     session() { engine.session(); publish('watches.changed', {}); },
-    engine, handlers, tools,
+    engine, handlers, tools, waits,
     async close() {
       powerMonitor.off('suspend', engine.suspend);
       powerMonitor.off('resume', engine.resume);

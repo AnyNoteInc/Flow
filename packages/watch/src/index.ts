@@ -159,8 +159,17 @@ export function createWatcher(options: WatchOptions) {
     update(owner: string, id: string, input: WatchPatch) {
       checkAlive();
       tick();
+      if (store.get(owner, id).creator === 'process') throw new Error('Immutable process wait');
       const { revision, ...patch } = watchPatch.parse(input);
       return modify(owner, { id, revision }, patch);
+    },
+    // The queue already made the run terminal. Do not tick unrelated timers
+    // between observing its pending state and withdrawing this single watch.
+    cancelRun(owner: string, id: string, runId: string) {
+      checkAlive();
+      const saved = store.get(owner, id);
+      if (saved.creator !== 'process' || saved.runId !== runId) throw new Error('Outside process scope');
+      if (saved.status === 'waiting') modify(owner, saved, { status: 'cancelled' });
     },
     cancel(owner: string, ref: WatchRef) {
       checkAlive();

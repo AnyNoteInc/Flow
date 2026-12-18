@@ -1,6 +1,6 @@
 import { Button, Card, Chip, Field } from '@flow/design-system'
 import { connectSteps, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
-import { ArrowUp, Bot, Trash2 } from './icons'
+import { ArrowUp, Bot, Clock, Trash2 } from './icons'
 import { WorkflowCanvas } from './workflow-canvas'
 
 type Props = {
@@ -25,7 +25,8 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
     change(nodes.map(node => node.id === next.id ? next : node))
   }
   const first = nodes[0]?.type === 'collect' ? 1 : 0
-  const lastIndex = nodes.length - (nodes.at(-1)?.type === 'draft' ? 2 : 1)
+  const waiting = nodes.some(node => node.type === 'wait')
+  const lastIndex = nodes.length - (nodes.at(-1)?.type === 'draft' ? 2 : 1) - Number(waiting)
   function reorder(to: number) {
     if (!step || to < first || to > lastIndex) return
     const order = nodes.slice()
@@ -33,15 +34,17 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
     order.splice(to, 0, step)
     change(order.map((node, i) => ({ ...node, position: nodes[i]!.position })))
   }
-  function insert() {
-    const last = nodes.at(-1)
+  function insert(reply = false) {
+    const at = reply ? nodes.length - 1 : lastIndex + 1
+    const last = nodes[at] ?? nodes.at(-1)
     if (!last || !edit || nodes.length >= 24) return
     let n = 1
     while (nodes.some(node => node.id === 'review-' + n || node.name === 'Проверка ' + n)) ++n
-    const extra: GraphNode = { id: 'review-' + n, name: 'Проверка ' + n, type: 'agent', position: last.position,
+    const extra: GraphNode = reply ? { id: 'response', name: 'Ожидание ответа', type: 'wait', position: last.position,
+      parameters: { source: 'gitlab', target: 'mr-17', timeoutMinutes: 1440 } } : { id: 'review-' + n, name: 'Проверка ' + n, type: 'agent', position: last.position,
       parameters: { role: 'reviewer', model: 'default', prompt: 'Проверь сводку и сохрани важные детали.' } }
-    const position: [number, number] = [last.position[0] + 250, last.position[1]]
-    change(last.type === 'draft' ? [...nodes.slice(0, -1), extra, { ...last, position }] : [...nodes, { ...extra, position }])
+    const shift = (node: GraphNode): GraphNode => ({ ...node, position: [node.position[0] + 250, node.position[1]] })
+    change([...nodes.slice(0, at), at === nodes.length ? shift(extra) : extra, ...nodes.slice(at).map(shift)])
     pick(extra.id)
   }
   const move = (id: string, x: number, y: number) => {
@@ -86,8 +89,20 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
             onChange={event => update({ ...step, parameters: { ...step.parameters, channel: event.target.value } })} /></label>
           <p>Сообщение останется в черновиках. Отправка требует отдельного решения.</p>
         </>}
-        {step.type === 'wait' && <p>Ждать {step.parameters.target} до {step.parameters.timeoutMinutes} мин.</p>}
-        {edit && <Button variant="tonal" disabled={nodes.length >= 24} onClick={insert}><Bot size={20} />Добавить проверку</Button>}
+        {step.type === 'wait' && <>
+          <p>GitLab · {step.parameters.target} · Новый комментарий другого участника</p>
+          <label>Срок в минутах<Field type="number" min={1} max={525600} readOnly={!edit} value={step.parameters.timeoutMinutes || ''}
+            onChange={event => update({ ...step, parameters: { ...step.parameters, timeoutMinutes: Number(event.target.value) } })} /></label>
+          <p>Если ответ придёт, добавим отметку в сводку. Если срок истечёт, подготовим напоминание. При тестировании ответ поступает сразу.</p>
+          {edit && <Button variant="text" onClick={() => {
+            change(nodes.filter(node => node.id !== step.id))
+            pick(nodes[index - 1]?.id ?? nodes[index + 1]!.id)
+          }}><Trash2 size={18} />Удалить ожидание</Button>}
+        </>}
+        {edit && <Button variant="tonal" disabled={nodes.length >= 24} onClick={() => insert()}><Bot size={20} />Добавить проверку</Button>}
+        {edit && !waiting && nodes.at(-1)?.type === 'draft' && <Button variant="tonal"
+          disabled={nodes.length >= 24 || nodes.some(node => node.id === 'response' || node.name === 'Ожидание ответа')}
+          onClick={() => insert(true)}><Clock size={18} />Добавить ожидание ответа</Button>}
       </> : <p>Выберите шаг на схеме.</p>}
     </Card>
   </div>

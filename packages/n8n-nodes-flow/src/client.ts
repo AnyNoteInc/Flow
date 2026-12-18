@@ -27,13 +27,14 @@ function inputId(context: IExecuteFunctions) {
   return runId.parse(data.runId ?? nested);
 }
 
-export async function step(ctx: IExecuteFunctions, allowed: NodeRequest['kind'][], resumeUrl?: string) {
+export async function step(ctx: IExecuteFunctions, allowed: NodeRequest['kind'][], resumeUrl?: string, preview?: true) {
   const bridge = (globalThis as typeof globalThis & { __flowBridge?: Bridge }).__flowBridge;
   if (!bridge) throw new Error('Missing Flow bridge');
   const kind = allowed.length === 1 ? allowed[0] : ctx.getNodeParameter('operation', 0);
   if (!allowed.some(item => item === kind)) throw new Error('Invalid node operation');
   const nodeId = graphStep.safeParse(kind).success ? ctx.getNode().id : undefined;
-  const request = nodeRequest.parse({ nodeId, runId: inputId(ctx), kind, executionId: ctx.getExecutionId(), resumeUrl });
+  const response = kind === 'compose' ? ctx.getInputData()[0]?.json.response : undefined;
+  const request = nodeRequest.parse({ nodeId, runId: inputId(ctx), kind, executionId: ctx.getExecutionId(), resumeUrl, preview, response });
   const signals = request.kind === 'verify' ? [] : [AbortSignal.timeout(120_000)];
   const cancel = ctx.getExecutionCancelSignal();
   if (cancel) signals.push(cancel);

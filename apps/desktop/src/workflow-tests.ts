@@ -36,9 +36,12 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
     try {
       cancellation.throwIfAborted();
       const node = expectedNode(document, input.version, steps.length, request);
+      const preview = document.graph.nodes[steps.length - 1]?.type === 'wait';
+      if ((node.type === 'wait') !== !!request.preview || request.resumeUrl ||
+          request.response !== (preview ? 'reply' : undefined)) throw new TestFailure('unexpectedStep');
       await confirmLabStep(engine.api, request.executionId, engine.id);
       execution = request.executionId;
-      await summary.apply(node, cancellation);
+      await summary.apply(node, cancellation, request.response);
       cancellation.throwIfAborted();
       steps.push(node.id);
       return { runId: request.runId, outcome: 'next' };

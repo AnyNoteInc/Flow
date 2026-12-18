@@ -111,7 +111,7 @@ export function Watches({ data, selected }: { data: WatchData; selected: string 
             {item.creator !== 'process' && <Button variant="text" disabled={busy || !scenario} onClick={() => {
               edit(item); fail(false); show('')
             }}><SquarePen size={17} />Изменить</Button>}
-            <Button disabled={busy} onClick={() => void act(item)}>Снять</Button>
+            <Button disabled={busy} onClick={() => void act(item)}>{item.creator === 'process' ? 'Снять и остановить прогон' : 'Снять'}</Button>
           </div>}
         </article>
       })}

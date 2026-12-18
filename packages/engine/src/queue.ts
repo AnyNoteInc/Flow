@@ -4,7 +4,7 @@ import { createRedactor, type Redactor } from '@flow/logging';
 import type { RunOrigin, RunStore } from '@flow/db';
 import {
   graphStepLabels, sameRevision, type GraphRevision, executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
-  type RunStep, type RunSummary, type StepKind, type WorkflowId,
+  type ReplyOutcome, type RunStep, type RunSummary, type StepKind, type WorkflowId,
 } from '@flow/shared';
 import type { N8nApi } from './api.js';
 import type { InstalledWorkflow } from './workflow.js';
@@ -76,6 +76,7 @@ interface Lease {
   dispatched: Promise<void>;
   handling?: Promise<unknown>;
   resumeUrl?: string;
+  response?: ReplyOutcome;
   checking?: boolean;
   failures: number;
   lastChecked?: number;
@@ -100,7 +101,8 @@ export function createRunQueue(options: RunOptions) {
 
   function changed(run: RunSummary) {
     events.emit('changed', run);
-    events.emit('log', { run: run.id, event: 'run.' + run.status, message: outcomes[run.status] });
+    const reply = run.status === 'waiting' && store.activeStep(run.id)?.kind === 'wait';
+    events.emit('log', { run: run.id, event: 'run.' + run.status, message: reply ? 'Ожидаем ответа в MR' : outcomes[run.status] });
   }
   function emitStep(step: RunStep) {
     events.emit('step', step);
@@ -145,7 +147,9 @@ export function createRunQueue(options: RunOptions) {
       if (!lease.resumeUrl || binding.workflow !== installed.id) throw new Error('Lost resume state');
       const url = lease.resumeUrl;
       lease.resumeUrl = undefined;
-      await client.resume(binding.executionId, url, id);
+      const response = lease.response;
+      if (response) await client.resume(binding.executionId, url, id, response);
+      else await client.resume(binding.executionId, url, id);
     } else {
       const authorize = admissions.get(id);
       admissions.delete(id);
@@ -200,8 +204,9 @@ export function createRunQueue(options: RunOptions) {
     if (lease.handling || run.status !== 'running' || binding.executionId !== request.executionId ||
         binding.workflow !== lease.workflow.id || !sameRevision(run.version, lease.workflow.version) ||
         run.workflowId === 'engine-check') throw new Error('Unexpected step');
-    const human = request.kind === 'approval' || request.kind === 'permission';
-    if (human && !request.resumeUrl?.startsWith(
+    if (request.preview || request.response !== lease.response) throw new Error('Unexpected response');
+    const pauses = request.kind === 'approval' || request.kind === 'permission' || request.kind === 'wait';
+    if (pauses && !request.resumeUrl?.startsWith(
       'http://127.0.0.1:' + api?.port + '/webhook-waiting/' + request.executionId + '?signature=')) {
       throw new Error('Invalid resume endpoint');
     }
@@ -225,7 +230,8 @@ export function createRunQueue(options: RunOptions) {
       if (output.diff) output.diff = redactor.text(output.diff, 32768);
       if (output.report) output.report = redactor.text(output.report);
       if (id !== output.runId) throw new Error('Run mismatch');
-      if (human && !(request.kind === 'permission' && output.outcome === 'skipped')) lease.resumeUrl = request.resumeUrl;
+      lease.response = undefined;
+      if (pauses && !(request.kind === 'permission' && output.outcome === 'skipped')) lease.resumeUrl = request.resumeUrl;
       else emitStep(store.complete(step.id, {
         model: meta?.model && redactor.text(meta.model, 256), threadId: meta?.threadId && redactor.text(meta.threadId, 256),
         summary: meta?.summary && redactor.text(meta.summary, 500),
@@ -369,8 +375,22 @@ export function createRunQueue(options: RunOptions) {
       }
       return record;
     },
+    resumeWait(ref: { runId: string; executionId: string; stepId: string; nodeId: string; version: GraphRevision }, outcome: ReplyOutcome) {
+      const { runId: id, executionId, stepId, nodeId, version } = ref;
+      const lease = leases.get(id);
+      const binding = store.binding(id);
+      if (!api || closed || !lease?.resumeUrl || lease.response || lease.controller.signal.aborted ||
+          lease.workflow.id !== binding.workflow || executionId !== binding.executionId ||
+          !sameRevision(lease.workflow.version, version) || !sameRevision(store.get(id).version, version) ||
+          store.activeStep(id)?.nodeId !== nodeId) throw new Error('Inactive reply');
+      const step = store.resolveWait(id, stepId, outcome);
+      lease.response = outcome;
+      emitStep(step);
+      changed(store.get(id));
+      pump();
+    },
     resume(id: string, commit?: () => RunStep) {
-      if (!api || closed || !leases.get(id)?.resumeUrl) throw new Error('Inactive approval');
+      if (!api || closed || !leases.get(id)?.resumeUrl || store.activeStep(id)?.kind === 'wait') throw new Error('Inactive approval');
       emitStep(commit ? commit() : store.resume(id));
       changed(store.get(id));
       pump();

@@ -31,6 +31,11 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     const author = db.graphs.author(id, version.revision);
     const changes = action === 'publish' ? describeGraphChanges(published?.graph, graph) :
       [action === 'unpublish' ? 'Остановить новые прогоны' : 'Остановить новые прогоны и переместить процесс в архив'];
+    const wait = graph.nodes.find(node => node.type === 'wait');
+    if (wait) {
+      const { source, target, timeoutMinutes } = wait.parameters;
+      changes.push('Ожидание ответа · ' + source + ' · ' + target + ' · до ' + timeoutMinutes + ' мин.');
+    }
     return publicationContent.parse({
       kind: 'publication', action, workflowId: id, name: graph.name, project: graph.project, trigger: graph.trigger,
       version, previous: applied, draft: draft ? revisionOf(draft) : null, author, requester, report, changes,
@@ -38,7 +43,8 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
         .map(rule => [rule.source, rule.project, rule.eventType, rule.state, rule.minimum, rule.contains,
           'приоритет ' + rule.priority, rule.inbox === 'ask' ? 'через «Входящие»' : 'в очередь'].filter(Boolean).join(' · ')),
       rights: store.rights(id), agents: graph.nodes.filter(node => node.type === 'agent'),
-      connections: graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] : []),
+      connections: graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] :
+        node.type === 'wait' ? [node.parameters.source] : []),
       channels: graph.nodes.flatMap(node => node.type === 'draft' ? [node.parameters.channel] : []),
       // No network, repository or Code node is representable in the current allowlist.
       addresses: [], repositories: [], codeNodes: [],

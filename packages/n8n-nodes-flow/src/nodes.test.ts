@@ -3,6 +3,7 @@ import type { IExecuteFunctions, IWebhookFunctions } from 'n8n-workflow';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { FlowAgent } from './FlowAgent.node.js';
 import { FlowApproval } from './FlowApproval.node.js';
+import { FlowWait } from './FlowWait.node.js';
 import { FlowStep } from './FlowStep.node.js';
 import { FlowWorktree } from './FlowWorktree.node.js';
 import { route } from './client.js';
@@ -87,4 +88,29 @@ it.each(['collect', 'agent', 'compose'])('binds %s to the current node instead o
   Object.assign(ctx, { getNode: () => ({ id: 'real' }) });
   await new FlowStep().execute.call(ctx);
   expect(JSON.parse(String(request.mock.calls[0]![1]!.body))).toEqual({ kind: operation, runId, nodeId: 'real', executionId: '12' });
+});
+
+it('separates a synthetic preview from an armed wait and validates both resume branches', async () => {
+  const node = new FlowWait();
+  const ctx = (mode: string) => Object.assign(context(mode), { getNode: () => ({ id: 'response' }) });
+  const preview = ctx('preview');
+  expect(await node.execute.call(preview)).toEqual([[{ json: { runId, response: 'reply' } }], []]);
+  expect(preview.putExecutionToWait).not.toHaveBeenCalled();
+  expect(JSON.parse(String(request.mock.calls[0]![1]!.body))).toEqual({
+    runId, kind: 'wait', nodeId: 'response', executionId: '12', preview: true,
+  });
+  const live = ctx('wait');
+  expect(await node.execute.call(live)).toEqual([[], []]);
+  expect(live.putExecutionToWait).toHaveBeenCalledOnce();
+  expect(JSON.parse(String(request.mock.calls[1]![1]!.body))).toEqual({
+    runId, kind: 'wait', nodeId: 'response', executionId: '12', resumeUrl,
+  });
+  const post = (value: unknown) => node.webhook.call({ getBodyData: () => value } as IWebhookFunctions);
+  for (const response of ['reply', 'timeout']) {
+    const json = { runId, response };
+    const expected = response === 'reply' ? [[{ json }], []] : [[], [{ json }]];
+    expect((await post(json)).workflowData).toEqual(expected);
+  }
+  for (const invalid of [{ runId }, { runId, response: 'approved' }, { runId, response: 'reply', url: 'other' }])
+    await expect(post(invalid)).rejects.toThrow();
 });

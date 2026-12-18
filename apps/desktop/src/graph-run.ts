@@ -1,3 +1,4 @@
+import type { ReplyWaits } from './reply-wait';
 import type { RunOptions, StepContext } from '@flow/engine';
 import { graphOperation, type RunSummary, type VersionedWorkflow } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
@@ -5,7 +6,8 @@ import { expectedNode, localSummary, type GraphAgent } from './summary';
 
 // Keep the precise plan with a started run even when the deployment switches.
 // The execution ID and installed n8n workflow are independently bound by the queue.
-export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgent, privateInput: (run: RunSummary) => string | undefined) {
+export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgent, privateInput: (run: RunSummary) => string | undefined,
+  registerWait: ReplyWaits['register']) {
   type Context = { plan: VersionedWorkflow; summary: ReturnType<typeof localSummary> };
   const jobs = new Map<string, Context>();
   function resolve({ run, request, previous }: StepContext) {
@@ -27,7 +29,8 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
     async execute(ctx) {
       const { job, node } = resolve(ctx);
       jobs.set(ctx.run.id, job);
-      const meta = await job.summary.apply(node, ctx.signal);
+      const meta = await job.summary.apply(node, ctx.signal, ctx.request.response);
+      if (node.type === 'wait') registerWait(ctx, node);
       return { result: { runId: ctx.run.id, outcome: 'next' }, meta };
     },
     validateCompletion(run: RunSummary, steps) {
