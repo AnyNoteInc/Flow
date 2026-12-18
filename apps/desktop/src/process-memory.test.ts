@@ -136,3 +136,41 @@ it('records only the notes actually supplied to a successful process thread', as
   await test.execute(id, 'developer', work);
   expect(seen).toEqual([text]);
 });
+
+
+it('recovers a forgotten note after a crash between replacement and indexing without retaining text in the audit', async () => {
+  const service = fixture();
+  const flow = service.session();
+  await flow.suggest({ generation, origin, text });
+  const card = flow.cards()[0]!;
+  flow.decide({ id: card.id, version: card.version, digest: card.digest, decision: 'approve' });
+  const [{ entry, revision }] = flow.library.list().items as [ReturnType<typeof flow.index.get>];
+  vi.spyOn(flow.index, 'rebuild').mockImplementationOnce(() => { throw new Error('Index unavailable'); });
+  expect(() => flow.change({ id: entry.id, revision })).toThrow('Index unavailable');
+  const forget = () => readFileSync(join(home, 'memory/workflows/digest.md'), 'utf8');
+  expect(forget()).not.toContain(text);
+  db.close();
+  db = await openStorage(home, { migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations'), mode: 'replay' });
+  const restored = fixture().session();
+  expect(restored.library.list().items).toEqual([]);
+  const { default: Database } = await import('better-sqlite3');
+  const check = new Database(join(home, 'state/runtime.db'), { readonly: true });
+  try {
+    const rows = check.prepare("SELECT * FROM audit_log WHERE action LIKE 'memory.forget%' ORDER BY id").all();
+    expect(rows).toMatchObject([{ action: 'memory.forget.requested' }, { action: 'memory.forget' }]);
+    expect(JSON.stringify(rows)).not.toContain(text);
+    expect(check.prepare('SELECT * FROM memory_changes').all()).toEqual([]);
+  } finally { check.close(); }
+});
+
+
+it('rejects an old personal preview when the account changes during the read', async () => {
+  let user = owner;
+  const service = processMemories(home, db, {
+    owner: () => user, sessionId: () => owner,
+    personalNotes: async () => { user = other; return [text]; },
+  }, createRedactor(), { query: vi.fn() }, vi.fn());
+  await expect(service.session().suggest({ generation, origin: { kind: 'codex' }, text })).rejects.toThrow();
+  expect(db.memory(owner).inbox.list()).toEqual([]);
+  expect(db.memory(other).inbox.list()).toEqual([]);
+});

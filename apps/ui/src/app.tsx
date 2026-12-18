@@ -8,6 +8,7 @@ import { Inbox, useInbox } from './inbox'
 import { QuickJump, Sidebar } from './navigation'
 import { inbox, inboxHistory, messages, resolveRoute, type Route } from './routes'
 
+const Memory = lazy(() => import('./process-memory').then(module => ({ default: module.Memory })))
 const Settings = lazy(() => import('./settings').then(module => ({ default: module.Settings })))
 const Processes = lazy(() => import('./engine').then(module => ({ default: module.Processes })))
 const Logs = lazy(() => import('./logs').then(module => ({ default: module.Logs })))
@@ -98,7 +99,12 @@ export function App() {
             <Logs key={hash} thread={thread} session={params.get('session') ?? undefined}
               sequence={Number(params.get('seq')) || undefined} />
           </Suspense>}
-          {(route.id === 'settings' || route.id === 'memory' || route.id === 'agents' || route.id === 'repos') &&
+          {route.id === 'memory' && <Suspense fallback={<p>Читаем память…</p>}>
+            <Memory processes={params.get('tab') === 'processes' || params.has('id')} target={params.get('id')}>
+              <Settings {...preferences} account={account.account} initial="memory" />
+            </Memory>
+          </Suspense>}
+          {(route.id === 'settings' || route.id === 'agents' || route.id === 'repos') &&
             <Suspense fallback={<p>Загружаем настройки…</p>}>
               <Settings {...preferences} account={account.account} initial={route.id === 'settings' ? undefined : route.id} />
             </Suspense>}

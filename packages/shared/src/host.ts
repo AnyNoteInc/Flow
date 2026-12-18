@@ -1,4 +1,4 @@
-import { memoryPacket } from './memory.js';
+import { memoryPacket, memoryText } from './memory.js';
 import { workspaceLocation } from './access.js';
 import { rolePreset } from './preferences.js';
 import { watchCheck, watchVerdict } from './watches.js';
@@ -67,6 +67,7 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('send'), focus: workflowTestTarget.optional(), tools: z.literal(true).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
   z.strictObject({ id, method: z.literal('memory'), threadId: id, enabled: z.boolean() }),
   z.strictObject({ id, method: z.literal('memoryReset') }),
+  z.strictObject({ id, method: z.literal('personalNotes'), session: z.uuid() }),
   z.strictObject({ id, method: z.literal('newThread'), threadId: id }),
   z.strictObject({ id, method: z.literal('cancel'), threadId: id }),
   z.strictObject({ id, method: z.literal('shutdown') }),
@@ -86,6 +87,7 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('question'), id, answer: questionAnswer }),
   z.strictObject({ type: z.literal('answer'), id, links: workflowLinks.optional(), text: z.string().min(1).max(256_000) }),
   z.strictObject({ type: z.literal('computer'), id, plugin: computerPlugin }),
+  z.strictObject({ type: z.literal('personalNotes'), id, lines: z.array(memoryText).max(100) }),
   z.strictObject({ type: z.literal('ok'), id }),
   z.strictObject({ type: z.literal('fault'), id: id.optional(), links: workflowLinks.optional(),
     code: z.enum(['offline', 'failed', 'unauthorized', 'busy', 'interrupted', 'cancelUnconfirmed', 'timeout']) }),

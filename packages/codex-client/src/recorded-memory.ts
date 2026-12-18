@@ -54,6 +54,10 @@ export function recordedPreferences(owner: () => number | undefined) {
       if (state?.enabled && !state.external && state.candidate) remembered.add(state.user);
       threads.delete(id);
     },
+    preview() {
+      const user = owner();
+      return user !== undefined && remembered.has(user) ? ['Показывай суммы в рублях'] : [];
+    },
     logout() { threads.clear(); },
     reset() {
       threads.clear();

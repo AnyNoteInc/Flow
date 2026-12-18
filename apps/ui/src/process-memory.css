@@ -1,0 +1,32 @@
+.memory-sections { display:flex; gap:4px; border-bottom:1px solid var(--border); margin-bottom:20px; }
+.memory-sections a { display:grid; place-items:center; padding:12px 22px; color:var(--secondary); font:var(--label-large); border-bottom:3px solid transparent; text-decoration:none; }
+.memory-sections a:hover { background:var(--fill-hover); }
+.memory-sections a[aria-current] { color:var(--primary); border-color:var(--primary); }
+.process-notes { display:grid; grid-template-columns:minmax(190px, 226px) minmax(0, 1fr); align-items:start; gap:20px; font:var(--body-medium); }
+.note-areas, .note-content, .note-personal { display:grid; min-width:0; gap:16px; padding:20px; overflow-wrap:anywhere; }
+.note-areas h2, .note-personal h2, .note-empty h2 { font:var(--title-medium); }
+.note-areas nav { display:grid; gap:4px; }
+.note-areas .flow-button { justify-content:start; }
+.note-pending, .note-entry header, .note-entry footer, .note-meta, .note-content > header, .note-personal > div {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+}
+.note-pending, .note-personal > div { justify-content:space-between; }
+.note-pending { border-top:1px solid var(--border); padding-top:12px; }
+.note-content > header > label { flex:1 1 165px; position:relative; display:flex; align-items:center; }
+.note-content > header > label svg { position:absolute; left:14px; color:var(--secondary); }
+.note-content > header > label input { padding-left:42px; width:100%; }
+.note-content > .note-entry { border-top:1px solid var(--border); padding-top:18px; display:grid; gap:12px; }
+.note-meta, .note-entry > header { font:var(--label-medium); color:var(--secondary); gap:14px; }
+.note-entry > p { font:var(--body-large); }
+.note-fields, .note-fields label { display:grid; gap:8px; min-width:0; }
+.note-fields textarea, .note-fields select { min-width:0; width:100%; background:var(--surface); border:1px solid var(--border-field); color:inherit; font:var(--body-medium); border-radius:var(--radius-control); padding:12px; }
+.note-fields .flow-button { justify-self:start; }
+.note-content [role=alert] { color:var(--error); }
+.note-content [role=status] { background:var(--fill); padding:12px; border-radius:var(--radius-medium); }
+.note-empty { text-align:center; padding:42px 24px; display:grid; justify-items:center; gap:8px; }
+.note-empty p, .note-personal > p { color:var(--secondary); max-width:55ch; font:var(--body-medium); }
+@media(max-width:950px) {
+  .process-notes { grid-template-columns:minmax(0,1fr); gap:12px; }
+  .note-areas { gap:8px; padding:14px; }
+  .note-areas nav { display:flex; flex-wrap:wrap; }
+}

@@ -6,7 +6,7 @@ const task = { workflow: 'digest', role: 'developer', repo: 'billing-api', title
 const row = (key: string, scope: MemoryScope, extra = {}) => indexedMemory.parse({
   entry: { scope, id: 'm-' + key, confirmedBy: 'user', confirmedAt: new Date().toISOString(),
     by: 'user', pinned: true, text: 'Повторный запрос', source: { kind: 'step', id: 'test', external: 'yes', internal: false },
-    expiresAt: null, category: 'lesson', ...extra }, lastUsed: null, revision: 'a'.repeat(64),
+    expiresAt: null, category: 'lesson', ...extra }, lastRun: null, lastUsed: null, revision: 'a'.repeat(64),
 });
 it('filters first, then ranks pins and relevant notes stably within the serialized limit', () => {
   const user = { kind: 'user' } as const;

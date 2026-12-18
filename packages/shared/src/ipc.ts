@@ -1,4 +1,4 @@
-import { indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
+import { memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
 import { presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
@@ -128,8 +128,6 @@ const updatesStatus = z.strictObject({
 export type UpdatesStatus = z.infer<typeof updatesStatus>;
 
 const memoryStatus = z.strictObject({ enabled: z.boolean(), available: z.boolean() });
-const memoryScope = z.enum(['user', 'repo', 'agent', 'workflow', 'people', 'team']);
-const memoryEntry = z.strictObject({ id, scope: memoryScope, text, source: text });
 
 import { activityQuery, activityReport, dayQuery, dayReport } from './activity.ts';
 
@@ -307,14 +305,15 @@ export const requests = {
   'inbox.decideMemory': { args: z.tuple([memorySession.extend({ input: memoryDecision })]), result: memoryOutcome },
   'inbox.memoryDrafts': { args: z.tuple([memorySession]), result: z.array(memoryProposal).max(100) },
   'memory.used': { args: z.tuple([memorySession.extend({ run: z.uuid() })]), result: z.array(indexedMemory).max(100) },
+  'memory.codex.notes': { args: z.tuple([memorySession]), result: z.array(memoryText).max(100) },
   'memory.codex.status': { args: none, result: memoryStatus },
   'memory.codex.setForThread': { args: z.tuple([id, z.boolean()]), result: done },
   'memory.codex.reset': { args: none, result: done },
   'memory.codex.openFolder': { args: none, result: done },
-  'memory.list': { args: z.tuple([memoryScope.optional()]), result: z.array(memoryEntry) },
-  'memory.search': { args: z.tuple([text]), result: z.array(memoryEntry) },
-  'memory.update': { args: z.tuple([id, text]), result: done },
-  'memory.forget': { args: byId, result: done },
+  'memory.list': { args: z.tuple([memoryQuery]), result: memoryPage },
+  'memory.search': { args: z.tuple([memoryQuery.extend({ text: text.max(240) })]), result: memoryPage },
+  'memory.update': { args: z.tuple([memorySession.extend({ input: memoryUpdate })]), result: done },
+  'memory.forget': { args: z.tuple([memorySession.extend({ input: memoryRef })]), result: done },
   'activity.day': { args: z.tuple([dayQuery]), result: dayReport },
   'activity.query': { args: z.tuple([activityQuery]), result: activityReport },
   'logs.list': { args: z.tuple([logListFilter.optional()]), result: z.array(logSource) },

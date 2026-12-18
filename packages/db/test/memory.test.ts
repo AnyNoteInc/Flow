@@ -102,8 +102,28 @@ it('tracks the exact supplied note through neighboring edits, hiding replacement
   index.rebuild([{ ...doc, revision: other, entries: [...doc.entries, { ...doc.entries[0]!, id: 'm-second' }] }]);
   commit(run, randomUUID());
   expect(index.usedEntries(run).map(item => item.entry.id)).toEqual([entry.id]);
+  index.rebuild([{ ...doc, revision: other, entries: [{ ...doc.entries[0]!, pinned: true }] }]);
+  expect(index.usedEntries(run)[0]?.lastRun).toBe(run);
+  expect(index.get(entry.id).lastUsed).not.toBeNull();
   index.rebuild([{ ...doc, revision: 'c'.repeat(64), entries: [{ ...doc.entries[0]!, text: 'Не передавали в тред.' }] }]);
   expect(index.used(run)).toEqual([entry.id]);
   expect(index.usedEntries(run)).toEqual([]);
   expect(index.get(entry.id).lastUsed).toBeNull();
+});
+
+
+it('preserves exact legacy usage stamps on the first re-index', async () => {
+  const { createHash } = await import('node:crypto');
+  const index = (await open()).memory(owner);
+  index.rebuild([doc]);
+  const run = randomUUID();
+  index.record([{ id: entry.id, revision: owner, run, thread: randomUUID() }]);
+  const legacy = new Database(join(home, 'state/runtime.db'));
+  try {
+    const hash = createHash('sha256').update(JSON.stringify(doc.entries[0])).digest('hex');
+    legacy.prepare('UPDATE memory_entries SET stamp=?').run(hash);
+    legacy.prepare('UPDATE memory_usage SET stamp=?').run(hash);
+  } finally { legacy.close(); }
+  index.rebuild([doc]);
+  expect(index.usedEntries(run)[0]?.lastRun).toBe(run);
 });

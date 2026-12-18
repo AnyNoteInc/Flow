@@ -86,9 +86,9 @@ export function MemoryReview({ card, generation, onResult }: {
     </div>
     <p className="decision-hint">{source.external !== 'no' && 'Требуется личная проверка. '}
       {proposal.by === 'user' ? 'Предложили вы' : 'Предложил агент ' + proposal.by}
-      {' · '}{(['step', 'log', 'run'].includes(source.kind) || (source.kind === 'chat' && source.id !== 'manual')) ?
+      {' · '}{(['step', 'log', 'run'].includes(source.kind) || (source.kind === 'chat' && !['manual', 'personal'].includes(source.id))) ?
         <a href={'#/processes?run=' + source.id + (source.step ? '&step=' + source.step : source.seq ? '&tab=log' : '')}>Прогон {source.id.slice(0, 8)}</a> :
-        source.kind === 'mail' ? 'Учебная почта' : 'Источник · ' + source.id}</p>
+        source.kind === 'mail' ? 'Учебная почта' : source.id === 'personal' ? 'Память Codex' : source.id === 'manual' ? 'Вручную' : 'Источник · ' + source.id}</p>
     {error && <p role="alert">Проверьте текст заметки и версию файла. Изменение не подтверждено.</p>}
     <footer>
       {editing ? <>

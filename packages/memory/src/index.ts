@@ -128,7 +128,7 @@ export function memoryLibrary(options: LibraryOptions) {
     const errors = refresh();
     return { errors, items: options.index.list(query).filter(row => visible(row.entry)) };
   }
-  function change(raw: MemoryScope, revision: string | null, key: string, input: MemoryEntry | null) {
+  function change(raw: MemoryScope, revision: string | null, key: string, input: MemoryEntry | null, prepare?: (revision: string) => void) {
     const scope = memoryScope.parse(raw);
     const id = memoryId.parse(key);
     if (scope.kind === 'team') throw new Error('Изменения командной памяти проходят через MR.');
@@ -149,6 +149,8 @@ export function memoryLibrary(options: LibraryOptions) {
     const fd = openSync(temporary, 'wx', 0o600);
     try {
       try { writeFileSync(fd, text); fsyncSync(fd); } finally { closeSync(fd); }
+      if (file(scope) !== current.path || read(current.path) !== current.data) throw new Error('Файл памяти изменился.');
+      prepare?.(next.revision!);
       if (file(scope) !== current.path || read(current.path) !== current.data) throw new Error('Файл памяти изменился.');
       renameSync(temporary, current.path);
     } catch (error) {

@@ -433,6 +433,15 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       return;
     return currentOwner;
   }
+  async function personalNotes(expected: number) {
+    const user = owner(expected);
+    const session = hostSession;
+    if (!user || !session || memory.changing()) throw new Error('Нет доступа к памяти чата.');
+    const result = await invoke({ method: 'personalNotes', session }, 5000);
+    if (result.type !== 'personalNotes' || user !== owner(expected) || hostSession !== session || memory.changing())
+      throw new Error('Сеанс изменился.');
+    return result.lines.filter(line => !redactor.containsSecret(line));
+  }
   async function checkWatch(user: string, input: WatchCheck, signal: AbortSignal) {
     const session = hostSession;
     if (owner() !== user || !session || changingAuth || redactor.containsSecret(JSON.stringify(input))) throw new Error('Watch disabled');
@@ -490,5 +499,5 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       },
     };
   };
-  return { handlers, owner, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

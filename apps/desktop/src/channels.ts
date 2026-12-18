@@ -30,6 +30,7 @@ export const requestChannels = [
   'inbox.decideMemory',
   'inbox.memoryDrafts',
   'memory.used',
+  'memory.codex.notes',
   'memory.codex.status',
   'memory.codex.setForThread',
   'memory.codex.reset',

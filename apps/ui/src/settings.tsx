@@ -139,7 +139,7 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
                 : 'Для работы с памятью нужен подтверждённый аккаунт ChatGPT.'}</p>}
               <label className="preference-row">
                 <span>Запоминать чаты<small>{smoke ? 'В проверочном режиме память всегда выключена.' :
-                  'Применять память к новым личным чатам и запоминать завершённые разговоры. У процессов память всегда выключена.'}</small></span>
+                  'Применять память к новым личным чатам и запоминать завершённые разговоры. Память Codex в процессах выключена.'}</small></span>
                 <input className="flow-switch" type="checkbox" role="switch" aria-label="Память Codex"
                   disabled={busy || !available} checked={remember}
                   onChange={event => void change('memory', { memoryEnabled: event.target.checked })} />

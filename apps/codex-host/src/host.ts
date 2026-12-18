@@ -386,6 +386,9 @@ export function createHost(options: HostOptions) {
         case 'memory':
           await client.setMemory(request.threadId, request.enabled);
           return send({ id, type: 'ok' });
+        case 'personalNotes':
+          if (!options.workflowFixture) throw new CodexError('unauthorized');
+          return send({ type: 'personalNotes', id, lines: client.recordedNotes(request.session) });
         case 'memoryReset':
           await client.resetMemory();
           return send({ id, type: 'ok' });

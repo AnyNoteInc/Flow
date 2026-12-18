@@ -22,7 +22,7 @@ function fixture() {
     index: { bound: () => true, list: () => rows,
       rebuild(docs: MemoryDocument[]) {
         if (options.fail) throw new Error('Synthetic index failure');
-        rows = docs.flatMap(doc => doc.entries.map(entry => ({ entry, revision: doc.revision!, lastUsed: null })));
+        rows = docs.flatMap(doc => doc.entries.map(entry => ({ entry, revision: doc.revision!, lastRun: null, lastUsed: null })));
       } },
   };
   return { options, ...memoryLibrary(options) };

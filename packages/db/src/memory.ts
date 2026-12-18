@@ -2,14 +2,15 @@ import { createHash } from 'node:crypto';
 import { memoryInbox } from './memory-inbox.js';
 import type Database from 'better-sqlite3';
 import {
-  defaultProcessMemory, digest, indexedMemory, memoryDocument, memoryId, memoryRef, type MemoryRef, memoryUsage,
-  processMemorySettings, runId, scopeName, type ExecutionMode, type MemoryDocument, type MemoryUsage, type ProcessMemorySettings,
+  defaultProcessMemory, digest, indexedMemory, memoryDocument, memoryId, memoryScope, type MemoryScope, memoryRef, type MemoryRef, memoryUsage,
+  processMemorySettings, runId, scopeName, type ExecutionMode, type MemoryDocument, type MemoryEntry, type MemoryUsage, type ProcessMemorySettings,
 } from '@flow/shared';
 
-const stamp = (entry: unknown) => createHash('sha256').update(JSON.stringify(entry)).digest('hex');
-interface Row { entry: string; revision: string; used: number | null }
+const stamp = ({ id, text, scope, source }: MemoryEntry) =>
+  createHash('sha256').update(JSON.stringify({ id, text, scope, source })).digest('hex');
+interface Row { entry: string; revision: string; lastRun: string | null; used: number | null }
 function indexed(row: Row) {
-  return indexedMemory.parse({ entry: JSON.parse(row.entry), revision: row.revision,
+  return indexedMemory.parse({ entry: JSON.parse(row.entry), revision: row.revision, lastRun: row.lastRun,
     lastUsed: row.used === null ? null : new Date(row.used).toISOString() });
 }
 
@@ -20,7 +21,9 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
     const owner = digest.parse(identity);
     const where = 'owner=? AND mode=?';
     const select = `SELECT e.entry, e.revision,
-      (SELECT max(ts) FROM runtime.memory_usage u WHERE u.owner=e.owner AND u.mode=e.mode AND u.id=e.id AND u.stamp=e.stamp) AS used
+      (SELECT max(ts) FROM runtime.memory_usage u WHERE u.owner=e.owner AND u.mode=e.mode AND u.id=e.id AND u.stamp=e.stamp) AS used,
+      (SELECT run_id FROM runtime.memory_usage u WHERE u.owner=e.owner AND u.mode=e.mode AND u.id=e.id AND u.stamp=e.stamp
+        ORDER BY ts DESC,rowid DESC LIMIT 1) AS lastRun
       FROM runtime.memory_entries e `;
     const filter = ' WHERE e.owner=? AND e.mode=?';
     function bound() {
@@ -50,6 +53,14 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
       if (new Set(documents.map(doc => scopeName(doc.scope))).size !== documents.length)
         throw new Error('Duplicate memory scope');
       db.transaction(() => {
+        // The first local version hashed the whole entry. Carry over only
+        // exact old receipts, never a matching ID with different contents.
+        const legacy = db.prepare<[string, string], { id: string; entry: string; stamp: string | null }>(
+          'SELECT id,entry,stamp FROM runtime.memory_entries WHERE ' + where).all(owner, mode);
+        const upgrade = db.prepare('UPDATE runtime.memory_usage SET stamp=? WHERE ' + where + ' AND id=? AND stamp=?');
+        for (const row of legacy) if (row.stamp && createHash('sha256').update(row.entry).digest('hex') === row.stamp) {
+          upgrade.run(stamp(JSON.parse(row.entry)), owner, mode, row.id, row.stamp);
+        }
         db.prepare('DELETE FROM runtime.memory_index WHERE rowid IN (SELECT row_id FROM runtime.memory_entries WHERE ' +
           where + ')').run(owner, mode);
         db.prepare('DELETE FROM runtime.memory_entries WHERE ' + where).run(owner, mode);
@@ -108,6 +119,32 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
       return db.prepare('SELECT DISTINCT id FROM runtime.memory_usage WHERE ' + where + ' AND run_id=? ORDER BY id')
         .pluck().all(owner, mode, runId.parse(run)).map(value => memoryId.parse(value));
     }
-    return { inbox: memoryInbox(db, owner, mode), bound, claim, settings, configure, rebuild, get, list, capture, record, used, usedEntries };
+    function audit(action: string, id: string, revision: string) {
+      db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user',?,?,?)")
+        .run(Date.now(), 'memory.' + action, id, JSON.stringify([revision]));
+    }
+    function beginChange(action: 'update' | 'forget', id: string, scope: MemoryScope, previous: string, expected: string) {
+      db.transaction(() => {
+        db.prepare('INSERT INTO runtime.memory_changes VALUES(?,?,?,?,?,?,?)')
+          .run(owner, mode, memoryId.parse(id), JSON.stringify(memoryScope.parse(scope)), action,
+            digest.parse(previous), digest.parse(expected));
+        audit(action + '.requested', id, expected);
+      }).immediate();
+    }
+    function recoverChanges(readRevision: (area: MemoryScope) => string | null) {
+      type Change = { id: string; scope: string; action: string; expected: string };
+      const rows = db.prepare<[string, string], Change>('SELECT * FROM runtime.memory_changes WHERE ' + where).all(owner, mode);
+      for (const row of rows) {
+        let revision;
+        try { revision = readRevision(memoryScope.parse(JSON.parse(row.scope))); }
+        catch { continue; } // Retry once an unavailable area can be checked.
+        db.transaction(() => {
+          db.prepare('DELETE FROM runtime.memory_changes WHERE ' + where + ' AND id=?').run(owner, mode, row.id);
+          audit(row.action + (row.expected === revision ? '' : '.conflict'), memoryId.parse(row.id), digest.parse(row.expected));
+        }).immediate();
+      }
+    }
+
+    return { beginChange, recoverChanges, inbox: memoryInbox(db, owner, mode), bound, claim, settings, configure, rebuild, get, list, capture, record, used, usedEntries };
   };
 }

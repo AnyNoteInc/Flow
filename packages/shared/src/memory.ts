@@ -39,7 +39,7 @@ export const memoryDocument = z.strictObject({
   doc.entries.every(entry => scopeName(entry.scope) === scopeName(doc.scope)));
 export const memoryRef = z.strictObject({ id: memoryId, revision: digest });
 export const indexedMemory = z.strictObject({
-  entry: memoryEntry, revision: digest, lastUsed: z.iso.datetime().nullable(),
+  entry: memoryEntry, revision: digest, lastRun: z.uuid().nullable(), lastUsed: z.iso.datetime().nullable(),
 });
 export const memoryCandidate = z.strictObject({
   id: z.uuid(), proposal: memoryProposal, reason: memoryText.max(500),
@@ -71,6 +71,7 @@ export function scopeName(scope: MemoryScope): string {
 
 export const memorySession = z.strictObject({ generation: z.int().nonnegative() });
 const origin = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('codex') }),
   z.strictObject({ kind: z.literal('chat'), run: z.uuid() }),
   z.strictObject({ kind: z.literal('manual'), scope: memoryScope }),
   z.strictObject({ kind: z.literal('step'), run: z.uuid(), step: z.uuid() }),
@@ -97,3 +98,19 @@ export const memoryPacket = z.array(memoryContext).max(32).refine(entries =>
   entries.every(item => !item.source.internal && item.scope.kind !== 'people') &&
   JSON.stringify(entries).length <= 16_384);
 export type MemoryPacket = z.infer<typeof memoryPacket>;
+
+
+export const memoryQuery = memorySession.extend({
+  kind: z.enum(['user', 'repo', 'team', 'agent', 'workflow', 'people']).optional(),
+  id: memoryId.optional(), offset: z.int().nonnegative().max(1_000_000).optional(),
+});
+export type MemoryQuery = z.infer<typeof memoryQuery>;
+export const memoryPage = z.strictObject({
+  items: z.array(indexedMemory).max(500), total: z.int().nonnegative(), pending: z.int().nonnegative(),
+  errors: z.array(z.string().regex(/^[a-z0-9:-]{1,60}$/)).max(200),
+});
+export const memoryUpdate = memoryRef.extend({
+  text: memoryText, pinned: z.boolean(), expiresAt: z.iso.datetime().nullable(),
+});
+export type MemoryPage = z.infer<typeof memoryPage>;
+export type MemoryUpdate = z.infer<typeof memoryUpdate>;

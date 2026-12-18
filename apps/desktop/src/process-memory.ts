@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { memoryLibrary, selectContext } from '@flow/memory';
 import {
-  memoryEntry, memoryProposal, memoryText, type MemoryPacket, type MemoryCard, type MemoryDecision, type MemoryOutcome,
+  memoryEntry, memoryProposal, memoryText, type MemoryQuery, type MemoryRef, type MemoryUpdate, type MemoryPacket, type MemoryCard, type MemoryDecision, type MemoryOutcome,
   type MemoryProposal, type MemoryScope, type SuggestMemory,
 } from '@flow/shared';
 import type { Storage } from '@flow/db';
@@ -11,7 +11,7 @@ import type { Redactor, SessionLogger } from '@flow/logging';
 import { localProject } from './access';
 import type { Handlers } from './gateway';
 
-type Account = { owner(expected?: number): string | undefined; sessionId(): string | undefined };
+type Account = { personalNotes?(generation: number): Promise<string[]>; owner(expected?: number): string | undefined; sessionId(): string | undefined };
 type Index = ReturnType<Storage['memory']>;
 
 function emptyLibrary(home: string) {
@@ -95,6 +95,12 @@ export function processMemories(home: string, db: Storage, account: Account, red
       return card ? 'pending' : 'duplicate';
     }
     async function suggest({ origin, text, generation }: SuggestMemory) {
+      if (origin.kind === 'codex') {
+        const notes = await account.personalNotes?.(generation);
+        if (!notes?.includes(text) || account.owner(generation) !== owner) throw new Error('Список записей изменился.');
+        return propose({ text, by: 'user', category: 'preference', scope: { kind: 'user' },
+          source: { kind: 'chat', id: 'personal', internal: false, external: 'unknown' } }, 'Вы выбрали строку из памяти Codex.');
+      }
       if (origin.kind === 'manual') return propose({ text, by: 'user', category: 'lesson', scope: origin.scope,
         source: { kind: 'chat', id: 'manual', internal: false, external: 'unknown' } }, 'Вы предложили сохранить эту заметку.');
       const run = db.runs.detail(origin.run);
@@ -122,12 +128,35 @@ export function processMemories(home: string, db: Storage, account: Account, red
       if (!current()) return [];
       return index.inbox.list().filter(card => safe(card.proposal) && !sensitive(card.reason) && !sensitive(card.target?.before ?? ''));
     }
-    return { owner, current, index, library, propose, suggest, decide, cards };
+    function page({ kind, id, offset = 0 }: MemoryQuery, query?: string) {
+      const { items, errors } = library.list(query);
+      const rows = items.filter(row => (!kind || row.entry.scope.kind === kind) && (!id || row.entry.id === id))
+        .sort((a, b) => Number(b.entry.pinned) - Number(a.entry.pinned));
+      return { items: rows.slice(offset, offset + 500), total: rows.length, errors: errors.slice(0, 200), pending: cards().length };
+    }
+    const recover = () => index.recoverChanges(scope => library.snapshot(scope).revision);
+    function change(input: MemoryRef | MemoryUpdate) {
+      library.refresh();
+      const { entry, revision } = index.get(input.id);
+      if (!current() || input.revision !== revision || !safe(entry) || entry.scope.kind === 'team')
+        throw new Error('Запись недоступна.');
+      const update = 'text' in input;
+      const next = update ? memoryEntry.parse({ ...entry, text: input.text, pinned: input.pinned, expiresAt: input.expiresAt,
+        ...(entry.text !== input.text && { confirmedBy: 'user', confirmedAt: new Date().toISOString() }) }) : null;
+      try {
+        library.change(entry.scope, revision, entry.id, next, expected =>
+          index.beginChange(update ? 'update' : 'forget', entry.id, entry.scope, revision, expected));
+        recover();
+      } finally { changed(); }
+      return null;
+    }
+    return { owner, current, index, library, propose, suggest, decide, cards, page, change, recover };
   }
   function session(generation?: number) {
     const owner = account.owner(generation);
     if (!owner) throw new Error('Нужен подтверждённый профиль.');
     if (!active || owner !== active.owner) active = create(owner, db.memory(owner));
+    active.recover();
     return active;
   }
   // The caller chooses the task, never the memory owner or allowed scopes.
@@ -155,6 +184,11 @@ export function processMemories(home: string, db: Storage, account: Account, red
     return result;
   }
   const handlers: Handlers = {
+    'memory.codex.notes': ({ generation }) => account.personalNotes?.(generation) ?? [],
+    'memory.list': input => session(input.generation).page(input),
+    'memory.search': input => session(input.generation).page(input, input.text),
+    'memory.update': input => session(input.generation).change(input.input),
+    'memory.forget': input => session(input.generation).change(input.input),
     'memory.used': ({ generation, run }) => {
       const flow = session(generation);
       flow.library.refresh();

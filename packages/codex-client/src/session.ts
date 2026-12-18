@@ -48,7 +48,9 @@ export class CodexSession {
   // Ephemeral binding for main ↔ host. Contains no account identifiers.
   get accountRevision() { return this.accountEpoch; }
 
+  private readonly preview?: () => string[];
   constructor(transport: Transport, private readonly options: SessionOptions) {
+    this.preview = transport.recordedNotes;
     this.rpc = new RpcClient(transport, message => this.notify(message), () => {
       this.invalidate();
       this.options.onExit?.();
@@ -163,6 +165,11 @@ export class CodexSession {
     if (this.starting.has(local) || (threadId && this.active.has(threadId))) throw new CodexError('busy');
     if (threadId && enabled && !this.personal.has(threadId)) throw new CodexError('unauthorized');
     if (threadId) await setThreadMemory(this.rpc, threadId, enabled);
+  }
+
+  recordedNotes(session: string) {
+    if (this.options.smoke || !this.preview || session !== this.accountEpoch) throw new CodexError('unauthorized');
+    return this.preview();
   }
 
   async resetMemory() {

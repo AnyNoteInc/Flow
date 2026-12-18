@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { notification, protocol, type Method, type Notification, type Params, type Result } from './protocol.js';
 
 export interface Transport {
+  recordedNotes?: () => string[];
   start(receive: (message: unknown) => void, closed: () => void): void;
   send(message: object): void;
   close(): Promise<void>;
