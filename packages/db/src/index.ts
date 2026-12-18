@@ -129,7 +129,7 @@ export async function openStorage(home: string, options: DatabaseOptions & { mod
     const deliveries = createDeliveryStore(flow, runs, inbox, options.authorizeDelivery);
     return {
       getSettings, setSettings, logs: logIndex(flow), activity: activityStore(flow, mode),
-      trackSetting(action: 'settings.export', group: SettingsGroup) {
+      trackSetting(action: 'settings.export' | 'settings.export.prepared', group: SettingsGroup | 'all') {
         audit.run(Date.now(), 'user', action, group, '[]');
       },
       toolActions: toolActions(flow, mode),

@@ -1,4 +1,5 @@
 import { activityService } from './activity';
+import { settingsTransfer } from './settings-transfer';
 import { externalTools, type ExternalTools } from './tool-access';
 import { serverPeer, trainingSecrets } from './server-peer';
 import { serverTrust, type ServerTrust } from './server-trust';
@@ -407,7 +408,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       home, logs, vault, ...processes.engine,
       publish: status => publish('engine.changed', status),
     });
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+    const transfer = settingsTransfer({ db, home, account: agent, redactor, external });
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     dailyBackup = setInterval(() => {
       upkeep?.collect();
       activity?.daily();

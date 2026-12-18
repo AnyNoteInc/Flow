@@ -219,3 +219,40 @@ it('isolates policies for two origins sharing one alias and preserves older proh
   expect(db.toolActions.policy(owner, name, 'analyst', 'mcp/docs.toml')).toBe('ask');
   expect(db.toolActions.policy(owner, name, 'analyst', 'repo/catalog-api/mcp/docs.toml')).toBe('allow');
 });
+
+it('exports different role policies and one shared domain restriction across identical project aliases', async () => {
+  const { portableSnapshot } = await import('./settings-transfer');
+  const user = servers.scan(owner).items[0]!;
+  const project = { ...user, path: 'repo/catalog-api/mcp/docs.toml', server: { ...user.server,
+    origin: { kind: 'repo' as const, key: 'catalog-api' }, roles: [...user.server.roles, 'analyst' as const] } };
+  const scan = vi.spyOn(servers, 'scan').mockReturnValue({ items: [user, project], errors: [] });
+  try {
+    const name = toolAlias('docs', 'search');
+    db.toolActions.set(owner, db.access.epoch(), name, 'deny', 'analyst', user.path);
+    db.toolActions.set(owner, db.access.epoch(), name, 'ask', 'analyst', project.path);
+    db.toolActions.set(owner, db.access.epoch(), 'stdio/flow-search', 'deny');
+    db.memory(owner).claim();
+    const rules = portableSnapshot(db, owner, handler).permissions.external;
+    const relevant = rules.filter(row => row.name === name && row.role === 'analyst');
+    expect(relevant).toHaveLength(2);
+    expect(relevant.find(row => row.origin.kind === 'user')?.policy).toBe('deny');
+    expect(relevant.find(row => row.origin.kind === 'repo')?.policy).toBe('ask');
+    expect(rules.every(row => row.domain === 'deny' && row.endpoint === 'stdio/flow-search')).toBe(true);
+    expect(JSON.stringify(rules)).not.toContain('.toml');
+  } finally { scan.mockRestore(); }
+});
+
+it('keeps source and domain restrictions after revocation without exporting grants or approval metadata', async () => {
+  const card = servers.scan(owner).items[0]!;
+  const name = toolAlias('docs', 'search');
+  db.toolActions.set(owner, db.access.epoch(), name, 'deny', 'analyst', card.path);
+  db.toolActions.set(owner, db.access.epoch(), name, 'allow', 'chat', card.path);
+  db.toolActions.set(owner, db.access.epoch(), 'stdio/flow-search', 'deny');
+  const { path, digest, revision } = card;
+  const original = handler.policies(owner);
+  await servers.handlers['mcp.review']!({ path, digest, revision, generation, action: 'revoke' });
+  const result = handler.policies(owner);
+  expect(result).toEqual(original);
+  expect(result.find(row => row.role === 'analyst' && row.name === name)).toMatchObject({ domain: 'deny', policy: 'deny' });
+  expect(JSON.stringify(result)).not.toMatch(/allow|approved|digest|revision|toml/);
+});

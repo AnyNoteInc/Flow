@@ -1,10 +1,11 @@
+import { portableCollections, transferName } from './transfer.ts';
 import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool-access.ts';
 import { serverDecision, serverDirectory } from './trust.ts';
 import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
 import { mailCard, mailDecision, mailState } from './mail.ts';
 import { profileQuery, profileRead, profileAction, profileSave, profileDirectory, profileCard, profileRow } from './profiles.ts';
 import { teamList, teamAction, material } from './packages.ts';
-import { memoryPreferences, configureMemory, memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
+import { processMemorySettings, memoryPreferences, configureMemory, memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
 import { presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
@@ -105,6 +106,15 @@ const patches = {
   watches: settingsValues.pick({ watchLimits: true }),
   updates: settingsValues.pick({ updateChannel: true }),
 };
+export const portableSettings = z.strictObject({
+  format: z.literal(1),
+  general: patches.general.required(), codex: patches.codex.required(),
+  memory: patches.memory.required(), processes: processMemorySettings,
+  data: patches.data.omit({ workspace: true }).required(),
+  watches: patches.watches.required(), updates: patches.updates.required(),
+  ...portableCollections.shape,
+});
+export type PortableSettings = z.infer<typeof portableSettings>;
 const settingsArgs = z.union([
   z.tuple([z.literal('general'), patches.general]),
   z.tuple([z.literal('codex'), patches.codex]),
@@ -302,7 +312,7 @@ export const requests = {
   'settings.preview': { args: z.tuple([systemPreview]), result: previewResult },
   'settings.exportGroup': { args: z.tuple([settingsGroup]), result: z.string().regex(/^exports\/[a-zA-Z]+-[a-f0-9-]{36}\.toml$/) },
   'config.openArea': { args: z.tuple([fileArea]), result: done },
-  'settings.export': { args: none, result: text },
+  'settings.export': { args: none, result: transferName },
   'settings.import': { args: z.tuple([text]), result: importReport },
   'config.report': { args: none, result: configReport },
   'config.openFolder': { args: none, result: done },

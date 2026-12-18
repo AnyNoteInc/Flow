@@ -51,11 +51,14 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
     api.settings.storage().then(data => { if (live) show(data) }, () => { if (live) fail(true) })
     return () => { live = false }
   }, [api, attempt])
-  async function run(action: 'backup' | 'reset') {
+  async function run(action: 'backup' | 'reset' | 'export') {
     if (busy || pending) return
     set(true); tell(''); fail(false)
     try {
-      if (action === 'backup') {
+      if (action === 'export') {
+        const saved = await api.settings.export()
+        tell('Сохранено в папке «Потока» · ' + saved)
+      } else if (action === 'backup') {
         const path = await api.settings.backup()
         tell('Копия проверена · ' + path)
         refresh(count => count + 1)
@@ -80,6 +83,11 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
         {numbers([1, 7, 14, 30, 60, 90, 180, 365], value.runRetentionDays ?? 30, ' дн.')}
       </select>
     </label>
+    <h3>Перенос настроек</h3>
+    <div className="preference-row">
+      <span>flow.export.toml<small>Снимок в папке «Потока». Включает настройки, проекты, права и ссылки на подключения. Пароли, доверие, тексты заметок и история остаются на этом устройстве.</small></span>
+      <Button variant="tonal" disabled={locked} onClick={() => void run('export')}>Экспорт всех настроек</Button>
+    </div>
     <h3>Резервное копирование</h3>
     <div className="preference-row">
       <span>Настройки flow.db<small>{!info?.lastBackup ? 'Копии сохраняются в backups/.' :
@@ -94,8 +102,8 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
         onClick={() => void run('reset')}><Trash2 size={17} />Сбросить состояние</Button>
     </div>
     {pending && <p role="status">Выполняем операцию…</p>}
-    {error && <p role="alert">Не удалось завершить операцию. Проверьте папку резервных копий.</p>}
+    {error && <p role="alert">Не удалось завершить операцию. Проверьте профиль и доступ к файлам.</p>}
     {note && <p role="status" className="storage-result">{note}</p>}
-    <p className="preference-caption">Экспорт одной группы доступен ниже. Перенос всех настроек через flow.export.toml запланирован на этап 3.</p>
+    <p className="preference-caption">Для переноса одной группы используйте отдельный экспорт ниже.</p>
   </>
 }

@@ -700,7 +700,8 @@
               "$ref": "#/$defs/__schema0"
             },
             "result": {
-              "$ref": "#/$defs/__schema55"
+              "type": "string",
+              "const": "flow.export.toml"
             }
           },
           "required": [
