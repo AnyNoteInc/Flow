@@ -26,6 +26,8 @@
     "test:tools": "node scripts/test-workflow-tools.mjs",
     "test:authority": "node scripts/test-authority.mjs",
     "test:nodes": "node scripts/test-nodes.mjs",
+    "test:mail": "node --test scripts/mail-rehearsal/mail.test.mjs",
+    "demo:mail": "node scripts/mail-rehearsal/index.mjs",
     "test:packaging": "node --test \"scripts/test/*.test.mjs\"",
     "test:updates": "node scripts/test-updates.mjs"
   },
