@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Подключения и репозитории</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#FBFAFD}
+a{color:#4B30C9}a:hover{color:#3B22A8}
+.btn{font:inherit;font-size:14px;font-weight:500;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #D9D4E6;background:#FFFFFF;color:#1C1A24;display:inline-flex;align-items:center;gap:8px;cursor:pointer;text-decoration:none}
+.btn:hover{background:#F3F1FA;color:#1C1A24}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:#3E3B4F;background:#F4F2FA;border:1px solid #DEDAE9;border-radius:999px;padding:3px 10px}
+.lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#6E6A82;font-weight:600}
+.t{width:100%;border-collapse:separate;border-spacing:0;overflow:clip;background:#FFFFFF;border:1px solid #E7E3F0;border-radius:14px;font-size:14px}
+.t th,.t td{text-align:left;padding:12px 16px;border-bottom:1px solid #ECE9F3;vertical-align:middle}
+.t th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#6E6A82;font-weight:600;background:#F9F8FC}
+.t tbody tr:last-child td,.t tbody tr:last-child th{border-bottom:0}
+.t tbody th{font-size:14px;text-transform:none;letter-spacing:0;color:#1C1A24;background:transparent}
+.mono{font-family:'JetBrains Mono',monospace}
+</style>
+</helmet>
+<div style="min-height:1220px;background:#FBFAFD;color:#1C1A24;font-family:Inter,system-ui,sans-serif;display:flex;flex-wrap:wrap">
+<dc-import name="Rail" active="conn" hint-size="248px,1220px"></dc-import>
+<main style="flex:999 1 560px;min-width:0;padding:24px 32px 40px;display:flex;flex-direction:column;gap:26px;box-sizing:border-box;max-width:1200px">
+<header style="display:flex;flex-direction:column;gap:14px">
+<h1 style="font-family:'Source Serif 4',Georgia,serif;letter-spacing:-.01em;margin:0;font-size:26px;font-weight:600">Подключения</h1>
+<div style="display:flex;flex-wrap:wrap;gap:6px"><a class="chip" href="#models" style="background:#EEE9FD;color:#1C1A24;border-color:#CFCADF;text-decoration:none">Модели</a><a class="chip" href="#mcp" style="text-decoration:none">MCP-серверы · 7</a><a class="chip" href="#repos" style="text-decoration:none">Репозитории · 4</a><a class="chip" href="#skills" style="text-decoration:none">Скиллы и субагенты</a></div>
+</header>
+<section id="models" style="display:flex;flex-direction:column;gap:12px">
+<h2 style="font-family:'Source Serif 4',Georgia,serif;margin:0;font-size:17px;font-weight:600">Модели</h2>
+<div style="display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:12px">
+<div style="background:#FFFFFF;border:1px solid #E7E3F0;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px"><div style="display:flex;justify-content:space-between"><span style="font-weight:600">ChatGPT</span><span style="font-size:12px;color:#1E7F4E">подключено</span></div><span style="font-size:13px;color:#625E76">Ревью, computer use, браузер</span></div>
+<div style="background:#FFFFFF;border:1px solid #E7E3F0;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px"><div style="display:flex;justify-content:space-between"><span style="font-weight:600">Codex Astra 6.3</span><span style="font-size:12px;color:#1E7F4E">подключено</span></div><span style="font-size:13px;color:#625E76">Код и планирование · llm.corp.local</span></div>
+<div style="background:#F9F8FC;border:1px dashed #D9D4E6;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px"><div style="display:flex;justify-content:space-between"><span style="font-weight:600">Локальная модель</span><span style="font-size:12px;color:#6E6A82">не подключена</span></div><a href="Onboarding.dc.html" style="font-size:13px">Подключить →</a></div>
+</div>
+</section>
+<section id="mcp" style="display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px"><h2 style="font-family:'Source Serif 4',Georgia,serif;margin:0;font-size:17px;font-weight:600">MCP-серверы</h2><div style="display:flex;gap:8px"><button class="btn">Из реестра компании</button><button class="btn">+ Вручную: stdio или HTTP</button></div></div>
+<div style="overflow-x:auto">
+<table class="t" style="min-width:760px">
+<thead><tr><th scope="col" style="width:24%">Сервер</th><th scope="col" style="width:12%">Инструменты</th><th scope="col" style="width:30%">Права по умолчанию</th><th scope="col" style="width:16%">Используют</th><th scope="col" style="width:18%">Статус</th></tr></thead>
+<tbody>
+<tr><th scope="row" style="font-weight:500">GitLab</th><td class="mono">24</td><td>чтение · запись — <span style="color:#9A5B00">спросить</span></td><td>6 workflow</td><td style="color:#1E7F4E">работает</td></tr>
+<tr><th scope="row" style="font-weight:500">Jira</th><td class="mono">18</td><td>чтение · комментарии</td><td>5 workflow</td><td style="color:#1E7F4E">работает</td></tr>
+<tr><th scope="row" style="font-weight:500">Sentry</th><td class="mono">12</td><td>чтение</td><td>2 workflow</td><td style="color:#1E7F4E">работает</td></tr>
+<tr><th scope="row" style="font-weight:500">Confluence</th><td class="mono">9</td><td>чтение</td><td>4 workflow</td><td style="color:#1E7F4E">работает</td></tr>
+<tr><th scope="row" style="font-weight:500">Mattermost</th><td class="mono">11</td><td>чтение · сообщения — <span style="color:#9A5B00">спросить</span></td><td>3 workflow</td><td style="color:#9A5B00">медленно · 2,1 с</td></tr>
+<tr><th scope="row" style="font-weight:500">Telegram</th><td class="mono">7</td><td>чтение · ответы — <span style="color:#9A5B00">спросить</span></td><td>2 workflow</td><td style="color:#1E7F4E">работает</td></tr>
+<tr><th scope="row" style="font-weight:500">Почта · Exchange</th><td class="mono">10</td><td>чтение · черновики</td><td>2 workflow</td><td style="color:#1E7F4E">работает</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="repos" style="display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px"><h2 style="font-family:'Source Serif 4',Georgia,serif;margin:0;font-size:17px;font-weight:600">Репозитории</h2><button class="btn">+ Подключить репозиторий</button></div>
+<div style="overflow-x:auto">
+<table class="t" style="min-width:760px">
+<thead><tr><th scope="col" style="width:22%">Репозиторий</th><th scope="col" style="width:14%">Ветка</th><th scope="col" style="width:24%">Индекс для вопросов</th><th scope="col" style="width:14%">Worktree сейчас</th><th scope="col" style="width:26%">Workflow</th></tr></thead>
+<tbody>
+<tr><th scope="row" class="mono" style="font-weight:500;font-size:13.5px">pay-api</th><td class="mono" style="font-size:13px">main</td><td style="color:#1E7F4E">актуален · 08:10</td><td class="mono">2</td><td>Автофикс, Вопросы по коду</td></tr>
+<tr><th scope="row" class="mono" style="font-weight:500;font-size:13.5px">core-service</th><td class="mono" style="font-size:13px">develop</td><td style="color:#4B30C9">обновляется · 64%</td><td class="mono">1</td><td>Ночной рефакторинг</td></tr>
+<tr><th scope="row" class="mono" style="font-weight:500;font-size:13.5px">billing</th><td class="mono" style="font-size:13px">main</td><td style="color:#1E7F4E">актуален · вчера</td><td class="mono">0</td><td>Вопросы по коду</td></tr>
+<tr><th scope="row" class="mono" style="font-weight:500;font-size:13.5px">sync-worker</th><td class="mono" style="font-size:13px">main</td><td style="color:#1E7F4E">актуален · вчера</td><td class="mono">0</td><td>Автофикс</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="skills" style="display:flex;flex-direction:column;gap:12px">
+<h2 style="font-family:'Source Serif 4',Georgia,serif;margin:0;font-size:17px;font-weight:600">Скиллы и субагенты</h2>
+<div style="display:flex;flex-wrap:wrap;gap:16px">
+<div style="flex:1 1 320px;background:#FFFFFF;border:1px solid #E7E3F0;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:center"><span class="lbl">Скиллы · инструкции и скрипты</span><a href="#" style="font-size:13px">+ Скилл</a></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span class="mono" style="font-size:13.5px">sentry-triage</span><span style="color:#625E76;font-size:13px">2 workflow</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span class="mono" style="font-size:13.5px">tdd-fix</span><span style="color:#625E76;font-size:13px">3 workflow</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span class="mono" style="font-size:13.5px">java-spring</span><span style="color:#625E76;font-size:13px">4 workflow</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span class="mono" style="font-size:13.5px">release-notes</span><span style="color:#625E76;font-size:13px">1 workflow</span></div>
+</div>
+<div style="flex:1 1 320px;background:#FFFFFF;border:1px solid #E7E3F0;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;justify-content:space-between;align-items:center"><span class="lbl">Субагенты · роли</span><a href="#" style="font-size:13px">+ Субагент</a></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span>Тест-райтер</span><span style="color:#625E76;font-size:13px">Codex Astra 6.3</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span>Исследователь кода</span><span style="color:#625E76;font-size:13px">Codex Astra 6.3</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span>Ревьюер</span><span style="color:#625E76;font-size:13px">ChatGPT</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span>Аналитик задач</span><span style="color:#625E76;font-size:13px">Codex Astra 6.3</span></div>
+</div>
+</div>
+</section>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1220}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+{
+  "name": "flow",
+  "private": true,
+  "description": "«Поток» — десктопная AI-фабрика. Монорепозиторий: apps/* и packages/*.",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev --filter=@flow/desktop",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "check": "turbo run lint typecheck test",
+    "package": "turbo run package --filter=@flow/desktop...",
+    "contract": "turbo run contract --filter=@flow/shared"
+  },
+  "devDependencies": {
+    "turbo": "2.11.17",
+    "@flow/eslint-config": "workspace:*",
+    "typescript": "6.0.3",
+    "eslint": "10.17.0",
+    "vitest": "5.1.2",
+    "@types/node": "24.19.5"
+  }
+}

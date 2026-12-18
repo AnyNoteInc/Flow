@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Чат</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#FBFAFD}
+a{color:#4B30C9}a:hover{color:#3B22A8}
+.btn{font:inherit;font-size:14px;font-weight:500;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #D9D4E6;background:#FFFFFF;color:#1C1A24;display:inline-flex;align-items:center;gap:8px;cursor:pointer;text-decoration:none}
+.btn:hover{background:#F3F1FA;color:#1C1A24}
+.btn-p{background:#1F3BF0;border-color:#1F3BF0;color:#FFFFFF;font-weight:600}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:#3E3B4F;background:#F4F2FA;border:1px solid #DEDAE9;border-radius:999px;padding:4px 10px}
+.lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#6E6A82;font-weight:600}
+.mono{font-family:'JetBrains Mono',monospace}
+.cite{font-family:'JetBrains Mono',monospace;font-size:12px;color:#4B30C9;background:#EEF0FE;border-radius:5px;padding:1px 6px}
+.th{display:block;padding:10px 12px;border-radius:10px;font-size:13.5px;color:#3E3B4F;text-decoration:none}
+</style>
+</helmet>
+<div style="min-height:1000px;background:#FBFAFD;color:#1C1A24;font-family:Inter,system-ui,sans-serif;display:flex;flex-wrap:wrap">
+<dc-import name="Rail" active="chat" hint-size="248px,1000px"></dc-import>
+<main style="flex:999 1 560px;min-width:0;display:flex;flex-wrap:wrap">
+<nav aria-label="Беседы" style="flex:0 0 232px;border-right:1px solid #ECE9F3;padding:16px 12px;display:flex;flex-direction:column;gap:6px;box-sizing:border-box">
+<button class="btn" style="justify-content:center;margin-bottom:8px">+ Новый вопрос</button>
+<span class="lbl" style="padding:6px 12px">Сегодня</span>
+<a class="th" href="#" style="background:#EEE9FD;color:#1C1A24;font-weight:500">Возвраты в pay-api</a>
+<a class="th" href="#">Лимиты API для партнёров</a>
+<span class="lbl" style="padding:12px 12px 6px">Вчера</span>
+<a class="th" href="#">Почему падает sync-worker</a>
+<a class="th" href="#">План миграции auth</a>
+<a class="th" href="#">Сводка по релизу 2.4</a>
+</nav>
+<section style="flex:1 1 480px;min-width:0;display:flex;flex-direction:column">
+<header style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:16px 24px;border-bottom:1px solid #ECE9F3">
+<h1 style="font-family:'Source Serif 4',Georgia,serif;letter-spacing:-.01em;margin:0 auto 0 0;font-size:18px;font-weight:600">Возвраты в pay-api</h1>
+<span class="chip" style="color:#4B30C9;border-color:#DCD3FB;background:#F3EFFE">Маршрут: «Вопросы по коду» ▾</span>
+<span class="chip">@pay-api</span><span class="chip">@billing</span><span class="chip">Confluence: Платежи</span>
+</header>
+<div style="flex:1;padding:24px;display:flex;flex-direction:column;gap:22px;max-width:820px;box-sizing:border-box;width:100%">
+<div style="align-self:flex-end;max-width:560px;background:#EEE9FD;border-radius:16px 16px 4px 16px;padding:12px 16px;font-size:15px;line-height:1.5">Почему возврат падает, если заказ удалён? И есть ли в коде ещё такие же места?</div>
+<div style="display:flex;flex-direction:column;gap:14px;font-size:15px;line-height:1.6">
+<div style="display:flex;align-items:center;gap:8px;font-size:12px;color:#6E6A82"><span style="width:20px;height:20px;border-radius:6px;background:#6D4AF0"></span>Поток · 5 шагов · 38 с</div>
+<p style="margin:0">При удалении заказа <span class="mono" style="font-size:13.5px">refund.getOrder()</span> возвращает <span class="mono" style="font-size:13.5px">null</span>, а сервис сразу берёт у него id — отсюда NullPointerException <span class="cite">[1]</span>. Мягкое удаление заказов добавили в ноябре, но возвраты под него не доработали <span class="cite">[2]</span>.</p>
+<div style="background:#F8F7FC;border:1px solid #ECE9F3;border-radius:10px;padding:12px 14px;font-family:'JetBrains Mono',monospace;font-size:12.5px;line-height:1.7;display:flex;flex-direction:column;overflow-x:auto">
+<div style="color:#6E6A82">RefundService.java · строка 84</div>
+<div style="white-space:nowrap;color:#3E3B4F">var orderId = refund.getOrder().getId(); <span style="color:#C23A3A">// падает здесь</span></div>
+</div>
+<p style="margin:0">Тот же шаблон есть ещё в двух местах:</p>
+<ul style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:4px">
+<li><span class="mono" style="font-size:13.5px">CancelService.java:52</span> — отмена оплаты <span class="cite">[3]</span></li>
+<li><span class="mono" style="font-size:13.5px">ChargebackHandler.kt:118</span> — чарджбэки <span class="cite">[4]</span></li>
+</ul>
+<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:4px">
+<button class="btn btn-p">Исправить все 3 места →</button>
+<button class="btn">Создать задачу в Jira</button>
+<button class="btn">Копировать</button>
+</div>
+<div style="font-size:12.5px;color:#6E6A82">«Исправить» запустит workflow «Sentry → Автофикс» в фоне; результат придёт в «Сегодня».</div>
+</div>
+</div>
+<div style="padding:16px 24px 24px;max-width:820px;box-sizing:border-box;width:100%">
+<div style="background:#FFFFFF;border:1px solid #DEDAE9;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:10px">
+<textarea aria-label="Сообщение" rows="2" placeholder="Спросите про код, задачи или попросите что-то сделать…" style="font:inherit;font-size:15px;color:#1C1A24;background:transparent;border:0;outline:none;resize:none"></textarea>
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+<span class="chip">@ репозиторий</span><span class="chip"># workflow</span><span class="chip">/ скилл</span>
+<span style="margin-left:auto;display:flex;align-items:center;gap:4px;background:#F8F7FC;border:1px solid #DEDAE9;border-radius:999px;padding:3px;font-size:12.5px"><span style="background:#EEE9FD;border-radius:999px;padding:4px 10px;font-weight:600">Ответить</span><span style="padding:4px 10px;color:#625E76">Сделать</span></span>
+<button class="btn btn-p" aria-label="Отправить" style="padding:0 14px">↑</button>
+</div>
+</div>
+</div>
+</section>
+<aside aria-label="Как получен ответ" style="flex:0 1 320px;min-width:280px;border-left:1px solid #ECE9F3;padding:18px;display:flex;flex-direction:column;gap:18px;box-sizing:border-box;background:#F7F5FC">
+<div style="display:flex;flex-direction:column;gap:12px">
+<span class="lbl">Как получен ответ</span>
+<div style="display:flex;gap:10px;font-size:13.5px"><span style="color:#1E7F4E">✓</span><div style="flex:1"><div>Понял вопрос, выбрал репо</div><div style="font-size:12px;color:#6E6A82">pay-api, billing · 2 с</div></div></div>
+<div style="display:flex;gap:10px;font-size:13.5px"><span style="color:#1E7F4E">✓</span><div style="flex:1"><div>Поиск по коду</div><div style="font-size:12px;color:#6E6A82">14 совпадений · 6 с</div></div></div>
+<div style="display:flex;gap:10px;font-size:13.5px"><span style="color:#1E7F4E">✓</span><div style="flex:1"><div>Прочитал 4 файла и историю git</div><div style="font-size:12px;color:#6E6A82">коммит от 12 ноября · 11 с</div></div></div>
+<div style="display:flex;gap:10px;font-size:13.5px"><span style="color:#1E7F4E">✓</span><div style="flex:1"><div>Confluence: «Возвраты»</div><div style="font-size:12px;color:#6E6A82">через MCP · 4 с</div></div></div>
+<div style="display:flex;gap:10px;font-size:13.5px"><span style="color:#1E7F4E">✓</span><div style="flex:1"><div>Проверка фактов ревьюером</div><div style="font-size:12px;color:#6E6A82">все ссылки подтверждены · 15 с</div></div></div>
+<a href="Workflow.dc.html" style="font-size:13px">Открыть workflow «Вопросы по коду» →</a>
+</div>
+<div style="display:flex;flex-direction:column;gap:10px">
+<span class="lbl">Источники</span>
+<div style="display:flex;gap:10px;font-size:13px"><span class="cite">1</span><span class="mono" style="font-size:12.5px;color:#3E3B4F">RefundService.java:84</span></div>
+<div style="display:flex;gap:10px;font-size:13px"><span class="cite">2</span><span style="color:#3E3B4F">MR !388 «Мягкое удаление заказов»</span></div>
+<div style="display:flex;gap:10px;font-size:13px"><span class="cite">3</span><span class="mono" style="font-size:12.5px;color:#3E3B4F">CancelService.java:52</span></div>
+<div style="display:flex;gap:10px;font-size:13px"><span class="cite">4</span><span class="mono" style="font-size:12.5px;color:#3E3B4F">ChargebackHandler.kt:118</span></div>
+</div>
+<div style="background:#FFFFFF;border:1px solid #E7E3F0;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:4px;font-size:13px"><span class="lbl">Модель</span><span>Codex Astra 6.3 · проверка: ChatGPT</span><span style="color:#6E6A82;font-size:12px">31k токенов</span></div>
+</aside>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

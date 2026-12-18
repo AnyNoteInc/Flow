@@ -1,0 +1,33 @@
+{
+  "name": "@flow/config",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "lint": "eslint src test",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@flow/shared": "workspace:*",
+    "chokidar": "6.0.1",
+    "smol-toml": "1.9.1",
+    "gray-matter": "4.0.3",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@flow/tsconfig": "workspace:*",
+    "@flow/eslint-config": "workspace:*",
+    "typescript": "6.0.3",
+    "eslint": "10.17.0",
+    "vitest": "5.1.2",
+    "@types/node": "24.19.5"
+  }
+}

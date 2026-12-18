@@ -1,0 +1,4 @@
+interface:
+  display_name: "Поток · план этапа"
+  short_description: "Разбить этап на проверяемые задачи и согласовать план"
+  default_prompt: "Используй $stage-plan для подготовки плана этапа 2 «Потока»."

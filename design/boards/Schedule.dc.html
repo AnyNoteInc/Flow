@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Расписание</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#FBFAFD}
+a{color:#4B30C9}a:hover{color:#3B22A8}
+.btn{font:inherit;font-size:14px;font-weight:500;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #D9D4E6;background:#FFFFFF;color:#1C1A24;display:inline-flex;align-items:center;gap:8px;cursor:pointer;text-decoration:none}
+.btn:hover{background:#F3F1FA;color:#1C1A24}
+.btn-p{background:#1F3BF0;border-color:#1F3BF0;color:#FFFFFF;font-weight:600}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:#3E3B4F;background:#F4F2FA;border:1px solid #DEDAE9;border-radius:999px;padding:4px 10px}
+.lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#6E6A82;font-weight:600}
+.mono{font-family:'JetBrains Mono',monospace}
+</style>
+</helmet>
+<div style="min-height:1000px;background:#FBFAFD;color:#1C1A24;font-family:Inter,system-ui,sans-serif;display:flex;flex-wrap:wrap">
+<dc-import name="Rail" active="sched" hint-size="248px,1000px"></dc-import>
+<main style="flex:999 1 560px;min-width:0;display:flex;flex-wrap:wrap">
+<section style="flex:1 1 600px;min-width:0;padding:24px 32px;display:flex;flex-direction:column;gap:20px;box-sizing:border-box">
+<header style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+<h1 style="font-family:'Source Serif 4',Georgia,serif;letter-spacing:-.01em;margin:0 auto 0 0;font-size:26px;font-weight:600">Расписание</h1>
+<span style="display:flex;align-items:center;gap:4px;background:#FFFFFF;border:1px solid #DEDAE9;border-radius:10px;padding:4px;font-size:13px"><span style="background:#EEE9FD;border-radius:7px;padding:8px 12px;font-weight:600">Сегодня</span><span style="padding:8px 12px;color:#625E76">Неделя</span></span>
+</header>
+<label style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;background:#FFFFFF;border:1px solid #DEDAE9;border-radius:14px;padding:10px 10px 10px 16px">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6D4AF0" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z"/></svg>
+<input aria-label="Новая задача по расписанию" value="По будням в 9:30 собирать бриф по Jira и присылать в Mattermost" style="flex:1 1 300px;min-width:0;background:transparent;border:0;outline:none;color:#1C1A24;font:inherit;font-size:15px">
+<span class="chip mono" style="color:#9A5B00;border-color:#F2D49A;background:#FFF6E3">30 9 * * 1-5</span>
+<button class="btn btn-p">Создать</button>
+</label>
+<section style="background:#FFFFFF;border:1px solid #E7E3F0;border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:10px;overflow-x:auto">
+<div style="min-width:660px;display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;align-items:flex-end;gap:16px">
+<span style="flex:0 0 200px" class="lbl">Задача</span>
+<div class="mono" style="flex:1;display:flex;justify-content:space-between;font-size:11px;color:#6E6A82"><span>00</span><span>03</span><span>06</span><span>09</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span></div>
+</div>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="6">
+<div style="display:flex;align-items:center;gap:16px;min-height:52px;border-top:1px solid #ECE9F3;background:{{r.bg}};border-radius:8px">
+<div style="flex:0 0 200px;display:flex;flex-direction:column;gap:2px;padding-left:8px"><span style="font-size:14px;font-weight:500">{{r.name}}</span><span style="font-size:12px;color:#625E76">{{r.when}}</span></div>
+<div style="flex:1;position:relative;height:28px;background:#F8F7FC;border-radius:6px">
+<div style="position:absolute;top:-6px;bottom:-6px;left:36.25%;width:2px;background:#6D4AF0"></div>
+<sc-for list="{{r.marks}}" as="m" hint-placeholder-count="2">
+<div style="position:absolute;top:6px;left:{{m.x}}%;width:{{m.w}}%;min-width:10px;height:16px;border-radius:4px;background:{{m.c}}"></div>
+</sc-for>
+</div>
+</div>
+</sc-for>
+<div style="display:flex;flex-wrap:wrap;gap:16px;font-size:12px;color:#625E76;padding-left:216px">
+<span style="display:flex;align-items:center;gap:6px"><span style="width:12px;height:8px;border-radius:2px;background:#22A45D"></span>выполнено</span>
+<span style="display:flex;align-items:center;gap:6px"><span style="width:12px;height:8px;border-radius:2px;background:#E5484D"></span>ошибка</span>
+<span style="display:flex;align-items:center;gap:6px"><span style="width:12px;height:8px;border-radius:2px;background:#CFCADF"></span>запланировано</span>
+<span style="display:flex;align-items:center;gap:6px"><span style="width:2px;height:12px;background:#6D4AF0"></span>сейчас, 08:42</span>
+</div>
+</div>
+</section>
+</section>
+<aside aria-label="Детали задачи" style="flex:0 1 360px;min-width:300px;border-left:1px solid #ECE9F3;padding:24px 20px;display:flex;flex-direction:column;gap:18px;box-sizing:border-box;background:#F7F5FC">
+<div style="display:flex;flex-direction:column;gap:6px"><span class="lbl">Выбрано</span><div style="font-size:19px;font-weight:600">Утренний бриф по Jira</div><div style="font-size:14px;color:#625E76">По будням в 09:30 · следующий запуск через 48 мин</div></div>
+<div style="display:flex;flex-direction:column;gap:10px;font-size:14px">
+<div style="display:flex;justify-content:space-between;gap:12px"><span style="color:#625E76">Workflow</span><a href="Workflow.dc.html">Бриф по задачам</a></div>
+<div style="display:flex;justify-content:space-between;gap:12px"><span style="color:#625E76">Источники</span><span>Jira CORE, PAY · Sentry</span></div>
+<div style="display:flex;justify-content:space-between;gap:12px"><span style="color:#625E76">Куда результат</span><span>«Сегодня» + Mattermost, личка</span></div>
+<div style="display:flex;justify-content:space-between;gap:12px"><span style="color:#625E76">Модель</span><span>Codex Astra 6.3</span></div>
+</div>
+<div style="display:flex;flex-direction:column;gap:10px">
+<label style="display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:14px;min-height:36px"><span>Пропускать праздники</span><input type="checkbox" checked style="width:20px;height:20px;accent-color:#6D4AF0"></label>
+<label style="display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:14px;min-height:36px"><span>Компьютер спал — запустить при пробуждении</span><input type="checkbox" checked style="width:20px;height:20px;accent-color:#6D4AF0"></label>
+<label style="display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:14px;min-height:36px"><span>Спрашивать перед отправкой</span><input type="checkbox" style="width:20px;height:20px;accent-color:#6D4AF0"></label>
+</div>
+<div style="display:flex;flex-direction:column;gap:10px">
+<span class="lbl">Последние запуски</span>
+<div style="display:flex;justify-content:space-between;font-size:13.5px"><span><span style="color:#1E7F4E">●</span> Вчера, 09:30</span><span style="color:#625E76">1 мин 12 с</span></div>
+<div style="display:flex;justify-content:space-between;font-size:13.5px"><span><span style="color:#1E7F4E">●</span> Вт, 09:30</span><span style="color:#625E76">58 с</span></div>
+<div style="display:flex;justify-content:space-between;font-size:13.5px"><span><span style="color:#C23A3A">●</span> Пн, 09:30</span><span style="color:#C23A3A">Jira не ответила</span></div>
+<div style="display:flex;justify-content:space-between;font-size:13.5px"><span><span style="color:#1E7F4E">●</span> Пт, 09:30</span><span style="color:#625E76">1 мин 03 с</span></div>
+</div>
+<div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:auto"><button class="btn">Запустить сейчас</button><button class="btn">Пауза</button></div>
+</aside>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const ok = '#22A45D', err = '#E5484D', plan = '#CFCADF';
+    const at = (h, c, w) => ({ x: (h / 24) * 100, w: w || 1.2, c });
+    const rows = [
+      { name: 'Утренний бриф по Jira', when: 'пн–пт, 09:30', bg: '#F6F2FF', marks: [at(9.5, plan)] },
+      { name: 'Ночной рефакторинг', when: 'каждый день, 02:00', marks: [at(2, ok, 9)] },
+      { name: 'Разбор почты', when: 'каждые 2 часа, 08–20', marks: [at(8, ok), at(10, plan), at(12, plan), at(14, plan), at(16, plan), at(18, plan), at(20, plan)] },
+      { name: 'Регрессии в Sentry', when: 'каждый час', marks: [0,1,2,3,4,5,6,7,8].map(h => at(h, h === 3 ? err : ok, 0.8)).concat([9,10,11,12,13,14,15,16,17,18,19,20,21,22,23].map(h => at(h, plan, 0.8))) },
+      { name: 'Аудит зависимостей', when: 'пн и чт, 12:00', marks: [at(12, plan, 2)] },
+      { name: 'Сводка дня в Mattermost', when: 'пн–пт, 18:00', marks: [at(18, plan)] }
+    ].map(r => ({ ...r, bg: r.bg || 'transparent' }));
+    return { rows };
+  }
+}
+</script>
+</body>
+</html>

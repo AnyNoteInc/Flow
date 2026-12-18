@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Конструктор workflow</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#FBFAFD}
+a{color:#4B30C9}a:hover{color:#3B22A8}
+.btn{font:inherit;font-size:14px;font-weight:500;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #D9D4E6;background:#FFFFFF;color:#1C1A24;display:inline-flex;align-items:center;gap:8px;cursor:pointer;text-decoration:none}
+.btn:hover{background:#F3F1FA;color:#1C1A24}
+.btn-p{background:#1F3BF0;border-color:#1F3BF0;color:#FFFFFF;font-weight:600}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:#3E3B4F;background:#F4F2FA;border:1px solid #DEDAE9;border-radius:999px;padding:3px 10px}
+.lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#6E6A82;font-weight:600}
+.node{position:absolute;background:#F6F4FB;border:1px solid #D9D4E6;border-radius:12px;padding:10px 12px;box-sizing:border-box;display:flex;gap:10px;align-items:center;height:64px}
+.ico{width:32px;height:32px;border-radius:9px;flex:0 0 32px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+.pal{display:flex;align-items:center;gap:10px;font-size:13px;color:#3E3B4F;min-height:34px;padding:0 8px;border-radius:8px}
+.mono{font-family:'JetBrains Mono',monospace}
+</style>
+</helmet>
+<div style="min-height:1000px;background:#FBFAFD;color:#1C1A24;font-family:Inter,system-ui,sans-serif;display:flex;flex-wrap:wrap">
+<dc-import name="Rail" active="proc" hint-size="248px,1000px"></dc-import>
+<main style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column">
+<header style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px 24px;border-bottom:1px solid #ECE9F3">
+<div style="display:flex;flex-direction:column;gap:2px;margin-right:auto">
+<div style="font-size:13px;color:#6E6A82"><a href="Process.dc.html" style="color:inherit">Процессы</a> /</div>
+<div style="display:flex;align-items:center;gap:10px"><h1 style="font-family:'Source Serif 4',Georgia,serif;letter-spacing:-.01em;margin:0;font-size:20px;font-weight:600">Sentry → Автофикс</h1><span class="chip" style="color:#1E7F4E;border-color:#BFE6CF;background:#EAF7EF">активен · версия 12</span></div>
+</div>
+<div style="display:flex;align-items:center;gap:8px;font-size:13px;color:#3E3B4F;background:#FFFFFF;border:1px solid #E7E3F0;border-radius:10px;padding:0 12px;min-height:44px">Параллельно до <strong class="mono" style="color:#4B30C9">4</strong> прогонов · очередь по приоритету</div>
+<button class="btn">Тестовый прогон</button>
+<button class="btn btn-p">Сохранить версию</button>
+</header>
+<div style="display:flex;gap:4px;padding:0 24px;border-bottom:1px solid #ECE9F3;font-size:14px">
+<span style="padding:12px 12px;border-bottom:2px solid #6D4AF0;font-weight:600">Граф</span><span style="padding:12px 12px;color:#625E76">Прогоны · 37</span><span style="padding:12px 12px;color:#625E76">Версии</span><span style="padding:12px 12px;color:#625E76">Переменные и секреты</span>
+</div>
+<div style="display:flex;flex-wrap:wrap;flex:1">
+<aside style="flex:0 0 212px;border-right:1px solid #ECE9F3;padding:16px 12px;display:flex;flex-direction:column;gap:14px;box-sizing:border-box">
+<label style="display:flex;align-items:center;gap:8px;background:#FFFFFF;border:1px solid #DEDAE9;border-radius:10px;padding:0 10px;min-height:40px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#625E76" stroke-width="2" aria-hidden="true"><path d="M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35"/></svg><input aria-label="Поиск узлов" placeholder="Узлы n8n и агенты" style="flex:1;min-width:0;background:transparent;border:0;outline:none;color:#1C1A24;font:inherit;font-size:13px"></label>
+<div style="display:flex;flex-direction:column;gap:2px"><span class="lbl" style="padding:0 8px 4px">Триггеры</span>
+<span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#8C7BE8"></span>Sentry</span><span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#8C7BE8"></span>Jira</span><span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#8C7BE8"></span>Mattermost · Telegram · почта</span><span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#8C7BE8"></span>Расписание · Webhook · Чат</span></div>
+<div style="display:flex;flex-direction:column;gap:2px"><span class="lbl" style="padding:0 8px 4px">Агенты</span>
+<span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#6D4AF0"></span>Агент со скиллами</span><span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#6D4AF0"></span>Ревьюер</span><span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#6D4AF0"></span>Computer use</span></div>
+<div style="display:flex;flex-direction:column;gap:2px"><span class="lbl" style="padding:0 8px 4px">Логика</span>
+<span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#6E6A82"></span>Условие</span><span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#6E6A82"></span>Параллельно</span><span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#6E6A82"></span>Повторять до успеха</span></div>
+<div style="display:flex;flex-direction:column;gap:2px"><span class="lbl" style="padding:0 8px 4px">Человек</span>
+<span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#6D4AF0"></span>Одобрение</span><span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#6D4AF0"></span>Вопрос с вариантами</span></div>
+<div style="display:flex;flex-direction:column;gap:2px"><span class="lbl" style="padding:0 8px 4px">Действия</span>
+<span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#22A45D"></span>Merge request</span><span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#22A45D"></span>Комментарий в Jira</span><span class="pal"><span style="width:8px;height:8px;border-radius:2px;background:#22A45D"></span>+ 400 узлов n8n</span></div>
+</aside>
+<section aria-label="Граф workflow" style="flex:1 1 560px;min-width:0;background-color:#FAF9FD;background-image:radial-gradient(#DAD5E8 1px, transparent 1px);background-size:20px 20px;overflow:auto;padding:16px 0">
+<div style="position:relative;width:600px;height:760px;margin:0 auto">
+<svg width="600" height="760" viewBox="0 0 600 760" fill="none" aria-hidden="true" style="position:absolute;inset:0">
+<defs><marker id="wf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9C97B2"/></marker><marker id="wf-arrow-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6D4AF0"/></marker></defs>
+<g stroke="#B4AECB" stroke-width="1.5">
+<path d="M310 88V122" marker-end="url(#wf-arrow)"/>
+<path d="M310 188V222" marker-end="url(#wf-arrow)"/>
+<path d="M420 256H446" marker-end="url(#wf-arrow)"/>
+<path d="M310 288V322" marker-end="url(#wf-arrow)"/>
+<path d="M310 388V416H120V442M310 416V442M310 416H480V442" marker-end="url(#wf-arrow)"/>
+<path d="M120 508V536H480V508M310 536V562" marker-end="url(#wf-arrow)"/>
+<path d="M310 628V662" marker-end="url(#wf-arrow)"/>
+</g>
+<path d="M40 476H16V356H198" stroke="#6D4AF0" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#wf-arrow-a)"/>
+</svg>
+<div style="position:absolute;left:24px;top:400px;font-size:11.5px;color:#9A5B00;width:120px;line-height:1.35">не прошло — назад, до 3 раз</div>
+<div style="position:absolute;left:432px;top:200px;font-size:11.5px;color:#625E76">нет</div>
+<div style="position:absolute;left:318px;top:294px;font-size:11.5px;color:#625E76">да</div>
+<div class="node" style="left:200px;top:24px;width:220px"><div class="ico" style="background:#EFEAFE;color:#5B3FE0">S</div><div style="min-width:0"><div style="font-size:11px;color:#625E76">Триггер</div><div style="font-size:13.5px;font-weight:600">Новая ошибка Sentry</div></div><span class="mono" style="margin-left:auto;font-size:11px;color:#625E76">×3</span></div>
+<div class="node" style="left:200px;top:124px;width:220px"><div class="ico" style="background:#E9EEFF;color:#1F3BF0">A</div><div style="min-width:0"><div style="font-size:11px;color:#625E76">Агент · triage</div><div style="font-size:13.5px;font-weight:600">Найти причину</div></div></div>
+<div class="node" style="left:200px;top:224px;width:220px;border-style:dashed"><div class="ico" style="background:#F0EFF4;color:#55516A">?</div><div style="min-width:0"><div style="font-size:11px;color:#625E76">Условие</div><div style="font-size:13.5px;font-weight:600">Чинится кодом?</div></div></div>
+<div class="node" style="left:448px;top:224px;width:144px;padding:10px"><div style="min-width:0"><div style="font-size:11px;color:#625E76">Действие</div><div style="font-size:13px;font-weight:600">Задача в Jira</div></div></div>
+<div class="node" style="left:200px;top:324px;width:220px;border:2px solid #6D4AF0;background:#FFFFFF;box-shadow:0 0 0 4px #EEE9FD"><div class="ico" style="background:#E9EEFF;color:#1F3BF0">A</div><div style="min-width:0"><div style="font-size:11px;color:#625E76">Агент · 2 субагента</div><div style="font-size:13.5px;font-weight:600">Исправить и покрыть тестом</div></div><span style="position:absolute;top:-10px;right:10px;font-size:11px;font-weight:600;background:#5B3FE0;color:#FFFFFF;border-radius:999px;padding:1px 8px">1 сейчас</span></div>
+<div class="node" style="left:40px;top:444px;width:160px"><div class="ico" style="background:#E9EEFF;color:#1F3BF0;width:28px;height:28px;flex-basis:28px">T</div><div style="font-size:13px;font-weight:600">Тесты в CI</div></div>
+<div class="node" style="left:220px;top:444px;width:180px"><div class="ico" style="background:#E9EEFF;color:#1F3BF0;width:28px;height:28px;flex-basis:28px">R</div><div style="min-width:0"><div style="font-size:13px;font-weight:600">Ревьюер</div><div style="font-size:11px;color:#625E76">другая модель</div></div><span style="position:absolute;top:-10px;right:10px;font-size:11px;font-weight:600;background:#5B3FE0;color:#FFFFFF;border-radius:999px;padding:1px 8px">1 сейчас</span></div>
+<div class="node" style="left:420px;top:444px;width:160px"><div class="ico" style="background:#E9EEFF;color:#1F3BF0;width:28px;height:28px;flex-basis:28px">B</div><div style="font-size:13px;font-weight:600">Безопасность</div></div>
+<div class="node" style="left:200px;top:564px;width:220px"><div class="ico" style="background:#FFF3DC;color:#9A5B00">✓</div><div style="min-width:0"><div style="font-size:11px;color:#625E76">Человек</div><div style="font-size:13.5px;font-weight:600">Одобрение в «Сегодня»</div></div></div>
+<div class="node" style="left:200px;top:664px;width:220px"><div class="ico" style="background:#E6F6EC;color:#1E7F4E">→</div><div style="min-width:0"><div style="font-size:11px;color:#625E76">Действия</div><div style="font-size:13.5px;font-weight:600">MR + Sentry + Mattermost</div></div></div>
+</div>
+</section>
+<aside aria-label="Свойства узла" style="flex:0 1 316px;min-width:290px;border-left:1px solid #ECE9F3;padding:18px;display:flex;flex-direction:column;gap:18px;box-sizing:border-box;background:#F7F5FC">
+<div style="display:flex;flex-direction:column;gap:4px"><span class="lbl">Узел · агент</span><div style="font-size:17px;font-weight:600">Исправить и покрыть тестом</div></div>
+<label style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:#625E76">Модель<select style="font:inherit;font-size:14px;color:#1C1A24;background:#FFFFFF;border:1px solid #DEDAE9;border-radius:10px;min-height:42px;padding:0 10px"><option>Codex Astra 6.3 · корп.</option><option>ChatGPT</option></select></label>
+<label style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:#625E76">Инструкция<textarea rows="3" style="font:inherit;font-size:13px;line-height:1.5;color:#1C1A24;background:#FFFFFF;border:1px solid #DEDAE9;border-radius:10px;padding:10px;resize:vertical">Исправь причину из разбора. Сначала напиши падающий тест, потом фикс. Не трогай публичные API.</textarea></label>
+<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:12px;color:#625E76">Скиллы</span><div style="display:flex;flex-wrap:wrap;gap:6px"><span class="chip">java-spring</span><span class="chip">tdd-fix</span><span class="chip">conventional-commits</span><button class="chip" style="cursor:pointer;color:#4B30C9;font:inherit;font-size:12px">+ скилл</button></div></div>
+<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:12px;color:#625E76">Субагенты</span>
+<div style="background:#FFFFFF;border:1px solid #E7E3F0;border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:8px"><div><div style="font-size:13.5px;font-weight:500">Тест-райтер</div><div style="font-size:12px;color:#625E76">пишет тест до исправления</div></div><span style="width:34px;height:20px;border-radius:10px;background:#6D4AF0;position:relative;flex:0 0 34px"><span style="position:absolute;right:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#FFFFFF"></span></span></div>
+<div style="background:#FFFFFF;border:1px solid #E7E3F0;border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;align-items:center;gap:8px"><div><div style="font-size:13.5px;font-weight:500">Исследователь кода</div><div style="font-size:12px;color:#625E76">ищет такие же места в репо</div></div><span style="width:34px;height:20px;border-radius:10px;background:#6D4AF0;position:relative;flex:0 0 34px"><span style="position:absolute;right:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#FFFFFF"></span></span></div>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:12px;color:#625E76">Инструменты MCP и права</span>
+<div style="display:flex;justify-content:space-between;align-items:center;font-size:13.5px"><span>GitLab · запись</span><span class="chip" style="color:#9A5B00;border-color:#F2D49A;background:#FFF6E3">спросить</span></div>
+<div style="display:flex;justify-content:space-between;align-items:center;font-size:13.5px"><span>GitLab · чтение</span><span class="chip" style="color:#1E7F4E;border-color:#BFE6CF;background:#EAF7EF">разрешено</span></div>
+<div style="display:flex;justify-content:space-between;align-items:center;font-size:13.5px"><span>Sentry · Confluence</span><span class="chip" style="color:#1E7F4E;border-color:#BFE6CF;background:#EAF7EF">разрешено</span></div>
+<div style="display:flex;justify-content:space-between;align-items:center;font-size:13.5px"><span>Shell в worktree</span><span class="chip" style="color:#1E7F4E;border-color:#BFE6CF;background:#EAF7EF">разрешено</span></div>
+<div style="display:flex;justify-content:space-between;align-items:center;font-size:13.5px"><span>Сеть наружу</span><span class="chip" style="color:#C23A3A;border-color:#F3C4C4;background:#FDEEEE">запрещено</span></div>
+</div>
+<div style="background:#FFFFFF;border:1px solid #E7E3F0;border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:6px;font-size:13px"><span class="lbl">Готово, когда</span><span>Тесты зелёные, diff меньше 300 строк</span><span style="color:#625E76">Лимиты: 20 мин · 400k токенов · репо pay-api</span></div>
+</aside>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

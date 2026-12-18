@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Связь: почта, Telegram, Mattermost</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#FBFAFD}
+a{color:#4B30C9}a:hover{color:#3B22A8}
+.btn{font:inherit;font-size:14px;font-weight:500;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #D9D4E6;background:#FFFFFF;color:#1C1A24;display:inline-flex;align-items:center;gap:8px;cursor:pointer;text-decoration:none}
+.btn:hover{background:#F3F1FA;color:#1C1A24}
+.btn-p{background:#1F3BF0;border-color:#1F3BF0;color:#FFFFFF;font-weight:600}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:#3E3B4F;background:#F4F2FA;border:1px solid #DEDAE9;border-radius:999px;padding:4px 10px}
+.lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#6E6A82;font-weight:600}
+.src{width:32px;height:32px;border-radius:50%;flex:0 0 32px;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+</style>
+</helmet>
+<div style="min-height:1000px;background:#FBFAFD;color:#1C1A24;font-family:Inter,system-ui,sans-serif;display:flex;flex-wrap:wrap">
+<dc-import name="Rail" active="inbox" hint-size="248px,1000px"></dc-import>
+<main style="flex:999 1 560px;min-width:0;display:flex;flex-wrap:wrap">
+<section aria-label="Входящие" style="flex:0 1 380px;min-width:300px;border-right:1px solid #ECE9F3;padding:20px 16px;display:flex;flex-direction:column;gap:14px;box-sizing:border-box">
+<h1 style="font-family:'Source Serif 4',Georgia,serif;letter-spacing:-.01em;margin:0;font-size:24px;font-weight:600;padding:0 4px">Связь</h1>
+<div style="display:flex;flex-wrap:wrap;gap:6px"><span class="chip" style="background:#EEE9FD;color:#1C1A24;border-color:#CFCADF">Все · 9</span><span class="chip">Почта · 4</span><span class="chip">Telegram · 3</span><span class="chip">Mattermost · 2</span></div>
+<span class="lbl" style="padding:6px 4px 0">Черновик готов — проверьте</span>
+<sc-for list="{{drafts}}" as="m" hint-placeholder-count="3">
+<a href="#" style="display:flex;gap:12px;padding:12px;border-radius:12px;text-decoration:none;color:#1C1A24;background:{{m.bg}};border:1px solid {{m.bd}}">
+<span class="src" style="background:{{m.sc}};color:#1C1A24">{{m.s}}</span>
+<span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+<span style="display:flex;justify-content:space-between;gap:8px"><span style="font-size:14px;font-weight:600">{{m.who}}</span><span style="font-size:12px;color:#6E6A82">{{m.t}}</span></span>
+<span style="font-size:13px;color:#4A4760;line-height:1.4">{{m.text}}</span>
+</span>
+</a>
+</sc-for>
+<span class="lbl" style="padding:6px 4px 0">Нужен ваш ответ</span>
+<sc-for list="{{needs}}" as="m" hint-placeholder-count="2">
+<a href="#" style="display:flex;gap:12px;padding:12px;border-radius:12px;text-decoration:none;color:#1C1A24;border:1px solid #ECE9F3">
+<span class="src" style="background:{{m.sc}};color:#1C1A24">{{m.s}}</span>
+<span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px">
+<span style="display:flex;justify-content:space-between;gap:8px"><span style="font-size:14px;font-weight:600">{{m.who}}</span><span style="font-size:12px;color:#6E6A82">{{m.t}}</span></span>
+<span style="font-size:13px;color:#4A4760;line-height:1.4">{{m.text}}</span>
+</span>
+</a>
+</sc-for>
+<div style="background:#FFFFFF;border:1px solid #E7E3F0;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:6px">
+<span class="lbl">К сведению · 12 свёрнуто</span>
+<span style="font-size:13.5px;line-height:1.5;color:#3E3B4F">3 рассылки, 5 уведомлений CI, 4 сообщения в чате проекта. Ничего срочного, ответа не ждут.</span>
+<a href="#" style="font-size:13px">Развернуть</a>
+</div>
+</section>
+<section style="flex:1 1 440px;min-width:0;display:flex;flex-direction:column">
+<header style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:16px 24px;border-bottom:1px solid #ECE9F3">
+<span class="src" style="background:#DCEEFB;color:#1C1A24">TG</span>
+<div style="display:flex;flex-direction:column;margin-right:auto"><span style="font-size:16px;font-weight:600">Иван Петров</span><span style="font-size:12.5px;color:#625E76">Telegram · проект «Склад» · клиент</span></div>
+<button class="btn">Открыть в Telegram</button>
+</header>
+<div style="flex:1;padding:24px;display:flex;flex-direction:column;gap:12px">
+<div style="align-self:flex-start;max-width:440px;background:#F6F4FB;border-radius:16px 16px 16px 4px;padding:10px 14px;font-size:15px;line-height:1.5">Добрый вечер! Подскажите по срокам релиза 2.4.<div style="font-size:11px;color:#6E6A82;margin-top:4px">вчера, 19:40</div></div>
+<div style="align-self:flex-start;max-width:440px;background:#F6F4FB;border-radius:16px 16px 16px 4px;padding:10px 14px;font-size:15px;line-height:1.5">Когда будет релиз 2.4? Клиент спрашивает.<div style="font-size:11px;color:#6E6A82;margin-top:4px">08:21</div></div>
+<div style="margin-top:auto;background:#FFFFFF;border:1.5px solid #6D4AF0;border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px"><span class="lbl" style="color:#9A5B00">Черновик агента</span>
+<span style="display:flex;align-items:center;gap:4px;background:#F8F7FC;border:1px solid #DEDAE9;border-radius:999px;padding:3px;font-size:12.5px"><span style="background:#EEE9FD;border-radius:999px;padding:4px 10px;font-weight:600">Коротко</span><span style="padding:4px 10px;color:#625E76">Подробно</span><span style="padding:4px 10px;color:#625E76">Формально</span></span></div>
+<textarea aria-label="Текст ответа" rows="3" style="font:inherit;font-size:15px;line-height:1.55;color:#1C1A24;background:#F8F7FC;border:1px solid #DEDAE9;border-radius:10px;padding:12px;resize:vertical">Иван, добрый день! Релиз 2.4 планируем на пятницу, 19 декабря. Осталось 2 задачи, обе уже в ревью — если что-то сдвинется, напишу сразу.</textarea>
+<div style="font-size:12.5px;color:#6E6A82;line-height:1.5">Почему так: дата из Jira (релиз 2.4), статус задач CORE-828 и CORE-831. Обещание «напишу сразу» добавит напоминание в расписание.</div>
+<div style="display:flex;flex-wrap:wrap;gap:10px"><button class="btn btn-p">Отправить</button><button class="btn">Переписать</button><button class="btn">Ответить позже</button></div>
+</div>
+</div>
+</section>
+<aside aria-label="Правила связи" style="flex:0 1 300px;min-width:260px;border-left:1px solid #ECE9F3;padding:20px;display:flex;flex-direction:column;gap:16px;box-sizing:border-box;background:#F7F5FC">
+<span class="lbl">Правила для агента</span>
+<div style="background:#FFFFFF;border:1px solid #E7E3F0;border-radius:12px;padding:12px;font-size:13.5px;line-height:1.5"><div style="font-weight:600;margin-bottom:4px">Статусы задач</div>Отвечать на вопросы о сроках по данным Jira. Всегда через черновик.</div>
+<div style="background:#FFFFFF;border:1px solid #E7E3F0;border-radius:12px;padding:12px;font-size:13.5px;line-height:1.5"><div style="font-weight:600;margin-bottom:4px">#team-backend</div>Отвечать сам на вопросы по коду со ссылками на файлы.</div>
+<div style="background:#FFFFFF;border:1px solid #E7E3F0;border-radius:12px;padding:12px;font-size:13.5px;line-height:1.5"><div style="font-weight:600;margin-bottom:4px">Руководство и клиенты</div>Никогда не отправлять без вашего подтверждения.</div>
+<div style="background:#FFFFFF;border:1px solid #E7E3F0;border-radius:12px;padding:12px;font-size:13.5px;line-height:1.5"><div style="font-weight:600;margin-bottom:4px">Сводка Telegram</div>Непрочитанное — одним абзацем в 18:00.</div>
+<button class="btn" style="justify-content:center">+ Правило</button>
+<div style="display:flex;flex-direction:column;gap:8px;margin-top:8px"><span class="lbl">Подключено</span>
+<div style="display:flex;justify-content:space-between;font-size:13.5px"><span>Почта · Exchange</span><span style="color:#1E7F4E">●</span></div>
+<div style="display:flex;justify-content:space-between;font-size:13.5px"><span>Telegram · личный</span><span style="color:#1E7F4E">●</span></div>
+<div style="display:flex;justify-content:space-between;font-size:13.5px"><span>Mattermost · 6 каналов</span><span style="color:#9A5B00">●</span></div>
+</div>
+</aside>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const tg = '#DCEEFB', mail = '#ECEAF2', mm = '#ECE6FF';
+    const drafts = [
+      { s: 'TG', sc: tg, who: 'Иван Петров', t: '08:21', text: 'Когда будет релиз 2.4? → ответ готов', bg: '#F6F2FF', bd: '#F2D49A' },
+      { s: '@', sc: mail, who: 'Отдел закупок', t: '07:55', text: 'Пришлите акт за ноябрь → черновик и файл приложены', bg: 'transparent', bd: '#ECE9F3' },
+      { s: 'MM', sc: mm, who: '#team-backend · Олег', t: '07:40', text: 'Где лежат лимиты для партнёров? → ответ со ссылкой на код', bg: 'transparent', bd: '#ECE9F3' }
+    ];
+    const needs = [
+      { s: '@', sc: mail, who: 'Анна, руководитель', t: 'вчера', text: 'Согласуй, пожалуйста, план на январь' },
+      { s: 'TG', sc: tg, who: 'Сергей, DevOps', t: 'вчера', text: 'Можно перенести окно деплоя на субботу?' }
+    ];
+    return { drafts, needs };
+  }
+}
+</script>
+</body>
+</html>

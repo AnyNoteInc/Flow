@@ -1,0 +1,136 @@
+import {
+  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { requests } from '@flow/shared';
+import { createConfigService } from '../src/index.js';
+
+let home: string;
+let service: ReturnType<typeof createConfigService>;
+const changed = vi.fn();
+const waitFor = (check: () => void) => vi.waitFor(check, { timeout: 5000 });
+
+function write(path: string, value: string) {
+  const file = join(home, path);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, value);
+}
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'flow-config-'));
+  changed.mockClear();
+});
+afterEach(async () => {
+  await service?.close();
+  rmSync(home, { recursive: true, force: true });
+});
+
+it('creates an isolated home and preserves edits on a second startup', async () => {
+  service = createConfigService(home, changed);
+  for (const path of ['state/electron', 'state/codex', 'logs/sessions', 'workspace/worktrees', 'memory/repos']) {
+    expect(existsSync(join(home, path))).toBe(true);
+  }
+  expect(readFileSync(join(home, '.gitignore'), 'utf8')).toContain('flow.db*');
+  expect(service.report()).toEqual({ loaded: ['AGENTS.md'], pending: [], errors: [] });
+  await service.close();
+  write('AGENTS.md', 'Командные инструкции');
+  write('.gitignore', 'local');
+  service = createConfigService(home, changed);
+  expect(service.get('AGENTS.md')).toBe('Командные инструкции');
+  expect(readFileSync(join(home, '.gitignore'), 'utf8')).toBe('local');
+});
+
+it('loads declarative files and keeps servers, script skills and team bundles inactive', () => {
+  write('agents/qa.md', '---\nname: qa\nsandbox: read-only\n---\nПроверяй код.');
+  write('skills/help/SKILL.md', '---\nname: help\ndescription: Help\n---\nExplain');
+  write('skills/exec/SKILL.md', '---\nname: exec\ndescription: Run\n---\nRun');
+  write('skills/exec/scripts/tool.sh', 'exit 1');
+  write('mcp/test.toml', '[mcp_servers.test]\ncommand="nothing"\nargs=["--help"]');
+  write('mcp/jira.toml', '[mcp_servers.jira]\nurl="https://example.org"\n[mcp_servers.jira.flow]\ntoken="${secret:jira}"');
+  write('workflows/example.json', JSON.stringify({ name: 'Example', nodes: [], connections: {} }));
+  write('packages/team/agents/dev.md', 'Untrusted');
+  service = createConfigService(home, changed);
+  const report = requests['config.report'].result.parse(service.report());
+  expect(report.errors).toEqual([]);
+  expect(report.loaded).toEqual(['AGENTS.md', 'agents/qa.md', 'skills/help/SKILL.md', 'workflows/example.json']);
+  expect(report.pending).toEqual(['mcp/jira.toml', 'mcp/test.toml', 'packages/team', 'skills/exec/SKILL.md']);
+  for (const path of report.pending) expect(service.get(path)).toBeUndefined();
+  expect(service.get('agents/qa.md')).toMatchObject({ header: { sandbox: 'read-only' } });
+});
+
+it('rejects executable headers and broken files without copying contents into errors', () => {
+  write('agents/unsafe.md', '---js\n({name:"unsafe"})\n---\nTest');
+  write('mcp/broken.toml', '[mcp_servers.test]\nurl = "private-value');
+  write('mcp/plain.toml', '[mcp_servers.test]\ncommand = "x"\n[mcp_servers.test.flow]\ntoken = "private-value"');
+  write('workflows/broken.json', '{"name":"private-value"}');
+  service = createConfigService(home, changed);
+  const report = service.report();
+  expect(report.loaded).toEqual(['AGENTS.md']);
+  expect(report.errors).toHaveLength(4);
+  expect(report.errors.find(e => e.path === 'mcp/broken.toml')?.line).toBe(2);
+  expect(JSON.stringify(report)).not.toContain('private-value');
+});
+
+it('accepts secret references and ordinary environment values but rejects plaintext tokens', () => {
+  const server = '[mcp_servers.client]\ncommand = "client"\n';
+  write('mcp/valid.toml', server + 'env = { LANG = "ru", API_TOKEN = "${secret:service}" }');
+  write('mcp/invalid.toml', server + 'env = { API_TOKEN = "private-value" }');
+  service = createConfigService(home, changed);
+  const report = service.report();
+  expect(report.pending).toEqual(['mcp/valid.toml']);
+  expect(report.errors.map(issue => issue.path)).toEqual(['mcp/invalid.toml']);
+  expect(JSON.stringify(report)).not.toContain('private-value');
+});
+
+it('identifies the YAML field that failed validation by line number', () => {
+  write('agents/qa.md', '---\nname: qa\nsandbox: invalid\n---\nReview');
+  service = createConfigService(home, changed);
+  expect(service.report().errors[0]).toMatchObject({ path: 'agents/qa.md', line: 3 });
+});
+
+it('observes edits, keeps the last valid content, recovers and handles removal', async () => {
+  const path = 'agents/reviewer.md';
+  const header = '---\nname: reviewer\n---\n';
+  write(path, header + 'First');
+  service = createConfigService(home, changed);
+  write(path, 'broken');
+  await waitFor(() => expect(service.report().errors[0]?.path).toBe(path));
+  expect(service.get(path)).toMatchObject({ content: 'First' });
+  write(path, header + 'Second');
+  await waitFor(() => expect(service.get(path)).toMatchObject({ content: 'Second' }));
+  expect(service.report().errors).toEqual([]);
+  unlinkSync(join(home, path));
+  await waitFor(() => expect(service.get(path)).toBeUndefined());
+  expect(changed).toHaveBeenCalled();
+});
+
+it('withdraws a skill immediately when scripts appear', async () => {
+  const path = 'skills/support/SKILL.md';
+  write(path, '---\nname: support\ndescription: Help\n---\nDescribe');
+  service = createConfigService(home, changed);
+  expect(service.get(path)).toBeDefined();
+  write('skills/support/scripts/task.sh', 'exit 1');
+  await waitFor(() => expect(service.report().pending).toContain(path));
+  expect(service.get(path)).toBeUndefined();
+});
+
+it('does not follow symbolic links in configuration folders', () => {
+  write('external.md', '---\nname: external\n---\nTest');
+  mkdirSync(join(home, 'agents'));
+  symlinkSync(join(home, 'external.md'), join(home, 'agents/external.md'));
+  service = createConfigService(home, changed);
+  expect(service.report().errors[0]?.path).toBe('agents/external.md');
+  expect(service.get('agents/external.md')).toBeUndefined();
+});
+
+it('rejects a symlink as FLOW_HOME before creating any files in its target', () => {
+  const target = join(home, 'other');
+  const alias = join(home, 'alias');
+  mkdirSync(target);
+  symlinkSync(target, alias, 'dir');
+  expect(() => createConfigService(alias, changed)).toThrow(/FLOW_HOME/);
+  expect(existsSync(join(target, 'state'))).toBe(false);
+  expect(existsSync(join(target, 'AGENTS.md'))).toBe(false);
+});

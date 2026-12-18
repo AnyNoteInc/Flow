@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Вход: выбор модели</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#FBFAFD}
+a{color:#4B30C9}a:hover{color:#3B22A8}
+.btn{font:inherit;font-size:14px;font-weight:500;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid #D9D4E6;background:#FFFFFF;color:#1C1A24;display:inline-flex;align-items:center;justify-content:center;gap:10px;cursor:pointer;text-decoration:none}
+.btn:hover{background:#F3F1FA;color:#1C1A24}
+.btn-p{background:#1F3BF0;border-color:#1F3BF0;color:#FFFFFF;font-weight:600}
+.btn-p:hover{background:#3550F5;color:#FFFFFF}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:#3E3B4F;background:#F4F2FA;border:1px solid #DEDAE9;border-radius:999px;padding:4px 10px}
+.fld{display:flex;flex-direction:column;gap:6px;font-size:12px;color:#625E76}
+.inp{font:inherit;font-size:14px;color:#1C1A24;background:#F8F7FC;border:1px solid #DEDAE9;border-radius:10px;min-height:44px;padding:0 12px;box-sizing:border-box;width:100%}
+.lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#6E6A82;font-weight:600}
+</style>
+</helmet>
+<div style="min-height:960px;background:#FBFAFD;color:#1C1A24;font-family:Inter,system-ui,sans-serif;display:flex;justify-content:center;padding:48px 32px;box-sizing:border-box">
+<div style="width:100%;max-width:1180px;display:flex;flex-wrap:wrap;gap:48px;align-items:flex-start">
+<div style="flex:1 1 320px;display:flex;flex-direction:column;gap:22px;padding-top:12px">
+<div style="display:flex;align-items:center;gap:10px">
+<svg width="40" height="26" viewBox="0 0 40 26" fill="none" aria-hidden="true"><path d="M11 5C6.6 5 3.5 8.4 3.5 13s3.1 8 7.5 8c6 0 12-16 18-16 4.4 0 7.5 3.4 7.5 8s-3.1 8-7.5 8c-6 0-12-16-18-16z" stroke="#3A2FE0" stroke-width="3.6" stroke-linecap="round"/></svg><span style="font-family:'Source Serif 4',Georgia,serif;font-weight:700;font-size:26px">Поток</span>
+</div>
+<h1 style="font-family:'Source Serif 4',Georgia,serif;letter-spacing:-.01em;margin:0;font-size:36px;line-height:1.15;font-weight:600;letter-spacing:-.015em">Подключите модели, на которых будет работать Поток</h1>
+<p style="margin:0;font-size:16px;line-height:1.55;color:#4A4760">Можно подключить несколько: одна пишет код, другая проверяет, третья управляет компьютером. Ключи хранятся в системной связке ключей, а не в приложении.</p>
+<ol style="margin:8px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:12px;font-size:14px">
+<li style="display:flex;align-items:center;gap:12px"><span style="width:28px;height:28px;border-radius:50%;background:#5B3FE0;color:#FFFFFF;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:13px">1</span><span style="font-weight:600">Модели</span></li>
+<li style="display:flex;align-items:center;gap:12px;color:#625E76"><span style="width:28px;height:28px;border-radius:50%;border:1px solid #CFCADF;display:flex;align-items:center;justify-content:center;font-size:13px">2</span>MCP-серверы и репозитории</li>
+<li style="display:flex;align-items:center;gap:12px;color:#625E76"><span style="width:28px;height:28px;border-radius:50%;border:1px solid #CFCADF;display:flex;align-items:center;justify-content:center;font-size:13px">3</span>Первый workflow из шаблона</li>
+</ol>
+</div>
+<div style="flex:2 1 560px;min-width:0;display:flex;flex-direction:column;gap:14px">
+<div style="background:#FFFFFF;border:1.5px solid {{bChat}};border-radius:16px;padding:20px;display:flex;flex-wrap:wrap;gap:16px;align-items:center">
+<label style="display:flex;align-items:center;gap:14px;flex:1 1 320px;cursor:pointer">
+<input type="checkbox" checked="{{isChat}}" onChange="{{pickChat}}" style="width:20px;height:20px;accent-color:#6D4AF0">
+<span style="display:flex;flex-direction:column;gap:4px"><span style="font-size:17px;font-weight:600">Подписка ChatGPT</span><span style="font-size:14px;color:#625E76">Вход через аккаунт OpenAI. Нужна для computer use и встроенного браузера.</span></span>
+</label>
+<div style="display:flex;flex-wrap:wrap;gap:8px"><span class="chip">Computer use</span><span class="chip">Браузер</span><span class="chip">Codex</span></div>
+<button class="btn" style="flex:0 0 auto">Войти через ChatGPT</button>
+</div>
+<div style="background:#FFFFFF;border:1.5px solid {{bCorp}};border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:16px">
+<label style="display:flex;align-items:center;gap:14px;cursor:pointer">
+<input type="checkbox" checked="{{isCorp}}" onChange="{{pickCorp}}" style="width:20px;height:20px;accent-color:#6D4AF0">
+<span style="display:flex;flex-direction:column;gap:4px"><span style="font-size:17px;font-weight:600">Корпоративная модель</span><span style="font-size:14px;color:#625E76">Любой OpenAI-совместимый endpoint внутри периметра: vLLM, Ollama, внутренний шлюз.</span></span>
+</label>
+<div style="display:grid;grid-template-columns:repeat(2, minmax(0, 1fr));gap:12px">
+<label class="fld">Адрес API<input class="inp" value="https://llm.corp.local/v1" style="font-family:'JetBrains Mono',monospace;font-size:13px"></label>
+<label class="fld">Модель<select class="inp"><option>codex-astra-6.3</option><option>codex-astra-6.3-mini</option></select></label>
+<label class="fld">API-ключ<input class="inp" type="password" placeholder="вставьте ключ"></label>
+<label class="fld">Название в приложении<input class="inp" value="Codex Astra 6.3 · корп."></label>
+</div>
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+<button class="btn">Проверить соединение</button>
+<span style="font-size:13px;color:#1E7F4E">Отвечает · контекст 128k · поддерживает инструменты</span>
+</div>
+</div>
+<div style="background:#FFFFFF;border:1.5px solid {{bLocal}};border-radius:16px;padding:20px;display:flex;flex-wrap:wrap;gap:16px;align-items:center">
+<label style="display:flex;align-items:center;gap:14px;flex:1 1 320px;cursor:pointer">
+<input type="checkbox" checked="{{isLocal}}" onChange="{{pickLocal}}" style="width:20px;height:20px;accent-color:#6D4AF0">
+<span style="display:flex;flex-direction:column;gap:4px"><span style="font-size:17px;font-weight:600">Локальная модель на этом компьютере</span><span style="font-size:14px;color:#625E76">Ollama или LM Studio — для черновой работы без сети.</span></span>
+</label>
+<button class="btn">Найти локальные модели</button>
+</div>
+<div style="background:#F9F8FC;border:1px solid #E7E3F0;border-radius:16px;padding:18px 20px;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px"><span class="lbl">Кто за что отвечает</span><span style="font-size:12px;color:#6E6A82">можно переопределить в каждом workflow</span></div>
+<div style="display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:10px">
+<div style="background:#F6F4FB;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:4px"><span style="font-size:12px;color:#625E76">Код и планирование</span><span style="font-size:14px;font-weight:600">Codex Astra 6.3</span></div>
+<div style="background:#F6F4FB;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:4px"><span style="font-size:12px;color:#625E76">Ревью и проверка</span><span style="font-size:14px;font-weight:600">ChatGPT</span></div>
+<div style="background:#F6F4FB;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:4px"><span style="font-size:12px;color:#625E76">Компьютер и браузер</span><span style="font-size:14px;font-weight:600">ChatGPT · computer use</span></div>
+</div>
+</div>
+<div style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:12px;margin-top:6px">
+<button class="btn">Настрою позже</button>
+<a class="btn btn-p" href="Main.dc.html">Продолжить: подключения →</a>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { chat: true, corp: true, local: false }; }
+  renderVals() {
+    const st = this.state;
+    const on = '#6D4AF0', off = '#E7E3F0';
+    return {
+      isChat: st.chat, isCorp: st.corp, isLocal: st.local,
+      bChat: st.chat ? on : off, bCorp: st.corp ? on : off, bLocal: st.local ? on : off,
+      pickChat: () => this.setState({ chat: !st.chat }),
+      pickCorp: () => this.setState({ corp: !st.corp }),
+      pickLocal: () => this.setState({ local: !st.local })
+    };
+  }
+}
+</script>
+</body>
+</html>

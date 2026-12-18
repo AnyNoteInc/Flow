@@ -1,0 +1,40 @@
+{
+  "name": "@flow/desktop",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "dist/index.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "electron .",
+    "e2e": "node --test e2e/shell.mjs",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@flow/ui": "workspace:*",
+    "@flow/codex-host": "workspace:*",
+    "@flow/connectors": "workspace:*",
+    "@flow/mcp-gateway": "workspace:*",
+    "@flow/config": "workspace:*",
+    "@flow/logging": "workspace:*",
+    "@flow/db": "workspace:*",
+    "@flow/memory": "workspace:*",
+    "@flow/watch": "workspace:*",
+    "@flow/engine": "workspace:*",
+    "@flow/screen": "workspace:*",
+    "@flow/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@flow/tsconfig": "workspace:*",
+    "@flow/eslint-config": "workspace:*",
+    "typescript": "6.0.3",
+    "eslint": "10.17.0",
+    "vitest": "5.1.2",
+    "@types/node": "24.19.5",
+    "electron": "45.8.2",
+    "esbuild": "0.28.2",
+    "playwright": "1.66.1"
+  }
+}

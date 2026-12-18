@@ -1,0 +1,56 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "tasks": {
+    "build": {
+      "dependsOn": [
+        "^build"
+      ],
+      "outputs": [
+        "dist/**"
+      ]
+    },
+    "typecheck": {
+      "dependsOn": [
+        "^build"
+      ]
+    },
+    "lint": {},
+    "test": {
+      "dependsOn": [
+        "build"
+      ],
+      "env": [
+        "FLOW_CODEX_MODE"
+      ]
+    },
+    "dev": {
+      "cache": false,
+      "persistent": true,
+      "dependsOn": [
+        "build"
+      ],
+      "passThroughEnv": [
+        "FLOW_HOME",
+        "FLOW_CODEX_MODE"
+      ]
+    },
+    "package": {
+      "dependsOn": [
+        "build"
+      ],
+      "outputs": [
+        "release/**"
+      ]
+    },
+    "contract": {
+      "cache": false
+    }
+  },
+  "globalDependencies": [
+    ".nvmrc",
+    "eslint.config.mjs",
+    "packages/eslint-config/src/**",
+    "packages/tsconfig/base.json",
+    "versions.json"
+  ]
+}

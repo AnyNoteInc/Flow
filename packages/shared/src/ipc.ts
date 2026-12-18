@@ -1,0 +1,237 @@
+import { z } from 'zod';
+
+const id = z.string().min(1).max(256);
+const text = z.string().min(1);
+const timestamp = z.iso.datetime({ offset: true });
+const authMethod = z.enum(['chatgpt', 'apiKey']);
+const authStatus = z.strictObject({
+  available: z.boolean(),
+  method: authMethod.nullable(),
+  version: id.optional(),
+});
+const computerUseStatus = z.strictObject({
+  platformSupported: z.boolean(),
+  pluginInstalled: z.boolean(),
+  mcpReady: z.boolean(),
+  screenRecording: z.boolean(),
+  accessibility: z.boolean(),
+});
+
+const fileError = z.strictObject({
+  path: text,
+  line: z.int().positive().optional(),
+  message: text,
+});
+const configReport = z.strictObject({
+  loaded: z.array(text),
+  pending: z.array(text),
+  errors: z.array(fileError),
+});
+const importReport = z.strictObject({
+  imported: z.array(text),
+  errors: z.array(fileError),
+});
+
+const settingsGroup = z.enum([
+  'general', 'codex', 'computerUse', 'agents', 'memory', 'mcp', 'connectors',
+  'repos', 'workflows', 'watches', 'permissions', 'packages', 'data', 'updates',
+]);
+// Only explicitly supported, non-secret settings may cross the bridge.
+const settingsValues = z.strictObject({
+  language: z.string().regex(/^[a-z]{2,3}(-[A-Z]{2})?$/),
+  theme: z.enum(['system', 'light', 'dark']),
+  notifications: z.boolean(),
+  launchAtLogin: z.boolean(),
+  slots: z.int().positive(),
+  logLevel: z.enum(['info', 'debug']),
+  logRetentionDays: z.int().positive(),
+  updateChannel: z.enum(['pilot', 'stable']),
+  memoryEnabled: z.boolean(),
+}).partial();
+const patches = {
+  general: settingsValues.pick({ language: true, theme: true, notifications: true, launchAtLogin: true }),
+  codex: settingsValues.pick({ slots: true }),
+  memory: settingsValues.pick({ memoryEnabled: true }),
+  data: settingsValues.pick({ logLevel: true, logRetentionDays: true }),
+  updates: settingsValues.pick({ updateChannel: true }),
+};
+const settingsArgs = z.union([
+  z.tuple([z.literal('general'), patches.general]),
+  z.tuple([z.literal('codex'), patches.codex]),
+  z.tuple([z.literal('memory'), patches.memory]),
+  z.tuple([z.literal('data'), patches.data]),
+  z.tuple([z.literal('updates'), patches.updates]),
+]).refine(([, patch]) => Object.values(patch).some(value => value !== undefined));
+
+const memoryStatus = z.strictObject({ enabled: z.boolean(), available: z.boolean() });
+const memoryScope = z.enum(['user', 'repo', 'agent', 'workflow', 'people', 'team']);
+const memoryEntry = z.strictObject({ id, scope: memoryScope, text, source: text });
+
+const activityQuery = z.strictObject({
+  from: z.iso.date(),
+  to: z.iso.date(),
+  who: z.enum(['me', 'agents', 'all']),
+  groupBy: z.enum(['process', 'repo', 'agent', 'channel']).optional(),
+});
+const activityReport = z.strictObject({
+  entries: z.array(z.strictObject({ date: z.iso.date(), group: id, count: z.int().nonnegative() })),
+});
+
+const logLevel = z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']);
+const logSource = z.strictObject({ id, kind: z.enum(['session', 'run', 'thread', 'process']) });
+const logListFilter = logSource.pick({ kind: true }).partial();
+const logQuery = z.strictObject({
+  source: id,
+  level: logLevel.optional(),
+  repo: id.optional(),
+  workflowId: id.optional(),
+  text: text.optional(),
+  cursor: id.optional(),
+});
+const logLine = z.strictObject({
+  ts: timestamp,
+  level: logLevel,
+  source: id,
+  session: id,
+  run: id.optional(),
+  thread: id.optional(),
+  event: id,
+  msg: text,
+  data: z.record(z.string(), z.json()).optional(),
+});
+
+const inboxItem = z.strictObject({
+  id,
+  title: text,
+  status: z.enum(['pending', 'approved', 'rejected']),
+  runId: id.optional(),
+});
+const inboxFilter = inboxItem.pick({ status: true, runId: true }).partial();
+const decision = z.strictObject({
+  id,
+  decision: z.enum(['approve', 'reject', 'edit']),
+  patch: text.optional(),
+});
+const workflow = z.strictObject({ id, name: text, draft: z.boolean() });
+const schedule = z.strictObject({ id, workflowId: id, cron: text, timeZone: text });
+const watchInput = z.strictObject({
+  source: id,
+  target: text,
+  condition: text,
+  expiresAt: timestamp.optional(),
+});
+const watch = watchInput.extend({
+  id,
+  status: z.enum(['waiting', 'triggered', 'expired', 'denied']),
+});
+const namedItem = z.strictObject({ id, name: text });
+
+// Arguments travel as tuples. A command returning Promise<void> sends null on the wire.
+const none = z.tuple([]);
+const byId = z.tuple([id]);
+const done = z.null();
+const created = z.strictObject({ id });
+
+export const requests = {
+  'auth.status': { args: none, result: authStatus },
+  'auth.signIn': { args: z.tuple([z.strictObject({ method: authMethod })]), result: authStatus },
+  'computerUse.status': { args: none, result: computerUseStatus },
+  'computerUse.install': { args: none, result: computerUseStatus },
+  'settings.get': { args: z.tuple([settingsGroup]), result: settingsValues },
+  'settings.set': { args: settingsArgs, result: done },
+  'settings.export': { args: none, result: text },
+  'settings.import': { args: z.tuple([text]), result: importReport },
+  'config.report': { args: none, result: configReport },
+  'config.openFolder': { args: none, result: done },
+  'config.trust': { args: byId, result: done },
+  'memory.codex.status': { args: none, result: memoryStatus },
+  'memory.codex.setForThread': { args: z.tuple([id, z.boolean()]), result: done },
+  'memory.codex.reset': { args: none, result: done },
+  'memory.list': { args: z.tuple([memoryScope.optional()]), result: z.array(memoryEntry) },
+  'memory.search': { args: z.tuple([text]), result: z.array(memoryEntry) },
+  'memory.update': { args: z.tuple([id, text]), result: done },
+  'memory.forget': { args: byId, result: done },
+  'activity.query': { args: z.tuple([activityQuery]), result: activityReport },
+  'logs.list': { args: z.tuple([logListFilter.optional()]), result: z.array(logSource) },
+  'logs.query': { args: z.tuple([logQuery]), result: z.array(logLine) },
+  'logs.exportForSupport': { args: byId, result: text },
+  'inbox.list': { args: z.tuple([inboxFilter.optional()]), result: z.array(inboxItem) },
+  'inbox.decide': { args: z.tuple([decision]), result: done },
+  'runs.start': {
+    args: z.tuple([z.strictObject({ workflowId: id, input: z.unknown().optional() })]),
+    result: z.strictObject({ runId: id }),
+  },
+  'runs.cancel': { args: byId, result: done },
+  'chat.send': { args: z.tuple([z.strictObject({ threadId: id, text })]), result: done },
+  'screen.takeover': { args: byId, result: done },
+  'screen.release': { args: byId, result: done },
+  'workflows.list': { args: none, result: z.array(workflow) },
+  'workflows.saveDraft': { args: z.tuple([id, z.record(z.string(), z.json())]), result: done },
+  'workflows.requestPublication': { args: byId, result: created },
+  'schedules.list': { args: none, result: z.array(schedule) },
+  'schedules.save': { args: z.tuple([schedule]), result: done },
+  'watches.list': { args: none, result: z.array(watch) },
+  'watches.create': { args: z.tuple([watchInput]), result: created },
+  'watches.update': { args: z.tuple([id, watchInput.partial()]), result: done },
+  'watches.cancel': { args: byId, result: done },
+  'repos.add': {
+    args: z.tuple([z.strictObject({ remote: text, defaultBranch: text, perimeter: z.boolean() })]),
+    result: created,
+  },
+  'repos.ask': { args: z.tuple([id, text]), result: z.strictObject({ threadId: id }) },
+  'mcp.list': { args: none, result: z.array(namedItem) },
+  'agents.list': { args: none, result: z.array(namedItem) },
+};
+
+export const events = {
+  'config.changed': configReport,
+  'settings.changed': z.strictObject({ group: settingsGroup, patch: settingsValues })
+    .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
+  'memory.changed': z.strictObject({ scope: memoryScope, id }),
+  'log.append': logLine,
+  'run.step': z.strictObject({
+    runId: id,
+    stepId: id,
+    status: z.enum(['queued', 'running', 'waiting', 'completed', 'failed', 'cancelled']),
+  }),
+  'run.log': logLine.extend({ run: id }),
+  'inbox.new': inboxItem,
+  'agent.screen': z.strictObject({ threadId: id, frame: text, actions: z.array(text) }),
+  'connector.status': z.strictObject({ id, status: z.enum(['online', 'offline', 'error']) }),
+  'watch.hit': z.strictObject({ watchId: id, expired: z.boolean() }),
+};
+
+export type RequestChannel = keyof typeof requests;
+export type RequestArgs<C extends RequestChannel> = z.infer<(typeof requests)[C]['args']>;
+export type RequestResult<C extends RequestChannel> = z.infer<(typeof requests)[C]['result']>;
+export type EventChannel = keyof typeof events;
+export type FlowEvents = { [E in EventChannel]: z.infer<(typeof events)[E]> };
+
+// Convert dotted channel names into the nested methods of window.flow.
+type Head<S extends string> = S extends `${infer Key}.${string}` ? Key : S;
+type Tail<S extends string, K extends string> = S extends `${K}.${infer Rest}` ? Rest : never;
+type Method<C extends RequestChannel> = (
+  ...args: RequestArgs<C>
+) => Promise<RequestResult<C> extends null ? void : RequestResult<C>>;
+type Methods<Paths extends string, Prefix extends string = ''> = {
+  [K in Head<Paths>]: `${Prefix}${K}` extends RequestChannel
+    ? Method<`${Prefix}${K}`>
+    : Methods<Tail<Paths, K>, `${Prefix}${K}.`>;
+};
+export type FlowApi = Methods<RequestChannel> & {
+  on<E extends EventChannel>(event: E, callback: (payload: FlowEvents[E]) => void): () => void;
+};
+
+export type AuthStatus = z.infer<typeof authStatus>;
+export type ComputerUseStatus = z.infer<typeof computerUseStatus>;
+export type ConfigReport = z.infer<typeof configReport>;
+export type SettingsGroup = z.infer<typeof settingsGroup>;
+export type SettingsValues = z.infer<typeof settingsValues>;
+export type ImportReport = z.infer<typeof importReport>;
+export type ActivityReport = z.infer<typeof activityReport>;
+export type LogLine = z.infer<typeof logLine>;
+export type LogSource = z.infer<typeof logSource>;
+export type LogListFilter = z.infer<typeof logListFilter>;
+export type LogQuery = z.infer<typeof logQuery>;
+export type InboxItem = z.infer<typeof inboxItem>;
+export type InboxFilter = z.infer<typeof inboxFilter>;

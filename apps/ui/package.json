@@ -1,0 +1,31 @@
+{
+  "name": "@flow/ui",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "lint": "eslint src",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "dev": "vite build && vite preview"
+  },
+  "dependencies": {
+    "@flow/design-system": "workspace:*",
+    "@flow/shared": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "lucide-react": "1.94.0"
+  },
+  "devDependencies": {
+    "@flow/tsconfig": "workspace:*",
+    "@flow/eslint-config": "workspace:*",
+    "typescript": "6.0.3",
+    "eslint": "10.17.0",
+    "vitest": "5.1.2",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "vite": "8.4.4"
+  }
+}

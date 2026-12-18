@@ -1,0 +1,31 @@
+{
+  "name": "@flow/shared",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "lint": "eslint src test scripts",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "vitest run",
+    "contract": "node scripts/contract.ts",
+    "contract:update": "node scripts/contract.ts --update"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@flow/tsconfig": "workspace:*",
+    "@flow/eslint-config": "workspace:*",
+    "typescript": "6.0.3",
+    "eslint": "10.17.0",
+    "vitest": "5.1.2",
+    "@types/node": "24.19.5"
+  }
+}

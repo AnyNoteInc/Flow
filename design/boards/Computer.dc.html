@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Компьютер и браузер</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#FBFAFD}
+a{color:#4B30C9}a:hover{color:#3B22A8}
+.btn{font:inherit;font-size:14px;font-weight:500;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #D9D4E6;background:#FFFFFF;color:#1C1A24;display:inline-flex;align-items:center;gap:8px;cursor:pointer;text-decoration:none}
+.btn:hover{background:#F3F1FA;color:#1C1A24}
+.btn-p{background:#1F3BF0;border-color:#1F3BF0;color:#FFFFFF;font-weight:600}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:#3E3B4F;background:#F4F2FA;border:1px solid #DEDAE9;border-radius:999px;padding:4px 10px}
+.lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#6E6A82;font-weight:600}
+.tab{display:flex;align-items:center;gap:8px;font-size:13px;padding:0 14px;min-height:38px;border-radius:9px 9px 0 0}
+.fld{display:flex;flex-direction:column;gap:6px;font-size:13px;color:#475467}
+.fv{border:1px solid #D0D5DD;border-radius:8px;padding:10px 12px;font-size:14px;color:#101828;background:#FFFFFF}
+</style>
+</helmet>
+<div style="min-height:1000px;background:#FBFAFD;color:#1C1A24;font-family:Inter,system-ui,sans-serif;display:flex;flex-wrap:wrap">
+<dc-import name="Rail" active="browser" hint-size="248px,1000px"></dc-import>
+<main style="flex:999 1 560px;min-width:0;display:flex;flex-wrap:wrap">
+<section style="flex:1 1 600px;min-width:0;padding:20px 24px;display:flex;flex-direction:column;gap:14px;box-sizing:border-box">
+<header style="display:flex;flex-wrap:wrap;align-items:center;gap:10px">
+<h1 style="font-family:'Source Serif 4',Georgia,serif;letter-spacing:-.01em;margin:0 auto 0 0;font-size:24px;font-weight:600">Браузер</h1>
+<span style="display:flex;align-items:center;gap:4px;background:#FFFFFF;border:1px solid #DEDAE9;border-radius:10px;padding:4px;font-size:13px"><span style="background:#EEE9FD;border-radius:7px;padding:8px 12px;font-weight:600">Браузер</span><span style="padding:8px 12px;color:#625E76">Рабочий стол</span></span>
+</header>
+<div style="display:flex;align-items:flex-end;gap:4px;border-bottom:1px solid #E7E3F0">
+<span class="tab" style="background:#FFFFFF;border:1px solid #E7E3F0;border-bottom:0;font-weight:500"><span style="width:8px;height:8px;border-radius:50%;background:#6D4AF0"></span>Портал · отчёт о времени<span class="chip" style="padding:1px 8px">агент</span></span>
+<span class="tab" style="color:#625E76">GitLab · MR !412</span>
+<span class="tab" style="color:#625E76">Почта</span>
+<span class="tab" style="color:#625E76">+</span>
+</div>
+<div style="background:#FFFFFF;border:1px solid #E7E3F0;border-top:0;border-radius:0 0 14px 14px;padding:12px;display:flex;flex-direction:column;gap:12px;margin-top:-14px">
+<div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;background:#FFF6E3;border:1px solid #F2D49A;border-radius:10px;padding:8px 8px 8px 14px">
+<span style="width:8px;height:8px;border-radius:50%;background:#6D4AF0"></span>
+<span style="font-size:13.5px;margin-right:auto">Агент управляет браузером</span>
+<button class="btn btn-p">Взять управление</button><button class="btn">Пауза</button><button class="btn">Стоп</button>
+</div>
+<div style="display:flex;align-items:center;gap:10px;background:#F8F7FC;border:1px solid #E7E3F0;border-radius:999px;padding:0 14px;min-height:38px;font-family:'JetBrains Mono',monospace;font-size:13px;color:#3E3B4F">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22A45D" stroke-width="2" aria-hidden="true"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"/></svg>portal.corp.local/timesheet/december
+</div>
+<div style="position:relative;background:#F5F6F8;border-radius:10px;padding:28px 32px;display:flex;flex-direction:column;gap:18px;min-height:460px;font-family:Inter,system-ui,sans-serif">
+<div style="display:flex;justify-content:space-between;align-items:center"><span style="font-size:20px;font-weight:600;color:#101828">Отчёт о рабочем времени · декабрь</span><span style="font-size:13px;color:#475467">Неделя 15–19 декабря</span></div>
+<div style="display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:14px">
+<div class="fld">Проект<div class="fv">Платёжная платформа</div></div>
+<div class="fld">Задачи<div class="fv">CORE-828, CORE-831, PAY-1204</div></div>
+<div class="fld">Часы<div class="fv">32</div></div>
+</div>
+<div class="fld">Комментарий<div class="fv" style="min-height:64px;line-height:1.5">Кэш справочников, валидация ИНН, исправление возвратов. Данные из Jira и истории коммитов.</div></div>
+<div style="display:flex;justify-content:flex-end;gap:10px;margin-top:auto">
+<span style="border:1px solid #D0D5DD;border-radius:8px;padding:10px 18px;font-size:14px;color:#344054;background:#FFFFFF">Сохранить черновик</span>
+<span style="border-radius:8px;padding:10px 18px;font-size:14px;font-weight:600;color:#FFFFFF;background:#2D5BD8;box-shadow:0 0 0 4px rgba(109,74,240,.45)">Отправить</span>
+</div>
+<div style="position:absolute;right:44px;bottom:6px;display:flex;align-items:flex-start;gap:4px" aria-hidden="true">
+<svg width="22" height="22" viewBox="0 0 24 24"><path d="M4 2l16 10-7 2-3 7z" fill="#1F3BF0" stroke="#FFFFFF" stroke-width="1.5" stroke-linejoin="round"/></svg>
+<span style="font-size:12px;font-weight:600;background:#1F3BF0;color:#FFFFFF;border-radius:6px;padding:2px 8px;margin-top:14px">агент · ждёт разрешения</span>
+</div>
+</div>
+</div>
+</section>
+<aside aria-label="Шаги агента" style="flex:0 1 340px;min-width:280px;border-left:1px solid #ECE9F3;padding:20px;display:flex;flex-direction:column;gap:18px;box-sizing:border-box;background:#F7F5FC">
+<div style="display:flex;flex-direction:column;gap:4px"><span class="lbl">Задача</span><div style="font-size:16px;font-weight:600;line-height:1.35">Заполнить отчёт о времени за неделю</div><div style="font-size:13px;color:#625E76">workflow «Пятничные дела» · ChatGPT computer use</div></div>
+<div style="display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;gap:10px;font-size:13.5px"><span style="color:#1E7F4E">✓</span><span>Открыл портал</span></div>
+<div style="display:flex;gap:10px;font-size:13.5px"><span style="color:#1E7F4E">✓</span><span>Вход через SSO — подтвердили вы</span></div>
+<div style="display:flex;gap:10px;font-size:13.5px"><span style="color:#1E7F4E">✓</span><span>Собрал часы из Jira и коммитов</span></div>
+<div style="display:flex;gap:10px;font-size:13.5px"><span style="color:#1E7F4E">✓</span><span>Заполнил форму</span></div>
+<div style="display:flex;gap:10px;font-size:13.5px;background:#FFF6E3;border:1px solid #F2D49A;border-radius:10px;padding:10px"><span style="color:#9A5B00">●</span><div style="display:flex;flex-direction:column;gap:10px"><span>Нажать «Отправить» — отчёт уйдёт руководителю</span><div style="display:flex;gap:8px"><button class="btn btn-p">Разрешить</button><button class="btn">Отклонить</button></div></div></div>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px"><span class="lbl">Режим</span>
+<span style="display:flex;align-items:center;gap:4px;background:#FFFFFF;border:1px solid #DEDAE9;border-radius:10px;padding:4px;font-size:13px"><span style="padding:8px 10px;color:#625E76">Смотреть</span><span style="background:#EEE9FD;border-radius:7px;padding:8px 10px;font-weight:600">С подтверждением</span><span style="padding:8px 10px;color:#625E76">Сам</span></span></div>
+<div style="display:flex;flex-direction:column;gap:8px;font-size:13.5px;line-height:1.5"><span class="lbl">Границы</span>
+<div><span style="color:#625E76">Можно:</span> *.corp.local, Jira, GitLab, Confluence</div>
+<div><span style="color:#625E76">Всегда спрашивать:</span> отправка форм, сообщения от вашего имени</div>
+<div><span style="color:#625E76">Только вы:</span> пароли, коды, платежи</div>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px"><span class="lbl">Ещё</span>
+<div style="font-size:13.5px;color:#3E3B4F">Непрочитанное в почте: 4 · <a href="Comms.dc.html">разобрать в «Связи»</a></div></div>
+</aside>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,2161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "requests": {
+      "type": "object",
+      "properties": {
+        "auth.status": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema1"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "auth.signIn": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "method": {
+                      "$ref": "#/$defs/__schema2"
+                    }
+                  },
+                  "required": [
+                    "method"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "$ref": "#/$defs/__schema1"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "computerUse.status": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema4"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "computerUse.install": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema4"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "settings.get": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/__schema5"
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "$ref": "#/$defs/__schema6"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "settings.set": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/__schema16"
+                },
+                {
+                  "$ref": "#/$defs/__schema17"
+                },
+                {
+                  "$ref": "#/$defs/__schema18"
+                },
+                {
+                  "$ref": "#/$defs/__schema19"
+                },
+                {
+                  "$ref": "#/$defs/__schema20"
+                }
+              ]
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "settings.export": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema22"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "settings.import": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/__schema22"
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "imported": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/__schema22"
+                  }
+                },
+                "errors": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/__schema23"
+                  }
+                }
+              },
+              "required": [
+                "imported",
+                "errors"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "config.report": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema24"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "config.openFolder": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "config.trust": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema25"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "memory.codex.status": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "available": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "enabled",
+                "available"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "memory.codex.setForThread": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/__schema3"
+                },
+                {
+                  "type": "boolean"
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "memory.codex.reset": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "memory.list": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/__schema26"
+                }
+              ],
+              "items": false,
+              "maxItems": 1
+            },
+            "result": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema27"
+              }
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "memory.search": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/__schema22"
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema27"
+              }
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "memory.update": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/__schema3"
+                },
+                {
+                  "$ref": "#/$defs/__schema22"
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "memory.forget": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema25"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "activity.query": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "from": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                    },
+                    "to": {
+                      "type": "string",
+                      "format": "date",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                    },
+                    "who": {
+                      "type": "string",
+                      "enum": [
+                        "me",
+                        "agents",
+                        "all"
+                      ]
+                    },
+                    "groupBy": {
+                      "type": "string",
+                      "enum": [
+                        "process",
+                        "repo",
+                        "agent",
+                        "channel"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "to",
+                    "who"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "entries": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "date": {
+                        "type": "string",
+                        "format": "date",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                      },
+                      "group": {
+                        "$ref": "#/$defs/__schema3"
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    },
+                    "required": [
+                      "date",
+                      "group",
+                      "count"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "entries"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "logs.list": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "$ref": "#/$defs/__schema28"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "maxItems": 1
+            },
+            "result": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema3"
+                  },
+                  "kind": {
+                    "$ref": "#/$defs/__schema28"
+                  }
+                },
+                "required": [
+                  "id",
+                  "kind"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "logs.query": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "$ref": "#/$defs/__schema3"
+                    },
+                    "level": {
+                      "$ref": "#/$defs/__schema29"
+                    },
+                    "repo": {
+                      "$ref": "#/$defs/__schema3"
+                    },
+                    "workflowId": {
+                      "$ref": "#/$defs/__schema3"
+                    },
+                    "text": {
+                      "$ref": "#/$defs/__schema22"
+                    },
+                    "cursor": {
+                      "$ref": "#/$defs/__schema3"
+                    }
+                  },
+                  "required": [
+                    "source"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema30"
+              }
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "logs.exportForSupport": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema25"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema22"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "inbox.list": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "$ref": "#/$defs/__schema35"
+                    },
+                    "runId": {
+                      "$ref": "#/$defs/__schema36"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "maxItems": 1
+            },
+            "result": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema37"
+              }
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "inbox.decide": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "$ref": "#/$defs/__schema3"
+                    },
+                    "decision": {
+                      "type": "string",
+                      "enum": [
+                        "approve",
+                        "reject",
+                        "edit"
+                      ]
+                    },
+                    "patch": {
+                      "$ref": "#/$defs/__schema22"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "decision"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "runs.start": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "workflowId": {
+                      "$ref": "#/$defs/__schema3"
+                    },
+                    "input": {}
+                  },
+                  "required": [
+                    "workflowId"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "runId": {
+                  "$ref": "#/$defs/__schema3"
+                }
+              },
+              "required": [
+                "runId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "runs.cancel": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema25"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "chat.send": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "threadId": {
+                      "$ref": "#/$defs/__schema3"
+                    },
+                    "text": {
+                      "$ref": "#/$defs/__schema22"
+                    }
+                  },
+                  "required": [
+                    "threadId",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "screen.takeover": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema25"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "screen.release": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema25"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "workflows.list": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema3"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "draft": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "draft"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "workflows.saveDraft": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/__schema3"
+                },
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "$ref": "#/$defs/__schema38"
+                  }
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "workflows.requestPublication": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema25"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema39"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "schedules.list": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema40"
+              }
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "schedules.save": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/__schema40"
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "watches.list": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "$ref": "#/$defs/__schema3"
+                  },
+                  "target": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "condition": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "expiresAt": {
+                    "$ref": "#/$defs/__schema41"
+                  },
+                  "id": {
+                    "$ref": "#/$defs/__schema3"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "waiting",
+                      "triggered",
+                      "expired",
+                      "denied"
+                    ]
+                  }
+                },
+                "required": [
+                  "source",
+                  "target",
+                  "condition",
+                  "id",
+                  "status"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "watches.create": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "$ref": "#/$defs/__schema3"
+                    },
+                    "target": {
+                      "$ref": "#/$defs/__schema22"
+                    },
+                    "condition": {
+                      "$ref": "#/$defs/__schema22"
+                    },
+                    "expiresAt": {
+                      "$ref": "#/$defs/__schema41"
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "target",
+                    "condition"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "$ref": "#/$defs/__schema39"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "watches.update": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/__schema3"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "source": {
+                      "$ref": "#/$defs/__schema3"
+                    },
+                    "target": {
+                      "$ref": "#/$defs/__schema22"
+                    },
+                    "condition": {
+                      "$ref": "#/$defs/__schema22"
+                    },
+                    "expiresAt": {
+                      "$ref": "#/$defs/__schema41"
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "watches.cancel": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema25"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema21"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "repos.add": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "remote": {
+                      "$ref": "#/$defs/__schema22"
+                    },
+                    "defaultBranch": {
+                      "$ref": "#/$defs/__schema22"
+                    },
+                    "perimeter": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "remote",
+                    "defaultBranch",
+                    "perimeter"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "$ref": "#/$defs/__schema39"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "repos.ask": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/__schema3"
+                },
+                {
+                  "$ref": "#/$defs/__schema22"
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "threadId": {
+                  "$ref": "#/$defs/__schema3"
+                }
+              },
+              "required": [
+                "threadId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "mcp.list": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema42"
+              }
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "agents.list": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema42"
+              }
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "auth.status",
+        "auth.signIn",
+        "computerUse.status",
+        "computerUse.install",
+        "settings.get",
+        "settings.set",
+        "settings.export",
+        "settings.import",
+        "config.report",
+        "config.openFolder",
+        "config.trust",
+        "memory.codex.status",
+        "memory.codex.setForThread",
+        "memory.codex.reset",
+        "memory.list",
+        "memory.search",
+        "memory.update",
+        "memory.forget",
+        "activity.query",
+        "logs.list",
+        "logs.query",
+        "logs.exportForSupport",
+        "inbox.list",
+        "inbox.decide",
+        "runs.start",
+        "runs.cancel",
+        "chat.send",
+        "screen.takeover",
+        "screen.release",
+        "workflows.list",
+        "workflows.saveDraft",
+        "workflows.requestPublication",
+        "schedules.list",
+        "schedules.save",
+        "watches.list",
+        "watches.create",
+        "watches.update",
+        "watches.cancel",
+        "repos.add",
+        "repos.ask",
+        "mcp.list",
+        "agents.list"
+      ],
+      "additionalProperties": false
+    },
+    "events": {
+      "type": "object",
+      "properties": {
+        "config.changed": {
+          "$ref": "#/$defs/__schema24"
+        },
+        "settings.changed": {
+          "type": "object",
+          "properties": {
+            "group": {
+              "$ref": "#/$defs/__schema5"
+            },
+            "patch": {
+              "$ref": "#/$defs/__schema6"
+            }
+          },
+          "required": [
+            "group",
+            "patch"
+          ],
+          "additionalProperties": false
+        },
+        "memory.changed": {
+          "type": "object",
+          "properties": {
+            "scope": {
+              "$ref": "#/$defs/__schema26"
+            },
+            "id": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "scope",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "log.append": {
+          "$ref": "#/$defs/__schema30"
+        },
+        "run.step": {
+          "type": "object",
+          "properties": {
+            "runId": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "stepId": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "running",
+                "waiting",
+                "completed",
+                "failed",
+                "cancelled"
+              ]
+            }
+          },
+          "required": [
+            "runId",
+            "stepId",
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        "run.log": {
+          "type": "object",
+          "properties": {
+            "ts": {
+              "$ref": "#/$defs/__schema31"
+            },
+            "level": {
+              "$ref": "#/$defs/__schema29"
+            },
+            "source": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "session": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "run": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "thread": {
+              "$ref": "#/$defs/__schema32"
+            },
+            "event": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "msg": {
+              "$ref": "#/$defs/__schema22"
+            },
+            "data": {
+              "$ref": "#/$defs/__schema33"
+            }
+          },
+          "required": [
+            "ts",
+            "level",
+            "source",
+            "session",
+            "run",
+            "event",
+            "msg"
+          ],
+          "additionalProperties": false
+        },
+        "inbox.new": {
+          "$ref": "#/$defs/__schema37"
+        },
+        "agent.screen": {
+          "type": "object",
+          "properties": {
+            "threadId": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "frame": {
+              "$ref": "#/$defs/__schema22"
+            },
+            "actions": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema22"
+              }
+            }
+          },
+          "required": [
+            "threadId",
+            "frame",
+            "actions"
+          ],
+          "additionalProperties": false
+        },
+        "connector.status": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "online",
+                "offline",
+                "error"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "status"
+          ],
+          "additionalProperties": false
+        },
+        "watch.hit": {
+          "type": "object",
+          "properties": {
+            "watchId": {
+              "$ref": "#/$defs/__schema3"
+            },
+            "expired": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "watchId",
+            "expired"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "config.changed",
+        "settings.changed",
+        "memory.changed",
+        "log.append",
+        "run.step",
+        "run.log",
+        "inbox.new",
+        "agent.screen",
+        "connector.status",
+        "watch.hit"
+      ],
+      "additionalProperties": false
+    },
+    "reply": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "const": true
+            },
+            "value": {}
+          },
+          "required": [
+            "ok",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean",
+              "const": false
+            },
+            "error": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "$ref": "#/$defs/__schema43"
+                },
+                "message": {
+                  "$ref": "#/$defs/__schema44"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "ok",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": [
+    "requests",
+    "events",
+    "reply"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "type": "array",
+      "items": false,
+      "maxItems": 0
+    },
+    "__schema1": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/__schema2"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version": {
+          "$ref": "#/$defs/__schema3"
+        }
+      },
+      "required": [
+        "available",
+        "method"
+      ],
+      "additionalProperties": false
+    },
+    "__schema2": {
+      "type": "string",
+      "enum": [
+        "chatgpt",
+        "apiKey"
+      ]
+    },
+    "__schema3": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "__schema4": {
+      "type": "object",
+      "properties": {
+        "platformSupported": {
+          "type": "boolean"
+        },
+        "pluginInstalled": {
+          "type": "boolean"
+        },
+        "mcpReady": {
+          "type": "boolean"
+        },
+        "screenRecording": {
+          "type": "boolean"
+        },
+        "accessibility": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "platformSupported",
+        "pluginInstalled",
+        "mcpReady",
+        "screenRecording",
+        "accessibility"
+      ],
+      "additionalProperties": false
+    },
+    "__schema5": {
+      "type": "string",
+      "enum": [
+        "general",
+        "codex",
+        "computerUse",
+        "agents",
+        "memory",
+        "mcp",
+        "connectors",
+        "repos",
+        "workflows",
+        "watches",
+        "permissions",
+        "packages",
+        "data",
+        "updates"
+      ]
+    },
+    "__schema6": {
+      "type": "object",
+      "properties": {
+        "language": {
+          "$ref": "#/$defs/__schema7"
+        },
+        "theme": {
+          "$ref": "#/$defs/__schema8"
+        },
+        "notifications": {
+          "$ref": "#/$defs/__schema9"
+        },
+        "launchAtLogin": {
+          "$ref": "#/$defs/__schema10"
+        },
+        "slots": {
+          "$ref": "#/$defs/__schema11"
+        },
+        "logLevel": {
+          "$ref": "#/$defs/__schema12"
+        },
+        "logRetentionDays": {
+          "$ref": "#/$defs/__schema13"
+        },
+        "updateChannel": {
+          "$ref": "#/$defs/__schema14"
+        },
+        "memoryEnabled": {
+          "$ref": "#/$defs/__schema15"
+        }
+      },
+      "additionalProperties": false
+    },
+    "__schema7": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(-[A-Z]{2})?$"
+    },
+    "__schema8": {
+      "type": "string",
+      "enum": [
+        "system",
+        "light",
+        "dark"
+      ]
+    },
+    "__schema9": {
+      "type": "boolean"
+    },
+    "__schema10": {
+      "type": "boolean"
+    },
+    "__schema11": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "__schema12": {
+      "type": "string",
+      "enum": [
+        "info",
+        "debug"
+      ]
+    },
+    "__schema13": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+    },
+    "__schema14": {
+      "type": "string",
+      "enum": [
+        "pilot",
+        "stable"
+      ]
+    },
+    "__schema15": {
+      "type": "boolean"
+    },
+    "__schema16": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string",
+          "const": "general"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "language": {
+              "$ref": "#/$defs/__schema7"
+            },
+            "theme": {
+              "$ref": "#/$defs/__schema8"
+            },
+            "notifications": {
+              "$ref": "#/$defs/__schema9"
+            },
+            "launchAtLogin": {
+              "$ref": "#/$defs/__schema10"
+            }
+          },
+          "additionalProperties": false
+        }
+      ],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "__schema17": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string",
+          "const": "codex"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "slots": {
+              "$ref": "#/$defs/__schema11"
+            }
+          },
+          "additionalProperties": false
+        }
+      ],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "__schema18": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string",
+          "const": "memory"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "memoryEnabled": {
+              "$ref": "#/$defs/__schema15"
+            }
+          },
+          "additionalProperties": false
+        }
+      ],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "__schema19": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string",
+          "const": "data"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "logLevel": {
+              "$ref": "#/$defs/__schema12"
+            },
+            "logRetentionDays": {
+              "$ref": "#/$defs/__schema13"
+            }
+          },
+          "additionalProperties": false
+        }
+      ],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "__schema20": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "type": "string",
+          "const": "updates"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "updateChannel": {
+              "$ref": "#/$defs/__schema14"
+            }
+          },
+          "additionalProperties": false
+        }
+      ],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "__schema21": {
+      "type": "null"
+    },
+    "__schema22": {
+      "type": "string",
+      "minLength": 1
+    },
+    "__schema23": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/__schema22"
+        },
+        "line": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "message": {
+          "$ref": "#/$defs/__schema22"
+        }
+      },
+      "required": [
+        "path",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "__schema24": {
+      "type": "object",
+      "properties": {
+        "loaded": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema22"
+          }
+        },
+        "pending": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema22"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema23"
+          }
+        }
+      },
+      "required": [
+        "loaded",
+        "pending",
+        "errors"
+      ],
+      "additionalProperties": false
+    },
+    "__schema25": {
+      "type": "array",
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/__schema3"
+        }
+      ],
+      "items": false,
+      "minItems": 1,
+      "maxItems": 1
+    },
+    "__schema26": {
+      "type": "string",
+      "enum": [
+        "user",
+        "repo",
+        "agent",
+        "workflow",
+        "people",
+        "team"
+      ]
+    },
+    "__schema27": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "scope": {
+          "$ref": "#/$defs/__schema26"
+        },
+        "text": {
+          "$ref": "#/$defs/__schema22"
+        },
+        "source": {
+          "$ref": "#/$defs/__schema22"
+        }
+      },
+      "required": [
+        "id",
+        "scope",
+        "text",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "__schema28": {
+      "type": "string",
+      "enum": [
+        "session",
+        "run",
+        "thread",
+        "process"
+      ]
+    },
+    "__schema29": {
+      "type": "string",
+      "enum": [
+        "trace",
+        "debug",
+        "info",
+        "warn",
+        "error",
+        "fatal"
+      ]
+    },
+    "__schema30": {
+      "type": "object",
+      "properties": {
+        "ts": {
+          "$ref": "#/$defs/__schema31"
+        },
+        "level": {
+          "$ref": "#/$defs/__schema29"
+        },
+        "source": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "session": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "run": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "thread": {
+          "$ref": "#/$defs/__schema32"
+        },
+        "event": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "msg": {
+          "$ref": "#/$defs/__schema22"
+        },
+        "data": {
+          "$ref": "#/$defs/__schema33"
+        }
+      },
+      "required": [
+        "ts",
+        "level",
+        "source",
+        "session",
+        "event",
+        "msg"
+      ],
+      "additionalProperties": false
+    },
+    "__schema31": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+    },
+    "__schema32": {
+      "$ref": "#/$defs/__schema3"
+    },
+    "__schema33": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/__schema34"
+      }
+    },
+    "__schema34": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema34"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema34"
+          }
+        }
+      ]
+    },
+    "__schema35": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "approved",
+        "rejected"
+      ]
+    },
+    "__schema36": {
+      "$ref": "#/$defs/__schema3"
+    },
+    "__schema37": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "title": {
+          "$ref": "#/$defs/__schema22"
+        },
+        "status": {
+          "$ref": "#/$defs/__schema35"
+        },
+        "runId": {
+          "$ref": "#/$defs/__schema36"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "__schema38": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema38"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/__schema38"
+          }
+        }
+      ]
+    },
+    "__schema39": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/__schema3"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "__schema40": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "workflowId": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "cron": {
+          "$ref": "#/$defs/__schema22"
+        },
+        "timeZone": {
+          "$ref": "#/$defs/__schema22"
+        }
+      },
+      "required": [
+        "id",
+        "workflowId",
+        "cron",
+        "timeZone"
+      ],
+      "additionalProperties": false
+    },
+    "__schema41": {
+      "$ref": "#/$defs/__schema31"
+    },
+    "__schema42": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/__schema3"
+        },
+        "name": {
+          "$ref": "#/$defs/__schema22"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "__schema43": {
+      "type": "string",
+      "enum": [
+        "FORBIDDEN",
+        "INVALID_REQUEST",
+        "INVALID_RESPONSE",
+        "NOT_IMPLEMENTED",
+        "INTERNAL_ERROR"
+      ]
+    },
+    "__schema44": {
+      "type": "string",
+      "enum": [
+        "Доступ к действию запрещён.",
+        "Некорректные параметры запроса.",
+        "Некорректный ответ приложения.",
+        "Действие пока недоступно.",
+        "Не удалось выполнить действие."
+      ]
+    }
+  }
+}

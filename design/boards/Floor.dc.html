@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Цех: мониторинг</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#FBFAFD}
+a{color:#4B30C9}a:hover{color:#3B22A8}
+.btn{font:inherit;font-size:14px;font-weight:500;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #D9D4E6;background:#FFFFFF;color:#1C1A24;display:inline-flex;align-items:center;gap:8px;cursor:pointer;text-decoration:none}
+.btn:hover{background:#F3F1FA;color:#1C1A24}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:500;color:#3E3B4F;background:#F4F2FA;border:1px solid #DEDAE9;border-radius:999px;padding:3px 9px}
+.lbl{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#6E6A82;font-weight:600}
+.panel{background:#FFFFFF;border:1px solid #E7E3F0;border-radius:16px;padding:18px}
+.mono{font-family:'JetBrains Mono',monospace}
+</style>
+</helmet>
+<div style="min-height:1180px;background:#FBFAFD;color:#1C1A24;font-family:Inter,system-ui,sans-serif;display:flex;flex-wrap:wrap">
+<dc-import name="Rail" active="overview" hint-size="248px,1180px"></dc-import>
+<main style="flex:999 1 560px;min-width:0;display:flex;flex-direction:column;padding:24px 32px 40px;gap:20px;box-sizing:border-box">
+<header style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+<div style="display:flex;flex-direction:column;gap:4px;margin-right:auto">
+<h1 style="font-family:'Source Serif 4',Georgia,serif;letter-spacing:-.01em;margin:0;font-size:26px;font-weight:600">Обзор</h1>
+<div style="font-size:13px;color:#625E76;display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:#6D4AF0"></span>Живой режим · обновлено только что</div>
+</div>
+<button class="btn">Все workflow ▾</button><button class="btn">Все репозитории ▾</button><button class="btn">За 24 часа ▾</button>
+</header>
+<div style="display:grid;grid-template-columns:repeat(5, minmax(0, 1fr));gap:12px">
+<div class="panel" style="padding:14px 16px"><div class="lbl">Параллельно</div><div style="font-size:28px;font-weight:600;margin-top:6px"><span style="color:#4B30C9">7</span><span style="color:#6E6A82;font-size:18px"> / 12</span></div><div style="height:5px;background:#E7E3F0;border-radius:3px;margin-top:8px"><div style="width:58%;height:100%;background:#6D4AF0;border-radius:3px"></div></div></div>
+<div class="panel" style="padding:14px 16px"><div class="lbl">В очереди</div><div style="font-size:28px;font-weight:600;margin-top:6px">3</div><div style="font-size:12px;color:#625E76">ожидание ~4 мин</div></div>
+<div class="panel" style="padding:14px 16px"><div class="lbl">Закрыто за сутки</div><div style="font-size:28px;font-weight:600;margin-top:6px;color:#1E7F4E">14</div><div style="font-size:12px;color:#625E76">из них 9 без правок</div></div>
+<div class="panel" style="padding:14px 16px"><div class="lbl">Ждут вас</div><div style="font-size:28px;font-weight:600;margin-top:6px;color:#9A5B00">4</div><div style="font-size:12px;color:#625E76">узкое место сегодня</div></div>
+<div class="panel" style="padding:14px 16px"><div class="lbl">Токены сегодня</div><div style="font-size:28px;font-weight:600;margin-top:6px">2,4 млн</div><div style="font-size:12px;color:#625E76">78% — корпоративная модель</div></div>
+</div>
+<section class="panel" style="display:flex;flex-direction:column;gap:14px">
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center"><h2 style="font-family:'Source Serif 4',Georgia,serif;margin:0;font-size:17px;font-weight:600">Конвейер</h2><span style="font-size:12px;color:#6E6A82">карточки двигаются сами; перетащите, чтобы вмешаться</span></div>
+<div style="overflow-x:auto">
+<div style="display:grid;grid-template-columns:repeat(6, minmax(168px, 1fr));gap:12px;min-width:1060px">
+<sc-for list="{{cols}}" as="c" hint-placeholder-count="6">
+<div style="background:#F9F8FC;border:1px solid {{c.border}};border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;min-height:300px">
+<div style="display:flex;justify-content:space-between;align-items:center;padding:2px 4px"><span style="font-size:13px;font-weight:600;color:{{c.color}}">{{c.name}}</span><span class="mono" style="font-size:12px;color:#625E76">{{c.n}}</span></div>
+<sc-for list="{{c.cards}}" as="k" hint-placeholder-count="2">
+<div style="background:#F6F4FB;border:1px solid #E7E3F0;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px">
+<div style="display:flex;justify-content:space-between;align-items:center;gap:6px"><span class="chip" style="padding:2px 8px">{{k.src}}</span><span style="font-size:11px;color:#6E6A82">{{k.t}}</span></div>
+<div style="font-size:13px;font-weight:500;line-height:1.35">{{k.title}}</div>
+<div style="display:flex;align-items:center;gap:6px;font-size:11.5px;color:#625E76"><span style="width:7px;height:7px;border-radius:50%;background:{{k.dot}}"></span>{{k.who}}</div>
+</div>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</div>
+</section>
+<div style="display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start">
+<section class="panel" style="flex:2 1 560px;min-width:0;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;align-items:center"><h2 style="font-family:'Source Serif 4',Georgia,serif;margin:0;font-size:17px;font-weight:600">Параллельные прогоны за час</h2><span style="font-size:12px;color:#6E6A82">каждая полоса — прогон workflow</span></div>
+<div style="display:flex;justify-content:space-between;font-size:11px;color:#6E6A82;padding-left:84px" class="mono"><span>07:45</span><span>08:00</span><span>08:15</span><span>08:30</span><span>сейчас</span></div>
+<sc-for list="{{lanes}}" as="l" hint-placeholder-count="8">
+<div style="display:flex;align-items:center;gap:12px">
+<span class="mono" style="width:72px;font-size:11.5px;color:#625E76">{{l.name}}</span>
+<div style="flex:1;position:relative;height:18px;background:#F9F8FC;border-radius:5px">
+<sc-for list="{{l.segs}}" as="s" hint-placeholder-count="2">
+<div style="position:absolute;top:2px;bottom:2px;left:{{s.l}}%;width:{{s.w}}%;background:{{s.bg}};border-radius:4px" title="{{s.tip}}"></div>
+</sc-for>
+</div>
+</div>
+</sc-for>
+<div style="display:flex;flex-wrap:wrap;gap:16px;font-size:12px;color:#625E76;margin-top:4px">
+<span style="display:flex;align-items:center;gap:6px"><span style="width:12px;height:8px;border-radius:2px;background:#6D4AF0"></span>код</span>
+<span style="display:flex;align-items:center;gap:6px"><span style="width:12px;height:8px;border-radius:2px;background:#8C7BE8"></span>сообщения</span>
+<span style="display:flex;align-items:center;gap:6px"><span style="width:12px;height:8px;border-radius:2px;background:#B9B4CC"></span>ждёт человека</span>
+<span style="display:flex;align-items:center;gap:6px"><span style="width:12px;height:8px;border-radius:2px;background:#E5484D"></span>ошибка</span>
+</div>
+</section>
+<div style="flex:1 1 300px;min-width:0;display:flex;flex-direction:column;gap:16px">
+<section class="panel" style="display:flex;flex-direction:column;gap:12px;border-color:#F3C4C4">
+<span class="lbl" style="color:#C23A3A">Упал · нужен разбор</span>
+<div style="font-size:15px;font-weight:600;line-height:1.35">Ночной рефакторинг · billing</div>
+<div style="font-size:13px;color:#4A4760;line-height:1.5">Тесты упали 3 раза подряд на шаге «Реализация». Агент остановился и сохранил ветку.</div>
+<div style="display:flex;flex-wrap:wrap;gap:8px"><button class="btn">Открыть журнал</button><button class="btn">Перезапустить с шага</button></div>
+</section>
+<section class="panel" style="display:flex;flex-direction:column;gap:10px">
+<span class="lbl">Подключения</span>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span>Jira</span><span style="color:#1E7F4E;font-size:13px">работает</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span>Sentry</span><span style="color:#1E7F4E;font-size:13px">работает</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span>GitLab</span><span style="color:#1E7F4E;font-size:13px">работает</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span>Confluence</span><span style="color:#1E7F4E;font-size:13px">работает</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span>Mattermost</span><span style="color:#9A5B00;font-size:13px">медленно · 2,1 с</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><span>Codex Astra 6.3</span><span style="color:#1E7F4E;font-size:13px">работает</span></div>
+<a href="Connections.dc.html" style="font-size:13px;margin-top:4px">Все подключения →</a>
+</section>
+</div>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1180}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const run = '#6D4AF0', wait = '#A86400', ok = '#22A45D';
+    const cols = [
+      { name: 'Поступило', n: '3', cards: [
+        { src: 'Jira', t: '1 мин', title: 'CORE-845 Экспорт отчёта в XLSX', who: 'в очереди', dot: '#B9B4CC' },
+        { src: 'Sentry', t: '3 мин', title: 'TimeoutError в sync-worker', who: 'в очереди', dot: '#B9B4CC' } ] },
+      { name: 'Разбор', n: '2', cards: [
+        { src: 'Mattermost', t: '4 мин', title: 'Вопрос про лимиты API в #team-backend', who: 'агент-аналитик', dot: run },
+        { src: 'Jira', t: '9 мин', title: 'CORE-839 Пагинация в истории', who: 'агент-аналитик', dot: run } ] },
+      { name: 'Реализация', n: '3', cards: [
+        { src: 'Jira', t: '48 мин', title: 'Ночной рефакторинг core-service', who: 'агент-кодер · 2 из 6', dot: run },
+        { src: 'Jira', t: '12 мин', title: 'CORE-831 Валидация ИНН', who: 'агент-кодер', dot: run } ] },
+      { name: 'Проверка', n: '2', cards: [
+        { src: 'Sentry', t: '2 мин', title: 'NPE в RefundService', who: 'тесты + агент-ревьюер', dot: run },
+        { src: 'Jira', t: '6 мин', title: 'CORE-828 Кэш справочников', who: 'перекрёстная проверка', dot: run } ] },
+      { name: 'Ждёт вас', n: '4', color: wait, border: '#F2D49A', cards: [
+        { src: 'Sentry', t: 'сейчас', title: 'Принять фикс NPE и открыть MR', who: 'нужно решение', dot: wait },
+        { src: 'Telegram', t: '21 мин', title: 'Ответ Ивану про релиз 2.4', who: 'черновик готов', dot: wait } ] },
+      { name: 'Готово', n: '14', color: ok, cards: [
+        { src: 'Jira', t: '07:58', title: 'CORE-820 Логи в JSON', who: 'MR !412 влит', dot: ok },
+        { src: 'Почта', t: '07:30', title: 'Разобрано 12 писем', who: '3 ответа отправлено', dot: ok } ] }
+    ].map(c => ({ ...c, color: c.color || '#1C1A24', border: c.border || '#ECE9F3' }));
+    const seg = (l, w, bg, tip) => ({ l, w, bg, tip });
+    const C = '#6D4AF0', M = '#8C7BE8', H = '#B9B4CC', E = '#E5484D';
+    const lanes = [
+      { name: 'слот 1', segs: [seg(0, 30, C, 'CORE-820'), seg(34, 40, C, 'CORE-831'), seg(76, 24, C, 'CORE-831')] },
+      { name: 'слот 2', segs: [seg(5, 50, C, 'Рефакторинг billing'), seg(55, 6, E, 'ошибка тестов'), seg(64, 36, C, 'Рефакторинг core')] },
+      { name: 'слот 3', segs: [seg(0, 22, M, 'Почта'), seg(24, 18, M, 'Telegram'), seg(42, 58, H, 'ждёт ответа')] },
+      { name: 'слот 4', segs: [seg(12, 44, C, 'CORE-828'), seg(58, 42, C, 'CORE-828 проверка')] },
+      { name: 'слот 5', segs: [seg(30, 26, C, 'NPE RefundService'), seg(56, 44, H, 'ждёт решения')] },
+      { name: 'слот 6', segs: [seg(0, 100, M, 'Mattermost слушает')] },
+      { name: 'слот 7', segs: [seg(70, 30, C, 'CORE-839 разбор')] },
+      { name: 'слот 8', segs: [seg(18, 20, C, 'Аудит зависимостей')] }
+    ];
+    return { cols, lanes };
+  }
+}
+</script>
+</body>
+</html>
