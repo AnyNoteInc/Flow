@@ -1,10 +1,31 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { runInNewContext } from 'node:vm';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { startSidecar } from '../src/sidecar.ts';
+
+// Exercise the real pinned queue, including the release path after a shrink.
+{
+  const load = createRequire(CLI_PATH);
+  const library = { parent: true };
+  runInNewContext(LAUNCHER, { require: load, module: library });
+  const { ConcurrencyQueue } = load('../dist/concurrency/concurrency-queue.js');
+  const queue = new ConcurrencyQueue(4);
+  for (const id of ['a', 'b', 'c', 'd']) await queue.enqueue(id);
+  library.exports.resizeQueue(queue, -2);
+  const fifth = queue.enqueue('e');
+  queue.dequeue();
+  queue.dequeue();
+  assert.equal(queue.has('e'), true);
+  queue.dequeue();
+  assert.equal(queue.has('e'), false);
+  await fifth;
+  console.log('n8n queue 4 -> 2 passed');
+}
 
 const home = await mkdtemp(join(tmpdir(), 'flow-sidecar-'));
 const profile = join(home, 'state/n8n');

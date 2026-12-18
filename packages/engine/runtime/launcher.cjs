@@ -9,6 +9,37 @@ const { pathToFileURL } = require('node:url');
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 
+function createExecutionTransformer() {
+  // n8n also serializes the single-use resume token in its flatted execution data.
+  // Replace just its string-table entry with a one-way reference at the ORM boundary.
+  // No state from a previous process may be used to authorize a resumed execution.
+  const pending = new Map();
+  const transformExecution = (value, write) => {
+    if (typeof value !== 'string' || !value.includes('"resumeToken"')) return value;
+    const rows = JSON.parse(value);
+    if (!Array.isArray(rows)) throw new Error('Unsupported n8n execution storage');
+    if (!rows[0] || !Object.hasOwn(rows[0], 'resumeToken') || rows[0].resumeToken === undefined) return value;
+    const index = rows[0].resumeToken;
+    if (typeof index !== 'string' || !/^[1-9]\d*$/.test(index)) {
+      throw new Error('Unsupported n8n execution storage');
+    }
+    if (Number(index) >= rows.length || !Object.hasOwn(rows, index)) throw new Error('Invalid n8n token index');
+    const token = rows[index];
+    if (write) {
+      if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) throw new Error('Invalid n8n resume token');
+      const reference = 'flow:' + sha(token);
+      if (!pending.has(reference) && pending.size >= 16384) pending.delete(pending.keys().next().value);
+      pending.set(reference, token);
+      rows[index] = reference;
+      if (rows.some(value => typeof value === 'string' && value.includes(token))) throw new Error('Unexpected token copy');
+    } else {
+      rows[index] = pending.get(token) ?? randomBytes(32).toString('hex');
+    }
+    return JSON.stringify(rows);
+  };
+  return transformExecution;
+}
+
 // Upstream persists the deployment key to config and the API bearer to SQLite.
 // Adapt these storage paths in memory and disable discovery of profile extensions.
 // Fail closed if a dependency changed.
@@ -48,30 +79,7 @@ function protectStorage(runtime, existingKey) {
   Object.defineProperty(globalThis, '__flowStorage', {
     value: Object.freeze({ to: remember, from: digest => keys.get(digest) ?? digest, hash: sha }),
   });
-  // n8n also serializes the single-use resume token in its flatted execution data.
-  // Replace just its string-table entry with a one-way reference at the ORM boundary.
-  // No state from a previous process may be used to authorize a resumed execution.
-  const pending = new Map();
-  const transformExecution = (value, write) => {
-    if (typeof value !== 'string' || !value.includes('"resumeToken"')) return value;
-    const rows = JSON.parse(value);
-    const index = rows[0]?.resumeToken;
-    if (!Array.isArray(rows) || typeof index !== 'string' || !/^[1-9]\d*$/.test(index)) {
-      throw new Error('Unsupported n8n execution storage');
-    }
-    const token = rows[index];
-    if (write) {
-      if (!/^[0-9a-f]{64}$/.test(token)) throw new Error('Invalid n8n resume token');
-      const reference = 'flow:' + sha(token);
-      if (!pending.has(reference) && pending.size >= 16384) pending.delete(pending.keys().next().value);
-      pending.set(reference, token);
-      rows[index] = reference;
-      if (rows.some(value => typeof value === 'string' && value.includes(token))) throw new Error('Unexpected token copy');
-    } else {
-      rows[index] = pending.get(token) ?? randomBytes(32).toString('hex');
-    }
-    return JSON.stringify(rows);
-  };
+  const transformExecution = createExecutionTransformer();
   Object.defineProperty(globalThis, '__flowExecution', { value: Object.freeze({
     to: value => transformExecution(value, true), from: value => transformExecution(value, false),
   }) });
@@ -122,6 +130,26 @@ function authorizeLoopback(port, gate, proof) {
   };
 }
 
+const guardedQueues = new WeakSet();
+function resizeQueue(queue, increase) {
+  if (!Array.isArray(queue.queue) || typeof queue.resolveNext !== 'function' ||
+      !Number.isSafeInteger(queue.capacity) || queue.capacity !== queue.currentCapacity ||
+      queue.getAll().size !== queue.queue.length) throw new Error('Invalid queue');
+  if (!guardedQueues.has(queue)) {
+    const next = queue.resolveNext;
+    // capacity = limit - running - waiting. Both dequeue and remove call
+    // resolveNext even while running still exceeds a newly lowered limit.
+    queue.resolveNext = function () {
+      if (this.currentCapacity + this.queue.length > 0) return next.call(this);
+    };
+    guardedQueues.add(queue);
+  }
+  const waiting = queue.queue.length;
+  queue.capacity += increase;
+  const release = Math.min(waiting, Math.max(queue.currentCapacity + waiting, 0));
+  for (let i = 0; i < release; i++) queue.resolveNext();
+}
+
 // n8n reads the environment once. Resize only the production queue of the
 // pinned local service. In-flight executions keep their permits. The Flow
 // scheduler applies the same limit to new work and owns admission ordering.
@@ -138,39 +166,40 @@ function resizeProduction(runtime, limit) {
   const previous = Number(process.env.N8N_CONCURRENCY_PRODUCTION_LIMIT);
   if (!service.isEnabled || !queue || !Number.isSafeInteger(queue.currentCapacity) ||
       service.limits.get('production') !== previous || previous <= 0) throw new Error('Invalid queue');
-  const increase = limit - previous;
-  const waiting = queue.getAll().size;
-  const release = Math.min(waiting, Math.max(queue.currentCapacity + waiting + increase, 0));
-  queue.capacity += increase;
+  resizeQueue(queue, limit - previous);
   service.limits.set('production', limit);
   process.env.N8N_CONCURRENCY_PRODUCTION_LIMIT = String(limit);
-  for (let i = 0; i < release; i++) queue.resolveNext();
   return service.limits.get('production');
 }
 
-process.once('disconnect', () => process.exit(1));
-process.once('message', async ({ cli, version, nodeMajor, encryptionKey, password, apiKey, gate, proof, bridge, maxSlots }) => {
-  try {
-    const runtime = createRequire(cli);
-    if (process.versions.node.split('.')[0] !== nodeMajor || runtime('../package.json').version !== version) throw new Error('Wrong n8n version');
-    protectStorage(runtime, apiKey);
-    authorizeLoopback(Number(process.env.N8N_PORT), gate, proof);
-    if (bridge) Object.defineProperty(globalThis, '__flowBridge', { value: Object.freeze(bridge) });
-    process.env.N8N_INSTANCE_OWNER_PASSWORD_HASH = await runtime('bcryptjs').hash(password, 10);
-    process.env.N8N_ENCRYPTION_KEY = encryptionKey;
-    process.env.N8N_RUNNERS_AUTH_TOKEN = randomBytes(32).toString('hex');
-    process.argv = [process.execPath, cli, 'start'];
-    runtime(cli);
-    process.on('message', command => {
-      if (command?.type !== 'slots' || !Number.isSafeInteger(command.id) || !Number.isSafeInteger(maxSlots) ||
-          !Number.isSafeInteger(command.slots) || command.slots < 1 || command.slots > maxSlots) return;
-      let slots;
-      try { slots = resizeProduction(runtime, command.slots); } catch { /* The core reconciles a failed change. */ }
-      process.send?.({ type: 'slots', id: command.id, slots, ok: slots === command.slots });
-    });
-  } catch {
-    process.send?.('incompatible');
-    process.exitCode = 1;
-    process.disconnect();
-  }
-});
+// The production sidecar evaluates this file with node -e. Requiring the
+// module in tests must not install process handlers or start the server.
+if (module.parent) module.exports = { createExecutionTransformer, resizeQueue };
+else {
+  process.once('disconnect', () => process.exit(1));
+  process.once('message', async ({ cli, version, nodeMajor, encryptionKey, password, apiKey, gate, proof, bridge, maxSlots }) => {
+    try {
+      const runtime = createRequire(cli);
+      if (process.versions.node.split('.')[0] !== nodeMajor || runtime('../package.json').version !== version) throw new Error('Wrong n8n version');
+      protectStorage(runtime, apiKey);
+      authorizeLoopback(Number(process.env.N8N_PORT), gate, proof);
+      if (bridge) Object.defineProperty(globalThis, '__flowBridge', { value: Object.freeze(bridge) });
+      process.env.N8N_INSTANCE_OWNER_PASSWORD_HASH = await runtime('bcryptjs').hash(password, 10);
+      process.env.N8N_ENCRYPTION_KEY = encryptionKey;
+      process.env.N8N_RUNNERS_AUTH_TOKEN = randomBytes(32).toString('hex');
+      process.argv = [process.execPath, cli, 'start'];
+      runtime(cli);
+      process.on('message', command => {
+        if (command?.type !== 'slots' || !Number.isSafeInteger(command.id) || !Number.isSafeInteger(maxSlots) ||
+            !Number.isSafeInteger(command.slots) || command.slots < 1 || command.slots > maxSlots) return;
+        let slots;
+        try { slots = resizeProduction(runtime, command.slots); } catch { /* The core reconciles a failed change. */ }
+        process.send?.({ type: 'slots', id: command.id, slots, ok: slots === command.slots });
+      });
+    } catch {
+      process.send?.('incompatible');
+      process.exitCode = 1;
+      process.disconnect();
+    }
+  });
+}
