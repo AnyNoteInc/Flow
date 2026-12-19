@@ -146,3 +146,25 @@ it('starts without read access and rejects a stale re-enable even for the same o
   expect(() => store.configure(enabled)).toThrow();
   expect(store.access(key)).toEqual({ ...initial, revision: 2 });
 });
+
+it('never replaces a more recent conversation or a revoked grant with a late model reply', async () => {
+  const store = await start();
+  store.configure({ ...store.access(key), enabled: true, allowReply: true });
+  store.ingest(packet(0));
+  store.ingest(packet(1, post));
+  const first = store.nextAnalysis(() => true)!;
+  const analysis = { group: 'draft', draft: 'Готово.', urgent: false, reason: 'Вопрос о сроке.' } as const;
+  store.ingest(packet(2, { ...post, externalId: '33', at: 2000, text: 'А если позже?' }));
+  expect(store.analyzed(first, analysis)).toBe(false);
+  const second = store.nextAnalysis(() => true)!;
+  expect(second.source).not.toEqual(first.source);
+  store.configure({ ...store.access(key), enabled: false, allowReply: false });
+  expect(store.nextAnalysis(() => true)).toBeUndefined();
+  expect(store.analyzed(second, analysis)).toBe(false);
+  store.configure({ ...store.access(key), enabled: true });
+  expect(store.analyzed(second, analysis)).toBe(false);
+  const third = store.nextAnalysis(() => true)!;
+  expect(store.analyzed(third, analysis)).toBe(true);
+  expect(store.analyzed(third, analysis)).toBe(false);
+  expect(store.get(first.id)).toMatchObject({ status: 'draft', draft: analysis.draft, source: second.source });
+});

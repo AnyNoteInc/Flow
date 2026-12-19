@@ -1,20 +1,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { until } from './support/workflow.mjs';
 import { exerciseComm } from './support/comm.mjs';
 
 test('a real utility process recovers a websocket interruption without duplicating history', { timeout: 60000 },
   () => exerciseComm(async ({ open }) => {
-    const { list, detail, refresh, session, configure } = await open();
+    const { list, detail, refresh, session, configure, page } = await open();
     assert.equal((await list()).rows.length, 0);
     await assert.rejects(list({ generation: session.generation + 1 }));
     await assert.rejects(refresh());
     await configure();
     await refresh();
-    const first = await list();
+    const first = await until(page, async s => {
+      const current = await window.flow.comms.list(s);
+      return !current.rows.some(r => r.status === 'analyzing') && current;
+    }, session);
+    assert.deepEqual(first.rows.map(row => row.status).sort(), ['draft','info','manual']);
+    assert.equal(first.pending, 2);
     assert.equal(first.counts.mattermost, 3);
     const root = await detail(first.rows.find(r => r.author === 'Олег').id);
     assert.deepEqual(root.posts.map(p => p.externalId), ['m01', 'm02']);
     assert.equal(root.posts.at(-1).kind, 'mention');
+    assert.equal(root.analysis.workflow, 'sentry-fix');
+    assert.ok(root.draft.includes('Исправление'));
     const direct = await detail(first.rows.find(r => r.author === 'Анна').id);
     assert.equal(direct.target.space, 'direct');
     await refresh();

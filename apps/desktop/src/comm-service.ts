@@ -6,9 +6,9 @@ import type { Redactor } from '@flow/logging';
 import type { Handlers } from './gateway';
 import type { startSources } from './sources';
 
-type Identity = { owner: (generation?: number) => string | undefined; sessionId: () => string | undefined };
-export function commService(db: Storage, auth: Identity, open: ReturnType<typeof startSources>['openStream'],
-  redactor: Redactor, changed: () => void) {
+import { commTriage, type CommSession, type CommJobs } from './comm-triage';
+export function commService(db: Storage, auth: CommSession, open: ReturnType<typeof startSources>['openStream'],
+  redactor: Redactor, changed: () => void, jobs: CommJobs) {
   let closed = false;
   const active = new Map<CommChannel, () => void>();
   function user(generation: number) {
@@ -20,6 +20,7 @@ export function commService(db: Storage, auth: Identity, open: ReturnType<typeof
   function known(target: Pick<CommTarget,'channel' | 'connection'>) {
     return subscriptions.some(s => s.channel === target.channel && s.connection === target.connection);
   }
+  const triage = commTriage(db, auth, jobs, redactor, known, changed);
   async function sync(generation: number, channel: CommChannel) {
     const owner = user(generation);
     const session = auth.sessionId();
@@ -74,8 +75,11 @@ export function commService(db: Storage, auth: Identity, open: ReturnType<typeof
           port.postMessage(commCommand.parse({ jsonrpc: '2.0', id: request, method: 'comms.subscribe', params: { ...link, after } }));
         } catch { stop(); }
       });
+      if (!closed && session === auth.sessionId() && auth.owner(generation) === owner) triage.resume();
     } finally {
-      if (dirty && !closed && auth.owner(generation) === owner) changed();
+      if (!closed && session === auth.sessionId() && auth.owner(generation) === owner) {
+        if (dirty) { changed(); triage.kick(); }
+      }
     }
   }
   const allowed = (store: Store, target: CommTarget) => known(target) && store.access(target).enabled;
@@ -86,6 +90,7 @@ export function commService(db: Storage, auth: Identity, open: ReturnType<typeof
       if (!known(access)) throw new Error('Unknown subscription');
       store.configure(access);
       active.get(access.channel)?.();
+      triage.pause(); triage.resume();
       changed();
       return null;
     },
@@ -103,6 +108,7 @@ export function commService(db: Storage, auth: Identity, open: ReturnType<typeof
       return item;
     },
   };
-  function revoke() { for (const stop of [...active.values()]) stop(); }
-  return { handlers, revoke, close() { closed = true; revoke(); } };
+  function revoke() { triage.pause(); for (const stop of [...active.values()]) stop(); }
+  return { handlers, revoke, resume: triage.resume, kick: triage.kick,
+    close() { closed = true; revoke(); return triage.close(); } };
 }

@@ -306,8 +306,14 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       watches?.engine.checked(id, online);
       publish('connector.status', { id, status: online ? 'online' : 'offline' });
     }, routing.validate) : undefined;
-  const comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null));
-  if (comms) powerMonitor.on('suspend', comms.revoke);
+  const comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
+    { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() });
+  if (comms) {
+    powerMonitor.on('suspend', comms.revoke);
+    powerMonitor.on('resume', comms.resume);
+    queue.events.on('capacity', comms.kick);
+    comms.resume();
+  }
   routing?.recover();
   function configureSources() {
     if (!sources || shuttingDown) return;
@@ -330,7 +336,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && !!sentry && template.summary().state === 'active' }) } : {};
   function accessUpdated(sourcesChanged: boolean) {
-    comms?.revoke(); revokeTools(); lessons.revoke(); cleanup.revoke();
+    comms?.revoke(); comms?.resume(); revokeTools(); lessons.revoke(); cleanup.revoke();
     if (sourcesChanged) {
       configureSources();
       tests?.accessChanged();
@@ -549,7 +555,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       return saved(drafts().save({ graph, expected: null }, { by: 'file', tool: 'import' }));
     },
     watchSession() {
-      if (!shuttingDown) { watches?.session(); schedules?.tick(); }
+      if (!shuttingDown) { comms?.resume(); watches?.session(); schedules?.tick(); }
     },
     targets(): ChatRouteOption[] {
       if (!catalog || !deploy || shuttingDown) return [];
@@ -630,7 +636,12 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         schedules.close();
       }
       template.disconnect();
-      if (comms) { powerMonitor.off('suspend', comms.revoke); comms.close(); }
+      if (comms) {
+        powerMonitor.off('suspend', comms.revoke);
+        powerMonitor.off('resume', comms.resume);
+        queue.events.off('capacity', comms.kick);
+        await comms.close();
+      }
       const stopping = sources?.close();
       sentry = undefined;
       try { await Promise.allSettled([cleanup.close(), queue.close(), stopping, watches?.close(), tests?.close(), deploy?.close(), inspect?.close(), editor?.close()]); }

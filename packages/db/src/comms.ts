@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  commAccess, type CommAccess, commBatch, commChannel, commDetail, commList, commPost, commQuery, commRow, commThreadKey,
+  commAccess, type CommAccess, commAnalysis, type CommAnalysis, commBatch, commChannel, commDetail, commList, commPost, commQuery, commRow, commThreadKey,
   digest, needsReply, referenceName, runId,
   type CommBatch, type CommChannel, type CommDetail, type CommPost, type CommQuery, type ExecutionMode,
 } from '@flow/shared';
@@ -143,6 +143,23 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       return [...touched];
     }).immediate();
   }
+  function nextAnalysis(permitted: Readable) {
+    const rows = db.prepare<[string,string], Thread>(select + " AND json_extract(comm_state,'$.status')='analyzing' ORDER BY updated_at,rowid");
+    for (const row of rows.iterate(owner,mode)) {
+      const item = read(row);
+      if (access(item.target).enabled && permitted(item.target)) return item;
+    }
+  }
+  function analyzed(before: CommDetail, raw: CommAnalysis, now = Date.now()) {
+    const analysis = commAnalysis.parse(raw);
+    return db.transaction(() => {
+      const row = thread(before.id);
+      const latest = read(row);
+      if (latest.status !== 'analyzing' || latest.digest !== before.digest || !access(latest.target).enabled) return false;
+      set(row, { status: analysis.group, draft: analysis.draft, analysis }, now);
+      return true;
+    }).immediate();
+  }
   function list(input: CommQuery, permitted: Readable) {
     const { channel, before, limit = 50 } = commQuery.parse(input);
     const rows = db.prepare<[string,string],Thread>(select + ' AND comm_state IS NOT NULL ORDER BY updated_at DESC,rowid DESC').all(owner, mode);
@@ -166,6 +183,6 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     return commList.parse({ counts, pending, rows: items.slice(0,limit), next: items.length > limit ? items[limit - 1]!.id : null });
   }
   return {
-    access, configure, ingest, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
+    access, configure, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
   };
 }

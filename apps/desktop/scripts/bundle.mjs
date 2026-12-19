@@ -30,6 +30,11 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
       let data = includeReplay ? await readFile('../codex-host/test/fixtures/' + file + '.json') : undefined;
       if (file === 'workflow' && data && sample) {
         const fixture = JSON.parse(data);
+        const comms = JSON.parse(await readFile('../codex-host/test/fixtures/comms.json', 'utf8'));
+        for (const { input, analysis } of comms) {
+          fixture.turns.push({ input: JSON.stringify(input), duration: 40,
+            answer: JSON.stringify({ report: JSON.stringify(analysis) }) });
+        }
         for (const { input, answer, duration } of sample.transcript.turns) {
           fixture.turns.push({ input, duration, answer: JSON.stringify({ report: answer }) });
         }

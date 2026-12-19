@@ -1,0 +1,47 @@
+[
+  {
+    "input": {
+      "task": "triage",
+      "channel": "mattermost",
+      "messages": [
+        "Проверяем оплату заказа.",
+        "Исправили повторную оплату PAY-241?"
+      ]
+    },
+    "analysis": {
+      "group": "draft",
+      "urgent": true,
+      "workflow": "sentry-fix",
+      "reason": "Олег упомянул вас и спрашивает о ходе исправления PAY-241.",
+      "draft": "Исправление повторной оплаты готово. Проверяем его на учебном стенде."
+    }
+  },
+  {
+    "input": {
+      "task": "triage",
+      "channel": "mattermost",
+      "messages": [
+        "Кто возьмёт дежурство?"
+      ]
+    },
+    "analysis": {
+      "group": "manual",
+      "urgent": true,
+      "reason": "Нужно подтвердить личное расписание. Я не могу решить за вас."
+    }
+  },
+  {
+    "input": {
+      "task": "triage",
+      "channel": "mattermost",
+      "messages": [
+        "Сборка прошла"
+      ]
+    },
+    "analysis": {
+      "group": "info",
+      "urgent": false,
+      "reason": "Уведомление об успешной сборке. Ответ не требуется."
+    }
+  }
+]

@@ -20,7 +20,7 @@ it.each(['revoke','denied','renewed','session','worker','secret','forged','subsc
     const changed = vi.fn();
     const service = commService(db, { owner: () => 'owner', sessionId: () => session },
       () => ({ port: port as unknown as Electron.MessagePortMain, active: () => reason !== 'worker' }),
-      { containsSecret: () => reason === 'secret' } as unknown as Redactor, changed);
+      { containsSecret: () => reason === 'secret' } as unknown as Redactor, changed, { reserve: () => undefined, agent: vi.fn() });
     const request = { generation: 0, channel: mattermost.channel };
     const pending = service.handlers['comms.refresh']!(request);
     await expect(service.handlers['comms.refresh']!(request)).rejects.toThrow();
