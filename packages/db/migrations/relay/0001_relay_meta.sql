@@ -1,0 +1,4 @@
+CREATE TABLE relay_meta (
+  name TEXT PRIMARY KEY NOT NULL,
+  value INTEGER NOT NULL CHECK (value >= 0)
+) STRICT;

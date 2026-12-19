@@ -1,0 +1,8 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    { "idx": 0, "version": "6", "when": 1797681600000, "tag": "0000_relay", "breakpoints": true },
+    { "idx": 1, "version": "6", "when": 1797681700000, "tag": "0001_relay_meta", "breakpoints": true }
+  ]
+}

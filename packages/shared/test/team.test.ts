@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  agentHostHello, agentLease, agentTask, enrollmentCode, relayAck, relayPage, relayPullRequest, relaySourceConfig,
+  agentHostHello, agentLease, agentTask, enrollmentCode, relayAck, relayConfig, relayPage, relayPullRequest, relaySourceConfig,
   teamDecision, teamEnrollResponse, teamRunSummary, teamInboxPage, teamProtocolVersion, teamServerUrl, teamSettings, teamSettingsDefaults, teamStatus,
 } from '../src/index.js';
 
@@ -60,10 +60,14 @@ describe('relay protocol', () => {
   const item = (sequence: number) => ({ sequence, id: id(), receivedAt: now, event });
   it('pairs GitLab with a shared token and signed bodies with HMAC', () => {
     const base = { secret: '${secret:relay-gitlab}', maxBytes: 65536 };
-    expect(relaySourceConfig.safeParse({ ...base, source: 'gitlab', scheme: 'token' }).success).toBe(true);
+    const projects = { 'payments/billing-api': 'billing' };
+    expect(relaySourceConfig.safeParse({ ...base, source: 'gitlab', scheme: 'token', projects }).success).toBe(true);
+    expect(relaySourceConfig.safeParse({ ...base, source: 'gitlab', scheme: 'token' }).success).toBe(false);
+    expect(relaySourceConfig.safeParse({ ...base, source: 'gitlab', scheme: 'token', projects: { 'billing-api': 'billing' } }).success).toBe(false);
+    expect(relaySourceConfig.safeParse({ ...base, source: 'sentry', scheme: 'hmac-sha256', projects }).success).toBe(false);
     expect(relaySourceConfig.safeParse({ ...base, source: 'sentry', scheme: 'hmac-sha256' }).success).toBe(true);
     expect(relaySourceConfig.safeParse({ ...base, source: 'sentry', scheme: 'token' }).success).toBe(false);
-    expect(relaySourceConfig.safeParse({ ...base, source: 'gitlab', scheme: 'token', secret: 'plain' }).success).toBe(false);
+    expect(relaySourceConfig.safeParse({ ...base, source: 'gitlab', scheme: 'token', projects, secret: 'plain' }).success).toBe(false);
     expect(relaySourceConfig.safeParse({ ...base, source: 'jira', scheme: 'hmac-sha256', maxBytes: 4_000_000 }).success).toBe(false);
   });
 
@@ -80,6 +84,22 @@ describe('relay protocol', () => {
     expect(relayPullRequest.safeParse({ ...pull, limit: 101 }).success).toBe(false);
     expect(relayPullRequest.safeParse({ ...pull, waitSeconds: 31 }).success).toBe(false);
     expect(relayAck.safeParse({ protocol: teamProtocolVersion, consumer: 'team-core', through: 0 }).success).toBe(false);
+  });
+});
+
+describe('relay config', () => {
+  const config = {
+    listen: { host: '127.0.0.1', port: 8787 }, tls: null, retentionDays: 14, hooksPerMinute: 120,
+    sources: [{ source: 'sentry', scheme: 'hmac-sha256', secret: '${secret:relay-sentry}', maxBytes: 262144 }],
+    consumers: [{ consumer: 'team-core', token: '${secret:relay-team-core}' }],
+  };
+  it('listens beyond loopback only with TLS and refuses inline secrets and duplicates', () => {
+    expect(relayConfig.safeParse(config).success).toBe(true);
+    expect(relayConfig.safeParse({ ...config, listen: { host: '0.0.0.0', port: 8787 } }).success).toBe(false);
+    expect(relayConfig.safeParse({ ...config, listen: { host: '0.0.0.0', port: 8787 }, tls: { cert: 'cert.pem', key: 'key.pem' } }).success).toBe(true);
+    expect(relayConfig.safeParse({ ...config, consumers: [{ consumer: 'team-core', token: 'plain-token' }] }).success).toBe(false);
+    expect(relayConfig.safeParse({ ...config, consumers: [...config.consumers, ...config.consumers] }).success).toBe(false);
+    expect(relayConfig.safeParse({ ...config, sources: [...config.sources, ...config.sources] }).success).toBe(false);
   });
 });
 

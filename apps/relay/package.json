@@ -11,13 +11,16 @@
   },
   "scripts": {
     "build": "tsc",
-    "lint": "eslint src",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "lint": "eslint src test",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "vitest run"
   },
   "dependencies": {
+    "@flow/db": "workspace:*",
+    "@flow/integrations": "workspace:*",
+    "@flow/logging": "workspace:*",
     "@flow/shared": "workspace:*",
-    "@flow/logging": "workspace:*"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@flow/tsconfig": "workspace:*",
@@ -26,5 +29,8 @@
     "eslint": "10.17.0",
     "vitest": "5.1.2",
     "@types/node": "24.19.5"
+  },
+  "bin": {
+    "flow-relay": "./dist/cli.js"
   }
 }

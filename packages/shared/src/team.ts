@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { secretRef } from './files.ts';
 import { decision, executionId, inboxItem, runId, runSummary, slotCount } from './ipc.ts';
 import { routedEvent } from './routing.ts';
-import { sourceKind } from './workflows.ts';
+import { projectName, sourceKind } from './workflows.ts';
 
 // Team mode (S5-01): a headless team core, n8n in queue mode, a relay and agent hosts.
 // These are wire schemas only. Each side validates what it receives.
@@ -74,21 +74,39 @@ export type TeamStatus = z.infer<typeof teamStatus>;
 
 // Relay: webhooks are verified, stored, and handed out per consumer by sequence number.
 export const relayConsumer = z.string().regex(/^(?:team-core|device-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/);
+const gitlabPath = z.string().max(255).regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/);
 export const relaySourceConfig = z.strictObject({
   source: sourceKind, scheme: z.enum(['hmac-sha256', 'token']), secret: secretRef,
   maxBytes: z.int().min(1024).max(1_048_576),
+  /** GitLab only: full path (group/project) to the Flow project name. Unlisted projects are ignored. */
+  projects: z.record(gitlabPath, projectName).optional(),
 }).refine(config => (config.source === 'gitlab') === (config.scheme === 'token'),
-  'GitLab sends a shared token; Sentry and Jira sign the body');
+  'GitLab sends a shared token; Sentry and Jira sign the body')
+  .refine(config => (config.source === 'gitlab') === (config.projects !== undefined && Object.keys(config.projects).length > 0),
+    'GitLab needs an explicit project map: short names are ambiguous across groups');
 export const relayEvent = z.strictObject({ sequence: z.int().positive(), id: uuid, receivedAt: timestamp, event: routedEvent });
 export const relayPullRequest = z.strictObject({
   protocol: z.literal(teamProtocolVersion), consumer: relayConsumer, after: counter,
   limit: z.int().min(1).max(100), waitSeconds: z.int().min(0).max(30),
 });
-export const relayPage = z.strictObject({ events: z.array(relayEvent).max(100), next: counter, more: z.boolean() })
+// gap: events this consumer had not acknowledged were removed by age; the consumer resumes after them.
+export const relayPage = z.strictObject({ events: z.array(relayEvent).max(100), next: counter, more: z.boolean(), gap: z.literal(true).optional() })
   .refine(page => page.events.every((item, i) => i === 0 || item.sequence > page.events[i - 1]!.sequence), 'Unordered page')
   .refine(page => page.events.length === 0 || page.next === page.events.at(-1)!.sequence, 'Cursor must follow the last event')
   .refine(page => page.events.length > 0 || !page.more, 'An empty page cannot have more');
 export const relayAck = z.strictObject({ protocol: z.literal(teamProtocolVersion), consumer: relayConsumer, through: z.int().positive() });
+/** Read by apps/relay at start. Tokens and signing keys are references, never values. */
+export const relayConfig = z.strictObject({
+  // TODO(open-question-8): the address and certificates on the real server.
+  listen: z.strictObject({ host: z.union([z.literal('127.0.0.1'), z.literal('0.0.0.0'), z.literal('::')]), port: z.int().min(0).max(65535) }), // 0 picks a free port (tests)
+  tls: z.strictObject({ cert: z.string().min(1).max(4096), key: z.string().min(1).max(4096) }).nullable(),
+  sources: z.array(relaySourceConfig).min(1).max(3).refine(list => new Set(list.map(item => item.source)).size === list.length, 'Duplicate source'),
+  consumers: z.array(z.strictObject({ consumer: relayConsumer, token: secretRef })).min(1).max(256)
+    .refine(list => new Set(list.map(item => item.consumer)).size === list.length, 'Duplicate consumer'),
+  retentionDays: z.int().min(1).max(90),
+  hooksPerMinute: z.int().min(1).max(6000),
+}).refine(config => config.tls !== null || config.listen.host === '127.0.0.1', 'Without TLS the relay listens on loopback only');
+export type RelayConfig = z.infer<typeof relayConfig>;
 export type RelayEvent = z.infer<typeof relayEvent>;
 export type RelayPage = z.infer<typeof relayPage>;
 export type RelayPullRequest = z.infer<typeof relayPullRequest>;
