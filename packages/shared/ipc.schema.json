@@ -10164,6 +10164,46 @@
             "parameters"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/__schema72"
+            },
+            "name": {
+              "$ref": "#/$defs/__schema101"
+            },
+            "position": {
+              "$ref": "#/$defs/__schema159"
+            },
+            "type": {
+              "type": "string",
+              "const": "awaitReply"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "timeoutSeconds": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 31536000
+                }
+              },
+              "required": [
+                "timeoutSeconds"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "position",
+            "type",
+            "parameters"
+          ],
+          "additionalProperties": false
         }
       ]
     },

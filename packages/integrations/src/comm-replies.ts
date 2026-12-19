@@ -33,7 +33,7 @@ export function sampleReply(item:CommDetail,now=Date.now()) {
   if (!previous || !anchor || !item.posts.some(p=>isDeepStrictEqual(p,anchor))) return;
   const turn=isDeepStrictEqual(anchor,previous)?0:isDeepStrictEqual(reply(anchor,index,0,previous.at),previous)?1:-1;
   if (turn<0) return;
-  return reply(anchor,index,turn,Math.max(now,previous.at+1));
+  return reply(anchor,index,turn,Math.max(now,previous.at+1,(item.receipt?.at??0)+1));
 }
 export function knownReply(target:CommTarget,source?:CommPost) {
   return threads(target.channel).some((anchor,index)=>answers[target.channel].some((_,turn)=>{

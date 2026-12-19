@@ -222,7 +222,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       return read(thread(id));
     }).immediate();
   }
-  function followUp(before:CommDetail,draft?:string,now=Date.now()) {
+  function followUp(before:CommDetail,draft?:string,now=Date.now(),actor:'user'|'system'='user') {
     return db.transaction(()=>{
       const row=thread(before.id);
       const item=read(row);
@@ -231,8 +231,8 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       if (['manual','draft','review','failed'].includes(item.status)) return item;
       if (!['info','sent','rejected'].includes(item.status)) throw new Error('Reply unavailable');
       set(row,draft ? {status:'draft',draft:commText.parse(draft)}:{status:'manual'},now);
-      db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user','comm.follow',?,?)")
-        .run(now,item.id,JSON.stringify([item.version,item.digest]));
+      db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,'comm.follow',?,?)")
+        .run(now,actor,item.id,JSON.stringify([item.version,item.digest]));
       return read(thread(item.id));
     }).immediate();
   }
@@ -375,10 +375,13 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     }).immediate();
   }
   function stepFor(run:string) {
-    return db.prepare<[string,string,string],{id:string;step:string;execution:string;node:string;version:string;event:string;source:string}>(
+    return db.prepare<[string,string,string],{id:string;step:string;execution:string;node:string;version:string;event:string;source:string;
+      operation:string|null;cursor:number|null;watch:string|null;delivered:number|null}>(
       `SELECT s.thread_id AS id,s.step_id AS step,s.execution_id AS execution,s.node_id AS node,
-        s.graph_digest AS version,s.event_id AS event,s.snapshot AS source
+        s.graph_digest AS version,s.event_id AS event,s.snapshot AS source,
+        s.operation,s.reply_cursor AS cursor,s.watch_id AS watch,json_extract(o.receipt,'$.at') AS delivered
         FROM runtime.comm_steps s JOIN runtime.threads t ON s.thread_id=t.id
+        LEFT JOIN runtime.comm_outbox o ON o.operation=s.operation AND o.state='confirmed' AND o.thread_id=s.thread_id
         WHERE s.run_id=? AND t.mode=? AND t.owner=? ORDER BY s.rowid DESC LIMIT 1`).get(runId.parse(run),mode,owner);
   }
   function expireSteps(now=Date.now()) {

@@ -17,7 +17,7 @@ export function revisionOf(value: GraphRevision): GraphRevision {
   return { revision: value.revision, digest: value.digest }
 }
 type View = { template?: TemplateTopology; record?: WorkflowRecord; version?: VersionedWorkflow; detail?: RunDetail }
-type Props = { id: string; run: string | null }
+type Props = { id: string; run: string | null; scope:string }
 
 async function loadView(api: NonNullable<Window['flow']>, id: string, run: string | null): Promise<View> {
   const detail = run ? await api.runs.get(run) : undefined
@@ -38,7 +38,7 @@ async function loadView(api: NonNullable<Window['flow']>, id: string, run: strin
 }
 
 const tabs = { graph: 'Схема', runs: 'Прогоны', history: 'Версии' }
-export function WorkflowPage({ id, run }: Props) {
+export function WorkflowPage({ id, run,scope }: Props) {
   const [tab, setTab] = useState<keyof typeof tabs>('graph')
   const [view, setView] = useState<View>()
   const [edited, edit] = useState<WorkflowDocument>()
@@ -186,7 +186,7 @@ export function WorkflowPage({ id, run }: Props) {
         edit={editable && !busy && !helping && external?.status !== 'changed' ? edit : undefined} /> : <p>Откройте «Версии», чтобы выбрать сохранённую схему.</p>)}
       {tab === 'history' && record && <Versions record={record} restore={rev => void save(rev)}
         disabled={dirty || busy || record.applied?.status === 'archived'} />}
-      {tab === 'runs' && <WorkflowRuns id={id} />}
+      {tab === 'runs' && <WorkflowRuns key={scope} id={id} />}
     </>}
   </section>
 }

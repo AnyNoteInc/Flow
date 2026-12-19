@@ -1,4 +1,4 @@
-import { localDispatch } from '@flow/integrations';
+import { localDispatch,subscriptions } from '@flow/integrations';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
 import { withTrigger, commChannel, sourceKind, type SourceKind, type ImportGroup } from '@flow/shared';
 import { sessionRuns } from './session-runs';
@@ -132,7 +132,20 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const profiles = new Map<string, Presets>();
   const presets = () => db.getSettings('codex').presets;
   let watches: ReturnType<typeof watchService> | undefined = undefined;
-  const communication = communicationRuns({db,redactor,account,queue:()=>queue,routes:()=>routing?.messages,
+  let comms: ReturnType<typeof commService> | undefined = undefined;
+  function runAccess() {
+    const owner=account.owner();
+    if (!owner || !account.sessionId() || !comms) return [];
+    const store=db.comms(owner);
+    return subscriptions.flatMap(profile=>{
+      const access=store.access(profile);
+      return access.enabled && comms?.connected(profile.channel) ? [{...access,owner}] : [];
+    });
+  }
+  function readable(id:string) {
+    return db.runs.visible(id,runAccess());
+  }
+  const communication = communicationRuns({db,redactor,account,queue:()=>queue,routes:()=>routing?.messages,waits:()=>watches?.waits,
     changed:()=>publish('comms.changed',null)});
   const graph = graphRuns(catalog, graphAgent, run => {
     const { id,event } = run;
@@ -191,7 +204,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     communication.transition(event);
     watches?.waits.changed(event);
     power.changed(event);
-    publish('runs.changed', event);
+    if (!commChannel.safeParse(event.event.source).success || readable(event.id)) publish('runs.changed', event);
     if (event.status === 'waiting') {
       const [item] = db.inbox.list({ runId: event.id, status: 'pending' });
       if (item && db.inbox.visible(item.id,account.owner())) {
@@ -209,9 +222,16 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   });
   queue.events.on('step', ({ runId, id, status, kind }) => {
     if (kind === 'develop' && status === 'running') playback.discard(runId);
-    publish('run.step', { runId, stepId: id, status });
+    if (readable(runId)) publish('run.step', { runId, stepId: id, status });
   });
   queue.events.on('log', ({ run, event, message, thread, stepId, model }) => {
+    if (commChannel.safeParse(db.runs.get(run).event.source).success) {
+      // The general journal must not reveal a reply, the deadline branch, or
+      // content extracted from correspondence. Details have a scoped reader.
+      if (readable(run)) logs.log('info','run.progress','Изменилось состояние процесса',
+        {source:'engine',run,data:stepId?{stepId}:undefined});
+      return;
+    }
     const level = event.endsWith('.failed') ? 'error' : event.endsWith('.interrupted') ? 'warn' : 'info';
     const fields = { ...(stepId ? { stepId } : {}), ...(model ? { model } : {}) };
     logs.log(level, event, message, { source: 'engine', ...context(run, fields), thread });
@@ -245,7 +265,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       ready: 'Версия процесса запущена', inactive: 'Новые запуски отключены', failed: 'Не удалось применить решение',
       blocked: 'Нужно новое согласование', applying: 'Применяем решение', offline: 'Движок отключён',
     }[stage], { data: { workflowId: item.id } });
-  });
+  },graph=>messageGrant(db,account,graph));
   const cleanup = weeklyMemoryCleanup({
     db, memories, agent: graphAgent, redactor,
     sessionId: () => account.owner() ? account.sessionId() : undefined,
@@ -338,7 +358,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       watches?.engine.checked(id, online);
       publish('connector.status', { id, status: online ? 'online' : 'offline' });
     }, routing.validate) : undefined;
-  const comms: ReturnType<typeof commService> | undefined = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
+  comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
     { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
     () => publish('comms.status',null), () => schedules?.tick(),routing?.messages, () => { checkMessageRuns(); watches?.engine.permissions(); reviews?.refresh(); },communication);
   watches = replay && catalog && deploy ? watchService(db,account,publish,logs,redactor,catalog,deploy,sessions.start,queue,
@@ -538,11 +558,12 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (!replay || shuttingDown) throw new Error('Disabled workflow');
       const runId = playback.heldBy();
       const state = runId && playback.status(runId)?.state;
-      return { ...queue.overview(), screen: runId && state && !['done', 'stopped'].includes(state)
+      return { ...queue.overview(runAccess()), screen: runId && state && !['done', 'stopped'].includes(state)
         ? { runId, manual: state === 'paused' || state === 'resuming' } : null };
     },
     'runs.control': input => {
       if (!replay || shuttingDown) throw new Error('Disabled workflow');
+      if (input.kind!=='pause' && !readable(input.runId)) throw new Error('Unknown run');
       queue.control(input);
       if (input.kind === 'priority') publish('runs.changed', db.runs.get(input.runId));
       if (input.kind === 'pause') logs.log('info', input.paused ? 'queue.paused' : 'queue.resumed',
@@ -551,9 +572,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         context(input.runId, input.kind === 'priority' ? { priority: input.priority } : {}));
       return null;
     },
-    'runs.list': () => replay ? db.runs.list() : [],
+    'runs.list': () => replay ? db.runs.list(runAccess()) : [],
     'runs.get': id => {
       if (!replay) throw new Error('Disabled workflow');
+      if (!readable(id)) throw new Error('Unknown run');
       const detail = { ...db.runs.detail(id), delivery: db.deliveries.read(id, account.owner()) };
       if (!detail.finishedAt) viewed.set(id, detail.controlRevision);
       return detail;

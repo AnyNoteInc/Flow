@@ -6,7 +6,7 @@ import {
 import type { Storage } from '@flow/db';
 import {
   sameRevision, type AppliedVersion, type GraphRevision, type ProcessEvent, type PublicationCard,
-  type WorkflowDeployment, type WorkflowSummary,
+  type WorkflowDocument, type WorkflowDeployment, type WorkflowSummary,
 } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
 import type { WorkflowTests } from './workflow-tests';
@@ -17,7 +17,8 @@ const outcome = { publish: 'active', unpublish: 'inactive', archive: 'archived' 
 type Engine = Pick<N8nApi, 'request' | 'resume' | 'port' | 'webhook'>;
 
 export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'validate' | 'checked'>,
-  queue: Pick<RunQueue, 'attach' | 'detach' | 'enqueue'>, notify: (item: WorkflowSummary, state: WorkflowDeployment) => void) {
+  queue: Pick<RunQueue, 'attach' | 'detach' | 'enqueue'>, notify: (item: WorkflowSummary, state: WorkflowDeployment) => void,
+  grant?:(graph:WorkflowDocument)=>string) {
   const registry = db.publications;
   const uncertain = new Map<string, InstalledWorkflow>();
   const connections = new Map<string, InstalledWorkflow>();
@@ -66,6 +67,11 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
     }
     if ((!completed || !indexed) && content.bindings && content.bindings !== registry.bindings(id)) throw new InvalidApproval();
     if (!completed || !indexed) {
+      if (action==='publish' && graph.graph.trigger.kind==='message') {
+        let current:string|undefined;
+        try { current=grant?.(graph.graph); } catch { throw new InvalidApproval(); }
+        if (!current || content.commGrant!==current) throw new InvalidApproval();
+      }
       const record = catalog.get(id);
       if (record.damagedDraft || !sameRevision(record.draft, content.draft) || registry.rights(id) !== content.rights ||
           JSON.stringify(tests.checked({ id, version })) !== JSON.stringify(report)) throw new InvalidApproval();

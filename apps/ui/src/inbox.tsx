@@ -38,6 +38,7 @@ export function useInbox() {
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(!!window.flow)
   const [runs, setRuns] = useState<RunSummary[]>([])
+  const [scope,scopeRuns]=useState<string>()
   useEffect(() => {
     const api = window.flow
     if (!api) return
@@ -55,7 +56,7 @@ export function useInbox() {
     }
     function refreshRuns() {
       const token = ++runsSeq
-      api!.runs.list().then(value => { if (token === runsSeq) setRuns(value) },
+      api!.runs.list().then(value => { if (token === runsSeq) { scopeRuns(conversations.runScope);setRuns(value) } },
         () => { if (token === runsSeq) setRuns([]) })
     }
     const stop = [api.on('inbox.command', refreshItems), api.on('inbox.publication', refreshItems), api.on('inbox.new', refreshItems), api.on('inbox.changed', refreshItems),
@@ -63,11 +64,11 @@ export function useInbox() {
     refreshItems()
     refreshRuns()
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
-  }, [watches.generation])
+  }, [watches.generation,conversations.runScope])
   const combined = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...mail, ...conversations.cards, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const all = [...new Map(combined.map(item => [item.id, item])).values()]
   return {
-    conversations, watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, runs, loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
+    conversations, watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, runs:scope===conversations.runScope?runs:[], loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
     history: all.filter(item => item.status !== 'pending' && item.status !== 'applying'),
   }
 }

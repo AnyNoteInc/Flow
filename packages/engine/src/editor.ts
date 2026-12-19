@@ -8,7 +8,7 @@ const localId = z.string().regex(/^[\w-]{1,128}$/);
 const inactive = z.object({ id: localId, active: z.literal(false) });
 const graphFields = workflowDocument.shape;
 const node = z.strictObject({
-  id: workflowKey, type: z.enum(['CUSTOM.flowStep','CUSTOM.flowMessage']), typeVersion: z.literal(1),
+  id: workflowKey, type: z.enum(['CUSTOM.flowStep','CUSTOM.flowMessage','CUSTOM.flowWait']), typeVersion: z.literal(1),
   parameters: z.strictObject({ operation: graphStep.default('agent') }),
   name: graphFields.name, position: z.tuple([z.int(), z.int()]),
   disabled: z.literal(false).optional(),
@@ -19,10 +19,14 @@ const edit = z.object({
   pinData: z.strictObject({}).nullish(), staticData: z.null().optional(), activeVersionId: z.null().optional(),
 });
 
+function editorType(step:WorkflowDocument['nodes'][number]) {
+  return step.type==='communicate'?'CUSTOM.flowMessage':graphOperation(step)==='wait'?'CUSTOM.flowWait':'CUSTOM.flowStep';
+}
+
 export function editorGraph(graph: WorkflowDocument) {
   return { name: graph.name, settings: { executionOrder: 'v1' }, connections: graph.connections,
     nodes: graph.nodes.map(step => ({
-      id: step.id, name: step.name, type: step.type==='communicate'?'CUSTOM.flowMessage':'CUSTOM.flowStep', typeVersion: 1, position: step.position,
+      id: step.id, name: step.name, type: editorType(step), typeVersion: 1, position: step.position,
       parameters: { operation: graphOperation(step) },
     })) };
 }
@@ -38,7 +42,7 @@ export function importEditorCopy(original: WorkflowDocument, id: string, value: 
   while (first && ordered.length < nodes.length) {
     const current = first;
     const source = original.nodes.find(n => n.id === current.id);
-    if (!source || (current.type==='CUSTOM.flowMessage') !== (source.type==='communicate') || current.parameters.operation !== graphOperation(source)) throw new Error('Unexpected step');
+    if (!source || current.type!==editorType(source) || current.parameters.operation !== graphOperation(source)) throw new Error('Unexpected step');
     // The native canvas snaps the entire document to a 16px grid on save.
     // Restore untouched coordinates so moving one step changes only that step.
     const snapped = source.position.every((axis, n) => Math.round(axis / 16) * 16 === current.position[n]);

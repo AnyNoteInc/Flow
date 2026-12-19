@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -7,18 +7,7 @@ import { connectSteps, summaryGraph } from '@flow/shared';
 import { launch } from './support/launch.mjs';
 import { prepareSummary, until } from './support/workflow.mjs';
 
-async function checkStorage(root) {
-  let databases = 0;
-  for (const name of await readdir(root, { recursive: true })) {
-    if (!/\.(db|sqlite)(-wal)?$|\.(log|jsonl)$/.test(name)) continue;
-    const data = await readFile(join(root, name));
-    if (name.endsWith('.db') || name.endsWith('.sqlite')) databases++;
-    for (const marker of ['?signature=', 'webhook-waiting/', 'http%3A%2F%2F127.0.0.1%3A']) {
-      assert.equal(data.includes(marker), false, 'Resume endpoint leaked into local storage');
-    }
-  }
-  assert.ok(databases >= 3);
-}
+import { checkStorage } from './support/check-storage.mjs';
 
 test('n8n pauses on MR !17 and follows exactly one reply or deadline branch, never reusing lost waits', {
   timeout: 235_000,

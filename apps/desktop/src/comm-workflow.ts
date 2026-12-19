@@ -7,6 +7,7 @@ import type { RunQueue, StepContext } from '@flow/engine';
 import { commText, graphAgentAnswer, graphAgentTask, sameRevision, type CommDetail, type CommPost, type GraphNode,
   type Presets, type RunSummary, type WorkflowDocument } from '@flow/shared';
 import { manualByRule, noExternalLink } from './comm-answers';
+import type { ReplyWaits } from './reply-wait';
 import type { CommSession } from './comm-triage';
 import type { MessageRouting } from './message-routing';
 import { TestFailure, testedProfiles, type GraphAgent } from './summary';
@@ -19,8 +20,9 @@ export function communicationPlan(graph:WorkflowDocument,agent:GraphAgent,preset
   const trigger = graph.trigger;
   const notice = send.parameters.target==='notice';
   let draft:string|undefined;
-  let requested=false;
-  async function apply(node:GraphNode,signal:AbortSignal,source?:CommPost) {
+  let requested=false, waiting=false, received=false;
+  const expectsReply=graph.nodes.some(n=>n.type==='awaitReply');
+  async function apply(node:GraphNode,signal:AbortSignal,source?:CommPost,response?:{outcome:'reply'|'timeout';post?:CommPost}) {
     signal.throwIfAborted();
     if (node.type==='agent' && node.parameters.role==='analyst' && !draft) {
       const post = source ?? sampleArea(trigger.source).post;
@@ -40,21 +42,36 @@ export function communicationPlan(graph:WorkflowDocument,agent:GraphAgent,preset
       draft=text;
       return {model:answer.model,threadId:answer.threadId,summary:'Подготовлен вопрос о сроке'};
     }
-    if (node.type!=='communicate' || !draft || redactor.containsSecret(draft) || requested) throw new TestFailure('unexpectedStep');
+    if (!draft || redactor.containsSecret(draft)) throw new TestFailure('unexpectedStep');
+    if (node.type==='awaitReply' && expectsReply && requested && !waiting) {
+      waiting=true;
+      return {summary:'Ждём ответа в исходной беседе'};
+    }
+    if (node.type==='draft' && waiting && response && !received) {
+      const reply=response.post;
+      if (response.outcome==='reply' && source && (!reply || reply.self || reply.target.channel!==trigger.source ||
+          redactor.containsSecret(reply.text))) throw new TestFailure('forbidden');
+      received=true;
+      // The branch consumes the verified post locally. Only a fixed label leaves the core.
+      if (response.outcome==='reply') return {summary:'Ответ доступен в исходной беседе.'};
+      return {summary:'Срок истёк. Проверьте напоминание в беседе.'};
+    }
+    if (node.type!=='communicate' || requested) throw new TestFailure('unexpectedStep');
     requested=true;
     return {summary:'Запрошено отдельное решение'};
   }
+  const complete=()=>!!draft && requested && (!expectsReply || received);
   function result() {
-    if (!requested || !draft) throw new TestFailure('unexpectedStep');
-    return {summary:'Вопрос подготовлен. Отправка не выполнялась.',channel:notice?'mattermost':trigger.source,events:1,sent:0 as const};
+    if (!complete()) throw new TestFailure('unexpectedStep');
+    return {summary:expectsReply?'Проверены вопрос и пробный ответ. Отправки не было.':'Вопрос подготовлен. Отправка не выполнялась.',channel:notice?'mattermost':trigger.source,events:1,sent:0 as const};
   }
-  return {apply,result,notice,draft:()=>draft};
+  return {apply,result,complete,notice,draft:()=>draft};
 }
 
 type Options = {db:Storage;redactor:Redactor;account:CommSession;queue:()=>Pick<RunQueue,'resume'|'cancel'>;
-  routes:()=>MessageRouting|undefined;changed:()=>void};
+  routes:()=>MessageRouting|undefined;waits:()=>ReplyWaits|undefined;changed:()=>void};
 type Pending = {owner:string;event:string;step:string;node:string;execution:string;draft:string;notice?:CommPost};
-export function communicationRuns({db,redactor,account,queue,routes,changed}:Options) {
+export function communicationRuns({db,redactor,account,queue,routes,waits,changed}:Options) {
   const pending=new Map<string,Pending>();
   function source(ctx:StepContext):MessageNotice {
     const {run,request} = ctx;
@@ -77,6 +94,36 @@ export function communicationRuns({db,redactor,account,queue,routes,changed}:Opt
       node:request.nodeId,draft,notice:plan.notice ? noticeRequest(run.id,event.receivedAt) : undefined};
     if (pending.has(run.id) && !isDeepStrictEqual(pending.get(run.id),binding)) throw new Error('Duplicate delivery');
     pending.set(run.id,binding);
+  }
+  function delivered(run:RunSummary) {
+    const job=pending.get(run.id);
+    if (!job || job.owner!==account.owner()) return false;
+    const binding=db.comms(job.owner).stepFor(run.id);
+    return !!binding?.operation && binding.execution===job.execution && binding.node===job.node &&
+      binding.step===job.step && binding.version===run.version?.digest && binding.event===job.event;
+  }
+  function register(ctx:StepContext,node:Extract<GraphNode,{type:'awaitReply'}>) {
+    const service=waits();
+    if (!service || !delivered(ctx.run)) throw new Error('Missing receipt');
+    service.register(ctx,node);
+  }
+  function response(ctx:StepContext) {
+    const reply=waits()?.response(ctx);
+    if (!reply || !delivered(ctx.run)) throw new Error('Unconfirmed response');
+    return reply;
+  }
+  function remind(ctx:StepContext) {
+    const reply=response(ctx);
+    const store=db.comms(account.owner()!);
+    const current=store.get(reply.thread);
+    if (reply.outcome!=='timeout') throw new Error('Unexpected reminder');
+    // A late answer or a human edit must never be replaced with a reminder.
+    if (current.status!=='sent' || current.receipt?.operation!==reply.operation || current.runId!==ctx.run.id) return false;
+    const text='Напомню о вопросе. Подскажите, пожалуйста, к какому сроку нужна проверка?';
+    if (redactor.containsSecret(text)) throw new Error('Unsafe draft');
+    store.followUp(current,text,Date.now(),'system');
+    changed();
+    return true;
   }
   function valid(item:CommDetail) {
     const run=item.runId;
@@ -128,6 +175,6 @@ export function communicationRuns({db,redactor,account,queue,routes,changed}:Opt
       if (item.runId!==id || item.status!=='sent' && !valid(item)) queue().cancel(id);
     }
   }
-  return {source,redactor,request,transition,valid,decided,reconcile};
+  return {source,redactor,request,delivered,register,response,remind,transition,valid,decided,reconcile};
 }
 export type CommunicationRuns = ReturnType<typeof communicationRuns>;

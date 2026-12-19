@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Card, Chip } from '@flow/design-system'
+import { Button, Card, Chip, Field } from '@flow/design-system'
 import { communicationGraph, type MessageTrigger,summaryGraph, type WorkflowSummary } from '@flow/shared'
 import { ArrowRight, Science, Spline } from './icons'
 import { MailTemplate } from './mail-review'
@@ -8,6 +8,8 @@ import { workflowLink } from './routes'
 import './workflow.css'
 
 export function WorkflowShelf() {
+  const [waiting,setWaiting]=useState(true)
+  const [seconds,setSeconds]=useState(120)
   const [areas,setAreas] = useState<MessageTrigger[]>([])
   const [channel,choose] = useState(0)
   const [items, setItems] = useState<WorkflowSummary[]>([])
@@ -39,7 +41,7 @@ export function WorkflowShelf() {
       const base = area ? 'request-date-'+area.source : 'morning-digest'
       let id = base
       for (let index = 2; ids.has(id); index++) id = base + '-' + index
-      const graph=area ? communicationGraph(id,'billing-api',area) : summaryGraph(id,'billing-api','billing')
+      const graph=area ? communicationGraph(id,'billing-api',area,undefined,waiting?seconds:undefined) : summaryGraph(id,'billing-api','billing')
       await window.flow.workflows.saveDraft({graph,expected:null})
       window.location.hash = workflowLink(id)
     } catch { setFailed(true) } finally { setCreating(false) }
@@ -55,13 +57,20 @@ export function WorkflowShelf() {
     </div>
     {!!areas.length && <details className="message-example">
       <summary>Уточнить срок · учебный процесс</summary>
-      <p>При новом вопросе процесс подготовит ответ. Вы сможете изменить, одобрить или отклонить его во «Входящих».</p>
+      <p>Для первого запуска откройте <a href="#/connections">подключения</a> и выберите «Подключить без загрузки».
+        Проверьте и опубликуйте процесс, затем обновите канал во <a href="#/inbox/messages">«Входящих»</a>.
+        Уже загруженные сообщения процесс пропустит.</p>
       <div className="workflow-actions">
         <label>Источник<select className="flow-field" value={channel} onChange={e=>choose(Number(e.target.value))}>
           {areas.map((area,i)=><option key={area.connection} value={i}>{area.source} · {area.scope}</option>)}
         </select></label>
-        <Button variant="tonal" disabled={creating} onClick={()=>create(areas[channel])}>Создать «Уточнить срок»</Button>
+        <label><input type="checkbox" checked={waiting} onChange={e=>setWaiting(e.target.checked)}/> Ждать ответа</label>
+        {waiting && <label>Срок в секундах<Field type="number" min={1} max={31536000} value={seconds||''}
+          onChange={e=>setSeconds(Number(e.target.value))}/></label>}
+        <Button variant="tonal" disabled={creating || waiting && (!Number.isInteger(seconds) || seconds<1 || seconds>31536000)}
+          onClick={()=>create(areas[channel])}>Создать «Уточнить срок»</Button>
       </div>
+      {waiting && <p>После доставки ждём ответа в исходной беседе. Если срок истечёт, предложим напоминание. Оно останется черновиком до вашего решения.</p>}
     </details>}
     {rules && <Rules workflows={items} />}
     {failed && <p role="alert">Не удалось обновить каталог. <Button onClick={() => setAttempt(a => a + 1)}>Повторить</Button></p>}

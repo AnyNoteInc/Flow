@@ -19,17 +19,17 @@ export function ChannelControl({ account, generation, compact = false }: {
   const status = state === 'off' ? 'Отключено' : state === 'unavailable' ? 'Сбой' : state === 'syncing' ?
     'Обновляем…' : allowReply ? 'Подключено' : 'Чтение'
   const action = enabled ? 'Обновить' : 'Подключить'
-  async function apply(kind: 'toggle' | 'refresh' | 'access') {
+  async function apply(kind: 'toggle' | 'refresh' | 'access' | 'prepare') {
     if (busy && !(kind === 'toggle' && enabled)) return
     const ticket = ++request.current
     wait(true); fail(false)
-    const connect = kind === 'toggle' ? !enabled : enabled
+    const connect = kind === 'prepare' || kind === 'toggle' ? !enabled : enabled
     try {
       if (kind !== 'refresh') await window.flow!.comms.configure({ generation,access:{
         channel, connection, revision, enabled:connect,
         allowReply:connect && (kind === 'access' ? !allowReply : true),
       } })
-      if (ticket === request.current && personal && connect && kind !== 'access') await window.flow!.comms.refresh({generation,channel})
+      if (ticket === request.current && personal && connect && kind !== 'access' && kind!=='prepare') await window.flow!.comms.refresh({generation,channel})
     } catch { if (request.current === ticket) fail(true) } finally { if (request.current === ticket) wait(false) }
   }
   const disabled = busy || state === 'syncing'
@@ -48,6 +48,8 @@ export function ChannelControl({ account, generation, compact = false }: {
         {enabled && <RefreshCw size={18}/>}
         {busy ? 'Подождите…' : action}
       </Button>}
+      {!compact && !enabled && personal && <Button variant="text" disabled={disabled} onClick={()=>apply('prepare')}>
+        Подключить без загрузки</Button>}
       {!compact && enabled && <>
         {personal && <Button variant="text" disabled={disabled} onClick={() => apply('access')}>
           {allowReply ? 'Только чтение' : 'Разрешить ответы'}

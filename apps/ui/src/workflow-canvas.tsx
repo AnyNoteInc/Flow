@@ -24,7 +24,7 @@ export const stateNames = { running: 'В работе', queued: 'В очеред
 
 function Step({ data }: NodeProps<Tile>) {
   const Icon = data.kind === 'agent' ? Bot : data.kind === 'collect' ? Science :
-    data.kind === 'draft' ? MessageSquare : data.kind === 'wait' ? Clock : Spline
+    data.kind === 'draft' ? MessageSquare : data.kind === 'wait' || data.kind==='awaitReply' ? Clock : Spline
   return <div className="workflow-tile" data-selected={data.highlighted} data-state={data.state}>
     <Handle type="target" position={Position.Left} />
     <button className="nodrag" type="button" aria-pressed={data.highlighted} onClick={data.pick}>
@@ -34,7 +34,7 @@ function Step({ data }: NodeProps<Tile>) {
     <Handle type="source" position={Position.Right} />
   </div>
 }
-const labels = { communicate:'Связь', collect: 'Источник', agent: 'Тред Codex', draft: 'Сообщение', wait: 'Наблюдение' }
+const labels = { awaitReply:'Наблюдение', communicate:'Связь', collect: 'Источник', agent: 'Тред Codex', draft: 'Сообщение', wait: 'Наблюдение' }
 
 function FitCanvas() {
   const ready = useNodesInitialized()

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createRedactor, type Redactor } from '@flow/logging';
 import type { RunOrigin, RunStore } from '@flow/db';
 import {
-  queueControl, type QueueControl, graphStepLabels, sameRevision, type GraphRevision, executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
+  commChannel, queueControl, type QueueControl, graphStepLabels, sameRevision, type GraphRevision, executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
   type ReplyOutcome, type RunStep, type RunSummary, type StepKind, type WorkflowId,
 } from '@flow/shared';
 import type { N8nApi } from './api.js';
@@ -106,7 +106,8 @@ export function createRunQueue(options: RunOptions) {
   function changed(run: RunSummary) {
     events.emit('changed', run);
     const reply = run.status === 'waiting' && store.activeStep(run.id)?.kind === 'wait';
-    events.emit('log', { run: run.id, event: 'run.' + run.status, message: reply ? 'Ожидаем ответа в MR' : outcomes[run.status] });
+    events.emit('log', { run: run.id, event: 'run.' + run.status, message: reply ?
+      (commChannel.safeParse(run.event.source).success ? 'Ожидаем ответа в беседе' : 'Ожидаем ответа в MR') : outcomes[run.status] });
   }
   function emitStep(step: RunStep) {
     events.emit('step', step);
@@ -340,7 +341,10 @@ export function createRunQueue(options: RunOptions) {
   }
   return {
     events, perform, reconcile,
-    overview() { return { ...store.overview(), slots, draining: draining.size + reserved }; },
+    overview(scope?:Parameters<RunStore['overview']>[1]) {
+      const count=scope ? [...draining].filter(id=>store.visible(id,scope)).length : draining.size;
+      return { ...store.overview(undefined,scope), slots, draining:count + reserved };
+    },
     reserveMaintenance() {
       if (closed || resizing) return;
       const { totals, paused } = store.overview();

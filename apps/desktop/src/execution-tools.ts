@@ -40,7 +40,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
   };
   function scoped(id: string, ctx: ToolContext) {
     const run = db.runs.get(id);
-    if ((ctx.subject.workflowId && run.workflowId !== ctx.subject.workflowId) ||
+    if (commChannel.safeParse(run.event.source).success || (ctx.subject.workflowId && run.workflowId !== ctx.subject.workflowId) ||
         (ctx.subject.runId && ctx.subject.runId !== id)) throw new Error('Outside thread scope');
     return run;
   }
@@ -52,7 +52,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
   add('execution_list', 'Последние прогоны с фильтром по процессу и состоянию', (input, ctx) => {
     if (ctx.subject.runId || (ctx.subject.workflowId && input.workflowId && input.workflowId !== ctx.subject.workflowId))
       throw new Error('Outside thread scope');
-    return { items: db.runs.recent({ ...input, workflowId: ctx.subject.workflowId ?? input.workflowId }).map(preview) };
+    return { items: db.runs.recent({ ...input, workflowId: ctx.subject.workflowId ?? input.workflowId },[]).map(preview) };
   });
   add('execution_get', 'Состояние и краткие результаты последних шагов прогона', ({ id }, ctx) => {
     const run = scoped(id, ctx);

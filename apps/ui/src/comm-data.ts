@@ -58,6 +58,8 @@ export function useCorrespondence(generation?: number,watches?:WatchData) {
   }, [generation, retry])
   const snapshot = generation === data.generation ? data : empty
   const rows = snapshot.list?.rows ?? []
-  return { ...snapshot,watches, rows, cards: conversationCards(rows), reload: () => reload(x => x + 1) }
+  const runScope=JSON.stringify([generation,snapshot.accounts.filter(a=>a.enabled)
+    .map(a=>[a.channel,a.connection,a.revision,a.issue==='storage'])])
+  return { ...snapshot,watches,runScope,rows, cards: conversationCards(rows), reload: () => reload(x => x + 1) }
 }
 export type CommData = ReturnType<typeof useCorrespondence>

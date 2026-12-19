@@ -39,6 +39,9 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     if (delivery && action==='publish') changes.push(delivery.target==='notice' ?
       'Бот Mattermost · уведомление в #' + delivery.room + ' после одобрения. Текст беседы в канал не копируется.' :
       'Один фрагмент сообщения получит аналитик без инструментов и памяти. Ответ в исходной беседе после одобрения.');
+    const reply = graph.nodes.find(node=>node.type==='awaitReply');
+    if (reply && action==='publish') changes.push('В исходной беседе ждём ответ до ' + reply.parameters.timeoutSeconds +
+      ' с. Если ответа нет, подготовим черновик напоминания. Для отправки потребуется новое решение.');
     const wait = graph.nodes.find(node => node.type === 'wait');
     if (wait) {
       const { source, target, timeoutMinutes } = wait.parameters;
@@ -54,7 +57,7 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
       connections: [...message ? [message.connection] : [], ...delivery?.target==='notice'?[delivery.connection]:[], ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] :
         node.type === 'wait' ? [node.parameters.source] : [])],
       channels: graph.nodes.flatMap(node => node.type === 'communicate' && message ?
-        [node.parameters.target==='origin'?message.source:node.parameters.room] : node.type === 'draft' ? [node.parameters.channel] : []),
+        [node.parameters.target==='origin'?message.source:node.parameters.room] : node.type === 'draft' && !delivery ? [node.parameters.channel] : []),
       // No network, repository or Code node is representable in the current allowlist.
       addresses: [], repositories: [], codeNodes: [],
     });

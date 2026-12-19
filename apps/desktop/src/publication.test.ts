@@ -6,7 +6,9 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { connectSteps, summaryGraph, type GraphRevision, type WorkflowTestReport } from '@flow/shared';
+import { sampleArea } from '@flow/integrations';
+import { messageGrant } from './message-routing';
+import { communicationGraph,connectSteps, summaryGraph, type GraphRevision, type WorkflowTestReport } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { workflowDeployments } from './deployments';
 import { publicationService, revisionOf, type PublicationService } from './publication';
@@ -119,7 +121,7 @@ it('separates rejection, deactivation and archival from editing an unpublished r
 });
 
 
-function setupEngine() {
+function setupEngine(grant?:Parameters<typeof workflowDeployments>[5]) {
   const copies = new Map<string, { id: string; name: string; active: boolean }>();
   const limit = { max: 0, fail: '', hook: () => {} };
   const queue = { attach: vi.fn(), detach: vi.fn(), enqueue: vi.fn() };
@@ -149,7 +151,7 @@ function setupEngine() {
   function create() {
     return workflowDeployments(db, catalog, {
       validate: fixtures.validate, checked: input => db.graphs.tested(input.id, input.version),
-    }, queue, vi.fn());
+    }, queue, vi.fn(),grant);
   }
   return { api, queue, create, limit, copies };
 }
@@ -343,4 +345,48 @@ it('retires a historical schedule with extra spaces even though it cannot be act
     expect(deploy.state(id)).toBe('inactive');
     expect(db.schedules.list()).toHaveLength(0);
   } finally { await deploy.close(); }
+});
+
+it.each(['owner','source','independent','restart'])('rechecks the message grant before finishing activation (%s)',async reason=>{
+  let owner='a'.repeat(64);
+  const account={owner:()=>owner,sessionId:()=>'active'};
+  const store=db.comms(owner);
+  const {trigger,post}=sampleArea('mail');
+  store.configure({...store.access(post.target),enabled:true,allowReply:true});
+  const grant:NonNullable<Parameters<typeof workflowDeployments>[5]>=value=>messageGrant(db,account,value);
+  service=publicationService(catalog,{validate:fixtures.validate,checked:q=>db.graphs.tested(q.id,q.version)},db,vi.fn(),grant);
+  const plan=communicationGraph(id,'billing-api',trigger,undefined,90);
+  version=revisionOf(catalog.save({graph:plan,expected:version}));
+  report={...report,version,steps:plan.nodes.map(n=>n.id)};
+  service.decide(pending());
+  const {api,queue,create,limit,copies}=setupEngine(grant);
+  limit.hook=()=>{
+    if (reason==='owner') {
+      owner='b'.repeat(64);
+      const second=db.comms(owner);
+      second.configure({...second.access(post.target),enabled:true,allowReply:true});
+      expect(second.access(post.target)).toEqual(store.access(post.target));
+    }
+    if (reason==='source') store.configure({...store.access(post.target),enabled:false,allowReply:false});
+    if (reason==='independent') store.configure({...store.access(sampleArea('telegram').post.target),enabled:true,allowReply:true});
+  };
+  const deploy=create();
+  try {
+    await deploy.connect(api);
+    if (reason==='source' || reason==='owner') {
+      expect(deploy.state(id)).toBe('blocked');
+      expect(db.publications.latest(id)?.stage).toBe('blocked');
+      expect(queue.attach).not.toHaveBeenCalled();
+      expect([...copies.values()].every(v=>!v.active)).toBe(true);
+    } else {
+      expect(deploy.state(id)).toBe('ready');
+      expect(db.publications.latest(id)?.stage).toBe('applied');
+      if (reason==='restart') {
+        owner='';
+        deploy.disconnect();
+        await deploy.connect(api);
+        expect(deploy.state(id)).toBe('ready');
+      }
+    }
+  } finally {await deploy.close();}
 });

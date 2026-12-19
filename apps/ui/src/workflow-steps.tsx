@@ -27,7 +27,7 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
     change(nodes.map(node => node.id === next.id ? next : node))
   }
   const first = nodes[0]?.type === 'collect' ? 1 : 0
-  const waiting = nodes.some(node => node.type === 'wait')
+  const waiting = nodes.some(node => node.type === 'wait' || node.type==='awaitReply')
   const lastIndex = nodes.length - (nodes.at(-1)?.type === 'draft' ? 2 : 1) - Number(waiting)
   function reorder(to: number) {
     if (!step || to < first || to > lastIndex) return
@@ -96,16 +96,24 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
             onChange={e=>update({...step,parameters:e.target.value==='notice' ?
               {target:'notice',connection:'mm-notices',room:'pay-dev'} : {target:'origin'}})}>
             <option value="origin">Исходная беседа</option>
-            <option value="notice">Бот Mattermost · #pay-dev</option>
+            <option value="notice" disabled={waiting}>Бот Mattermost · #pay-dev</option>
           </select></label>
           <p>{step.parameters.target==='origin' ? 'Аналитик получит фрагмент вопроса без доступа к памяти и инструментам.' :
             'Бот попросит уточнить срок. Текст личной переписки останется в исходной беседе.'}</p>
           <p>Каждая отправка требует решения во «Входящих». Пробный прогон только проверяет шаги.</p>
         </>}
         {step.type === 'draft' && <>
-          <label>Канал<Field readOnly={!edit} value={step.parameters.channel}
+          <label>Канал<Field readOnly={!edit || messaging} value={step.parameters.channel}
             onChange={event => update({ ...step, parameters: { ...step.parameters, channel: event.target.value } })} /></label>
           <p>Сообщение останется в черновиках. Отправка требует отдельного решения.</p>
+        </>}
+        {step.type==='awaitReply' && <>
+          <p>Следим за ответом собеседника после подтверждённой доставки. Ожидание освободит слот.</p>
+          <label>Срок в секундах<Field type="number" min={1} max={31536000} value={step.parameters.timeoutSeconds||''}
+            readOnly={!edit} onChange={e=>update({...step,parameters:{timeoutSeconds:Number(e.target.value)}})}/></label>
+          <p>Ответ останется в беседе. При истечении срока предложим напоминание. Тест имитирует ответ.</p>
+          {edit && <Button variant="text" onClick={()=>{change(nodes.slice(0,2));pick(nodes[1]!.id)}}>
+            <Trash2 size={18}/>Убрать ожидание и напоминание</Button>}
         </>}
         {step.type === 'wait' && <>
           <p>GitLab · {step.parameters.target} · Новый комментарий другого участника</p>
@@ -118,7 +126,7 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
           }}><Trash2 size={18} />Удалить ожидание</Button>}
         </>}
         {edit && !messaging && <Button variant="tonal" disabled={nodes.length >= 24} onClick={() => insert()}><Bot size={20} />Добавить проверку</Button>}
-        {edit && !waiting && nodes.at(-1)?.type === 'draft' && <Button variant="tonal"
+        {edit && !messaging && !waiting && nodes.at(-1)?.type === 'draft' && <Button variant="tonal"
           disabled={nodes.length >= 24 || nodes.some(node => node.id === 'response' || node.name === 'Ожидание ответа')}
           onClick={() => insert(true)}><Clock size={18} />Добавить ожидание ответа</Button>}
       </> : <p>Выберите шаг на схеме.</p>}

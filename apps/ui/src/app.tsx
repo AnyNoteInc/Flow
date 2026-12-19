@@ -61,6 +61,7 @@ export function App() {
   const hash = useSyncExternalStore(subscribe, () => window.location.hash)
   const route: Route = resolveRoute(hash)
   const params = new URLSearchParams(hash.split('?')[1])
+  const {runScope}=decisions.conversations
   const workflow = params.get('workflow')
   const test = params.get('test')
   const thread = params.get('thread') ?? undefined
@@ -86,22 +87,22 @@ export function App() {
             <Watches conversations={decisions.conversations} key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
           </Suspense>}
           {route.id === 'overview' && <Suspense fallback={<p>Открываем обзор…</p>}>
-            <Overview pending={decisions.pending.length} replay={account.account?.mode === 'replay'} />
+            <Overview key={runScope} pending={decisions.pending.length} replay={account.account?.mode === 'replay'} />
           </Suspense>}
           {route.id === 'activity' && <Suspense fallback={<p>Загружаем активность…</p>}>
-            <Activity replay={account.account?.mode === 'replay'} />
+            <Activity key={runScope} replay={account.account?.mode === 'replay'} />
           </Suspense>}
           {route.id === 'processes' && workflow && test && <Suspense fallback={<p>Открываем отчёт…</p>}>
             <WorkflowReportPage key={hash} id={workflow} test={test} revision={Number(params.get('revision'))} />
           </Suspense>}
-          {route.id === 'processes' && workflow && !test && <Suspense fallback={<p>Открываем схему…</p>}>{workflow === 'mail-digest' && params.get('template') === '1' ? <MailPage run={params.get('run')} /> :
-            <WorkflowPage key={workflow + ':' + params.get('run')} id={workflow} run={params.get('run')} />}</Suspense>}
+          {route.id === 'processes' && workflow && !test && <Suspense fallback={<p>Открываем схему…</p>}>{workflow === 'mail-digest' && params.get('template') === '1' ? <MailPage key={runScope} run={params.get('run')} /> :
+            <WorkflowPage scope={runScope} key={workflow + ':' + params.get('run') + (params.has('run')?runScope:'')} id={workflow} run={params.get('run')} />}</Suspense>}
           {route.id === 'processes' && !workflow && <Suspense fallback={<p>Открываем процессы…</p>}>
-            <Processes conversations={decisions.conversations} key={decisions.watches.generation} selected={params.get('run') ?? undefined} log={params.get('tab') === 'log'}
+            <Processes conversations={decisions.conversations} key={runScope} selected={params.get('run') ?? undefined} log={params.get('tab') === 'log'}
               step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} />
           </Suspense>}
           {route.id === 'logs' && <Suspense fallback={<p>Открываем журнал…</p>}>
-            <Logs key={hash} thread={thread} session={params.get('session') ?? undefined}
+            <Logs key={hash+runScope} thread={thread} session={params.get('session') ?? undefined}
               sequence={Number(params.get('seq')) || undefined} />
           </Suspense>}
           {route.id === 'memory' && <Suspense fallback={<p>Читаем память…</p>}>

@@ -6,7 +6,9 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { sampleArea, commPage } from '@flow/integrations';
+import { createWatcher } from '@flow/watch';
+import { replyWaits } from './reply-wait';
+import { sampleArea, commPage, sampleReply } from '@flow/integrations';
 import { communicationGraph, summaryGraph, workflowDocument, type CommChannel, type CommPost } from '@flow/shared';
 import type { RunAdmission } from '@flow/engine';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
@@ -222,4 +224,115 @@ it('detaches a lost workflow after late confirmation, preserving the human revie
   const saved=inbox.decide({id,digest:latest.digest,version:latest.version,decision:'edit',text:'Уточню.'},()=>true);
   expect(saved.draft).toBe('Уточню.');
   expect(inbox.outbox.pending()).toEqual([]);
+});
+
+it.each(['reply','timeout','cancel','revoked'])('binds a reply received before registration and settles once (%s)',async outcome=>{
+  const {request,run,step}=pauseDelivery();
+  const {id,digest,version,target}=request();
+  const {operation}=inbox.decide({id,digest,version,decision:'approve'},()=>true);
+  inbox.outbox.claim(operation!,()=>true);
+  const sent=inbox.outbox.settle(operation!,{operation:operation!,digest,target,message:'receipt',at:Date.now()});
+  db.runs.confirmMessage(run.id,step.id,operation!);
+  const binding=inbox.stepFor(run.id)!;
+  expect(binding.operation).toBe(operation);
+  const cancel=vi.fn((id:string)=>{const result=db.runs.finish(id,'cancelled');if (result) waits.changed(result.run);});
+  let instant=Date.now();
+  const resumeWait=vi.fn((ref:{runId:string;stepId:string},result:'reply'|'timeout')=>{
+    db.runs.resolveWait(ref.runId,ref.stepId,result);
+  });
+  const engine=createWatcher({store:db.watches,now:()=>instant,current:account.owner,
+    limits:()=>({maximum:6,semantic:true,days:14}),permitted:()=>true,
+    failed:vi.fn(),check:vi.fn(),sensitive:()=>false,notify(user,hit){if (user && hit) waits.received(user,hit);}});
+  const waits=replyWaits(db.runs,{resumeWait,cancel},engine,account.owner,vi.fn(),db);
+  try {
+    waits.changed(db.runs.get(run.id));
+    const inbound=sampleReply(sent)!;
+    if (outcome!=='timeout') {
+      // A delayed notification whose post predates the delivery cannot win.
+      inbox.receive(sent,{...inbound,externalId:'late-old',at:sent.receipt!.at-1});
+      inbox.receive(inbox.get(id),inbound);
+      routes.flush();
+      expect(inbox.events.notices()).toEqual([]);
+      expect(inbox.events.notices(binding.cursor!,id)).toHaveLength(2);
+    }
+    const active=db.runs.claim(1,['reply'])!;
+    const previous=db.runs.detail(run.id).steps;
+    const pending=db.runs.begin(run.id,'wait','response');
+    const node={id:'response',name:'Ответ',type:'awaitReply' as const,position:[0,0] as [number,number],parameters:{timeoutSeconds:60}};
+    const ctx={run:active,previous,signal:new AbortController().signal,
+      request:{runId:run.id,kind:'wait' as const,nodeId:node.id,executionId:'17'}};
+    expect(()=>waits.register({...ctx,request:{...ctx.request,executionId:'18'}},node)).toThrow();
+    expect(()=>waits.register({...ctx,previous:previous.slice(0,-1)},node)).toThrow();
+    waits.register(ctx,node);
+    expect(()=>waits.register(ctx,node)).toThrow();
+    const [watch]=engine.list(owner);
+    expect(inbox.stepFor(run.id)?.watch).toBe(watch!.id);
+    instant=Date.parse(watch!.expiresAt);
+    engine.tick();
+    if (outcome==='timeout') {
+      inbox.receive(sent,inbound);
+      engine.message(owner,inbox.events.notices(binding.cursor!,id)[0]!);
+    }
+    const [hit]=engine.hits(owner);
+    expect(hit!.expired).toBe(outcome==='timeout');
+    expect(db.notices.list(owner)).toEqual([]);
+    expect(resumeWait).not.toHaveBeenCalled();
+    db.runs.wait(run.id);
+    waits.changed(db.runs.get(run.id));
+    if (outcome==='cancel') cancel(run.id);
+    await Promise.resolve();
+    waits.received(owner,hit!);
+    if (outcome==='cancel') {
+      expect(resumeWait).not.toHaveBeenCalled();
+      expect(db.runs.get(run.id).status).toBe('cancelled');
+      return;
+    }
+    const response=outcome==='timeout'?'timeout':'reply';
+    expect(resumeWait).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({stepId:pending.id,runId:run.id}),response);
+    const resumed=db.runs.claim(1,['reply'])!;
+    const final={...ctx,previous:db.runs.detail(run.id).steps,run:resumed,request:{...ctx.request,kind:'compose' as const,
+      nodeId:'result',response:response as 'timeout'|'reply'}};
+    db.runs.begin(run.id,'compose','result');
+    expect(()=>waits.response({...final,request:{...final.request,executionId:'18'}})).toThrow();
+    if (outcome==='revoked') {
+      connect();
+      expect(()=>waits.response(final)).toThrow();
+    } else {
+      const value=waits.response(final);
+      expect(value.operation).toBe(operation);
+      expect(value.post).toEqual(outcome==='timeout'?undefined:inbound);
+    }
+  } finally {await engine.close();}
+});
+
+it('scopes the run, queue totals and periods by owner and connection revision before pagination',()=>{
+  const {run,event}=pauseDelivery();
+  const granted={...inbox.access(event.post.target),owner};
+  expect(db.runs.list([granted]).map(r=>r.id)).toEqual([run.id]);
+  expect(db.runs.visible(run.id,[granted])).toBe(true);
+  expect(db.runs.overview(undefined,[granted]).totals.waiting).toBe(1);
+  for (const grants of [[],[{...granted,enabled:false}],[{...granted,connection:'other'}],[{...granted,owner:'b'.repeat(64)}],
+    [{...granted,revision:granted.revision+1}]]) {
+    expect(db.runs.visible(run.id,grants)).toBe(false);
+    expect(db.runs.list(grants)).toEqual([]);
+    expect(db.runs.recent({},grants)).toEqual([]);
+    expect(db.runs.overview(undefined,grants)).toMatchObject({runs:[],periods:[],totals:{waiting:0}});
+  }
+  expect(db.runs.overview().totals.waiting).toBe(1);
+});
+
+it('revoking another connection leaves the approved source intact, while revoking its own grant stops it',()=>{
+  connect('mail');
+  publish('deadline','mail',undefined,true);
+  const post=sampleArea('mail').post;
+  const expected=routes.select(post);
+  expect(expected).toHaveLength(1);
+  connect('mattermost');
+  const other=sampleArea('mattermost').post;
+  inbox.configure({...inbox.access(other.target),enabled:false,allowReply:false});
+  expect(routes.select(post)).toEqual(expected);
+  inbox.configure({...inbox.access(post.target),enabled:false,allowReply:false});
+  expect(routes.select(post)).toEqual([]);
+  connect('mail');
+  expect(routes.select(post)).toEqual([]);
 });

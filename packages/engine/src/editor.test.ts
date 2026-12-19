@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { connectSteps, summaryGraph } from '@flow/shared';
+import { communicationGraph, connectSteps, summaryGraph } from '@flow/shared';
 import { createRedactor } from '@flow/logging';
 import { editorGraph, openEditorCopy, importEditorCopy } from './editor.js';
 import { N8nApi } from './api.js';
@@ -60,4 +60,14 @@ it('keeps local URLs and nested configuration private and discards default grid 
   expect(importEditorCopy(graph, id, compact)).toEqual(graph);
   await expect(copy.save({ ...compact, versionId: 'old', expectedChecksum: 'one' })).rejects.toThrow('Stale');
   await expect(copy.save({ ...compact, versionId: 'version', expectedChecksum: 'old' })).rejects.toThrow('Stale');
+});
+
+it('preserves a conversation wait while hiding the address, scope and duration on the native editor surface',()=>{
+  const source=communicationGraph('question','billing-api',{kind:'message',source:'mail',connection:'training-mail',scope:'stand'},undefined,777);
+  const copy=editorGraph(source);
+  expect(copy.nodes.map(n=>n.type)).toEqual(['CUSTOM.flowStep','CUSTOM.flowMessage','CUSTOM.flowWait','CUSTOM.flowStep']);
+  expect(JSON.stringify(copy)).not.toMatch(/training-mail|stand|777|billing-api/);
+  expect(importEditorCopy(source,id,copy)).toEqual(source);
+  copy.nodes[2]!.type='CUSTOM.flowStep';
+  expect(()=>importEditorCopy(source,id,copy)).toThrow();
 });

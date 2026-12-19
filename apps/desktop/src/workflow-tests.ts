@@ -45,12 +45,13 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
     try {
       cancellation.throwIfAborted();
       const node = expectedNode(document, input.version, steps.length, request);
-      const preview = document.graph.nodes[steps.length - 1]?.type === 'wait';
-      if ((node.type === 'wait' || node.type==='communicate') !== !!request.preview || request.resumeUrl ||
+      const previous = document.graph.nodes[steps.length - 1];
+      const preview = previous?.type==='wait' || previous?.type==='awaitReply';
+      if ((node.type === 'wait' || node.type==='awaitReply' || node.type==='communicate') !== !!request.preview || request.resumeUrl ||
           request.response !== (preview ? 'reply' : undefined)) throw new TestFailure('unexpectedStep');
       await confirmLabStep(engine.api, request.executionId, engine.id);
       execution = request.executionId;
-      if (delivery) await delivery.apply(node,cancellation);
+      if (delivery) await delivery.apply(node,cancellation,undefined,request.response && {outcome:request.response});
       else await summary.apply(node, cancellation, request.response);
       cancellation.throwIfAborted();
       steps.push(node.id);

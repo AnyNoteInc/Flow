@@ -2,14 +2,20 @@ import assert from 'node:assert/strict';
 import { until } from './workflow.mjs';
 
 export const button = (page,name)=>page.getByRole('button',{name,exact:true});
-export async function prepareMessage(app,channel,notice=false,update={}) {
+export async function prepareMessage(app,channel,notice=false,update={},timeoutSeconds) {
   const {page}=app;
+  const previous=(await app.list()).rows.filter(r=>r.runId).map(r=>r.runId).sort();
   await page.getByRole('link',{name:'Процессы',exact:true}).click();
   await page.locator('.engine-panel [data-state=ready]').waitFor({timeout:80000});
   const details=page.locator('.message-example');
   if (!(await details.evaluate(el=>el.open))) await details.locator('summary').click();
   const areas=await page.evaluate(()=>window.flow.comms.areas());
   await details.locator('select').selectOption(String(areas.findIndex(area=>area.source===channel)));
+  if (timeoutSeconds===undefined) await details.getByLabel('Ждать ответа').uncheck();
+  else {
+    await details.getByLabel('Ждать ответа').check();
+    await details.getByLabel('Срок в секундах').fill(String(timeoutSeconds));
+  }
   await button(page,'Создать «Уточнить срок»').click();
   await button(page,'Протестировать').waitFor();
   const id='request-date-'+channel;
@@ -28,7 +34,7 @@ export async function prepareMessage(app,channel,notice=false,update={}) {
   },{graph,old:{revision:template.draft.revision,digest:template.draft.digest}});
   assert.equal(report.ok,true,report.reason);
   assert.equal(report.sent,0);
-  assert.equal((await app.list()).rows.some(r=>r.runId),false);
+  assert.deepEqual((await app.list()).rows.filter(r=>r.runId).map(r=>r.runId).sort(),previous);
   const card=await page.evaluate(async target=>{
     const {id}=await window.flow.workflows.requestPublication({...target,action:'publish'});
     return (await window.flow.inbox.publications()).find(r=>r.id===id);

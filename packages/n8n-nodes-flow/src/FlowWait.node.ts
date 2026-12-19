@@ -9,7 +9,7 @@ function branch(input: unknown) {
 
 export class FlowWait implements INodeType {
   description: INodeTypeDescription = {
-    ...description('flowWait', 'Ожидание ответа', 'Продолжить после ответа в MR или по истечении срока',
+    ...description('flowWait', 'Ожидание ответа', 'Продолжить после ответа в беседе или MR либо по истечении срока',
       [['wait', 'Ждать ответа'], ['preview', 'Пробный ответ']], 2),
     outputNames: ['Ответ', 'Нет ответа'],
     webhooks: [{ name: 'default', httpMethod: 'POST', responseMode: 'onReceived', path: '',

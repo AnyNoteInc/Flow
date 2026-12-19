@@ -59,10 +59,22 @@ export function watchStore(db: Database.Database, mode: ExecutionMode, notify: (
       SELECT owner,mode,comm_key,id FROM runtime.threads WHERE id=? AND owner=? AND mode=? AND source=? AND comm_key IS NOT NULL`)
       .run(item.target,owner,mode,item.source);
     const ref=db.prepare<[string],{message_key:string;fingerprint:string}>('SELECT message_key,fingerprint FROM watch_message_refs WHERE watch_id=?').get(item.id);
+    const origin=item.creator==='process' && item.runId && !ref ?
+      db.prepare<[string,string],{key:string;cursor:number}>(`SELECT m.comm_key AS key,s.reply_cursor AS cursor
+        FROM runtime.comm_steps s JOIN runtime.comm_incoming i ON i.id=s.event_id AND s.thread_id=i.thread_id
+        JOIN runtime.messages m ON i.message_id=m.id AND i.revision=m.comm_revision
+        JOIN runtime.comm_outbox o ON s.operation=o.operation AND o.thread_id=s.thread_id AND o.state='confirmed'
+        WHERE s.run_id=? AND s.thread_id=? AND s.watch_id IS NULL AND s.reply_cursor IS NOT NULL`)
+        .get(item.runId,item.target) : undefined;
+    if (item.creator==='process' && !ref) {
+      if (!origin || !db.prepare('UPDATE runtime.comm_steps SET watch_id=? WHERE run_id=? AND thread_id=? AND watch_id IS NULL')
+        .run(item.id,item.runId,item.target).changes) throw new Error('Unbound message wait');
+    }
+    const key=ref?.message_key ?? origin?.key ?? null;
     const anchor = db.prepare<unknown[],Origin>(`SELECT m.id,m.content,m.comm_key AS key FROM runtime.messages m JOIN runtime.threads t ON t.id=m.thread_id
       WHERE t.id=? AND t.mode=? AND t.owner=? AND t.source=? AND m.role='incoming'
       AND (? IS NULL OR m.ts<?) AND (? IS NULL OR m.comm_key=?)
-      ORDER BY m.ts DESC,m.rowid DESC LIMIT 1`).get(item.target,mode,owner,item.source,before??null,before??null,ref?.message_key??null,ref?.message_key??null);
+      ORDER BY m.ts DESC,m.rowid DESC LIMIT 1`).get(item.target,mode,owner,item.source,before??null,before??null,key,key);
     const post = anchor && commPost.parse(JSON.parse(anchor.content));
     if (anchor && post && !ref) db.prepare('INSERT INTO watch_message_refs(watch_id,message_key,fingerprint) VALUES(?,?,?)')
       .run(item.id,anchor.key,anchorHash(post));
@@ -71,7 +83,7 @@ export function watchStore(db: Database.Database, mode: ExecutionMode, notify: (
     const baseline = !!post && (!ref || ref.fingerprint===anchorHash(post)) && !!grant?.enabled && !denied && !['deleted','service'].includes(post.kind);
     db.prepare(`INSERT OR REPLACE INTO runtime.watch_state
       (watch_id,updated_at,cursor,initialized,position,revision,fingerprint,error) VALUES(?,?,?,?,?,?,?,?)`)
-      .run(item.id,baseline?now:0,anchor?.id??null,Number(baseline),before===undefined?store.events.cursor():0,grant?.revision??0,
+      .run(item.id,baseline?now:0,anchor?.id??null,Number(baseline),origin?.cursor ?? (before===undefined?store.events.cursor():0),grant?.revision??0,
         post?anchorHash(post):null,denied?'denied':baseline?null:'unavailable');
   }
   function seed(item: WatchDefinition, now: number, denied: boolean) {
@@ -234,6 +246,11 @@ export function watchStore(db: Database.Database, mode: ExecutionMode, notify: (
         const item=definition(row);
         if (item.source!==event.post.target.channel || (row.position??0)>=event.sequence) continue;
         if (!permission.enabled || permission.revision!==event.revision) continue;
+        if (item.creator==='process') {
+          const bound=item.runId && store.stepFor(item.runId);
+          if (!bound || bound.watch!==item.id || bound.id!==event.thread || bound.delivered===null ||
+              event.post.at<=bound.delivered || bound.cursor===null || event.sequence<=bound.cursor) continue;
+        }
         if (!row.initialized) {
           if (typeof prior!=='number' || event.post.at<=prior) continue;
           seedMessage(item,now,false,event.post.at);

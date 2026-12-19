@@ -41,9 +41,14 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
       if (job.delivery) {
         if (!communication) throw new Error('No communication service');
         const source = communication.source(ctx);
-        const meta = await job.delivery.apply(node,ctx.signal,source.post);
+        const reply=node.type==='draft' ? communication.response(ctx) : undefined;
+        const meta = await job.delivery.apply(node,ctx.signal,source.post,reply);
+        ctx.signal.throwIfAborted();
         communication.source(ctx);
         if (node.type==='communicate') communication.request(ctx,job.delivery);
+        if (node.type==='awaitReply') communication.register(ctx,node);
+        if (reply?.outcome==='timeout' && !communication.remind(ctx))
+          meta.summary='Срок истёк. В беседе появились изменения, напоминание не добавлено.';
         return {result:{runId:ctx.run.id,outcome:'next'},meta};
       }
       const meta = await job.summary.apply(node, ctx.signal, ctx.request.response);
@@ -55,7 +60,8 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
       if (!job || steps.length !== job.plan.graph.nodes.length + 1 || !job.plan.graph.nodes.every((node, i) =>
         steps[i + 1]?.nodeId === node.id && steps[i + 1]?.kind === graphOperation(node) && steps[i + 1]?.status === 'completed'))
         return false;
-      try { return (job.delivery ?? job.summary).result().sent === 0; } catch { return false; }
+      if (job.delivery) return job.delivery.complete() && communication?.delivered(run)===true;
+      try { return job.summary.result().sent === 0; } catch { return false; }
     },
     async cleanup(run) { jobs.delete(run.id); },
   } satisfies Pick<RunOptions, 'authorize' | 'execute' | 'validateCompletion' | 'cleanup'>;

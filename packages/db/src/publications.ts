@@ -39,7 +39,7 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
       mode, epoch: db.prepare('SELECT epoch FROM access_revision WHERE id=1').pluck().get(),
       policies: db.prepare('SELECT scope,target,policy FROM permissions ORDER BY scope,target').all(),
       schedules: db.prepare('SELECT id,cron,time_zone,enabled FROM schedules WHERE workflow_id=? AND activation IS NULL ORDER BY id').all(workflow),
-      connections: db.prepare('SELECT id,kind,secret_ref FROM connectors ORDER BY id').all(),
+      connections: db.prepare('SELECT id,kind,secret_ref FROM connectors WHERE comm_owner IS NULL ORDER BY id').all(),
       repos: db.prepare('SELECT id,remote,default_branch,perimeter FROM repos ORDER BY id').all(),
     }));
   }
