@@ -6,7 +6,7 @@ import type { RunQueue } from '@flow/engine';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import type { ToolContext } from '@flow/mcp';
 import {
-  commandContent, executionAction, executionInputs, sameRevision, type CommandContent, type ExecutionAction,
+  commChannel, commandContent, executionAction, executionInputs, sameRevision, type CommandContent, type ExecutionAction,
   type RunSummary, type GraphRevision,
 } from '@flow/shared';
 import type { CommandReview } from './command-review';
@@ -72,7 +72,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
   function published(id: string, version: GraphRevision | null) {
     if (!version) return id === 'sentry-fix' && builtinReady();
     const record = catalog.get(id);
-    return record.applied?.status === 'active' && sameRevision(record.applied, version) &&
+    return record.published?.graph.trigger.kind !== 'message' && record.applied?.status === 'active' && sameRevision(record.applied, version) &&
       sameRevision(record.published, version) && !record.conflict && deploy.state(id) === 'ready';
   }
   function matches(run: RunSummary | undefined, id: string, action: ExecutionAction) {
@@ -88,7 +88,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
       const run = db.runs.get(action.runId);
       return !!matches(run, id, action) && run.status === action.priorStatus;
     }
-    if (['chat', 'watch'].includes(action.event.source) || !published(id, action.version) || db.runs.find(action.runId)) return false;
+    if (commChannel.safeParse(action.event.source).success || ['chat', 'watch'].includes(action.event.source) || !published(id, action.version) || db.runs.find(action.runId)) return false;
     if (action.operation === 'retry') {
       if (db.runs.mode === 'replay' && !recordedIssueMatches(action.event, id)) return false;
       const prior = db.runs.get(action.priorId!);
@@ -133,7 +133,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
   }
   add('workflow_run', 'Запуск проверенной версии с указанным заголовком входного события', ({ id, version, input, priority }, ctx) => {
     const source = catalog.get(id).published;
-    if (!source || !sameRevision(version, source)) throw new Error('Missing version');
+    if (!source || source.graph.trigger.kind === 'message' || !sameRevision(version, source)) throw new Error('Missing version');
     const title = input?.title ?? source.graph.name;
     if (redactor.text(title) !== title) throw new Error('Unsafe title');
     const runId = randomUUID();
@@ -147,7 +147,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
   }, true);
   add('execution_retry', 'Повторить неудачный прогон с новыми разрешениями', ({ id }, ctx) => {
     const run = scoped(id, ctx);
-    if (['chat', 'watch'].includes(run.event.source)) throw new Error('New trigger required');
+    if (commChannel.safeParse(run.event.source).success || ['chat', 'watch'].includes(run.event.source)) throw new Error('New trigger required');
     return propose(run.workflowId, { operation: 'retry', kind: 'execution', runId: randomUUID(), version: run.version ?? null,
       priorId: id, priorStatus: run.status, priority: run.priority, event: run.event }, ctx);
   }, true);

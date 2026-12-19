@@ -184,6 +184,8 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
         latest?.stage !== 'applied' || latest.card.content.action !== 'publish' ||
         !sameRevision(latest.card.content.version, version)) throw new Error('Workflow unavailable');
     const graph = record.published.graph;
+    if (graph.trigger.kind === 'message' && (!origin?.sourceEventId || !origin.canStart ||
+        input?.source !== graph.trigger.source || input.externalId !== origin.sourceEventId)) throw new Error('Source event required');
     if (input && input.project !== graph.project) throw new Error('Wrong scope');
     return queue.enqueue(id, input ?? {
       source: 'manual', key: randomUUID(), project: graph.project, title: graph.name, time: new Date().toISOString(),

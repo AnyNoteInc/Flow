@@ -36,7 +36,7 @@ export function routingStore(db: Database.Database, mode: ExecutionMode, rights:
   }
   function deliveries(id?: string) {
     const rows = db.prepare<[string, string | null, string | null], Row>(`SELECT d.action,d.card_id AS cardId,d.rights,d.delivered
-      FROM runtime.event_destinations d JOIN runtime.events e ON d.event_id=e.id WHERE e.mode=?
+      FROM runtime.event_destinations d JOIN runtime.events e ON d.event_id=e.id WHERE e.mode=? AND json_extract(d.action,'$.kind')='route'
       AND ((? IS NULL AND d.delivered=0) OR d.event_id=?) ORDER BY d.rowid`).all(mode, id ?? null, id ?? null);
     return rows.map(row => ({ action: routeAction.parse(JSON.parse(row.action)), cardId: runId.parse(row.cardId),
       rights: digest.parse(row.rights), delivered: row.delivered === 1 }));

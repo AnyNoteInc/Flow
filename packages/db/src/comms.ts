@@ -1,3 +1,4 @@
+import { messageEvents, type MessageRoutes } from './comm-events.js';
 import { communicationPolicy } from './comm-policy.js';
 import { communicationOutbox } from './comm-outbox.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -18,6 +19,7 @@ const decode = (item: Stored) => commPost.parse(JSON.parse(item.content));
 
 export function correspondence(db: Database.Database, mode: ExecutionMode, identity: string) {
   const owner = digest.parse(identity);
+  const events = messageEvents(db,owner,mode);
   const policy = communicationPolicy(db,owner,mode);
   const owned = 'owner=? AND mode=? AND comm_key IS NOT NULL';
   const select = 'SELECT id,comm_key,comm_version,comm_state FROM runtime.threads WHERE ' + owned;
@@ -114,7 +116,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     if (!permission.enabled || permission.revision !== revision) throw new Error('Inactive stream');
     db.prepare('UPDATE runtime.connector_cursors SET updated_at=? WHERE source=?').run(now,current(key).source);
   }
-  function put(post: CommPost, baseline: boolean, now: number) {
+  function put(post: CommPost, baseline: boolean, now: number, routes?: MessageRoutes) {
     const { channel, connection } = post.target;
     const key = keyFor(post);
     const scope = channel === 'telegram' ? post.target.chat : channel === 'mattermost' ? post.target.room : '';
@@ -170,12 +172,13 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     } else set(row, state, now);
     // Routing and watches consume this durable reference independently of analysis.
     if (!baseline && !old && post.kind !== 'deleted') {
-      db.prepare(`INSERT INTO runtime.comm_incoming(id,thread_id,message_id,revision,at) VALUES(?,?,?,?,?)`)
-        .run(randomUUID(), row.id, mid, post.revision, now);
+      const permission = access(post.target);
+      events.capture(row.id,mid,post,now,permission.revision,
+        permission.enabled && last.externalId === post.externalId ? routes : undefined);
     }
     return row.id;
   }
-  function ingest(raw: CommBatch, now = Date.now()) {
+  function ingest(raw: CommBatch, now = Date.now(), routes?: MessageRoutes) {
     const batch = commBatch.parse(raw);
     const stamp = commHash([batch.after, batch.next, batch.baseline, batch.posts]);
     return db.transaction(() => {
@@ -184,7 +187,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       if (batch.after !== after || (after === 0) !== batch.baseline) throw new Error('Out of order batch');
       const touched = new Set<string>();
       for (const post of batch.posts) {
-        const id = put(post, batch.baseline, now);
+        const id = put(post, batch.baseline, now, routes);
         if (id) touched.add(id);
       }
       db.prepare(`INSERT INTO runtime.connector_cursors(source,cursor,updated_at,comm_last) VALUES(?,?,?,?)
@@ -328,6 +331,6 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       echo: (post, now) => { put(commPost.parse(post), false, now); },
     });
   return {
-    outbox, policy, wake, access, registered, suggest, synced, lastSync: (key: Key) => current(key).at, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
+    events, outbox, policy, wake, access, registered, suggest, synced, lastSync: (key: Key) => current(key).at, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
   };
 }

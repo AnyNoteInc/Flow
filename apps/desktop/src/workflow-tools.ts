@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { GraphInspection } from '@flow/engine';
 import type { ToolCatalog, ToolContext } from '@flow/mcp';
 import {
-  describeGraphChanges, patchGraph, sameRevision, workflowToolInputs, type GraphRevision,
+  withTrigger, describeGraphChanges, patchGraph, sameRevision, workflowToolInputs, type GraphRevision,
   type VersionedWorkflow, type WorkflowActor, type WorkflowDocument, type WorkflowTool, type WorkflowSummary,
   type WorkflowTestInput, type WorkflowTestResult,
 } from '@flow/shared';
@@ -69,7 +69,7 @@ export function workflowTools(options: Options): ToolCatalog {
     const draft = catalog.get(id).draft;
     if (!draft || !sameRevision(draft, version)) throw new Error('Stale trigger');
     firstDate(trigger);
-    return save('workflow_triggers', ctx, { ...draft.graph, trigger }, version);
+    return save('workflow_triggers', ctx, withTrigger(draft.graph,trigger), version);
   }, true);
   add('workflow_validate', 'Проверить схему без сохранения', async ({ graph }, ctx) => {
     const validation = tests.validate(graph);

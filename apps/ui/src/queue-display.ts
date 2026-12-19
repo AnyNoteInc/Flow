@@ -3,6 +3,7 @@ import type { FlowApi, OverviewEntry, QueueOverview } from '@flow/shared'
 export const runLink = (entry: OverviewEntry) => '#/processes?run=' + entry.id
 export const sourceLabels = {
   manual: 'Вручную', chat: 'Чат', watch: 'Наблюдение', schedule: 'Расписание',
+  mattermost: 'Mattermost', mail: 'Почта', telegram: 'Telegram',
   sentry: 'Sentry', jira: 'Jira', gitlab: 'GitLab',
 }
 export const phases = { running: 'В работе', waiting: 'Ждёт решения', reply: 'Ждёт ответа', queued: 'В очереди' }

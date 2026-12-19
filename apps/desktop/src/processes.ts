@@ -1,10 +1,11 @@
 import { localDispatch } from '@flow/integrations';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
-import { sourceKind, type SourceKind, type ImportGroup } from '@flow/shared';
+import { withTrigger, commChannel, sourceKind, type SourceKind, type ImportGroup } from '@flow/shared';
 import { sessionRuns } from './session-runs';
 import { watchService, type WatchAccount } from './watch-service';
 import { workflowEditor } from './editor';
 import { firstDate, nextDates, scheduleRunner } from './schedules';
+import { messageRouting, messageGrant } from './message-routing';
 import { eventRouting } from './routing';
 import { executionTools } from './execution-tools';
 import { commandReview } from './command-review';
@@ -130,7 +131,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const profiles = new Map<string, Presets>();
   const presets = () => db.getSettings('codex').presets;
   let watches: ReturnType<typeof watchService> | undefined = undefined;
-  const graph = graphRuns(catalog, graphAgent, ({ id, event }) => {
+  const graph = graphRuns(catalog, graphAgent, run => {
+    const { id,event } = run;
+    if (commChannel.safeParse(event.source).success && !routing?.messages?.forStep(run)) throw new Error('Missing message grant');
     if (event.source === 'watch') sessions.owner(id);
     if (event.source === 'chat') return db.chats.input(id, sessions.owner(id));
   }, (ctx, node) => {
@@ -139,7 +142,15 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }, id => profiles.get(id), db.access.enabled, bindings);
   const mail = catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
-  const permitted = (run: ReturnType<typeof db.runs.get>) => mail?.matches(run) ? mail.permitted(run) : runPermitted(db, run);
+  function permitted(run: ReturnType<typeof db.runs.get>):boolean {
+    if (mail?.matches(run)) return mail.permitted(run);
+    return (!commChannel.safeParse(run.event.source).success || !!routing?.messages?.permitted(run)) && runPermitted(db,run);
+  }
+  function checkMessageRuns() {
+    for (const run of [...db.runs.stranded(),...db.runs.unstarted()]) {
+      if (commChannel.safeParse(run.event.source).success && !permitted(run)) queue.cancel(run.id);
+    }
+  }
   const diagnostics = new Map<string, () => void>();
   const lessons = runLessons(db, memories, work.checkSession, graphAgent, redactor, logs);
   const queue: ReturnType<typeof createRunQueue> = createRunQueue({
@@ -159,7 +170,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       try { await lessons.reflect(run); }
       finally { await work.cleanup(run); }
     },
-    validateCompletion: (run, steps) => mail?.matches(run) ? mail.complete(run, steps.length) : (run.version ? graph : work).validateCompletion(run, steps),
+    validateCompletion: (run, steps) => mail?.matches(run) ? mail.complete(run, steps.length) :
+      (!commChannel.safeParse(run.event.source).success || permitted(run)) && (run.version ? graph : work).validateCompletion(run, steps),
   });
   const power = keepRunsAwake(powerSaveBlocker, () => logs.log('warn', 'power.failed', 'Не удалось изменить запрет сна'));
   queue.events.on('capacity', () => publish('runs.capacity', null));
@@ -259,7 +271,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     logs.log('info', 'publication.' + item.status, 'Обновлено согласование процесса', {
       data: { workflowId: item.content.workflowId, itemId: item.id, revision: item.content.version.revision, action: item.content.action },
     });
-  });
+  },graph=>messageGrant(db,account,graph));
   function publications() {
     if (!reviews || shuttingDown) throw new Error('Approvals unavailable');
     return reviews;
@@ -308,6 +320,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved, acceptedDraft);
   watches = replay && catalog && deploy ? watchService(db, account, publish, logs, redactor, catalog, deploy, sessions.start, queue) : undefined;
   const routing = commands && deploy && catalog && eventRouting({
+    messages: messageRouting({db,account,catalog,deploy,sessions,connected:channel=>!shuttingDown && !!comms?.connected(channel)}),
     db, redactor, commands, queue, deploy, catalog, observe: watches?.engine.observe, builtinReady: () => !shuttingDown && automated &&
       ['active', 'lastValid'].includes(template.summary().state), notify: item => publish('inbox.command', item),
   });
@@ -318,9 +331,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       watches?.engine.checked(id, online);
       publish('connector.status', { id, status: online ? 'online' : 'offline' });
     }, routing.validate) : undefined;
-  const comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
+  const comms: ReturnType<typeof commService> | undefined = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
     { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
-    () => publish('comms.status',null), () => schedules?.tick());
+    () => publish('comms.status',null), () => schedules?.tick(),routing?.messages, () => { checkMessageRuns(); reviews?.refresh(); });
   if (comms) {
     commMaintenance = comms.tick;
     powerMonitor.on('suspend', comms.revoke);
@@ -377,7 +390,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       const draft = drafts().get(id).draft;
       if (!draft || !sameRevision(draft, version)) throw new Error('Stale trigger');
       firstDate(trigger);
-      return saved(drafts().save({ graph: { ...draft.graph, trigger }, expected: version }));
+      return saved(drafts().save({ graph: withTrigger(draft.graph,trigger), expected: version }));
     },
     'schedules.control': input => {
       if (!schedules || shuttingDown) throw new Error('Unavailable');
@@ -433,6 +446,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (!deploy || deploy.busy(db.publications.get(command.id).content.workflowId)) throw new Error('Unavailable');
       const item = publications().decide(command);
       if (item.status === 'approved') {
+        checkMessageRuns();
         await deploy.apply(item.content.workflowId);
         schedules?.tick();
         publish('schedules.changed', null);
@@ -632,8 +646,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         if (automated && routing && sources) {
           sentry = { sample: async () => (await sources.sample({ source: 'sentry', action: 'created' }))[0]! };
           configureSources();
-          routing.recover();
         }
+        routing?.recover();
         commands?.recover('execution');
         schedules?.connect();
       },

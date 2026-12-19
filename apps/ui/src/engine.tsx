@@ -169,7 +169,7 @@ export function Processes({ replay, selected, log, step: target }: ProcessProps)
             <Button disabled={pending} onClick={() => void change(detail)} variant="text"><Square size={18} />Остановить</Button>}
         </header>
         <p>{({ sentry: 'Sentry', jira: 'Jira', gitlab: 'GitLab', manual: 'Вручную', schedule: 'По расписанию', chat: 'Из чата',
-          watch: 'Наблюдение' })[detail.event.source]} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
+          watch: 'Наблюдение', mail: 'Почта', telegram: 'Telegram', mattermost: 'Mattermost' })[detail.event.source]} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
         <nav className="run-tabs" aria-label="Прогон">
           {detail.workflowId !== 'engine-check' && <a href={workflowLink(detail.workflowId, detail.id) + (detail.workflowId === 'mail-digest' && detail.event.project === 'mail' ? '&template=1' : '')}>Схема</a>}
           <a href={'#/processes?run=' + detail.id} aria-current={!journal ? 'page' : undefined}>Шаги</a>

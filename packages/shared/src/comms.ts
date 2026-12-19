@@ -2,12 +2,11 @@ import { citation } from './conversations.ts';
 import { repositoryCommit } from './repositories.ts';
 import { z } from 'zod';
 import { credentialLiteral, decodeEscapes, sensitiveKey } from './sensitive.ts';
-import { timeZoneName, digest, referenceName, workflowKey } from './workflows.ts';
+import { messageTrigger, commChannel, timeZoneName, digest, referenceName, workflowKey } from './workflows.ts';
 
 // Subscription sources are intentionally separate from polled issue trackers.
 // Provider credentials, server addresses and the owner's identity never cross IPC.
-export const commChannel = z.enum(['mattermost', 'mail', 'telegram']);
-export type CommChannel = z.infer<typeof commChannel>;
+export { commChannel, type CommChannel } from './workflows.ts';
 const stamp = z.int().min(0).max(253402214399999);
 const version = z.int().positive();
 const identity = { generation: z.int().nonnegative() };
@@ -159,6 +158,7 @@ export const commSchedule = z.strictObject({
 });
 export type CommSchedule = z.infer<typeof commSchedule>;
 export const commRequests = {
+  'comms.areas': { args: z.tuple([]), result: z.array(messageTrigger).max(100) },
   'comms.rules': { args: z.tuple([z.strictObject(identity)]), result: commSchedule },
   'comms.setRules': { args: z.tuple([z.strictObject({ ...identity, rules: commRules })]), result: z.null() },
   'comms.rewrite': { args: z.tuple([z.strictObject({ ...identity, ...commRef.shape, style: commStyle })]), result: commPreview },

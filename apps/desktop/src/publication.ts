@@ -1,7 +1,7 @@
 import type { Storage } from '@flow/db';
 import {
   describeGraphChanges, publicationContent, publishInput, sameRevision, type GraphRevision, type PublicationCard,
-  type PublicationDecision, type PublishInput, type WorkflowActor,
+  type PublicationDecision, type PublishInput, type WorkflowDocument, type WorkflowActor,
 } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
 import type { WorkflowTests } from './workflow-tests';
@@ -9,7 +9,7 @@ import type { WorkflowTests } from './workflow-tests';
 export function revisionOf({ digest, revision }: GraphRevision): GraphRevision { return { revision, digest }; }
 
 export function publicationService(catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'checked' | 'validate'>,
-  db: Storage, changed: (card: PublicationCard) => void) {
+  db: Storage, changed: (card: PublicationCard) => void, grant?: (graph:WorkflowDocument)=>string) {
   const store = db.publications;
   function describe(input: PublishInput, requester: WorkflowActor) {
     const { id, version, action } = publishInput.parse(input);
@@ -20,17 +20,21 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     if (!selected || !sameRevision(version, selected)) throw new Error('Unrelated version');
     const { graph } = selected;
     const report = tests.checked(input);
+    const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
+    const commGrant = message && action === 'publish' ? grant?.(graph) : undefined;
     if (action === 'publish') {
       const validation = tests.validate(graph);
       const previous = store.latest(id);
       if (!report || !validation.ok || report.fixture !== validation.fixture || report.steps.length !== graph.nodes.length ||
           !report.steps.every((step, index) => graph.nodes[index]?.id === step) ||
           (applied?.status === 'active' && sameRevision(version, applied) && previous?.stage === 'applied' &&
-            previous.card.content.rights === store.rights(id) && previous.card.content.report?.fixture === report.fixture)) throw new Error('Fresh test required');
+            previous.card.content.commGrant === commGrant && previous.card.content.rights === store.rights(id) && previous.card.content.report?.fixture === report.fixture)) throw new Error('Fresh test required');
     } else if (!applied || (action === 'unpublish' && applied.status !== 'active')) throw new Error('Not active');
     const author = db.graphs.author(id, version.revision);
     const changes = action === 'publish' ? describeGraphChanges(published?.graph, graph) :
       [action === 'unpublish' ? 'Остановить новые прогоны' : 'Остановить новые прогоны и переместить процесс в архив'];
+    if (message && action === 'publish') changes.push('Запуск по новому сообщению · ' + message.source + ' · ' +
+      message.connection + ' · ' + message.scope + '. Каждый ответ требует отдельного одобрения.');
     const wait = graph.nodes.find(node => node.type === 'wait');
     if (wait) {
       const { source, target, timeoutMinutes } = wait.parameters;
@@ -39,12 +43,12 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     return publicationContent.parse({
       kind: 'publication', action, workflowId: id, name: graph.name, project: graph.project, trigger: graph.trigger,
       version, previous: applied, draft: draft ? revisionOf(draft) : null, author, requester, report, changes,
-      bindings: store.bindings(id), routes: db.routing.list().filter(rule => rule.workflowId === id && rule.enabled)
+      ...commGrant && {commGrant}, bindings: store.bindings(id), routes: db.routing.list().filter(rule => rule.workflowId === id && rule.enabled)
         .map(rule => [rule.source, rule.project, rule.eventType, rule.state, rule.minimum, rule.contains,
           'приоритет ' + rule.priority, rule.inbox === 'ask' ? 'через «Входящие»' : 'в очередь'].filter(Boolean).join(' · ')),
       rights: store.rights(id), agents: graph.nodes.filter(node => node.type === 'agent'),
-      connections: graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] :
-        node.type === 'wait' ? [node.parameters.source] : []),
+      connections: [...message ? [message.connection] : [], ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] :
+        node.type === 'wait' ? [node.parameters.source] : [])],
       channels: graph.nodes.flatMap(node => node.type === 'draft' ? [node.parameters.channel] : []),
       // No network, repository or Code node is representable in the current allowlist.
       addresses: [], repositories: [], codeNodes: [],

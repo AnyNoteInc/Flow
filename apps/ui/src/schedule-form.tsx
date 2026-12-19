@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Field } from '@flow/design-system'
-import { scheduleTrigger, type ScheduleTrigger, type VersionedWorkflow, type WorkflowTrigger } from '@flow/shared'
+import { scheduleTrigger, type MessageTrigger, type ScheduleTrigger, type VersionedWorkflow, type WorkflowTrigger } from '@flow/shared'
 import { schedulePresets } from './trigger-text'
 
 const local = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -13,6 +13,12 @@ export function showTime(date: string, timeZone: string) {
 export function TriggerForm({ draft, initial, saved, cancel }: {
   draft: VersionedWorkflow; initial: WorkflowTrigger; saved: (result: VersionedWorkflow) => void; cancel: () => void
 }) {
+  const [areas,setAreas] = useState<MessageTrigger[]>([])
+  useEffect(() => {
+    let current = true
+    void window.flow?.comms.areas().then(items=>{ if (current) setAreas(items) },()=>{})
+    return ()=>{ current=false }
+  },[])
   const [trigger, edit] = useState<WorkflowTrigger>(initial)
   const [calculated, setPreview] = useState<{ source: ScheduleTrigger; dates: string[] }>()
   const preview = calculated?.source === trigger ? calculated.dates : undefined
@@ -43,6 +49,7 @@ export function TriggerForm({ draft, initial, saved, cancel }: {
     <label>Способ запуска<select className="flow-field" disabled={busy} value={trigger.kind} onChange={e => {
       fail(false)
       switch (e.target.value) {
+        case 'message': if (areas[0]) edit(areas[0]); break
         case 'schedule': edit(defaultSchedule); break
         case 'manual': edit({ kind: 'manual' }); break
         case 'chat': edit({ kind: 'chat' }); break
@@ -50,8 +57,17 @@ export function TriggerForm({ draft, initial, saved, cancel }: {
       }
     }}>
       <option value="manual">Вручную</option><option value="schedule">По расписанию</option>
+      {!!areas.length && <option value="message">Новое сообщение</option>}
       <option value="event">По событию</option><option value="chat">Из чата</option>
     </select></label>
+    {trigger.kind === 'message' && <>
+      <label>Канал, подключение и область<select className="flow-field" disabled={busy}
+        value={areas.findIndex(area => area.source === trigger.source && area.connection === trigger.connection && area.scope === trigger.scope)}
+        onChange={e => { const area = areas[Number(e.target.value)]; if (area) edit(area) }}>
+        {areas.map((area,i)=><option key={i} value={i}>{area.source} · {area.connection} · {area.scope}</option>)}
+      </select></label>
+      <p>Процесс получит только новое сообщение из выбранной области после публикации. Отправку нужно одобрить отдельно.</p>
+    </>}
     {trigger.kind === 'event' && <>
       <label>Источник<select className="flow-field" disabled={busy} value={trigger.source} onChange={e =>
         edit({ ...trigger, source: e.target.value as typeof trigger.source })}>

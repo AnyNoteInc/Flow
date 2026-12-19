@@ -1,9 +1,10 @@
+import type { MessageRouting } from './message-routing';
 import { commCalendar } from './comm-calendar';
 import { randomUUID } from 'node:crypto';
 import { allowedLinks, codeProject, references, rewriteAnswer } from './comm-answers';
 import { mrResponses } from './comm-mr';
 import type { TelegramRecording } from './telegram-session';
-import { telegram, replyBody, communicationDirectory, type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
+import { sampleArea, telegram, replyBody, communicationDirectory, type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
 import { commCommand, commUpdate, type CommAccount, type CommDetail, type CommChannel, type CommTarget } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
@@ -17,7 +18,7 @@ function privateFields(redactor: Redactor, value: unknown): boolean {
 }
 export function commService(db: Storage, auth: CommSession, open: ReturnType<typeof startSources>['openStream'],
   redactor: Redactor, changed: () => void, jobs: CommJobs, transport: LocalTransport, tg?: TelegramRecording,
-  statusChanged?: () => void, reschedule?: () => void) {
+  statusChanged?: () => void, reschedule?: () => void, messages?: MessageRouting, accessChanged?:()=>void) {
   const mr = mrResponses(db,redactor);
   const profiles = communicationDirectory;
   let telegramAttempt = 0;
@@ -49,7 +50,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
   tg?.onFailure(() => {
     failures.set('telegram','storage');
     active.get('telegram')?.();
-    queueMicrotask(() => { if (!closed) changed(); });
+    queueMicrotask(() => { if (!closed) { accessChanged?.(); changed(); } });
   });
   const triage = commTriage(db, auth, jobs, redactor, target => known(target) && connected(target.channel), changed);
   async function sync(generation: number, channel: CommChannel) {
@@ -100,7 +101,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
             const batch = message.params;
             if (batch.subscription !== subscription || batch.channel !== channel || batch.connection !== binding.connection ||
                 batch.after !== after || !matchesCommPage(batch) || privateFields(redactor, batch)) return stop();
-            if (store.ingest(batch).length && !batch.baseline) dirty = true;
+            if (store.ingest(batch, Date.now(), messages?.select).length && !batch.baseline) dirty = true;
             after = batch.next;
             request = randomUUID();
             port.postMessage(commCommand.parse({ jsonrpc: '2.0', id: request, method: 'comms.ack',
@@ -134,6 +135,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
         throw new Error('Stale refresh');
       store.synced(profile,access.revision);
       failures.delete(channel);
+      messages?.flush();
       reschedule?.();
     } catch {
       if (syncing.get(channel) === ticket && owner === auth.owner(generation) && session === auth.sessionId())
@@ -174,12 +176,12 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     }
   }
   function resume() {
-    triage.resume(); recover();
+    triage.resume(); recover(); messages?.flush();
     const owner = auth.owner(), session = auth.sessionId();
     if (tg && owner && session && db.comms(owner).access(telegram).enabled && !connected('telegram')) {
       void enableTelegram(owner,session,false).then(() => {
         if (closed || !tg.active(owner,session)) return;
-        triage.resume(); recover(); reschedule?.(); changed();
+        triage.resume(); recover(); messages?.flush(); reschedule?.(); changed();
       }).catch(() => { if (!closed && owner === auth.owner()) changed(); });
     }
   }
@@ -217,6 +219,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     return result.next;
   }
   const handlers: Handlers = {
+    'comms.areas': () => subscriptions.map(s=>sampleArea(s.channel).trigger),
     'comms.rules': ({generation}) => {
       const view = calendar(db.comms(user(generation))).read();
       if (privateFields(redactor,view)) throw new Error('Private digest');
@@ -288,7 +291,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
         failures.delete(access.channel);
         active.get(access.channel)?.();
       }
-      abortPreviews(); triage.pause(); resume(); reschedule?.();
+      abortPreviews(); triage.pause(); resume(); reschedule?.(); accessChanged?.();
       changed();
       return null;
     },
@@ -335,6 +338,6 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     },
   };
   function revoke() { telegramAttempt++; failures.clear(); syncing.clear(); abortPreviews(); tg?.close(); triage.pause(); for (const stop of [...active.values()]) stop(); }
-  return { handlers, revoke, resume, abortPreviews, tick, kick: triage.kick,
+  return { handlers, revoke, resume, connected, abortPreviews, tick, kick: triage.kick,
     close() { closed = true; tg?.onFailure(); revoke(); return triage.close(); } };
 }

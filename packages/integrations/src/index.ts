@@ -14,3 +14,4 @@ export * from './local-mail.js';
 export * from './tdlib.js';
 export * from './telegram.js';
 export * from './local-record.js';
+export * from './comm-areas.js';

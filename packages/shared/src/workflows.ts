@@ -10,7 +10,10 @@ export const graphRevision = z.strictObject({ revision: z.int().positive(), dige
 export type GraphRevision = z.infer<typeof graphRevision>;
 export const projectName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/).refine(s => !credentialLiteral(s));
 export const sourceKind = z.enum(['sentry', 'jira', 'gitlab']);
-export const inputSource = z.enum([...sourceKind.options, 'manual', 'schedule', 'chat', 'watch']);
+// A subscribed conversation is never a polled tracker or a credential.
+export const commChannel = z.enum(['mattermost','mail','telegram']);
+export type CommChannel = z.infer<typeof commChannel>;
+export const inputSource = z.enum([...sourceKind.options, ...commChannel.options, 'manual', 'schedule', 'chat', 'watch']);
 export const referenceName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/).refine(s => !credentialLiteral(s));
 function unsafeAssignment(value: string) {
   return [...value.matchAll(/([\w-]+)["']?\s*[:=]/g)].some(([, key]) => sensitiveKey.test(key!));
@@ -38,6 +41,15 @@ export function cronParts(text: string) {
     });
   });
 }
+export const messageTrigger = z.strictObject({
+  kind:z.literal('message'),source:commChannel,connection:referenceName,scope:referenceName,
+});
+export type MessageTrigger = z.infer<typeof messageTrigger>;
+export const messageBinding = z.strictObject({
+  kind:z.literal('message'),workflowId:editableWorkflowId,project:projectName,version:graphRevision,
+  trigger:messageTrigger,activation:z.uuid(),grant:digest,rights:digest,
+});
+export type MessageBinding = z.infer<typeof messageBinding>;
 export const workflowTrigger = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('manual') }),
   z.strictObject({ kind: z.literal('chat') }),
@@ -46,6 +58,7 @@ export const workflowTrigger = z.discriminatedUnion('kind', [
   // inputs and every validation/activation pass through scheduleTrigger.
   z.strictObject({ kind: z.literal('schedule'), cron: z.string().min(9).max(100).regex(/^[0-9*/, -]+$/),
     timeZone: timeZoneName, catchUp: z.boolean() }),
+  messageTrigger,
 ]);
 export type WorkflowTrigger = z.infer<typeof workflowTrigger>;
 const coordinate = z.int().min(-20000).max(20000);
@@ -68,11 +81,12 @@ const edges = z.preprocess(raw => raw && typeof raw === 'object' &&
   Object.keys(raw).some(name => !label.safeParse(name).success) ? null : raw,
   z.record(label, z.strictObject({ main: z.tuple([z.tuple([link])]) })));
 export const workflowDocument = z.strictObject({
-  schemaVersion: z.literal(1), id: editableWorkflowId, name: label, project: projectName, trigger: workflowTrigger,
+  schemaVersion: z.union([z.literal(1),z.literal(2)]), id: editableWorkflowId, name: label, project: projectName, trigger: workflowTrigger,
   nodes: z.array(graphNode).min(1).max(24), connections: edges,
 }).refine(graph => {
   // The approved subset is a single path. Neither the node list nor a
   // user-provided expression can introduce another route or a back edge.
+  if ((graph.schemaVersion === 2) !== (graph.trigger.kind === 'message')) return false;
   const { nodes, connections } = graph;
   if (new Set(nodes.map(n => n.id)).size !== nodes.length || new Set(nodes.map(n => n.name)).size !== nodes.length ||
     Object.keys(connections).length !== nodes.length - 1) return false;
@@ -84,6 +98,9 @@ export const workflowDocument = z.strictObject({
   });
 }, 'Нужна непрерывная последовательность шагов с одним выходом и хотя бы одним агентом.');
 export type WorkflowDocument = z.infer<typeof workflowDocument>;
+export function withTrigger(graph:WorkflowDocument,trigger:WorkflowTrigger):WorkflowDocument {
+  return workflowDocument.parse({...graph,trigger,schemaVersion:trigger.kind==='message'?2:1});
+}
 export function connectSteps(nodes: GraphNode[]): WorkflowDocument['connections'] {
   return Object.fromEntries(nodes.slice(1).map((node, i) => [nodes[i]!.name, {
     main: [[{ node: node.name, type: 'main', index: 0 }]],
@@ -198,13 +215,14 @@ export const publicationContent = z.strictObject({
   kind: z.literal('publication'), action: publishInput.shape.action, workflowId: editableWorkflowId,
   name: label, project: projectName, trigger: workflowTrigger, version: graphRevision,
   previous: appliedVersion.nullable(), draft: graphRevision.nullable(), rights: digest,
-  bindings: digest.optional(), routes: z.array(z.string().max(420)).max(100).optional(),
+  commGrant: digest.optional(), bindings: digest.optional(), routes: z.array(z.string().max(420)).max(100).optional(),
   author: workflowActor, requester: workflowActor, report: workflowTestReport.nullable(),
   changes: z.array(z.string().max(240)).max(100),
   channels: z.array(referenceName).max(24), repositories: z.array(projectName).max(24),
   addresses: z.array(referenceName).max(24), connections: z.array(referenceName).max(24),
   codeNodes: z.array(label).max(24), agents: z.array(graphNode.options[1]).max(24),
-}).refine(item => item.action !== 'publish' || (!!item.report && item.report.id === item.workflowId &&
+}).refine(item => !!item.commGrant === (item.trigger.kind === 'message' && item.action === 'publish'))
+  .refine(item => item.action !== 'publish' || (!!item.report && item.report.id === item.workflowId &&
   sameRevision(item.report.version, item.version) && sameRevision(item.version, item.draft)));
 export const publicationSnapshot = z.strictObject({
   id: z.uuid(), version: z.int().positive(), createdAt: z.iso.datetime(),

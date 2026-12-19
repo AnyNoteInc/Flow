@@ -10,6 +10,7 @@ export function triggerText(trigger: WorkflowTrigger) {
   switch (trigger.kind) {
     case 'manual': return 'Вручную'
     case 'chat': return 'Из чата'
+    case 'message': return ['Сообщение',trigger.source,trigger.connection,trigger.scope].join(' · ')
     case 'event': return trigger.source + ' · ' + trigger.event
     case 'schedule': {
       // Never approximate a custom expression when asking for consent.

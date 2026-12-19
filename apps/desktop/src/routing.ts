@@ -1,3 +1,4 @@
+import type { MessageRouting } from './message-routing';
 import { recordedIssueMatches, recordedPaymentProject } from '@flow/integrations';
 import type { Storage } from '@flow/db';
 import type { RunQueue } from '@flow/engine';
@@ -27,10 +28,11 @@ interface Options {
   catalog: WorkflowCatalog;
   builtinReady(): boolean;
   notify(card: CommandCard): void;
+  messages?: MessageRouting;
   observe?(id: string, event: RoutedEvent): void;
 }
 
-export function eventRouting({ db, commands, redactor, queue, deploy, catalog, builtinReady, notify, observe }: Options) {
+export function eventRouting({ db, commands, redactor, queue, deploy, catalog, builtinReady, notify, observe, messages }: Options) {
   const store = db.routing;
   store.save(paymentRule, true);
 
@@ -136,10 +138,11 @@ export function eventRouting({ db, commands, redactor, queue, deploy, catalog, b
         throw new Error('Unavailable route');
       return store.save(rule);
     },
-    accept, validate, results, flush: () => deliver(),
+    accept, validate, results, messages, flush: () => { deliver(); messages?.flush(); },
     route: (event: RoutedEvent) => results(accept(event)),
 
     recover() {
+      messages?.flush();
       observePending();
       deliver();
       commands.recover('route');
