@@ -65,6 +65,13 @@ function MessageDecision({ item, generation, allowReply }: { item: CommDetail; g
         <span>{responseLabels[item.status]}</span>{pending && item.urgent && <strong>Срочно</strong>}</div>
       <h2>{item.subject}</h2>
       <p>{destination(item.target)}</p>
+      {item.target.channel === 'mail' && <div className="comm-envelope">
+        {item.target.from !== item.target.recipient && <p><strong>Адрес ответа отличается от автора письма</strong><br/>
+          Автор · {item.target.from}<br/>Ответ получит · {item.target.recipient}</p>}
+        <p>Тема ответа · Re: {item.target.subject}</p>
+        <p>В ответ на письмо · {item.target.parent}</p>
+        <p>Один получатель. Без копий и вложений.</p>
+      </div>}
       {item.runId && <a href={'#/processes?run=' + item.runId}>Открыть связанный прогон</a>}
     </header>
     <ol aria-label="Переписка">{item.posts.map(post =>
@@ -128,10 +135,12 @@ function Thread({ row, data }: { row: CommRow; data: CommData }) {
 }
 
 export function Conversations({ data, selected }: { data: CommData; selected?: string }) {
+  const [pinned, pin] = useState<string>()
   if (data.failed) return <div className="inbox-notice">Не удалось загрузить беседы. <Button onClick={data.reload}>Повторить</Button></div>
   if (data.generation === undefined) return <p className="inbox-notice">Для просмотра бесед войдите в учебный профиль.</p>
   const rows = data.rows
-  const current = selected ? rows.find(r => r.id === selected) : rows.find(r => r.status === 'draft') ?? rows[0]
+  const active = selected ?? pinned
+  const current = active ? rows.find(r => r.id === active) : rows.find(r => r.status === 'draft') ?? rows[0]
   return <section className="comm-workspace" aria-label="Связь">
     <header><span><MessagesSquare size={22}/>Учебные каналы</span>
       {data.accounts.filter(access => access.purpose === 'personal').map(access => <ConnectionButton key={access.connection} generation={data.generation!} access={access}/>)}</header>
@@ -141,7 +150,8 @@ export function Conversations({ data, selected }: { data: CommData; selected?: s
         <span>{row.author}<small>{channelNames[row.channel]}</small></span><p>{row.excerpt}</p>
         <small>{responseLabels[row.status]}</small>
       </a>)}</nav>
-      {current ? <Thread row={current} data={data}/> : <p className="inbox-notice">Беседа недоступна.</p>}
+      {current ? <div className="comm-selection" onFocusCapture={() => pin(current.id)} onPointerDownCapture={() => pin(current.id)}>
+        <Thread row={current} data={data}/></div> : <p className="inbox-notice">Беседа недоступна.</p>}
     </div> : <p className="inbox-notice">Подключите учебный канал, чтобы разобрать вымышленные сообщения. Все ответы остаются на этом компьютере.</p>}
   </section>
 }

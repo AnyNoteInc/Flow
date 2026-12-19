@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { mrResponses } from './comm-mr';
-import { noticeBot, type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
+import { replyBody, noticeBot, type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
 import { commCommand, commUpdate, type CommChannel, type CommTarget } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
@@ -40,6 +40,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     let after = store.cursor(binding);
     const permission = store.access(binding);
     if (!permission.enabled) throw new Error('Disabled subscription');
+    if (channel === 'mail') transport.mailbox?.();
     const { port, active: current } = open();
     let dirty = false;
     try {
@@ -152,6 +153,8 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
         dispatch(store,current.operation);
         return null;
       }
+      if (current.channel === 'mail' && (input.decision === 'edit' || input.decision === 'approve') &&
+          !replyBody(input.decision === 'edit' ? input.text : current.draft ?? '')) throw new Error('Unexpected header');
       if ((input.decision === 'edit' || input.decision === 'approve') &&
           !mr.valid(user(generation),current,input.decision === 'edit' ? input.text : current.draft))
         throw new Error('Invalid draft reference');

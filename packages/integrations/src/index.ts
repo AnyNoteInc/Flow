@@ -10,3 +10,4 @@ export * from './mattermost.js';
 export * from './local-network.js';
 export * from './local-dispatch.js';
 export * from './letters.js';
+export * from './local-mail.js';

@@ -155,6 +155,10 @@ testProfiles('two n8n approvals per mail batch preserve exact EML, use the lesso
     assert.deepEqual(await readdir(box('inbox')), ['m05.eml']);
     assert.deepEqual(await readFile(box('inbox', 'm05.eml')), attachment);
     assert.equal(await readFile(file, 'utf8'), markdown);
+    assert.equal((await page.evaluate(s => window.flow.comms.list(s),session)).rows.length,0);
+    await assert.rejects(page.evaluate(input => window.flow.inbox.decideMessage(input), { ...session,
+      input: { id: edited.id, version: edited.version, digest: edited.digest, decision: 'approve' } }));
+    await assert.rejects(access(join(home,'state/comm-mail-outbox')), { code: 'ENOENT' });
   }));
 
 

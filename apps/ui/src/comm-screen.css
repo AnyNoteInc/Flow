@@ -50,3 +50,7 @@
   .comm-layout > nav { max-height: 230px; overflow: auto; border-right: none; border-bottom: 1px solid var(--border-light); }
   .comm-thread { padding: 16px; }
 }
+
+.comm-envelope { display: grid; gap: 4px; font: var(--body-medium); color: var(--secondary); }
+.comm-envelope strong { color: var(--warning); }
+.comm-envelope p:first-child:has(strong) { background: var(--fill); padding: 12px; border-radius: 12px; }
