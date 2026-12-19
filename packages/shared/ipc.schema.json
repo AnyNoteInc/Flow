@@ -10321,6 +10321,37 @@
             "parameters"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/__schema72"
+            },
+            "name": {
+              "$ref": "#/$defs/__schema102"
+            },
+            "position": {
+              "$ref": "#/$defs/__schema160"
+            },
+            "type": {
+              "type": "string",
+              "const": "approval"
+            },
+            "parameters": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "position",
+            "type",
+            "parameters"
+          ],
+          "additionalProperties": false
         }
       ]
     },

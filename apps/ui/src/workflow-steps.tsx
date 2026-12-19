@@ -1,6 +1,6 @@
 import { Button, Card, Chip, Field } from '@flow/design-system'
 import { connectSteps, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
-import { ArrowUp, Bot, Clock, Trash2 } from './icons'
+import { ArrowUp, Bot, Clock, ShieldCheck, Trash2 } from './icons'
 import { roleNames } from './setting-groups'
 import { channelNames } from './comm-data'
 import { WorkflowCanvas } from './workflow-canvas'
@@ -48,6 +48,16 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
       parameters: { role: 'reviewer', model: 'default', prompt: 'Проверь сводку и сохрани важные детали.' } }
     const shift = (node: GraphNode): GraphNode => ({ ...node, position: [node.position[0] + 250, node.position[1]] })
     change([...nodes.slice(0, at), at === nodes.length ? shift(extra) : extra, ...nodes.slice(at).map(shift)])
+    pick(extra.id)
+  }
+  // Team workflows only: an approval right after the selected agent step.
+  function approve() {
+    if (!step || step.type !== 'agent' || !edit || nodes.length >= 24 || nodes[index + 1]?.type === 'approval') return
+    let n = 1
+    while (nodes.some(node => node.id === 'approval-' + n || node.name === 'Одобрение ' + n)) ++n
+    const extra: GraphNode = { id: 'approval-' + n, name: 'Одобрение ' + n, type: 'approval', position: step.position, parameters: {} }
+    const shift = (node: GraphNode): GraphNode => ({ ...node, position: [node.position[0] + 250, node.position[1]] })
+    change([...nodes.slice(0, index + 1), shift(extra), ...nodes.slice(index + 1).map(shift)])
     pick(extra.id)
   }
   const move = (id: string, x: number, y: number) => {
@@ -118,6 +128,14 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
           {edit && <Button variant="text" onClick={()=>{change(nodes.slice(0,2));pick(nodes[1]!.id)}}>
             <Trash2 size={18}/>Убрать ожидание и напоминание</Button>}
         </>}
+        {step.type === 'approval' && <>
+          <p>Прогон на сервере команды остановится, пока владелец процесса не примет решение во «Входящих». Карточка покажет отчёт предыдущего шага.</p>
+          <p>Если решение «Отклонить», прогон закончится на этом шаге.</p>
+          {edit && <Button variant="text" onClick={() => {
+            change(nodes.filter(node => node.id !== step.id))
+            pick(nodes[index - 1]!.id)
+          }}><Trash2 size={18} />Удалить одобрение</Button>}
+        </>}
         {step.type === 'wait' && <>
           <p>GitLab · {step.parameters.target} · Новый комментарий другого участника</p>
           <label>Срок в минутах<Field type="number" min={1} max={525600} readOnly={!edit} value={step.parameters.timeoutMinutes || ''}
@@ -129,6 +147,8 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
           }}><Trash2 size={18} />Удалить ожидание</Button>}
         </>}
         {edit && !messaging && <Button variant="tonal" disabled={nodes.length >= 24} onClick={() => insert()}><Bot size={20} />Добавить проверку</Button>}
+        {edit && graph.deployment === 'team' && step.type === 'agent' && <Button variant="tonal"
+          disabled={nodes.length >= 24 || nodes[index + 1]?.type === 'approval'} onClick={approve}><ShieldCheck size={18} />Добавить одобрение</Button>}
         {edit && !messaging && !waiting && nodes.at(-1)?.type === 'draft' && <Button variant="tonal"
           disabled={nodes.length >= 24 || nodes.some(node => node.id === 'response' || node.name === 'Ожидание ответа')}
           onClick={() => insert(true)}><Clock size={18} />Добавить ожидание ответа</Button>}

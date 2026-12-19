@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import type { TeamStore } from '@flow/db';
-import { executionId, nodeRequest, nodeResult, type NodeResult } from '@flow/shared';
+import { executionId, nodeRequest, nodeResult, type NodeRequest, type NodeResult } from '@flow/shared';
 import type { AgentPool } from './agents.js';
+import { runAgeMs, type TeamInboxService } from './inbox.js';
+import type { Sealer } from './seal.js';
 import type { TeamLogger } from './server.js';
 
 interface EngineApi { request(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, data?: unknown): Promise<unknown> }
@@ -23,8 +25,6 @@ const accepted = z.object({ executionId: numeric.pipe(executionId) });
 const webhookPath = z.string().regex(/^flow-graph-[0-9a-f-]{36}$/);
 /** A run lives as long as n8n keeps its execution (EXECUTIONS_DATA_MAX_AGE on the stand is 7 days). */
 export const runRetentionMs = 7 * 86_400_000;
-/** A step may arrive only while its run is young; an agent step never waits a day. */
-const runAgeMs = 86_400_000;
 
 /**
  * Runs of team workflows. The core starts a run in the applied copy and binds it to the
@@ -35,7 +35,7 @@ const runAgeMs = 86_400_000;
  * one thread; a repeated call is refused.
  */
 export function teamRuns(options: { store: TeamStore; api: EngineApi; origin: string; agents: AgentPool; logger: TeamLogger;
-  transport?: typeof fetch; stepMs?: number; now?: () => number }) {
+  inbox?: TeamInboxService; sealer?: Sealer; transport?: typeof fetch; stepMs?: number; now?: () => number }) {
   const { store, api, agents, logger } = options;
   const transport = options.transport ?? fetch;
   const stepMs = options.stepMs ?? 100_000;
@@ -89,24 +89,69 @@ export function teamRuns(options: { store: TeamStore; api: EngineApi; origin: st
     }
   }
 
-  async function step(input: unknown, signal: AbortSignal): Promise<NodeResult> {
-    const request = nodeRequest.parse(input);
-    // TODO(S5-08): approval and permission steps; other steps need repositories (open question 5).
-    if (request.kind !== 'agent' || !request.nodeId) throw new StepError(501, 'Step not available on the server');
+  /** The run as the core knows it, bound to this execution, which n8n confirms is still running in the copy. */
+  async function current(request: NodeRequest, signal: AbortSignal) {
     const run = await bound(request.runId, signal);
     if (run.executionId !== request.executionId) throw new StepError(409, 'Another execution holds the run');
-    // n8n vouches that the execution still runs in the run's copy.
     const found = execution.parse(await api.request('GET', 'executions/' + engineId.parse(request.executionId)));
     if (found.id !== request.executionId || found.workflowId !== run.engineId || !['new', 'running'].includes(found.status))
       throw new StepError(409, 'The execution is not running in this copy');
     const publication = applied(run.workflowId);
     if (!publication || publication.engineId !== run.engineId || publication.version.revision !== run.revision)
       throw new StepError(409, 'The copy changed during the run');
-    const { graph } = publication.version;
+    return { run, graph: publication.version.graph };
+  }
+
+  /**
+   * The approval node stops after an agent step: the card shows that step's report, and the
+   * sealed resume address lets the core continue the execution after the decision. The node
+   * names no step, so the core takes the first approval whose agent step has finished.
+   */
+  async function approval(request: NodeRequest, signal: AbortSignal): Promise<NodeResult> {
+    if (!options.inbox || !options.sealer) throw new StepError(501, 'Approvals are not configured');
+    const { run, graph } = await current(request, signal);
+    if (!request.resumeUrl || !options.inbox.resumeAddress(request.resumeUrl, run.executionId))
+      throw new StepError(409, 'Unexpected resume address');
+    const index = graph.nodes.findIndex((node, i) => node.type === 'approval' && !store.inbox.forStep(run.runId, node.id) &&
+      store.step(run.runId, graph.nodes[i - 1]!.id)?.state === 'done');
+    const node = graph.nodes[index];
+    const before = graph.nodes[index - 1];
+    const report = before && store.step(run.runId, before.id)?.report;
+    if (!node || !before || !report) throw new StepError(409, 'No approval is due');
+    const card = store.inbox.create({ runId: run.runId, nodeId: node.id, title: graph.name,
+      content: { kind: 'report', workflow: graph.id, step: before.name, report }, resumeCipher: options.sealer.seal(request.resumeUrl, run.runId) });
+    options.inbox.changed();
+    logger.log('info', 'team.inbox.created', 'Карточка ждёт решения во «Входящих» команды', { source: 'team-server',
+      data: { run: run.runId, card: card.id, node: node.id, sequence: card.sequence } });
+    return nodeResult.parse({ runId: run.runId, outcome: 'next' });
+  }
+
+  /** After the resume, the decision node learns the outcome once: approved continues, rejected ends the run. */
+  async function decision(request: NodeRequest, signal: AbortSignal): Promise<NodeResult> {
+    const { run, graph } = await current(request, signal);
+    for (const node of graph.nodes) {
+      if (node.type !== 'approval') continue;
+      const outcome = store.inbox.readDecision(run.runId, node.id);
+      if (outcome) {
+        logger.log('info', 'team.run.decision', 'Решение передано прогону', { source: 'team-server', data: { run: run.runId, node: node.id, outcome } });
+        return nodeResult.parse({ runId: run.runId, outcome });
+      }
+    }
+    throw new StepError(409, 'No decision is due');
+  }
+
+  async function step(input: unknown, signal: AbortSignal): Promise<NodeResult> {
+    const request = nodeRequest.parse(input);
+    if (request.kind === 'approval' && !request.nodeId) return approval(request, signal);
+    if (request.kind === 'decision' && !request.nodeId) return decision(request, signal);
+    // Other steps need repositories (open question 5) or the team's channels; none runs here yet.
+    if (request.kind !== 'agent' || !request.nodeId) throw new StepError(501, 'Step not available on the server');
+    const { run, graph } = await current(request, signal);
     const node = graph.nodes.find(item => item.id === request.nodeId);
     if (node?.type !== 'agent') throw new StepError(404, 'Unknown step');
     if (!store.claimStep(run.runId, node.id)) throw new StepError(409, 'The step already ran');
     let state: 'done' | 'failed' = 'failed';
+    let report: string | undefined;
     try {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(stepMs)]);
       const result = await agents.thread({ runId: run.runId, executionId: request.executionId }, {
@@ -117,9 +162,10 @@ export function teamRuns(options: { store: TeamStore; api: EngineApi; origin: st
         data: { run: run.runId, node: node.id, host: result.host, outcome: result.outcome } });
       if (result.outcome !== 'done' || !result.report) throw new StepError(502, 'The agent did not finish');
       state = 'done';
+      report = result.report;
       return nodeResult.parse({ runId: run.runId, outcome: 'next', report: result.report });
     } finally {
-      store.finishStep(run.runId, node.id, state);
+      store.finishStep(run.runId, node.id, state, report);
     }
   }
 

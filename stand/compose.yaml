@@ -38,6 +38,8 @@ x-n8n: &n8n
     QUEUE_HEALTH_CHECK_ACTIVE: "true"
     OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS: "true"
     N8N_DISABLE_UI: "true"
+    # $execution.resumeUrl names n8n-main on the internal network: only the team core resumes a waiting run.
+    WEBHOOK_URL: http://n8n-main:5678/
     N8N_DIAGNOSTICS_ENABLED: "false"
     N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
     N8N_TEMPLATES_ENABLED: "false"

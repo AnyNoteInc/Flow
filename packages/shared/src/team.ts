@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { secretRef } from './files.ts';
-import { decision, executionId, inboxItem, runId, runSummary, slotCount } from './ipc.ts';
+import { executionId, inboxSnapshot, runId, runSummary, slotCount } from './ipc.ts';
 import { routedEvent } from './routing.ts';
-import { graphRevision, plainInstruction, projectName, referenceName, sourceKind, versionedWorkflow } from './workflows.ts';
+import { digest, graphRevision, plainInstruction, projectName, referenceName, sourceKind, versionedWorkflow } from './workflows.ts';
 
 // Team mode (S5-01): a headless team core, n8n in queue mode, a relay and agent hosts.
 // These are wire schemas only. Each side validates what it receives.
@@ -203,9 +203,22 @@ export type AgentHostStatus = z.infer<typeof agentHostStatus>;
 // What the desktop shows for the team: runs and approval cards that live on the team core.
 export const runLocation = z.enum(['local', 'team']);
 export const teamRunSummary = runSummary.safeExtend({ location: z.literal('team'), host: agentHostId.nullable() });
-export const teamInboxItem = inboxItem.extend({ location: z.literal('team'), server: uuid, sequence: z.int().positive() });
-/** The same revision check as a local decision, addressed to one team server. */
-export const teamDecision = z.strictObject({ server: uuid, decision });
+/** What a team approval shows: the report of the agent step before it, as data (S5-08). */
+export const teamApprovalContent = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('report'), workflow: z.string().min(1).max(64), step: z.string().min(1).max(100), report: z.string().min(1).max(4096) }),
+]);
+/**
+ * A card of the team inbox. The sequence grows with every change of the card on the server,
+ * so a desktop that follows the cursor sees each card once and then its later states.
+ */
+export const teamInboxItem = inboxSnapshot.extend({
+  content: teamApprovalContent, digest, location: z.literal('team'), server: uuid, sequence: z.int().positive(),
+});
+/** The same revision check as a local decision, addressed to one team server. A team card is approved or rejected. */
+export const teamDecision = z.strictObject({
+  server: uuid,
+  decision: z.strictObject({ id: runId, version: z.int().positive(), digest, decision: z.enum(['approve', 'reject']) }),
+});
 export const teamInboxPage = z.strictObject({ items: z.array(teamInboxItem).max(50), next: counter, more: z.boolean() })
   .refine(page => page.items.every((item, i) => i === 0 || item.sequence > page.items[i - 1]!.sequence), 'Unordered page')
   .refine(page => page.items.length === 0 || page.next === page.items.at(-1)!.sequence, 'Cursor must follow the last card');
@@ -213,6 +226,7 @@ export type TeamRunSummary = z.infer<typeof teamRunSummary>;
 export type TeamInboxItem = z.infer<typeof teamInboxItem>;
 export type TeamDecision = z.infer<typeof teamDecision>;
 export type TeamInboxPage = z.infer<typeof teamInboxPage>;
+export type TeamApprovalContent = z.infer<typeof teamApprovalContent>;
 
 // Publication to the team server: after the inbox approval the desktop core sends the
 // approved copy. The server keeps it and deploys it into n8n; the source of truth stays
@@ -247,9 +261,12 @@ export const teamServerConfig = z.strictObject({
     insecureInternal: z.literal(true).optional() })
     .refine(bridge => bridge.host === '127.0.0.1' || bridge.insecureInternal, 'Plain HTTP beyond loopback needs an internal network')
     .refine(bridge => bridge.host !== '0.0.0.0', 'Bind the bridge to the internal address').optional(),
+  /** Seals n8n resume addresses of waiting approvals in team.db (S5-08); required with the bridge. */
+  stateKey: secretRef.optional(),
   agentHosts: z.array(z.strictObject({ id: agentHostId, origin: internalOrigin, token: secretRef, insecureInternal: z.literal(true).optional() })
     .refine(host => host.origin.startsWith('https:') || /^http:\/\/127\.0\.0\.1(?::\d+)?$/.test(host.origin) || host.insecureInternal,
       'Plain HTTP to an agent host needs an internal network')).max(16)
     .refine(hosts => new Set(hosts.map(host => host.id)).size === hosts.length, 'Duplicate agent host').optional(),
-}).refine(config => config.tls !== null || config.listen.host === '127.0.0.1', 'Without TLS the team server listens on loopback only');
+}).refine(config => config.tls !== null || config.listen.host === '127.0.0.1', 'Without TLS the team server listens on loopback only')
+  .refine(config => !config.bridge || config.stateKey, 'The node bridge needs a state key for approvals');
 export type TeamServerConfig = z.infer<typeof teamServerConfig>;

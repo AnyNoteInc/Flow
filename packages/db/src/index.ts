@@ -14,6 +14,7 @@ import { createInboxStore } from './inbox.js';
 import { commandStore } from './commands.js';
 import { toolActions } from './tool-actions.js';
 import { teamPackages } from './packages.js';
+import { teamCards } from './team-cards.js';
 import { confirmations } from './confirmations.js';
 import { repositoryStore } from './repositories.js';
 import { accessStore } from './access.js';
@@ -167,6 +168,7 @@ export async function openStorage(home: string, options: DatabaseOptions & {
       },
       toolActions: toolActions(flow, mode),
       packages: (owner: string) => teamPackages(flow, mode, owner),
+      teamCards: teamCards(flow),
       confirmations: (owner: string, kind: Parameters<typeof confirmations>[3], context?: string) => confirmations(flow, mode, owner, kind, context),
       comms: (owner: string) => correspondence(flow, mode, owner),
       mail: mailReviews(flow, runs), memory: processMemoryStore(flow, mode), chats: conversationStore(flow, mode),
@@ -210,3 +212,5 @@ export type Storage = Awaited<ReturnType<typeof openStorage>>;
 export { retainedActivity, type RetainedActivity } from './activity.js';
 export { openRelayQueue, type RelayQueue, type AppendResult } from './relay.js';
 export { openTeamStore, type TeamStore, type TeamDevice, type TeamPublicationRow, type PublicationStage, type TeamRun } from './team.js';
+export { type TeamInbox } from './team-inbox.js';
+export { teamCardDigest, TeamCursorChanged, type TeamCards } from './team-cards.js';

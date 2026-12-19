@@ -82,6 +82,8 @@ export const graphNode = z.discriminatedUnion('type', [
   z.strictObject({...common,type:z.literal('awaitReply'),parameters:z.strictObject({
     timeoutSeconds:z.int().positive().max(31_536_000),
   })}),
+  /** Team workflows only (S5-08): the run stops until a person decides in the team inbox. */
+  z.strictObject({ ...common, type: z.literal('approval'), parameters: z.strictObject({}) }),
 ]);
 export type GraphNode = z.infer<typeof graphNode>;
 const link = z.strictObject({ node: label, type: z.literal('main'), index: z.literal(0) });
@@ -111,6 +113,10 @@ export const workflowDocument = z.strictObject({
         nodes[3].parameters.channel!==graph.trigger.source)) return false;
   }
   if (!nodes.some(node => node.type === 'agent') || nodes.filter(n => n.type === 'wait').length > 1) return false;
+  // An approval stops a team run after an agent step, and shows that step's report. The Solo
+  // sidecar has no team inbox, so a local workflow cannot contain one.
+  if (nodes.some((node, i) => node.type === 'approval' && (graph.deployment !== 'team' || nodes[i - 1]?.type !== 'agent')))
+    return false;
   return nodes.every((node, i) => {
     if ((node.type === 'draft' && i !== nodes.length - 1) || (node.type === 'collect' && i !== 0)) return false;
     const next = nodes[i + 1];

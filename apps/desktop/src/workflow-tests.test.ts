@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { graphOperation, summaryGraph, type GraphAgentTask, type NodeRequest } from '@flow/shared';
+import { connectSteps, graphOperation, summaryGraph, workflowDocument, type GraphAgentTask, type NodeRequest } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { publicationService } from './publication';
 import { summaryFixture, testedProfiles } from './summary';
@@ -32,6 +32,21 @@ it('binds every step to one active execution, graph, version and node', async ()
   const stale = testPlan(input, { ...version, revision: 3, graph }, agent, new AbortController().signal);
   stale.bind({ request: async () => { throw new Error(); } }, 'demo');
   await expect(stale.perform(request(0))).rejects.toThrow('unexpectedStep');
+});
+
+it('passes a team approval in the test on recorded data without a lab step for it', async () => {
+  const { draftGraph } = await import('@flow/engine');
+  const nodes = [...graph.nodes.slice(0, 2), { id: 'approval-1', name: 'Одобрение 1', type: 'approval' as const, position: [500, 0] as [number, number],
+    parameters: {} }, graph.nodes[2]!];
+  const team = workflowDocument.parse({ ...graph, deployment: 'team', nodes, connections: connectSteps(nodes) });
+  expect(summaryFixture('b'.repeat(64)).validate(team)).toMatchObject({ ok: true });
+  expect(draftGraph(team).nodes.map(node => node.type)).not.toContain('CUSTOM.flowApproval');
+  const value = testPlan(input, { ...version, graph: team }, agent, new AbortController().signal);
+  value.bind({ request: async () => ({ id: '2', status: 'running', workflowId: 'demo' }) }, 'demo');
+  await value.perform(request(0));
+  await value.perform(request(1));
+  await value.perform(request(2));
+  expect(value.finish('2')).toMatchObject({ steps: ['source', 'analyst', 'approval-1', 'message'], summary: '3 ошибки' });
 });
 
 it.each([request(1), { ...request(0), kind: 'compose' as const }, { ...request(0), runId: randomUUID() },

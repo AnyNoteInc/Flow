@@ -58,10 +58,18 @@ export async function withLab<T>(runtime: Runtime, root: string, signal: AbortSi
 // Project a strict domain graph into a fresh execution plan. No names, expressions,
 // secrets, instructions, URLs or credential references become executable n8n input.
 export function graphNodes(value: WorkflowDocument, preview = false) {
-  return workflowDocument.parse(value).nodes.map((step, index) => ({
-    id: step.id, name: 'Step ' + (index + 1), type: step.type==='communicate' ? 'CUSTOM.flowMessage' : graphOperation(step) === 'wait' ? 'CUSTOM.flowWait' : 'CUSTOM.flowStep', typeVersion: 1,
+  // A team approval becomes two n8n nodes: the wait for the team inbox and the step that
+  // reads the decision. Only the approved branch continues; a rejection ends the execution.
+  // A local test has no team inbox: there the approval is left out and the plan records it.
+  return workflowDocument.parse(value).nodes.flatMap(step => step.type === 'approval' ? preview ? [] : [
+    { id: step.id, type: 'CUSTOM.flowApproval', position: step.position, parameters: { operation: 'approval' } },
+    { id: step.id + '-decision', type: 'CUSTOM.flowStep', position: [step.position[0] + 120, step.position[1]] as [number, number],
+      parameters: { operation: 'decision' } },
+  ] : [{
+    id: step.id, type: step.type==='communicate' ? 'CUSTOM.flowMessage' : graphOperation(step) === 'wait' ? 'CUSTOM.flowWait' : 'CUSTOM.flowStep',
     position: step.position, parameters: { operation: preview && (graphOperation(step) === 'wait' || step.type === 'communicate') ? 'preview' : graphOperation(step) },
-  }));
+  }]).map((node, index) => ({ id: node.id, name: 'Step ' + (index + 1), type: node.type, typeVersion: 1,
+    position: node.position, parameters: node.parameters }));
 }
 export function linearConnections(nodes: { name: string; type: string }[]) {
   return Object.fromEntries(nodes.slice(1).map((next, i) => {

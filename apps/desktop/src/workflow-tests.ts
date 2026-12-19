@@ -34,6 +34,11 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
   let failure: TestFailure | undefined;
   const delivery = document.graph.nodes.some(node=>node.type==='communicate') ? communicationPlan(document.graph,agent,presets,redactor) : undefined;
   const summary = localSummary(agent, undefined, presets);
+  // A team approval waits for a person on the server. The test on recorded data has no
+  // team inbox: the lab graph leaves the approval out and the plan records it as passed.
+  const passApprovals = () => {
+    while (steps.length && document.graph.nodes[steps.length]?.type === 'approval') steps.push(document.graph.nodes[steps.length]!.id);
+  };
   const perform: PerformStep = async (request, transport) => {
     const cancellation = transport ? AbortSignal.any([signal, transport]) : signal;
     if (running || failure || !engine || input.id !== document.graph.id || request.runId !== input.testId ||
@@ -44,6 +49,7 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
     running = true;
     try {
       cancellation.throwIfAborted();
+      passApprovals();
       const node = expectedNode(document, input.version, steps.length, request);
       const previous = document.graph.nodes[steps.length - 1];
       const preview = previous?.type==='wait' || previous?.type==='awaitReply';
@@ -69,6 +75,7 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
     },
     finish(id: string) {
       if (failure) throw failure;
+      if (!running) passApprovals();
       if (id !== execution || running || steps.length !== document.graph.nodes.length) throw new TestFailure('unexpectedStep');
       return { executionId: id, steps, ...(delivery ?? summary).result() };
     },

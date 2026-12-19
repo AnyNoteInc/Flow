@@ -101,3 +101,57 @@ it('binds a dispatched run to the first execution that reports for it', () => {
   expect(store.pruneRuns(7 * 86_400_000)).toBe(2);
   expect(store.run(runId)).toBeUndefined();
 });
+
+it('keeps team cards behind one cursor and accepts one decision of the owner on the shown version', () => {
+  const { device } = store.enroll(store.issueCode(user, 24), 'Desk')!;
+  const graph = { ...summaryGraph('team-card', 'billing', 'billing'), deployment: 'team' as const };
+  store.savePublication({ version: { revision: 1, digest: 'a'.repeat(64), graph }, card: { id: '0b0f6c4e-2a7e-4f43-8f5e-7f3f0c9d1a24', digest: 'b'.repeat(64) },
+    action: 'publish', stage: 'applied', engineId: 'n8n-2', deviceId: device.id, owner: user.id });
+  const runId = '6e0c1d2f-8a2b-4c7f-9d3e-4f5a6b7c8d9e';
+  store.addRun({ runId, workflowId: 'team-card', revision: 1, engineId: 'n8n-2' });
+  const content = { kind: 'report' as const, workflow: 'team-card', step: 'Сводка Codex', report: 'Две ошибки повторяют сбой оплаты.' };
+  const card = store.inbox.create({ runId, nodeId: 'approval-1', title: 'Утренняя сводка', content, resumeCipher: 'sealed' });
+  expect(card).toMatchObject({ status: 'pending', version: 1, sequence: 1, location: 'team', server: store.server, content });
+  expect(() => store.inbox.create({ runId, nodeId: 'approval-1', title: 'x', content, resumeCipher: 'sealed' })).toThrow();
+  expect(store.inbox.page(user.id, 0, 50).map(item => item.id)).toEqual([card.id]);
+  expect(store.inbox.page(user.id, 1, 50)).toEqual([]);
+  expect(store.inbox.page('someone-else', 0, 50)).toEqual([]);
+  const base = { id: card.id, version: 1, digest: card.digest, decision: 'approve' as const, user: user.id, device: device.id, startedAfter: 0 };
+  expect(store.inbox.access(card.id, 'someone-else')).toBeUndefined();
+  expect(store.inbox.access(card.id, user.id)).toMatchObject({ status: 'started', executionId: null });
+  // A run older than the decision window is stale.
+  expect(store.inbox.decide({ ...base, startedAfter: Date.now() + 86_400_000 })).toEqual({ ok: false, reason: 'stale' });
+  expect(store.inbox.decide({ ...base, user: 'someone-else' })).toEqual({ ok: false, reason: 'unknown' });
+  expect(store.inbox.decide({ ...base, digest: 'f'.repeat(64) })).toEqual({ ok: false, reason: 'stale' });
+  expect(store.inbox.decide({ ...base, version: 2 })).toEqual({ ok: false, reason: 'stale' });
+  expect(store.inbox.readDecision(runId, 'approval-1')).toBeUndefined();
+  const decided = store.inbox.decide(base);
+  expect(decided).toMatchObject({ ok: true, card: { status: 'approved', version: 2, sequence: 2 } });
+  expect(store.inbox.decide(base)).toEqual({ ok: false, reason: 'stale' });
+  expect(store.inbox.decide({ ...base, decision: 'reject' })).toEqual({ ok: false, reason: 'stale' });
+  expect(store.inbox.page(user.id, 1, 50)).toEqual([expect.objectContaining({ id: card.id, status: 'approved', sequence: 2 })]);
+  expect(store.inbox.unresumed()).toEqual([{ id: card.id, runId, cipher: 'sealed' }]);
+  expect(store.inbox.resumeFailed(card.id)).toBe(1);
+  expect(store.inbox.resumeFailed(card.id)).toBe(2);
+  // The decision step reads the outcome once; reading it proves the resume and drops the address.
+  expect(store.inbox.readDecision(runId, 'approval-1')).toBe('approved');
+  expect(store.inbox.unresumed()).toEqual([]);
+  expect(store.inbox.readDecision(runId, 'approval-1')).toBeUndefined();
+  expect(store.inbox.expire(card.id)).toBeUndefined();
+  expect(store.inbox.head()).toBe(2);
+
+  // A card whose run can no longer continue expires with a new sequence and no address.
+  const other = '7f1d2e3c-9b8a-4d6c-8e5f-1a2b3c4d5e6f';
+  store.addRun({ runId: other, workflowId: 'team-card', revision: 1, engineId: 'n8n-2' });
+  const lost = store.inbox.create({ runId: other, nodeId: 'approval-1', title: 'Утренняя сводка', content, resumeCipher: 'sealed' });
+  expect(store.inbox.decide({ ...base, id: lost.id, digest: lost.digest })).toMatchObject({ ok: true });
+  expect(store.inbox.expire(lost.id)).toMatchObject({ status: 'expired', version: 3, sequence: 5 });
+  expect(store.inbox.expire(lost.id)).toBeUndefined();
+  expect(store.inbox.unresumed()).toEqual([]);
+  expect(store.inbox.readDecision(other, 'approval-1')).toBeUndefined();
+  expect(store.inbox.head()).toBe(5);
+  store.close();
+  expect(readFileSync(join(root, 'state', 'team.db')).toString('latin1')).not.toContain('signature=');
+  store = open();
+  expect(store.inbox.get(card.id)?.digest).toBe(decided.ok ? decided.card.digest : '');
+});

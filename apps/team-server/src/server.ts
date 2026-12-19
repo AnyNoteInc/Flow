@@ -5,7 +5,8 @@ import { createServer as createHttpServer, type IncomingMessage, type ServerResp
 import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import type { TeamDevice, TeamStore } from '@flow/db';
-import { teamEnrollRequest, teamProtocolVersion, teamServerConfig, type TeamServerConfig } from '@flow/shared';
+import { teamDecision, teamEnrollRequest, teamInboxPage, teamProtocolVersion, teamServerConfig, type TeamServerConfig } from '@flow/shared';
+import type { TeamInboxService } from './inbox.js';
 import { PublicationError, type Publications } from './publications.js';
 
 export interface TeamLogger {
@@ -15,6 +16,7 @@ interface Options {
   config: TeamServerConfig;
   store: TeamStore;
   publications: Publications;
+  inbox?: TeamInboxService;
   logger: TeamLogger;
   version: string;
   now?: () => number;
@@ -28,6 +30,10 @@ const bodyLimit = 256 * 1024;
 const enrollPerMinute = 10;
 const connectionsPerAddress = 32;
 const requestTimeout = 15_000;
+// A long poll waits up to 25 s after the request arrived (requestTimeout covers only receiving it); two per device.
+const longPollSeconds = 25;
+const pollsPerDevice = 2;
+const pageSize = 50;
 
 async function privateKey(path: string) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -63,6 +69,7 @@ export async function startTeamServer(options: Options) {
   const tls = config.tls && { cert: await readFile(config.tls.cert), key: await privateKey(config.tls.key) };
 
   const windows = new Map<string, { start: number; count: number }>();
+  const polls = new Map<string, number>();
   function count(key: string) {
     const time = now();
     // Forget old windows so many source addresses cannot grow the map without bound.
@@ -118,6 +125,51 @@ export async function startTeamServer(options: Options) {
           data: { reason: error.message, ...(error.detail ? { cause: error.detail } : {}), device: device.id } });
         throw new HttpError(error.status);
       }
+    }
+    if (req.method === 'GET' && url.pathname === '/v1/inbox') {
+      if (!options.inbox) throw new HttpError(404);
+      const after = Number(url.searchParams.get('after') ?? '0');
+      const wait = Number(url.searchParams.get('wait') ?? '0');
+      if (!Number.isSafeInteger(after) || after < 0 || !Number.isInteger(wait) || wait < 0 || wait > longPollSeconds) throw new HttpError(400);
+      let items = store.inbox.page(device.user.id, after, pageSize);
+      if (!items.length && wait) {
+        const open = (polls.get(device.id) ?? 0) + 1;
+        if (open > pollsPerDevice) throw new HttpError(429);
+        polls.set(device.id, open);
+        const left = new AbortController();
+        res.once('close', () => left.abort());
+        try { await options.inbox.wait(wait * 1000, left.signal); } finally {
+          const rest = (polls.get(device.id) ?? 1) - 1;
+          if (rest) polls.set(device.id, rest); else polls.delete(device.id);
+        }
+        // A device revoked during the wait gets nothing that appeared meanwhile.
+        if (authenticate(req).id !== device.id) throw new HttpError(401);
+        items = store.inbox.page(device.user.id, after, pageSize);
+      }
+      return send(res, 200, teamInboxPage.parse({ items, next: items.at(-1)?.sequence ?? after, more: items.length === pageSize }));
+    }
+    if (route === 'POST /v1/inbox/decisions') {
+      if (!options.inbox) throw new HttpError(404);
+      const command = teamDecision.safeParse(await json(req));
+      if (!command.success) throw new HttpError(400);
+      // A decision addressed to another server is refused, never applied here.
+      if (command.data.server !== store.server) throw new HttpError(409);
+      // The run must still wait in n8n: a card of an ended or aged run expires instead.
+      const state = await options.inbox.check(command.data.decision.id, device.user.id);
+      if (state === 'unavailable') throw new HttpError(503);
+      const result = state === undefined ? { ok: false as const, reason: 'unknown' as const } : state === 'stale' ? { ok: false as const, reason: 'stale' as const } :
+        store.inbox.decide({ ...command.data.decision, user: device.user.id, device: device.id, startedAfter: options.inbox.startedAfter() });
+      if (!result.ok) {
+        logger.log('warn', 'team.inbox.refused', 'Решение не принято', { source: 'team-server',
+          data: { card: command.data.decision.id, reason: result.reason, device: device.id } });
+        throw new HttpError(result.reason === 'unknown' ? 404 : 409);
+      }
+      const card = result.card;
+      logger.log('info', 'team.inbox.decided', 'Решение по карточке команды', { source: 'team-server',
+        data: { card: card.id, run: card.runId, status: card.status, version: card.version, device: device.id } });
+      options.inbox.changed();
+      void options.inbox.resume();
+      return send(res, 200, card);
     }
     const status = /^GET \/v1\/publications\/([a-z][a-z0-9-]{0,39})$/.exec(route);
     if (status) {

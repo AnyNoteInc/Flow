@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import type Database from 'better-sqlite3';
 import { deviceToken, enrollmentCode, graphRevision, versionedWorkflow, type GraphRevision, type VersionedWorkflow } from '@flow/shared';
 import { checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
+import { openTeamInbox } from './team-inbox.js';
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -74,8 +75,10 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
   const pruneRuns = db.prepare<[number]>('DELETE FROM team_runs WHERE created_at < ?');
   const claimStep = db.prepare<[string, string, number]>(`INSERT INTO team_run_steps (run_id, node_id, state, updated_at) VALUES (?, ?, 'running', ?)
     ON CONFLICT (run_id, node_id) DO UPDATE SET state = 'running', updated_at = excluded.updated_at WHERE team_run_steps.state = 'failed'`);
-  const finishStep = db.prepare<[string, number, string, string]>(
-    "UPDATE team_run_steps SET state = ?, updated_at = ? WHERE run_id = ? AND node_id = ? AND state = 'running'");
+  const finishStep = db.prepare<[string, string | null, number, string, string]>(
+    "UPDATE team_run_steps SET state = ?, report = ?, updated_at = ? WHERE run_id = ? AND node_id = ? AND state = 'running'");
+  const stepRow = db.prepare<[string, string], { state: 'running' | 'done' | 'failed'; report: string | null }>(
+    'SELECT state, report FROM team_run_steps WHERE run_id = ? AND node_id = ?');
   const resetSteps = db.prepare<[number]>("UPDATE team_run_steps SET state = 'failed', updated_at = ? WHERE state = 'running'");
 
   function row(id: string): TeamPublicationRow | undefined {
@@ -151,7 +154,11 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
     pruneRuns: (olderThanMs: number) => pruneRuns.run(now() - olderThanMs).changes,
     /** Claims a step for one thread; a step that failed may run again, a running or finished one may not. */
     claimStep: (runId: string, nodeId: string) => claimStep.run(runId, nodeId, now()).changes === 1,
-    finishStep: (runId: string, nodeId: string, state: 'done' | 'failed') => { finishStep.run(state, now(), runId, nodeId); },
+    finishStep: (runId: string, nodeId: string, state: 'done' | 'failed', report?: string) => {
+      finishStep.run(state, state === 'done' ? report ?? null : null, now(), runId, nodeId);
+    },
+    step: (runId: string, nodeId: string) => stepRow.get(runId, nodeId),
+    inbox: openTeamInbox(db, server, now),
     /** The first execution that reports for a run owns it; any other is refused. */
     bindRun: (runId: string, executionId: string) => bindRun.run(executionId, runId, executionId).changes === 1,
     /** After a crash an attempt in progress is unknown: mark it failed so it can be retried. */

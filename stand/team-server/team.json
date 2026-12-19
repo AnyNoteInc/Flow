@@ -12,6 +12,7 @@
     "apiKey": "${secret:n8n-api}"
   },
   "enrollmentHours": 24,
+  "stateKey": "${secret:team-state-key}",
   "bridge": {
     "host": "10.213.0.10",
     "port": 8789,

@@ -2,13 +2,15 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileSecrets } from '@flow/config';
 import { openTeamStore, type TeamStore } from '@flow/db';
-import { n8nEngine, remoteN8n } from '@flow/engine';
+import { EngineResponseError, n8nEngine, remoteN8n } from '@flow/engine';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { teamServerConfig, type TeamServerConfig } from '@flow/shared';
 import { agentPool } from './agents.js';
 import { startNodeBridge } from './bridge.js';
 import { publications } from './publications.js';
 import { runRetentionMs, teamRuns } from './runs.js';
+import { teamInbox } from './inbox.js';
+import { sealer } from './seal.js';
 import { startTeamServer, type TeamLogger } from './server.js';
 
 export { startTeamServer, type TeamServer, type TeamLogger } from './server.js';
@@ -16,6 +18,8 @@ export { publications, PublicationError, type Publications } from './publication
 export { agentPool, type AgentPool, type AgentHostEndpoint } from './agents.js';
 export { teamRuns, StepError, type TeamRuns } from './runs.js';
 export { startNodeBridge } from './bridge.js';
+export { teamInbox, type TeamInboxService } from './inbox.js';
+export { sealer } from './seal.js';
 
 export const serverVersion = '0.1.0';
 const required = (env: NodeJS.ProcessEnv, name: string) => {
@@ -33,6 +37,20 @@ async function prepare(env: NodeJS.ProcessEnv) {
 async function readConfig(env: NodeJS.ProcessEnv) {
   return teamServerConfig.parse(JSON.parse(await readFile(required(env, 'FLOW_TEAM_CONFIG'), 'utf8')));
 }
+/** The status n8n reports for an execution; undefined when n8n no longer knows it. */
+export function executionStatus(api: Pick<ReturnType<typeof remoteN8n>, 'request'>) {
+  return async (id: string) => {
+    if (!/^[1-9]\d{0,18}$/.test(id)) return undefined;
+    try {
+      const found = await api.request('GET', 'executions/' + id) as { id?: unknown; status?: unknown };
+      return String(found?.id) === id && typeof found.status === 'string' ? found.status : undefined;
+    } catch (error) {
+      if (error instanceof EngineResponseError && error.status === 404) return undefined;
+      throw error;
+    }
+  };
+}
+
 /** n8n and agent machines with their secrets resolved; values only ever go to the redactor. */
 async function connect(env: NodeJS.ProcessEnv, config: TeamServerConfig, store: TeamStore, logger: TeamLogger, protect: (value: string) => void) {
   const secrets = fileSecrets(required(env, 'FLOW_SECRETS'));
@@ -44,11 +62,15 @@ async function connect(env: NodeJS.ProcessEnv, config: TeamServerConfig, store: 
     protect(token);
     return { id: host.id, origin: host.origin, token };
   }));
-  const runs = teamRuns({ store, api, origin: config.n8n.origin, agents: agentPool(hosts, logger), logger });
+  const stateKey = config.stateKey && await secrets.resolve(config.stateKey);
+  if (stateKey) protect(stateKey);
+  const seal = stateKey ? sealer(stateKey) : undefined;
+  const inbox = seal && teamInbox({ store, sealer: seal, origin: config.n8n.origin, logger, execution: executionStatus(api) });
+  const runs = teamRuns({ store, api, origin: config.n8n.origin, agents: agentPool(hosts, logger), logger, inbox, sealer: seal });
   const bridgeToken = config.bridge && await secrets.resolve(config.bridge.token);
   if (bridgeToken !== undefined && bridgeToken.length < 32) throw new Error('The node bridge token is too short');
   if (bridgeToken) protect(bridgeToken);
-  return { api, runs, bridgeToken };
+  return { api, runs, bridgeToken, inbox };
 }
 
 /**
@@ -62,13 +84,20 @@ export async function main(env = process.env) {
   const logger = createSessionLogger(home, { redactor });
   let server;
   let bridge: Awaited<ReturnType<typeof startNodeBridge>> | undefined;
+  let resumer: NodeJS.Timeout | undefined;
   try {
-    const { api, runs, bridgeToken } = await connect(env, config, store, logger, value => redactor.protect(value));
+    const { api, runs, bridgeToken, inbox } = await connect(env, config, store, logger, value => redactor.protect(value));
     const recovered = store.recover();
     store.recoverSteps();
     store.pruneRuns(runRetentionMs);
     if (recovered) logger.log('warn', 'team.publish.interrupted', 'Незавершённые публикации помечены как неудачные', { source: 'team-server', data: { count: recovered } });
-    server = await startTeamServer({ config, store, logger, version: serverVersion, publications: publications({ store, engine: n8nEngine(api), home }) });
+    server = await startTeamServer({ config, store, logger, version: serverVersion, inbox, publications: publications({ store, engine: n8nEngine(api), home }) });
+    // Decisions whose resume did not reach n8n (a restart, n8n busy) are retried until confirmed.
+    if (inbox) {
+      void inbox.resume();
+      resumer = setInterval(() => void inbox.resume(), 10_000);
+      resumer.unref();
+    }
     if (config.bridge && bridgeToken) bridge = await startNodeBridge({ host: config.bridge.host, port: config.bridge.port, token: bridgeToken, runs, logger });
   } catch (error) {
     await server?.close();
@@ -82,6 +111,7 @@ export async function main(env = process.env) {
   const stop = async () => {
     if (stopping) return;
     stopping = true;
+    clearInterval(resumer);
     await bridge?.close();
     await server.close();
     store.close();

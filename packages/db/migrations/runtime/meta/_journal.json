@@ -35,6 +35,7 @@
     { "idx": 30, "version": "6", "when": 1797598200000, "tag": "0030_comm_events", "breakpoints": true },
     { "idx": 31, "version": "6", "when": 1797598300000, "tag": "0031_comm_steps", "breakpoints": true },
     { "idx": 32, "version": "6", "when": 1797598400000, "tag": "0032_comm_waits", "breakpoints": true },
-    { "idx": 33, "version": "6", "when": 1797598500000, "tag": "0033_comm_activity", "breakpoints": true }
+    { "idx": 33, "version": "6", "when": 1797598500000, "tag": "0033_comm_activity", "breakpoints": true },
+    { "idx": 34, "version": "6", "when": 1797598600000, "tag": "0034_team_cards", "breakpoints": true }
   ]
 }

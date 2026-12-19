@@ -6,8 +6,8 @@
 // TODO(open-question-8): the real server replaces colima, the self-signed certificate and file secrets.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { request } from 'node:https';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -85,8 +85,8 @@ function secrets() {
   const tls = certificate();
   const owner = token();
   // The node bridge token is shared by the n8n workers and the team core; the agent host
-  // token by the team core and the agent machine.
-  const team = { 'node-bridge': token(), 'agent-host': token() };
+  // token by the team core and the agent machine. The state key seals resume addresses.
+  const team = { 'node-bridge': token(), 'agent-host': token(), 'team-state-key': token() };
   // n8n gets its own Redis user limited to the BullMQ keys, without administrative commands.
   // The ACL file keeps only the password hash; the plain password is for the health check.
   const hash = createHash('sha256').update(redis).digest('hex');
@@ -282,6 +282,95 @@ async function checkAgents(ca, apiKey) {
     'один слот не превышен, второй прогон ждал, экран без computer use не выдан');
 }
 
+// S5-08: the «Одобрение» step after «Агент» stops the execution on a team card. A desktop that
+// was closed meanwhile gets the card once from its cursor; forged, stale and repeated decisions
+// are refused; the owner's decision resumes the execution in n8n.
+async function checkApprovals(ca, apiKey) {
+  const { graphDigest } = await import(pathToFileURL(join(root, 'packages/config/dist/index.js')).href);
+  const { connectSteps, workflowDocument } = await import(pathToFileURL(join(root, 'packages/shared/dist/index.js')).href);
+  const { openStorage } = await import(pathToFileURL(join(root, 'packages/db/dist/index.js')).href);
+  const device = async name => {
+    const enrolled = await teamCall('/v1/enroll', ca, { protocol: 1, code: enrollCode(name), device: name, platform: 'darwin', appVersion: '0.5.0' });
+    if (enrolled.status !== 200) throw new Error('Team enrollment answered ' + enrolled.status);
+    return JSON.parse(enrolled.body);
+  };
+  const { token, server } = await device('Проверка одобрений');
+  const stranger = (await device('Посторонний')).token;
+  const nodes = [
+    { id: 'summary', name: 'Сводка агента', type: 'agent', position: [0, 0],
+      parameters: { role: 'analyst', model: 'default', prompt: 'Сгруппируй тестовые ошибки и назови самую частую.' } },
+    { id: 'approval-1', name: 'Одобрение 1', type: 'approval', position: [250, 0], parameters: {} },
+  ];
+  const graph = workflowDocument.parse({ schemaVersion: 1, id: 'stand-approval', name: 'Одобрение на стенде', project: 'billing',
+    deployment: 'team', trigger: { kind: 'manual' }, nodes, connections: connectSteps(nodes) });
+  const version = { revision: 1, digest: graphDigest(graph), graph };
+  const card = () => ({ id: randomUUID(), digest: createHash('sha256').update('stand-approval').digest('hex') });
+  const published = await teamCall('/v1/publications', ca, { protocol: 1, card: card(), action: 'publish', version, previous: null }, token);
+  if (published.status !== 200 || JSON.parse(published.body).status !== 'active') throw new Error('Approval workflow publication answered ' + published.status);
+  const run = JSON.parse(teamAdmin('run', 'stand-approval'));
+  const settle = async goal => {
+    const deadline = Date.now() + 90_000;
+    for (;;) {
+      if (Date.now() > deadline) throw new Error('Execution ' + run.executionId + ' did not reach ' + goal);
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      const state = execution(apiKey, run.executionId);
+      if (state.status === goal) return;
+      if (['error', 'crashed', 'canceled'].includes(state.status)) throw new Error('Execution ' + run.executionId + ' ended with ' + state.status);
+    }
+  };
+  await settle('waiting');
+
+  // The desktop opens after the card appeared: its core stores the page and the cursor together.
+  const home = mkdtempSync(join(tmpdir(), 'flow-stand-desktop-'));
+  try {
+    for (const name of ['backups', 'state']) mkdirSync(join(home, name));
+    const open = () => openStorage(home, { mode: 'replay', migrationsFolder: join(root, 'packages/db/migrations') });
+    const pull = async after => {
+      const answer = await teamCall('/v1/inbox?after=' + after, ca, undefined, token);
+      if (answer.status !== 200) throw new Error('Team inbox answered ' + answer.status);
+      return JSON.parse(answer.body);
+    };
+    let db = await open();
+    const page = await pull(db.teamCards.cursor(server));
+    const shown = db.teamCards.accept(server, 0, page).filter(item => item.runId === run.runId);
+    db.close();
+    db = await open();
+    const again = await pull(db.teamCards.cursor(server));
+    const stored = db.teamCards.list(server).filter(item => item.runId === run.runId);
+    db.close();
+    if (shown.length !== 1 || again.items.length || stored.length !== 1) throw new Error('The team card did not arrive exactly once');
+    const item = stored[0];
+    if (item.status !== 'pending' || item.content.kind !== 'report' || item.content.step !== 'Сводка агента')
+      throw new Error('Unexpected team card: ' + JSON.stringify({ status: item.status, kind: item.content.kind }));
+    const strangerPage = JSON.parse((await teamCall('/v1/inbox?after=0', ca, undefined, stranger)).body);
+    if (strangerPage.items.length) throw new Error('Another user sees the team card');
+
+    const decide = (patch, who = token) => teamCall('/v1/inbox/decisions', ca, { server,
+      decision: { id: item.id, version: item.version, digest: item.digest, decision: 'approve', ...patch } }, who);
+    const refused = [
+      (await decide({ digest: 'f'.repeat(64) })).status, (await decide({ version: 2 })).status,
+      (await decide({}, stranger)).status, (await teamCall('/v1/inbox/decisions', ca, { server: randomUUID(),
+        decision: { id: item.id, version: item.version, digest: item.digest, decision: 'approve' } }, token)).status,
+    ];
+    if (refused.join() !== '409,409,404,409') throw new Error('A forged or stale decision was not refused: ' + refused.join());
+    const approved = await decide({});
+    if (approved.status !== 200 || JSON.parse(approved.body).status !== 'approved') throw new Error('The decision answered ' + approved.status);
+    if ((await decide({})).status !== 409) throw new Error('A repeated decision was accepted');
+  } finally { rmSync(home, { recursive: true, force: true }); }
+
+  await settle('success');
+  const core = sessionLog('team-server', '/var/lib/flow-team');
+  if (!core.some(line => line.event === 'team.inbox.resumed' && line.data?.run === run.runId)) throw new Error('The core did not resume the run');
+  if (!core.some(line => line.event === 'team.run.decision' && line.data?.run === run.runId && line.data?.outcome === 'approved'))
+    throw new Error('The decision step did not read the approval');
+  if (JSON.stringify(core).includes('webhook-waiting')) throw new Error('A resume address reached the log');
+  const off = await teamCall('/v1/publications', ca, { protocol: 1, card: card(), action: 'unpublish', version,
+    previous: { revision: 1, digest: version.digest } }, token);
+  if (off.status !== 200) throw new Error('Approval workflow unpublish answered ' + off.status);
+  say('одобрения: прогон остановлен на карточке после шага «Агент», закрытый десктоп получил её один раз, ' +
+    'подменённое, устаревшее, чужое и повторное решения отклонены, одобрение возобновило выполнение в n8n');
+}
+
 function leftovers() {
   const filter = ['--filter', 'label=com.docker.compose.project=flow-stand'];
   return {
@@ -318,6 +407,7 @@ async function up() {
   await check({ ca, core });
   await checkTeam(ca);
   await checkAgents(ca, apiKey);
+  await checkApprovals(ca, apiKey);
   say(`Готово. relay: https://127.0.0.1:${ports.relay}, ядро команды: https://127.0.0.1:${ports.team}. ` +
     'n8n доступен только внутри стенда. Код для устройства: pnpm stand enroll <имя>. Остановка: pnpm stand down');
 }

@@ -36,6 +36,7 @@ import type { CommSession } from './comm-triage';
 import { commService } from './comm-service';
 import { startSources } from './sources';
 import { relaySource } from './relay-source';
+import { teamInbox } from './team-inbox';
 import { keepRunsAwake } from './power';
 import type { Handlers } from './gateway';
 
@@ -363,6 +364,17 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     powerMonitor.on('suspend', relay.suspend);
     powerMonitor.on('resume', relay.resume);
     relay.start();
+  }
+  // Team cards (S5-08). TODO(S5-09): the team server, the transport through the connectors
+  // process with the device token, and the cards in the inbox screen come with the team settings.
+  const teamCards = replay ? teamInbox({ db, target: async () => undefined, logs,
+    notify: item => logs.log('info', 'team.inbox.card', 'Карточка сервера команды', { source: 'team', data: { card: item.id, status: item.status } }),
+    status: online => logs.log(online ? 'info' : 'warn', 'team.inbox.status', online ? 'Сервер команды подключён' : 'Сервер команды недоступен', { source: 'team' }),
+  }) : undefined;
+  if (teamCards) {
+    powerMonitor.on('suspend', teamCards.suspend);
+    powerMonitor.on('resume', teamCards.resume);
+    teamCards.start();
   }
   comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
     { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
@@ -726,6 +738,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         powerMonitor.off('suspend', relay.suspend);
         powerMonitor.off('resume', relay.resume);
         relay.close();
+      }
+      if (teamCards) {
+        powerMonitor.off('suspend', teamCards.suspend);
+        powerMonitor.off('resume', teamCards.resume);
+        teamCards.close();
       }
       const stopping = sources?.close();
       sentry = undefined;

@@ -152,8 +152,10 @@ describe('agent host protocol', () => {
     expect(agentLeaseRequest.safeParse({ protocol: teamProtocolVersion, runId: id(), executionId: '7', screen: false }).success).toBe(true);
     const core = { listen: { host: '127.0.0.1', port: 0 }, tls: null, n8n: { origin: 'http://n8n-main:5678', apiKey: '${secret:n8n-api}' },
       enrollmentHours: 24, bridge: { host: '172.30.0.10', port: 8789, token: '${secret:node-bridge}', insecureInternal: true },
+      stateKey: '${secret:team-state-key}',
       agentHosts: [{ id: 'stand-agent', origin: 'http://agent-host:8790', token: '${secret:agent-host}', insecureInternal: true }] };
     expect(teamServerConfig.safeParse(core).success).toBe(true);
+    expect(teamServerConfig.safeParse({ ...core, stateKey: undefined }).success).toBe(false);
     expect(teamServerConfig.safeParse({ ...core, bridge: { ...core.bridge, insecureInternal: undefined } }).success).toBe(false);
     expect(teamServerConfig.safeParse({ ...core, bridge: { ...core.bridge, host: '0.0.0.0' } }).success).toBe(false);
     expect(teamServerConfig.safeParse({ ...core, agentHosts: [{ ...core.agentHosts[0], insecureInternal: undefined }] }).success).toBe(false);
@@ -168,7 +170,8 @@ describe('team inbox', () => {
   const server = id();
   const card = (sequence: number) => ({
     id: id(), runId: id(), title: 'Повторная оплата', createdAt: now, version: 1, status: 'pending', digest,
-    content: { kind: 'computer', threadId: id(), action: 'Открыть страницу оплаты' }, location: 'team', server, sequence,
+    content: { kind: 'report', workflow: 'stand-agent', step: 'Сводка агента', report: 'Две ошибки повторяют сбой оплаты.' },
+    location: 'team', server, sequence,
   });
   it('pages cards in order and decides with the local revision check', () => {
     expect(teamInboxPage.safeParse({ items: [card(1), card(2)], next: 2, more: false }).success).toBe(true);
@@ -177,6 +180,9 @@ describe('team inbox', () => {
     expect(teamDecision.safeParse({ server, decision: { id: target.id, version: 1, digest, decision: 'approve' } }).success).toBe(true);
     expect(teamDecision.safeParse({ server, decision: { id: target.id, version: 1, decision: 'approve' } }).success).toBe(false);
     expect(teamDecision.safeParse({ server: 'local', decision: { id: target.id, version: 1, digest, decision: 'reject' } }).success).toBe(false);
+    expect(teamDecision.safeParse({ server, decision: { id: target.id, version: 1, digest, decision: 'return', patch: 'Ещё раз' } }).success).toBe(false);
+    expect(teamInboxPage.safeParse({ items: [{ ...card(1), content: { kind: 'computer', threadId: id(), action: 'Открыть' } }], next: 1, more: false }).success)
+      .toBe(false);
   });
 });
 
