@@ -3,11 +3,11 @@ import { join, resolve } from 'node:path';
 import { openRelayQueue } from '@flow/db';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { relayConfig } from '@flow/shared';
-import { fileSecrets } from './secrets.js';
+import { fileSecrets } from '@flow/config';
 import { startRelay } from './server.js';
 
 export { startRelay, type Relay, type RelayLogger } from './server.js';
-export { fileSecrets, type SecretProvider } from './secrets.js';
+export { fileSecrets, type SecretProvider } from '@flow/config';
 export { parse, verify } from './adapters.js';
 
 /**

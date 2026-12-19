@@ -17,6 +17,7 @@
     "bundle": "node scripts/bundle.mjs"
   },
   "dependencies": {
+    "@flow/config": "workspace:*",
     "@flow/db": "workspace:*",
     "@flow/integrations": "workspace:*",
     "@flow/logging": "workspace:*",

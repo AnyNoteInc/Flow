@@ -209,3 +209,4 @@ export type Storage = Awaited<ReturnType<typeof openStorage>>;
 
 export { retainedActivity, type RetainedActivity } from './activity.js';
 export { openRelayQueue, type RelayQueue, type AppendResult } from './relay.js';
+export { openTeamStore, type TeamStore, type TeamDevice, type TeamPublicationRow, type PublicationStage } from './team.js';

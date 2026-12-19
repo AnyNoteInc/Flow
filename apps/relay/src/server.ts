@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import type { RelayQueue } from '@flow/db';
 import { relayAck, relayConfig, relayPullRequest, sourceKind, teamProtocolVersion, type RelayConfig, type SourceKind } from '@flow/shared';
 import { parse, verify } from './adapters.js';
-import type { SecretProvider } from './secrets.js';
+import type { SecretProvider } from '@flow/config';
 
 export interface RelayLogger {
   log(level: 'info' | 'warn' | 'error', event: string, msg: string, context?: { source?: string; data?: Record<string, unknown> }): void;

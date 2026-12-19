@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { secretRef } from './files.ts';
 import { decision, executionId, inboxItem, runId, runSummary, slotCount } from './ipc.ts';
 import { routedEvent } from './routing.ts';
-import { projectName, sourceKind } from './workflows.ts';
+import { graphRevision, projectName, sourceKind, versionedWorkflow } from './workflows.ts';
 
 // Team mode (S5-01): a headless team core, n8n in queue mode, a relay and agent hosts.
 // These are wire schemas only. Each side validates what it receives.
@@ -181,3 +181,32 @@ export type TeamRunSummary = z.infer<typeof teamRunSummary>;
 export type TeamInboxItem = z.infer<typeof teamInboxItem>;
 export type TeamDecision = z.infer<typeof teamDecision>;
 export type TeamInboxPage = z.infer<typeof teamInboxPage>;
+
+// Publication to the team server: after the inbox approval the desktop core sends the
+// approved copy. The server keeps it and deploys it into n8n; the source of truth stays
+// the publisher's file in ~/.flow/workflows/.
+export const teamPublication = z.strictObject({
+  protocol: z.literal(teamProtocolVersion),
+  card: z.strictObject({ id: uuid, digest: z.string().regex(/^[a-f0-9]{64}$/) }),
+  action: z.enum(['publish', 'unpublish']),
+  version: versionedWorkflow,
+  /** What the publisher saw on the server; a different current copy means a stale publication. */
+  previous: graphRevision.nullable(),
+}).refine(item => item.version.graph.deployment === 'team', 'Only team workflows are published to the server');
+export const teamPublicationResult = z.strictObject({
+  protocol: z.literal(teamProtocolVersion), workflowId: z.string().min(1).max(64),
+  version: graphRevision, status: z.enum(['active', 'inactive']),
+});
+export type TeamPublication = z.infer<typeof teamPublication>;
+export type TeamPublicationResult = z.infer<typeof teamPublicationResult>;
+
+/** Read by apps/team-server at start. Keys are references, never values. */
+export const teamServerConfig = z.strictObject({
+  // TODO(open-question-8): the address and certificates on the real server.
+  listen: z.strictObject({ host: z.union([z.literal('127.0.0.1'), z.literal('0.0.0.0'), z.literal('::')]), port: z.int().min(0).max(65535) }),
+  tls: z.strictObject({ cert: z.string().min(1).max(4096), key: z.string().min(1).max(4096) }).nullable(),
+  /** n8n in queue mode on the server's internal network, reached only through its public API. */
+  n8n: z.strictObject({ origin: z.string().max(256), apiKey: secretRef }),
+  enrollmentHours: z.int().min(1).max(168),
+}).refine(config => config.tls !== null || config.listen.host === '127.0.0.1', 'Without TLS the team server listens on loopback only');
+export type TeamServerConfig = z.infer<typeof teamServerConfig>;

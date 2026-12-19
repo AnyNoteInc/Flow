@@ -92,6 +92,8 @@ const edges = z.preprocess(raw => raw && typeof raw === 'object' &&
 export const workflowDocument = z.strictObject({
   schemaVersion: z.union([z.literal(1),z.literal(2)]), id: editableWorkflowId, name: label, project: projectName, trigger: workflowTrigger,
   nodes: z.array(graphNode).min(1).max(24), connections: edges,
+  /** Team workflows run on the team server after an approved publication; absent means the local sidecar. */
+  deployment: z.literal('team').optional(),
 }).refine(graph => {
   // The approved subset is a single path. Neither the node list nor a
   // user-provided expression can introduce another route or a back edge.

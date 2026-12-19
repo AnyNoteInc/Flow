@@ -161,3 +161,4 @@ export * from './profile-files.js';
 export * from './thread-skills.js';
 
 export { serializeSettings, transferFile } from './transfer.js';
+export { fileSecrets, type SecretProvider } from './server-secrets.js';
