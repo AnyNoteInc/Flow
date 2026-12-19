@@ -110,7 +110,7 @@ export function n8nEnvironment(profile: string, runtime: Runtime, slots: number,
     EXECUTIONS_DATA_PRUNE: 'true', EXECUTIONS_DATA_MAX_AGE: '168',
     NODES_INCLUDE: JSON.stringify(['n8n-nodes-base.webhook', 'n8n-nodes-base.noOp', 'n8n-nodes-base.if',
       'n8n-nodes-base.respondToWebhook', 'n8n-nodes-base.wait', 'n8n-nodes-base.set',
-      'CUSTOM.flowAgent', 'CUSTOM.flowApproval', 'CUSTOM.flowWorktree', 'CUSTOM.flowWait', 'CUSTOM.flowStep']),
+      'CUSTOM.flowAgent', 'CUSTOM.flowApproval', 'CUSTOM.flowWorktree', 'CUSTOM.flowWait', 'CUSTOM.flowMessage', 'CUSTOM.flowStep']),
   };
   if (runtime.extensions) env.N8N_CUSTOM_EXTENSIONS = runtime.extensions;
   if (process.platform === 'win32') env.SystemRoot = process.env.SystemRoot;

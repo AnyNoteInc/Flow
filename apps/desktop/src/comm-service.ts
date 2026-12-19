@@ -1,3 +1,4 @@
+import type { CommunicationRuns } from './comm-workflow';
 import type { MessageRouting } from './message-routing';
 import { commCalendar } from './comm-calendar';
 import { randomUUID } from 'node:crypto';
@@ -18,7 +19,7 @@ function privateFields(redactor: Redactor, value: unknown): boolean {
 }
 export function commService(db: Storage, auth: CommSession, open: ReturnType<typeof startSources>['openStream'],
   redactor: Redactor, changed: () => void, jobs: CommJobs, transport: LocalTransport, tg?: TelegramRecording,
-  statusChanged?: () => void, reschedule?: () => void, messages?: MessageRouting, accessChanged?:()=>void) {
+  statusChanged?: () => void, reschedule?: () => void, messages?: MessageRouting, accessChanged?:()=>void, workflow?:CommunicationRuns) {
   const mr = mrResponses(db,redactor);
   const profiles = communicationDirectory;
   let telegramAttempt = 0;
@@ -135,7 +136,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
         throw new Error('Stale refresh');
       store.synced(profile,access.revision);
       failures.delete(channel);
-      messages?.flush();
+      messages?.flush(); workflow?.reconcile();
       reschedule?.();
     } catch {
       if (syncing.get(channel) === ticket && owner === auth.owner(generation) && session === auth.sessionId())
@@ -153,24 +154,25 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     const next = store.outbox.claim(operation, job => !!auth.owner() && allowed(store,job.target) && !privateFields(redactor,job),
       Date.now(),transport.limits,(target,item) => {
         try {
-          return !!item.draft && !failed(target) && recordedDestination(target,item) && allowedLinks(db,item,item.draft) &&
+          return !!item.draft && (!workflow || workflow.valid(item)) && !failed(target) && recordedDestination(target,item) && allowedLinks(db,item,item.draft) &&
             mr.valid(auth.owner()!,item,item.draft);
         } catch { return false; }
       });
     if (!next) return;
     // The local adapter is synchronous. No await or transaction between this check and the call.
-    try {
-      const result = transport[next.action](next.job);
-      store.outbox.settle(operation, result, Date.now(), next.action);
-    } catch {
-      store.outbox.settle(operation, 'unknown');
-    }
+    let result;
+    try { result = store.outbox.settle(operation,transport[next.action](next.job),Date.now(),next.action); }
+    catch { result = store.outbox.settle(operation,'unknown'); }
+    workflow?.decided(result);
+    workflow?.reconcile();
+    store.expireSteps();
     changed();
   }
   function recover() {
     const owner = auth.owner();
     if (!owner || !auth.sessionId() || closed || db.runs.mode !== 'replay') return;
     const store = db.comms(owner);
+    if (store.expireSteps()) changed();
     for (const operation of store.outbox.pending()) {
       try { dispatch(store, operation); } catch { /* A later session can reconcile the durable operation. */ }
     }
@@ -313,6 +315,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
         dispatch(store,current.operation);
         return null;
       }
+      if (workflow && !workflow.valid(current)) throw new Error('Expired workflow step');
       if (input.decision === 'approve' && failed(current.target)) throw new Error('Offline channel');
       if (current.channel === 'mail' && (input.decision === 'edit' || input.decision === 'approve') &&
           !replyBody(input.decision === 'edit' ? input.text : current.draft ?? '')) throw new Error('Unexpected header');
@@ -323,6 +326,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
           !allowedLinks(db,current,input.decision === 'edit' ? input.text : current.draft ?? '')) throw new Error('Unverified URL');
       const next = store.decide(input, target => allowed(store, target) && (input.decision !== 'approve' || recordedDestination(target,current)), Date.now(), transport.limits);
       if (input.decision === 'approve' && next.operation) recover();
+      else if (input.decision==='reject') workflow?.decided(next);
       if (input.decision === 'later' || input.decision === 'resume') reschedule?.();
       changed();
       return null;

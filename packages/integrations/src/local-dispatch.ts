@@ -1,3 +1,4 @@
+import { noticeDestination } from './comm-areas.js';
 import { createHash } from 'node:crypto';
 import { stateRecord } from './local-record.js';
 import { emulateReply, initializeLetters, mailDestination } from './local-mail.js';
@@ -8,6 +9,10 @@ import { mattermostPage, mrDestination } from './mattermost.js';
 
 export function recordedDestination(target: CommTarget, item?: CommDetail) {
   if (target.channel === 'mail') return mailDestination(target);
+  if (target.channel==='mattermost' && target.root.startsWith('notice-')) {
+    const id = target.root.slice(7);
+    return runId.safeParse(id).success && isDeepStrictEqual(noticeDestination(id),target) && (!item || item.runId===id);
+  }
   if (target.channel === 'mattermost' && target.root.startsWith('mr-')) {
     const id = target.root.slice(3);
     return runId.safeParse(id).success && isDeepStrictEqual(mrDestination(id,target.sender), target);

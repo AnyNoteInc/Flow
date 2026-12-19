@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import { sampleArea, commPage } from '@flow/integrations';
-import { summaryGraph, workflowDocument, type CommChannel, type CommPost } from '@flow/shared';
+import { communicationGraph, summaryGraph, workflowDocument, type CommChannel, type CommPost } from '@flow/shared';
 import type { RunAdmission } from '@flow/engine';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { publicationService, revisionOf } from './publication';
@@ -42,8 +42,8 @@ function connect(channel:CommChannel='mattermost') {
   const {post} = sampleArea(channel);
   inbox.configure({...inbox.access(post.target),enabled:true,allowReply:true});
 }
-function publish(id:string,channel:CommChannel='mattermost',before?:()=>void) {
-  const graph = workflowDocument.parse({...summaryGraph(id,'billing-api','billing'),schemaVersion:2,trigger:sampleArea(channel).trigger});
+function publish(id:string,channel:CommChannel='mattermost',before?:()=>void,delivery=false) {
+  const graph = delivery ? communicationGraph(id,'billing-api',sampleArea(channel).trigger) : workflowDocument.parse({...summaryGraph(id,'billing-api','billing'),schemaVersion:2,trigger:sampleArea(channel).trigger});
   const service = publicationService(catalog,{validate:fixtures.validate,checked:input=>db.graphs.tested(id,input.version)},
     db,vi.fn(),graph=>messageGrant(db,account,graph));
   const version = revisionOf(catalog.save({graph,expected:null}));
@@ -142,4 +142,84 @@ it('discards offline destinations once access is revoked and never replays old p
   connect();blocked=false;publish('two');routes.flush();
   expect(admissions).toHaveLength(0);
   expect(inbox.events.destinations()).toEqual([]);
+});
+
+function pauseDelivery() {
+  connect();publish('reply','mattermost',undefined,true);receive();
+  const run=db.runs.claim(1,['reply'])!;
+  const event=routes.forStep(run);
+  db.runs.bind(run.id,'17','webhook');
+  db.runs.complete(db.runs.begin(run.id,'dispatch').id);
+  db.runs.complete(db.runs.begin(run.id,'agent','question').id);
+  const step=db.runs.begin(run.id,'communicate','outgoing');
+  db.runs.wait(run.id);
+  const request=(node='outgoing',execution='17',id=event.id)=>
+    inbox.stepDraft(run.id,node,step.id,execution,id,'Когда вернёмся к вопросу?');
+  return {run,event,step,request};
+}
+it('binds a re-entered request to the approved target, waiting execution, step and original event',()=>{
+  const {request,step,run,event}=pauseDelivery();
+  expect(()=>request('other')).toThrow();
+  expect(()=>request('outgoing','18')).toThrow();
+  expect(()=>request('outgoing','17',randomUUID())).toThrow();
+  const item=request();
+  expect(item.id).toBe(event.thread);
+  expect(item.runId).toBe(run.id);
+  expect(request()).toEqual(item);
+  expect(()=>db.runs.confirmMessage(run.id,step.id,randomUUID())).toThrow();
+  const edited=inbox.decide({id:item.id,digest:item.digest,version:item.version,decision:'edit',text:'Подскажите время.'},()=>true);
+  expect(request()).toEqual(edited);
+  const {operation}=inbox.decide({id:item.id,digest:edited.digest,version:edited.version,decision:'approve'},()=>true);
+  const delivery=inbox.outbox.claim(operation!,()=>true)!;
+  expect(delivery.job.text).toBe(edited.draft);
+  expect(()=>db.runs.confirmMessage(run.id,step.id,operation!)).toThrow();
+  inbox.outbox.settle(operation!,{operation:operation!,digest:edited.digest,target:edited.target,message:'receipt',at:Date.now()});
+  expect(()=>db.runs.confirmMessage(run.id,randomUUID(),operation!)).toThrow();
+  expect(db.runs.confirmMessage(run.id,step.id,operation!).status).toBe('completed');
+  expect(()=>db.runs.confirmMessage(run.id,step.id,operation!)).toThrow();
+  expect(inbox.outbox.pending()).toEqual([]);
+});
+it('never replaces a manual edit and withdraws a non-delivered step on crash',()=>{
+  const {event,request,run}=pauseDelivery();
+  const item=inbox.get(event.thread);
+  inbox.analyzed(item,{group:'manual',reason:'Вопрос',urgent:false});
+  const {id,digest,version}=inbox.get(item.id);
+  const next=inbox.decide({id,digest,version,decision:'edit',text:'Напишу сам.'},()=>true);
+  expect(()=>request()).toThrow();
+  db.runs.finish(run.id,'interrupted');
+  expect(inbox.get(id)).toEqual(next);
+});
+it('invalidates a pending operation when the execution is lost',()=>{
+  const {request,run}=pauseDelivery();
+  const {id,digest,version}=request();
+  inbox.decide({id,digest,version,decision:'approve'},()=>true);
+  db.runs.finish(run.id,'interrupted');
+  expect(inbox.expireSteps()).toBe(1);
+  expect(inbox.expireSteps()).toBe(0);
+  expect(inbox.get(id).status).toBe('review');
+  expect(inbox.outbox.pending()).toHaveLength(0);
+});
+
+it('detaches a lost workflow after late confirmation, preserving the human review of the newer question',()=>{
+  const {request,run}=pauseDelivery();
+  const {id,digest,version,target}=request();
+  const operation=inbox.decide({id,digest,version,decision:'approve'},()=>true).operation!;
+  inbox.outbox.claim(operation,()=>true);
+  inbox.outbox.settle(operation,'unknown');
+  const {post}=sampleArea('mattermost');
+  const after=inbox.cursor(target);
+  inbox.ingest({channel:target.channel,connection:target.connection,after,next:after+1,subscription:randomUUID(),
+    baseline:false,batch:randomUUID(),posts:[{...post,externalId:'another',at:post.at+4000,text:'Какие сроки?'}]});
+  db.runs.finish(run.id,'interrupted');
+  expect(inbox.expireSteps()).toBe(0);
+  inbox.outbox.settle(operation,{operation,digest,target,message:'ack',at:Date.now()});
+  expect(inbox.expireSteps()).toBe(1);
+  const latest=inbox.get(id);
+  expect(latest.runId).toBeUndefined();
+  expect(latest.status).toBe('review');
+  expect(latest.excerpt).toBe('Какие сроки?');
+  expect(latest.posts.filter(p=>p.self)).toHaveLength(1);
+  const saved=inbox.decide({id,digest:latest.digest,version:latest.version,decision:'edit',text:'Уточню.'},()=>true);
+  expect(saved.draft).toBe('Уточню.');
+  expect(inbox.outbox.pending()).toEqual([]);
 });

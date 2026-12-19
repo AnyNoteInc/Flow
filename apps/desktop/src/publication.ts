@@ -35,6 +35,10 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
       [action === 'unpublish' ? 'Остановить новые прогоны' : 'Остановить новые прогоны и переместить процесс в архив'];
     if (message && action === 'publish') changes.push('Запуск по новому сообщению · ' + message.source + ' · ' +
       message.connection + ' · ' + message.scope + '. Каждый ответ требует отдельного одобрения.');
+    const delivery = graph.nodes.find(n=>n.type==='communicate')?.parameters;
+    if (delivery && action==='publish') changes.push(delivery.target==='notice' ?
+      'Бот Mattermost · уведомление в #' + delivery.room + ' после одобрения. Текст беседы в канал не копируется.' :
+      'Один фрагмент сообщения получит аналитик без инструментов и памяти. Ответ в исходной беседе после одобрения.');
     const wait = graph.nodes.find(node => node.type === 'wait');
     if (wait) {
       const { source, target, timeoutMinutes } = wait.parameters;
@@ -47,9 +51,10 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
         .map(rule => [rule.source, rule.project, rule.eventType, rule.state, rule.minimum, rule.contains,
           'приоритет ' + rule.priority, rule.inbox === 'ask' ? 'через «Входящие»' : 'в очередь'].filter(Boolean).join(' · ')),
       rights: store.rights(id), agents: graph.nodes.filter(node => node.type === 'agent'),
-      connections: [...message ? [message.connection] : [], ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] :
+      connections: [...message ? [message.connection] : [], ...delivery?.target==='notice'?[delivery.connection]:[], ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] :
         node.type === 'wait' ? [node.parameters.source] : [])],
-      channels: graph.nodes.flatMap(node => node.type === 'draft' ? [node.parameters.channel] : []),
+      channels: graph.nodes.flatMap(node => node.type === 'communicate' && message ?
+        [node.parameters.target==='origin'?message.source:node.parameters.room] : node.type === 'draft' ? [node.parameters.channel] : []),
       // No network, repository or Code node is representable in the current allowlist.
       addresses: [], repositories: [], codeNodes: [],
     });

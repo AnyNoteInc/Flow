@@ -3,6 +3,7 @@ import type { IExecuteFunctions, IWebhookFunctions } from 'n8n-workflow';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { FlowAgent } from './FlowAgent.node.js';
 import { FlowApproval } from './FlowApproval.node.js';
+import { FlowMessage } from './FlowMessage.node.js';
 import { FlowWait } from './FlowWait.node.js';
 import { FlowStep } from './FlowStep.node.js';
 import { FlowWorktree } from './FlowWorktree.node.js';
@@ -113,4 +114,24 @@ it('separates a synthetic preview from an armed wait and validates both resume b
   }
   for (const invalid of [{ runId }, { runId, response: 'approved' }, { runId, response: 'reply', url: 'other' }])
     await expect(post(invalid)).rejects.toThrow();
+});
+
+it('binds a communication step without accepting a recipient, author or message from n8n',async ()=>{
+  const node = new FlowMessage();
+  const ctx = (mode:string)=>Object.assign(context(mode,[{json:{runId,recipient:'other',message:'untrusted'}}]),
+    {getNode:()=>({id:'outgoing'})});
+  const preview=ctx('preview');
+  await node.execute.call(preview);
+  expect(preview.putExecutionToWait).not.toHaveBeenCalled();
+  const live=ctx('communicate');
+  expect(await node.execute.call(live)).toEqual([[]]);
+  expect(live.putExecutionToWait).toHaveBeenCalledOnce();
+  const expected={runId,nodeId:'outgoing',executionId:'12',kind:'communicate'};
+  expect(request.mock.calls.map(([,init])=>JSON.parse(String(init!.body)))).toEqual([
+    {...expected,preview:true},{...expected,resumeUrl},
+  ]);
+  const resume=(value:unknown)=>node.webhook.call({getBodyData:()=>value} as IWebhookFunctions);
+  expect((await resume({runId})).workflowData).toEqual([[{json:{runId}}]]);
+  await expect(resume({runId,recipient:'other'})).rejects.toThrow();
+  await expect(node.execute.call(ctx('draft'))).rejects.toThrow();
 });

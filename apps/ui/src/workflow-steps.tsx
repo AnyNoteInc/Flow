@@ -17,6 +17,7 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
   const nodes = graph?.nodes ?? []
   const index = nodes.findIndex(node => node.id === selected)
   const step = nodes[index]
+  const messaging = nodes.some(n=>n.type==='communicate')
   const builtin = template?.find(item => item.id === selected)
   const agents = nodes.filter(node => node.type === 'agent')
   function change(sequence: GraphNode[]) {
@@ -64,7 +65,7 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
           {template?.find(step => step.id === id)?.name}</Button>)}
       </> : step && graph ? <>
         <div className="workflow-actions"><Chip>Шаг {index + 1} из {nodes.length}</Chip>
-          {edit && step.type === 'agent' && <>
+          {edit && !messaging && step.type === 'agent' && <>
             <Button variant="icon" aria-label="На шаг раньше" disabled={index <= first} onClick={() => reorder(index - 1)}><ArrowUp /></Button>
             <Button variant="icon" aria-label="На шаг позже" disabled={index >= lastIndex} onClick={() => reorder(index + 1)}>
               <span className="workflow-down"><ArrowUp /></span></Button>
@@ -76,7 +77,7 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
         </div>
         <h3>{step.name}</h3>
         {step.type === 'agent' && <>
-          <label>Роль<select className="flow-field" value={step.parameters.role} disabled={!edit}
+          <label>Роль<select className="flow-field" value={step.parameters.role} disabled={!edit || messaging}
             onChange={event => update({ ...step, parameters: { ...step.parameters, role: event.target.value as keyof typeof roleNames } })}>
             {Object.entries(roleNames).map(([role, name]) => <option key={role} value={role}>{name}</option>)}
           </select></label>
@@ -88,6 +89,18 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
         {step.type === 'collect' && <>
           <label>Проект<Field value={graph.project} readOnly={!edit} onChange={event => edit?.({ ...graph, project: event.target.value })} /></label>
           <p>Подключение · {step.parameters.connection}</p>
+        </>}
+        {step.type==='communicate' && graph.trigger.kind==='message' && <>
+          <p>{graph.trigger.source} · {graph.trigger.connection} · {graph.trigger.scope}</p>
+          <label>Получатель<select className="flow-field" disabled={!edit} value={step.parameters.target}
+            onChange={e=>update({...step,parameters:e.target.value==='notice' ?
+              {target:'notice',connection:'mm-notices',room:'pay-dev'} : {target:'origin'}})}>
+            <option value="origin">Исходная беседа</option>
+            <option value="notice">Бот Mattermost · #pay-dev</option>
+          </select></label>
+          <p>{step.parameters.target==='origin' ? 'Аналитик получит фрагмент вопроса без доступа к памяти и инструментам.' :
+            'Бот попросит уточнить срок. Текст личной переписки останется в исходной беседе.'}</p>
+          <p>Каждая отправка требует решения во «Входящих». Пробный прогон только проверяет шаги.</p>
         </>}
         {step.type === 'draft' && <>
           <label>Канал<Field readOnly={!edit} value={step.parameters.channel}
@@ -104,7 +117,7 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
             pick(nodes[index - 1]?.id ?? nodes[index + 1]!.id)
           }}><Trash2 size={18} />Удалить ожидание</Button>}
         </>}
-        {edit && <Button variant="tonal" disabled={nodes.length >= 24} onClick={() => insert()}><Bot size={20} />Добавить проверку</Button>}
+        {edit && !messaging && <Button variant="tonal" disabled={nodes.length >= 24} onClick={() => insert()}><Bot size={20} />Добавить проверку</Button>}
         {edit && !waiting && nodes.at(-1)?.type === 'draft' && <Button variant="tonal"
           disabled={nodes.length >= 24 || nodes.some(node => node.id === 'response' || node.name === 'Ожидание ответа')}
           onClick={() => insert(true)}><Clock size={18} />Добавить ожидание ответа</Button>}

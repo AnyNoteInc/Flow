@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
-import { summaryGraph, type WorkflowSummary } from '@flow/shared'
+import { communicationGraph, type MessageTrigger,summaryGraph, type WorkflowSummary } from '@flow/shared'
 import { ArrowRight, Science, Spline } from './icons'
 import { MailTemplate } from './mail-review'
 import { Rules } from './rules'
@@ -8,6 +8,8 @@ import { workflowLink } from './routes'
 import './workflow.css'
 
 export function WorkflowShelf() {
+  const [areas,setAreas] = useState<MessageTrigger[]>([])
+  const [channel,choose] = useState(0)
   const [items, setItems] = useState<WorkflowSummary[]>([])
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -17,6 +19,7 @@ export function WorkflowShelf() {
     const api = window.flow
     if (!api) return
     let sequence = 0
+    void api.comms.areas().then(setAreas,()=>setAreas([]))
     const update = () => {
       const ticket = ++sequence
       api.workflows.list().then(value => {
@@ -28,14 +31,16 @@ export function WorkflowShelf() {
     return () => { ++sequence; stop() }
   }, [attempt])
 
-  async function create() {
+  async function create(area?:MessageTrigger) {
     if (!window.flow) return
     setCreating(true)
     try {
       const ids = new Set((await window.flow.workflows.list()).map(row => row.id))
-      let id = 'morning-digest'
-      for (let index = 2; ids.has(id); index++) id = 'morning-digest-' + index
-      await window.flow.workflows.saveDraft({ graph: summaryGraph(id, 'billing-api', 'billing'), expected: null })
+      const base = area ? 'request-date-'+area.source : 'morning-digest'
+      let id = base
+      for (let index = 2; ids.has(id); index++) id = base + '-' + index
+      const graph=area ? communicationGraph(id,'billing-api',area) : summaryGraph(id,'billing-api','billing')
+      await window.flow.workflows.saveDraft({graph,expected:null})
       window.location.hash = workflowLink(id)
     } catch { setFailed(true) } finally { setCreating(false) }
   }
@@ -48,6 +53,16 @@ export function WorkflowShelf() {
         <Science size={20} />{creating ? 'Создаём…' : 'Создать сводку'}</Button>
       </div>
     </div>
+    {!!areas.length && <details className="message-example">
+      <summary>Уточнить срок · учебный процесс</summary>
+      <p>При новом вопросе процесс подготовит ответ. Вы сможете изменить, одобрить или отклонить его во «Входящих».</p>
+      <div className="workflow-actions">
+        <label>Источник<select className="flow-field" value={channel} onChange={e=>choose(Number(e.target.value))}>
+          {areas.map((area,i)=><option key={area.connection} value={i}>{area.source} · {area.scope}</option>)}
+        </select></label>
+        <Button variant="tonal" disabled={creating} onClick={()=>create(areas[channel])}>Создать «Уточнить срок»</Button>
+      </div>
+    </details>}
     {rules && <Rules workflows={items} />}
     {failed && <p role="alert">Не удалось обновить каталог. <Button onClick={() => setAttempt(a => a + 1)}>Повторить</Button></p>}
     <div className="workflow-cards">

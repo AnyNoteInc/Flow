@@ -287,6 +287,75 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       return read(thread(id));
     }).immediate();
   }
+  function stepDraft(run:string, node:string, step:string, execution:string, event:string, text:string,
+    notice?:CommPost, now=Date.now()) {
+    const draft = commText.parse(text);
+    return db.transaction(()=>{
+      const incoming = events.read(event);
+      const target = incoming?.post.target;
+      if (!incoming || !target || !access(target).enabled || access(target).revision!==incoming.revision)
+        throw new Error('Stale incoming message');
+      const binding = db.prepare<unknown[],{graph_digest:string}>(`SELECT r.graph_digest FROM runtime.runs r
+        JOIN runtime.steps s ON s.run_id=r.id JOIN runtime.event_destinations d ON d.run_id=r.id
+        WHERE r.id=? AND r.mode=? AND r.status='waiting' AND r.execution_id=? AND s.node_id=? AND s.id=?
+        AND s.status='waiting' AND s.kind='communicate' AND d.event_id=?`)
+        .get(runId.parse(run),mode,execution,referenceName.parse(node),runId.parse(step),event);
+      if (!binding) throw new Error('Wrong execution');
+      const existing = db.prepare<[string,string],{thread:string;id:string}>(`SELECT thread_id AS thread,step_id AS id
+        FROM runtime.comm_steps WHERE run_id=? AND node_id=?`).get(run,node);
+      if (existing) {
+        const item = read(thread(existing.thread));
+        if (existing.id!==step || item.runId!==run || (!notice ? existing.thread!==incoming.thread :
+            keyFor(notice)!==keyFor(item.posts[0]!))) throw new Error('Changed request');
+        return item;
+      }
+      const source = read(thread(incoming.thread));
+      if (commHash(source.posts.findLast(post=>!post.self))!==commHash(incoming.post) || source.runId ||
+          !['analyzing','manual','draft','info'].includes(source.status) ||
+          db.prepare('SELECT 1 FROM runtime.approvals WHERE item_id=? AND ts>=?').get(source.id,incoming.receivedAt))
+        throw new Error('Newer human decision');
+      let id:string|undefined=source.id;
+      if (notice) {
+        const post = commPost.parse(notice);
+        if (post.self || post.kind!=='service' || post.target.channel!=='mattermost' || post.target.sender!=='bot')
+          throw new Error('Missing notice');
+        id = put(post,true,now);
+      }
+      if (!id) throw new Error('Conflicting notice');
+      const row = thread(id);
+      const permission = access(read(row).target);
+      if (!permission.enabled || !permission.allowReply) throw new Error('Read only');
+      set(row,{status:'draft',draft,runId:run},now);
+      const item = read(thread(id));
+      db.prepare(`INSERT INTO runtime.comm_steps(step_id,run_id,node_id,execution_id,graph_digest,event_id,thread_id,snapshot,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?)`).run(step,run,node,execution,binding.graph_digest,event,id,item.source,now);
+      db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'system','comm.request',?,?)")
+        .run(now,id,JSON.stringify([run,node,step,item.version,item.digest]));
+      return item;
+    }).immediate();
+  }
+  function stepFor(run:string) {
+    return db.prepare<[string,string,string],{id:string;step:string;execution:string;node:string;version:string;event:string;source:string}>(
+      `SELECT s.thread_id AS id,s.step_id AS step,s.execution_id AS execution,s.node_id AS node,
+        s.graph_digest AS version,s.event_id AS event,s.snapshot AS source
+        FROM runtime.comm_steps s JOIN runtime.threads t ON s.thread_id=t.id
+        WHERE s.run_id=? AND t.mode=? AND t.owner=? ORDER BY s.rowid DESC LIMIT 1`).get(runId.parse(run),mode,owner);
+  }
+  function expireSteps(now=Date.now()) {
+    return db.transaction(()=>{
+      const rows = db.prepare<[string,string],Thread>(select + ` AND json_extract(comm_state,'$.runId') IN (
+        SELECT s.run_id FROM runtime.comm_steps s JOIN runtime.runs r ON r.id=s.run_id WHERE r.finished_at IS NOT NULL)
+        AND json_extract(comm_state,'$.status') IN ('queued','draft','review','failed')`).all(owner,mode);
+      for (const row of rows) {
+        const item = read(row);
+        if (item.status==='queued' && !voidPending(item.id,now)) continue;
+        const bot = item.target.channel==='mattermost' && item.target.sender==='bot';
+        set(row,bot ? {status:'rejected',runId:item.runId,draft:item.draft} :
+          {status:'review',draft:item.draft,previous:item.previous},now);
+      }
+      return rows.length;
+    }).immediate();
+  }
   function nextAnalysis(permitted: Readable) {
     const rows = db.prepare<[string,string], Thread>(select + " AND json_extract(comm_state,'$.status')='analyzing' ORDER BY updated_at,rowid");
     for (const row of rows.iterate(owner,mode)) {
@@ -331,6 +400,6 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       echo: (post, now) => { put(commPost.parse(post), false, now); },
     });
   return {
-    events, outbox, policy, wake, access, registered, suggest, synced, lastSync: (key: Key) => current(key).at, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
+    stepDraft,stepFor,expireSteps,events, outbox, policy, wake, access, registered, suggest, synced, lastSync: (key: Key) => current(key).at, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
   };
 }

@@ -4,7 +4,7 @@ import { exerciseComm } from './support/comm.mjs';
 import { prepareSummary,until } from './support/workflow.mjs';
 
 test('a published inbox trigger starts n8n once in the absence of Sentry and cannot send a legacy draft',
-  {timeout:125000,skip:process.env.FLOW_QA_ENGINE!=='1'},()=>exerciseComm(async({open})=>{
+  {timeout:125000},()=>exerciseComm(async({open})=>{
     const { page,configure,refresh,list }=await open();
     await configure();
     const trigger=await page.evaluate(async()=>(await window.flow.comms.areas()).find(s=>s.source==='mattermost'));

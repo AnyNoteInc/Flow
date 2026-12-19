@@ -5,6 +5,7 @@ import { sessionRuns } from './session-runs';
 import { watchService, type WatchAccount } from './watch-service';
 import { workflowEditor } from './editor';
 import { firstDate, nextDates, scheduleRunner } from './schedules';
+import { communicationRuns } from './comm-workflow';
 import { messageRouting, messageGrant } from './message-routing';
 import { eventRouting } from './routing';
 import { executionTools } from './execution-tools';
@@ -131,6 +132,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const profiles = new Map<string, Presets>();
   const presets = () => db.getSettings('codex').presets;
   let watches: ReturnType<typeof watchService> | undefined = undefined;
+  const communication = communicationRuns({db,redactor,account,queue:()=>queue,routes:()=>routing?.messages,
+    changed:()=>publish('comms.changed',null)});
   const graph = graphRuns(catalog, graphAgent, run => {
     const { id,event } = run;
     if (commChannel.safeParse(event.source).success && !routing?.messages?.forStep(run)) throw new Error('Missing message grant');
@@ -139,7 +142,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }, (ctx, node) => {
     if (!watches) throw new Error('Watch unavailable');
     watches.waits.register(ctx, node);
-  }, id => profiles.get(id), db.access.enabled, bindings);
+  }, id => profiles.get(id), db.access.enabled, bindings,communication);
   const mail = catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
   function permitted(run: ReturnType<typeof db.runs.get>):boolean {
@@ -185,6 +188,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (snapshot) profiles.set(event.id, snapshot);
     }
     mail?.changed(event);
+    communication.transition(event);
     watches?.waits.changed(event);
     power.changed(event);
     publish('runs.changed', event);
@@ -234,7 +238,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
   });
   const editor = catalog && workflowEditor(home, runtime, catalog, redactor);
-  const tests = catalog && workflowTests({ home, catalog, history: db.graphs, runtime, presets, bindings, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT });
+  const tests = catalog && workflowTests({ home, redactor, catalog, history: db.graphs, runtime, presets, bindings, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT });
   const deploy = catalog && tests && workflowDeployments(db, catalog, tests, queue, (item, stage) => {
     publish('workflows.changed', item);
     logs.log(['failed', 'blocked'].includes(stage) ? 'warn' : 'info', 'workflow.' + stage, {
@@ -320,7 +324,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved, acceptedDraft);
   watches = replay && catalog && deploy ? watchService(db, account, publish, logs, redactor, catalog, deploy, sessions.start, queue) : undefined;
   const routing = commands && deploy && catalog && eventRouting({
-    messages: messageRouting({db,account,catalog,deploy,sessions,connected:channel=>!shuttingDown && !!comms?.connected(channel)}),
+    messages: messageRouting({db,account,catalog,deploy,sessions,checked:report=>{
+      const current=tests?.checked({id:report.id,version:report.version});
+      return !!current && current.profileRevision===report.profileRevision &&
+        JSON.stringify(current.profiles)===JSON.stringify(report.profiles);
+    },connected:channel=>!shuttingDown && !!comms?.connected(channel)}),
     db, redactor, commands, queue, deploy, catalog, observe: watches?.engine.observe, builtinReady: () => !shuttingDown && automated &&
       ['active', 'lastValid'].includes(template.summary().state), notify: item => publish('inbox.command', item),
   });
@@ -333,7 +341,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     }, routing.validate) : undefined;
   const comms: ReturnType<typeof commService> | undefined = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
     { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
-    () => publish('comms.status',null), () => schedules?.tick(),routing?.messages, () => { checkMessageRuns(); reviews?.refresh(); });
+    () => publish('comms.status',null), () => schedules?.tick(),routing?.messages, () => { checkMessageRuns(); reviews?.refresh(); },communication);
   if (comms) {
     commMaintenance = comms.tick;
     powerMonitor.on('suspend', comms.revoke);

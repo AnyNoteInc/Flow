@@ -1,4 +1,4 @@
-import { recordedArea } from '@flow/integrations';
+import { recordedNoticeTarget, recordedArea } from '@flow/integrations';
 import { firstDate } from './schedules';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -29,6 +29,12 @@ export function summaryFixture(transcript: string) {
     const { nodes, project, trigger } = parsed.data;
     try { firstDate(trigger); } catch { return { ok: false, reason: 'forbidden' }; }
     if (trigger.kind === 'message' && !recordedArea(trigger)) return {ok:false,reason:'missingFixture'};
+    const outgoing = nodes.find(n=>n.type==='communicate');
+    if (outgoing) {
+      if (project!==recorded.event.project || trigger.kind!=='message' ||
+          outgoing.parameters.target==='notice' && !recordedNoticeTarget(outgoing.parameters)) return {ok:false,reason:'forbidden'};
+      return {ok:true,fixture};
+    }
     const source = nodes[0];
     const message = nodes.at(-1);
     if (project !== recorded.event.project || source?.type !== 'collect' || source.parameters.source !== recorded.event.source ||

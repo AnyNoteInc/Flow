@@ -129,3 +129,9 @@
 .event-rules label { display: grid; gap: 6px; font: var(--label-large); min-width: 0; }
 .event-rules .flow-field { width: 100%; min-width: 0; }
 .event-rules footer { grid-column: 1 / -1; justify-content: flex-end; }
+
+.message-example { background: var(--fill); padding: 14px 20px; border-radius: var(--radius-card); font: var(--body-medium); }
+.message-example summary { cursor: pointer; color: var(--accent-text); font: var(--title-medium); }
+.message-example p { margin: 10px 0; color: var(--secondary); }
+.message-example label { display:flex; align-items:center; gap:10px; }
+.message-example select { width:auto; }

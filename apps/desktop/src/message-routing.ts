@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { MessageNotice, Storage } from '@flow/db';
-import { recordedArea } from '@flow/integrations';
+import { noticeBot,recordedNoticeTarget,recordedArea } from '@flow/integrations';
 import { incomingEvent, messageBinding, sameRevision, type CommChannel, type CommPost, type MessageBinding,
-  type RunSummary, type WorkflowDocument } from '@flow/shared';
+  type RunSummary, type WorkflowTestReport, type WorkflowDocument } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
 import type { WorkflowDeployments } from './deployments';
 import { sessionRuns } from './session-runs';
@@ -11,7 +11,7 @@ import type { CommSession } from './comm-triage';
 
 type Deploy = Pick<WorkflowDeployments,'enqueue'|'state'>;
 type Context = { db:Storage; sessions?:ReturnType<typeof sessionRuns>; account:CommSession; catalog:WorkflowCatalog; deploy:Deploy;
-  connected:(channel:CommChannel)=>boolean; observe?:(event:MessageNotice)=>void };
+  connected:(channel:CommChannel)=>boolean; checked?:(report:WorkflowTestReport)=>boolean; observe?:(event:MessageNotice)=>void };
 
 export function messageGrant(db:Storage,account:CommSession,graph:WorkflowDocument) {
   const owner = account.owner(), {trigger} = graph;
@@ -19,10 +19,14 @@ export function messageGrant(db:Storage,account:CommSession,graph:WorkflowDocume
       db.runs.mode !== 'replay' || !recordedArea(trigger)) throw new Error('Missing subscription');
   const access = db.comms(owner).access({channel:trigger.source,connection:trigger.connection});
   if (!access.enabled) throw new Error('Missing message access');
-  return createHash('sha256').update(JSON.stringify([owner,db.runs.mode,access,trigger])).digest('hex');
+  const step = graph.nodes.find(n=>n.type==='communicate');
+  const recipient = step?.parameters.target==='notice' ? db.comms(owner).access(noticeBot) : access;
+  if (step && (!recipient.enabled || !recipient.allowReply ||
+      step.parameters.target==='notice' && !recordedNoticeTarget(step.parameters))) throw new Error('Missing response access');
+  return createHash('sha256').update(JSON.stringify([owner,db.runs.mode,access,trigger,...step?[recipient]:[]])).digest('hex');
 }
 
-export function messageRouting({db,account,catalog,deploy,connected,observe,sessions=sessionRuns()}:Context) {
+export function messageRouting({db,account,catalog,deploy,connected,checked,observe,sessions=sessionRuns()}:Context) {
   function active(workflowId:string,post:CommPost) {
     try {
       const approval = db.publications.latest(workflowId);
@@ -34,6 +38,7 @@ export function messageRouting({db,account,catalog,deploy,connected,observe,sess
       const {applied,published,conflict} = catalog.get(workflowId);
       if (conflict || !published || applied?.status !== 'active' || !sameRevision(version,applied) ||
           !sameRevision(version,published) || !isDeepStrictEqual(trigger,published.graph.trigger) ||
+          published.graph.nodes.some(n=>n.type==='communicate') && checked && (!content.report || !checked(content.report)) ||
           published.graph.project !== project || rights !== db.publications.rights(workflowId) ||
           commGrant !== messageGrant(db,account,published.graph)) return;
       return messageBinding.parse({kind:'message',workflowId,version,project,trigger,activation:id,grant:commGrant,rights});

@@ -5,7 +5,7 @@ export const states = {
   failed: 'Ошибка', cancelled: 'Отменён', interrupted: 'Прерван',
 }
 export const names: Record<StepKind, string> = {
-  collect: 'Сбор событий', agent: 'Агент Codex', compose: 'Черновик', wait: 'Ожидание ответа',
+  communicate:'Связь', collect: 'Сбор событий', agent: 'Агент Codex', compose: 'Черновик', wait: 'Ожидание ответа',
   dispatch: 'Запуск процесса', checkout: 'Рабочая копия', develop: 'Разработка', review: 'Ревью',
   permission: 'Доступ к браузеру', verify: 'Проверка интерфейса', approval: 'Одобрение', decision: 'Решение', publish: 'Создание MR',
   draft: 'Черновик ответа', cleanup: 'Удаление рабочей копии',

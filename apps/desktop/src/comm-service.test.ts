@@ -81,6 +81,7 @@ it('does not treat a failed personal Mattermost stream as a bot failure', async 
   const item = { id,version:1,digest:'a'.repeat(64),draft:url,target,runId:run };
   const job = { operation,digest:item.digest,target,text:url };
   const store = {
+    expireSteps:()=>0,
     cursor:()=>0,access:(key:object)=>({ ...key,enabled:true,allowReply:true,revision:1 }),registered:()=>true,lastSync:()=>undefined,
     get:()=>item,origin:()=>item,
     decide:vi.fn((_,can)=>{ expect(can(target)).toBe(true); return { operation }; }),

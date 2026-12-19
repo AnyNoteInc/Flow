@@ -1,7 +1,7 @@
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 
-export const extensionFiles = ['FlowAgent.node.js', 'FlowApproval.node.js', 'FlowStep.node.js', 'FlowWait.node.js', 'FlowWorktree.node.js', 'package.json'];
+export const extensionFiles = ['FlowAgent.node.js', 'FlowApproval.node.js', 'FlowMessage.node.js', 'FlowStep.node.js', 'FlowWait.node.js', 'FlowWorktree.node.js', 'package.json'];
 export async function validateExtensions(folder: string) {
   if (!isAbsolute(folder) || folder.includes(';') || !(await lstat(folder)).isDirectory()) {
     throw new Error('Invalid extension folder');

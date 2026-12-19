@@ -34,7 +34,7 @@ function Step({ data }: NodeProps<Tile>) {
     <Handle type="source" position={Position.Right} />
   </div>
 }
-const labels = { collect: 'Источник', agent: 'Тред Codex', draft: 'Сообщение', wait: 'Наблюдение' }
+const labels = { communicate:'Связь', collect: 'Источник', agent: 'Тред Codex', draft: 'Сообщение', wait: 'Наблюдение' }
 
 function FitCanvas() {
   const ready = useNodesInitialized()

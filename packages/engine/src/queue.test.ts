@@ -593,3 +593,26 @@ it('reserves a shared slot until the maintenance thread settles, including simul
   expect(queue.reserveMaintenance()).toBeUndefined();
   expect(client.webhook).toHaveBeenCalledTimes(1);
 });
+
+it('reuses a communication acknowledgement only within the original authorized pause',async()=>{
+  await queue.close();
+  const execute=vi.fn(async({run}:{run:{id:string}})=>({result:{runId:run.id,outcome:'next' as const}}));
+  let permitted=true;
+  queue=createRunQueue({slots:1,store:storage.runs,interval:60000,authorize:()=>true,execute,canRun:()=>permitted});
+  const version={revision:1,digest:'f'.repeat(64)};
+  queue.connect(client,[{name:'request',id:'workflow1',path:'flow-test',version,canStart:()=>true}]);
+  const runId=queue.enqueue('request',input('received'),0,version).run.id;
+  const request={kind:'communicate',nodeId:'outgoing',executionId:'1',runId,
+    resumeUrl:'http://127.0.0.1:4234/webhook-waiting/1?signature='+'0'.repeat(64)} as const;
+  const reply=await queue.perform(request);
+  expect(await queue.perform(request)).toEqual(reply);
+  status='waiting';
+  await queue.reconcile();
+  expect(await queue.perform(request)).toEqual(reply);
+  for (const patch of [{nodeId:'other'},{executionId:'2'},{resumeUrl:request.resumeUrl.slice(0,-1)+'a'}])
+    await expect(queue.perform({...request,...patch})).rejects.toThrow();
+  permitted=false;
+  await expect(queue.perform(request)).rejects.toThrow();
+  expect(execute).toHaveBeenCalledOnce();
+  expect(storage.runs.detail(runId).steps).toHaveLength(2);
+});

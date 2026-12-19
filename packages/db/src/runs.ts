@@ -187,7 +187,7 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
     wait(id: string) {
       return db.transaction(() => {
         const step = activeStep(id);
-        if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'wait') || step.status !== 'running') throw new Error('Missing approval step');
+        if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'communicate' && step?.kind !== 'wait') || step.status !== 'running') throw new Error('Missing approval step');
         setStatus(id, 'running', 'waiting', step.kind === 'wait');
         return setStep(step.id, 'waiting');
       }).immediate();
@@ -198,6 +198,20 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
         if (step?.kind !== 'wait' || step.id !== stepId || step.status !== 'waiting') throw new Error('Stale reply');
         setStatus(id, 'waiting', 'queued');
         return setStep(step.id, 'completed', { summary: outcome === 'reply' ? 'Получен ответ в MR' : 'Срок истёк без ответа' });
+      }).immediate();
+    },
+    confirmMessage(id:string,stepId:string,operation:string) {
+      return db.transaction(()=>{
+        const step = activeStep(id);
+        if (step?.kind!=='communicate' || step.id!==stepId || step.status!=='waiting' ||
+            !db.prepare(`SELECT 1 FROM runtime.comm_steps s JOIN runtime.comm_outbox o ON s.thread_id=o.thread_id
+              JOIN runtime.approvals a ON a.id=o.approval_id JOIN runtime.runs r ON s.run_id=r.id
+              WHERE r.id=? AND r.mode=? AND r.execution_id=s.execution_id AND r.graph_digest=s.graph_digest
+              AND s.step_id=? AND o.operation=? AND o.state='confirmed' AND a.decision='approve'
+              AND json_extract(a.snapshot,'$[3].runId')=r.id AND json_extract(a.snapshot,'$[3].source')=s.snapshot`)
+              .get(id,mode,stepId,runId.parse(operation))) throw new Error('Missing receipt');
+        setStatus(id,'waiting','queued');
+        return setStep(stepId,'completed',{summary:'Доставка подтверждена'});
       }).immediate();
     },
     resume(id: string) {

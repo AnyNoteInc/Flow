@@ -59,8 +59,8 @@ export async function withLab<T>(runtime: Runtime, root: string, signal: AbortSi
 // secrets, instructions, URLs or credential references become executable n8n input.
 export function graphNodes(value: WorkflowDocument, preview = false) {
   return workflowDocument.parse(value).nodes.map((step, index) => ({
-    id: step.id, name: 'Step ' + (index + 1), type: step.type === 'wait' ? 'CUSTOM.flowWait' : 'CUSTOM.flowStep', typeVersion: 1,
-    position: step.position, parameters: { operation: preview && step.type === 'wait' ? 'preview' : graphOperation(step) },
+    id: step.id, name: 'Step ' + (index + 1), type: step.type==='communicate' ? 'CUSTOM.flowMessage' : step.type === 'wait' ? 'CUSTOM.flowWait' : 'CUSTOM.flowStep', typeVersion: 1,
+    position: step.position, parameters: { operation: preview && (step.type === 'wait' || step.type === 'communicate') ? 'preview' : graphOperation(step) },
   }));
 }
 export function linearConnections(nodes: { name: string; type: string }[]) {

@@ -1,3 +1,4 @@
+import { communicationPlan,type CommunicationRuns } from './comm-workflow';
 import type { ReplyWaits } from './reply-wait';
 import type { RunOptions, StepContext } from '@flow/engine';
 import { graphOperation, type Presets, type SourceKind, type RunSummary, type VersionedWorkflow } from '@flow/shared';
@@ -9,8 +10,8 @@ import { expectedNode, localSummary, type GraphAgent } from './summary';
 // The execution ID and installed n8n workflow are independently bound by the queue.
 export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgent, privateInput: (run: RunSummary) => string | undefined,
   registerWait: ReplyWaits['register'], profiles: (run: string) => Presets | undefined, available: (source: SourceKind) => boolean,
-  bindings?: RoleBindings) {
-  type Context = { plan: VersionedWorkflow; summary: ReturnType<typeof localSummary> };
+  bindings?: RoleBindings,communication?:CommunicationRuns) {
+  type Context = { delivery?:ReturnType<typeof communicationPlan>; plan: VersionedWorkflow; summary: ReturnType<typeof localSummary> };
   const jobs = new Map<string, Context>();
   function resolve({ run, request, previous }: StepContext) {
     if (!run.version || !catalog || previous[0]?.kind !== 'dispatch') throw new Error('Missing graph version');
@@ -21,7 +22,8 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
       const target = bindings?.forGraph(agent, plan.graph) ?? agent;
       const preset = profiles(run.id);
       const atStart = bindings && (() => bindings.configuration(plan.graph, preset).presets);
-      job = { plan, summary: localSummary((task, signal) =>
+      const delivery = plan.graph.nodes.some(n=>n.type==='communicate') ? communicationPlan(plan.graph,agent,atStart?.() ?? preset,communication?.redactor) : undefined;
+      job = { plan,delivery, summary: localSummary((task, signal) =>
         target(task, signal, { runId: run.id, workflowId: run.workflowId }), message, preset, atStart) };
     }
     if (!jobs.has(run.id) && previous.length !== 1) throw new Error('Lost graph context');
@@ -36,6 +38,14 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
     async execute(ctx) {
       const { job, node } = resolve(ctx);
       jobs.set(ctx.run.id, job);
+      if (job.delivery) {
+        if (!communication) throw new Error('No communication service');
+        const source = communication.source(ctx);
+        const meta = await job.delivery.apply(node,ctx.signal,source.post);
+        communication.source(ctx);
+        if (node.type==='communicate') communication.request(ctx,job.delivery);
+        return {result:{runId:ctx.run.id,outcome:'next'},meta};
+      }
       const meta = await job.summary.apply(node, ctx.signal, ctx.request.response);
       if (node.type === 'wait') registerWait(ctx, node);
       return { result: { runId: ctx.run.id, outcome: 'next' }, meta };
@@ -45,7 +55,7 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
       if (!job || steps.length !== job.plan.graph.nodes.length + 1 || !job.plan.graph.nodes.every((node, i) =>
         steps[i + 1]?.nodeId === node.id && steps[i + 1]?.kind === graphOperation(node) && steps[i + 1]?.status === 'completed'))
         return false;
-      try { return job.summary.result().sent === 0; } catch { return false; }
+      try { return (job.delivery ?? job.summary).result().sent === 0; } catch { return false; }
     },
     async cleanup(run) { jobs.delete(run.id); },
   } satisfies Pick<RunOptions, 'authorize' | 'execute' | 'validateCompletion' | 'cleanup'>;

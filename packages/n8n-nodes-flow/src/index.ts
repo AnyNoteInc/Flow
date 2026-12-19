@@ -4,3 +4,4 @@ export { FlowApproval } from './FlowApproval.node.js';
 export { FlowStep } from './FlowStep.node.js';
 
 export { FlowWait } from './FlowWait.node.js';
+export { FlowMessage } from './FlowMessage.node.js';

@@ -9964,6 +9964,70 @@
             "parameters"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/__schema72"
+            },
+            "name": {
+              "$ref": "#/$defs/__schema101"
+            },
+            "position": {
+              "$ref": "#/$defs/__schema159"
+            },
+            "type": {
+              "type": "string",
+              "const": "communicate"
+            },
+            "parameters": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string",
+                      "const": "origin"
+                    }
+                  },
+                  "required": [
+                    "target"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "target": {
+                      "type": "string",
+                      "const": "notice"
+                    },
+                    "connection": {
+                      "$ref": "#/$defs/__schema118"
+                    },
+                    "room": {
+                      "$ref": "#/$defs/__schema118"
+                    }
+                  },
+                  "required": [
+                    "target",
+                    "connection",
+                    "room"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "position",
+            "type",
+            "parameters"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -12283,7 +12347,8 @@
         "collect",
         "agent",
         "compose",
-        "wait"
+        "wait",
+        "communicate"
       ]
     },
     "__schema302": {

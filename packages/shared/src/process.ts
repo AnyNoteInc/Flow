@@ -15,7 +15,7 @@ export const nodeRequest = z.strictObject({
   resumeUrl: z.string().max(160).regex(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/webhook-waiting\/[1-9]\d{0,18}\?signature=[a-f0-9]{64}$/).optional(),
 }).refine(value => graphStep.safeParse(value.kind).success === (value.nodeId !== undefined))
   .refine(value => !value.response || value.kind === 'compose')
-  .refine(value => value.kind === 'wait' ? !!value.preview !== !!value.resumeUrl :
+  .refine(value => value.kind === 'wait' || value.kind === 'communicate' ? !!value.preview !== !!value.resumeUrl :
     !value.preview && (value.kind === 'approval' || value.kind === 'permission') === !!value.resumeUrl);
 export const nodeResult = z.strictObject({
   runId, outcome: z.enum(['next', 'return', 'approved', 'rejected', 'skipped']),

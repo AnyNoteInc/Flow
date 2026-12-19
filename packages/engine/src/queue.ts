@@ -52,7 +52,7 @@ const outcomes = {
 };
 
 const transitions: Record<StepKind, readonly StepKind[]> = {
-  collect: [], agent: [], wait: [], compose: [],
+  communicate: [], collect: [], agent: [], wait: [], compose: [],
   dispatch: ['checkout'], checkout: ['develop'], develop: ['review', 'approval'],
   review: ['develop', 'permission', 'verify'], permission: ['verify'], verify: ['approval'], approval: ['decision'],
   decision: ['develop', 'publish', 'cleanup'], publish: ['draft'], draft: ['cleanup'], cleanup: [],
@@ -78,6 +78,7 @@ interface Lease {
   dispatched: Promise<void>;
   handling?: Promise<unknown>;
   resumeUrl?: string;
+  messageAck?: {step:string;node:string;outcome:NodeResult['outcome']};
   response?: ReplyOutcome;
   checking?: boolean;
   failures: number;
@@ -165,6 +166,7 @@ export function createRunQueue(options: RunOptions) {
       if (!lease.resumeUrl || binding.workflow !== installed.id) throw new Error('Lost resume state');
       const url = lease.resumeUrl;
       lease.resumeUrl = undefined;
+      lease.messageAck = undefined;
       const response = lease.response;
       if (response) await client.resume(binding.executionId, url, id, response);
       else await client.resume(binding.executionId, url, id);
@@ -219,11 +221,21 @@ export function createRunQueue(options: RunOptions) {
     lease.controller.signal.throwIfAborted();
     const run = store.get(id);
     const binding = store.binding(id);
+    if (request.kind==='communicate' && lease.messageAck) {
+      const active=store.activeStep(id),ack=lease.messageAck;
+      if (request.preview || request.response || !lease.resumeUrl || request.resumeUrl!==lease.resumeUrl ||
+          request.nodeId!==ack.node || active?.id!==ack.step || active.nodeId!==ack.node ||
+          active.kind!=='communicate' || !['running','waiting'].includes(run.status) ||
+          request.executionId!==binding.executionId || binding.workflow!==lease.workflow.id ||
+          !sameRevision(run.version,lease.workflow.version) || options.canRun?.(run)!==true)
+        throw new Error('Expired message request');
+      return {runId:id,outcome:ack.outcome};
+    }
     if (lease.handling || run.status !== 'running' || binding.executionId !== request.executionId ||
         binding.workflow !== lease.workflow.id || !sameRevision(run.version, lease.workflow.version) ||
         run.workflowId === 'engine-check') throw new Error('Unexpected step');
     if (request.preview || request.response !== lease.response) throw new Error('Unexpected response');
-    const pauses = request.kind === 'approval' || request.kind === 'permission' || request.kind === 'wait';
+    const pauses = request.kind === 'communicate' || request.kind === 'approval' || request.kind === 'permission' || request.kind === 'wait';
     if (pauses && !request.resumeUrl?.startsWith(
       'http://127.0.0.1:' + api?.port + '/webhook-waiting/' + request.executionId + '?signature=')) {
       throw new Error('Invalid resume endpoint');
@@ -250,6 +262,10 @@ export function createRunQueue(options: RunOptions) {
       if (output.report) output.report = redactor.text(output.report);
       if (id !== output.runId) throw new Error('Run mismatch');
       lease.response = undefined;
+      if (request.kind==='communicate') {
+        if (output.report || output.diff || output.outcome!=='next') throw new Error('Unexpected message response');
+        lease.messageAck={step:step.id,node:request.nodeId!,outcome:output.outcome};
+      }
       if (pauses && !(request.kind === 'permission' && output.outcome === 'skipped')) lease.resumeUrl = request.resumeUrl;
       else emitStep(store.complete(step.id, {
         model: meta?.model && redactor.text(meta.model, 256), threadId: meta?.threadId && redactor.text(meta.threadId, 256),

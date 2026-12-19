@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { join } from 'node:path';
+import { writeFile } from 'node:fs/promises';
+import { exerciseComm } from './support/comm.mjs';
+import { prepareMessage,receiveMessage,finishMessage } from './support/comm-workflow.mjs';
+
+const channels=['mattermost','mail','telegram'];
+for (const decision of ['approve','reject']) test('communication node '+decision+' is gated by three separate inbox decisions',
+  {timeout:260000},()=>exerciseComm(async({open})=>{
+    const app=await open();
+    for (const channel of channels) await app.configure(channel);
+    const plans=[];
+    for (const channel of channels) plans.push(await prepareMessage(app,channel));
+    assert.deepEqual((await app.list()).rows,[]);
+    for (const {id,graph} of plans) {
+      const channel=graph.trigger.source;
+      const {run,item,detail}=await receiveMessage(app,id,channel);
+      assert.equal(detail.target.channel,channel);
+      assert.equal(detail.receipt,undefined);
+      const text='Скажите, пожалуйста, к какому сроку нужна проверка?';
+      await app.decide(item,'edit',{text});
+      await assert.rejects(app.decide(item,'approve'));
+      const edited=await app.detail(item.id);
+      await assert.rejects(app.decide(edited,'approve',{target:{channel:'telegram'}}));
+      await app.decide(edited,decision);
+      const result=await finishMessage(app,run);
+      assert.equal(result.status,decision==='approve'?'completed':'cancelled');
+      const latest=await app.detail(item.id);
+      assert.equal(latest.status,decision==='approve'?'sent':'rejected');
+      assert.equal(latest.posts.filter(p=>p.self).length,decision==='approve'?1:0);
+      if (decision==='approve') {
+        assert.deepEqual(latest.receipt.target,detail.target);
+        assert.equal(latest.posts.at(-1).text,text);
+      }
+      await assert.rejects(app.decide(edited,decision));
+      await app.refresh(channel);
+      assert.equal((await app.page.evaluate(async id=>(await window.flow.runs.list()).filter(r=>r.workflowId===id),id)).length,1);
+    }
+  },{engine:true}));
+test('a notice has a separate bot destination and an unknown receipt never resumes a run',
+  {timeout:125000},()=>exerciseComm(async({open,home})=>{
+    const app=await open();
+    await app.configure('mail');await app.configure('mattermost',true,true,'notices');
+    const {id}=await prepareMessage(app,'mail',true);
+    const {run,item,detail}=await receiveMessage(app,id,'mail');
+    assert.equal(detail.target.sender,'bot');
+    assert.equal(detail.target.room,'pay-dev');
+    assert.equal(detail.draft.includes('стенд'),false);
+    await writeFile(join(home,'state/comm-receipts'),'blocked');
+    await app.decide(item,'approve');
+    const unknown=await app.detail(item.id);
+    assert.equal(unknown.status,'unknown');
+    await app.decide(unknown,'check');
+    assert.equal((await app.detail(item.id)).status,'unknown');
+    assert.equal(await app.page.evaluate(async id=>(await window.flow.runs.list()).find(r=>r.id===id).status,run.id),'waiting');
+    await app.configure('mattermost',false,false,'notices');
+    assert.equal((await finishMessage(app,run)).status,'cancelled');
+  },{engine:true}));

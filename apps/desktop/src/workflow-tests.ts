@@ -1,3 +1,5 @@
+import type { Redactor } from '@flow/logging';
+import { communicationPlan } from './comm-workflow';
 import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
 import { EngineTimeout, confirmLabStep, executeDraft, withLab, type N8nApi, type PerformStep, type Runtime } from '@flow/engine';
@@ -11,6 +13,7 @@ import type { RoleBindings } from './role-bindings';
 import type { WorkflowCatalog } from './workflow-catalog';
 
 interface Options {
+  redactor?:Redactor;
   home: string;
   catalog: WorkflowCatalog;
   history: Storage['graphs'];
@@ -23,12 +26,13 @@ interface Options {
   timeout?: number;
 }
 
-export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, agent: GraphAgent, signal: AbortSignal, presets?: Presets) {
+export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, agent: GraphAgent, signal: AbortSignal, presets?: Presets,redactor?:Redactor) {
   const steps: string[] = [];
   let execution: string | undefined;
   let engine: { api: Pick<N8nApi, 'request'>; id: string } | undefined;
   let running = false;
   let failure: TestFailure | undefined;
+  const delivery = document.graph.nodes.some(node=>node.type==='communicate') ? communicationPlan(document.graph,agent,presets,redactor) : undefined;
   const summary = localSummary(agent, undefined, presets);
   const perform: PerformStep = async (request, transport) => {
     const cancellation = transport ? AbortSignal.any([signal, transport]) : signal;
@@ -42,11 +46,12 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
       cancellation.throwIfAborted();
       const node = expectedNode(document, input.version, steps.length, request);
       const preview = document.graph.nodes[steps.length - 1]?.type === 'wait';
-      if ((node.type === 'wait') !== !!request.preview || request.resumeUrl ||
+      if ((node.type === 'wait' || node.type==='communicate') !== !!request.preview || request.resumeUrl ||
           request.response !== (preview ? 'reply' : undefined)) throw new TestFailure('unexpectedStep');
       await confirmLabStep(engine.api, request.executionId, engine.id);
       execution = request.executionId;
-      await summary.apply(node, cancellation, request.response);
+      if (delivery) await delivery.apply(node,cancellation);
+      else await summary.apply(node, cancellation, request.response);
       cancellation.throwIfAborted();
       steps.push(node.id);
       return { runId: request.runId, outcome: 'next' };
@@ -64,7 +69,7 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
     finish(id: string) {
       if (failure) throw failure;
       if (id !== execution || running || steps.length !== document.graph.nodes.length) throw new TestFailure('unexpectedStep');
-      return { executionId: id, steps, ...summary.result() };
+      return { executionId: id, steps, ...(delivery ?? summary).result() };
     },
   };
 }
@@ -111,8 +116,8 @@ export function workflowTests(options: Options) {
       history.forgetTest(input.id, input.version);
       const { presets: snapshot, revision: profileRevision } = configuration(document.graph);
       const profiles = testedProfiles(document.graph, snapshot);
-      const agent = options.bindings?.forGraph(options.agent, document.graph, profileRevision) ?? options.agent;
-      const guard = testPlan(input, document, agent, signal, snapshot);
+      const agent = document.graph.nodes.some(node=>node.type==='communicate') ? options.agent : options.bindings?.forGraph(options.agent, document.graph, profileRevision) ?? options.agent;
+      const guard = testPlan(input, document, agent, signal, snapshot,options.redactor);
       plan = guard;
       const execution = await withLab(runtime, join(options.home, 'state', 'n8n'), signal,
         api => executeDraft(api, document.graph, input.testId, id => guard.bind(api, id)), guard.perform);

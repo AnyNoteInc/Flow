@@ -8,6 +8,6 @@ const options = { bundle: true, target: 'es2023', platform: 'node', minifySyntax
 await build({ ...options, entryPoints: ['src/index.ts'], format: 'esm', outdir: 'dist' });
 await build({
   ...options, format: 'cjs', outdir: 'dist/extensions',
-  entryPoints: ['FlowAgent', 'FlowApproval', 'FlowWorktree', 'FlowWait', 'FlowStep'].map(name => 'src/' + name + '.node.ts'),
+  entryPoints: ['FlowAgent', 'FlowApproval', 'FlowWorktree', 'FlowWait', 'FlowMessage', 'FlowStep'].map(name => 'src/' + name + '.node.ts'),
 });
 await writeFile('dist/extensions/package.json', JSON.stringify({ type: 'commonjs' }));
