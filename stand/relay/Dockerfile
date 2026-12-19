@@ -1,4 +1,5 @@
-# Relay for the local stand. The build context is apps/relay/dist/bundle (pnpm --filter @flow/relay run bundle).
+# Relay for the local stand. The build context is apps/relay/dist/bundle (pnpm --filter @flow/relay run bundle),
+# which carries stand/runtime/package.json and its lockfile.
 # The base image comes from versions.json through stand.mjs, never a floating tag.
 ARG NODE_IMAGE
 FROM ${NODE_IMAGE} AS deps

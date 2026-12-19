@@ -1,0 +1,6 @@
+{
+  "listen": { "host": "0.0.0.0", "port": 8788 },
+  "tls": { "cert": "/run/flow-secrets/team-tls.crt", "key": "/run/flow-secrets/team-tls.key" },
+  "n8n": { "origin": "http://n8n-main:5678", "apiKey": "${secret:n8n-api}" },
+  "enrollmentHours": 24
+}

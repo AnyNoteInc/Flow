@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Local team-mode stand (S5-03): `pnpm stand up | check | down [--vm]`.
+// Local team-mode stand (S5-03, S5-06): `pnpm stand up | check | enroll <name> | down [--vm]`.
 // Runs in its own colima profile on 127.0.0.1 with test data only. Images come from
 // versions.json. Secrets are generated here, kept in memory and written only into
 // the vault's tmpfs volume, so every `up` starts a fresh stand.
@@ -10,28 +10,35 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { request } from 'node:https';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const profile = process.env.FLOW_STAND_PROFILE ?? 'flow-stand';
 const context = 'colima-' + profile;
-const ports = { relay: Number(process.env.FLOW_STAND_RELAY_PORT ?? 8787) };
+const ports = { relay: Number(process.env.FLOW_STAND_RELAY_PORT ?? 8787), team: Number(process.env.FLOW_STAND_TEAM_PORT ?? 8788) };
 const versions = JSON.parse(readFileSync(join(root, 'versions.json'), 'utf8'));
 const env = {
   ...process.env, DOCKER_CONTEXT: context,
   FLOW_N8N_IMAGE: versions.images.n8n, FLOW_REDIS_IMAGE: versions.images.redis,
   FLOW_POSTGRES_IMAGE: versions.images.postgres, FLOW_NODE_IMAGE: versions.images.node,
-  FLOW_STAND_RELAY_PORT: String(ports.relay),
+  FLOW_STAND_RELAY_PORT: String(ports.relay), FLOW_STAND_TEAM_PORT: String(ports.team),
 };
 // The uids the images run as: n8n is node (1000), the alpine postgres and redis images use 70 and 999.
-const uids = { n8n: 1000, postgres: 70, redis: 999, relay: 10001 };
+const uids = { n8n: 1000, postgres: 70, redis: 999, relay: 10001, team: 10002 };
+const base = ['vault', 'postgres', 'redis', 'n8n-setup', 'n8n-main', 'n8n-worker', 'relay'];
 
 const say = message => console.log('· ' + message);
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { cwd: here, env, stdio: options.input ? ['pipe', 'inherit', 'inherit'] : 'inherit', ...options });
   if (result.status !== 0) throw new Error(command + ' ' + args[0] + ' failed');
   return result;
+}
+/** Runs a command with a secret on stdin and returns its stdout; neither appears in arguments. */
+function piped(args, input) {
+  const result = spawnSync('docker', args, { cwd: here, env, input, encoding: 'utf8', stdio: ['pipe', 'pipe', 'inherit'] });
+  if (result.status !== 0) throw new Error('docker ' + args[0] + ' failed');
+  return result.stdout;
 }
 const compose = (...args) => run('docker', ['compose', '-f', join(here, 'compose.yaml'), ...args]);
 const output = (command, args) => execFileSync(command, args, { cwd: here, env, encoding: 'utf8' });
@@ -64,10 +71,19 @@ function certificate() {
   if (!key || !cert) throw new Error('Certificate generation failed');
   return { key, cert };
 }
+// n8n reads only a bcrypt hash of the owner password; the pinned image hashes it from stdin.
+function ownerHash(password) {
+  const script = "const b = require(require.resolve('bcryptjs', { paths: ['/usr/local/lib/node_modules/n8n'] }));" +
+    "let s = ''; process.stdin.on('data', d => s += d).on('end', () => process.stdout.write(b.hashSync(s, 10)));";
+  const hash = piped(['run', '--rm', '-i', '--network', 'none', '--entrypoint', 'node', versions.images.n8n, '-e', script], password);
+  if (!/^\$2[aby]\$10\$[./A-Za-z0-9]{53}$/.test(hash)) throw new Error('Owner hash failed');
+  return hash;
+}
 function secrets() {
   const db = token();
   const redis = token();
   const tls = certificate();
+  const owner = token();
   // n8n gets its own Redis user limited to the BullMQ keys, without administrative commands.
   // The ACL file keeps only the password hash; the plain password is for the health check.
   const hash = createHash('sha256').update(redis).digest('hex');
@@ -75,16 +91,52 @@ function secrets() {
   const values = {
     postgres: { uid: uids.postgres, files: { 'admin-password': token(), 'n8n-password': db } },
     redis: { uid: uids.redis, files: { password: redis, 'users.acl': acl } },
-    n8n: { uid: uids.n8n, files: { 'db-password': db, 'redis-password': redis, 'encryption-key': token() } },
+    n8n: { uid: uids.n8n, files: { 'db-password': db, 'redis-password': redis, 'encryption-key': token(), 'owner-hash': ownerHash(owner) } },
     relay: { uid: uids.relay, files: { 'relay-sentry': token(), 'relay-gitlab': token(), 'relay-jira': token(),
       'relay-core': token(), 'relay-tls.key': tls.key, 'relay-tls.crt': tls.cert } },
   };
-  return { values, ca: tls.cert, core: values.relay.files['relay-core'] };
+  return { values, ca: tls.cert, core: values.relay.files['relay-core'], owner, tls };
 }
 
-function relayCall(path, ca, { method = 'GET', body, headers = {} } = {}) {
+// The team core's n8n API key: the owner logs in inside n8n-main (no published port) and
+// creates a key with the scopes Flow needs. The password goes in and the key comes out by pipe.
+function n8nApiKey(owner) {
+  const script = `
+    const scopes = ['workflow:list', 'workflow:read', 'workflow:create', 'workflow:update', 'workflow:activate',
+      'workflow:deactivate', 'execution:list', 'execution:read', 'execution:stop'];
+    let password = '';
+    process.stdin.on('data', d => password += d).on('end', async () => {
+      const base = 'http://127.0.0.1:5678';
+      const headers = { 'content-type': 'application/json', 'browser-id': crypto.randomUUID() };
+      const login = await fetch(base + '/rest/login', { method: 'POST', headers,
+        body: JSON.stringify({ emailOrLdapLoginId: 'owner@flow.invalid', password }) });
+      const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0];
+      if (!login.ok || !cookie) { console.error('n8n login ' + login.status); process.exit(1); }
+      const created = await fetch(base + '/rest/api-keys', { method: 'POST', headers: { ...headers, cookie },
+        body: JSON.stringify({ label: 'flow-team-core', scopes, expiresAt: null }) });
+      const body = await created.json().catch(() => ({}));
+      if (!created.ok || !body.data?.rawApiKey) { console.error('n8n api key ' + created.status); process.exit(1); }
+      process.stdout.write(body.data.rawApiKey);
+    });`;
+  const key = piped(['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'n8n-main', 'node', '-e', script], owner);
+  if (!/^[\x21-\x7e]{16,1024}$/.test(key)) throw new Error('n8n API key failed');
+  return key;
+}
+const enrollCode = name => {
+  const code = output('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'team-server',
+    'node', '/opt/flow-team/team.cjs', 'enroll-code', name]).trim();
+  if (!/^[A-HJKMNP-Z2-9]{4}(?:-[A-HJKMNP-Z2-9]{4}){3}$/.test(code)) throw new Error('Enrollment code failed');
+  return code;
+};
+
+function relayCall(path, ca, options) { return call(ports.relay, path, ca, options); }
+function teamCall(path, ca, body, token) {
+  return call(ports.team, path, ca, { method: body === undefined ? 'GET' : 'POST', body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) } });
+}
+function call(port, path, ca, { method = 'GET', body, headers = {} } = {}) {
   return new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port: ports.relay, path, method, ca, headers, timeout: 10_000 }, res => {
+    const req = request({ host: '127.0.0.1', port, path, method, ca, headers, timeout: 30_000 }, res => {
       const chunks = [];
       res.on('data', chunk => chunks.push(chunk));
       res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
@@ -124,6 +176,31 @@ async function check({ ca, core } = {}) {
   }
 }
 
+// The team core path of S5-06: a device enrolls with a one-time code, publishes an approved
+// team copy, gets the same answer for a repeated card and unpublishes it again.
+async function checkTeam(ca) {
+  const { graphDigest } = await import(pathToFileURL(join(root, 'packages/config/dist/index.js')).href);
+  const { summaryGraph } = await import(pathToFileURL(join(root, 'packages/shared/dist/index.js')).href);
+  const enrolled = await teamCall('/v1/enroll', ca, { protocol: 1, code: enrollCode('Проверка стенда'), device: 'Проверка стенда',
+    platform: 'darwin', appVersion: '0.5.0' });
+  if (enrolled.status !== 200) throw new Error('Team enrollment answered ' + enrolled.status);
+  const { token } = JSON.parse(enrolled.body);
+  const graph = { ...summaryGraph('stand-team', 'billing', 'billing'), deployment: 'team' };
+  const version = { revision: 1, digest: graphDigest(graph), graph };
+  const publication = { protocol: 1, card: { id: randomUUID(), digest: createHash('sha256').update('stand-card').digest('hex') },
+    action: 'publish', version, previous: null };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const published = await teamCall('/v1/publications', ca, publication, token);
+    if (published.status !== 200 || JSON.parse(published.body).status !== 'active') throw new Error('Team publication answered ' + published.status);
+  }
+  const stale = await teamCall('/v1/publications', ca, { ...publication, card: { ...publication.card, id: randomUUID() } }, token);
+  if (stale.status !== 409) throw new Error('A stale publication was accepted: ' + stale.status);
+  const off = await teamCall('/v1/publications', ca, { ...publication, card: { ...publication.card, id: randomUUID() }, action: 'unpublish',
+    previous: { revision: 1, digest: version.digest } }, token);
+  if (off.status !== 200 || JSON.parse(off.body).status !== 'inactive') throw new Error('Team unpublish answered ' + off.status);
+  say('ядро команды: устройство подключено по коду, утверждённая копия развёрнута в n8n с узлами «Потока», устаревшая отклонена, снятие прошло');
+}
+
 function leftovers() {
   const filter = ['--filter', 'label=com.docker.compose.project=flow-stand'];
   return {
@@ -140,30 +217,38 @@ function down() {
 
 async function up() {
   ensureVm();
-  say('Собираю relay');
-  run('pnpm', ['turbo', 'run', 'build', '--filter=@flow/relay', '--output-logs=errors-only'], { cwd: root });
-  run('pnpm', ['--filter', '@flow/relay', 'run', 'bundle'], { cwd: root, stdio: 'ignore' });
+  say('Собираю relay, ядро команды и узлы «Потока»');
+  run('pnpm', ['turbo', 'run', 'build', '--filter=@flow/relay', '--filter=@flow/team-server', '--filter=@flow/n8n-nodes-flow',
+    '--output-logs=errors-only'], { cwd: root });
+  for (const name of ['@flow/relay', '@flow/team-server']) run('pnpm', ['--filter', name, 'run', 'bundle'], { cwd: root, stdio: 'ignore' });
   // Every start is fresh: new secrets cannot open an old database.
   compose('down', '--volumes', '--remove-orphans', '--timeout', '20');
-  const { values, ca, core } = secrets();
+  const { values, ca, core, owner, tls } = secrets();
+  const seed = input => run('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'vault', 'node', '/opt/vault.mjs'],
+    { input: JSON.stringify(input) });
   compose('up', '--detach', 'vault');
   say('Кладу секреты в tmpfs');
-  run('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'vault', 'node', '/opt/vault.mjs'],
-    { input: JSON.stringify(values) });
-  compose('up', '--detach', '--build', '--wait', '--wait-timeout', '300');
+  seed(values);
+  compose('up', '--detach', '--build', '--wait', '--wait-timeout', '300', ...base);
+  say('Выпускаю ключ n8n для ядра команды');
+  seed({ 'team-server': { uid: uids.team, files: { 'n8n-api': n8nApiKey(owner), 'team-tls.key': tls.key, 'team-tls.crt': tls.cert } } });
+  compose('up', '--detach', '--build', '--wait', '--wait-timeout', '300', 'team-server');
   await check({ ca, core });
-  say(`Готово. relay: https://127.0.0.1:${ports.relay}, n8n доступен только внутри стенда. Остановка: pnpm stand down`);
+  await checkTeam(ca);
+  say(`Готово. relay: https://127.0.0.1:${ports.relay}, ядро команды: https://127.0.0.1:${ports.team}. ` +
+    'n8n доступен только внутри стенда. Код для устройства: pnpm stand enroll <имя>. Остановка: pnpm stand down');
 }
 
-const [command, flag] = process.argv.slice(2);
+const [command, flag, ...rest] = process.argv.slice(2);
 try {
   if (command === 'up') await up();
   else if (command === 'check') await check();
+  else if (command === 'enroll' && flag) console.log(enrollCode([flag, ...rest].join(' ')));
   else if (command === 'down') {
     down();
     if (flag === '--vm') run('colima', ['stop', profile]);
   } else {
-    console.error('Использование: pnpm stand up | check | down [--vm]');
+    console.error('Использование: pnpm stand up | check | enroll <имя> | down [--vm]');
     process.exitCode = 2;
   }
 } catch (error) {

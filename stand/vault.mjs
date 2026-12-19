@@ -1,13 +1,13 @@
 // Runs inside the stand's vault container as root, on a tmpfs volume.
 // Reads {"service": {"uid": n, "files": {"name": "value"}}} from stdin and writes one
 // directory per service: owned by its user, 0500, files 0400. Values never touch a disk.
+// Only the listed services are replaced, so a later call can add the team core's n8n key.
 import { chmodSync, chownSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const root = '/run/flow-secrets';
 const name = /^[a-z][a-z0-9.-]{0,63}$/;
 const input = JSON.parse(readFileSync(0, 'utf8'));
-rmSync(join(root, '.ready'), { force: true });
 for (const [service, { uid, files }] of Object.entries(input)) {
   if (!name.test(service) || !Number.isInteger(uid) || uid < 1) throw new Error('Invalid service ' + service);
   const folder = join(root, service);
