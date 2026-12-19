@@ -82,9 +82,11 @@ export const commRow = commRef.extend({
 });
 export type CommRow = z.infer<typeof commRow>;
 export const commDetail = commRow.extend({
+  previous: z.strictObject({ author: label, text: commText, source: digest, target: commTarget }).optional(),
   posts: z.array(commPost).min(1).max(50), source: digest, target: commTarget, analysis: commAnalysis.optional(),
   draft: commText.optional(), receipt: commReceipt.optional(), approvedDigest: digest.optional(), operation: id.optional(), until: stamp.optional(),
 }).refine(d => d.channel === d.target.channel &&
+  (!d.previous || (d.status === 'review' && commThreadKey(d.previous.target) === commThreadKey(d.target))) &&
   d.posts.every(p => commThreadKey(p.target) === commThreadKey(d.target)) &&
   d.posts.some(p => !p.self && JSON.stringify(p.target) === JSON.stringify(d.target)) &&
   !!d.operation === !!d.approvedDigest &&

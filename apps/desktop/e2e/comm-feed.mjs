@@ -5,7 +5,7 @@ import { exerciseComm } from './support/comm.mjs';
 
 test('a real utility process recovers a websocket interruption without duplicating history', { timeout: 60000 },
   () => exerciseComm(async ({ open }) => {
-    const { list, detail, refresh, session, configure, page } = await open();
+    const { list, detail, refresh, session, configure, page, decide } = await open();
     assert.equal((await list()).rows.length, 0);
     await assert.rejects(list({ generation: session.generation + 1 }));
     await assert.rejects(refresh());
@@ -27,10 +27,15 @@ test('a real utility process recovers a websocket interruption without duplicati
     assert.equal(direct.target.space, 'direct');
     await refresh();
     assert.deepEqual((await list()).rows.map(r => r.id).sort(), first.rows.map(r => r.id).sort());
+    const duplicate = await Promise.allSettled([decide(direct, 'reject'), decide(direct, 'reject')]);
+    assert.equal(duplicate.filter(v => v.status === 'fulfilled').length, 1);
+    assert.equal((await detail(direct.id)).status, 'rejected');
+    assert.equal((await list()).pending, 1);
     await configure('mattermost', false);
     await assert.rejects(refresh());
     await assert.rejects(detail(root.id));
     assert.equal((await list()).rows.length, 0);
     await configure();
     assert.notEqual((await detail(root.id)).digest, root.digest);
+    await assert.rejects(decide(root, 'approve'));
   }));

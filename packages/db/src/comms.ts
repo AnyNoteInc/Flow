@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  commAccess, type CommAccess, commAnalysis, type CommAnalysis, commBatch, commChannel, commDetail, commList, commPost, commQuery, commRow, commThreadKey,
+  commDecision, type CommDecision, commAccess, type CommAccess, commAnalysis, type CommAnalysis, commBatch, commChannel, commDetail, commList, commPost, commQuery, commRow, commThreadKey,
   digest, needsReply, referenceName, runId,
   type CommBatch, type CommChannel, type CommDetail, type CommPost, type CommQuery, type ExecutionMode,
 } from '@flow/shared';
@@ -9,7 +9,7 @@ import {
 export const commHash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 type Key = { channel: CommChannel; connection: string };
 type Thread = { id: string; comm_key: string; comm_version: number; comm_state: string | null };
-type State = Pick<CommDetail, 'status' | 'analysis' | 'draft' | 'operation' | 'approvedDigest' | 'receipt' | 'until' | 'runId'>;
+type State = Pick<CommDetail, 'status' | 'previous' | 'analysis' | 'draft' | 'operation' | 'approvedDigest' | 'receipt' | 'until' | 'runId'>;
 type Stored = { id: string; thread_id: string; comm_revision: number; content: string };
 type Readable = (target: CommPost['target']) => boolean;
 const decode = (item: Stored) => commPost.parse(JSON.parse(item.content));
@@ -37,6 +37,13 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
         WHERE kind=excluded.kind AND comm_owner=excluded.comm_owner AND comm_mode=excluded.comm_mode`)
         .run(connector(input), channel, owner, mode, Number(enabled), JSON.stringify({ revision: revision+1, allowReply }));
       if (result.changes !== 1) throw new Error('Unknown connector');
+      const rows = db.prepare<[string,string,string,string],Thread>(select +
+        ' AND source=? AND connection=? AND comm_state IS NOT NULL').all(owner, mode, channel, connection);
+      for (const row of rows) {
+        const state: State = JSON.parse(row.comm_state!);
+        const invalidated = voidPending(row.id, Date.now());
+        set(row, invalidated ? { status: 'review', draft: state.draft, runId: state.runId } : state, Date.now());
+      }
       db.prepare('INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,?,?,?)')
         .run(Date.now(), 'user', 'comm.access', connector(input), JSON.stringify([channel, connection, enabled, allowReply]));
     }).immediate();
@@ -45,6 +52,10 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     const row = db.prepare<[string,string,string],Thread>(select + ' AND id=?').get(owner, mode, runId.parse(id));
     if (!row) throw new Error('Unknown conversation');
     return row;
+  }
+  function snapshot(item: CommDetail) {
+    const value = { ...item, digest: undefined };
+    return [owner, mode, access(item.target).revision, value];
   }
   function read(row: Thread): CommDetail {
     if (!row.comm_state) throw new Error('No inbound message');
@@ -63,12 +74,22 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       ...state, id: row.id, version: row.comm_version, channel: target.channel, subject, author, at,
       excerpt: text.slice(0, 240).trimEnd(), urgent: state.analysis?.urgent ?? false, target, posts, source,
     };
-    return commDetail.parse({ ...value, digest: commHash([owner, mode, access(target).revision, value]) });
+    const item = commDetail.parse({ ...value, digest: '0'.repeat(64) });
+    item.digest = commHash(snapshot(item));
+    return item;
   }
   function set(row: Thread, state: State, now: number) {
     const updated = db.prepare(`UPDATE runtime.threads SET comm_version=comm_version+1, comm_state=?, updated_at=?
       WHERE ${owned} AND id=? AND comm_version=?`).run(JSON.stringify(state), now, owner, mode, row.id, row.comm_version);
     if (!updated.changes) throw new Error('Stale conversation');
+    const current = read(thread(row.id));
+    const status = needsReply(current.status) ? 'pending' : current.status;
+    const content = JSON.stringify({ kind: 'comm', owner, channel: current.channel, digest: current.digest, source: current.source });
+    const saved = db.prepare(`INSERT INTO runtime.inbox_items(id,mode,title,status,created_at,version,content)
+      VALUES(?,?,'Беседа',?,?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,version=excluded.version,
+      content=excluded.content WHERE inbox_items.mode=excluded.mode AND json_extract(inbox_items.content,'$.kind')='comm'
+      AND json_extract(inbox_items.content,'$.owner')=?`).run(row.id,mode,status,now,current.version,content,owner);
+    if (saved.changes !== 1) throw new Error('Conflicting inbox item');
   }
   function current(key: Key) {
     const source = 'comm:' + commHash([owner, mode, commChannel.parse(key.channel), referenceName.parse(key.connection)]);
@@ -102,21 +123,25 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       row = thread(id);
     }
     if (old && row.id !== old.thread_id) throw new Error('Message binding changed');
+    const earlier = row.comm_state && !post.self ? read(row) : undefined;
     const mid = old?.id ?? randomUUID();
     db.prepare(`INSERT INTO runtime.messages(id,thread_id,role,ts,content,comm_key,comm_revision)
       VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET content=excluded.content,comm_revision=excluded.comm_revision,
       ts=excluded.ts WHERE messages.comm_key=excluded.comm_key AND messages.thread_id=excluded.thread_id`)
       .run(mid, row.id, post.self ? 'self' : 'incoming', post.at, content, messageKey, post.revision);
     if (post.self) return;
-    const previous: State | null = row.comm_state && JSON.parse(row.comm_state);
+    const previous = earlier;
     const last = decode(db.prepare<[string], Stored>(`SELECT * FROM runtime.messages
       WHERE thread_id=? AND role='incoming' ORDER BY ts DESC,rowid DESC LIMIT 1`).get(row.id)!);
     const removed = last.kind === 'deleted';
     const preserve = previous?.draft && ['draft','review','later','manual','queued','unknown','failed'].includes(previous.status);
     const state: State = removed ? { status: 'removed' }
-      : preserve ? { status: 'review', draft: previous.draft, runId: previous.runId }
+      : preserve ? { status: 'review', draft: previous.draft, runId: previous.runId, previous: previous.previous ?? {
+        author: previous.author, text: previous.posts.findLast(p => !p.self)!.text, target: previous.target, source: previous.source,
+      } }
       : baseline ? { status: 'info' }
       : { status: last.kind === 'manual' ? 'manual' : 'analyzing' };
+    voidPending(row.id, now);
     set(row, state, now);
     // Routing and watches consume this durable reference independently of analysis.
     if (!baseline && !old && post.kind !== 'deleted') {
@@ -141,6 +166,43 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
         ON CONFLICT(source) DO UPDATE SET cursor=excluded.cursor, updated_at=excluded.updated_at,
         comm_last=excluded.comm_last, revision=revision+1`).run(source, String(batch.next), now, stamp);
       return [...touched];
+    }).immediate();
+  }
+  function voidPending(id: string, now: number) {
+    return db.prepare("UPDATE runtime.comm_outbox SET state='void',updated_at=? WHERE thread_id=? AND state='pending'").run(now,id).changes;
+  }
+  function decide(raw: CommDecision, permitted: Readable, now = Date.now()) {
+    const command = commDecision.parse(raw);
+    return db.transaction(() => {
+      const row = thread(command.id);
+      const item = read(row);
+      const accessNow = access(item.target);
+      const { decision } = command;
+      if (!permitted(item.target) || !accessNow.enabled || command.version !== item.version ||
+          command.digest !== item.digest || !['manual','draft','review','failed'].includes(item.status))
+        throw new Error('Stale decision');
+      const { analysis, draft, runId } = item;
+      const approval = randomUUID();
+      let state: State;
+      if (decision === 'approve') {
+        if (!accessNow.allowReply || !draft || !['draft','failed'].includes(item.status)) throw new Error('Review required');
+        state = { status: 'queued', operation: randomUUID(), approvedDigest: item.digest, analysis, draft, runId };
+      } else if (decision === 'edit') {
+        state = { status: 'draft', draft: command.text, analysis: item.status === 'review' ? undefined : analysis, runId };
+      } else if (decision === 'reject') {
+        state = { status: 'rejected', draft, analysis, runId };
+      } else throw new Error('Unsupported decision');
+      const data = snapshot(item);
+      if (commHash(data) !== item.digest) throw new Error('Changed authorization');
+      db.prepare(`INSERT INTO runtime.approvals(id,item_id,decision,ts,actor,snapshot,digest,version)
+        VALUES(?,?,?,?,'user',?,?,?)`).run(approval,item.id,decision,now,JSON.stringify(data),item.digest,item.version);
+      if (state.operation) db.prepare(`INSERT INTO runtime.comm_outbox(operation,thread_id,approval_id,state,created_at,updated_at)
+        VALUES(?,?,?,'pending',?,?)`).run(state.operation,item.id,approval,now,now);
+      set(row,state,now);
+      const saved = read(thread(row.id));
+      db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user',?,?,?)")
+        .run(now, 'comm.' + decision, item.id, JSON.stringify([item.version, item.digest, saved.version, saved.digest, state.operation ?? null]));
+      return saved;
     }).immediate();
   }
   function nextAnalysis(permitted: Readable) {
@@ -183,6 +245,6 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     return commList.parse({ counts, pending, rows: items.slice(0,limit), next: items.length > limit ? items[limit - 1]!.id : null });
   }
   return {
-    access, configure, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
+    access, configure, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
   };
 }

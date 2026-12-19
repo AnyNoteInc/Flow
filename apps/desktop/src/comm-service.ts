@@ -7,6 +7,10 @@ import type { Handlers } from './gateway';
 import type { startSources } from './sources';
 
 import { commTriage, type CommSession, type CommJobs } from './comm-triage';
+function privateFields(redactor: Redactor, value: unknown): boolean {
+  if (typeof value === 'string') return redactor.containsSecret(value);
+  return !!value && typeof value === 'object' && Object.values(value).some(v => privateFields(redactor,v));
+}
 export function commService(db: Storage, auth: CommSession, open: ReturnType<typeof startSources>['openStream'],
   redactor: Redactor, changed: () => void, jobs: CommJobs) {
   let closed = false;
@@ -62,7 +66,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
             }
             const batch = message.params;
             if (batch.subscription !== subscription || batch.channel !== channel || batch.connection !== binding.connection ||
-                batch.after !== after || !matchesCommPage(batch) || redactor.containsSecret(JSON.stringify(batch))) return stop();
+                batch.after !== after || !matchesCommPage(batch) || privateFields(redactor, batch)) return stop();
             if (store.ingest(batch).length && !batch.baseline) dirty = true;
             after = batch.next;
             request = randomUUID();
@@ -98,13 +102,22 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     'comms.list': query => {
       const store = db.comms(user(query.generation));
       const list = store.list(query, target => allowed(store, target));
-      if (redactor.containsSecret(JSON.stringify(list))) throw new Error('Access denied');
+      if (privateFields(redactor, list)) throw new Error('Access denied');
       return list;
+    },
+    'inbox.decideMessage': ({ generation, input }) => {
+      const store = db.comms(user(generation));
+      const current = store.get(input.id);
+      if (privateFields(redactor, current) || (input.decision === 'edit' && redactor.containsSecret(input.text)))
+        throw new Error('Private content');
+      store.decide(input, target => allowed(store, target));
+      changed();
+      return null;
     },
     'comms.get': ({ generation, id }) => {
       const store = db.comms(user(generation));
       const item = store.get(id);
-      if (!allowed(store, item.target) || redactor.containsSecret(JSON.stringify(item))) throw new Error('Access denied');
+      if (!allowed(store, item.target) || privateFields(redactor, item)) throw new Error('Access denied');
       return item;
     },
   };
