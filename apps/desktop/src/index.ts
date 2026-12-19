@@ -19,6 +19,7 @@ import { join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, session, shell } from 'electron';
 import { createConfigService, smokeHome } from '@flow/config';
 import { supportArchive } from './support';
+import { localNetwork } from '@flow/integrations';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { authorizeReplayDelivery } from '@flow/integrations';
 import { openStorage, type Storage } from '@flow/db';
@@ -181,6 +182,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     },
     onError: () => console.error('Не удалось записать или обработать журнал.'),
   });
+  if (replay) localNetwork(() => logs.log('warn', 'network.blocked', 'Заблокировано внешнее подключение'));
   logs.log('info', 'core.start', 'Ядро «Потока» запущено');
 
   app.setAppLogsPath(join(home, 'logs', 'processes'));

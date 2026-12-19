@@ -1,7 +1,7 @@
 import { matchesRecording } from './source-receipt';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { powerMonitor, utilityProcess } from 'electron';
+import { MessageChannelMain, powerMonitor, utilityProcess } from 'electron';
 import { RetryLater, sourcePoller } from '@flow/integrations';
 import { connectorRequest, connectorResponse, sourceKind, type RoutedEvent, type SourceExample, type SourceKind, type SourcePage } from '@flow/shared';
 import type { Storage } from '@flow/db';
@@ -31,6 +31,10 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
     });
     child.on('message', raw => {
       if (worker !== child || closed) return;
+      if (raw === 'network.blocked') {
+        logs.log('warn', 'network.blocked', 'Заблокировано внешнее подключение', { source: 'connectors' });
+        return stop();
+      }
       const message = connectorResponse.safeParse(raw);
       if (!message.success) return stop();
       const reply = message.data;
@@ -118,6 +122,14 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
   }
   return {
     enable, disable, sample,
+    openStream() {
+      if (closed || asleep) throw new Error('Worker unavailable');
+      const current = worker ?? spawn();
+      const { port1, port2 } = new MessageChannelMain();
+      try { current.postMessage('comms', [port2]); }
+      catch { port1.close(); port2.close(); throw new Error('Port unavailable'); }
+      return { port: port1, active: () => !closed && !asleep && current === worker };
+    },
     interval(source: SourceKind, value: number) { sources.get(source)!.interval(value); },
     async close() {
       closed = true;

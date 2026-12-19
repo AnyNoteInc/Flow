@@ -98,7 +98,14 @@ export type CommQuery = z.infer<typeof commQuery>;
 const counts = z.record(commChannel, z.int().nonnegative());
 export const commList = z.strictObject({ rows: z.array(commRow).max(50), next: id.nullable(), counts, pending: z.int().nonnegative() });
 export type CommList = z.infer<typeof commList>;
+export const commAccess = z.strictObject({
+  ...source, revision: z.int().nonnegative(), enabled: z.boolean(), allowReply: z.boolean(),
+}).refine(a => a.enabled || !a.allowReply);
+export type CommAccess = z.infer<typeof commAccess>;
 export const commRequests = {
+  'comms.accounts': { args: z.tuple([z.strictObject(identity)]), result: z.array(commAccess).max(16) },
+  'comms.configure': { args: z.tuple([z.strictObject({ ...identity, access: commAccess })]), result: z.null() },
+  'comms.refresh': { args: z.tuple([z.strictObject({ ...identity, channel: commChannel })]), result: z.null() },
   'comms.list': { args: z.tuple([commQuery]), result: commList },
   'comms.get': { args: z.tuple([z.strictObject({ ...identity, id })]), result: commDetail },
   'inbox.decideMessage': { args: z.tuple([z.strictObject({ ...identity, input: commDecision })]), result: z.null() },

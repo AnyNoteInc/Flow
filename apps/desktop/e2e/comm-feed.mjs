@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { exerciseComm } from './support/comm.mjs';
+
+test('a real utility process recovers a websocket interruption without duplicating history', { timeout: 60000 },
+  () => exerciseComm(async ({ open }) => {
+    const { list, detail, refresh, session, configure } = await open();
+    assert.equal((await list()).rows.length, 0);
+    await assert.rejects(list({ generation: session.generation + 1 }));
+    await assert.rejects(refresh());
+    await configure();
+    await refresh();
+    const first = await list();
+    assert.equal(first.counts.mattermost, 3);
+    const root = await detail(first.rows.find(r => r.author === 'Олег').id);
+    assert.deepEqual(root.posts.map(p => p.externalId), ['m01', 'm02']);
+    assert.equal(root.posts.at(-1).kind, 'mention');
+    const direct = await detail(first.rows.find(r => r.author === 'Анна').id);
+    assert.equal(direct.target.space, 'direct');
+    await refresh();
+    assert.deepEqual((await list()).rows.map(r => r.id).sort(), first.rows.map(r => r.id).sort());
+    await configure('mattermost', false);
+    await assert.rejects(refresh());
+    await assert.rejects(detail(root.id));
+    assert.equal((await list()).rows.length, 0);
+    await configure();
+    assert.notEqual((await detail(root.id)).digest, root.digest);
+  }));

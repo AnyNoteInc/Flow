@@ -28,6 +28,7 @@ import { createVerification } from './verification';
 import { replayTarget } from '@flow/integrations';
 import { sameRevision, requests, type ComputerUseStatus, type EventChannel, type FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
+import { commService } from './comm-service';
 import { startSources } from './sources';
 import { keepRunsAwake } from './power';
 import type { Handlers } from './gateway';
@@ -305,6 +306,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       watches?.engine.checked(id, online);
       publish('connector.status', { id, status: online ? 'online' : 'offline' });
     }, routing.validate) : undefined;
+  const comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null));
+  if (comms) powerMonitor.on('suspend', comms.revoke);
   routing?.recover();
   function configureSources() {
     if (!sources || shuttingDown) return;
@@ -327,7 +330,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && !!sentry && template.summary().state === 'active' }) } : {};
   function accessUpdated(sourcesChanged: boolean) {
-    revokeTools(); lessons.revoke(); cleanup.revoke();
+    comms?.revoke(); revokeTools(); lessons.revoke(); cleanup.revoke();
     if (sourcesChanged) {
       configureSources();
       tests?.accessChanged();
@@ -347,6 +350,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     ...access && { 'settings.access': access.read, 'settings.editAccess': access.edit },
     ...watches?.handlers,
     ...mail?.handlers,
+    ...comms?.handlers,
     'schedules.list': () => schedules?.list() ?? [],
     'schedules.preview': trigger => nextDates(trigger).map(date => date.toISOString()),
     'schedules.save': ({ id, version, trigger }) => {
@@ -559,7 +563,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     closeSessionRuns() {
       if (shuttingDown) return;
-      viewed.clear(); diagnostics.clear(); lessons.revoke(); cleanup.revoke(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
+      comms?.revoke(); viewed.clear(); diagnostics.clear(); lessons.revoke(); cleanup.revoke(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
       for (const id of work.expiredSessions()) queue.cancel(id);
     },
     dispatchMessage({ id, version }: Pick<ChatRouteOption, 'id' | 'version'>, runId: string, current: () => string | undefined) {
@@ -626,6 +630,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         schedules.close();
       }
       template.disconnect();
+      if (comms) { powerMonitor.off('suspend', comms.revoke); comms.close(); }
       const stopping = sources?.close();
       sentry = undefined;
       try { await Promise.allSettled([cleanup.close(), queue.close(), stopping, watches?.close(), tests?.close(), deploy?.close(), inspect?.close(), editor?.close()]); }

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  commBatch, commChannel, commDetail, commList, commPost, commQuery, commRow, commThreadKey,
+  commAccess, type CommAccess, commBatch, commChannel, commDetail, commList, commPost, commQuery, commRow, commThreadKey,
   digest, needsReply, referenceName, runId,
   type CommBatch, type CommChannel, type CommDetail, type CommPost, type CommQuery, type ExecutionMode,
 } from '@flow/shared';
@@ -19,6 +19,28 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
   const owned = 'owner=? AND mode=? AND comm_key IS NOT NULL';
   const select = 'SELECT id,comm_key,comm_version,comm_state FROM runtime.threads WHERE ' + owned;
   const keyFor = (post: CommPost) => commHash(commThreadKey(post.target));
+  const connector = (key: Key) => 'comm-' + commHash([owner, mode, key.channel, key.connection]);
+  function access({ channel, connection }: Key): CommAccess {
+    const row = db.prepare<[string, string, string, string], { enabled: number; comm_settings: string }>(
+      'SELECT enabled,comm_settings FROM connectors WHERE id=? AND kind=? AND comm_owner=? AND comm_mode=?')
+      .get(connector({channel, connection}), channel, owner, mode);
+    return commAccess.parse({ ...row ? JSON.parse(row.comm_settings) : { revision: 0, allowReply: false },
+      enabled: !!row?.enabled, channel, connection });
+  }
+  function configure(raw: CommAccess) {
+    const input = commAccess.parse(raw);
+    db.transaction(() => {
+      const { channel, connection, enabled, allowReply, revision } = input;
+      if (access(input).revision !== revision) throw new Error('Stale permissions');
+      const result = db.prepare(`INSERT INTO connectors(id,kind,comm_owner,comm_mode,enabled,comm_settings) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,comm_settings=excluded.comm_settings
+        WHERE kind=excluded.kind AND comm_owner=excluded.comm_owner AND comm_mode=excluded.comm_mode`)
+        .run(connector(input), channel, owner, mode, Number(enabled), JSON.stringify({ revision: revision+1, allowReply }));
+      if (result.changes !== 1) throw new Error('Unknown connector');
+      db.prepare('INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,?,?,?)')
+        .run(Date.now(), 'user', 'comm.access', connector(input), JSON.stringify([channel, connection, enabled, allowReply]));
+    }).immediate();
+  }
   function thread(id: string) {
     const row = db.prepare<[string,string,string],Thread>(select + ' AND id=?').get(owner, mode, runId.parse(id));
     if (!row) throw new Error('Unknown conversation');
@@ -41,7 +63,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       ...state, id: row.id, version: row.comm_version, channel: target.channel, subject, author, at,
       excerpt: text.slice(0, 240).trimEnd(), urgent: state.analysis?.urgent ?? false, target, posts, source,
     };
-    return commDetail.parse({ ...value, digest: commHash([owner, mode, value]) });
+    return commDetail.parse({ ...value, digest: commHash([owner, mode, access(target).revision, value]) });
   }
   function set(row: Thread, state: State, now: number) {
     const updated = db.prepare(`UPDATE runtime.threads SET comm_version=comm_version+1, comm_state=?, updated_at=?
@@ -144,6 +166,6 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     return commList.parse({ counts, pending, rows: items.slice(0,limit), next: items.length > limit ? items[limit - 1]!.id : null });
   }
   return {
-    ingest, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
+    access, configure, ingest, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
   };
 }

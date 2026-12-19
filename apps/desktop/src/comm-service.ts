@@ -1,0 +1,108 @@
+import { randomUUID } from 'node:crypto';
+import { commPage, matchesCommPage, subscriptions } from '@flow/integrations';
+import { commCommand, commUpdate, type CommChannel, type CommTarget } from '@flow/shared';
+import type { Storage } from '@flow/db';
+import type { Redactor } from '@flow/logging';
+import type { Handlers } from './gateway';
+import type { startSources } from './sources';
+
+type Identity = { owner: (generation?: number) => string | undefined; sessionId: () => string | undefined };
+export function commService(db: Storage, auth: Identity, open: ReturnType<typeof startSources>['openStream'],
+  redactor: Redactor, changed: () => void) {
+  let closed = false;
+  const active = new Map<CommChannel, () => void>();
+  function user(generation: number) {
+    const owner = auth.owner(generation);
+    if (closed || !owner || db.runs.mode !== 'replay') throw new Error('Inactive session');
+    return owner;
+  }
+  type Store = ReturnType<Storage['comms']>;
+  function known(target: Pick<CommTarget,'channel' | 'connection'>) {
+    return subscriptions.some(s => s.channel === target.channel && s.connection === target.connection);
+  }
+  async function sync(generation: number, channel: CommChannel) {
+    const owner = user(generation);
+    const session = auth.sessionId();
+    const binding = subscriptions.find(s => s.channel === channel);
+    if (!binding || !session || active.has(channel)) throw new Error('No stream');
+    const store = db.comms(owner);
+    const subscription = randomUUID();
+    const link = { ...binding, subscription };
+    let request: string = randomUUID();
+    let after = store.cursor(binding);
+    const permission = store.access(binding);
+    if (!permission.enabled) throw new Error('Disabled subscription');
+    const { port, active: current } = open();
+    let dirty = false;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        function finish(ok = false) {
+          if (active.get(channel) !== stop) return;
+          active.delete(channel);
+          clearTimeout(timer);
+          port.removeAllListeners();
+          try { port.postMessage(commCommand.parse({ jsonrpc: '2.0', method: 'comms.close', id: randomUUID(), params: link })); }
+          catch { /* Disconnected peer. */ }
+          port.close();
+          if (ok) resolve(); else reject(new Error('Interrupted subscription'));
+        }
+        const stop = () => finish(false);
+        const timer = setTimeout(stop, 10000);
+        active.set(channel, stop);
+        port.once('close', stop);
+        port.on('message', ({ data }) => {
+          try {
+            if (active.get(channel) !== stop || !current() || user(generation) !== owner ||
+                session !== auth.sessionId() || !store.access(binding).enabled || store.access(binding).revision !== permission.revision) return stop();
+            const message = commUpdate.parse(data);
+            if ('result' in message) {
+              return finish(message.id === request && message.result.subscription === subscription &&
+                message.result.accepted && !commPage(channel, link.connection, after));
+            }
+            const batch = message.params;
+            if (batch.subscription !== subscription || batch.channel !== channel || batch.connection !== binding.connection ||
+                batch.after !== after || !matchesCommPage(batch) || redactor.containsSecret(JSON.stringify(batch))) return stop();
+            if (store.ingest(batch).length && !batch.baseline) dirty = true;
+            after = batch.next;
+            request = randomUUID();
+            port.postMessage(commCommand.parse({ jsonrpc: '2.0', id: request, method: 'comms.ack',
+              params: { ...link, batch: batch.batch, next: after } }));
+          } catch { stop(); }
+        });
+        try {
+          port.start();
+          port.postMessage(commCommand.parse({ jsonrpc: '2.0', id: request, method: 'comms.subscribe', params: { ...link, after } }));
+        } catch { stop(); }
+      });
+    } finally {
+      if (dirty && !closed && auth.owner(generation) === owner) changed();
+    }
+  }
+  const allowed = (store: Store, target: CommTarget) => known(target) && store.access(target).enabled;
+  const handlers: Handlers = {
+    'comms.accounts': ({ generation }) => subscriptions.map(db.comms(user(generation)).access),
+    'comms.configure': ({ generation, access }) => {
+      const store = db.comms(user(generation));
+      if (!known(access)) throw new Error('Unknown subscription');
+      store.configure(access);
+      active.get(access.channel)?.();
+      changed();
+      return null;
+    },
+    'comms.refresh': async ({ generation, channel }) => { await sync(generation, channel); return null; },
+    'comms.list': query => {
+      const store = db.comms(user(query.generation));
+      const list = store.list(query, target => allowed(store, target));
+      if (redactor.containsSecret(JSON.stringify(list))) throw new Error('Access denied');
+      return list;
+    },
+    'comms.get': ({ generation, id }) => {
+      const store = db.comms(user(generation));
+      const item = store.get(id);
+      if (!allowed(store, item.target) || redactor.containsSecret(JSON.stringify(item))) throw new Error('Access denied');
+      return item;
+    },
+  };
+  function revoke() { for (const stop of [...active.values()]) stop(); }
+  return { handlers, revoke, close() { closed = true; revoke(); } };
+}

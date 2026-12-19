@@ -133,3 +133,16 @@ it('migrates the stage three profile without adopting unowned threads', async ()
   expect(upgraded.prepare("SELECT count(*) FROM audit_log WHERE action='settings.changed'").pluck().get()).toBe(1);
   upgraded.close();
 });
+
+it('starts without read access and rejects a stale re-enable even for the same owner', async () => {
+  const store = await start();
+  const initial = store.access(key);
+  expect(initial.enabled).toBe(false);
+  const enabled = { ...initial, enabled: true, allowReply: true };
+  store.configure(enabled);
+  expect(store.access(key)).toEqual({ ...enabled, revision: 1 });
+  expect(db.comms(other).access(key)).toEqual(initial);
+  store.configure({ ...initial, revision: 1 });
+  expect(() => store.configure(enabled)).toThrow();
+  expect(store.access(key)).toEqual({ ...initial, revision: 2 });
+});
