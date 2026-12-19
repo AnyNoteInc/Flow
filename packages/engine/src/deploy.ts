@@ -56,3 +56,24 @@ export async function clearVersionRoutes(api: Api, workflow?: string) {
   } while (cursor);
   for (const id of active) await setVersionActive(api, id, false);
 }
+
+/**
+ * Deployment primitives shared by the local sidecar and the team server's n8n in queue
+ * mode. Both speak the same public API; only the transport differs (loopback with a
+ * proof header locally, the server's internal network remotely).
+ */
+export interface WorkflowEngine {
+  install(input: VersionedWorkflow): Promise<InstalledWorkflow>;
+  active(id: string): Promise<boolean>;
+  activate(id: string, active: boolean): Promise<void>;
+  /** Deactivates every Flow copy, or only those of one workflow. */
+  clear(workflow?: string): Promise<void>;
+}
+export function n8nEngine(api: Api): WorkflowEngine {
+  return {
+    install: input => importVersion(api, input),
+    active: id => versionActive(api, id),
+    activate: (id, active) => setVersionActive(api, id, active),
+    clear: workflow => clearVersionRoutes(api, workflow),
+  };
+}

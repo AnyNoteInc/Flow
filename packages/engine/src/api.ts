@@ -62,12 +62,15 @@ async function readBody(response: Response) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function decode(response: Response): Promise<unknown> {
+export async function decode(response: Response): Promise<unknown> {
   const body = await readBody(response);
   if (!body) return null;
   try { return JSON.parse(body) as unknown; }
   catch { throw new Error('Invalid n8n response'); }
 }
+
+/** The only public API resources Flow uses, locally and on the team server. */
+export const publicApiPath = /^(workflows|executions)(?:\/[a-zA-Z0-9_-]+)*(?:\?[a-zA-Z0-9%_=&-]+)?$/;
 
 export class N8nApi {
   readonly #origin: string;
@@ -189,7 +192,7 @@ export class N8nApi {
   }
 
   async request(method: Method, path: string, data?: unknown) {
-    if (!this.#apiKey || !/^(workflows|executions)(?:\/[a-zA-Z0-9_-]+)*(?:\?[a-zA-Z0-9%_=&-]+)?$/.test(path)) {
+    if (!this.#apiKey || !publicApiPath.test(path)) {
       throw new Error('Invalid n8n operation');
     }
     return decode(await this.#send(method, '/api/v1/' + path, { 'x-n8n-api-key': this.#apiKey }, data));

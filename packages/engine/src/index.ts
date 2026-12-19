@@ -16,6 +16,7 @@ export { cleanLabs, ephemeralProfile } from './profile.js';
 export { EngineTimeout } from './loopback.js';
 
 export * from './deploy.js';
+export * from './remote.js';
 
 export * from './inspect.js';
 

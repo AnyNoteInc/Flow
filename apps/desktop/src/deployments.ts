@@ -1,7 +1,7 @@
 import { firstDate } from './schedules';
 import { randomUUID } from 'node:crypto';
 import {
-  clearVersionRoutes, importVersion, setVersionActive, versionActive, type InstalledWorkflow, type N8nApi, type RunQueue, type RunAdmission,
+  n8nEngine, type InstalledWorkflow, type N8nApi, type RunQueue, type RunAdmission,
 } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
@@ -104,13 +104,14 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
   // Until that exact copy is observed active, do not create another trigger in
   // this generation. A restart replaces the child before connect is called again.
   async function retire(client: Engine, id: string) {
+    const target = n8nEngine(client);
     const previous = uncertain.get(id);
     if (previous) {
-      if (!await versionActive(client, previous.id)) throw new Error('Activation still unconfirmed');
-      await setVersionActive(client, previous.id, false);
+      if (!await target.active(previous.id)) throw new Error('Activation still unconfirmed');
+      await target.activate(previous.id, false);
       uncertain.delete(id);
     }
-    await clearVersionRoutes(client, id);
+    await target.clear(id);
   }
 
   async function deploy(client: Engine, id: string) {
@@ -132,12 +133,12 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
       if (!completed) registry.checkpoint(card.id, 'written');
       if (goal.status === 'active') {
         check(client, card);
-        installed = await importVersion(client, graph);
+        installed = await n8nEngine(client).install(graph);
         if (!completed) registry.checkpoint(card.id, 'imported', installed.id);
         check(client, card);
         if (!completed) registry.checkpoint(card.id, 'activating', installed.id);
         uncertain.set(id, installed);
-        await setVersionActive(client, installed.id, true);
+        await n8nEngine(client).activate(installed.id, true);
         uncertain.delete(id);
       }
       check(client, card);
@@ -217,7 +218,7 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
     async connect(client: Engine) {
       await Promise.allSettled(tasks.values());
       if (closed) return;
-      await clearVersionRoutes(client);
+      await n8nEngine(client).clear();
       engine = client;
       for (const id of registry.workflows()) {
         if (closed || engine !== client) return;
