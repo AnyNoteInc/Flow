@@ -1,3 +1,4 @@
+import { commRequests } from './comms.ts';
 import { portableCollections, transferName, importPreview, importChoice, importReport } from './transfer.ts';
 import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool-access.ts';
 import { serverDecision, serverDirectory } from './trust.ts';
@@ -421,9 +422,11 @@ export const requests = {
   'mcp.list': { args: z.tuple([memorySession]), result: serverDirectory },
   'mcp.review': { args: z.tuple([serverDecision]), result: serverDirectory },
   'agents.list': { args: none, result: z.array(namedItem) },
+  ...commRequests,
 };
 
 export const events = {
+  'comms.changed': z.null(),
   'engine.changed': engineStatus,
   'auth.changed': authStatus,
   'computerUse.changed': computerUseStatus,

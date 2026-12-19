@@ -1,5 +1,8 @@
 // Explicit preload allowlist. The contract check compares both lists with @flow/shared.
 export const requestChannels = [
+  'comms.list',
+  'comms.get',
+  'inbox.decideMessage',
   'engine.status',
   'auth.signOut',
   'auth.status',
@@ -133,6 +136,7 @@ export const requestChannels = [
 ] as const;
 
 export const eventChannels = [
+  'comms.changed',
   'engine.changed',
   'auth.changed',
   'computerUse.changed',

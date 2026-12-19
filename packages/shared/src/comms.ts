@@ -1,0 +1,125 @@
+import { z } from 'zod';
+import { credentialLiteral, decodeEscapes, sensitiveKey } from './sensitive.ts';
+import { digest, referenceName, workflowKey } from './workflows.ts';
+
+// Subscription sources are intentionally separate from polled issue trackers.
+// Provider credentials, server addresses and the owner's identity never cross IPC.
+export const commChannel = z.enum(['mattermost', 'mail', 'telegram']);
+export type CommChannel = z.infer<typeof commChannel>;
+const stamp = z.int().min(0).max(253402214399999);
+const version = z.int().positive();
+const identity = { generation: z.int().nonnegative() };
+const source = { channel: commChannel, connection: referenceName };
+const id = z.uuid();
+function safeText(text: string) {
+  if (!text.trim() || text !== text.trim() || credentialLiteral(text) ||
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text.replace(/\n/g, ''))) return false;
+  return [text, decodeEscapes(text)].every(s =>
+    ![...s.matchAll(/\b([\w-]{1,160})["']?\s*[:=]\s*\S/g)].some(pair => sensitiveKey.test(pair[1]!)));
+}
+export const commText = z.string().min(1).max(4000).refine(safeText);
+const label = commText.max(180).refine(value => !value.includes('\n') && !value.includes('://'));
+const address = z.email().max(254).refine(safeText);
+const threadRef = z.string().min(1).max(170).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*(?:@[a-zA-Z0-9.-]+)?$/).refine(safeText);
+const numeric = z.string().regex(/^[1-9][0-9]{0,18}$/);
+export const commTarget = z.discriminatedUnion('channel', [
+  z.strictObject({ channel: z.literal('mattermost'), connection: referenceName, room: referenceName,
+    root: referenceName, space: z.enum(['direct','channel']), sender: z.enum(['user','bot']) })
+    .refine(t => t.sender !== 'bot' || t.space === 'channel'),
+  z.strictObject({ channel: z.literal('mail'), connection: referenceName, mailbox: address, from: address,
+    recipient: address, subject: label, chain: threadRef, parent: threadRef, references: z.array(threadRef).max(32) })
+    .refine(t => !t.references.includes(t.parent) && new Set(t.references).size === t.references.length),
+  z.strictObject({ channel: z.literal('telegram'), connection: referenceName,
+    chat: numeric, peer: numeric, replyTo: numeric }),
+]);
+export type CommTarget = z.infer<typeof commTarget>;
+
+export function commThreadKey(target: CommTarget) {
+  const head = [target.channel, target.connection];
+  switch (target.channel) {
+    case 'mattermost': return JSON.stringify([...head, target.sender, target.space, target.room, target.root]);
+    case 'mail': return JSON.stringify([...head, target.mailbox, target.chain]);
+    case 'telegram': return JSON.stringify([...head, target.chat, target.peer]);
+  }
+}
+
+export const commPost = z.strictObject({
+  target: commTarget, externalId: threadRef, revision: version, at: stamp, author: label, actor: referenceName,
+  subject: label, text: commText, kind: z.enum(['message','mention','manual','deleted','service']),
+  self: z.boolean(), operation: id.optional(),
+}).refine(({ target, self, externalId, operation, kind, subject }) => {
+  if (operation && !self) return false;
+  switch (target.channel) {
+    case 'mattermost': return target.sender === 'bot' ? kind === 'service' || self : true;
+    case 'mail': return (self || target.parent === externalId) && subject === target.subject && kind !== 'mention';
+    case 'telegram': return (self || target.replyTo === externalId) && kind !== 'service';
+  }
+});
+export type CommPost = z.infer<typeof commPost>;
+export const commAnalysis = z.strictObject({
+  group: z.enum(['draft','manual','info']), urgent: z.boolean(), reason: commText.max(500),
+  workflow: workflowKey.optional(), draft: commText.optional(),
+}).refine(r => (r.group === 'draft') === !!r.draft);
+export type CommAnalysis = z.infer<typeof commAnalysis>;
+
+export const commStatus = z.enum(['analyzing','draft','manual','info','review','later','queued','unknown','sent','rejected','failed','removed']);
+export type CommStatus = z.infer<typeof commStatus>;
+export const needsReply = (s: CommStatus) => ['draft','manual','review','unknown','failed'].includes(s);
+export const commRef = z.strictObject({ id, version, digest });
+export const commDecision = z.discriminatedUnion('decision', [
+  commRef.extend({ decision: z.enum(['approve','reject','check']) }),
+  commRef.extend({ decision: z.literal('edit'), text: commText }),
+  commRef.extend({ decision: z.literal('later'), until: stamp }),
+]);
+export type CommDecision = z.infer<typeof commDecision>;
+export const commReceipt = z.strictObject({
+  operation: id, digest, target: commTarget, message: threadRef, at: stamp,
+});
+export type CommReceipt = z.infer<typeof commReceipt>;
+export const commRow = commRef.extend({
+  channel: commChannel, status: commStatus, subject: label, author: label, at: stamp, urgent: z.boolean(),
+  excerpt: commText.max(240), runId: id.optional(),
+});
+export type CommRow = z.infer<typeof commRow>;
+export const commDetail = commRow.extend({
+  posts: z.array(commPost).min(1).max(50), source: digest, target: commTarget, analysis: commAnalysis.optional(),
+  draft: commText.optional(), receipt: commReceipt.optional(), approvedDigest: digest.optional(), operation: id.optional(), until: stamp.optional(),
+}).refine(d => d.channel === d.target.channel &&
+  d.posts.every(p => commThreadKey(p.target) === commThreadKey(d.target)) &&
+  d.posts.some(p => !p.self && JSON.stringify(p.target) === JSON.stringify(d.target)) &&
+  !!d.operation === !!d.approvedDigest &&
+  (['queued','unknown','sent','failed'].includes(d.status) === !!d.operation) &&
+  (!d.receipt || d.receipt.digest === d.approvedDigest) &&
+  (d.status === 'sent') === !!d.receipt && (!d.receipt || (d.receipt.operation === d.operation &&
+    JSON.stringify(d.receipt.target) === JSON.stringify(d.target))));
+export type CommDetail = z.infer<typeof commDetail>;
+export const commQuery = z.strictObject({ ...identity, channel: commChannel.optional(), before: id.optional(), limit: z.int().min(1).max(50).optional() });
+export type CommQuery = z.infer<typeof commQuery>;
+const counts = z.record(commChannel, z.int().nonnegative());
+export const commList = z.strictObject({ rows: z.array(commRow).max(50), next: id.nullable(), counts, pending: z.int().nonnegative() });
+export type CommList = z.infer<typeof commList>;
+export const commRequests = {
+  'comms.list': { args: z.tuple([commQuery]), result: commList },
+  'comms.get': { args: z.tuple([z.strictObject({ ...identity, id })]), result: commDetail },
+  'inbox.decideMessage': { args: z.tuple([z.strictObject({ ...identity, input: commDecision })]), result: z.null() },
+};
+
+// Private MessagePort protocol. A subscription belongs to one worker generation.
+// Acknowledging a batch authorizes advancing only that subscription's cursor.
+const link = { ...source, subscription: id };
+const rpc = { jsonrpc: z.literal('2.0'), id };
+export const commCommand = z.discriminatedUnion('method', [
+  z.strictObject({ ...rpc, method: z.literal('comms.subscribe'), params: z.strictObject({ ...link, after: z.int().nonnegative() }) }),
+  z.strictObject({ ...rpc, method: z.literal('comms.ack'), params: z.strictObject({ ...link, batch: id, next: version }) }),
+  z.strictObject({ ...rpc, method: z.literal('comms.close'), params: z.strictObject(link) }),
+]);
+export const commBatch = z.strictObject({
+  ...link, batch: id, after: z.int().nonnegative(), next: version, baseline: z.boolean(), posts: z.array(commPost).max(50),
+}).refine(b => b.after < b.next && b.posts.every(p => p.target.channel === b.channel && p.target.connection === b.connection));
+export const commUpdate = z.union([
+  z.strictObject({ ...rpc, result: z.strictObject({ subscription: id, accepted: z.boolean() }) }),
+  z.strictObject({ jsonrpc: rpc.jsonrpc, method: z.literal('comms.batch'), params: commBatch }),
+]);
+export type CommBatch = z.infer<typeof commBatch>;
+export type CommCommand = z.infer<typeof commCommand>;
+export type CommUpdate = z.infer<typeof commUpdate>;

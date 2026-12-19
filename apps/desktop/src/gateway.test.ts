@@ -64,3 +64,14 @@ describe('IPC gateway', () => {
       .toEqual(ipcFailure('INTERNAL_ERROR'));
   });
 });
+
+it('blocks a foreign frame and forged address before a message decision', async () => {
+  const handler = vi.fn(() => null);
+  const input = { id: crypto.randomUUID(), version: 1, digest: 'a'.repeat(64), decision: 'approve' };
+  const check = (source: typeof caller, value: object) => dispatch(source, sender, { 'inbox.decideMessage': handler },
+    'inbox.decideMessage', [{ generation: 1, input: value }]);
+  expect(await check({ sender, senderFrame: { ...sender.mainFrame } }, input)).toEqual(ipcFailure('FORBIDDEN'));
+  expect(await check(caller, { ...input, recipient: 'other@demo.invalid' })).toEqual(ipcFailure('INVALID_REQUEST'));
+  expect(handler).not.toHaveBeenCalled();
+  expect(await check(caller, input)).toEqual({ ok: true, value: null });
+});
