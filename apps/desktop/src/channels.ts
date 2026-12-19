@@ -143,6 +143,7 @@ export const requestChannels = [
 ] as const;
 
 export const eventChannels = [
+  'comms.status',
   'comms.changed',
   'engine.changed',
   'auth.changed',

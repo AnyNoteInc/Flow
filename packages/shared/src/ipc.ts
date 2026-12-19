@@ -426,6 +426,7 @@ export const requests = {
 };
 
 export const events = {
+  'comms.status': z.null(),
   'comms.changed': z.null(),
   'engine.changed': engineStatus,
   'auth.changed': authStatus,

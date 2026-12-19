@@ -28,6 +28,15 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     return commAccess.parse({ ...row ? JSON.parse(row.comm_settings) : { revision: 0, allowReply: false },
       enabled: !!row?.enabled, channel, connection });
   }
+  function registered(key: Key) {
+    return !!db.prepare('SELECT 1 FROM connectors WHERE id=? AND kind=? AND comm_owner=? AND comm_mode=?')
+      .get(connector(key),key.channel,owner,mode);
+  }
+  function suggest(raw: Key) {
+    const { channel,connection } = commAccess.parse({ ...raw,revision:0,enabled:false,allowReply:false });
+    db.prepare('INSERT INTO connectors(id,kind,comm_owner,comm_mode,enabled,comm_settings) VALUES(?,?,?,?,0,?)')
+      .run(connector({channel,connection}),channel,owner,mode,JSON.stringify({revision:0,allowReply:false}));
+  }
   function configure(raw: CommAccess) {
     const input = commAccess.parse(raw);
     db.transaction(() => {
@@ -94,9 +103,14 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
   }
   function current(key: Key) {
     const source = 'comm:' + commHash([owner, mode, commChannel.parse(key.channel), referenceName.parse(key.connection)]);
-    const row = db.prepare<[string],{ cursor: string; comm_last: string }>(
-      'SELECT cursor,comm_last FROM runtime.connector_cursors WHERE source=?').get(source);
-    return { source, after: Number(row?.cursor ?? 0), last: row?.comm_last };
+    const row = db.prepare<[string],{ cursor: string; comm_last: string; updated_at: number }>(
+      'SELECT cursor,comm_last,updated_at FROM runtime.connector_cursors WHERE source=?').get(source);
+    return { source, after: Number(row?.cursor ?? 0), last: row?.comm_last, at: row?.updated_at };
+  }
+  function synced(key: Key, revision: number, now = Date.now()) {
+    const permission = access(key);
+    if (!permission.enabled || permission.revision !== revision) throw new Error('Inactive stream');
+    db.prepare('UPDATE runtime.connector_cursors SET updated_at=? WHERE source=?').run(now,current(key).source);
   }
   function put(post: CommPost, baseline: boolean, now: number) {
     const { channel, connection } = post.target;
@@ -281,6 +295,6 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       echo: (post, now) => { put(commPost.parse(post), false, now); },
     });
   return {
-    outbox, access, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
+    outbox, access, registered, suggest, synced, lastSync: (key: Key) => current(key).at, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
   };
 }

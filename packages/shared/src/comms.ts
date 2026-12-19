@@ -117,6 +117,16 @@ export const commAccess = z.strictObject({
   ...source, revision: z.int().nonnegative(), enabled: z.boolean(), allowReply: z.boolean(),
 }).refine(a => a.enabled || !a.allowReply);
 export type CommAccess = z.infer<typeof commAccess>;
+export const commProfile = z.strictObject({ channel: commChannel, purpose: z.enum(['personal','notices']) })
+  .refine(item => item.purpose === 'personal' || item.channel === 'mattermost');
+export type CommProfile = z.infer<typeof commProfile>;
+export const commAccount = commAccess.safeExtend({
+  purpose: commProfile.shape.purpose, scope: z.array(label).min(1).max(12), lastSync: stamp.optional(),
+  state: z.enum(['off','ready','unavailable','syncing']), issue: z.enum(['source','storage']).optional(),
+  imported: z.boolean(),
+}).refine(value => commProfile.safeParse({channel:value.channel,purpose:value.purpose}).success &&
+  (value.state === 'unavailable') === !!value.issue && (value.state === 'off' ? !value.enabled : true));
+export type CommAccount = z.infer<typeof commAccount>;
 const commAuthor = z.enum(['user','bot']);
 export const commCandidate = z.strictObject({
   runId: id, conversation: z.strictObject({ id, status: commStatus, sender: commAuthor }).optional(),
@@ -141,7 +151,7 @@ export const commRequests = {
   'comms.verifyCode': { args: z.tuple([z.strictObject({ ...identity, ...commRef.shape })]), result: commCode },
   'comms.candidates': { args: z.tuple([z.strictObject(identity)]), result: z.array(commCandidate).max(100) },
   'comms.compose': { args: z.tuple([z.strictObject({ ...identity, runId: id, sender: commAuthor })]), result: id },
-  'comms.accounts': { args: z.tuple([z.strictObject(identity)]), result: z.array(commAccess.safeExtend({ purpose: z.enum(['personal','notices']) })).max(16) },
+  'comms.accounts': { args: z.tuple([z.strictObject(identity)]), result: z.array(commAccount).max(16) },
   'comms.configure': { args: z.tuple([z.strictObject({ ...identity, access: commAccess })]), result: z.null() },
   'comms.refresh': { args: z.tuple([z.strictObject({ ...identity, channel: commChannel })]), result: z.null() },
   'comms.list': { args: z.tuple([commQuery]), result: commList },

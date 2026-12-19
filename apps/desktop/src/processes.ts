@@ -312,7 +312,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       publish('connector.status', { id, status: online ? 'online' : 'offline' });
     }, routing.validate) : undefined;
   const comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
-    { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor));
+    { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
+    () => publish('comms.status',null));
   if (comms) {
     powerMonitor.on('suspend', comms.revoke);
     powerMonitor.on('resume', comms.resume);

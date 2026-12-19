@@ -1,3 +1,4 @@
+import { communicationDirectory } from '@flow/integrations';
 import { randomUUID } from 'node:crypto';
 import { planImport, type ImportEnvironment } from './import-plan';
 import { backupSeal } from './maintenance';
@@ -55,6 +56,7 @@ export function portableSnapshot(db: Storage, owner: string, external?: Options[
     data: { logLevel, logRetentionDays, runRetentionDays }, updates: db.getSettings('updates'),
     memory: db.getSettings('memory'), processes: { ...preferences.settings(), automatic: preferences.settings().automatic.sort() },
     repos: { [localProject.id]: paymentProject(db.access.repo(localProject.id)), ...Object.fromEntries(projects) },
+    communications: communicationDirectory.filter(p => db.comms(owner).registered(p)).map(({channel,purpose}) => ({channel,purpose})),
     connections, permissions: {
       browser: db.access.application() ? 'ask' : 'deny', tools,
       external: (external?.policies(owner) ?? []).sort((a, b) => order(policyKey(a), policyKey(b))),

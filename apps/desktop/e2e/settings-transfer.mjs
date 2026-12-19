@@ -44,7 +44,10 @@ testProfiles('imports the reviewed file on another profile with native confirmat
       return chat.route && { generation: chat.generation };
     });
     await page.evaluate(async owner => {
-      const { settings, repos, memory } = window.flow;
+      const { settings, repos, memory, comms } = window.flow;
+      const {channel,connection,revision} = (await comms.accounts(owner)).find(row=>row.channel==='telegram');
+      await comms.configure({ ...owner,access:{ channel,connection,revision,enabled:true,allowReply:true } });
+      await comms.refresh({ ...owner,channel });
       await settings.set('general', { theme: 'dark', layout: 'compact' });
       await settings.set('codex', { slots: 2 });
       await settings.set('memory', { memoryMinRemaining: 55, memoryEnabled: false });
@@ -63,6 +66,9 @@ testProfiles('imports the reviewed file on another profile with native confirmat
     await desktop.close();
     const file = join(destination, 'flow.export.toml');
     await copyFile(join(source, 'flow.export.toml'), file);
+    const exported = await readFile(file,'utf8');
+    assert.ok(exported.includes('telegram'));
+    for (const text of ['tg-personal','Мария','9101','7864320','Когда выйдет','allowReply']) assert.ok(!exported.includes(text));
     desktop = await launch(destination, { engine: true });
     page = await desktop.firstWindow();
     page.setDefaultTimeout(15_000);
@@ -110,6 +116,13 @@ testProfiles('imports the reviewed file on another profile with native confirmat
     const expected = { theme: 'dark', slots: 2, engine: 2, budget: 2300, personal: false, profile: false,
       project: 'catalog-api', access: 'deny', active: [], decisions: [] };
     assert.deepEqual(await check(credentials), expected);
+    const imported = await page.evaluate(async s => {
+      const {comms} = window.flow;
+      const tg = (await comms.accounts(s)).find(row=>row.channel==='telegram');
+      return [tg.imported,tg.enabled,tg.allowReply,(await comms.list(s)).rows.length];
+    },credentials);
+    assert.deepEqual(imported,[true,false,false,0]);
+    assert.deepEqual(await readdir(join(destination,'state','telegram')),[]);
     const backups = (await readdir(join(destination, 'backups'))).filter(name => name.startsWith('before-import-'));
     assert.equal(backups.length, 1);
     assert.deepEqual(await readdir(join(destination, 'workspace/repos')), []);

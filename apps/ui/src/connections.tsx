@@ -3,6 +3,8 @@ import { Accessibility, AlertCircle, ArrowUpRight, CheckCircle2, CircleDashed, D
   MonitorCheck, Plug, Puzzle, RefreshCw, ShieldCheck, type MaterialIcon } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
 import type { ComputerUseStatus } from '@flow/shared'
+import type { CommData } from './comm-data'
+import { ChannelSettings } from './comm-controls'
 import { CodexAccount } from './codex-account'
 import type { AccountControl } from './account'
 import { ProfileEditor } from './profile-editor'
@@ -155,7 +157,7 @@ function Computer({ account }: AccountControl) {
   )
 }
 
-export function Connections(props: AccountControl) {
+export function Connections({ channels,...props }: AccountControl & { channels?: CommData }) {
   const [open, show] = useState(false)
   const [agents, expand] = useState(false)
   return <>
@@ -163,6 +165,7 @@ export function Connections(props: AccountControl) {
       <CodexAccount {...props} />
       <Computer {...props} />
     </div>
+    {props.account?.mode === 'replay' && <ChannelSettings data={channels}/>}
     <McpServers />
     <details className="preference-note" onToggle={event => show(event.currentTarget.open)}>
       <summary>Наборы команды</summary>

@@ -111,11 +111,11 @@ export function App() {
           </Suspense>}
           {(route.id === 'settings' || route.id === 'agents' || route.id === 'repos') &&
             <Suspense fallback={<p>Загружаем настройки…</p>}>
-              <Settings {...preferences} account={account.account} initial={route.id === 'settings' ? undefined : route.id} />
+              <Settings {...preferences} channels={decisions.conversations} account={account.account} initial={route.id === 'settings' ? undefined : route.id} />
             </Suspense>}
           {route.id === 'chat' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} /></Suspense>}
           {(route.id === 'connections' || route.id === 'browser') && <Suspense fallback={<p>Проверяем подключения…</p>}>
-            {route.id === 'connections' ? <Connections {...account} /> : <BrowserReadiness {...account} />}
+            {route.id === 'connections' ? <Connections {...account} channels={decisions.conversations} /> : <BrowserReadiness {...account} />}
           </Suspense>}
         </div>
       </main>

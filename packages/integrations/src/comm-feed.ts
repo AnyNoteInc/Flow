@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { CommBatch, CommChannel } from '@flow/shared';
 import { telegram, telegramPage } from './telegram.js';
 import { mailbox, mailPage } from './letters.js';
-import { mattermost, mattermostPage, type CommPage } from './mattermost.js';
+import { noticeBot,mattermost, mattermostPage, type CommPage } from './mattermost.js';
 
 export const subscriptions: readonly { channel: CommChannel; connection: string }[] = [mattermost, mailbox, telegram];
 
@@ -17,3 +17,10 @@ export function matchesCommPage(batch: CommBatch) {
   const { channel, connection, after, next, baseline, posts } = batch;
   return isDeepStrictEqual(commPage(channel, connection, after), { next, baseline, posts });
 }
+
+export const communicationDirectory = [
+  { ...mattermost, purpose:'personal', scope:['#pay-dev', 'Дежурство', 'Уведомления CI'] },
+  { ...mailbox, purpose:'personal', scope:['Входящие учебного ящика'] },
+  { ...telegram, purpose:'personal', scope:['Три учебных личных диалога'] },
+  { ...noticeBot, purpose:'notices', scope:['Только уведомления в #pay-dev'] },
+] as const;

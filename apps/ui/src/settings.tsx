@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, FolderOpen, Laptop, Moon, Search, Sun, Trash2 } from './icons'
 import { Button, Card, Field } from '@flow/design-system'
 import { MemorySettings } from './memory-settings'
+import type { CommData } from './comm-data'
+import { ChannelSettings } from './comm-controls'
 import { ProfileEditor } from './profile-editor'
 import { TeamSettings } from './team-settings'
 import { AccessPanel, accessGroups } from './access-settings'
@@ -33,7 +35,7 @@ const themes = [
   { id: 'system', icon: Laptop, label: 'Системная' },
 ] as const
 
-export function Settings({ values, error, retry, account, initial }: ReturnType<typeof usePreferences> & { account?: AuthStatus; initial?: Group }) {
+export function Settings({ values, error, retry, account, initial, channels }: ReturnType<typeof usePreferences> & { account?: AuthStatus; initial?: Group; channels?: CommData }) {
   const [selected, select] = useState<Group>(initial ?? 'general')
   const [filter, setFilter] = useState('')
   const [status, setStatus] = useState<'idle' | 'pending' | 'saved' | 'failed' | 'memoryFailed'>('idle')
@@ -188,6 +190,7 @@ export function Settings({ values, error, retry, account, initial }: ReturnType<
             </>
           )}
           {section.id === 'packages' && <TeamSettings />}
+          {section.id === 'connectors' && account?.mode === 'replay' && <ChannelSettings data={channels}/>}
           {accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} {...props} />}
           {section.id === 'watches' && <ObservationSettings value={values.watches} {...props} />}
           {section.id === 'data' && <DataSettings value={values.data} {...props} />}

@@ -49,10 +49,11 @@ export function useCorrespondence(generation?: number) {
       })
     }
     const access = api.on('settings.accessChanged',load)
+    const status = api.on('comms.status', load)
     const off = api.on('comms.changed', load)
     const runs = api.on('runs.changed', run => { if (run.workflowId === 'sentry-fix' && run.status === 'completed') load() })
     load()
-    return () => { serial++; off(); runs(); access() }
+    return () => { serial++; off(); runs(); access(); status() }
   }, [generation, retry])
   const snapshot = generation === data.generation ? data : empty
   const rows = snapshot.list?.rows ?? []

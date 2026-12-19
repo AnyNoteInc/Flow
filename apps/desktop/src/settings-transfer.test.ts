@@ -307,3 +307,39 @@ it('refuses to apply a snapshot if its verified database backup is replaced duri
   await expect(f.apply(await f.review())).rejects.toThrow();
   expect(db.getSettings('general').theme).toBe('light');
 });
+
+it('imports only a disabled personal or bot template, accepts the old format and never reinstates a revoked grant', async () => {
+  const f = prepare();
+  const legacy = { ...f.value };
+  delete legacy.communications;
+  f.write(legacy);
+  expect(transferFile(home,() => false).read().value.communications).toBeUndefined();
+  const mails = { channel:'mail',connection:'training-mail' } as const;
+  const tg = { channel:'telegram',connection:'tg-personal' } as const;
+  const bot = { channel:'mattermost',connection:'mm-notices' } as const;
+  const store = db.comms(owner);
+  store.configure({ ...store.access(mails), enabled:true,allowReply:true });
+  const old = store.access(mails);
+  const snapshot = portableSnapshot(db,owner);
+  expect(snapshot.communications).toEqual([{channel:'mail',purpose:'personal'}]);
+  store.configure({ ...old,enabled:false,allowReply:false });
+  f.value.communications = [...snapshot.communications!, { channel:'telegram',purpose:'personal' },{ channel:'mattermost',purpose:'notices' }];
+  f.write();
+  const text = readFileSync(path,'utf8');
+  for (const privateField of [owner,session,mails.connection,'allowReply','@example.invalid','revision','comm_settings'])
+    expect(text).not.toContain(privateField);
+  const review = await f.review();
+  expect(review.changes.filter(row=>row.after==='Шаблон без доступа')).toHaveLength(2);
+  expect((await f.apply(review)).confirmed).toBe(true);
+  expect(store.access(mails)).toMatchObject({ enabled:false,allowReply:false,revision:2 });
+  expect(() => store.configure(old)).toThrow('Stale permissions');
+  for (const p of [tg,bot]) {
+    expect(store.registered(p)).toBe(true);
+    expect(store.access(p)).toMatchObject({ enabled:false,allowReply:false,revision:0 });
+    expect(db.comms('c'.repeat(64)).registered(p)).toBe(false);
+  }
+  for (const profile of [{channel:'mail',purpose:'notices'},{channel:'telegram',purpose:'personal',enabled:true},
+    {channel:'telegram',purpose:'personal',connection:'other'}]) {
+    expect(() => f.write({ ...f.value,communications:[profile] } as PortableSettings)).toThrow();
+  }
+});

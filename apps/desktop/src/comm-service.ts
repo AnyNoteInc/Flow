@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { allowedLinks, codeProject, references, rewriteAnswer } from './comm-answers';
 import { mrResponses } from './comm-mr';
 import type { TelegramRecording } from './telegram-session';
-import { telegram, replyBody, noticeBot, type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
-import { commCommand, commUpdate, type CommDetail, type CommChannel, type CommTarget } from '@flow/shared';
+import { telegram, replyBody, communicationDirectory, type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
+import { commCommand, commUpdate, type CommAccount, type CommDetail, type CommChannel, type CommTarget } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import type { Handlers } from './gateway';
@@ -15,9 +15,13 @@ function privateFields(redactor: Redactor, value: unknown): boolean {
   return !!value && typeof value === 'object' && Object.values(value).some(v => privateFields(redactor,v));
 }
 export function commService(db: Storage, auth: CommSession, open: ReturnType<typeof startSources>['openStream'],
-  redactor: Redactor, changed: () => void, jobs: CommJobs, transport: LocalTransport, tg?: TelegramRecording) {
+  redactor: Redactor, changed: () => void, jobs: CommJobs, transport: LocalTransport, tg?: TelegramRecording,
+  statusChanged?: () => void) {
   const mr = mrResponses(db,redactor);
-  const profiles = [...subscriptions,noticeBot];
+  const profiles = communicationDirectory;
+  let telegramAttempt = 0;
+  const failures = new Map<CommChannel,'source' | 'storage'>();
+  const syncing = new Map<CommChannel,string>();
   let closed = false;
   const previews = new Map<string,AbortController>();
   function abortPreviews() { for (const pending of previews.values()) pending.abort(); }
@@ -31,6 +35,9 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
   function known(target: Pick<CommTarget,'channel' | 'connection'>) {
     return profiles.some(s => s.channel === target.channel && s.connection === target.connection);
   }
+  function failed(target: CommTarget) {
+    return subscriptions.some(p => p.connection === target.connection && p.channel === target.channel) && failures.has(target.channel);
+  }
   function connected(channel: CommChannel) {
     return channel !== 'telegram' || !!tg?.active(auth.owner(),auth.sessionId());
   }
@@ -39,6 +46,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     return tg.open(owner,session,() => !closed && owner === auth.owner() && session === auth.sessionId(),create);
   }
   tg?.onFailure(() => {
+    failures.set('telegram','storage');
     active.get('telegram')?.();
     queueMicrotask(() => { if (!closed) changed(); });
   });
@@ -110,12 +118,38 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       }
     }
   }
+  async function refresh(generation: number, channel: CommChannel) {
+    const owner = user(generation), session = auth.sessionId();
+    const profile = subscriptions.find(p => p.channel === channel);
+    if (!profile || !session || syncing.has(channel)) throw new Error('Busy');
+    const store = db.comms(owner), access = store.access(profile);
+    if (!access.enabled) throw new Error('Inactive channel');
+    const ticket = randomUUID();
+    syncing.set(channel,ticket);
+    statusChanged?.();
+    try {
+      await sync(generation,channel);
+      if (owner !== user(generation) || session !== auth.sessionId() || syncing.get(channel) !== ticket)
+        throw new Error('Stale refresh');
+      store.synced(profile,access.revision);
+      failures.delete(channel);
+    } catch {
+      if (syncing.get(channel) === ticket && owner === auth.owner(generation) && session === auth.sessionId())
+        failures.set(channel,channel === 'telegram' && !connected(channel) ? 'storage' : 'source');
+      throw new Error('Failed subscription');
+    } finally {
+      if (syncing.get(channel) === ticket) {
+        syncing.delete(channel);
+        if (!closed && owner === auth.owner(generation) && session === auth.sessionId()) statusChanged?.();
+      }
+    }
+  }
   const allowed = (store: Store, target: CommTarget) => known(target) && connected(target.channel) && store.access(target).enabled;
   function dispatch(store: Store, operation: string) {
     const next = store.outbox.claim(operation, job => !!auth.owner() && allowed(store,job.target) && !privateFields(redactor,job),
       Date.now(),transport.limits,(target,item) => {
         try {
-          return !!item.draft && recordedDestination(target,item) && allowedLinks(db,item,item.draft) &&
+          return !!item.draft && !failed(target) && recordedDestination(target,item) && allowedLinks(db,item,item.draft) &&
             mr.valid(auth.owner()!,item,item.draft);
         } catch { return false; }
       });
@@ -184,7 +218,18 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     },
     'comms.accounts': ({ generation }) => {
       const store = db.comms(user(generation));
-      return profiles.map(profile => ({ ...store.access(profile), purpose: profile === noticeBot ? 'notices' as const : 'personal' as const }));
+      return profiles.map((profile): CommAccount => {
+        const access = store.access(profile);
+        const personal = profile.purpose === 'personal';
+        const loading = personal && syncing.has(profile.channel);
+        const issue = personal && !loading ? failures.get(profile.channel) ??
+          (access.enabled && !connected(profile.channel) ? 'storage' : undefined) : undefined;
+        return {
+          ...access, purpose:profile.purpose, scope:[...profile.scope], lastSync:store.lastSync(profile),
+          state: loading ? 'syncing' : issue ? 'unavailable' : !access.enabled ? 'off' : 'ready',
+          issue, imported: !access.revision && store.registered(profile),
+        };
+      });
     },
     'comms.configure': async ({ generation, access }) => {
       const owner = user(generation);
@@ -193,22 +238,36 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       if (!known(access)) throw new Error('Unknown subscription');
       if (access.channel === 'telegram') {
         if (!session || store.access(access).revision !== access.revision) throw new Error('Expired permission');
-        if (access.enabled) {
-          await enableTelegram(owner,session,access.revision === 0);
-          if (!connected('telegram')) throw new Error('Inactive channel');
+        const ticket = ++telegramAttempt;
+        const narrower = store.access(access).enabled && access.enabled && !access.allowReply;
+        if (narrower) {
+          // A revocation must be durable even when unlocking the session fails.
+          tg?.close();
+        } else if (access.enabled) {
+          try { await enableTelegram(owner,session,access.revision === 0); }
+          catch {
+            if (ticket === telegramAttempt && !closed && owner === auth.owner(generation) && session === auth.sessionId() &&
+                store.access(access).revision === access.revision) { failures.set('telegram','storage'); changed(); }
+            throw new Error('Unavailable storage');
+          }
+          if (ticket !== telegramAttempt || !connected('telegram')) throw new Error('Inactive channel');
         } else {
           tg?.close();
-          if (access.revision === 0) return null;
+          if (access.revision === 0) { failures.delete('telegram'); changed(); return null; }
         }
         if (owner !== user(generation) || session !== auth.sessionId()) throw new Error('Inactive');
       }
       store.configure(access);
-      active.get(access.channel)?.();
+      if (subscriptions.some(s => s.connection === access.connection)) {
+        syncing.delete(access.channel);
+        failures.delete(access.channel);
+        active.get(access.channel)?.();
+      }
       abortPreviews(); triage.pause(); resume();
       changed();
       return null;
     },
-    'comms.refresh': async ({ generation, channel }) => { await sync(generation, channel); return null; },
+    'comms.refresh': async ({ generation, channel }) => { await refresh(generation, channel); return null; },
     'comms.list': query => {
       const store = db.comms(user(query.generation));
       const list = store.list(query, target => allowed(store, target));
@@ -226,6 +285,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
         dispatch(store,current.operation);
         return null;
       }
+      if (input.decision === 'approve' && failed(current.target)) throw new Error('Offline channel');
       if (current.channel === 'mail' && (input.decision === 'edit' || input.decision === 'approve') &&
           !replyBody(input.decision === 'edit' ? input.text : current.draft ?? '')) throw new Error('Unexpected header');
       if ((input.decision === 'edit' || input.decision === 'approve') &&
@@ -248,7 +308,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       return { ...item, ...retryAt && { retryAt }, ...links.length && { links }, ...codeProject(db,item) && { codeAvailable:true } };
     },
   };
-  function revoke() { abortPreviews(); tg?.close(); triage.pause(); for (const stop of [...active.values()]) stop(); }
+  function revoke() { telegramAttempt++; failures.clear(); syncing.clear(); abortPreviews(); tg?.close(); triage.pause(); for (const stop of [...active.values()]) stop(); }
   return { handlers, revoke, resume, abortPreviews, kick: triage.kick,
     close() { closed = true; tg?.onFailure(); revoke(); return triage.close(); } };
 }

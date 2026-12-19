@@ -1,0 +1,16 @@
+
+.channel-settings { display: grid; align-items: start; gap: 16px; min-width: 0; font: var(--body-medium); }
+.channel-settings > header, .comm-connection, .comm-state { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.channel-settings > header, .comm-state { justify-content: space-between; }
+.channel-settings > header h2 { font: var(--title-large); }
+.channel-settings > div { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(315px,100%),1fr)); gap: 12px; }
+.comm-control { padding: 16px; background: var(--fill); border-radius: var(--radius-medium); overflow-wrap: anywhere; min-width: 0; }
+.comm-control[data-compact=true] { padding: 12px; background: var(--surface); }
+.comm-control .comm-state { font: var(--title-medium); }
+.comm-control .comm-state small { font: var(--label-medium); color: var(--muted); }
+.comm-control .comm-state small[data-ready=true] { color: var(--success); }
+.comm-connection { margin-top: 8px; }
+.comm-meta { color: var(--secondary); font: var(--body-medium); margin-top: 6px; }
+.comm-control[data-compact=true] .comm-meta { font: var(--label-medium); }
+.comm-connection [role=alert] { color: var(--error); font: var(--body-medium); }
+.channel-settings .flow-button { white-space: normal; height: auto; padding-inline: 12px; }

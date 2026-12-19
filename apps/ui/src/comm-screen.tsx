@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { ChannelControl } from './comm-controls'
 import { Suggestions } from './comm-suggestions'
 import { Button, Chip } from '@flow/design-system'
-import { commText, needsReply, type CommChannel, type CommAccess, type CommView, type CommRow, type CommTarget } from '@flow/shared'
-import { ArrowRight, Bot, CheckCircle2, MessagesSquare, RefreshCw } from './icons'
+import { commText, needsReply, type CommChannel, type CommView, type CommRow, type CommTarget } from '@flow/shared'
+import { ArrowRight, Bot, CheckCircle2, MessagesSquare } from './icons'
 import { channelNames, commHref, responseLabels, type CommData } from './comm-data'
 import './comm-screen.css'
 
@@ -22,29 +23,6 @@ export function ConversationLink({ row }: { row: CommRow }) {
     <h2>{row.subject}</h2><p>{row.excerpt}</p>
     <footer><Chip>{responseLabels[row.status]}</Chip><a href={commHref(row.id)}>Открыть беседу <ArrowRight size={16}/></a></footer>
   </article>
-}
-
-function ConnectionButton({ generation, access }: { generation: number; access: CommAccess }) {
-  const [busy, wait] = useState(false)
-  const [failed, fail] = useState(false)
-  async function load() {
-    if (busy) return
-    wait(true); fail(false)
-    try {
-      if (!access.enabled) await window.flow!.comms.configure({ generation, access: {
-        channel: access.channel, connection: access.connection, revision: access.revision, enabled: true, allowReply: true } })
-      await window.flow!.comms.refresh({ generation, channel: access.channel })
-    } catch { fail(true) } finally { wait(false) }
-  }
-  const action = access.enabled ? 'Обновить' : 'Подключить'
-  return <div className="comm-connection">
-    <Button aria-label={action + ' ' + (access.channel === 'mail' ? 'почту' : channelNames[access.channel])}
-      variant={access.enabled ? 'text' : 'tonal'} disabled={busy} onClick={load}>
-      {access.enabled && <RefreshCw size={18}/>}
-      {busy ? 'Загрузка…' : action}
-    </Button>
-    {failed && <span role="alert">Не удалось получить сообщения. Повторите попытку.</span>}
-  </div>
 }
 
 function MessageDecision({ item, generation, allowReply }: { item: CommView; generation: number; allowReply: boolean }) {
@@ -141,7 +119,7 @@ function Thread({ row, data }: { row: CommRow; data: CommData }) {
   if (failed) return <p className="inbox-notice" role="alert">Беседа недоступна.</p>
   if (!item || item.digest !== row.digest) return <p className="inbox-notice">Открываем беседу…</p>
   return <MessageDecision key={item.digest} generation={generation} item={item} allowReply={
-    data.accounts.some(a => a.channel === item.channel && a.connection === item.target.connection && a.enabled && a.allowReply)} />
+    data.accounts.some(a => a.channel === item.channel && a.connection === item.target.connection && a.enabled && a.state !== 'unavailable' && a.allowReply)} />
 }
 
 const channels = ['mail', 'telegram', 'mattermost'] as const
@@ -177,11 +155,9 @@ function Sources({ data }: { data: CommData }) {
     </section>
     <section>
       <h3><MessagesSquare size={21}/>Учебные каналы</h3>
-      {data.accounts.filter(access => access.purpose === 'personal').map(access => <div key={access.connection}>
-        <div className="comm-state"><strong>{channelNames[access.channel]}</strong>
-          <small data-ready={access.enabled}>{access.enabled ? access.allowReply ? 'Подключено' : 'Чтение' : 'Отключено'}</small></div>
-        <ConnectionButton generation={data.generation!} access={access}/>
-      </div>)}
+      {data.accounts.filter(a => a.purpose === 'personal').map(account => <ChannelControl compact
+        key={account.connection} generation={data.generation!} account={account}/>)}
+      <a href="#/connections">Управлять подключениями</a>
     </section>
   </aside>
 }

@@ -179,3 +179,20 @@ it('honours revocation while the application is closing without replacing the cu
   expect(db.restoreChoices(true)).toMatchObject({ available: false, entries: [] });
   expect(db.getSettings('general').theme).toBe('dark');
 });
+
+it('keeps a messaging revocation made after a backup, including its higher decision revision', async () => {
+  const profile = { channel:'telegram',connection:'training' } as const;
+  const store = db.comms(owner);
+  store.configure({ ...store.access(profile),enabled:true,allowReply:true });
+  const enabled = store.access(profile);
+  const chosen = entry(await db.snapshot('manual'));
+  const safety = await db.snapshot('before-restore');
+  const restore = db.prepareRestore(chosen,safety);
+  store.configure({ ...enabled,enabled:false,allowReply:false });
+  const revoked = store.access(profile);
+  db.close();
+  restore();
+  db = await open();
+  expect(db.comms(owner).access(profile)).toEqual(revoked);
+  expect(() => db.comms(owner).configure(enabled)).toThrow('Stale permissions');
+});

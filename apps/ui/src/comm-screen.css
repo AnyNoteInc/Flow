@@ -70,11 +70,11 @@
 .comm-selection:focus { outline: none; }
 .comm-selection > .comm-back { display: none; }
 .comm-sources { padding: 16px; border-left: 1px solid var(--border-light); background: var(--fill); border-end-end-radius: var(--radius-card); }
-.comm-sources section, .comm-empty { display: grid; align-content: start; gap: 12px; }
-.comm-sources section + section { margin-top: 24px; }
+.comm-sources > section, .comm-empty { display: grid; align-content: start; gap: 12px; }
+.comm-sources > section + section { margin-top: 24px; }
 .comm-sources h3, .comm-state { display: flex; align-items: center; gap: 8px; font: var(--title-medium); }
 .comm-sources h3 svg, .comm-empty svg { color: var(--primary); }
-.comm-sources section > div { background: var(--surface); border-radius: 16px; padding: 12px; overflow-wrap: anywhere; }
+.comm-sources > section > div { background: var(--surface); border-radius: 16px; padding: 12px; overflow-wrap: anywhere; }
 .comm-sources strong { font: var(--label-large); }
 .comm-sources p { margin-top: 4px; color: var(--secondary); }
 .comm-state { justify-content: space-between; flex-wrap: wrap; row-gap: 3px; }
@@ -88,7 +88,7 @@
 @container (max-width: 985px) {
   .comm-layout { grid-template-columns: minmax(248px, 35%) minmax(0, 1fr); }
   .comm-sources { grid-column: 1/-1; border: 0; max-height: none; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-  .comm-sources section + section { margin-top: 0; }
+  .comm-sources > section + section { margin-top: 0; }
   .comm-thread { padding: 16px; }
 }
 @container (max-width: 760px) {

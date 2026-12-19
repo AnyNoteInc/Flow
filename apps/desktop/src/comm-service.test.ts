@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { expect, it, vi } from 'vitest';
-import { mattermost, mattermostPage } from '@flow/integrations';
+import { mrDestination, mattermost, mattermostPage } from '@flow/integrations';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import type { CommCommand } from '@flow/shared';
@@ -72,4 +72,36 @@ it('aborts an in-progress read-only question on a project perimeter change and d
   await expect(checking).rejects.toThrow('Reference expired');
   expect(release).toHaveBeenCalledOnce();
   await service.close();
+});
+
+it('does not treat a failed personal Mattermost stream as a bot failure', async () => {
+  const id=randomUUID(),run=randomUUID(),operation=randomUUID();
+  const target = mrDestination(run,'bot');
+  const url = 'https://gitlab.invalid/demo/billing/-/merge_requests/241';
+  const item = { id,version:1,digest:'a'.repeat(64),draft:url,target,runId:run };
+  const job = { operation,digest:item.digest,target,text:url };
+  const store = {
+    cursor:()=>0,access:(key:object)=>({ ...key,enabled:true,allowReply:true,revision:1 }),registered:()=>true,lastSync:()=>undefined,
+    get:()=>item,origin:()=>item,
+    decide:vi.fn((_,can)=>{ expect(can(target)).toBe(true); return { operation }; }),
+    outbox:{ pending:()=>[operation],claim:vi.fn((_,allowed,_time,_limits,valid)=>{
+      expect(allowed(job,item)).toBe(true);
+      expect(valid(target,item)).toBe(true);
+      return { action:'deliver',job };
+    }),settle:vi.fn() },
+  };
+  const db = { runs:{ mode:'replay',get:()=>({status:'completed'}) },comms:()=>store,access:{ repo:()=>true,enabled:()=>true },
+    deliveries:{ draftOwner:()=> 'user',read:()=>({ stage:'draft',target:{channel:'pay-dev'},mr:{url,iid:241},text:'MR' }) },
+  } as unknown as Storage;
+  const deliver = vi.fn(()=> 'unknown' as const);
+  const service = commService(db,{owner:()=> 'user',sessionId:()=> 'host'},()=>{throw new Error('offline');},
+    { containsSecret:()=>false } as unknown as Redactor,vi.fn(),{reserve:()=>undefined,agent:vi.fn()},{deliver,lookup:vi.fn()});
+  try {
+    await expect(service.handlers['comms.refresh']!({generation:1,channel:'mattermost'})).rejects.toThrow();
+    const accounts = await service.handlers['comms.accounts']!({generation:1});
+    expect(accounts.find(row => row.connection === target.connection)?.state).toBe('ready');
+    expect(accounts.find(row => row.connection === mattermost.connection)?.state).toBe('unavailable');
+    await service.handlers['inbox.decideMessage']!({ generation:1, input:{ id,version:1,digest:item.digest,decision:'approve' } });
+    expect(deliver).toHaveBeenCalledWith(job);
+  } finally { await service.close(); }
 });

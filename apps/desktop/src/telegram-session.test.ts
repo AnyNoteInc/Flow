@@ -124,3 +124,35 @@ it('cancels the first enable while waiting for secure storage even with revision
     expect(db.comms(user).access(telegram)).toEqual(access);
   } finally { await service.close(); db.close(); }
 });
+
+it('commits a read-only restriction and revokes pending work even when the store cannot be unlocked', async () => {
+  const storage = setup(), redactor = createRedactor();
+  const manager = telegramRecording(home,redactor,storage);
+  const db = await openStorage(home,{mode:'replay',migrationsFolder: join(import.meta.dirname,'../../../packages/db/migrations')});
+  const deliver = vi.fn(() => 'failed' as const);
+  const service = commService(db,{ owner: () => user,sessionId: () => host },() => { throw new Error('Offline'); },
+    redactor,vi.fn(),{ reserve:()=>undefined,agent:vi.fn() },{ deliver,lookup:()=> 'unknown',
+      limits:{ account:{max:1,windowMs:100},chat:{max:1,windowMs:200} } },manager);
+  try {
+    const store = db.comms(user);
+    const configure = service.handlers['comms.configure']!;
+    await configure({ generation:1,access:{ ...store.access(telegram),enabled:true,allowReply:true } });
+    for (let after=0;after<=2;after++) store.ingest({ ...telegram,...telegramPage(after)!,after,
+      subscription:randomUUID(),batch:randomUUID() });
+    const item = store.nextAnalysis(ready)!;
+    store.analyzed(item,{ group:'draft',draft:'Уточню.',reason:'Вопрос о сроках',urgent:false });
+    const {id,version,digest} = store.get(item.id);
+    const decision = {id,version,digest,decision:'approve'} as const;
+    store.decide(decision,ready,1000,{account:{max:1,windowMs:100},chat:{max:1,windowMs:200}});
+    expect(store.outbox.pending()).toHaveLength(1);
+    storage.isAsyncEncryptionAvailable = async () => false;
+    await configure({ generation:1,access:{ ...store.access(telegram),allowReply:false } });
+    expect(store.access(telegram)).toMatchObject({enabled:true,allowReply:false,revision:2});
+    expect(store.outbox.pending()).toEqual([]);
+    storage.isAsyncEncryptionAvailable = async () => true;
+    await vi.waitFor(async () => { service.resume(); expect(manager.active(user,host)).toBe(true); });
+    expect(store.get(id).status).toBe('review');
+    expect(() => store.decide(decision,ready)).toThrow();
+    expect(deliver).not.toHaveBeenCalled();
+  } finally { await service.close(); db.close(); }
+});
