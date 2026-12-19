@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mrResponses } from './comm-mr';
-import { replyBody, noticeBot, type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
+import type { TelegramRecording } from './telegram-session';
+import { telegram, replyBody, noticeBot, type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
 import { commCommand, commUpdate, type CommChannel, type CommTarget } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
@@ -13,7 +14,7 @@ function privateFields(redactor: Redactor, value: unknown): boolean {
   return !!value && typeof value === 'object' && Object.values(value).some(v => privateFields(redactor,v));
 }
 export function commService(db: Storage, auth: CommSession, open: ReturnType<typeof startSources>['openStream'],
-  redactor: Redactor, changed: () => void, jobs: CommJobs, transport: LocalTransport) {
+  redactor: Redactor, changed: () => void, jobs: CommJobs, transport: LocalTransport, tg?: TelegramRecording) {
   const mr = mrResponses(db,redactor);
   const profiles = [...subscriptions,noticeBot];
   let closed = false;
@@ -27,7 +28,18 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
   function known(target: Pick<CommTarget,'channel' | 'connection'>) {
     return profiles.some(s => s.channel === target.channel && s.connection === target.connection);
   }
-  const triage = commTriage(db, auth, jobs, redactor, known, changed);
+  function connected(channel: CommChannel) {
+    return channel !== 'telegram' || !!tg?.active(auth.owner(),auth.sessionId());
+  }
+  function enableTelegram(owner: string, session: string, create: boolean) {
+    if (!tg) throw new Error('Unavailable');
+    return tg.open(owner,session,() => !closed && owner === auth.owner() && session === auth.sessionId(),create);
+  }
+  tg?.onFailure(() => {
+    active.get('telegram')?.();
+    queueMicrotask(() => { if (!closed) changed(); });
+  });
+  const triage = commTriage(db, auth, jobs, redactor, target => known(target) && connected(target.channel), changed);
   async function sync(generation: number, channel: CommChannel) {
     const owner = user(generation);
     const session = auth.sessionId();
@@ -41,6 +53,11 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     const permission = store.access(binding);
     if (!permission.enabled) throw new Error('Disabled subscription');
     if (channel === 'mail') transport.mailbox?.();
+    if (channel === 'telegram') {
+      await enableTelegram(owner,session,false);
+      if (active.has(channel) || user(generation) !== owner || !connected(channel) ||
+          store.access(binding).revision !== permission.revision) throw new Error('Expired access');
+    }
     const { port, active: current } = open();
     let dirty = false;
     try {
@@ -62,7 +79,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
         port.on('message', ({ data }) => {
           try {
             if (active.get(channel) !== stop || !current() || user(generation) !== owner ||
-                session !== auth.sessionId() || !store.access(binding).enabled || store.access(binding).revision !== permission.revision) return stop();
+                session !== auth.sessionId() || !connected(channel) || !store.access(binding).enabled || store.access(binding).revision !== permission.revision) return stop();
             const message = commUpdate.parse(data);
             if ('result' in message) {
               return finish(message.id === request && message.result.subscription === subscription &&
@@ -90,7 +107,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       }
     }
   }
-  const allowed = (store: Store, target: CommTarget) => known(target) && store.access(target).enabled;
+  const allowed = (store: Store, target: CommTarget) => known(target) && connected(target.channel) && store.access(target).enabled;
   function dispatch(store: Store, operation: string) {
     const next = store.outbox.claim(operation, (job, item) => {
       const owner = auth.owner();
@@ -114,7 +131,16 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       try { dispatch(store, operation); } catch { /* A later session can reconcile the durable operation. */ }
     }
   }
-  function resume() { triage.resume(); recover(); }
+  function resume() {
+    triage.resume(); recover();
+    const owner = auth.owner(), session = auth.sessionId();
+    if (tg && owner && session && db.comms(owner).access(telegram).enabled && !connected('telegram')) {
+      void enableTelegram(owner,session,false).then(() => {
+        if (closed || !tg.active(owner,session)) return;
+        triage.resume(); recover(); changed();
+      }).catch(() => { if (!closed && owner === auth.owner()) changed(); });
+    }
+  }
   const handlers: Handlers = {
     'comms.candidates': ({ generation }) => mr.candidates(user(generation)),
     'comms.compose': ({ generation, runId, sender }) => {
@@ -126,9 +152,22 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       const store = db.comms(user(generation));
       return profiles.map(profile => ({ ...store.access(profile), purpose: profile === noticeBot ? 'notices' as const : 'personal' as const }));
     },
-    'comms.configure': ({ generation, access }) => {
-      const store = db.comms(user(generation));
+    'comms.configure': async ({ generation, access }) => {
+      const owner = user(generation);
+      const session = auth.sessionId();
+      const store = db.comms(owner);
       if (!known(access)) throw new Error('Unknown subscription');
+      if (access.channel === 'telegram') {
+        if (!session || store.access(access).revision !== access.revision) throw new Error('Expired permission');
+        if (access.enabled) {
+          await enableTelegram(owner,session,access.revision === 0);
+          if (!connected('telegram')) throw new Error('Inactive channel');
+        } else {
+          tg?.close();
+          if (access.revision === 0) return null;
+        }
+        if (owner !== user(generation) || session !== auth.sessionId()) throw new Error('Inactive');
+      }
       store.configure(access);
       active.get(access.channel)?.();
       triage.pause(); resume();
@@ -170,7 +209,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       return item;
     },
   };
-  function revoke() { triage.pause(); for (const stop of [...active.values()]) stop(); }
+  function revoke() { tg?.close(); triage.pause(); for (const stop of [...active.values()]) stop(); }
   return { handlers, revoke, resume, kick: triage.kick,
-    close() { closed = true; revoke(); return triage.close(); } };
+    close() { closed = true; tg?.onFailure(); revoke(); return triage.close(); } };
 }

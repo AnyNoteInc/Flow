@@ -12,3 +12,5 @@ export * from './local-dispatch.js';
 export * from './letters.js';
 export * from './local-mail.js';
 export * from './tdlib.js';
+export * from './telegram.js';
+export * from './local-record.js';

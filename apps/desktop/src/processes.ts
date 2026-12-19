@@ -29,6 +29,7 @@ import { createVerification } from './verification';
 import { replayTarget } from '@flow/integrations';
 import { sameRevision, requests, type ComputerUseStatus, type EventChannel, type FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
+import { telegramRecording } from './telegram-session';
 import { commService } from './comm-service';
 import { startSources } from './sources';
 import { keepRunsAwake } from './power';
@@ -310,7 +311,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       publish('connector.status', { id, status: online ? 'online' : 'offline' });
     }, routing.validate) : undefined;
   const comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
-    { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home));
+    { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor));
   if (comms) {
     powerMonitor.on('suspend', comms.revoke);
     powerMonitor.on('resume', comms.resume);

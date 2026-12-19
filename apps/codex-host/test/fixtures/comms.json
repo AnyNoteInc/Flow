@@ -73,5 +73,48 @@
       "urgent": false,
       "reason": "Рассылка о технических работах не требует подтверждения."
     }
+  },
+  {
+    "input": {
+      "task": "triage",
+      "channel": "telegram",
+      "messages": [
+        "Когда выйдет релиз 2.4?"
+      ]
+    },
+    "analysis": {
+      "group": "draft",
+      "urgent": false,
+      "reason": "Мария спрашивает о планах релиза. Точная дата ещё не подтверждена.",
+      "draft": "Релиз 2.4 готовим к проверке. Сообщу дату после тестов."
+    }
+  },
+  {
+    "input": {
+      "task": "triage",
+      "channel": "telegram",
+      "messages": [
+        "Перенесём встречу на субботу?"
+      ]
+    },
+    "analysis": {
+      "group": "manual",
+      "urgent": false,
+      "reason": "Выберите удобное время для личной встречи."
+    }
+  },
+  {
+    "input": {
+      "task": "triage",
+      "channel": "telegram",
+      "messages": [
+        "Спасибо за помощь!"
+      ]
+    },
+    "analysis": {
+      "group": "info",
+      "urgent": false,
+      "reason": "Это благодарность без нового вопроса."
+    }
   }
 ]
