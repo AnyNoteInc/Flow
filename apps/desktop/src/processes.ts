@@ -30,6 +30,7 @@ import { replayTarget } from '@flow/integrations';
 import { sameRevision, requests, type ComputerUseStatus, type EventChannel, type FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
 import { telegramRecording } from './telegram-session';
+import type { CommSession } from './comm-triage';
 import { commService } from './comm-service';
 import { startSources } from './sources';
 import { keepRunsAwake } from './power';
@@ -52,7 +53,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>,
   openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void,
   assist: (input: AssistantRequest) => Promise<AssistantReply>,
-  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void, account: WatchAccount & { sessionId: () => string | undefined }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings) {
+  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void, account: WatchAccount & CommSession, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings) {
   const replay = db.runs.mode === 'replay';
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
@@ -356,7 +357,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const handlers: Handlers = {
     ...catalog && repositoryHandlers(db, account.owner, redactor,
       () => ['sentry-fix', ...catalog.list().filter(row => row.state === 'active').map(row => row.id)].slice(0, 100),
-      () => { revokeTools(); reviews?.refresh(); publish('settings.accessChanged', null); publish('memory.changed', null); }),
+      () => { comms?.abortPreviews(); revokeTools(); reviews?.refresh(); publish('settings.accessChanged', null); publish('memory.changed', null); }),
     ...access && { 'settings.access': access.read, 'settings.editAccess': access.edit },
     ...watches?.handlers,
     ...mail?.handlers,

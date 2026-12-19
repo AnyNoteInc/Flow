@@ -1,3 +1,5 @@
+import { citation } from './conversations.ts';
+import { repositoryCommit } from './repositories.ts';
 import { z } from 'zod';
 import { credentialLiteral, decodeEscapes, sensitiveKey } from './sensitive.ts';
 import { digest, referenceName, workflowKey } from './workflows.ts';
@@ -120,14 +122,30 @@ export const commCandidate = z.strictObject({
   runId: id, conversation: z.strictObject({ id, status: commStatus, sender: commAuthor }).optional(),
 });
 export type CommCandidate = z.infer<typeof commCandidate>;
+export const commStyle = z.enum(['short','detailed','formal']);
+export type CommStyle = z.infer<typeof commStyle>;
+export const commLink = z.strictObject({
+  kind: z.enum(['mr','issue','error','document']), id: referenceName, version,
+  title: label, summary: commText.max(400), url: z.string().max(512).regex(/^https:\/\/[a-z0-9.-]+\/[a-zA-Z0-9_./-]+$/),
+});
+export type CommLink = z.infer<typeof commLink>;
+export const commCode = z.strictObject({ project: workflowKey, revision: version, commit: repositoryCommit,
+  citation, explanation: commText.max(800) });
+export type CommCode = z.infer<typeof commCode>;
+export const commPreview = z.strictObject({ text: commText, links: z.array(commLink).max(8) });
+export const commView = commDetail.safeExtend({ retryAt: stamp.optional(),
+  links: z.array(commLink).max(8).optional(), codeAvailable: z.boolean().optional() });
+export type CommView = z.infer<typeof commView>;
 export const commRequests = {
+  'comms.rewrite': { args: z.tuple([z.strictObject({ ...identity, ...commRef.shape, style: commStyle })]), result: commPreview },
+  'comms.verifyCode': { args: z.tuple([z.strictObject({ ...identity, ...commRef.shape })]), result: commCode },
   'comms.candidates': { args: z.tuple([z.strictObject(identity)]), result: z.array(commCandidate).max(100) },
   'comms.compose': { args: z.tuple([z.strictObject({ ...identity, runId: id, sender: commAuthor })]), result: id },
   'comms.accounts': { args: z.tuple([z.strictObject(identity)]), result: z.array(commAccess.safeExtend({ purpose: z.enum(['personal','notices']) })).max(16) },
   'comms.configure': { args: z.tuple([z.strictObject({ ...identity, access: commAccess })]), result: z.null() },
   'comms.refresh': { args: z.tuple([z.strictObject({ ...identity, channel: commChannel })]), result: z.null() },
   'comms.list': { args: z.tuple([commQuery]), result: commList },
-  'comms.get': { args: z.tuple([z.strictObject({ ...identity, id })]), result: commDetail.safeExtend({ retryAt: stamp.optional() }) },
+  'comms.get': { args: z.tuple([z.strictObject({ ...identity, id })]), result: commView },
   'inbox.decideMessage': { args: z.tuple([z.strictObject({ ...identity, input: commDecision })]), result: z.null() },
 };
 

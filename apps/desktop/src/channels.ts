@@ -1,5 +1,7 @@
 // Explicit preload allowlist. The contract check compares both lists with @flow/shared.
 export const requestChannels = [
+  'comms.rewrite',
+  'comms.verifyCode',
   'comms.candidates',
   'comms.compose',
   'comms.accounts',

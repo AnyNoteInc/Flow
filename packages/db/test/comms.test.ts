@@ -406,3 +406,12 @@ it('enforces independent account and chat windows at approval and claim, persist
   expect(() => approve(lost,2001)).toThrow();
   expect(claim(lost,2100)?.action).toBe('lookup');
 });
+
+it('voids a pending reply after a source revocation even if the source later becomes available', async () => {
+  const { store,initial } = await prepared();
+  const queued = store.decide({ ...ref(initial),decision:'approve' },allowed);
+  expect(store.outbox.claim(queued.operation!,allowed,1000,undefined,()=>false)).toBeUndefined();
+  expect(store.get(initial.id)).toMatchObject({ status:'review',draft:initial.draft });
+  expect(store.outbox.pending()).toEqual([]);
+  expect(() => store.outbox.claim(queued.operation!,allowed)).toThrow();
+});

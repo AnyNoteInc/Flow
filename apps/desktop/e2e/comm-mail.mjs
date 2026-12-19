@@ -66,7 +66,7 @@ test('mail shows Reply-To, writes a single EML and leaves previous mail and memo
     assert.deepEqual(await readdir(mail),[after.operation + '.eml']);
     const raw = await readFile(join(mail,after.operation+'.eml'),'utf8');
     assert.ok(raw.includes('To: support@example.invalid\r\n'));
-    assert.ok(raw.endsWith('\r\n\r\n'+item.draft+'\r\n'));
+    assert.ok(raw.endsWith('\r\n\r\n'+item.draft.replaceAll('\n','\r\n')+'\r\n'));
     assert.deepEqual(await snapshot(incoming,'.eml'),before);
     assert.deepEqual(await snapshot(join(home,'memory'),'.md'),memory);
   }));

@@ -1,10 +1,13 @@
+import { noExternalLink, referencedAnswer } from './comm-answers';
 import { randomUUID } from 'node:crypto';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
-import { commAnalysis, graphAgentAnswer, graphAgentTask, type CommAnalysis, type CommDetail, type CommTarget } from '@flow/shared';
+import { commAnalysis, graphAgentAnswer, graphAgentTask, type CommCode, type CommAnalysis, type CommDetail, type CommTarget } from '@flow/shared';
 import type { GraphAgent } from './summary';
 
-export type CommSession = { owner: (generation?: number) => string | undefined; sessionId: () => string | undefined };
+export type CommSession = {
+  communicationQuestion?: (revision: number, current: () => boolean, signal: AbortSignal) => Promise<CommCode>;
+  owner: (generation?: number) => string | undefined; sessionId: () => string | undefined };
 export type CommJobs = { reserve: () => (() => void) | undefined; agent: GraphAgent };
 const manual: CommAnalysis = { group: 'manual', reason: 'Разбор недоступен. Проверьте сообщение самостоятельно.', urgent: false };
 
@@ -25,6 +28,7 @@ export async function analyzeMessage(item: CommDetail, agent: GraphAgent, redact
     if (answer.model !== task.model || redactor.containsSecret(answer.report)) return manual;
     const result = commAnalysis.parse(JSON.parse(answer.report));
     if ([result.reason, result.draft, result.workflow].some(text => text && redactor.containsSecret(text))) return manual;
+    if (!noExternalLink(result.reason) || result.draft && !noExternalLink(result.draft)) return manual;
     if (result.workflow && !(result.workflow === 'sentry-fix' && item.channel === 'mattermost' &&
         messages.at(-1)?.includes('PAY-241'))) return manual;
     return result;
@@ -56,7 +60,7 @@ export function commTriage(db: Storage, auth: CommSession, jobs: CommJobs, redac
         running = controller;
         current = analyzeMessage(next, jobs.agent, redactor, controller.signal).then(result => {
           if (!controller.signal.aborted && owner === auth.owner() && session === auth.sessionId() &&
-            permitted(next.target) && store.analyzed(next, result)) changed();
+            permitted(next.target) && store.analyzed(next, referencedAnswer(db,next,result))) changed();
         }).catch(() => {
           // A database failure must not turn into a retry loop. A fresh sync can resume.
           suspended = true;

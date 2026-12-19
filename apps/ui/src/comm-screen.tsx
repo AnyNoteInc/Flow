@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { Suggestions } from './comm-suggestions'
 import { Button, Chip } from '@flow/design-system'
-import { commText, needsReply, type CommChannel, type CommAccess, type CommDetail, type CommRow, type CommTarget } from '@flow/shared'
+import { commText, needsReply, type CommChannel, type CommAccess, type CommView, type CommRow, type CommTarget } from '@flow/shared'
 import { ArrowRight, Bot, CheckCircle2, MessagesSquare, RefreshCw } from './icons'
 import { channelNames, commHref, responseLabels, type CommData } from './comm-data'
 import './comm-screen.css'
@@ -46,7 +47,7 @@ function ConnectionButton({ generation, access }: { generation: number; access: 
   </div>
 }
 
-function MessageDecision({ item, generation, allowReply }: { item: CommDetail & { retryAt?: number }; generation: number; allowReply: boolean }) {
+function MessageDecision({ item, generation, allowReply }: { item: CommView; generation: number; allowReply: boolean }) {
   const [text, edit] = useState(item.draft ?? '')
   const [busy, wait] = useState(false)
   const [error, fail] = useState(false)
@@ -93,11 +94,10 @@ function MessageDecision({ item, generation, allowReply }: { item: CommDetail & 
       <p>Сверьте ответ с последней репликой и сохраните его заново.</p></section>}
     {pending && item.status !== 'unknown' && <section className="comm-composer">
       <h3><Bot size={21}/>{item.draft ? 'Черновик ответа' : 'Ваш ответ'}</h3>
-      <textarea aria-label="Текст ответа" value={text} maxLength={4000} rows={4} disabled={busy}
+      <textarea aria-label="Текст ответа" value={text} maxLength={4000} rows={Math.min(8,Math.max(4,text.split('\n').length + 2))} disabled={busy}
         onChange={event => { edit(event.target.value); fail(false) }} placeholder="Напишите ответ собеседнику"/>
       {!!text && !valid && <p role="alert">Проверьте пробелы по краям и уберите конфиденциальные данные.</p>}
-      {item.analysis && <details><summary>Почему так</summary><p>{item.analysis.reason}</p>
-        {item.analysis.workflow === 'sentry-fix' && <p>Связанный процесс · Исправление ошибки Sentry</p>}</details>}
+      <Suggestions item={item} generation={generation} busy={busy} text={text} change={value => { edit(value); fail(false) }}/>
       {item.target.channel === 'mattermost' && item.target.root.startsWith('mr-') &&
         <p>Сохраните проверенную ссылку на MR в тексте сообщения.</p>}
       {pause > 0 && <p role="status">Пауза Telegram. Снова одобрить ответ можно {new Date(pause).toLocaleString('ru')}. Отправки по таймеру нет.</p>}
@@ -125,7 +125,7 @@ function MessageDecision({ item, generation, allowReply }: { item: CommDetail & 
 }
 
 function Thread({ row, data }: { row: CommRow; data: CommData }) {
-  const [item, set] = useState<CommDetail & { retryAt?: number }>()
+  const [item, set] = useState<CommView>()
   const [failed, fail] = useState(false)
   const { generation } = data
   useEffect(() => {

@@ -102,3 +102,13 @@
 @container (max-width: 520px) {
   .comm-sources { grid-template-columns: 1fr; }
 }
+
+.comm-styles, .comm-styles > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.comm-styles { justify-content: space-between; }
+.comm-styles .flow-button, .comm-why .flow-button { min-height: 36px; padding: 6px 10px; }
+.comm-why > p { margin-block: 6px; }
+.comm-why > section, .comm-compare, .comm-proof { display: grid; justify-items: start; gap: 8px; }
+.comm-why > section, .comm-compare { border-radius: var(--radius-medium); padding: 14px; background: var(--fill); margin-top: 8px; }
+.comm-why code, .comm-compare p { font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comm-compare h3 { font: var(--label-large); color: var(--accent-text); }
+.comm-compare p { font: var(--body-medium); }

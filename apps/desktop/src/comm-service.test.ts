@@ -42,3 +42,34 @@ it.each(['revoke','denied','renewed','session','worker','secret','forged','subsc
     expect(port.close).toHaveBeenCalledOnce();
     expect(messages.some(m => m.method === 'comms.ack')).toBe(false);
   });
+
+it('aborts an in-progress read-only question on a project perimeter change and discards its late reply', async () => {
+  const id = randomUUID();
+  const row = { id,version:1,digest:'a'.repeat(64),target:mattermostPage(2)!.posts[0]!.target, posts:mattermostPage(2)!.posts };
+  const db = {
+    runs:{ mode:'replay' },access:{ epoch:()=>1,repo:()=>true,enabled:()=>true },
+    repos:{ get:()=>({ id:'catalog-api', remote:'https://gitlab.invalid/store/catalog-api.git',defaultBranch:'main',
+      revision:1,links:{},enabled:true,perimeter:false,setup:'',test:'',agents:['analyst'] }) },
+    comms:()=>({ get:()=>row,access:()=>({enabled:true}) }),
+  } as unknown as Storage;
+  const release = vi.fn();
+  let pending!: AbortSignal;
+  let finish!: () => void;
+  const service = commService(db,{owner:()=> 'user',sessionId:()=> 'host',
+    async communicationQuestion(_,current,signal) {
+      expect(current()).toBe(true);
+      pending = signal;
+      await new Promise<void>(resolve=>{ finish=resolve; });
+      return { project:'catalog-api',revision:1,commit:'a'.repeat(40),citation:{file:'src/RefundService.ts',line:4},explanation:'Late' };
+    },
+  },vi.fn(),{ containsSecret:()=>false } as unknown as Redactor,vi.fn(),
+  { reserve:()=>release, agent:vi.fn() },{ deliver:vi.fn(),lookup:vi.fn() });
+  const checking = service.handlers['comms.verifyCode']!({ id,generation:1,version:1,digest:row.digest });
+  expect(pending.aborted).toBe(false);
+  service.abortPreviews();
+  expect(pending.aborted).toBe(true);
+  finish();
+  await expect(checking).rejects.toThrow('Reference expired');
+  expect(release).toHaveBeenCalledOnce();
+  await service.close();
+});

@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { allowedLinks, codeProject, references, rewriteAnswer } from './comm-answers';
 import { mrResponses } from './comm-mr';
 import type { TelegramRecording } from './telegram-session';
 import { telegram, replyBody, noticeBot, type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
-import { commCommand, commUpdate, type CommChannel, type CommTarget } from '@flow/shared';
+import { commCommand, commUpdate, type CommDetail, type CommChannel, type CommTarget } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import type { Handlers } from './gateway';
@@ -18,6 +19,8 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
   const mr = mrResponses(db,redactor);
   const profiles = [...subscriptions,noticeBot];
   let closed = false;
+  const previews = new Map<string,AbortController>();
+  function abortPreviews() { for (const pending of previews.values()) pending.abort(); }
   const active = new Map<CommChannel, () => void>();
   function user(generation: number) {
     const owner = auth.owner(generation);
@@ -109,10 +112,13 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
   }
   const allowed = (store: Store, target: CommTarget) => known(target) && connected(target.channel) && store.access(target).enabled;
   function dispatch(store: Store, operation: string) {
-    const next = store.outbox.claim(operation, (job, item) => {
-      const owner = auth.owner();
-      return !!owner && allowed(store, job.target) && !privateFields(redactor, job) && mr.valid(owner,item,job.text);
-    },Date.now(),transport.limits,recordedDestination);
+    const next = store.outbox.claim(operation, job => !!auth.owner() && allowed(store,job.target) && !privateFields(redactor,job),
+      Date.now(),transport.limits,(target,item) => {
+        try {
+          return !!item.draft && recordedDestination(target,item) && allowedLinks(db,item,item.draft) &&
+            mr.valid(auth.owner()!,item,item.draft);
+        } catch { return false; }
+      });
     if (!next) return;
     // The local adapter is synchronous. No await or transaction between this check and the call.
     try {
@@ -141,7 +147,35 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       }).catch(() => { if (!closed && owner === auth.owner()) changed(); });
     }
   }
+  async function preview<T>(ref: { generation: number; id: string; digest: string; version: number },
+    work: (item: CommDetail,current: () => boolean,signal: AbortSignal) => Promise<T>) {
+    const owner = user(ref.generation), session = auth.sessionId(), epoch = db.access.epoch();
+    const store = db.comms(owner), item = store.get(ref.id);
+    const controller = new AbortController();
+    const current = () => {
+      try {
+        return !closed && !controller.signal.aborted && session === auth.sessionId() && owner === auth.owner(ref.generation) &&
+          db.access.epoch() === epoch && ref.digest === store.get(ref.id).digest && allowed(store,item.target);
+      } catch { return false; }
+    };
+    if (!session || item.version !== ref.version || !current() || privateFields(redactor,item) || previews.has(ref.id))
+      throw new Error('Stale preview');
+    const release = jobs.reserve();
+    if (!release) throw new Error('No slot');
+    previews.set(ref.id,controller);
+    try {
+      const result = await work(item,current,controller.signal);
+      if (!current() || privateFields(redactor,result)) throw new Error('Reference expired');
+      return result;
+    } finally { previews.delete(ref.id); release(); }
+  }
   const handlers: Handlers = {
+    'comms.rewrite': input => preview(input,(item,_,signal) => rewriteAnswer(db,item,input.style,jobs.agent,redactor,signal)),
+    'comms.verifyCode': input => preview(input,(item,current,signal) => {
+      const project = codeProject(db,item);
+      if (!project || !auth.communicationQuestion) throw new Error('No read access');
+      return auth.communicationQuestion(project.revision,() => current() && codeProject(db,item)?.revision === project.revision,signal);
+    }),
     'comms.candidates': ({ generation }) => mr.candidates(user(generation)),
     'comms.compose': ({ generation, runId, sender }) => {
       const id = mr.compose(user(generation),runId,sender);
@@ -170,7 +204,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       }
       store.configure(access);
       active.get(access.channel)?.();
-      triage.pause(); resume();
+      abortPreviews(); triage.pause(); resume();
       changed();
       return null;
     },
@@ -197,6 +231,8 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       if ((input.decision === 'edit' || input.decision === 'approve') &&
           !mr.valid(user(generation),current,input.decision === 'edit' ? input.text : current.draft))
         throw new Error('Invalid draft reference');
+      if ((input.decision === 'edit' || input.decision === 'approve') &&
+          !allowedLinks(db,current,input.decision === 'edit' ? input.text : current.draft ?? '')) throw new Error('Unverified URL');
       const next = store.decide(input, target => allowed(store, target) && (input.decision !== 'approve' || recordedDestination(target,current)), Date.now(), transport.limits);
       if (next.operation) recover();
       changed();
@@ -207,10 +243,12 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       const item = store.get(id);
       if (!allowed(store, item.target) || privateFields(redactor, item)) throw new Error('Access denied');
       const retryAt = store.outbox.wait(item.target,transport.limits);
-      return retryAt ? { ...item, retryAt } : item;
+      const links = references(db,item);
+      if (privateFields(redactor,links)) throw new Error('Private reference');
+      return { ...item, ...retryAt && { retryAt }, ...links.length && { links }, ...codeProject(db,item) && { codeAvailable:true } };
     },
   };
-  function revoke() { tg?.close(); triage.pause(); for (const stop of [...active.values()]) stop(); }
-  return { handlers, revoke, resume, kick: triage.kick,
+  function revoke() { abortPreviews(); tg?.close(); triage.pause(); for (const stop of [...active.values()]) stop(); }
+  return { handlers, revoke, resume, abortPreviews, kick: triage.kick,
     close() { closed = true; tg?.onFailure(); revoke(); return triage.close(); } };
 }

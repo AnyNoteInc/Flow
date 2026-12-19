@@ -116,5 +116,155 @@
       "urgent": false,
       "reason": "Это благодарность без нового вопроса."
     }
+  },
+  {
+    "input": {
+      "task": "rewrite",
+      "topic": "payment",
+      "style": "short",
+      "facts": [
+        {
+          "id": "mr-241",
+          "version": 2
+        },
+        {
+          "id": "PAY-241",
+          "version": 4
+        },
+        {
+          "id": "billing-241",
+          "version": 3
+        }
+      ]
+    },
+    "analysis": "Исправление готово, сейчас проверяем."
+  },
+  {
+    "input": {
+      "task": "rewrite",
+      "topic": "payment",
+      "style": "detailed",
+      "facts": [
+        {
+          "id": "mr-241",
+          "version": 2
+        },
+        {
+          "id": "PAY-241",
+          "version": 4
+        },
+        {
+          "id": "billing-241",
+          "version": 3
+        }
+      ]
+    },
+    "analysis": "Подготовили исправление повторной оплаты. Сейчас проверяем его на учебном стенде. Результат сообщу после проверки."
+  },
+  {
+    "input": {
+      "task": "rewrite",
+      "topic": "payment",
+      "style": "formal",
+      "facts": [
+        {
+          "id": "mr-241",
+          "version": 2
+        },
+        {
+          "id": "PAY-241",
+          "version": 4
+        },
+        {
+          "id": "billing-241",
+          "version": 3
+        }
+      ]
+    },
+    "analysis": "Добрый день! Исправление подготовлено и передано на проверку. О результатах сообщу дополнительно."
+  },
+  {
+    "input": {
+      "task": "rewrite",
+      "topic": "environment",
+      "style": "short",
+      "facts": [
+        {
+          "id": "test-stand",
+          "version": 2
+        }
+      ]
+    },
+    "analysis": "Уточню время после проверки."
+  },
+  {
+    "input": {
+      "task": "rewrite",
+      "topic": "environment",
+      "style": "detailed",
+      "facts": [
+        {
+          "id": "test-stand",
+          "version": 2
+        }
+      ]
+    },
+    "analysis": "Проверка учебного стенда продолжается. Как только она закончится, подтвержу время открытия."
+  },
+  {
+    "input": {
+      "task": "rewrite",
+      "topic": "environment",
+      "style": "formal",
+      "facts": [
+        {
+          "id": "test-stand",
+          "version": 2
+        }
+      ]
+    },
+    "analysis": "Добрый день! Время открытия стенда будет известно по итогам проверки. Сообщу вам дополнительно."
+  },
+  {
+    "input": {
+      "task": "rewrite",
+      "topic": "release",
+      "style": "short",
+      "facts": [
+        {
+          "id": "release-2.4",
+          "version": 1
+        }
+      ]
+    },
+    "analysis": "Дата релиза пока уточняется."
+  },
+  {
+    "input": {
+      "task": "rewrite",
+      "topic": "release",
+      "style": "detailed",
+      "facts": [
+        {
+          "id": "release-2.4",
+          "version": 1
+        }
+      ]
+    },
+    "analysis": "Готовим релиз 2.4 к проверке. Точную дату смогу назвать по итогам тестирования."
+  },
+  {
+    "input": {
+      "task": "rewrite",
+      "topic": "release",
+      "style": "formal",
+      "facts": [
+        {
+          "id": "release-2.4",
+          "version": 1
+        }
+      ]
+    },
+    "analysis": "Здравствуйте! Дата выпуска версии 2.4 будет подтверждена по завершении тестирования."
   }
 ]
