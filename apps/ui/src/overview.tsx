@@ -164,7 +164,7 @@ function Board({ data, send, busy }: { data: QueueOverview; send: Send; busy: bo
   </>
 }
 
-export function Overview({ replay }: { replay: boolean }) {
+export function Overview({ replay, pending }: { replay: boolean; pending: number }) {
   const { status } = useEngine()
   const [data, show] = useState<QueueOverview>()
   const [retry, refresh] = useState(0)
@@ -191,6 +191,7 @@ export function Overview({ replay }: { replay: boolean }) {
     <header>
       <Chip data-ready={status?.state === 'ready'}><Activity size={17} />{status?.state === 'ready' ? 'Движок готов' :
         status?.state === 'starting' ? 'Движок запускается' : 'Нет связи с движком'}</Chip>
+      <a href="#/inbox" className="overview-inbox"><Inbox size={18}/>Ждут решения · {pending}</a>
       <span>Обновлено в {time(data.now)}</span>
       <Button variant={data.paused ? 'primary' : 'tonal'} disabled={busy}
         onClick={() => void send({ kind: 'pause', paused: !data.paused, revision: data.revision })}>

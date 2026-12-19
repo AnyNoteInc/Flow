@@ -79,14 +79,14 @@ export function App() {
           {!(route.id === 'processes' && workflow && !test) &&
             <h1>{route === messages || route === inboxHistory ? 'Входящие' : route.label}</h1>}
           {(route === inbox || route === messages || route === inboxHistory) &&
-            <Inbox key={params.get('item') ?? 'all'} itemId={params.get('item') ?? undefined} tab={route === messages ? 'messages' : route === inboxHistory ? 'history' : 'pending'}
+            <Inbox key={route === messages ? 'messages' : params.get('item') ?? 'all'} itemId={params.get('item') ?? undefined} tab={route === messages ? 'messages' : route === inboxHistory ? 'history' : 'pending'}
               data={decisions} replay={account.account?.mode === 'replay'} />}
           {route.id === 'schedule' && <Suspense fallback={<p>Открываем расписание…</p>}><Schedule /></Suspense>}
           {route.id === 'watches' && <Suspense fallback={<p>Открываем наблюдения…</p>}>
             <Watches key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
           </Suspense>}
           {route.id === 'overview' && <Suspense fallback={<p>Открываем обзор…</p>}>
-            <Overview replay={account.account?.mode === 'replay'} />
+            <Overview pending={decisions.pending.length} replay={account.account?.mode === 'replay'} />
           </Suspense>}
           {route.id === 'activity' && <Suspense fallback={<p>Загружаем активность…</p>}>
             <Activity replay={account.account?.mode === 'replay'} />

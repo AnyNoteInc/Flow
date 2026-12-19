@@ -64,7 +64,8 @@ export function useInbox() {
     refreshRuns()
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
   }, [watches.generation])
-  const all = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...mail, ...conversations.cards, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const combined = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...mail, ...conversations.cards, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const all = [...new Map(combined.map(item => [item.id, item])).values()]
   return {
     conversations, watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, runs, loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
     history: all.filter(item => item.status !== 'pending' && item.status !== 'applying'),
@@ -282,7 +283,9 @@ export function Inbox({ tab, data, replay, itemId }: {
         <a href="#/inbox" aria-current={tab === 'pending' ? 'page' : undefined}>Нужно ваше решение
           {data.pending.length > 0 && <Badge>{data.pending.length}</Badge>}
         </a>
-        <a href="#/inbox/messages" aria-current={tab === 'messages' ? 'page' : undefined}>Сообщения</a>
+        <a href="#/inbox/messages" aria-label="Сообщения" aria-current={tab === 'messages' ? 'page' : undefined}>Сообщения
+          {!!data.conversations.list?.pending && <Badge>{data.conversations.list.pending}</Badge>}
+        </a>
         <a href="#/inbox/history" aria-current={tab === 'history' ? 'page' : undefined}>История</a>
       </nav>
       {itemId && tab !== 'messages' && <p className="inbox-notice"><a href="#/inbox">Все запросы</a></p>}

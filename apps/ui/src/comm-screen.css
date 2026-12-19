@@ -11,15 +11,16 @@
 .comm-workspace > header { padding: 14px 22px; border-bottom: 1px solid var(--border-light); }
 .comm-workspace > header > span { margin-right: auto; font: var(--title-medium); }
 .comm-workspace > header svg, .comm-thread h3 svg, .comm-link a, .comm-thread summary { color: var(--accent-text); }
-.comm-layout { display: grid; grid-template-columns: minmax(232px, 32%) minmax(0, 1fr); }
+.comm-layout { display: grid; grid-template-columns: minmax(266px, 28%) minmax(0, 1fr) minmax(220px, 22%); }
+.comm-layout > * { min-width: 0; }
 .comm-layout > nav { padding: 12px; border-right: 1px solid var(--border-light); }
-.comm-layout > nav a { display: grid; gap: 6px; padding: 14px; border-radius: 16px; text-decoration: none; color: var(--text); }
+.comm-layout > nav a { display: grid; grid-template-columns: 36px minmax(0,1fr); gap: 10px; padding: 12px 10px; border-radius: 16px; text-decoration: none; color: var(--text); }
 .comm-layout > nav a:hover { background: var(--fill-hover); }
 .comm-layout > nav a[aria-current] { background: var(--rail-active); }
-.comm-layout > nav a span, .comm-thread li > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: var(--label-large); }
+.comm-author, .comm-thread li > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; font: var(--label-large); }
 .comm-layout > nav a p { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .comm-layout small, .comm-thread time { font: var(--label-medium); color: var(--muted); }
-.comm-layout a[aria-current] small, .comm-layout a[aria-current] span { color: var(--accent-text); }
+.comm-layout a[aria-current] small, .comm-layout a[aria-current] strong { color: var(--accent-text); }
 .comm-thread, .comm-composer, .comm-thread ol, .comm-thread header { display: grid; align-content: start; gap: 16px; }
 .comm-thread { padding: 24px; overflow-wrap: anywhere; }
 .comm-thread header { gap: 6px; }
@@ -45,12 +46,59 @@
 .comm-change h3 { padding-bottom: 8px; }
 .comm-link footer { justify-content: space-between; }
 .comm-link a { min-height: 40px; font: var(--label-large); }
-@container (max-width: 710px) {
-  .comm-layout { grid-template-columns: minmax(0,1fr); }
-  .comm-layout > nav { max-height: 230px; overflow: auto; border-right: none; border-bottom: 1px solid var(--border-light); }
-  .comm-thread { padding: 16px; }
-}
+
 
 .comm-envelope { display: grid; gap: 4px; font: var(--body-medium); color: var(--secondary); }
 .comm-envelope strong { color: var(--warning); }
 .comm-envelope p:first-child:has(strong) { background: var(--fill); padding: 12px; border-radius: 12px; }
+
+.comm-layout > nav h3, .comm-digest summary { color: var(--secondary); font: var(--label-large); padding: 16px 10px 5px; }
+.comm-author strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.comm-author small { font-size: 11px; flex-shrink: 0; }
+.comm-mark {
+  display: grid; place-items: center; width: 36px; height: 36px;
+  border-radius: 50%; background: var(--success-container); color: var(--success); font: var(--label-large);
+}
+.comm-mark[data-channel=telegram] { background: var(--rail-active); color: var(--accent-text); }
+.comm-mark[data-channel=mail] { background: var(--warning-container); color: var(--warning); }
+.comm-row p { margin-block: 3px; }
+.comm-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px; }
+.comm-filters .flow-button { min-height: 34px; padding: 5px 12px; border-radius: 12px; font: var(--label-large); }
+.comm-digest { margin-block: 10px; border-radius: 16px; background: var(--fill); }
+.comm-digest summary { cursor: pointer; padding: 12px; }
+.comm-digest > p { padding: 0 12px 10px; color: var(--secondary); }
+.comm-selection:focus { outline: none; }
+.comm-selection > .comm-back { display: none; }
+.comm-sources { padding: 16px; border-left: 1px solid var(--border-light); background: var(--fill); border-end-end-radius: var(--radius-card); }
+.comm-sources section, .comm-empty { display: grid; align-content: start; gap: 12px; }
+.comm-sources section + section { margin-top: 24px; }
+.comm-sources h3, .comm-state { display: flex; align-items: center; gap: 8px; font: var(--title-medium); }
+.comm-sources h3 svg, .comm-empty svg { color: var(--primary); }
+.comm-sources section > div { background: var(--surface); border-radius: 16px; padding: 12px; overflow-wrap: anywhere; }
+.comm-sources strong { font: var(--label-large); }
+.comm-sources p { margin-top: 4px; color: var(--secondary); }
+.comm-state { justify-content: space-between; flex-wrap: wrap; row-gap: 3px; }
+.comm-state small[data-ready=true] { color: var(--success); }
+.comm-sources .comm-policy { padding-inline: 8px; font: var(--body-small, var(--body-medium)); }
+.comm-sources .flow-button { margin-top: 6px; min-height: 36px; height: auto; font: var(--label-large); white-space: normal; padding: 6px 10px; }
+.comm-empty { padding: 56px 24px; text-align: center; justify-items: center; color: var(--secondary); }
+.comm-empty h2 { font: var(--title-large); color: var(--text); }
+.comm-empty p { max-width: 42ch; }
+.comm-layout > nav, .comm-selection, .comm-sources { max-height: max(520px, calc(100dvh - 264px)); overflow: auto; scrollbar-width: thin; }
+@container (max-width: 985px) {
+  .comm-layout { grid-template-columns: minmax(248px, 35%) minmax(0, 1fr); }
+  .comm-sources { grid-column: 1/-1; border: 0; max-height: none; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .comm-sources section + section { margin-top: 0; }
+  .comm-thread { padding: 16px; }
+}
+@container (max-width: 760px) {
+  .comm-layout { grid-template-columns: minmax(0,1fr); }
+  .comm-layout > nav, .comm-selection { max-height: none; border-right: none; }
+  .comm-layout[data-reading=true] > nav, .comm-layout[data-reading=false] > .comm-selection { display: none; }
+  .comm-selection > .comm-back { margin: 12px 16px 0; display: inline-flex; }
+  .comm-layout > nav a p { -webkit-line-clamp: 1; }
+  .comm-empty { padding-block: 24px; }
+}
+@container (max-width: 520px) {
+  .comm-sources { grid-template-columns: 1fr; }
+}

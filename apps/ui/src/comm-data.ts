@@ -15,6 +15,23 @@ export function conversationCards(rows: CommRow[]) {
     comm: row, id: row.id, createdAt: new Date(row.at).toISOString(), status: needsReply(row.status) ? 'pending' : 'closed',
   }))
 }
+// Inbox badges and history must include every page, even when the list is folded.
+export async function readConversations(generation: number, list: NonNullable<Window['flow']>['comms']['list'], current: () => boolean) {
+  const first = await list({ generation, limit: 6 })
+  const all = new Map(first.rows.map(row => [row.id, row]))
+  let before = first.next
+  while (before && current()) {
+    const page = await list({ generation, before, limit: 50 })
+    if (page.next && !page.rows.length) throw new Error('Invalid cursor')
+    for (const row of page.rows) {
+      if (all.has(row.id)) throw new Error('Changed listing')
+      all.set(row.id, row)
+    }
+    before = page.next
+  }
+  return { ...first, rows: [...all.values()], next: null }
+}
+
 export function useCorrespondence(generation?: number) {
   const [data, set] = useState<Snapshot>(empty)
   const [retry, reload] = useState(0)
@@ -25,7 +42,7 @@ export function useCorrespondence(generation?: number) {
     const load = () => {
       const request = ++serial
       const session = { generation }
-      void Promise.all([api.comms.accounts(session), api.comms.list(session), api.comms.candidates(session)]).then(([accounts, list, candidates]) => {
+      void Promise.all([api.comms.accounts(session), readConversations(generation, api.comms.list, () => request === serial), api.comms.candidates(session)]).then(([accounts, list, candidates]) => {
         if (request === serial) set({ generation, accounts, list, candidates })
       }, () => {
         if (request === serial) set({ ...empty, generation, failed: true })

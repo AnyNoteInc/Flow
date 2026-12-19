@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import { commText, needsReply, type CommAccess, type CommDetail, type CommRow, type CommTarget } from '@flow/shared'
+import { commText, needsReply, type CommChannel, type CommAccess, type CommDetail, type CommRow, type CommTarget } from '@flow/shared'
 import { ArrowRight, Bot, CheckCircle2, MessagesSquare, RefreshCw } from './icons'
 import { channelNames, commHref, responseLabels, type CommData } from './comm-data'
 import './comm-screen.css'
@@ -35,10 +35,12 @@ function ConnectionButton({ generation, access }: { generation: number; access: 
       await window.flow!.comms.refresh({ generation, channel: access.channel })
     } catch { fail(true) } finally { wait(false) }
   }
+  const action = access.enabled ? 'Обновить' : 'Подключить'
   return <div className="comm-connection">
-    <Button variant={access.enabled ? 'text' : 'tonal'} disabled={busy} onClick={load}>
+    <Button aria-label={action + ' ' + (access.channel === 'mail' ? 'почту' : channelNames[access.channel])}
+      variant={access.enabled ? 'text' : 'tonal'} disabled={busy} onClick={load}>
       {access.enabled && <RefreshCw size={18}/>}
-      {busy ? 'Загрузка…' : (access.enabled ? 'Обновить ' : 'Подключить ') + (access.channel === 'mail' ? 'почту' : channelNames[access.channel])}
+      {busy ? 'Загрузка…' : action}
     </Button>
     {failed && <span role="alert">Не удалось получить сообщения. Повторите попытку.</span>}
   </div>
@@ -142,24 +144,110 @@ function Thread({ row, data }: { row: CommRow; data: CommData }) {
     data.accounts.some(a => a.channel === item.channel && a.connection === item.target.connection && a.enabled && a.allowReply)} />
 }
 
+const channels = ['mail', 'telegram', 'mattermost'] as const
+const sections = [
+  { key: 'ready', label: 'Черновик готов', states: ['draft'] },
+  { key: 'manual', label: 'Нужен ваш ответ', states: ['manual','review','unknown','failed'] },
+  { key: 'progress', label: 'В работе', states: ['queued','analyzing'] },
+  { key: 'later', label: 'Ответить позже', states: ['later'] },
+  { key: 'info', label: 'К сведению', states: ['info'] },
+  { key: 'closed', label: 'Разобрано', states: ['sent','removed','rejected'] },
+]
+const channelCode = { mattermost: 'ММ', telegram: 'TG', mail: '@' }
+function ThreadLink({ row, current, open }: { row: CommRow; current?: string; open: () => void }) {
+  return <a className="comm-row" href={commHref(row.id)} aria-current={current === row.id ? 'page' : undefined}
+    onClick={open} data-thread={row.id}>
+    <span className="comm-mark" data-channel={row.channel} aria-hidden="true">{channelCode[row.channel]}</span>
+    <div>
+      <div className="comm-author"><strong>{row.author}</strong><small>{when(row.at)}</small></div>
+      <p>{row.excerpt}</p>
+      <small>{channelNames[row.channel]}{row.urgent && needsReply(row.status) ? ' · Срочно' : ''}
+        {row.status !== 'draft' && row.status !== 'manual' && row.status !== 'info' && ' · ' + responseLabels[row.status]}</small>
+    </div>
+  </a>
+}
+
+function Sources({ data }: { data: CommData }) {
+  return <aside className="comm-sources" aria-label="Условия разбора и подключения">
+    <section>
+      <h3><Bot size={21}/>Правила разбора</h3>
+      <div><strong>Вопрос о статусе</strong><p>Предложить черновик с пояснением.</p></div>
+      <div><strong>Требуется проверка</strong><p>Оставить вопрос вам. Вложения не открывать.</p></div>
+      <p className="comm-policy">Каждый ответ отправляется только после вашего одобрения.</p>
+    </section>
+    <section>
+      <h3><MessagesSquare size={21}/>Учебные каналы</h3>
+      {data.accounts.filter(access => access.purpose === 'personal').map(access => <div key={access.connection}>
+        <div className="comm-state"><strong>{channelNames[access.channel]}</strong>
+          <small data-ready={access.enabled}>{access.enabled ? access.allowReply ? 'Подключено' : 'Чтение' : 'Отключено'}</small></div>
+        <ConnectionButton generation={data.generation!} access={access}/>
+      </div>)}
+    </section>
+  </aside>
+}
+
 export function Conversations({ data, selected }: { data: CommData; selected?: string }) {
   const [pinned, pin] = useState<string>()
+  const [filter, selectFilter] = useState<CommChannel>()
+  const [limit, more] = useState(6)
+  const [reading, read] = useState(!!selected)
+  const nav = useRef<HTMLElement>(null)
+  const pane = useRef<HTMLDivElement>(null)
+  const rows = data.rows.filter(r => !filter || r.channel === filter)
+    .sort((a,b) => Number(a.status === 'info') - Number(b.status === 'info'))
+  const active = selected ?? pinned
+  const current = active ? data.rows.find(r => r.id === active) : rows.find(r => r.status === 'draft') ?? rows[0]
+  const chosen = rows.findIndex(r => r.id === active)
+  const shown = rows.slice(0, Math.max(limit,chosen + 1))
+  const visible = new Set(shown.map(row => row.id))
+  useEffect(() => {
+    if (selected) read(true)
+  }, [selected])
+  useEffect(() => {
+    if (reading) pane.current?.focus({ preventScroll: true })
+  }, [reading,selected])
+  function back() {
+    read(false)
+    if (current && filter && current.channel !== filter) selectFilter(undefined)
+    requestAnimationFrame(() => nav.current?.querySelector<HTMLAnchorElement>('a[aria-current]')?.focus())
+  }
   if (data.failed) return <div className="inbox-notice">Не удалось загрузить беседы. <Button onClick={data.reload}>Повторить</Button></div>
   if (data.generation === undefined) return <p className="inbox-notice">Для просмотра бесед войдите в учебный профиль.</p>
-  const rows = data.rows
-  const active = selected ?? pinned
-  const current = active ? rows.find(r => r.id === active) : rows.find(r => r.status === 'draft') ?? rows[0]
   return <section className="comm-workspace" aria-label="Связь">
-    <header><span><MessagesSquare size={22}/>Учебные каналы</span>
-      {data.accounts.filter(access => access.purpose === 'personal').map(access => <ConnectionButton key={access.connection} generation={data.generation!} access={access}/>)}</header>
-    {rows.length ? <div className="comm-layout">
-      <nav aria-label="Беседы">{rows.map(row => <a key={row.id} href={commHref(row.id)}
-        aria-current={current?.id === row.id ? 'page' : undefined}>
-        <span>{row.author}<small>{channelNames[row.channel]}</small></span><p>{row.excerpt}</p>
-        <small>{responseLabels[row.status]}</small>
-      </a>)}</nav>
-      {current ? <div className="comm-selection" onFocusCapture={() => pin(current.id)} onPointerDownCapture={() => pin(current.id)}>
-        <Thread row={current} data={data}/></div> : <p className="inbox-notice">Беседа недоступна.</p>}
-    </div> : <p className="inbox-notice">Подключите учебный канал, чтобы разобрать вымышленные сообщения. Все ответы остаются на этом компьютере.</p>}
+    <div className="comm-layout" data-reading={reading && !!current}>
+      <nav aria-label="Беседы" ref={nav}>
+        <div className="comm-filters" role="group" aria-label="Каналы">
+          {([undefined,...channels] as const).map(ch => <Button key={ch ?? 'all'}
+            variant={filter === ch ? 'tonal' : 'secondary'} aria-pressed={filter === ch}
+            onClick={() => { selectFilter(ch); more(6) }}>
+            {ch ? channelNames[ch] : 'Все'} · {ch ? data.list?.counts[ch] ?? 0 : data.rows.length}
+          </Button>)}
+        </div>
+        {sections.map(({key,label,states}) => {
+          const group = rows.filter(r => states.includes(r.status))
+          if (!group.length) return null
+          const links = group.filter((row,i) => (key === 'info' && i === 0) || visible.has(row.id)).map(row => <ThreadLink key={row.id} row={row} current={current?.id}
+            open={() => { read(true); pin(row.id) }}/>)
+          return key === 'info' ? <details key={key} className="comm-digest">
+            <summary>{label} · {group.length}</summary>
+            <p>Ответа не ждут. {group.map(row => row.subject).join(' · ')}</p>{links}
+            {group.length > links.length && <Button variant="text" onClick={() => more(shown.length + 6)}>Показать ещё · {group.length - links.length}</Button>}
+          </details> : <section key={key} aria-label={label}>
+            <h3>{label} · {group.length}</h3>{links}
+          </section>
+        })}
+        {rows.slice(shown.length).some(r => r.status !== 'info') && <Button variant="text" onClick={() => more(shown.length + 6)}>Показать ещё</Button>}
+        {!rows.length && <p className="inbox-notice">Здесь пока нет бесед.</p>}
+      </nav>
+      {current ? <div className="comm-selection" ref={pane} tabIndex={-1}
+        onFocusCapture={() => pin(current.id)} onPointerDownCapture={() => pin(current.id)}>
+        <Button variant="text" className="comm-back" onClick={back}>К списку бесед</Button>
+        <Thread row={current} data={data}/></div> : <div className="comm-empty">
+          <MessagesSquare size={42}/><h2>{active ? 'Беседа недоступна' : 'Учебная переписка'}</h2>
+          <p>{active ? 'Проверьте доступ к каналу или выберите другую беседу.' :
+            'Подключите учебный канал, чтобы разобрать вымышленные сообщения. Все ответы остаются на этом компьютере.'}</p>
+        </div>}
+      <Sources data={data}/>
+    </div>
   </section>
 }
