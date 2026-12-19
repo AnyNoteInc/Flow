@@ -11,3 +11,4 @@ export * from './local-network.js';
 export * from './local-dispatch.js';
 export * from './letters.js';
 export * from './local-mail.js';
+export * from './tdlib.js';
