@@ -107,6 +107,32 @@ export const relayConfig = z.strictObject({
   hooksPerMinute: z.int().min(1).max(6000),
 }).refine(config => config.tls !== null || config.listen.host === '127.0.0.1', 'Without TLS the relay listens on loopback only');
 export type RelayConfig = z.infer<typeof relayConfig>;
+/** Where a desktop pulls relay events: an HTTPS origin, or plain HTTP to the loopback stand only. */
+export const relayEndpoint = z.string().max(256).refine(value => {
+  if (teamServerUrl.safeParse(value).success) return true;
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.protocol === 'http:' && url.hostname === '127.0.0.1' && !!url.port && value === url.origin + '/';
+}, 'Expected an HTTPS origin or http://127.0.0.1:<port>/');
+export const relayToken = z.string().regex(/^[\x21-\x7e]{32,512}$/);
+/** Stored by the desktop core. The token is a keychain reference until the core hands it to the connectors process. */
+export const relayTarget = z.strictObject({ endpoint: relayEndpoint, consumer: relayConsumer, token: secretRef });
+export type RelayTarget = z.infer<typeof relayTarget>;
+// Core ↔ connectors process. Only the connectors process talks to the network.
+export const relayWorkerRequest = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('relay.pull'), id: uuid, endpoint: relayEndpoint, consumer: relayConsumer, token: relayToken,
+    after: counter, limit: z.int().min(1).max(100), waitSeconds: z.int().min(0).max(25) }),
+  z.strictObject({ type: z.literal('relay.ack'), id: uuid, endpoint: relayEndpoint, consumer: relayConsumer, token: relayToken,
+    through: z.int().positive() }),
+]);
+export const relayWorkerResponse = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('relay.page'), id: uuid, page: relayPage }),
+  z.strictObject({ type: z.literal('relay.acked'), id: uuid, acked: counter }),
+  z.strictObject({ type: z.literal('relay.error'), id: uuid,
+    reason: z.enum(['unreachable', 'unauthorized', 'cursor', 'busy', 'invalid']) }),
+]);
+export type RelayWorkerRequest = z.infer<typeof relayWorkerRequest>;
+export type RelayWorkerResponse = z.infer<typeof relayWorkerResponse>;
 export type RelayEvent = z.infer<typeof relayEvent>;
 export type RelayPage = z.infer<typeof relayPage>;
 export type RelayPullRequest = z.infer<typeof relayPullRequest>;

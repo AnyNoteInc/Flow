@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  agentHostHello, agentLease, agentTask, enrollmentCode, relayAck, relayConfig, relayPage, relayPullRequest, relaySourceConfig,
+  agentHostHello, agentLease, agentTask, enrollmentCode, relayAck, relayConfig, relayEndpoint, relayTarget, relayWorkerRequest, relayPage, relayPullRequest, relaySourceConfig,
   teamDecision, teamEnrollResponse, teamRunSummary, teamInboxPage, teamProtocolVersion, teamServerUrl, teamSettings, teamSettingsDefaults, teamStatus,
 } from '../src/index.js';
 
@@ -84,6 +84,20 @@ describe('relay protocol', () => {
     expect(relayPullRequest.safeParse({ ...pull, limit: 101 }).success).toBe(false);
     expect(relayPullRequest.safeParse({ ...pull, waitSeconds: 31 }).success).toBe(false);
     expect(relayAck.safeParse({ protocol: teamProtocolVersion, consumer: 'team-core', through: 0 }).success).toBe(false);
+  });
+});
+
+describe('relay endpoint', () => {
+  it('allows plain HTTP only to the loopback stand and keeps the token a reference', () => {
+    for (const value of ['https://relay.example/', 'http://127.0.0.1:8787/']) expect(relayEndpoint.safeParse(value).success, value).toBe(true);
+    for (const value of ['http://relay.example/', 'http://localhost:8787/', 'http://127.0.0.1/', 'http://127.0.0.1:8787/v1'])
+      expect(relayEndpoint.safeParse(value).success, value).toBe(false);
+    expect(relayTarget.safeParse({ endpoint: 'http://127.0.0.1:8787/', consumer: 'team-core', token: '${secret:relay-device}' }).success).toBe(true);
+    expect(relayTarget.safeParse({ endpoint: 'http://127.0.0.1:8787/', consumer: 'team-core', token: 'x'.repeat(40) }).success).toBe(false);
+    const pull = { type: 'relay.pull', id: id(), endpoint: 'http://127.0.0.1:8787/', consumer: 'team-core', token: 'x'.repeat(40), after: 0, limit: 50, waitSeconds: 25 };
+    expect(relayWorkerRequest.safeParse(pull).success).toBe(true);
+    expect(relayWorkerRequest.safeParse({ ...pull, waitSeconds: 30 }).success).toBe(false);
+    expect(relayWorkerRequest.safeParse({ ...pull, token: 'short' }).success).toBe(false);
   });
 });
 

@@ -35,6 +35,7 @@ import { telegramRecording } from './telegram-session';
 import type { CommSession } from './comm-triage';
 import { commService } from './comm-service';
 import { startSources } from './sources';
+import { relaySource } from './relay-source';
 import { keepRunsAwake } from './power';
 import type { Handlers } from './gateway';
 
@@ -350,6 +351,17 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       watches?.engine.checked(id, online);
       publish('connector.status', { id, status: online ? 'online' : 'offline' });
     }, routing.validate) : undefined;
+  // Team relay subscription. S5-09 supplies the endpoint, consumer and keychain token from
+  // the team settings; until then there is no target and the loop stays idle.
+  const relay = sources && routing ? relaySource({
+    target: async () => undefined, transport: sources.relay, validate: routing.validate, accept: routing.accept, logs,
+    status: online => logs.log(online ? 'info' : 'warn', 'relay.status', online ? 'Relay подключён' : 'Relay недоступен', { source: 'connectors' }),
+  }) : undefined;
+  if (relay) {
+    powerMonitor.on('suspend', relay.suspend);
+    powerMonitor.on('resume', relay.resume);
+    relay.start();
+  }
   comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
     { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
     () => publish('comms.status',null), () => schedules?.tick(),routing?.messages, () => { checkMessageRuns(); watches?.engine.permissions(); reviews?.refresh(); },communication);
@@ -707,6 +719,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         powerMonitor.off('resume', comms.wake);
         queue.events.off('capacity', comms.kick);
         await comms.close();
+      }
+      if (relay) {
+        powerMonitor.off('suspend', relay.suspend);
+        powerMonitor.off('resume', relay.resume);
+        relay.close();
       }
       const stopping = sources?.close();
       sentry = undefined;

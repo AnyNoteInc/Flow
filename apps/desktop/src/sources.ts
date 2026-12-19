@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { MessageChannelMain, powerMonitor, utilityProcess } from 'electron';
 import { RetryLater, sourcePoller } from '@flow/integrations';
-import { connectorRequest, connectorResponse, sourceKind, type RoutedEvent, type SourceExample, type SourceKind, type SourcePage } from '@flow/shared';
+import { connectorRequest, connectorResponse, relayWorkerRequest, relayWorkerResponse, sourceKind, type RelayWorkerRequest, type RelayWorkerResponse, type RoutedEvent, type SourceExample, type SourceKind, type SourcePage } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { SessionLogger } from '@flow/logging';
 
@@ -13,6 +13,9 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
   validate: (event: RoutedEvent) => void) {
   let worker: Electron.UtilityProcess | undefined;
   const pending = new Map<string, Pending>();
+  const relayPending = new Map<string, (value?: RelayWorkerResponse) => void>();
+  // A relay reply that arrives after its timeout is dropped once instead of killing the worker.
+  const relayLate = new Set<string>();
   const enabled = new Set<SourceKind>();
   const generation = new Map<SourceKind, number>();
   let asleep = false;
@@ -21,6 +24,8 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
     const child = worker;
     worker = undefined;
     for (const request of pending.values()) request.accept();
+    for (const accept of relayPending.values()) accept();
+    relayLate.clear();
     child?.kill();
   }
   function spawn() {
@@ -33,6 +38,13 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
       if (worker !== child || closed) return;
       if (raw === 'network.blocked') {
         logs.log('warn', 'network.blocked', 'Заблокировано внешнее подключение', { source: 'connectors' });
+        return stop();
+      }
+      const relayReply = relayWorkerResponse.safeParse(raw);
+      if (relayReply.success) {
+        const accept = relayPending.get(relayReply.data.id);
+        if (accept) return accept(relayReply.data);
+        if (relayLate.delete(relayReply.data.id)) return;
         return stop();
       }
       const message = connectorResponse.safeParse(raw);
@@ -53,6 +65,8 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
       if (worker !== child) return;
       worker = undefined;
       for (const request of pending.values()) request.accept();
+      for (const accept of relayPending.values()) accept();
+      relayLate.clear();
       if (!closed) for (const source of enabled) status(source, false);
     });
     worker = child;
@@ -72,6 +86,25 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
         if (!value) return reject(retry ? new RetryLater(retry) : new Error('Connector unavailable'));
         resolve(value);
       } });
+      try { child.postMessage(message); } catch { stop(); }
+    });
+  }
+  function relay(input: RelayWorkerRequest) {
+    if (closed || asleep) return Promise.resolve(undefined);
+    const message = relayWorkerRequest.parse(input);
+    const child = worker ?? spawn();
+    return new Promise<RelayWorkerResponse | undefined>(resolve => {
+      const limit = ((message.type === 'relay.pull' ? message.waitSeconds : 0) + 15) * 1000;
+      const timer = setTimeout(() => {
+        relayPending.get(message.id)?.();
+        // The worker answers within its own timeout; a backlog of silent replies means it hung.
+        if (relayLate.add(message.id).size > 8) stop();
+      }, limit);
+      relayPending.set(message.id, value => {
+        clearTimeout(timer);
+        relayPending.delete(message.id);
+        resolve(value);
+      });
       try { child.postMessage(message); } catch { stop(); }
     });
   }
@@ -122,7 +155,7 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
     return ids;
   }
   return {
-    enable, disable, sample,
+    enable, disable, sample, relay,
     openStream() {
       if (closed || asleep) throw new Error('Worker unavailable');
       const current = worker ?? spawn();
