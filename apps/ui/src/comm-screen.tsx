@@ -10,7 +10,7 @@ function destination(target: CommTarget) {
   switch (target.channel) {
     case 'mattermost': return (target.sender === 'bot' ? 'Бот проекта' : 'Вы') + ' → ' +
       (target.space === 'direct' ? 'личный диалог ' : '#') + target.room + ' · ветка ' + target.root
-    case 'mail': return target.from + ' → ' + target.recipient
+    case 'mail': return target.mailbox + ' → ' + target.recipient
     case 'telegram': return 'Вы → диалог ' + target.chat + ' · ответ на сообщение ' + target.replyTo
   }
 }
@@ -38,7 +38,7 @@ function ConnectionButton({ generation, access }: { generation: number; access: 
   return <div className="comm-connection">
     <Button variant={access.enabled ? 'text' : 'tonal'} disabled={busy} onClick={load}>
       {access.enabled && <RefreshCw size={18}/>}
-      {busy ? 'Загрузка…' : (access.enabled ? 'Обновить ' : 'Подключить ') + channelNames[access.channel]}
+      {busy ? 'Загрузка…' : (access.enabled ? 'Обновить ' : 'Подключить ') + (access.channel === 'mail' ? 'почту' : channelNames[access.channel])}
     </Button>
     {failed && <span role="alert">Не удалось получить сообщения. Повторите попытку.</span>}
   </div>

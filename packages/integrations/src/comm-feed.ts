@@ -1,10 +1,12 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { CommBatch, CommChannel } from '@flow/shared';
+import { mailbox, mailPage } from './letters.js';
 import { mattermost, mattermostPage, type CommPage } from './mattermost.js';
 
-export const subscriptions: readonly { channel: CommChannel; connection: string }[] = [mattermost];
+export const subscriptions: readonly { channel: CommChannel; connection: string }[] = [mattermost, mailbox];
 
 export function commPage(channel: CommChannel, connection: string, after: number): CommPage | undefined {
+  if (channel === mailbox.channel && connection === mailbox.connection) return mailPage(after);
   if (channel === mattermost.channel && connection === mattermost.connection) return mattermostPage(after);
   throw new Error('Unknown local subscription');
 }
