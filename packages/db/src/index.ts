@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { correspondence } from './comms.js';
 import { mailReviews } from './mail.js';
 import { processMemoryStore } from './memory.js';
 import { eq } from 'drizzle-orm';
@@ -150,6 +151,7 @@ export async function openStorage(home: string, options: DatabaseOptions & {
       toolActions: toolActions(flow, mode),
       packages: (owner: string) => teamPackages(flow, mode, owner),
       confirmations: (owner: string, kind: Parameters<typeof confirmations>[3], context?: string) => confirmations(flow, mode, owner, kind, context),
+      comms: (owner: string) => correspondence(flow, mode, owner),
       mail: mailReviews(flow, runs), memory: processMemoryStore(flow, mode), chats: conversationStore(flow, mode),
       watchRequests: watchProposals(flow, mode, () => publications.rights('watch')),
       notices, watches: watchStore(flow, mode, notices.insert),
