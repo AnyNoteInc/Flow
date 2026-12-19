@@ -1,3 +1,4 @@
+import { localDispatch } from '@flow/integrations';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
 import { sourceKind, type SourceKind, type ImportGroup } from '@flow/shared';
 import { sessionRuns } from './session-runs';
@@ -307,7 +308,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       publish('connector.status', { id, status: online ? 'online' : 'offline' });
     }, routing.validate) : undefined;
   const comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
-    { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() });
+    { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home));
   if (comms) {
     powerMonitor.on('suspend', comms.revoke);
     powerMonitor.on('resume', comms.resume);

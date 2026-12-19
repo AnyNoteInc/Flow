@@ -76,6 +76,12 @@ export const commReceipt = z.strictObject({
   operation: id, digest, target: commTarget, message: threadRef, at: stamp,
 });
 export type CommReceipt = z.infer<typeof commReceipt>;
+// Private transport capability. Only the main process constructs these jobs.
+export const commDispatch = z.strictObject({
+  operation: id, digest, target: commTarget, text: commText,
+});
+export type CommDispatch = z.infer<typeof commDispatch>;
+export type CommOutcome = CommReceipt | 'unknown' | 'failed';
 export const commRow = commRef.extend({
   channel: commChannel, status: commStatus, subject: label, author: label, at: stamp, urgent: z.boolean(),
   excerpt: commText.max(240), runId: id.optional(),
@@ -86,7 +92,7 @@ export const commDetail = commRow.extend({
   posts: z.array(commPost).min(1).max(50), source: digest, target: commTarget, analysis: commAnalysis.optional(),
   draft: commText.optional(), receipt: commReceipt.optional(), approvedDigest: digest.optional(), operation: id.optional(), until: stamp.optional(),
 }).refine(d => d.channel === d.target.channel &&
-  (!d.previous || (d.status === 'review' && commThreadKey(d.previous.target) === commThreadKey(d.target))) &&
+  (!d.previous || (['review','unknown'].includes(d.status) && commThreadKey(d.previous.target) === commThreadKey(d.target))) &&
   d.posts.every(p => commThreadKey(p.target) === commThreadKey(d.target)) &&
   d.posts.some(p => !p.self && JSON.stringify(p.target) === JSON.stringify(d.target)) &&
   !!d.operation === !!d.approvedDigest &&

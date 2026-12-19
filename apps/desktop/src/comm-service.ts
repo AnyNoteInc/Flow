@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { commPage, matchesCommPage, subscriptions } from '@flow/integrations';
+import { type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
 import { commCommand, commUpdate, type CommChannel, type CommTarget } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
@@ -12,7 +12,7 @@ function privateFields(redactor: Redactor, value: unknown): boolean {
   return !!value && typeof value === 'object' && Object.values(value).some(v => privateFields(redactor,v));
 }
 export function commService(db: Storage, auth: CommSession, open: ReturnType<typeof startSources>['openStream'],
-  redactor: Redactor, changed: () => void, jobs: CommJobs) {
+  redactor: Redactor, changed: () => void, jobs: CommJobs, transport: LocalTransport) {
   let closed = false;
   const active = new Map<CommChannel, () => void>();
   function user(generation: number) {
@@ -87,6 +87,27 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     }
   }
   const allowed = (store: Store, target: CommTarget) => known(target) && store.access(target).enabled;
+  function dispatch(store: Store, operation: string) {
+    const next = store.outbox.claim(operation, job => allowed(store, job.target) && !privateFields(redactor, job));
+    if (!next) return;
+    // The local adapter is synchronous. No await or transaction between this check and the call.
+    try {
+      const result = transport[next.action](next.job);
+      store.outbox.settle(operation, result);
+    } catch {
+      store.outbox.settle(operation, 'unknown');
+    }
+    changed();
+  }
+  function recover() {
+    const owner = auth.owner();
+    if (!owner || !auth.sessionId() || closed || db.runs.mode !== 'replay') return;
+    const store = db.comms(owner);
+    for (const operation of store.outbox.pending()) {
+      try { dispatch(store, operation); } catch { /* A later session can reconcile the durable operation. */ }
+    }
+  }
+  function resume() { triage.resume(); recover(); }
   const handlers: Handlers = {
     'comms.accounts': ({ generation }) => subscriptions.map(db.comms(user(generation)).access),
     'comms.configure': ({ generation, access }) => {
@@ -94,7 +115,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       if (!known(access)) throw new Error('Unknown subscription');
       store.configure(access);
       active.get(access.channel)?.();
-      triage.pause(); triage.resume();
+      triage.pause(); resume();
       changed();
       return null;
     },
@@ -110,7 +131,14 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       const current = store.get(input.id);
       if (privateFields(redactor, current) || (input.decision === 'edit' && redactor.containsSecret(input.text)))
         throw new Error('Private content');
-      store.decide(input, target => allowed(store, target));
+      if (input.decision === 'check') {
+        if (current.status !== 'unknown' || current.digest !== input.digest || current.version !== input.version ||
+            !current.operation || !allowed(store,current.target)) throw new Error('Stale operation');
+        dispatch(store,current.operation);
+        return null;
+      }
+      const next = store.decide(input, target => allowed(store, target) && (input.decision !== 'approve' || recordedDestination(target)));
+      if (next.operation) recover();
       changed();
       return null;
     },
@@ -122,6 +150,6 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     },
   };
   function revoke() { triage.pause(); for (const stop of [...active.values()]) stop(); }
-  return { handlers, revoke, resume: triage.resume, kick: triage.kick,
+  return { handlers, revoke, resume, kick: triage.kick,
     close() { closed = true; revoke(); return triage.close(); } };
 }

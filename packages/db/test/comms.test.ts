@@ -269,3 +269,86 @@ it('invalidates the exact recipient when a reply changes the target in the same 
   try { expect(sql.prepare('SELECT state FROM comm_outbox').pluck().get()).toBe('void'); }
   finally { sql.close(); }
 });
+
+it('replays only a receipt lookup after a crash and counts its echo once', async () => {
+  const { store, initial } = await prepared();
+  const approve = { ...ref(initial), decision: 'approve' } as const;
+  const { operation } = store.decide(approve,allowed);
+  const restarted = await start();
+  expect(restarted.outbox.pending()).toEqual([operation]);
+  expect(db.comms(other).outbox.pending()).toEqual([]);
+  const first = restarted.outbox.claim(operation!, allowed)!;
+  expect(first).toMatchObject({ action: 'deliver', job: { operation, digest: initial.digest, text: initial.draft } });
+  const receipt = { ...ref(initial), operation: operation!, digest: initial.digest, target: post.target, message: 'ack', at: 3000 };
+  const valid = { operation: operation!, digest: initial.digest, target: post.target, message: 'ack', at: 3000 };
+  const after = await start();
+  expect(after.outbox.claim(operation!, allowed)).toEqual({ ...first, action: 'lookup' });
+  expect(() => after.outbox.settle(operation!, { ...valid, digest: '0'.repeat(64) })).toThrow();
+  expect(() => after.outbox.settle(operation!, { ...valid, operation: randomUUID() })).toThrow();
+  expect(() => after.outbox.settle(operation!, { ...valid, target: { ...key, sender: 'user', space: 'channel', room: 'else', root: '31' } })).toThrow();
+  expect(() => after.outbox.settle(operation!, receipt)).toThrow();
+  expect(after.outbox.settle(operation!, 'unknown').status).toBe('unknown');
+  expect(after.outbox.pending()).toEqual([]);
+  expect(() => after.decide(approve, allowed)).toThrow();
+  expect(after.outbox.claim(operation!, allowed)?.action).toBe('lookup');
+  const delivered = after.outbox.settle(operation!, valid);
+  expect(delivered.status).toBe('sent');
+  expect(delivered.receipt).toEqual(valid);
+  expect(delivered.posts.at(-1)).toMatchObject({ operation, self: true, text: initial.draft });
+  expect(after.ingest(packet(2, delivered.posts.at(-1)!))).toEqual([]);
+  expect(after.get(initial.id).posts).toHaveLength(2);
+  expect(() => after.outbox.settle(operation!,valid)).toThrow();
+});
+it('requires a new decision after a provider refusal and cannot reuse old operations', async () => {
+  const { store, initial } = await prepared();
+  const first = store.decide({ ...ref(initial), decision: 'approve' }, allowed);
+  store.outbox.claim(first.operation!, allowed);
+  const refused = store.outbox.settle(first.operation!, 'failed');
+  expect(refused.status).toBe('failed');
+  expect(store.outbox.pending()).toEqual([]);
+  expect(() => store.outbox.claim(first.operation!, allowed)).toThrow();
+  const second = store.decide({ ...ref(refused), decision: 'approve' }, allowed);
+  expect(second.operation).not.toEqual(first.operation);
+  expect(store.outbox.pending()).toEqual([second.operation]);
+});
+it('revalidates the queued text against the append-only decision immediately before dispatch', async () => {
+  const { store, initial } = await prepared();
+  const approved = store.decide({ ...ref(initial), decision: 'approve' }, allowed);
+  const sql = file();
+  try {
+    sql.prepare("UPDATE threads SET comm_state=json_set(comm_state,'$.draft','Иначе') WHERE id=?").run(initial.id);
+    expect(store.outbox.claim(approved.operation!, allowed)).toBeUndefined();
+    expect(store.outbox.pending()).toEqual([]);
+    expect(store.get(initial.id).status).toBe('review');
+  } finally { sql.close(); }
+});
+
+it('reconciles an earlier delivery while keeping the later question open for review', async () => {
+  const { store, initial } = await prepared();
+  const op = store.decide({ ...ref(initial), decision: 'approve' }, allowed).operation!;
+  store.outbox.claim(op, allowed);
+  store.outbox.settle(op, 'unknown');
+  store.ingest(packet(2, { ...post, at: 4000, externalId: '37', text: 'А после обеда?' }));
+  const newer = store.get(initial.id);
+  expect(newer).toMatchObject({ status: 'unknown', operation: op, previous: { text: post.text } });
+  expect(store.outbox.claim(op, allowed)?.action).toBe('lookup');
+  const current = store.outbox.settle(op, {
+    operation: op, digest: initial.digest, target: post.target, message: 'ack', at: 3000,
+  });
+  expect(current).toMatchObject({ status: 'review', draft: initial.draft, excerpt: 'А после обеда?' });
+  expect(current.receipt).toBeUndefined();
+  expect(current.posts.filter(p => p.self)).toHaveLength(1);
+});
+
+it('coalesces a provider echo arriving before the receipt even with a different display timestamp', async () => {
+  const { store, initial } = await prepared();
+  const operation = store.decide({ ...ref(initial), decision: 'approve' }, allowed).operation!;
+  store.outbox.claim(operation, allowed);
+  const echo = { ...post, externalId: 'ack', actor: 'me', author: 'Пользователь', self: true, operation,
+    text: initial.draft!, at: 2222 };
+  expect(store.ingest(packet(2,echo))).toEqual([]);
+  const sent = store.outbox.settle(operation, { operation, digest: initial.digest, target: post.target, message: 'ack', at: 2221 });
+  expect(sent.status).toBe('sent');
+  expect(sent.posts.filter(p => p.self)).toHaveLength(1);
+  expect(store.outbox.pending()).toHaveLength(0);
+});

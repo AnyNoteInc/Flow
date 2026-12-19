@@ -39,3 +39,26 @@ test('a real utility process recovers a websocket interruption without duplicati
     assert.notEqual((await detail(root.id)).digest, root.digest);
     await assert.rejects(decide(root, 'approve'));
   }));
+
+test('only a saved and approved version reaches the local recipient once', { timeout: 60000 },
+  () => exerciseComm(async ({ open }) => {
+    const { page, session, configure, refresh, detail, decide } = await open();
+    await configure();
+    await refresh();
+    const initial = await until(page, async s => (await window.flow.comms.list(s)).rows.find(r => r.status === 'draft'), session);
+    const text = 'Повторную оплату исправили. Осталось сверить сумму.';
+    await decide(initial, 'edit', { text });
+    await assert.rejects(decide(initial, 'approve'));
+    const next = await detail(initial.id);
+    assert.equal(next.receipt, undefined);
+    const attempts = await Promise.allSettled([decide(next, 'approve'), decide(next, 'approve')]);
+    assert.equal(attempts.filter(a => a.status === 'fulfilled').length, 1);
+    const result = await detail(initial.id);
+    assert.equal(result.status, 'sent');
+    assert.equal(result.receipt.digest, next.digest);
+    assert.deepEqual(result.receipt.target, next.target);
+    assert.deepEqual(result.posts.filter(p => p.self).map(p => p.text), [text]);
+    const reopened = await open();
+    await reopened.refresh();
+    assert.deepEqual((await reopened.detail(initial.id)).receipt, result.receipt);
+  }));

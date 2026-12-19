@@ -1,3 +1,4 @@
+import { communicationOutbox } from './comm-outbox.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
@@ -106,6 +107,11 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     const content = JSON.stringify(post);
     if (old) {
       if (old.comm_revision > post.revision) return;
+      if (post.operation && old.comm_revision === post.revision) {
+        const echo = decode(old);
+        if (echo.operation === post.operation && echo.self && echo.text === post.text &&
+            JSON.stringify(echo.target) === JSON.stringify(post.target)) return;
+      }
       if (old.comm_revision === post.revision) {
         if (old.content !== content) throw new Error('Conflicting message');
         return;
@@ -141,8 +147,11 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       } }
       : baseline ? { status: 'info' }
       : { status: last.kind === 'manual' ? 'manual' : 'analyzing' };
-    voidPending(row.id, now);
-    set(row, state, now);
+    const canceled = voidPending(row.id, now);
+    if (!canceled && previous?.operation && ['unknown','queued'].includes(previous.status)) {
+      set(row, { status: 'unknown', draft: previous.draft, runId: previous.runId, previous: state.previous,
+        approvedDigest: previous.approvedDigest, operation: previous.operation }, now);
+    } else set(row, state, now);
     // Routing and watches consume this durable reference independently of analysis.
     if (!baseline && !old && post.kind !== 'deleted') {
       db.prepare(`INSERT INTO runtime.comm_incoming(id,thread_id,message_id,revision,at) VALUES(?,?,?,?,?)`)
@@ -245,6 +254,10 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     return commList.parse({ counts, pending, rows: items.slice(0,limit), next: items.length > limit ? items[limit - 1]!.id : null });
   }
   return {
+    outbox: communicationOutbox(db, owner, mode, {
+      access, get: id => read(thread(id)), update: (id, state, now) => set(thread(id), state, now),
+      echo: (post, now) => { put(commPost.parse(post), false, now); },
+    }),
     access, configure, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
   };
 }
