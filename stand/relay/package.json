@@ -1,0 +1,7 @@
+{
+  "name": "flow-relay-stand",
+  "private": true,
+  "dependencies": {
+    "better-sqlite3": "13.2.0"
+  }
+}

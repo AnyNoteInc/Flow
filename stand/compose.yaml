@@ -1,0 +1,178 @@
+# Local team-mode stand (S5-03). Start and stop it with `pnpm stand up` and `pnpm stand down`:
+# stand.mjs takes the images from versions.json and seeds the secrets into tmpfs.
+# TODO(open-question-8): the real server, its addresses and certificates.
+name: flow-stand
+
+x-n8n: &n8n
+  image: ${FLOW_N8N_IMAGE:?run through stand.mjs}
+  user: "1000:1000"
+  restart: unless-stopped
+  read_only: false
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+    n8n-setup: { condition: service_completed_successfully }
+  networks: [backend]
+  volumes:
+    - { type: volume, source: secrets, target: /run/flow-secrets, read_only: true, volume: { subpath: n8n } }
+  environment: &n8n-env
+    NODE_ENV: production
+    GENERIC_TIMEZONE: UTC
+    DB_TYPE: postgresdb
+    DB_POSTGRESDB_HOST: postgres
+    DB_POSTGRESDB_DATABASE: n8n
+    DB_POSTGRESDB_USER: n8n
+    DB_POSTGRESDB_PASSWORD_FILE: /run/flow-secrets/db-password
+    N8N_ENCRYPTION_KEY_FILE: /run/flow-secrets/encryption-key
+    EXECUTIONS_MODE: queue
+    QUEUE_BULL_REDIS_HOST: redis
+    QUEUE_BULL_REDIS_USERNAME: n8n
+    QUEUE_BULL_REDIS_PASSWORD_FILE: /run/flow-secrets/redis-password
+    QUEUE_HEALTH_CHECK_ACTIVE: "true"
+    OFFLOAD_MANUAL_EXECUTIONS_TO_WORKERS: "true"
+    N8N_DISABLE_UI: "true"
+    N8N_DIAGNOSTICS_ENABLED: "false"
+    N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+    N8N_TEMPLATES_ENABLED: "false"
+    N8N_PERSONALIZATION_ENABLED: "false"
+    N8N_COMMUNITY_PACKAGES_ENABLED: "false"
+    N8N_LICENSE_AUTO_RENEW_ENABLED: "false"
+    N8N_PUBLIC_API_DISABLED: "true"
+    N8N_PUBLIC_API_SWAGGERUI_DISABLED: "true"
+    N8N_BLOCK_ENV_ACCESS_IN_NODE: "true"
+    N8N_BLOCK_FILE_ACCESS_TO_N8N_FILES: "true"
+    N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+    N8N_LOG_LEVEL: info
+    N8N_LOG_OUTPUT: console
+    EXECUTIONS_DATA_PRUNE: "true"
+    EXECUTIONS_DATA_MAX_AGE: "168"
+    NODES_INCLUDE: '["n8n-nodes-base.webhook","n8n-nodes-base.respondToWebhook","n8n-nodes-base.noOp","n8n-nodes-base.if","n8n-nodes-base.wait","n8n-nodes-base.set"]'
+  tmpfs: ["/home/node/.n8n:uid=1000,gid=1000,mode=0700"]
+
+services:
+  # Holds the tmpfs secrets volume while the stand runs. No network, no ports.
+  vault:
+    image: ${FLOW_NODE_IMAGE:?run through stand.mjs}
+    network_mode: none
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
+    command: [node, -e, "setInterval(() => {}, 1 << 30)"]
+    stop_signal: SIGKILL
+    volumes:
+      - { type: volume, source: secrets, target: /run/flow-secrets }
+      - { type: bind, source: ./vault.mjs, target: /opt/vault.mjs, read_only: true }
+    healthcheck:
+      test: [CMD, node, -e, "process.exit(require('fs').existsSync('/run/flow-secrets/.ready') ? 0 : 1)"]
+      interval: 1s
+      retries: 120
+
+  # n8n connects as an ordinary role that owns only its database; the superuser password stays here.
+  postgres:
+    image: ${FLOW_POSTGRES_IMAGE:?run through stand.mjs}
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    depends_on: { vault: { condition: service_healthy } }
+    networks: [backend]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/flow-secrets/admin-password
+    volumes:
+      - { type: volume, source: secrets, target: /run/flow-secrets, read_only: true, volume: { subpath: postgres } }
+      - { type: volume, source: postgres, target: /var/lib/postgresql }
+      - { type: bind, source: ./postgres/n8n-role.sh, target: /docker-entrypoint-initdb.d/n8n-role.sh, read_only: true }
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U n8n -d n8n]
+      interval: 2s
+      retries: 60
+
+  redis:
+    image: ${FLOW_REDIS_IMAGE:?run through stand.mjs}
+    user: "999:1000"
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    depends_on: { vault: { condition: service_healthy } }
+    networks: [backend]
+    command: [redis-server, --aclfile, /run/flow-secrets/users.acl, --appendonly, "no", --save, ""]
+    volumes:
+      - { type: volume, source: secrets, target: /run/flow-secrets, read_only: true, volume: { subpath: redis } }
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$(cat /run/flow-secrets/password)" redis-cli --user n8n ping | grep -q PONG']
+      interval: 2s
+      retries: 60
+
+  # Imports and publishes the stand check workflow before the main process starts.
+  n8n-setup:
+    <<: *n8n
+    restart: "no"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    entrypoint: [sh, -c, "n8n import:workflow --input=/opt/stand/stand-check.json && n8n publish:workflow --id=flowStandCheck01"]
+    volumes:
+      - { type: volume, source: secrets, target: /run/flow-secrets, read_only: true, volume: { subpath: n8n } }
+      - { type: bind, source: ./n8n/stand-check.json, target: /opt/stand/stand-check.json, read_only: true }
+
+  # No published port: the REST API has no owner on the stand. The check calls the webhook
+  # from inside the container; S5-06 adds the team core on the backend network.
+  n8n-main:
+    <<: *n8n
+    command: [start]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:5678/healthz/readiness').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 2s
+      retries: 90
+
+  n8n-worker:
+    <<: *n8n
+    command: [worker, --concurrency=2]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:5678/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 2s
+      retries: 90
+
+  relay:
+    build:
+      context: ../apps/relay/dist/bundle
+      dockerfile: ../../../../stand/relay/Dockerfile
+      args: { NODE_IMAGE: "${FLOW_NODE_IMAGE:?run through stand.mjs}" }
+    image: flow-stand-relay:local
+    restart: unless-stopped
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    depends_on: { vault: { condition: service_healthy } }
+    networks: [relay]
+    ports: ["127.0.0.1:${FLOW_STAND_RELAY_PORT:-8787}:8787"]
+    environment:
+      FLOW_RELAY_CONFIG: /etc/flow-relay/relay.json
+      FLOW_SECRETS: /run/flow-secrets
+    volumes:
+      - { type: volume, source: secrets, target: /run/flow-secrets, read_only: true, volume: { subpath: relay } }
+      - { type: volume, source: relay, target: /var/lib/flow-relay }
+      - { type: bind, source: ./relay/relay.json, target: /etc/flow-relay/relay.json, read_only: true }
+    tmpfs: [/tmp]
+    healthcheck:
+      test: [CMD, node, -e, "require('https').get({ host: '127.0.0.1', port: 8787, path: '/v1/health', rejectUnauthorized: false }, r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 2s
+      retries: 60
+
+  # TODO(S5-07): apps/agent-host joins here with its own CODEX_HOME, in replay mode only.
+
+# backend has no way out. relay only carries the relay's published port and reaches nothing else.
+networks:
+  backend: { internal: true }
+  relay: {}
+
+volumes:
+  secrets:
+    driver: local
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=1m,mode=0711" }
+  postgres: {}
+  relay: {}

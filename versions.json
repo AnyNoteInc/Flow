@@ -2,5 +2,13 @@
   "codex": "0.179.0",
   "n8n": "2.50.16",
   "node": "24",
-  "tdlib": "TODO"
+  "tdlib": "TODO",
+  "redis": "8.12.2",
+  "postgres": "18.7",
+  "images": {
+    "n8n": "n8nio/n8n:2.50.16@sha256:f2531b82433134a65f364167aa6b0e7999475e4b4683a54aedf665aabb75154a",
+    "redis": "redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2",
+    "postgres": "postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5",
+    "node": "node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202"
+  }
 }

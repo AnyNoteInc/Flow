@@ -1,0 +1,12 @@
+{
+  "listen": { "host": "0.0.0.0", "port": 8787 },
+  "tls": { "cert": "/run/flow-secrets/relay-tls.crt", "key": "/run/flow-secrets/relay-tls.key" },
+  "sources": [
+    { "source": "sentry", "scheme": "hmac-sha256", "secret": "${secret:relay-sentry}", "maxBytes": 262144 },
+    { "source": "gitlab", "scheme": "token", "secret": "${secret:relay-gitlab}", "maxBytes": 262144, "projects": { "payments/billing": "billing" } },
+    { "source": "jira", "scheme": "hmac-sha256", "secret": "${secret:relay-jira}", "maxBytes": 262144 }
+  ],
+  "consumers": [{ "consumer": "team-core", "token": "${secret:relay-core}" }],
+  "retentionDays": 14,
+  "hooksPerMinute": 120
+}

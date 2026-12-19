@@ -1,0 +1,26 @@
+{
+  "id": "flowStandCheck01",
+  "name": "Проверка стенда",
+  "nodes": [
+    {
+      "id": "6f1d1c2e-5d0b-4c39-9b6e-1a0e9b7d2c11",
+      "name": "Запуск",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [0, 0],
+      "webhookId": "0b0f6c4e-2a7e-4f43-8f5e-7f3f0c9d1a22",
+      "parameters": { "httpMethod": "POST", "path": "stand-check", "responseMode": "responseNode", "options": {} }
+    },
+    {
+      "id": "3c2b9a8d-1e4f-4a6b-8c7d-5e9f0a1b2c33",
+      "name": "Ответ",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [220, 0],
+      "parameters": { "respondWith": "json", "responseBody": "={{ { executionId: $execution.id, nonce: $json.body.nonce } }}", "options": {} }
+    }
+  ],
+  "connections": { "Запуск": { "main": [[{ "node": "Ответ", "type": "main", "index": 0 }]] } },
+  "settings": { "executionOrder": "v1" },
+  "pinData": {}
+}

@@ -777,7 +777,8 @@ flow/
 │  ├─ tsconfig/                 # общие настройки TypeScript
 │  └─ eslint-config/            # общие правила линтера
 ├─ .github/                     # workflows: ci, release, promote, components; dependabot
-├─ versions.json                # закреплённые версии Codex, n8n, Node.js, TDLib (для «Команды» также Redis и Postgres, S5-01)
+├─ stand/                      # локальный стенд «Команды» в colima: compose, образ relay, запуск и остановка (S5-03)
+├─ versions.json                # закреплённые версии Codex, n8n, Node.js, TDLib; для «Команды» также Redis, Postgres и дайджесты образов стенда
 ├─ turbo.json
 ├─ pnpm-workspace.yaml          # apps/*, packages/*
 └─ package.json                 # только turbo run …, без логики сборки
