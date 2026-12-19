@@ -11,6 +11,8 @@ import type { CommandCard, PublicationCard, InboxDecision, InboxItem, RunSummary
 import { Activity, ArrowRight, Check, CheckCircle2, Clock, GitBranch, Inbox as InboxIcon, Logs,
   Monitor, SquarePen } from './icons'
 import { ConfigPanel } from './config'
+import { useCorrespondence } from './comm-data'
+import { Conversations, ConversationLink } from './comm-screen'
 import { Drafts } from './delivery'
 import { Sample } from './sample'
 import './inbox.css'
@@ -27,6 +29,7 @@ const runLink = (runId: string) => '#/processes?run=' + encodeURIComponent(runId
 
 export function useInbox() {
   const watches = useWatches()
+  const conversations = useCorrespondence(watches.generation)
   const tools = useToolCards(watches.generation)
   const mail = useMailCards(watches.generation)
   const notes = useMemoryCards(watches.generation)
@@ -59,9 +62,9 @@ export function useInbox() {
     refreshRuns()
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
   }, [])
-  const all = [...items, ...tools, ...mail, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const all = [...items, ...tools, ...mail, ...conversations.cards, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   return {
-    watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, runs, loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
+    conversations, watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, runs, loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
     history: all.filter(item => item.status !== 'pending' && item.status !== 'applying'),
   }
 }
@@ -271,7 +274,7 @@ export function Inbox({ tab, data, replay, itemId }: {
   const empty = tab === 'history' ? ['История пуста', 'Принятые решения появятся здесь.'] :
     active ? ['Идёт разбор ошибки', active.event.title] :
       ['Нет запросов на одобрение', 'Здесь появятся изменения кода и черновики ответов, которые нужно проверить.']
-  return <div className="inbox">
+  return <div className={tab === 'messages' ? 'inbox inbox-messages' : 'inbox'}>
     <Card className="inbox-queue">
       <nav aria-label="Входящие">
         <a href="#/inbox" aria-current={tab === 'pending' ? 'page' : undefined}>Нужно ваше решение
@@ -280,12 +283,16 @@ export function Inbox({ tab, data, replay, itemId }: {
         <a href="#/inbox/messages" aria-current={tab === 'messages' ? 'page' : undefined}>Сообщения</a>
         <a href="#/inbox/history" aria-current={tab === 'history' ? 'page' : undefined}>История</a>
       </nav>
-      {itemId && <p className="inbox-notice"><a href="#/inbox">Все запросы</a></p>}
+      {itemId && tab !== 'messages' && <p className="inbox-notice"><a href="#/inbox">Все запросы</a></p>}
       {message && <p className="inbox-notice" role="status">{message}</p>}
       {data.memoryError && <p className="inbox-notice" role="status">Предложения памяти недоступны для этого профиля.</p>}
       {data.failed ? <p className="inbox-notice" role="alert">Не удалось загрузить «Входящие».</p> :
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
-          tab === 'messages' ? <Drafts memory={data.memoryDrafts} /> : cards.length > 0 ? cards.map(item => 'toolRequest' in item ?
+          tab === 'messages' ? <>
+            {replay && <Conversations key={data.conversations.generation} data={data.conversations} selected={itemId} />}
+            <Drafts memory={data.memoryDrafts} quiet={replay} />
+          </> : cards.length > 0 ? cards.map(item => 'comm' in item ?
+            <ConversationLink key={item.id} row={item.comm}/> : 'toolRequest' in item ?
             <ToolApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> :
             'mail' in item ?
             <MailReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
@@ -306,10 +313,10 @@ export function Inbox({ tab, data, replay, itemId }: {
               {active && tab === 'pending' && <a href={runLink(active.id)}>Смотреть прогон</a>}
             </div>}
     </Card>
-    <aside className="inbox-aside">
+    {tab !== 'messages' && <aside className="inbox-aside">
       {(data.runs.length > 0 || replay) && <Pulse runs={data.runs} pending={data.pending.length} />}
       {replay && <Sample />}
       <ConfigPanel summary />
-    </aside>
+    </aside>}
   </div>
 }

@@ -27,7 +27,7 @@ export function DeliveryResult({ result, runId }: { result: Delivery; runId?: st
   </section>
 }
 
-export function Drafts({ memory = [] }: { memory?: MemoryProposal[] }) {
+export function Drafts({ memory = [], quiet }: { memory?: MemoryProposal[]; quiet?: boolean }) {
   const [items, setItems] = useState<RequestResult<'inbox.drafts'>>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -48,7 +48,7 @@ export function Drafts({ memory = [] }: { memory?: MemoryProposal[] }) {
   }, [])
   if (failed) return <p className="inbox-notice" role="alert">Не удалось загрузить черновики.</p>
   if (!items) return <p className="inbox-notice">Загружаем…</p>
-  if (!items.length && !memory.length) return <div className="empty">
+  if (!items.length && !memory.length) return quiet ? null : <div className="empty">
     <div className="empty-art"><MessagesSquare size={46} /></div>
     <h2>Новых сообщений нет</h2><p>Здесь появятся черновики ответов после одобрения изменений.</p>
   </div>
