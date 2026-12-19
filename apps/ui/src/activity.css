@@ -40,8 +40,10 @@
 .activity-days, .activity-weekdays { grid-template-rows: repeat(7, minmax(0, 1fr)); grid-auto-flow: column; }
 .activity-weekdays { align-items: center; line-height: 1; }
 .activity-cell, .activity-legend i {
-  padding: 0; border: 0; border-radius: 4px; background: var(--fill-chip);
-  transition: background-color 160ms var(--ease-standard);
+  padding: 0; border: 0; border-radius: var(--radius-small); background: var(--fill-chip);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .activity-cell, .activity-legend i { transition: background-color 160ms var(--ease-standard); }
 }
 .activity-days .activity-cell { width: 100%; aspect-ratio: 1; min-width: 0; }
 .activity-view [data-level="1"] { background: color-mix(in srgb, var(--primary) 28%, var(--fill-chip)); }

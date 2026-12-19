@@ -485,14 +485,16 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'workflows.version': ({ id, revision }) => drafts().version(id, revision),
     'workflows.saveDraft': input => saved(drafts().save(input)),
     'workflows.restore': input => saved(drafts().restore(input)),
-    'screen.status': id => replay ? playback.status(id) : null,
+    'screen.status': id => replay && readable(id) ? playback.status(id) : null,
     'screen.takeover': async id => {
       if (!replay || shuttingDown) throw new Error('Inactive');
+      if (!readable(id.runId)) throw new Error('Unknown run');
       await playback.takeover(id);
       return null;
     },
     'screen.release': async id => {
       if (!replay || shuttingDown) throw new Error('Inactive');
+      if (!readable(id.runId)) throw new Error('Unknown run');
       await playback.release(id);
       return null;
     },

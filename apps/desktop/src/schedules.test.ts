@@ -19,6 +19,7 @@ let root: string;
 let now: number;
 let clock: ReturnType<typeof scheduleRunner>;
 let online = true;
+let flaky = 0;
 const failed = vi.fn();
 
 async function open() {
@@ -28,6 +29,7 @@ async function open() {
       state: () => online ? 'ready' : 'blocked',
       enqueue: (workflow, version, input, priority, origin) => {
         if (!origin?.canStart?.()) throw new Error('Unavailable');
+        if (flaky > 0) { flaky--; throw new Error('Engine restarting'); }
         return db.runs.enqueue(workflow, input!, priority, version, origin);
       },
     },
@@ -35,6 +37,7 @@ async function open() {
 }
 beforeEach(async () => {
   online = true;
+  flaky = 0;
   failed.mockClear();
   now = Date.parse('2026-12-18T05:50Z');
   root = mkdtempSync(join(tmpdir(), 'flow-cron-'));
@@ -119,6 +122,22 @@ it('persists a manual pause and invalidates a proposal whose previous binding wa
   now = Date.parse('2026-12-21T06:00Z');
   clock.tick();
   expect(db.runs.list()).toHaveLength(1);
+});
+
+it.each([true, false])('retries a deadline after a transient enqueue failure with catch-up=%s', catchUp => {
+  prepare({ ...schedule, catchUp })();
+  clock.connect();
+  flaky = 2;
+  now = Date.parse('2026-12-18T06:00Z');
+  clock.tick();
+  now += 15_000;
+  clock.tick();
+  expect(db.runs.list()).toHaveLength(0);
+  now += 60_000;
+  clock.tick();
+  expect(db.runs.list()).toHaveLength(1);
+  expect(failed).toHaveBeenCalledOnce();
+  expect(db.schedules.get(id)?.nextAt).toBe(Date.parse('2026-12-21T06:00Z'));
 });
 
 it('recovers a crash before the next deadline is stored without enqueueing twice', async () => {

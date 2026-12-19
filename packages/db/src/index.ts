@@ -59,7 +59,11 @@ export async function openStorage(home: string, options: DatabaseOptions & {
       const configPlan = migrationPlan(flow, join(options.migrationsFolder, 'flow'));
       const runtimePlan = migrationPlan(runtime, join(options.migrationsFolder, 'runtime'));
       migrating = configPlan.pending || runtimePlan.pending;
-      if (existing && migrating) await backup(flow, backupFolder, true);
+      if (existing && migrating) {
+        await backup(flow, backupFolder, true);
+        // Runtime migrations rewrite runs, approvals and audit rows: keep a copy too.
+        if (runtimePlan.pending && checkDatabasePath(runtimeFile)?.size) await backup(runtime, backupFolder, true, 'runtime-before-migration');
+      }
       if (runtimePlan.pending) runtimePlan.apply();
       if (configPlan.pending) configPlan.apply();
     } finally {

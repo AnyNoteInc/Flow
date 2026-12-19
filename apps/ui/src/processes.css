@@ -53,7 +53,7 @@
 .flow-chip[data-run=completed] { color: var(--success); background: var(--success-container); }
 .flow-chip[data-run=running] { color: var(--md-sys-color-on-primary-container); background: var(--rail-active); }
 .flow-chip[data-run=failed], .flow-chip[data-run=interrupted] {
-  color: var(--error); background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container); background: var(--md-sys-color-error-container);
 }
 .flow-chip[data-run=waiting] { color: var(--warning); background: var(--warning-container); }
 @media (max-width: 1120px) {

@@ -104,7 +104,7 @@ dialog {
   box-shadow: var(--shadow-level-2);
   padding: 0;
 }
-dialog::backdrop { background: rgb(16 13 24 / 38%); }
+dialog::backdrop { background: var(--scrim); }
 .quick-search {
   position: sticky;
   top: 0;
@@ -254,3 +254,6 @@ dialog::backdrop { background: rgb(16 13 24 / 38%); }
   color: var(--warning);
   background: var(--warning-container);
 }
+.section-error { display: flex; align-items: center; gap: 16px; padding: 20px; border-radius: var(--radius-medium);
+  color: var(--md-sys-color-on-error-container); background: var(--md-sys-color-error-container); }
+.section-error p { margin: 0; }

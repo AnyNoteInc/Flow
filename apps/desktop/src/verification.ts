@@ -6,6 +6,7 @@ import type { Storage } from '@flow/db';
 import type { RehearsalOptions } from '@flow/engine';
 import type { ComputerUseStatus, InboxItem, Verification } from '@flow/shared';
 import { isSceneResource, serveScene, shopOrigin, type Scene } from './shop-fixture';
+import { isolateWindow } from './renderer-security';
 
 async function isolatedProfile(home: string) {
   const folder = await browserProfile(home);
@@ -65,10 +66,7 @@ function createReplayWindow(profile: Electron.Session) {
       disableDialogs: true, navigateOnDragDrop: false, spellcheck: false,
     },
   });
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  window.webContents.on('will-navigate', event => event.preventDefault());
-  window.webContents.on('will-redirect', event => event.preventDefault());
-  window.webContents.on('will-attach-webview', event => event.preventDefault());
+  isolateWindow(window.webContents);
   window.on('close', event => {
     event.preventDefault();
     window.hide();

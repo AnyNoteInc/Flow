@@ -489,13 +489,19 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
     } });
     const handlers = { ...createHandlers(db, () => tools?.clear()), ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+    // Monotonic timers stop while a laptop sleeps: check hourly and run once
+    // per calendar day instead of after 24 hours of uptime.
+    let upkeepDay = new Date().toDateString();
     dailyBackup = setInterval(() => {
+      const today = new Date().toDateString();
+      if (today === upkeepDay) return;
+      upkeepDay = today;
       upkeep?.collect();
       activity?.daily();
       pendingBackup ??= db.backup()
         .catch(() => logs.log('error', 'backup.failed', 'Не удалось создать резервную копию настроек.'))
         .finally(() => { pendingBackup = undefined; });
-    }, 24 * 60 * 60 * 1000);
+    }, 60 * 60 * 1000);
     dailyBackup.unref();
     for (const channel of requestChannels) {
       ipcMain.handle(channel, async (event, ...args: unknown[]) => {

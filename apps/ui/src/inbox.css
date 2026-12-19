@@ -64,7 +64,7 @@
 .sample-start, .pulse { padding: 20px; }
 .pulse h2, .sample-start h2 { font: var(--title-medium); }
 .pulse h2 svg, .sample-start h2 svg { color: var(--primary); }
-.pulse dl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.pulse dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
 .pulse dl > div {
   display: flex;
   flex-direction: column-reverse;
@@ -87,7 +87,7 @@
   .inbox-queue > nav a { padding-inline: 10px; }
 }
 @media (max-width: 1120px) and (min-width: 960px) {
-  .inbox-aside { grid-template-columns: 1fr 1fr; align-items: start; }
+  .inbox-aside { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 }
 @media (max-width: 960px) {
   .inbox-queue > nav { overflow-x: auto; gap: 0; }

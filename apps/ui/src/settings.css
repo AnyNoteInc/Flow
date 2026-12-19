@@ -86,9 +86,9 @@
 .settings-tools { border-top: 1px solid var(--border-light); padding-top: 12px; }
 .settings-tools p { color: var(--muted); }
 .settings-tools [role=alert] { color: var(--error); }
-.app-notice { position: fixed; z-index: 90; bottom: 20px; left: 50%; transform: translateX(-50%); max-width: 88vw;
-  color: var(--surface); background: var(--text); pointer-events: none; padding: 14px 22px; font-size: 14px;
-  border-radius: var(--radius-control); box-shadow: 0 4px 16px #0002; }
+.app-notice { position: fixed; inset: auto auto 20px 50%; margin: 0; border: 0; transform: translateX(-50%); max-width: 88vw;
+  color: var(--md-sys-color-inverse-on-surface); background: var(--md-sys-color-inverse-surface); pointer-events: none;
+  padding: 14px 22px; font: var(--body-medium); border-radius: var(--radius-control); box-shadow: var(--shadow-level-2); }
 @media (max-width:1100px) {
   .preferences { grid-template-columns: 218px minmax(0,1fr); }
   .preferences-standalone { grid-template-columns: minmax(0, 1fr); }

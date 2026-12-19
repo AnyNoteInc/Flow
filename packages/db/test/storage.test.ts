@@ -81,6 +81,25 @@ it('takes a usable snapshot of the previous schema before an upgrade', async () 
   await expect(start(old)).rejects.toThrow('Неизвестная версия');
 });
 
+it('copies runtime.db before a runtime migration and keeps only recent migration copies', async () => {
+  const old = join(home, 'old');
+  cpSync(migrationsFolder, old, { recursive: true });
+  const path = join(old, 'runtime/meta/_journal.json');
+  const journal = JSON.parse(readFileSync(path, 'utf8'));
+  journal.entries = journal.entries.slice(0, -1);
+  writeFileSync(path, JSON.stringify(journal));
+  await start(old);
+  for (const day of ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04'])
+    writeFileSync(join(home, 'backups', 'runtime-before-migration-' + day + '-' + '0'.repeat(8) + '-0000-0000-0000-' + day.replace(/-/g, '').padStart(12, '0') + '.db'), 'x');
+  await start();
+  const copies = readdirSync(join(home, 'backups'));
+  const runtime = copies.filter(name => name.startsWith('runtime-before-migration-'));
+  expect(runtime).toHaveLength(3);
+  expect(copies.filter(name => name.startsWith('before-migration-'))).toHaveLength(1);
+  const fresh = runtime.find(name => !name.includes('-0000-0000-0000-'))!;
+  readDb('backups/' + fresh, db => expect(db.pragma('integrity_check', { simple: true })).toBe('ok'));
+});
+
 it('backs up current WAL data once per day', async () => {
   const db = await start();
   db.setSettings('general', { theme: 'dark' });

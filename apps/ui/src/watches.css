@@ -29,7 +29,7 @@
 .watch-hint svg { flex-shrink: 0; }
 .watch-dialog { width: min(92vw, 560px); max-height: 92dvh; margin: auto; background: var(--surface); color: var(--text);
   padding: 22px 24px; border: 0; border-radius: var(--radius-dialog); }
-.watch-dialog::backdrop { background: rgb(24 19 38 / 42%); }
+.watch-dialog::backdrop { background: var(--scrim); }
 .watch-dialog label { gap: 6px; font: var(--body-medium); }
 .watch-dialog .watch-toggle { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .watch-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }

@@ -62,11 +62,15 @@ export function migrationPlan(db: Database.Database, migrationsFolder: string) {
 }
 
 // SQLite's online backup also sees committed WAL pages. Never expose a partial copy.
-export async function backup(db: Database.Database, folder: string, forMigration: boolean) {
+// Migration copies are kept per database: the newest few, never the one just made.
+const MIGRATION_COPIES = 3;
+
+export async function backup(db: Database.Database, folder: string, forMigration: boolean,
+  prefix: 'before-migration' | 'runtime-before-migration' = 'before-migration') {
   checkDirectory(dirname(folder));
   checkDirectory(folder);
   const day = new Date().toISOString().slice(0, 10);
-  const name = forMigration ? 'before-migration-' + day + '-' + randomUUID() : 'flow-' + day;
+  const name = forMigration ? prefix + '-' + day + '-' + randomUUID() : 'flow-' + day;
   const destination = join(folder, name + '.db');
   if (!forMigration && regularFile(destination)?.size) return;
   const temporary = join(folder, '.' + randomUUID() + '.tmp');
@@ -76,11 +80,21 @@ export async function backup(db: Database.Database, folder: string, forMigration
     checkDirectory(folder);
     if (!regularFile(temporary)?.size) throw new Error('Не удалось создать копию базы данных.');
     renameSync(temporary, destination);
+    // Pruning is housekeeping: an odd file in the folder must not block the migration.
+    if (forMigration) try { pruneMigrationCopies(folder, prefix, destination); } catch { /* keep all */ }
   } finally {
     checkDirectory(dirname(folder));
     checkDirectory(folder);
     if (regularFile(temporary)) unlinkSync(temporary);
   }
+}
+
+function pruneMigrationCopies(folder: string, prefix: string, keep: string) {
+  const pattern = new RegExp('^' + prefix + '-\\d{4}-\\d{2}-\\d{2}-[a-f0-9-]{36}\\.db$');
+  const copies = readdirSync(folder).filter(file => pattern.test(file)).map(file => join(folder, file))
+    .flatMap(path => { const info = regularFile(path); return info ? [{ path, time: info.mtimeMs }] : []; })
+    .sort((a, b) => b.time - a.time);
+  for (const { path } of copies.slice(MIGRATION_COPIES)) if (path !== keep) unlinkSync(path);
 }
 
 export function backupReport(folder: string) {
@@ -89,7 +103,7 @@ export function backupReport(folder: string) {
   let newest = 0;
   let backups = 0;
   for (const file of readdirSync(folder)) {
-    if (!/^(?:flow|before-migration|manual|before-reset|before-import|before-restore)-[a-f0-9-]+\.db$/.test(file)) continue;
+    if (!/^(?:flow|before-migration|runtime-before-migration|manual|before-reset|before-import|before-restore)-[a-f0-9-]+\.db$/.test(file)) continue;
     const info = regularFile(join(folder, file));
     if (info?.size) {
       backups++;

@@ -55,3 +55,17 @@ it('absorbs repeated quits while closing, finalizes remaining services after err
   expect(steps).toEqual(['vault', 'logs', 'db', 'quit']);
   expect(event.preventDefault).toHaveBeenCalledTimes(2);
 });
+
+it('quits after the time limit when a service never finishes closing', async () => {
+  vi.useFakeTimers();
+  try {
+    const quit = vi.fn(), failure = vi.fn();
+    const shutdown = protectQuit(() => new Promise<void>(() => {}), quit, failure, 1_000);
+    shutdown.beforeQuit({ preventDefault: vi.fn() });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(quit).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(failure).toHaveBeenCalledOnce();
+    expect(quit).toHaveBeenCalledOnce();
+  } finally { vi.useRealTimers(); }
+});

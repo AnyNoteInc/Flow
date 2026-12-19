@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Component, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Button } from '@flow/design-system'
 import type { NoticeKind } from '@flow/shared'
 import { useAccount } from './account'
 import { usePreferences } from './preferences'
@@ -21,6 +22,20 @@ const Schedule = lazy(() => import('./schedule').then(module => ({ default: modu
 const MailPage = lazy(() => import('./mail-page').then(module => ({ default: module.MailPage })))
 const WorkflowPage = lazy(() => import('./workflow-page').then(module => ({ default: module.WorkflowPage })))
 
+// Keeps the shell usable when a section fails to load or render: the
+// navigation stays and the section can be reopened from scratch.
+class SectionBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  render() {
+    if (!this.state.failed) return this.props.children
+    return <div className="section-error" role="alert">
+      <p>Не удалось открыть раздел.</p>
+      <Button variant="tonal" onClick={() => window.location.reload()}>Повторить</Button>
+    </div>
+  }
+}
+
 function subscribe(listener: () => void) {
   window.addEventListener('hashchange', listener)
   return () => window.removeEventListener('hashchange', listener)
@@ -37,7 +52,12 @@ function Notice() {
     })
     return () => { stop?.(); clearTimeout(timer) }
   }, [])
-  return notice && <div className="app-notice" role="status">
+  const element = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const popover = element.current
+    if (popover && !popover.matches(':popover-open')) popover.showPopover()
+  }, [notice])
+  return notice && <div ref={element} className="app-notice" popover="manual" role="status">
     {{ inbox: 'Новое решение во «Входящих»', watch: 'Сработало наблюдение', example: 'Поток · Проверка уведомлений' }[notice]}
   </div>
 }
@@ -50,7 +70,7 @@ export function App() {
   const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 1060px)').matches)
   useEffect(() => {
     const media = matchMedia('(max-width: 1060px)')
-    const resize = () => setNarrow(media.matches)
+    const resize = () => { setNarrow(media.matches); setCompact(undefined) }
     media.addEventListener('change', resize)
     return () => media.removeEventListener('change', resize)
   }, [])
@@ -79,6 +99,7 @@ export function App() {
         <div className="page" key={route.id}>
           {!(route.id === 'processes' && workflow && !test) &&
             <h1>{route === messages || route === inboxHistory ? 'Входящие' : route.label}</h1>}
+          <SectionBoundary>
           {(route === inbox || route === messages || route === inboxHistory) &&
             <Inbox key={route === messages ? 'messages' : params.get('item') ?? 'all'} itemId={params.get('item') ?? undefined} tab={route === messages ? 'messages' : route === inboxHistory ? 'history' : 'pending'}
               data={decisions} replay={account.account?.mode === 'replay'} />}
@@ -118,6 +139,7 @@ export function App() {
           {(route.id === 'connections' || route.id === 'browser') && <Suspense fallback={<p>Проверяем подключения…</p>}>
             {route.id === 'connections' ? <Connections {...account} channels={decisions.conversations} /> : <BrowserReadiness {...account} />}
           </Suspense>}
+          </SectionBoundary>
         </div>
       </main>
     </>

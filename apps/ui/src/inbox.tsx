@@ -39,6 +39,7 @@ export function useInbox() {
   const [loading, setLoading] = useState(!!window.flow)
   const [runs, setRuns] = useState<RunSummary[]>([])
   const [scope,scopeRuns]=useState<string>()
+  const [attempt, retry] = useState(0)
   useEffect(() => {
     const api = window.flow
     if (!api) return
@@ -64,11 +65,11 @@ export function useInbox() {
     refreshItems()
     refreshRuns()
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
-  }, [watches.generation,conversations.runScope])
+  }, [watches.generation,conversations.runScope,attempt])
   const combined = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...mail, ...conversations.cards, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const all = [...new Map(combined.map(item => [item.id, item])).values()]
   return {
-    conversations, watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, runs:scope===conversations.runScope?runs:[], loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
+    conversations, watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, reload: () => { setFailed(false); setLoading(true); retry(value => value + 1) }, runs:scope===conversations.runScope?runs:[], loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
     history: all.filter(item => item.status !== 'pending' && item.status !== 'applying'),
   }
 }
@@ -292,7 +293,7 @@ export function Inbox({ tab, data, replay, itemId }: {
       {itemId && tab !== 'messages' && <p className="inbox-notice"><a href="#/inbox">Все запросы</a></p>}
       {message && <p className="inbox-notice" role="status">{message}</p>}
       {data.memoryError && <p className="inbox-notice" role="status">Предложения памяти недоступны для этого профиля.</p>}
-      {data.failed ? <p className="inbox-notice" role="alert">Не удалось загрузить «Входящие».</p> :
+      {data.failed ? <p className="inbox-notice" role="alert">Не удалось загрузить «Входящие». <Button variant="text" onClick={data.reload}>Повторить</Button></p> :
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
           tab === 'messages' ? <>
             {replay && <Conversations key={'conversations-' + data.conversations.generation} data={data.conversations} selected={itemId} />}

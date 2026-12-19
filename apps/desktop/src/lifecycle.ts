@@ -29,13 +29,18 @@ export async function finalize(groups: Cleanup[][]) {
   if (failed) throw new Error('Ошибка завершения сеанса.');
 }
 
-export function protectQuit(cleanup: () => Promise<void>, quit: () => void, report: () => void) {
+// A hung service must not keep the app open forever. After the limit the app
+// quits as after a crash; SQLite and the run journal already recover from that.
+export function protectQuit(cleanup: () => Promise<void>, quit: () => void, report: () => void, limitMs = 30_000) {
   let exiting = false;
   let readyToQuit = false;
   async function stop() {
-    try { await cleanup(); }
+    let timer: NodeJS.Timeout | undefined;
+    const limit = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Quit timeout')), limitMs); });
+    try { await Promise.race([cleanup(), limit]); }
     catch { report(); }
     finally {
+      clearTimeout(timer);
       readyToQuit = true;
       quit();
     }

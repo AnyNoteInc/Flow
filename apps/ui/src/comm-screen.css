@@ -87,7 +87,7 @@
 .comm-layout > nav, .comm-selection, .comm-sources { max-height: max(520px, calc(100dvh - 264px)); overflow: auto; scrollbar-width: thin; }
 @container (max-width: 985px) {
   .comm-layout { grid-template-columns: minmax(248px, 35%) minmax(0, 1fr); }
-  .comm-sources { grid-column: 1/-1; border: 0; max-height: none; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .comm-sources { grid-column: 1/-1; border: 0; max-height: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
   .comm-sources > section + section { margin-top: 0; }
   .comm-thread { padding: 16px; }
 }

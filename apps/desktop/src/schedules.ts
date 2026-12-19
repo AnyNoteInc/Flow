@@ -35,6 +35,11 @@ interface Options {
   failed: (workflowId: string) => void;
 }
 
+// A deadline whose enqueue failed (engine restarting, version being redeployed)
+// is retried for a short grace period instead of being dropped as missed.
+const RETRY_WINDOW = 5 * 60_000;
+const RETRY_DELAY = 15_000;
+
 // Croner computes instants. A single wake-up in the core coordinates local
 // plans and never leaves a background timer for a stopped version.
 export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, failed, maintenance }: Options) {
@@ -43,6 +48,7 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, fa
   let online = false;
   let asleep = false;
   let closed = false;
+  const retrying = new Set<string>();
 
   function active(plan: SchedulePlan) {
     const latest = db.publications.latest(plan.workflowId);
@@ -82,9 +88,20 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, fa
       if (plan.nextAt > time) { delay = Math.min(delay, plan.nextAt - time); continue; }
       try {
         if (!active(plan)) continue;
-        const missed = time - plan.nextAt > (woke ? 0 : 59_999);
+        const attempt = plan.activation + '.' + plan.nextAt;
+        const retry = retrying.has(attempt) && time - plan.nextAt <= RETRY_WINDOW;
+        const missed = !retry && time - plan.nextAt > (woke ? 0 : 59_999);
         const next = firstDate(plan.trigger, time)!;
-        if (!missed || plan.trigger.catchUp) deliver(plan, plan.nextAt);
+        if (!missed || plan.trigger.catchUp) {
+          try { deliver(plan, plan.nextAt); } catch (error) {
+            if (time - plan.nextAt >= RETRY_WINDOW) { retrying.delete(attempt); throw error; }
+            if (!retrying.has(attempt)) failed(plan.workflowId);
+            retrying.add(attempt);
+            delay = Math.min(delay, RETRY_DELAY);
+            continue;
+          }
+        }
+        retrying.delete(attempt);
         store.advance(plan, next);
         delay = Math.min(delay, next - time);
         updated = true;
