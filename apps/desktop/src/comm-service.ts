@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
+import { mrResponses } from './comm-mr';
+import { noticeBot, type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
 import { commCommand, commUpdate, type CommChannel, type CommTarget } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
@@ -13,6 +14,8 @@ function privateFields(redactor: Redactor, value: unknown): boolean {
 }
 export function commService(db: Storage, auth: CommSession, open: ReturnType<typeof startSources>['openStream'],
   redactor: Redactor, changed: () => void, jobs: CommJobs, transport: LocalTransport) {
+  const mr = mrResponses(db,redactor);
+  const profiles = [...subscriptions,noticeBot];
   let closed = false;
   const active = new Map<CommChannel, () => void>();
   function user(generation: number) {
@@ -22,7 +25,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
   }
   type Store = ReturnType<Storage['comms']>;
   function known(target: Pick<CommTarget,'channel' | 'connection'>) {
-    return subscriptions.some(s => s.channel === target.channel && s.connection === target.connection);
+    return profiles.some(s => s.channel === target.channel && s.connection === target.connection);
   }
   const triage = commTriage(db, auth, jobs, redactor, known, changed);
   async function sync(generation: number, channel: CommChannel) {
@@ -88,7 +91,10 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
   }
   const allowed = (store: Store, target: CommTarget) => known(target) && store.access(target).enabled;
   function dispatch(store: Store, operation: string) {
-    const next = store.outbox.claim(operation, job => allowed(store, job.target) && !privateFields(redactor, job));
+    const next = store.outbox.claim(operation, (job, item) => {
+      const owner = auth.owner();
+      return !!owner && allowed(store, job.target) && !privateFields(redactor, job) && mr.valid(owner,item,job.text);
+    });
     if (!next) return;
     // The local adapter is synchronous. No await or transaction between this check and the call.
     try {
@@ -109,7 +115,16 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
   }
   function resume() { triage.resume(); recover(); }
   const handlers: Handlers = {
-    'comms.accounts': ({ generation }) => subscriptions.map(db.comms(user(generation)).access),
+    'comms.candidates': ({ generation }) => mr.candidates(user(generation)),
+    'comms.compose': ({ generation, runId, sender }) => {
+      const id = mr.compose(user(generation),runId,sender);
+      changed();
+      return id;
+    },
+    'comms.accounts': ({ generation }) => {
+      const store = db.comms(user(generation));
+      return profiles.map(profile => ({ ...store.access(profile), purpose: profile === noticeBot ? 'notices' as const : 'personal' as const }));
+    },
     'comms.configure': ({ generation, access }) => {
       const store = db.comms(user(generation));
       if (!known(access)) throw new Error('Unknown subscription');
@@ -137,6 +152,9 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
         dispatch(store,current.operation);
         return null;
       }
+      if ((input.decision === 'edit' || input.decision === 'approve') &&
+          !mr.valid(user(generation),current,input.decision === 'edit' ? input.text : current.draft))
+        throw new Error('Invalid draft reference');
       const next = store.decide(input, target => allowed(store, target) && (input.decision !== 'approve' || recordedDestination(target)));
       if (next.operation) recover();
       changed();

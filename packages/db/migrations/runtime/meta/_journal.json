@@ -28,6 +28,7 @@
     { "idx": 23, "version": "6", "when": 1797597500000, "tag": "0023_project_slots", "breakpoints": true },
     { "idx": 24, "version": "6", "when": 1797597600000, "tag": "0024_memory_cleanup", "breakpoints": true },
     { "idx": 25, "version": "6", "when": 1797597700000, "tag": "0025_comm_threads", "breakpoints": true },
-    { "idx": 26, "version": "6", "when": 1797597800000, "tag": "0026_comm_outbox", "breakpoints": true }
+    { "idx": 26, "version": "6", "when": 1797597800000, "tag": "0026_comm_outbox", "breakpoints": true },
+    { "idx": 27, "version": "6", "when": 1797597900000, "tag": "0027_comm_origins", "breakpoints": true }
   ]
 }

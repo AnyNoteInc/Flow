@@ -2,10 +2,14 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { commDispatch, commReceipt, type CommDispatch, type CommOutcome, type CommTarget } from '@flow/shared';
-import { mattermostPage } from './mattermost.js';
+import { runId, commDispatch, commReceipt, type CommDispatch, type CommOutcome, type CommTarget } from '@flow/shared';
+import { mattermostPage, mrDestination } from './mattermost.js';
 
 export function recordedDestination(target: CommTarget) {
+  if (target.channel === 'mattermost' && target.root.startsWith('mr-')) {
+    const id = target.root.slice(3);
+    return runId.safeParse(id).success && isDeepStrictEqual(mrDestination(id,target.sender), target);
+  }
   if (target.channel === 'mattermost') return [2,3,4].some(after =>
     mattermostPage(after)?.posts.some(p => isDeepStrictEqual(p.target, target)));
   return false;

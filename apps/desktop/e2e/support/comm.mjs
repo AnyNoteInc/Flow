@@ -23,8 +23,9 @@ export async function exerciseComm(body, flags, start = launch) {
       return chat.route && { generation: chat.generation };
     });
     const accounts = () => page.evaluate(s => window.flow.comms.accounts(s), session);
-    const configure = async (channel = 'mattermost', enabled = true, allowReply = enabled) => {
-      const item = (await accounts()).find(a => a.channel === channel);
+    const configure = async (channel = 'mattermost', enabled = true, allowReply = enabled, purpose = 'personal') => {
+      const {channel: kind, connection, revision} = (await accounts()).find(a => a.channel === channel && a.purpose === purpose);
+      const item = {channel: kind, connection, revision};
       return page.evaluate(s => window.flow.comms.configure(s), { ...session, access: { ...item, enabled, allowReply } });
     };
     const refresh = (channel = 'mattermost') => page.evaluate(s => window.flow.comms.refresh(s), { ...session, channel });

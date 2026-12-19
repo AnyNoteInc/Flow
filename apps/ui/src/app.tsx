@@ -97,7 +97,7 @@ export function App() {
           {route.id === 'processes' && workflow && !test && <Suspense fallback={<p>Открываем схему…</p>}>{workflow === 'mail-digest' && params.get('template') === '1' ? <MailPage run={params.get('run')} /> :
             <WorkflowPage key={workflow + ':' + params.get('run')} id={workflow} run={params.get('run')} />}</Suspense>}
           {route.id === 'processes' && !workflow && <Suspense fallback={<p>Открываем процессы…</p>}>
-            <Processes selected={params.get('run') ?? undefined} log={params.get('tab') === 'log'}
+            <Processes key={decisions.watches.generation} selected={params.get('run') ?? undefined} log={params.get('tab') === 'log'}
               step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} />
           </Suspense>}
           {route.id === 'logs' && <Suspense fallback={<p>Открываем журнал…</p>}>

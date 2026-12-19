@@ -97,7 +97,7 @@ async function snapshot(window: BrowserWindow, url: string, signal: AbortSignal)
 function skipped(message: string): Verification { return { mode: 'skipped', message, screenshots: [] }; }
 
 export function createVerification(home: string, db: Storage, replay: boolean, status: () => Promise<ComputerUseStatus>,
-  playback: ReturnType<typeof createPlayback>, openReplay: OpenReplay) {
+  playback: ReturnType<typeof createPlayback>, openReplay: OpenReplay, owner?: () => string | undefined) {
   const withScreen = createScreenLock();
   const profiles = replayProfiles(home);
   async function available() {
@@ -109,10 +109,12 @@ export function createVerification(home: string, db: Storage, replay: boolean, s
     if (!await available()) return;
     signal.throwIfAborted();
     const thread = randomUUID();
+    const identity = owner?.();
+    if (owner && !identity) throw new Error('Missing reviewer');
     const card = db.inbox.create(run.id, {
       kind: 'computer', threadId: thread,
       action: 'Показать проверку оплаты в тестовом окне «Потока»? Будут сохранены два снимка этого окна. Личные вкладки и рабочий стол останутся закрыты.',
-    });
+    },identity);
     return { thread, card: card.id, digest: card.digest };
   };
   const verify: NonNullable<RehearsalOptions['verify']> = async (run, round, request, signal, workspace, guard) => {

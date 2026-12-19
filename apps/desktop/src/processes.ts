@@ -67,7 +67,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       source: 'codex-host', ...context(view.runId), thread: view.threadId,
     }),
   );
-  const checks = createVerification(home, db, replay, computer, playback, openReplay);
+  const checks = createVerification(home, db, replay, computer, playback, openReplay, account.owner);
   const work = rehearsal({
     home, workspace: () => db.getSettings('data').workspace, permission: checks.permission, verify: checks.verify,
     session() {
@@ -101,7 +101,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         throw error;
       }
     },
-    delivery: replay ? replayDelivery(db, checks.checkEvidence) : undefined,
+    delivery: replay ? replayDelivery(db, checks.checkEvidence, undefined, account.owner) : undefined,
     approval: async (run, result) => {
       if (!replay || !run.event.issue || !result.review || !result.proof || !result.verification) throw new Error('Missing evidence');
       const previous = db.inbox.list({ runId: run.id, status: 'returned' })[0];
@@ -110,11 +110,13 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       for (const value of [result.report, result.review, result.diff, ...result.tests, draft, result.verification.message]) {
         if (value.length > 32768 || redactor.containsSecret(value)) throw new Error('Unsafe evidence');
       }
+      const identity = account.owner();
+      if (!identity) throw new Error('Missing reviewer');
       db.inbox.create(run.id, {
         kind: 'change', project: run.event.project, issue: run.event.issue.shortId, round: result.round,
         report: result.report, review: result.review, proof: result.proof, diff: result.diff, tests: result.tests,
         verification: result.verification, draft, target: replayTarget(run.id),
-      });
+      }, identity);
     },
     decision: run => db.inbox.latest(run.id),
   });
@@ -174,7 +176,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     publish('runs.changed', event);
     if (event.status === 'waiting') {
       const [item] = db.inbox.list({ runId: event.id, status: 'pending' });
-      if (item) {
+      if (item && db.inbox.visible(item.id,account.owner())) {
         publish('inbox.new', item);
         logs.log('info', 'inbox.new', item.content.kind === 'computer' ?
           'Запрошен доступ к тестовому окну' : 'Изменение ждёт вашего решения', {
@@ -184,7 +186,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }
     } else if (['failed', 'interrupted', 'cancelled'].includes(event.status)) {
       playback.invalidate(event.id);
-      for (const item of db.inbox.expire(event.id)) publish('inbox.changed', item);
+      for (const item of db.inbox.expire(event.id)) if (db.inbox.visible(item.id,account.owner())) publish('inbox.changed', item);
     }
   });
   queue.events.on('step', ({ runId, id, status, kind }) => {
@@ -448,12 +450,19 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       await playback.release(id);
       return null;
     },
-    'inbox.drafts': () => replay ? db.deliveries.drafts() : [],
-    'inbox.preview': checks.preview,
-    'inbox.list': filter => replay ? db.inbox.list(filter) : [],
+    'inbox.drafts': () => replay ? db.deliveries.drafts(account.owner()) : [],
+    'inbox.preview': async input => {
+      const owner = account.owner(), session = account.sessionId();
+      if (!owner || !session || !db.inbox.visible(input.id,owner)) throw new Error('Unavailable');
+      const result = await checks.preview(input);
+      if (account.owner() !== owner || account.sessionId() !== session) throw new Error('Account changed');
+      return result;
+    },
+    'inbox.list': filter => replay ? db.inbox.list(filter).filter(i => db.inbox.visible(i.id,account.owner())) : [],
     'inbox.decide': async raw => {
       if (!replay || shuttingDown || !sentry) throw new Error('Unavailable workflow');
       if ('patch' in raw && redactor.containsSecret(raw.patch)) throw new Error('Sensitive text');
+      if (!db.inbox.visible(raw.id,account.owner())) throw new Error('Unavailable');
       const pending = db.inbox.get(raw.id);
       work.checkSession(pending.runId);
       if (raw.decision === 'approve') {
@@ -477,6 +486,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (raw.decision === 'edit') db.inbox.decide(raw);
       else queue.resume(pending.runId, () => db.inbox.decideAndResume(raw));
       const item = db.inbox.get(raw.id);
+      if (!db.inbox.visible(item.id,account.owner())) throw new Error('Account changed');
       publish('inbox.changed', item);
       if (pending.content.kind === 'computer') {
         logs.log('info', 'inbox.computer.' + raw.decision, raw.decision === 'approve' ?
@@ -510,7 +520,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'runs.list': () => replay ? db.runs.list() : [],
     'runs.get': id => {
       if (!replay) throw new Error('Disabled workflow');
-      const detail = { ...db.runs.detail(id), delivery: db.deliveries.read(id) };
+      const detail = { ...db.runs.detail(id), delivery: db.deliveries.read(id, account.owner()) };
       if (!detail.finishedAt) viewed.set(id, detail.controlRevision);
       return detail;
     },

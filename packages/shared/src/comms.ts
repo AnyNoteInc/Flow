@@ -110,8 +110,15 @@ export const commAccess = z.strictObject({
   ...source, revision: z.int().nonnegative(), enabled: z.boolean(), allowReply: z.boolean(),
 }).refine(a => a.enabled || !a.allowReply);
 export type CommAccess = z.infer<typeof commAccess>;
+const commAuthor = z.enum(['user','bot']);
+export const commCandidate = z.strictObject({
+  runId: id, conversation: z.strictObject({ id, status: commStatus, sender: commAuthor }).optional(),
+});
+export type CommCandidate = z.infer<typeof commCandidate>;
 export const commRequests = {
-  'comms.accounts': { args: z.tuple([z.strictObject(identity)]), result: z.array(commAccess).max(16) },
+  'comms.candidates': { args: z.tuple([z.strictObject(identity)]), result: z.array(commCandidate).max(100) },
+  'comms.compose': { args: z.tuple([z.strictObject({ ...identity, runId: id, sender: commAuthor })]), result: id },
+  'comms.accounts': { args: z.tuple([z.strictObject(identity)]), result: z.array(commAccess.safeExtend({ purpose: z.enum(['personal','notices']) })).max(16) },
   'comms.configure': { args: z.tuple([z.strictObject({ ...identity, access: commAccess })]), result: z.null() },
   'comms.refresh': { args: z.tuple([z.strictObject({ ...identity, channel: commChannel })]), result: z.null() },
   'comms.list': { args: z.tuple([commQuery]), result: commList },

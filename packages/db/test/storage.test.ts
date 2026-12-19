@@ -488,3 +488,12 @@ it('removes expired details without resurrecting a delivery, hiding active runs 
   });
   expect((await start()).runs.recent({})).toHaveLength(1);
 });
+
+it('keeps a public training example readable but isolates a legacy unowned edit', async () => {
+  const { inbox, card } = await approval();
+  const { id, version, digest } = card;
+  expect(inbox.visible(id,'a'.repeat(64))).toBe(true);
+  inbox.decide({ id, version, digest, decision: 'edit', patch: 'Личная правка' });
+  expect(inbox.visible(id,'a'.repeat(64))).toBe(false);
+  expect(inbox.visible(id)).toBe(false);
+});

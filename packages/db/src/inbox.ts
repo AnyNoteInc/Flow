@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  decision, inboxItem, inboxSnapshot, runId, type ApprovalContent, type InboxDecision, type InboxFilter, type InboxItem,
+  digest as ownerDigest, decision, inboxItem, inboxSnapshot, runId, type ApprovalContent, type InboxDecision, type InboxFilter, type InboxItem,
 } from '@flow/shared';
 import type { RunStore } from './runs.js';
 
@@ -29,15 +29,23 @@ export function createInboxStore(db: Database.Database, runs: RunStore) {
       AND (i.status!='pending' OR r.status='waiting')
       ORDER BY (i.status='pending') DESC,i.rowid DESC LIMIT 100`).all(runs.mode, status, status, id, id).map(parse);
   }
-  function create(id: string, content: ApprovalContent) {
+  function visible(id: string, owner?: string) {
+    return !!db.prepare(`SELECT 1 FROM runtime.inbox_items i JOIN runtime.runs r ON i.run_id=r.id
+      WHERE i.id=? AND r.mode=? AND (i.review_owner=? OR (i.review_owner IS NULL AND NOT EXISTS (
+        SELECT 1 FROM runtime.inbox_items legacy JOIN runtime.approvals a ON a.item_id=legacy.id
+        WHERE legacy.run_id=i.run_id AND a.decision='edit')))`)
+      .get(runId.parse(id),runs.mode,owner ?? null);
+  }
+  function create(id: string, content: ApprovalContent, owner?: string) {
     const run = runs.get(id);
     const required = content.kind === 'computer' ? 'permission' : 'approval';
     if (run.status !== 'running' || runs.activeStep(id)?.kind !== required) throw new Error('No active approval');
     const item = inboxSnapshot.parse({
       id: randomUUID(), runId: id, title: run.event.title, createdAt: new Date().toISOString(), status: 'pending', content, version: 1,
     });
-    db.prepare(`INSERT INTO runtime.inbox_items (id,run_id,title,status,created_at,content)
-      VALUES (?,?,?,?,?,?)`).run(item.id, id, item.title, item.status, Date.parse(item.createdAt), JSON.stringify(item.content));
+    db.prepare(`INSERT INTO runtime.inbox_items (id,run_id,title,status,created_at,content,review_owner)
+      VALUES (?,?,?,?,?,?,?)`).run(item.id, id, item.title, item.status, Date.parse(item.createdAt), JSON.stringify(item.content),
+        owner === undefined ? null : ownerDigest.parse(owner));
     return get(item.id);
   }
   function decide(raw: InboxDecision) {
@@ -131,5 +139,5 @@ export function createInboxStore(db: Database.Database, runs: RunStore) {
       .all(runId.parse(run), runs.mode);
     return ids.map(row => get(row.id));
   }
-  return { create, list, get, feedback, decide, decideAndResume, expire, granted, latest };
+  return { visible, create, list, get, feedback, decide, decideAndResume, expire, granted, latest };
 }

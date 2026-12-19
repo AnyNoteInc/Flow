@@ -55,3 +55,8 @@ export function mattermostPage(after: number, api: MattermostApi = sampleMatterm
   if (items.some((item, i) => item.seq !== after + i + 1)) throw new Error('Non-contiguous stream');
   return { next: after + items.length, posts: items.map(normalize), baseline: false };
 }
+
+export const noticeBot = { channel: 'mattermost', connection: 'mm-notices' } as const;
+export function mrDestination(id: string, sender: 'user' | 'bot') {
+  return { ...sender === 'user' ? mattermost : noticeBot, sender, room: 'pay-dev', root: 'mr-' + id, space: 'channel' } as const;
+}

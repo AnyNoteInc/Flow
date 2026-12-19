@@ -33,6 +33,7 @@ export function useInbox() {
   const tools = useToolCards(watches.generation)
   const mail = useMailCards(watches.generation)
   const notes = useMemoryCards(watches.generation)
+  const [loadedFor, setGeneration] = useState<number>()
   const [items, setItems] = useState<(InboxItem | PublicationCard | CommandCard)[]>([])
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(!!window.flow)
@@ -46,6 +47,7 @@ export function useInbox() {
       const token = ++itemsSeq
       Promise.all([api!.inbox.list(), api!.inbox.publications(), api!.inbox.commands()]).then(([regular, publications, commands]) => {
         if (token !== itemsSeq) return
+        setGeneration(watches.generation)
         setItems([...regular, ...publications, ...commands].sort((a, b) => b.createdAt.localeCompare(a.createdAt)))
         setFailed(false)
         setLoading(false)
@@ -61,8 +63,8 @@ export function useInbox() {
     refreshItems()
     refreshRuns()
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
-  }, [])
-  const all = [...items, ...tools, ...mail, ...conversations.cards, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  }, [watches.generation])
+  const all = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...mail, ...conversations.cards, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   return {
     conversations, watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, runs, loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
     history: all.filter(item => item.status !== 'pending' && item.status !== 'applying'),
@@ -289,8 +291,8 @@ export function Inbox({ tab, data, replay, itemId }: {
       {data.failed ? <p className="inbox-notice" role="alert">Не удалось загрузить «Входящие».</p> :
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
           tab === 'messages' ? <>
-            {replay && <Conversations key={data.conversations.generation} data={data.conversations} selected={itemId} />}
-            <Drafts memory={data.memoryDrafts} quiet={replay} />
+            {replay && <Conversations key={'conversations-' + data.conversations.generation} data={data.conversations} selected={itemId} />}
+            <Drafts key={'drafts-' + data.watches.generation} memory={data.memoryDrafts} quiet={replay} conversations={data.conversations} />
           </> : cards.length > 0 ? cards.map(item => 'comm' in item ?
             <ConversationLink key={item.id} row={item.comm}/> : 'toolRequest' in item ?
             <ToolApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> :

@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
-import { Chip } from '@flow/design-system'
+import { commHref, responseLabels, type CommData } from './comm-data'
+import { Button, Chip } from '@flow/design-system'
 import type { Delivery, MemoryProposal, RequestResult } from '@flow/shared'
 import { ArrowRight, GitBranch, MessagesSquare } from './icons'
 import './delivery.css'
 
-export function DeliveryResult({ result, runId }: { result: Delivery; runId?: string }) {
+export function DeliveryResult({ result, runId, linked }: { result: Delivery; runId?: string; linked?: boolean }) {
   const { target, commit } = result
   const branch = target.branch.slice(0, 'flow/payment-'.length + 8) + '…'
   return <section className="delivery" aria-label="Результат тестового прогона">
@@ -17,17 +18,17 @@ export function DeliveryResult({ result, runId }: { result: Delivery; runId?: st
       <code title={commit}>{commit.slice(0, 8)}</code>
     </div>
     {result.stage === 'draft' && <>
-      <h4><MessagesSquare size={19} />Черновик в Mattermost · #{target.channel}</h4>
+      <h4><MessagesSquare size={19} />Исходный черновик в Mattermost · #{target.channel}</h4>
       <pre tabIndex={0} aria-label="Текст черновика">{result.text}</pre>
       <div className="delivery-meta">
-        <span>Сообщение не отправлено</span>
+        <span>{runId && !linked ? 'Сообщение не отправлено' : 'Решение об отправке принимается отдельно в «Сообщениях»'}</span>
         {runId && <a href={'#/processes?run=' + runId}>Открыть прогон <ArrowRight size={16} /></a>}
       </div>
     </>}
   </section>
 }
 
-export function Drafts({ memory = [], quiet }: { memory?: MemoryProposal[]; quiet?: boolean }) {
+export function Drafts({ memory = [], quiet, conversations }: { memory?: MemoryProposal[]; quiet?: boolean; conversations?: CommData }) {
   const [items, setItems] = useState<RequestResult<'inbox.drafts'>>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -56,5 +57,36 @@ export function Drafts({ memory = [], quiet }: { memory?: MemoryProposal[]; quie
     <h3>Черновик MR · {'key' in proposal.scope && proposal.scope.key}</h3>
     <code>.flow/memory.md</code><p>+ {proposal.text}</p><Chip>Не отправлен</Chip>
   </article>)}{items.map(({ result, runId }) =>
-    <DeliveryResult key={runId} result={result} runId={runId} />)}</div>
+    <section key={runId}><DeliveryResult result={result} runId={runId} linked={!!conversations?.candidates?.find(c => c.runId === runId)?.conversation} />
+      {conversations && <PrepareReply runId={runId} data={conversations}/>}</section>)}</div>
+}
+
+function PrepareReply({ runId, data }: { runId: string; data: CommData }) {
+  const [busy, wait] = useState(false)
+  const [error, fail] = useState(false)
+  const { generation, candidates, accounts } = data
+  const candidate = candidates?.find(c => c.runId === runId)
+  if (!candidate || generation === undefined) return null
+  if (candidate.conversation) return <a href={commHref(candidate.conversation.id)} className="mr-reply-link">
+    {candidate.conversation.sender === 'bot' ? 'Бот проекта' : 'Личный ответ'} · {responseLabels[candidate.conversation.status]} · Открыть беседу <ArrowRight size={16}/></a>
+  async function prepare(sender: 'user' | 'bot') {
+    const access = accounts.find(a => a.channel === 'mattermost' && a.purpose === (sender === 'user' ? 'personal' : 'notices'))
+    if (!access || generation === undefined || busy) return
+    fail(false); wait(true)
+    try {
+      const { channel, connection, revision } = access
+      if (!access.enabled) await window.flow!.comms.configure({ generation, access: { channel, connection, revision, enabled: true, allowReply: true } })
+      const id = await window.flow!.comms.compose({ generation, runId, sender })
+      location.hash = commHref(id)
+    } catch { fail(true) } finally { wait(false) }
+  }
+  const enabled = (type: 'personal' | 'notices') => accounts.some(a => a.channel === 'mattermost' && a.purpose === type && a.enabled)
+  return <section className="mr-prepare">
+    <p>Выберите отправителя. Для отправки понадобится отдельное одобрение.</p>
+    <Button variant="tonal" disabled={busy} onClick={() => prepare('user')}>
+      {enabled('personal') ? 'Подготовить личный ответ' : 'Подключить Mattermost и подготовить ответ'}</Button>
+    <Button disabled={busy} onClick={() => prepare('bot')}>
+      {enabled('notices') ? 'Подготовить уведомление от бота' : 'Включить бота и подготовить уведомление'}</Button>
+    {error && <p role="alert">Не удалось подготовить ответ. Проверьте результат прогона и подключение.</p>}
+  </section>
 }

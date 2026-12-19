@@ -6,7 +6,7 @@ import type { RehearsalOptions } from '@flow/engine';
 import type { InboxItem } from '@flow/shared';
 
 export function replayDelivery(db: Storage, checkEvidence: (item: InboxItem) => Promise<void>,
-  transport: RecordedGitLab = recordedGitLab): NonNullable<RehearsalOptions['delivery']> {
+  transport: RecordedGitLab = recordedGitLab, owner?: () => string | undefined): NonNullable<RehearsalOptions['delivery']> {
   const client = gitlabClient(transport);
   return {
     async publish(run, work, tree, digest, signal, guard) {
@@ -39,10 +39,12 @@ export function replayDelivery(db: Storage, checkEvidence: (item: InboxItem) => 
     },
     draft(run, digest) {
       const proof = db.deliveries.approved(run.id);
+      const identity = owner?.();
+      if (owner && !identity) throw new Error('Missing draft owner');
       const result = db.deliveries.once(run.id, digest, 'draft', prior => {
         if (prior?.stage !== 'mr') throw new Error('MR required');
         return { ...prior, stage: 'draft', text: mattermostDraft(proof.content.draft, prior.mr) };
-      });
+      }, identity);
       return 'Подготовлен черновик для #' + result.target.channel + '. Сообщение не отправлено.';
     },
   };

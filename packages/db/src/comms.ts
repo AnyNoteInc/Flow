@@ -2,7 +2,7 @@ import { communicationOutbox } from './comm-outbox.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  commDecision, type CommDecision, commAccess, type CommAccess, commAnalysis, type CommAnalysis, commBatch, commChannel, commDetail, commList, commPost, commQuery, commRow, commThreadKey,
+  commText, commDecision, type CommDecision, commAccess, type CommAccess, commAnalysis, type CommAnalysis, commBatch, commChannel, commDetail, commList, commPost, commQuery, commRow, commThreadKey,
   digest, needsReply, referenceName, runId,
   type CommBatch, type CommChannel, type CommDetail, type CommPost, type CommQuery, type ExecutionMode,
 } from '@flow/shared';
@@ -214,6 +214,28 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       return saved;
     }).immediate();
   }
+  function origin(run: string, step: string) {
+    const row = db.prepare<[string,string],{ thread_id: string }>(
+      'SELECT thread_id FROM runtime.comm_origins WHERE run_id=? AND step=?').get(runId.parse(run),referenceName.parse(step));
+    if (row) return read(thread(row.thread_id));
+  }
+  function propose(run: string, step: string, raw: CommPost, text: string, now = Date.now()) {
+    const post = commPost.parse(raw);
+    const draft = commText.parse(text);
+    if (post.self || post.kind !== 'service' || !access(post.target).enabled) throw new Error('Not a request');
+    return db.transaction(() => {
+      const existing = origin(run,step);
+      if (existing) {
+        if (keyFor(post) !== keyFor(existing.posts[0]!)) throw new Error('Sender changed');
+        return existing;
+      }
+      const id = put(post,true,now);
+      if (!id) throw new Error('Duplicate request');
+      db.prepare('INSERT INTO runtime.comm_origins(thread_id,run_id,step) VALUES(?,?,?)').run(id,run,step);
+      set(thread(id), { status: 'draft', draft, runId: run },now);
+      return read(thread(id));
+    }).immediate();
+  }
   function nextAnalysis(permitted: Readable) {
     const rows = db.prepare<[string,string], Thread>(select + " AND json_extract(comm_state,'$.status')='analyzing' ORDER BY updated_at,rowid");
     for (const row of rows.iterate(owner,mode)) {
@@ -258,6 +280,6 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       access, get: id => read(thread(id)), update: (id, state, now) => set(thread(id), state, now),
       echo: (post, now) => { put(commPost.parse(post), false, now); },
     }),
-    access, configure, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
+    access, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
   };
 }

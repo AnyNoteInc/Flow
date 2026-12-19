@@ -35,3 +35,7 @@
 .decision-target { font: var(--body-medium); color: var(--secondary); }
 .decision-target summary { cursor: pointer; }
 .decision-target code { display: block; margin-block: 8px; user-select: text; }
+
+.mr-prepare, .mr-reply-link { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 12px 0 18px; }
+.mr-prepare p { flex-basis: 100%; color: var(--secondary); font: var(--body-medium); }
+.mr-reply-link { color: var(--accent-text); font: var(--label-large); }

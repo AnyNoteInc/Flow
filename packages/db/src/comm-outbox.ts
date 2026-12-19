@@ -31,11 +31,11 @@ export function communicationOutbox(db: Database.Database, owner: string, mode: 
     const job = commDispatch.parse({ operation, digest: row.digest, target: item.target, text: item.draft });
     return { row, item, job, revision };
   }
-  function claim(operation: string, permitted: (job: CommDispatch) => boolean, now = Date.now()) {
+  function claim(operation: string, permitted: (job: CommDispatch, item: CommDetail) => boolean, now = Date.now()) {
     return db.transaction(() => {
       const { row, item, job, revision } = entry(operation);
       const access = auth.access(item.target);
-      if (!access.enabled || !permitted(job)) return;
+      if (!access.enabled || !permitted(job, item)) return;
       if (row.state !== 'pending') return { action: 'lookup', job } as const;
       const latest = auth.get(item.id);
       const valid = access.allowReply && access.revision === revision && latest.status === 'queued' &&
@@ -66,7 +66,8 @@ export function communicationOutbox(db: Database.Database, owner: string, mode: 
       if (changed.changes !== 1) throw new Error('Stale outcome');
       if (receipt) auth.echo({ target: job.target, operation, externalId: receipt.message, at: receipt.at,
         author: job.target.channel === 'mattermost' && job.target.sender === 'bot' ? 'Бот проекта' : 'Вы',
-        actor: 'me', text: job.text, subject: item.subject, self: true, revision: 1, kind: 'message' },now);
+        actor: job.target.channel === 'mattermost' && job.target.sender === 'bot' ? 'flow-bot' : 'me',
+        text: job.text, subject: item.subject, self: true, revision: 1, kind: 'message' },now);
       if (latest.operation === operation && latest.approvedDigest === job.digest &&
           (latest.status === 'queued' || latest.status === 'unknown') && (status !== 'unknown' || latest.status !== status)) {
         if ((latest.previous || latest.posts.findLast(p => !p.self)?.kind === 'deleted') && status !== 'unknown') {

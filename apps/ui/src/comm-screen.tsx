@@ -30,7 +30,8 @@ function ConnectionButton({ generation, access }: { generation: number; access: 
     if (busy) return
     wait(true); fail(false)
     try {
-      if (!access.enabled) await window.flow!.comms.configure({ generation, access: { ...access, enabled: true, allowReply: true } })
+      if (!access.enabled) await window.flow!.comms.configure({ generation, access: {
+        channel: access.channel, connection: access.connection, revision: access.revision, enabled: true, allowReply: true } })
       await window.flow!.comms.refresh({ generation, channel: access.channel })
     } catch { fail(true) } finally { wait(false) }
   }
@@ -64,6 +65,7 @@ function MessageDecision({ item, generation, allowReply }: { item: CommDetail; g
         <span>{responseLabels[item.status]}</span>{pending && item.urgent && <strong>Срочно</strong>}</div>
       <h2>{item.subject}</h2>
       <p>{destination(item.target)}</p>
+      {item.runId && <a href={'#/processes?run=' + item.runId}>Открыть связанный прогон</a>}
     </header>
     <ol aria-label="Переписка">{item.posts.map(post =>
       <li key={post.externalId} data-own={post.self}>
@@ -80,6 +82,8 @@ function MessageDecision({ item, generation, allowReply }: { item: CommDetail; g
       {!!text && !valid && <p role="alert">Проверьте пробелы по краям и уберите конфиденциальные данные.</p>}
       {item.analysis && <details><summary>Почему так</summary><p>{item.analysis.reason}</p>
         {item.analysis.workflow === 'sentry-fix' && <p>Связанный процесс · Исправление ошибки Sentry</p>}</details>}
+      {item.target.channel === 'mattermost' && item.target.root.startsWith('mr-') &&
+        <p>Сохраните проверенную ссылку на MR в тексте сообщения.</p>}
       {!allowReply && <p>Доступно только чтение. Для отправки включите ответы.</p>}
       <footer>
         {dirty || !item.draft ? <Button variant="primary" disabled={busy || !valid} onClick={() => decide('edit')}>
@@ -130,7 +134,7 @@ export function Conversations({ data, selected }: { data: CommData; selected?: s
   const current = selected ? rows.find(r => r.id === selected) : rows.find(r => r.status === 'draft') ?? rows[0]
   return <section className="comm-workspace" aria-label="Связь">
     <header><span><MessagesSquare size={22}/>Учебные каналы</span>
-      {data.accounts.map(access => <ConnectionButton key={access.connection} generation={data.generation!} access={access}/>)}</header>
+      {data.accounts.filter(access => access.purpose === 'personal').map(access => <ConnectionButton key={access.connection} generation={data.generation!} access={access}/>)}</header>
     {rows.length ? <div className="comm-layout">
       <nav aria-label="Беседы">{rows.map(row => <a key={row.id} href={commHref(row.id)}
         aria-current={current?.id === row.id ? 'page' : undefined}>
