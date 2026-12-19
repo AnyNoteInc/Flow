@@ -12,6 +12,7 @@ export type TeamPublicationRow = {
   version: VersionedWorkflow; card: { id: string; digest: string }; action: 'publish' | 'unpublish';
   stage: PublicationStage; engineId: string | null; deviceId: string; owner: string; applied: GraphRevision | null;
 };
+export type TeamRun = { runId: string; workflowId: string; revision: number; engineId: string };
 type PublicationRow = {
   revision: number; digest: string; card_id: string; card_digest: string; action: 'publish' | 'unpublish';
   graph: string; stage: PublicationStage; engine_id: string | null; device_id: string; owner_user_id: string;
@@ -62,6 +63,20 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
       applied_digest = CASE excluded.stage WHEN 'applied' THEN excluded.applied_digest ELSE team_publications.applied_digest END`);
   const interrupted = db.prepare<[number]>("UPDATE team_publications SET stage = 'failed', updated_at = ? WHERE stage = 'applying'");
   const listPublications = db.prepare<[], { workflow_id: string }>('SELECT workflow_id FROM team_publications ORDER BY workflow_id');
+  const addRun = db.prepare<[string, string, number, string, number]>(
+    'INSERT INTO team_runs (run_id, workflow_id, revision, engine_id, created_at) VALUES (?, ?, ?, ?, ?)');
+  const getRun = db.prepare<[string], { workflow_id: string; revision: number; engine_id: string; execution_id: string | null;
+    status: 'started' | 'failed'; created_at: number }>(
+    'SELECT workflow_id, revision, engine_id, execution_id, status, created_at FROM team_runs WHERE run_id = ?');
+  const bindRun = db.prepare<[string, string, string]>(
+    "UPDATE team_runs SET execution_id = ? WHERE run_id = ? AND status = 'started' AND (execution_id IS NULL OR execution_id = ?)");
+  const failRun = db.prepare<[string]>("UPDATE team_runs SET status = 'failed' WHERE run_id = ?");
+  const pruneRuns = db.prepare<[number]>('DELETE FROM team_runs WHERE created_at < ?');
+  const claimStep = db.prepare<[string, string, number]>(`INSERT INTO team_run_steps (run_id, node_id, state, updated_at) VALUES (?, ?, 'running', ?)
+    ON CONFLICT (run_id, node_id) DO UPDATE SET state = 'running', updated_at = excluded.updated_at WHERE team_run_steps.state = 'failed'`);
+  const finishStep = db.prepare<[string, number, string, string]>(
+    "UPDATE team_run_steps SET state = ?, updated_at = ? WHERE run_id = ? AND node_id = ? AND state = 'running'");
+  const resetSteps = db.prepare<[number]>("UPDATE team_run_steps SET state = 'failed', updated_at = ? WHERE state = 'running'");
 
   function row(id: string): TeamPublicationRow | undefined {
     const found = getPublication.get(id);
@@ -121,8 +136,28 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
     },
     /** The last copy applied to n8n, whatever happened to later attempts. */
     current: (id: string): GraphRevision | null => row(id)?.applied ?? null,
+    /** A run the core dispatched into the applied copy of a workflow. */
+    addRun(input: TeamRun) {
+      addRun.run(input.runId, input.workflowId, input.revision, input.engineId, now());
+    },
+    run(runId: string): TeamRun & { executionId: string | null; status: 'started' | 'failed'; createdAt: number } | undefined {
+      const found = getRun.get(runId);
+      return found && { runId, workflowId: found.workflow_id, revision: found.revision, engineId: found.engine_id,
+        executionId: found.execution_id, status: found.status, createdAt: found.created_at };
+    },
+    /** A run whose start failed can never be bound to an execution. */
+    failRun: (runId: string) => { failRun.run(runId); },
+    /** Forgets runs older than the engine keeps executions; their steps go with them. */
+    pruneRuns: (olderThanMs: number) => pruneRuns.run(now() - olderThanMs).changes,
+    /** Claims a step for one thread; a step that failed may run again, a running or finished one may not. */
+    claimStep: (runId: string, nodeId: string) => claimStep.run(runId, nodeId, now()).changes === 1,
+    finishStep: (runId: string, nodeId: string, state: 'done' | 'failed') => { finishStep.run(state, now(), runId, nodeId); },
+    /** The first execution that reports for a run owns it; any other is refused. */
+    bindRun: (runId: string, executionId: string) => bindRun.run(executionId, runId, executionId).changes === 1,
     /** After a crash an attempt in progress is unknown: mark it failed so it can be retried. */
     recover: () => interrupted.run(now()).changes,
+    /** After a crash a running step has no thread any more: it may be retried. */
+    recoverSteps: () => resetSteps.run(now()).changes,
     close() { db.close(); },
   };
 }

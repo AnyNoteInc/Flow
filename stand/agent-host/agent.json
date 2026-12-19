@@ -1,0 +1,13 @@
+{
+  "hostId": "stand-agent",
+  "listen": {
+    "host": "0.0.0.0",
+    "port": 8790
+  },
+  "slots": 1,
+  "computerUse": false,
+  "mode": "replay",
+  "token": "${secret:agent-host}",
+  "leaseMinutes": 15,
+  "insecureInternal": true
+}

@@ -135,3 +135,34 @@ it('binds a communication step without accepting a recipient, author or message 
   await expect(resume({runId,recipient:'other'})).rejects.toThrow();
   await expect(node.execute.call(ctx('draft'))).rejects.toThrow();
 });
+
+it('on a team worker reaches the team core named by the environment with the token from its file', async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const folder = mkdtempSync(join(tmpdir(), 'flow-nodes-'));
+  try {
+    writeFileSync(join(folder, 'node-bridge'), 'c'.repeat(48) + '\n');
+    vi.stubGlobal('__flowBridge', undefined);
+    vi.stubEnv('FLOW_TEAM_BRIDGE', 'http://team-server:8789');
+    vi.stubEnv('FLOW_TEAM_BRIDGE_TOKEN_FILE', join(folder, 'node-bridge'));
+    const ctx = { ...context('agent'), getNode: () => ({ id: 'analyst' }) } as unknown as IExecuteFunctions;
+    expect(await new FlowStep().execute.call(ctx)).toEqual([[{ json: { runId, outcome: 'next' } }], [], []]);
+    const [url, init] = request.mock.calls[0]!;
+    expect(url).toBe('http://team-server:8789/v1/step');
+    expect(init).toMatchObject({ headers: { 'x-flow-node': 'c'.repeat(48) } });
+    expect(JSON.parse(String(init!.body))).toEqual({ runId, executionId: '12', kind: 'agent', nodeId: 'analyst' });
+    vi.stubEnv('FLOW_TEAM_BRIDGE', 'http://10.213.0.10:8789');
+    expect(await new FlowStep().execute.call(ctx)).toEqual([[{ json: { runId, outcome: 'next' } }], [], []]);
+    expect(request.mock.calls[1]![0]).toBe('http://10.213.0.10:8789/v1/step');
+    vi.stubEnv('FLOW_TEAM_BRIDGE', 'http://team-server:8789/elsewhere');
+    await expect(new FlowStep().execute.call(ctx)).rejects.toThrow('Missing Flow bridge');
+    vi.stubEnv('FLOW_TEAM_BRIDGE', 'http://team-server:8789');
+    writeFileSync(join(folder, 'node-bridge'), 'short');
+    await expect(new FlowStep().execute.call(ctx)).rejects.toThrow('Missing Flow bridge');
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(folder, { recursive: true, force: true });
+  }
+});

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { secretRef } from './files.ts';
 import { decision, executionId, inboxItem, runId, runSummary, slotCount } from './ipc.ts';
 import { routedEvent } from './routing.ts';
-import { graphRevision, projectName, sourceKind, versionedWorkflow } from './workflows.ts';
+import { graphRevision, plainInstruction, projectName, referenceName, sourceKind, versionedWorkflow } from './workflows.ts';
 
 // Team mode (S5-01): a headless team core, n8n in queue mode, a relay and agent hosts.
 // These are wire schemas only. Each side validates what it receives.
@@ -15,6 +15,8 @@ const timestamp = z.iso.datetime({ offset: true });
 const counter = z.int().nonnegative();
 const label = z.string().trim().min(1).max(128);
 const semver = z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,32})?$/);
+const listenHost = z.union([z.literal('127.0.0.1'), z.literal('0.0.0.0'), z.literal('::')]);
+const port = z.int().min(0).max(65535);
 
 export const deploymentMode = z.enum(['solo', 'team']);
 
@@ -98,7 +100,7 @@ export const relayAck = z.strictObject({ protocol: z.literal(teamProtocolVersion
 /** Read by apps/relay at start. Tokens and signing keys are references, never values. */
 export const relayConfig = z.strictObject({
   // TODO(open-question-8): the address and certificates on the real server.
-  listen: z.strictObject({ host: z.union([z.literal('127.0.0.1'), z.literal('0.0.0.0'), z.literal('::')]), port: z.int().min(0).max(65535) }), // 0 picks a free port (tests)
+  listen: z.strictObject({ host: listenHost, port }), // 0 picks a free port (tests)
   tls: z.strictObject({ cert: z.string().min(1).max(4096), key: z.string().min(1).max(4096) }).nullable(),
   sources: z.array(relaySourceConfig).min(1).max(3).refine(list => new Set(list.map(item => item.source)).size === list.length, 'Duplicate source'),
   consumers: z.array(z.strictObject({ consumer: relayConsumer, token: secretRef })).min(1).max(256)
@@ -148,12 +150,18 @@ export const agentHostHello = z.strictObject({
 export const agentLease = z.strictObject({
   leaseId: uuid, hostId: agentHostId, runId, executionId, slot: counter, screen: z.boolean(), expiresAt: timestamp,
 });
+/** The team core asks for a slot per run; the screen only for computer use, one run at a time. */
+export const agentLeaseRequest = z.strictObject({ protocol: z.literal(teamProtocolVersion), runId, executionId, screen: z.boolean() });
+export const agentRole = z.enum(['analyst', 'developer', 'reviewer']);
 // Paths, roles, prompts and secrets are resolved by the team core, as with the local node bridge.
+// The host gets the resolved prompt and input as data; it never reads workflow files.
 export const agentTask = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('worktree.prepare'), taskId: uuid, lease: agentLease, repository: label, base: label }),
   z.strictObject({ kind: z.literal('worktree.remove'), taskId: uuid, lease: agentLease }),
-  z.strictObject({ kind: z.literal('thread.start'), taskId: uuid, lease: agentLease, role: agentHostId, step: label }),
-  z.strictObject({ kind: z.literal('thread.interrupt'), taskId: uuid, lease: agentLease, threadId: uuid }),
+  z.strictObject({ kind: z.literal('thread.start'), taskId: uuid, lease: agentLease, role: agentRole, step: label,
+    model: referenceName, prompt: plainInstruction, input: plainInstruction }),
+  /** target is the taskId of the thread.start to stop: the Codex thread id is known only at the end. */
+  z.strictObject({ kind: z.literal('thread.interrupt'), taskId: uuid, lease: agentLease, target: uuid }),
 ]);
 export const agentTaskResult = z.strictObject({
   taskId: uuid, leaseId: uuid, outcome: z.enum(['done', 'failed', 'interrupted', 'expired']),
@@ -162,6 +170,30 @@ export const agentTaskResult = z.strictObject({
 export const agentHostStatus = z.strictObject({
   hostId: agentHostId, online: z.boolean(), slots: usage, screen: runId.nullable(), seenAt: timestamp,
 });
+/** Read by apps/agent-host at start. The token is a reference to the secret shared with the team core. */
+export const agentHostConfig = z.strictObject({
+  hostId: agentHostId,
+  // TODO(open-question-8): TLS between the team core and agent machines on the real server.
+  listen: z.strictObject({ host: listenHost, port }),
+  slots: slotCount,
+  computerUse: z.boolean(),
+  // TODO(open-question-2): live mode with the service account once code may leave for Codex.
+  mode: z.enum(['live', 'replay']),
+  token: secretRef,
+  leaseMinutes: z.int().min(1).max(240),
+  /** Plain HTTP beyond loopback only on a network that is declared internal (the stand). */
+  insecureInternal: z.literal(true).optional(),
+}).refine(config => config.listen.host === '127.0.0.1' || config.insecureInternal,
+  'Without TLS the agent host listens on loopback only, unless the network is declared internal');
+/** Agent hosts and the node bridge are reached only over the server's internal network. */
+export const internalOrigin = z.string().max(256).refine(value => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password &&
+    url.pathname === '/' && !url.search && !url.hash && value === url.origin;
+}, 'Expected an origin');
+export type AgentHostConfig = z.infer<typeof agentHostConfig>;
+export type AgentLeaseRequest = z.infer<typeof agentLeaseRequest>;
 export type AgentHostHello = z.infer<typeof agentHostHello>;
 export type AgentLease = z.infer<typeof agentLease>;
 export type AgentTask = z.infer<typeof agentTask>;
@@ -203,10 +235,21 @@ export type TeamPublicationResult = z.infer<typeof teamPublicationResult>;
 /** Read by apps/team-server at start. Keys are references, never values. */
 export const teamServerConfig = z.strictObject({
   // TODO(open-question-8): the address and certificates on the real server.
-  listen: z.strictObject({ host: z.union([z.literal('127.0.0.1'), z.literal('0.0.0.0'), z.literal('::')]), port: z.int().min(0).max(65535) }),
+  listen: z.strictObject({ host: listenHost, port }),
   tls: z.strictObject({ cert: z.string().min(1).max(4096), key: z.string().min(1).max(4096) }).nullable(),
   /** n8n in queue mode on the server's internal network, reached only through its public API. */
   n8n: z.strictObject({ origin: z.string().max(256), apiKey: secretRef }),
   enrollmentHours: z.int().min(1).max(168),
+  /** Flow nodes on the n8n workers call the core here, over the internal network only. */
+  // TODO(open-question-8): TLS for the bridge and agent hosts. Until then plain HTTP is allowed
+  // on loopback, or on an address the operator declares internal (insecureInternal).
+  bridge: z.strictObject({ host: z.union([z.literal('127.0.0.1'), z.ipv4()]), port: z.int().min(1).max(65535), token: secretRef,
+    insecureInternal: z.literal(true).optional() })
+    .refine(bridge => bridge.host === '127.0.0.1' || bridge.insecureInternal, 'Plain HTTP beyond loopback needs an internal network')
+    .refine(bridge => bridge.host !== '0.0.0.0', 'Bind the bridge to the internal address').optional(),
+  agentHosts: z.array(z.strictObject({ id: agentHostId, origin: internalOrigin, token: secretRef, insecureInternal: z.literal(true).optional() })
+    .refine(host => host.origin.startsWith('https:') || /^http:\/\/127\.0\.0\.1(?::\d+)?$/.test(host.origin) || host.insecureInternal,
+      'Plain HTTP to an agent host needs an internal network')).max(16)
+    .refine(hosts => new Set(hosts.map(host => host.id)).size === hosts.length, 'Duplicate agent host').optional(),
 }).refine(config => config.tls !== null || config.listen.host === '127.0.0.1', 'Without TLS the team server listens on loopback only');
 export type TeamServerConfig = z.infer<typeof teamServerConfig>;

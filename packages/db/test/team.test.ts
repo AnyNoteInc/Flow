@@ -67,3 +67,37 @@ it('keeps one publication per workflow and reports only an applied copy as curre
   store = open();
   expect(store.server).toBe(server);
 });
+
+it('binds a dispatched run to the first execution that reports for it', () => {
+  const { device } = store.enroll(store.issueCode(user, 24), 'Desk')!;
+  const graph = { ...summaryGraph('team-agent', 'billing', 'billing'), deployment: 'team' as const };
+  const card = { id: '0b0f6c4e-2a7e-4f43-8f5e-7f3f0c9d1a23', digest: 'b'.repeat(64) };
+  store.savePublication({ version: { revision: 1, digest: 'a'.repeat(64), graph }, card, action: 'publish', stage: 'applied',
+    engineId: 'n8n-1', deviceId: device.id, owner: user.id });
+  const runId = '5d9b0c1e-7f1a-4b6e-9c2d-3e4f5a6b7c8d';
+  store.addRun({ runId, workflowId: 'team-agent', revision: 1, engineId: 'n8n-1' });
+  expect(() => store.addRun({ runId, workflowId: 'team-agent', revision: 1, engineId: 'n8n-1' })).toThrow();
+  expect(() => store.addRun({ runId: 'a6b7c8d9-0000-4000-8000-000000000000', workflowId: 'missing', revision: 1, engineId: 'x' })).toThrow();
+  expect(store.run(runId)).toEqual({ runId, workflowId: 'team-agent', revision: 1, engineId: 'n8n-1', executionId: null, status: 'started', createdAt: clock });
+  expect(store.bindRun(runId, '41')).toBe(true);
+  expect(store.bindRun(runId, '41')).toBe(true);
+  expect(store.bindRun(runId, '42')).toBe(false);
+  expect(store.run(runId)?.executionId).toBe('41');
+  expect(store.run('00000000-0000-4000-8000-000000000000')).toBeUndefined();
+  expect(store.claimStep(runId, 'summary')).toBe(true);
+  expect(store.claimStep(runId, 'summary')).toBe(false);
+  store.finishStep(runId, 'summary', 'failed');
+  expect(store.claimStep(runId, 'summary')).toBe(true);
+  expect(store.recoverSteps()).toBe(1);
+  expect(store.claimStep(runId, 'summary')).toBe(true);
+  store.finishStep(runId, 'summary', 'done');
+  expect(store.claimStep(runId, 'summary')).toBe(false);
+  const failed = 'b6c7d8e9-0000-4000-8000-000000000001';
+  store.addRun({ runId: failed, workflowId: 'team-agent', revision: 1, engineId: 'n8n-1' });
+  store.failRun(failed);
+  expect(store.bindRun(failed, '50')).toBe(false);
+  expect(store.run(failed)).toMatchObject({ status: 'failed', executionId: null });
+  clock += 8 * 86_400_000;
+  expect(store.pruneRuns(7 * 86_400_000)).toBe(2);
+  expect(store.run(runId)).toBeUndefined();
+});

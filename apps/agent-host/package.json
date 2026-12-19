@@ -1,0 +1,38 @@
+{
+  "name": "@flow/agent-host",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "lint": "eslint src test",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "vitest run",
+    "bundle": "node scripts/bundle.mjs"
+  },
+  "dependencies": {
+    "@flow/codex-client": "workspace:*",
+    "@flow/config": "workspace:*",
+    "@flow/logging": "workspace:*",
+    "@flow/shared": "workspace:*",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@flow/eslint-config": "workspace:*",
+    "@flow/tsconfig": "workspace:*",
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "eslint": "10.17.0",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  },
+  "bin": {
+    "flow-agent-host": "./dist/cli.js"
+  }
+}

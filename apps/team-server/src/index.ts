@@ -1,15 +1,21 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileSecrets } from '@flow/config';
-import { openTeamStore } from '@flow/db';
+import { openTeamStore, type TeamStore } from '@flow/db';
 import { n8nEngine, remoteN8n } from '@flow/engine';
 import { createRedactor, createSessionLogger } from '@flow/logging';
-import { teamServerConfig } from '@flow/shared';
+import { teamServerConfig, type TeamServerConfig } from '@flow/shared';
+import { agentPool } from './agents.js';
+import { startNodeBridge } from './bridge.js';
 import { publications } from './publications.js';
-import { startTeamServer } from './server.js';
+import { runRetentionMs, teamRuns } from './runs.js';
+import { startTeamServer, type TeamLogger } from './server.js';
 
 export { startTeamServer, type TeamServer, type TeamLogger } from './server.js';
 export { publications, PublicationError, type Publications } from './publications.js';
+export { agentPool, type AgentPool, type AgentHostEndpoint } from './agents.js';
+export { teamRuns, StepError, type TeamRuns } from './runs.js';
+export { startNodeBridge } from './bridge.js';
 
 export const serverVersion = '0.1.0';
 const required = (env: NodeJS.ProcessEnv, name: string) => {
@@ -27,6 +33,23 @@ async function prepare(env: NodeJS.ProcessEnv) {
 async function readConfig(env: NodeJS.ProcessEnv) {
   return teamServerConfig.parse(JSON.parse(await readFile(required(env, 'FLOW_TEAM_CONFIG'), 'utf8')));
 }
+/** n8n and agent machines with their secrets resolved; values only ever go to the redactor. */
+async function connect(env: NodeJS.ProcessEnv, config: TeamServerConfig, store: TeamStore, logger: TeamLogger, protect: (value: string) => void) {
+  const secrets = fileSecrets(required(env, 'FLOW_SECRETS'));
+  const apiKey = await secrets.resolve(config.n8n.apiKey);
+  protect(apiKey);
+  const api = remoteN8n({ origin: config.n8n.origin, apiKey });
+  const hosts = await Promise.all((config.agentHosts ?? []).map(async host => {
+    const token = await secrets.resolve(host.token);
+    protect(token);
+    return { id: host.id, origin: host.origin, token };
+  }));
+  const runs = teamRuns({ store, api, origin: config.n8n.origin, agents: agentPool(hosts, logger), logger });
+  const bridgeToken = config.bridge && await secrets.resolve(config.bridge.token);
+  if (bridgeToken !== undefined && bridgeToken.length < 32) throw new Error('The node bridge token is too short');
+  if (bridgeToken) protect(bridgeToken);
+  return { api, runs, bridgeToken };
+}
 
 /**
  * Entry point of the team core. FLOW_HOME, FLOW_TEAM_CONFIG (JSON), FLOW_SECRETS (folder
@@ -38,23 +61,28 @@ export async function main(env = process.env) {
   const redactor = createRedactor();
   const logger = createSessionLogger(home, { redactor });
   let server;
+  let bridge: Awaited<ReturnType<typeof startNodeBridge>> | undefined;
   try {
-    const apiKey = await fileSecrets(required(env, 'FLOW_SECRETS')).resolve(config.n8n.apiKey);
-    redactor.protect(apiKey);
+    const { api, runs, bridgeToken } = await connect(env, config, store, logger, value => redactor.protect(value));
     const recovered = store.recover();
+    store.recoverSteps();
+    store.pruneRuns(runRetentionMs);
     if (recovered) logger.log('warn', 'team.publish.interrupted', 'Незавершённые публикации помечены как неудачные', { source: 'team-server', data: { count: recovered } });
-    const engine = n8nEngine(remoteN8n({ origin: config.n8n.origin, apiKey }));
-    server = await startTeamServer({ config, store, logger, version: serverVersion, publications: publications({ store, engine, home }) });
+    server = await startTeamServer({ config, store, logger, version: serverVersion, publications: publications({ store, engine: n8nEngine(api), home }) });
+    if (config.bridge && bridgeToken) bridge = await startNodeBridge({ host: config.bridge.host, port: config.bridge.port, token: bridgeToken, runs, logger });
   } catch (error) {
+    await server?.close();
     store.close();
     await logger.close();
     throw error;
   }
-  logger.log('info', 'team.ready', 'Сервер команды принимает запросы', { source: 'team-server', data: { port: server.port } });
+  logger.log('info', 'team.ready', 'Сервер команды принимает запросы', { source: 'team-server',
+    data: { port: server.port, bridge: bridge?.port ?? null, agentHosts: config.agentHosts?.length ?? 0 } });
   let stopping = false;
   const stop = async () => {
     if (stopping) return;
     stopping = true;
+    await bridge?.close();
     await server.close();
     store.close();
     await logger.close();
@@ -68,10 +96,19 @@ export async function main(env = process.env) {
  * Administrator commands. They run as the same application on the same team.db, one at a time.
  * A code is printed once and stored only as a hash; the same name keeps the same user.
  */
-export async function admin(env: NodeJS.ProcessEnv, command: 'enroll-code' | 'devices' | 'revoke' | 'revoke-codes', argument: string) {
+export async function admin(env: NodeJS.ProcessEnv, command: 'enroll-code' | 'devices' | 'revoke' | 'revoke-codes' | 'run', argument: string) {
   const config = await readConfig(env);
   const { store } = await prepare(env);
   try {
+    if (command === 'run') {
+      // The administrator's start of a run is audited in the server's own log.
+      const redactor = createRedactor();
+      const logger = createSessionLogger(required(env, 'FLOW_HOME'), { redactor });
+      try {
+        const { runs } = await connect(env, config, store, logger, value => redactor.protect(value));
+        return JSON.stringify(await runs.dispatch(argument));
+      } finally { await logger.close(); }
+    }
     if (command === 'enroll-code') return store.issueCode({ id: store.userId(argument), name: argument }, config.enrollmentHours);
     if (command === 'devices') return JSON.stringify(store.devices(), null, 2);
     if (command === 'revoke') return store.revoke(argument) ? 'revoked' : 'not found';

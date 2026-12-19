@@ -5,8 +5,9 @@ import { admin, main } from './index.js';
 //   flow-team devices                   enrolled devices
 //   flow-team revoke <device id>        the device's token stops working at once
 //   flow-team revoke-codes <user name>  withdraws the user's unused codes
+//   flow-team run <workflow id>         starts a run of the applied copy (until runs start from relay events)
 // Messages name only the failure, never a secret value.
-const commands = ['enroll-code', 'devices', 'revoke', 'revoke-codes'] as const;
+const commands = ['enroll-code', 'devices', 'revoke', 'revoke-codes', 'run'] as const;
 const [command, ...rest] = process.argv.slice(2);
 const argument = rest.join(' ').trim();
 const known = commands.find(item => item === command);

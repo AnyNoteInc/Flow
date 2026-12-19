@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  agentHostHello, agentLease, agentTask, enrollmentCode, relayAck, relayConfig, relayEndpoint, relayTarget, relayWorkerRequest, relayPage, relayPullRequest, relaySourceConfig,
-  teamDecision, teamEnrollResponse, teamRunSummary, teamInboxPage, teamProtocolVersion, teamServerUrl, teamSettings, teamSettingsDefaults, teamStatus,
+  agentHostConfig, agentHostHello, agentLease, agentLeaseRequest, agentTask, enrollmentCode, relayAck, relayConfig, relayEndpoint, relayTarget, relayWorkerRequest, relayPage, relayPullRequest, relaySourceConfig,
+  teamDecision, teamEnrollResponse, teamRunSummary, teamServerConfig, teamInboxPage, teamProtocolVersion, teamServerUrl, teamSettings, teamSettingsDefaults, teamStatus,
 } from '../src/index.js';
 
 const id = () => crypto.randomUUID();
@@ -130,10 +130,37 @@ describe('agent host protocol', () => {
 
   it('accepts only known tasks bound to a lease and no free-form paths', () => {
     expect(agentLease.safeParse(lease).success).toBe(true);
-    expect(agentTask.safeParse({ kind: 'thread.start', taskId: id(), lease, role: 'developer', step: 'develop' }).success).toBe(true);
+    const thread = { kind: 'thread.start', taskId: id(), lease, role: 'analyst', step: 'Сводка', model: 'default',
+      prompt: 'Сгруппируй ошибки за ночь.', input: 'Шаг «Сводка».' };
+    expect(agentTask.safeParse(thread).success).toBe(true);
+    expect(agentTask.safeParse({ ...thread, role: 'mac-agent-1' }).success).toBe(false);
+    expect(agentTask.safeParse({ ...thread, input: '' }).success).toBe(false);
+    expect(agentTask.safeParse({ ...thread, cwd: '/etc' }).success).toBe(false);
     expect(agentTask.safeParse({ kind: 'worktree.prepare', taskId: id(), lease, repository: 'billing-api', base: 'main' }).success).toBe(true);
     expect(agentTask.safeParse({ kind: 'worktree.prepare', taskId: id(), lease, repository: 'billing-api', base: 'main', path: '/etc' }).success).toBe(false);
     expect(agentTask.safeParse({ kind: 'shell', taskId: id(), lease }).success).toBe(false);
+  });
+
+  it('configures hosts and the core with secret references only', () => {
+    const host = { hostId: 'stand-agent', listen: { host: '0.0.0.0', port: 8790 }, slots: 1, computerUse: false, mode: 'replay',
+      token: '${secret:agent-host}', leaseMinutes: 15, insecureInternal: true };
+    expect(agentHostConfig.safeParse(host).success).toBe(true);
+    expect(agentHostConfig.safeParse({ ...host, insecureInternal: undefined }).success).toBe(false);
+    expect(agentHostConfig.safeParse({ ...host, insecureInternal: undefined, listen: { host: '127.0.0.1', port: 8790 } }).success).toBe(true);
+    expect(agentHostConfig.safeParse({ ...host, token: 'plain-token-value' }).success).toBe(false);
+    expect(agentHostConfig.safeParse({ ...host, slots: 0 }).success).toBe(false);
+    expect(agentLeaseRequest.safeParse({ protocol: teamProtocolVersion, runId: id(), executionId: '7', screen: false }).success).toBe(true);
+    const core = { listen: { host: '127.0.0.1', port: 0 }, tls: null, n8n: { origin: 'http://n8n-main:5678', apiKey: '${secret:n8n-api}' },
+      enrollmentHours: 24, bridge: { host: '172.30.0.10', port: 8789, token: '${secret:node-bridge}', insecureInternal: true },
+      agentHosts: [{ id: 'stand-agent', origin: 'http://agent-host:8790', token: '${secret:agent-host}', insecureInternal: true }] };
+    expect(teamServerConfig.safeParse(core).success).toBe(true);
+    expect(teamServerConfig.safeParse({ ...core, bridge: { ...core.bridge, insecureInternal: undefined } }).success).toBe(false);
+    expect(teamServerConfig.safeParse({ ...core, bridge: { ...core.bridge, host: '0.0.0.0' } }).success).toBe(false);
+    expect(teamServerConfig.safeParse({ ...core, agentHosts: [{ ...core.agentHosts[0], insecureInternal: undefined }] }).success).toBe(false);
+    expect(teamServerConfig.safeParse({ ...core, agentHosts: [{ ...core.agentHosts[0], insecureInternal: undefined, origin: 'https://agents.corp' }] }).success).toBe(true);
+    expect(teamServerConfig.safeParse({ ...core, agentHosts: [...core.agentHosts, ...core.agentHosts] }).success).toBe(false);
+    expect(teamServerConfig.safeParse({ ...core, agentHosts: [{ ...core.agentHosts[0], origin: 'http://agent-host:8790/v1' }] }).success).toBe(false);
+    expect(teamServerConfig.safeParse({ ...core, bridge: { ...core.bridge, token: 'plain' } }).success).toBe(false);
   });
 });
 

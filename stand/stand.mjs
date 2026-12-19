@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Local team-mode stand (S5-03, S5-06): `pnpm stand up | check | enroll <name> | team <command> | down [--vm]`.
+// Local team-mode stand (S5-03, S5-06, S5-07): `pnpm stand up | check | enroll <name> | team <command> | down [--vm]`.
 // Runs in its own colima profile on 127.0.0.1 with test data only. Images come from
 // versions.json. Secrets are generated here, kept in memory and written only into
 // the vault's tmpfs volume, so every `up` starts a fresh stand.
@@ -22,11 +22,11 @@ const env = {
   ...process.env, DOCKER_CONTEXT: context,
   FLOW_N8N_IMAGE: versions.images.n8n, FLOW_REDIS_IMAGE: versions.images.redis,
   FLOW_POSTGRES_IMAGE: versions.images.postgres, FLOW_NODE_IMAGE: versions.images.node,
-  FLOW_STAND_RELAY_PORT: String(ports.relay), FLOW_STAND_TEAM_PORT: String(ports.team),
+  FLOW_STAND_RELAY_PORT: String(ports.relay), FLOW_STAND_TEAM_PORT: String(ports.team), FLOW_CODEX_VERSION: versions.codex,
 };
 // The uids the images run as: n8n is node (1000), the alpine postgres and redis images use 70 and 999.
-const uids = { n8n: 1000, postgres: 70, redis: 999, relay: 10001, team: 10002 };
-const base = ['vault', 'postgres', 'redis', 'n8n-setup', 'n8n-main', 'n8n-worker', 'relay'];
+const uids = { n8n: 1000, postgres: 70, redis: 999, relay: 10001, team: 10002, agent: 10003 };
+const base = ['vault', 'postgres', 'redis', 'n8n-setup', 'n8n-main', 'n8n-worker', 'relay', 'agent-host'];
 
 const say = message => console.log('· ' + message);
 function run(command, args, options = {}) {
@@ -84,6 +84,9 @@ function secrets() {
   const redis = token();
   const tls = certificate();
   const owner = token();
+  // The node bridge token is shared by the n8n workers and the team core; the agent host
+  // token by the team core and the agent machine.
+  const team = { 'node-bridge': token(), 'agent-host': token() };
   // n8n gets its own Redis user limited to the BullMQ keys, without administrative commands.
   // The ACL file keeps only the password hash; the plain password is for the health check.
   const hash = createHash('sha256').update(redis).digest('hex');
@@ -92,10 +95,12 @@ function secrets() {
     postgres: { uid: uids.postgres, files: { 'admin-password': token(), 'n8n-password': db } },
     redis: { uid: uids.redis, files: { password: redis, 'users.acl': acl } },
     n8n: { uid: uids.n8n, files: { 'db-password': db, 'redis-password': redis, 'encryption-key': token(), 'owner-hash': ownerHash(owner) } },
+    'n8n-worker': { uid: uids.n8n, files: { 'node-bridge': team['node-bridge'] } },
+    'agent-host': { uid: uids.agent, files: { 'agent-host': team['agent-host'] } },
     relay: { uid: uids.relay, files: { 'relay-sentry': token(), 'relay-gitlab': token(), 'relay-jira': token(),
       'relay-core': token(), 'relay-tls.key': tls.key, 'relay-tls.crt': tls.cert } },
   };
-  return { values, ca: tls.cert, core: values.relay.files['relay-core'], owner, tls };
+  return { values, ca: tls.cert, core: values.relay.files['relay-core'], owner, tls, team };
 }
 
 // The team core's n8n API key: the owner logs in inside n8n-main (no published port) and
@@ -122,9 +127,10 @@ function n8nApiKey(owner) {
   if (!/^[\x21-\x7e]{16,1024}$/.test(key)) throw new Error('n8n API key failed');
   return key;
 }
+const teamAdmin = (...args) => output('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'team-server',
+  'node', '/opt/flow-team/team.cjs', ...args]);
 const enrollCode = name => {
-  const code = output('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'team-server',
-    'node', '/opt/flow-team/team.cjs', 'enroll-code', name]).trim();
+  const code = teamAdmin('enroll-code', name).trim();
   if (!/^[A-HJKMNP-Z2-9]{4}(?:-[A-HJKMNP-Z2-9]{4}){3}$/.test(code)) throw new Error('Enrollment code failed');
   return code;
 };
@@ -201,6 +207,81 @@ async function checkTeam(ca) {
   say('ядро команды: устройство подключено по коду, утверждённая копия развёрнута в n8n с узлами «Потока», устаревшая отклонена, снятие прошло');
 }
 
+// n8n answers only inside the stand: the key goes into n8n-main by pipe, the execution comes out.
+function execution(apiKey, id) {
+  const script = `let key = ''; process.stdin.on('data', d => key += d).on('end', async () => {
+    const r = await fetch('http://127.0.0.1:5678/api/v1/executions/${Number(id)}', { headers: { 'x-n8n-api-key': key } });
+    if (!r.ok) { console.error('n8n execution ' + r.status); process.exit(1); }
+    const { finished, status, workflowId } = await r.json();
+    process.stdout.write(JSON.stringify({ finished, status, workflowId }));
+  });`;
+  return JSON.parse(piped(['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'n8n-main', 'node', '-e', script], apiKey));
+}
+const sessionLog = (service, home) => output('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', service,
+  'sh', '-c', `cat ${home}/logs/sessions/*.jsonl`]).split('\n').filter(Boolean).map(line => JSON.parse(line));
+
+// S5-07: the «Агент» step of a team workflow runs on an n8n worker, goes through the team
+// core's node bridge to the agent machine and comes back from a recorded thread. Two runs
+// share the machine's single slot, so one waits for the other; the screen is refused on a
+// machine without computer use.
+async function checkAgents(ca, apiKey) {
+  const { graphDigest } = await import(pathToFileURL(join(root, 'packages/config/dist/index.js')).href);
+  const { connectSteps, workflowDocument } = await import(pathToFileURL(join(root, 'packages/shared/dist/index.js')).href);
+  const enrolled = await teamCall('/v1/enroll', ca, { protocol: 1, code: enrollCode('Проверка агентов'), device: 'Проверка агентов',
+    platform: 'darwin', appVersion: '0.5.0' });
+  if (enrolled.status !== 200) throw new Error('Team enrollment answered ' + enrolled.status);
+  const { token } = JSON.parse(enrolled.body);
+  const nodes = [{ id: 'summary', name: 'Сводка агента', type: 'agent', position: [0, 0],
+    parameters: { role: 'analyst', model: 'default', prompt: 'Сгруппируй тестовые ошибки и назови самую частую.' } }];
+  const graph = workflowDocument.parse({ schemaVersion: 1, id: 'stand-agent', name: 'Агент на стенде', project: 'billing',
+    deployment: 'team', trigger: { kind: 'manual' }, nodes, connections: connectSteps(nodes) });
+  const version = { revision: 1, digest: graphDigest(graph), graph };
+  const card = () => ({ id: randomUUID(), digest: createHash('sha256').update('stand-agent').digest('hex') });
+  const published = await teamCall('/v1/publications', ca, { protocol: 1, card: card(), action: 'publish', version, previous: null }, token);
+  if (published.status !== 200 || JSON.parse(published.body).status !== 'active') throw new Error('Agent workflow publication answered ' + published.status);
+  const runs = [0, 1].map(() => JSON.parse(teamAdmin('run', 'stand-agent')));
+  const deadline = Date.now() + 90_000;
+  for (const run of runs) {
+    let state;
+    do {
+      if (Date.now() > deadline) throw new Error('Execution ' + run.executionId + ' did not finish');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      state = execution(apiKey, run.executionId);
+    } while (!state.finished && !['success', 'error', 'crashed', 'canceled'].includes(state.status));
+    if (state.status !== 'success') throw new Error('Execution ' + run.executionId + ' ended with ' + state.status);
+  }
+  const worker = output('docker', ['compose', '-f', join(here, 'compose.yaml'), 'logs', '--no-log-prefix', 'n8n-worker']);
+  for (const run of runs) if (!worker.includes(`Worker finished execution ${run.executionId} `)) throw new Error('The worker did not run ' + run.executionId);
+  const core = sessionLog('team-server', '/var/lib/flow-team');
+  const answered = core.filter(line => line.event === 'team.run.step' && line.data?.outcome === 'done').map(line => line.data.run);
+  if (!runs.every(run => answered.includes(run.runId))) throw new Error('The agent step did not finish for every run');
+  const host = sessionLog('agent-host', '/var/lib/flow-agent');
+  const granted = host.filter(line => line.event === 'agent.lease.granted');
+  if (granted.length < 2 || granted.some(line => line.data.busy > line.data.total || line.data.total !== 1))
+    throw new Error('The agent machine exceeded its slots');
+  if (!host.some(line => line.event === 'agent.lease.refused' && line.data.reason === 'slots'))
+    throw new Error('The two runs never competed for the slot');
+  if (host.filter(line => line.event === 'agent.thread.done').length < 2) throw new Error('The recorded thread did not finish twice');
+  // The screen: the team core's token, a lease that asks for it, on a Linux machine without computer use.
+  const screen = `const token = require('fs').readFileSync('/run/flow-secrets/agent-host', 'utf8').trim();
+    const lease = screen => fetch('http://agent-host:8790/v1/leases', { method: 'POST', headers: { 'content-type': 'application/json',
+      authorization: 'Bearer ' + token }, body: JSON.stringify({ protocol: 1, runId: crypto.randomUUID(), executionId: '1', screen }) });
+    (async () => {
+      const anonymous = await fetch('http://agent-host:8790/v1/status');
+      const refused = await lease(true);
+      const status = await (await fetch('http://agent-host:8790/v1/status', { headers: { authorization: 'Bearer ' + token } })).json();
+      process.stdout.write(JSON.stringify({ anonymous: anonymous.status, screen: refused.status, status }));
+    })().catch(e => { console.error(e.message); process.exit(1); });`;
+  const probe = JSON.parse(output('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'team-server', 'node', '-e', screen]));
+  if (probe.anonymous !== 401 || probe.screen !== 409 || probe.status.screen !== null || probe.status.slots.busy !== 0)
+    throw new Error('Unexpected agent machine state: ' + JSON.stringify(probe));
+  const off = await teamCall('/v1/publications', ca, { protocol: 1, card: card(), action: 'unpublish', version,
+    previous: { revision: 1, digest: version.digest } }, token);
+  if (off.status !== 200) throw new Error('Agent workflow unpublish answered ' + off.status);
+  say('машина агентов: шаг «Агент» двух прогонов выполнен воркером n8n через ядро команды по записанному треду, ' +
+    'один слот не превышен, второй прогон ждал, экран без computer use не выдан');
+}
+
 function leftovers() {
   const filter = ['--filter', 'label=com.docker.compose.project=flow-stand'];
   return {
@@ -217,13 +298,13 @@ function down() {
 
 async function up() {
   ensureVm();
-  say('Собираю relay, ядро команды и узлы «Потока»');
-  run('pnpm', ['turbo', 'run', 'build', '--filter=@flow/relay', '--filter=@flow/team-server', '--filter=@flow/n8n-nodes-flow',
-    '--output-logs=errors-only'], { cwd: root });
-  for (const name of ['@flow/relay', '@flow/team-server']) run('pnpm', ['--filter', name, 'run', 'bundle'], { cwd: root, stdio: 'ignore' });
+  say('Собираю relay, ядро команды, сервис агентов и узлы «Потока»');
+  run('pnpm', ['turbo', 'run', 'build', '--filter=@flow/relay', '--filter=@flow/team-server', '--filter=@flow/agent-host',
+    '--filter=@flow/n8n-nodes-flow', '--output-logs=errors-only'], { cwd: root });
+  for (const name of ['@flow/relay', '@flow/team-server', '@flow/agent-host']) run('pnpm', ['--filter', name, 'run', 'bundle'], { cwd: root, stdio: 'ignore' });
   // Every start is fresh: new secrets cannot open an old database.
   compose('down', '--volumes', '--remove-orphans', '--timeout', '20');
-  const { values, ca, core, owner, tls } = secrets();
+  const { values, ca, core, owner, tls, team } = secrets();
   const seed = input => run('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'vault', 'node', '/opt/vault.mjs'],
     { input: JSON.stringify(input) });
   compose('up', '--detach', 'vault');
@@ -231,10 +312,12 @@ async function up() {
   seed(values);
   compose('up', '--detach', '--build', '--wait', '--wait-timeout', '300', ...base);
   say('Выпускаю ключ n8n для ядра команды');
-  seed({ 'team-server': { uid: uids.team, files: { 'n8n-api': n8nApiKey(owner), 'team-tls.key': tls.key, 'team-tls.crt': tls.cert } } });
+  const apiKey = n8nApiKey(owner);
+  seed({ 'team-server': { uid: uids.team, files: { 'n8n-api': apiKey, 'team-tls.key': tls.key, 'team-tls.crt': tls.cert, ...team } } });
   compose('up', '--detach', '--build', '--wait', '--wait-timeout', '300', 'team-server');
   await check({ ca, core });
   await checkTeam(ca);
+  await checkAgents(ca, apiKey);
   say(`Готово. relay: https://127.0.0.1:${ports.relay}, ядро команды: https://127.0.0.1:${ports.team}. ` +
     'n8n доступен только внутри стенда. Код для устройства: pnpm stand enroll <имя>. Остановка: pnpm stand down');
 }
@@ -244,15 +327,13 @@ try {
   if (command === 'up') await up();
   else if (command === 'check') await check();
   else if (command === 'enroll' && flag) console.log(enrollCode([flag, ...rest].join(' ')));
-  // Administrator commands of the team core: devices, revoke <device id>, revoke-codes <name>.
-  else if (command === 'team' && ['devices', 'revoke', 'revoke-codes'].includes(flag))
-    process.stdout.write(output('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'team-server',
-      'node', '/opt/flow-team/team.cjs', flag, ...rest]));
+  // Administrator commands of the team core: devices, revoke <device id>, revoke-codes <name>, run <workflow id>.
+  else if (command === 'team' && ['devices', 'revoke', 'revoke-codes', 'run'].includes(flag)) process.stdout.write(teamAdmin(flag, ...rest));
   else if (command === 'down') {
     down();
     if (flag === '--vm') run('colima', ['stop', profile]);
   } else {
-    console.error('Использование: pnpm stand up | check | enroll <имя> | team devices|revoke <id>|revoke-codes <имя> | down [--vm]');
+    console.error('Использование: pnpm stand up | check | enroll <имя> | team devices|revoke <id>|revoke-codes <имя>|run <процесс> | down [--vm]');
     process.exitCode = 2;
   }
 } catch (error) {

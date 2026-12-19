@@ -1,6 +1,29 @@
 {
-  "listen": { "host": "0.0.0.0", "port": 8788 },
-  "tls": { "cert": "/run/flow-secrets/team-tls.crt", "key": "/run/flow-secrets/team-tls.key" },
-  "n8n": { "origin": "http://n8n-main:5678", "apiKey": "${secret:n8n-api}" },
-  "enrollmentHours": 24
+  "listen": {
+    "host": "0.0.0.0",
+    "port": 8788
+  },
+  "tls": {
+    "cert": "/run/flow-secrets/team-tls.crt",
+    "key": "/run/flow-secrets/team-tls.key"
+  },
+  "n8n": {
+    "origin": "http://n8n-main:5678",
+    "apiKey": "${secret:n8n-api}"
+  },
+  "enrollmentHours": 24,
+  "bridge": {
+    "host": "10.213.0.10",
+    "port": 8789,
+    "token": "${secret:node-bridge}",
+    "insecureInternal": true
+  },
+  "agentHosts": [
+    {
+      "id": "stand-agent",
+      "origin": "http://agent-host:8790",
+      "token": "${secret:agent-host}",
+      "insecureInternal": true
+    }
+  ]
 }
