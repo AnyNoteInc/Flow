@@ -344,6 +344,9 @@ importers:
       '@flow/relay':
         specifier: workspace:*
         version: link:../relay
+      '@flow/team-server':
+        specifier: workspace:*
+        version: link:../team-server
       '@flow/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig

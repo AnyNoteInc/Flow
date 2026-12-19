@@ -35,6 +35,8 @@ CREATE TABLE team_publications (
   -- still names the right previous version.
   applied_revision INTEGER,
   applied_digest TEXT,
+  -- The user who first published the workflow; only this user may change it (S5-08 adds sharing).
+  owner_user_id TEXT NOT NULL,
   device_id TEXT NOT NULL REFERENCES team_devices (id),
   updated_at INTEGER NOT NULL
 ) STRICT;

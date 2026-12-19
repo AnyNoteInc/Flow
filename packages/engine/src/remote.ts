@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { decode, publicApiPath, type Method } from './api.js';
 
-// TODO(open-question-8): the n8n address on the real server. On the stand the team core
-// reaches n8n by its service name on the internal network, never through a published port.
+// TODO(open-question-8): the n8n address on the real server, and HTTPS there: on the stand
+// the API key crosses only the internal network, by service name, never a published port.
 export const remoteN8nOrigin = z.string().max(256).refine(value => {
   if (!URL.canParse(value)) return false;
   const url = new URL(value);

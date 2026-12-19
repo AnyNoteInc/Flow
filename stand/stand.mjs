@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Local team-mode stand (S5-03, S5-06): `pnpm stand up | check | enroll <name> | down [--vm]`.
+// Local team-mode stand (S5-03, S5-06): `pnpm stand up | check | enroll <name> | team <command> | down [--vm]`.
 // Runs in its own colima profile on 127.0.0.1 with test data only. Images come from
 // versions.json. Secrets are generated here, kept in memory and written only into
 // the vault's tmpfs volume, so every `up` starts a fresh stand.
@@ -244,11 +244,15 @@ try {
   if (command === 'up') await up();
   else if (command === 'check') await check();
   else if (command === 'enroll' && flag) console.log(enrollCode([flag, ...rest].join(' ')));
+  // Administrator commands of the team core: devices, revoke <device id>, revoke-codes <name>.
+  else if (command === 'team' && ['devices', 'revoke', 'revoke-codes'].includes(flag))
+    process.stdout.write(output('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'team-server',
+      'node', '/opt/flow-team/team.cjs', flag, ...rest]));
   else if (command === 'down') {
     down();
     if (flag === '--vm') run('colima', ['stop', profile]);
   } else {
-    console.error('Использование: pnpm stand up | check | enroll <имя> | down [--vm]');
+    console.error('Использование: pnpm stand up | check | enroll <имя> | team devices|revoke <id>|revoke-codes <имя> | down [--vm]');
     process.exitCode = 2;
   }
 } catch (error) {

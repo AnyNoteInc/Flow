@@ -208,7 +208,9 @@ services:
   # TODO(S5-07): apps/agent-host joins here with its own CODEX_HOME, in replay mode only.
 
 # backend has no way out. relay and team only carry their published ports; the team core
-# reaches n8n through backend, the relay reaches nothing else.
+# reaches n8n through backend, the relay reaches nothing else. Published ports need a
+# non-internal network, so relay and the team core can still reach out.
+# TODO(open-question-8): an egress policy on the real server.
 networks:
   backend: { internal: true }
   relay: {}

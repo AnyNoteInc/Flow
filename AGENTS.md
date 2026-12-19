@@ -40,7 +40,7 @@ pnpm turbo run build            # всё
 pnpm turbo run lint typecheck test
 FLOW_HOME="$PWD/.flow-dev/home" pnpm dev  # сборка и запуск Electron
 pnpm demo:comms --fresh         # «Связь» в новом учебном профиле
-pnpm stand up | check | down    # стенд «Команды» в colima, наружу только relay на 127.0.0.1 (S5-03)
+pnpm stand up | check | enroll <имя> | team devices | down  # стенд «Команды» в colima: relay и ядро команды на 127.0.0.1
 pnpm --filter @flow/desktop run e2e   # сквозные тесты Playwright
 actionlint                      # после правок в .github/
 ```

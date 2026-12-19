@@ -390,3 +390,80 @@ it.each(['owner','source','independent','restart'])('rechecks the message grant 
     }
   } finally {await deploy.close();}
 });
+
+it('sends an approved team workflow to the team core only after the inbox decision, never to the local sidecar', async () => {
+  const { openTeamStore } = await import('@flow/db');
+  const { publications } = await import('@flow/team-server');
+  const teamGraph = { ...graph, deployment: 'team' as const };
+  version = revisionOf(catalog.save({ graph: teamGraph, expected: version }));
+  report = { ...report, version, testId: randomUUID() };
+  const serverHome = mkdtempSync(join(tmpdir(), 'flow-team-core-'));
+  mkdirSync(join(serverHome, 'state'));
+  const store = openTeamStore(join(serverHome, 'state', 'team.db'), { migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations/team') });
+  try {
+    const { device } = store.enroll(store.issueCode({ id: randomUUID(), name: 'Анна' }, 24), 'MacBook')!;
+    const installed: number[] = [];
+    const server = publications({ store, home: serverHome, engine: {
+      install: async input => { installed.push(input.revision); return { id: 'n' + input.revision, path: 'p', name: input.graph.id }; },
+      active: async () => true, activate: async () => {}, clear: async () => {},
+    } });
+    const publish = vi.fn((input: Parameters<typeof server.publish>[1]) => server.publish(device, input));
+    const current = async (workflow: string) => {
+      const found = server.status(device, workflow);
+      return found?.applied ? { version: found.applied, status: found.status } : null;
+    };
+    const { api, queue, copies } = setupEngine();
+    const tests = { validate: fixtures.validate, checked: (input: { id: string; version: GraphRevision }) => db.graphs.tested(input.id, input.version) };
+
+    const offline = workflowDeployments(db, catalog, tests, queue, vi.fn(), undefined, () => undefined);
+    await offline.connect(api);
+    service.decide(pending());
+    await offline.apply(id);
+    expect(offline.state(id)).toBe('offline');
+    expect(store.publication(id)).toBeUndefined();
+    await offline.close();
+
+    const deploy = workflowDeployments(db, catalog, tests, queue, vi.fn(), undefined, () => ({ publish, current }));
+    await deploy.connect(api);
+    expect(publish).toHaveBeenCalledOnce();
+    expect(publish.mock.calls[0]![0]).toMatchObject({ action: 'publish', previous: null, version: { revision: version.revision, digest: version.digest } });
+    expect(store.current(id)).toEqual({ revision: version.revision, digest: version.digest });
+    expect(installed).toEqual([version.revision]);
+    expect(catalog.files.read(id, false)?.digest).toBe(version.digest);
+    expect(db.graphs.applied(id)?.status).toBe('active');
+    expect([...copies.values()].some(copy => copy.active)).toBe(false);
+    expect(queue.attach).not.toHaveBeenCalled();
+    expect(() => deploy.enqueue(id, version)).toThrow('Workflow unavailable');
+    await deploy.apply(id);
+    expect(installed).toHaveLength(1);
+
+    // Back to solo: the server copy is withdrawn before the sidecar starts the new version.
+    const approve = (next: typeof graph) => {
+      version = revisionOf(catalog.save({ graph: next, expected: version }));
+      report = { ...report, version, testId: randomUUID() };
+      service.decide(pending());
+    };
+    approve({ ...graph, name: 'Сводка соло' });
+    const stranded = workflowDeployments(db, catalog, tests, queue, vi.fn(), undefined, () => undefined);
+    await stranded.connect(api);
+    expect(stranded.state(id)).toBe('offline');
+    expect([...copies.values()].some(copy => copy.active)).toBe(false);
+    await stranded.close();
+    await deploy.apply(id);
+    expect(server.status(device, id)).toMatchObject({ status: 'inactive', stage: 'applied' });
+    expect(deploy.state(id)).toBe('ready');
+    expect([...copies.values()].filter(copy => copy.active)).toHaveLength(1);
+
+    // And to the team again: the server's own record names the previous copy.
+    approve({ ...graph, name: 'Сводка команды', deployment: 'team' });
+    await deploy.apply(id);
+    expect(server.status(device, id)).toMatchObject({ status: 'active', version: { revision: version.revision } });
+    expect([...copies.values()].some(copy => copy.active)).toBe(false);
+    expect(installed).toHaveLength(2);
+    expect(installed.at(-1)).toBe(version.revision);
+    await deploy.close();
+  } finally {
+    store.close();
+    rmSync(serverHome, { recursive: true, force: true });
+  }
+});

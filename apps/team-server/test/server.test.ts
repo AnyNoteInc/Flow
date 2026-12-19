@@ -38,8 +38,8 @@ function post(path: string, body: unknown, token?: string) {
   return fetch(url(path), { method: 'POST', body: JSON.stringify(body),
     headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) } });
 }
-async function enroll() {
-  const code = store.issueCode({ id: '7f1e2d3c-4b5a-4c6d-8e7f-0a1b2c3d4e5f', name: 'Анна' }, 24);
+async function enroll(name = 'Анна') {
+  const code = store.issueCode({ id: store.userId(name), name }, 24);
   const response = await post('/v1/enroll', { protocol: teamProtocolVersion, code, device: 'MacBook', platform: 'darwin', appVersion: '0.5.0' });
   expect(response.status).toBe(200);
   return { code, ...(await response.json() as { token: string; deviceId: string; server: string }) };
@@ -117,4 +117,19 @@ it('leaves the last applied version in place after an engine failure and lets th
   expect(await off.json()).toMatchObject({ status: 'inactive' });
   expect(calls.slice(-1)).toEqual(['clear team-digest']);
   expect(logs.some(line => line.includes('team.publish.rejected'))).toBe(true);
+});
+
+it('lets only the owner change or read a team workflow, from any of their devices', async () => {
+  const anna = await enroll();
+  const laptop = await enroll();
+  const boris = await enroll('Борис');
+  const first = version(1);
+  expect((await publish(anna.token, first, 1, null)).status).toBe(200);
+  expect((await publish(boris.token, version(2), 2, first)).status).toBe(403);
+  const hidden = await fetch(url('/v1/publications/team-digest'), { headers: { authorization: 'Bearer ' + boris.token } });
+  expect(hidden.status).toBe(404);
+  expect((await publish(laptop.token, version(2), 2, first)).status).toBe(200);
+  expect(store.publication('team-digest')?.owner).toBe(store.userId('Анна'));
+  expect(store.revoke(laptop.deviceId)).toBe(true);
+  expect((await publish(laptop.token, version(3), 3, version(2))).status).toBe(401);
 });

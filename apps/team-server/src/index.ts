@@ -64,9 +64,17 @@ export async function main(env = process.env) {
   return { port: server.port, stop };
 }
 
-/** Administrator command: a one-time enrollment code for a user, printed once and stored only as a hash. */
-export async function issueCode(env: NodeJS.ProcessEnv, user: { id: string; name: string }) {
+/**
+ * Administrator commands. They run as the same application on the same team.db, one at a time.
+ * A code is printed once and stored only as a hash; the same name keeps the same user.
+ */
+export async function admin(env: NodeJS.ProcessEnv, command: 'enroll-code' | 'devices' | 'revoke' | 'revoke-codes', argument: string) {
   const config = await readConfig(env);
   const { store } = await prepare(env);
-  try { return store.issueCode(user, config.enrollmentHours); } finally { store.close(); }
+  try {
+    if (command === 'enroll-code') return store.issueCode({ id: store.userId(argument), name: argument }, config.enrollmentHours);
+    if (command === 'devices') return JSON.stringify(store.devices(), null, 2);
+    if (command === 'revoke') return store.revoke(argument) ? 'revoked' : 'not found';
+    return String(store.revokeCodes(argument));
+  } finally { store.close(); }
 }

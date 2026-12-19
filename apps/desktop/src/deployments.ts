@@ -5,8 +5,8 @@ import {
 } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
-  sameRevision, type AppliedVersion, type GraphRevision, type ProcessEvent, type PublicationCard,
-  type WorkflowDocument, type WorkflowDeployment, type WorkflowSummary,
+  sameRevision, teamProtocolVersion, teamPublicationResult, type AppliedVersion, type GraphRevision, type ProcessEvent, type PublicationCard,
+  type TeamPublication, type TeamPublicationResult, type WorkflowDocument, type WorkflowDeployment, type WorkflowSummary,
 } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
 import type { WorkflowTests } from './workflow-tests';
@@ -15,10 +15,19 @@ class InvalidApproval extends Error {}
 const equal = (a: AppliedVersion | null, b: AppliedVersion | null) => sameRevision(a, b) && a?.status === b?.status;
 const outcome = { publish: 'active', unpublish: 'inactive', archive: 'archived' } as const;
 type Engine = Pick<N8nApi, 'request' | 'resume' | 'port' | 'webhook'>;
+/**
+ * Sends an approved team copy to the team core (S5-06). The transport and the server
+ * subscription come with the team settings in S5-09; without them team workflows stay offline.
+ */
+export interface TeamPublisher {
+  publish(input: TeamPublication): Promise<TeamPublicationResult>;
+  /** The copy the server last applied for this user, or null when it holds none. */
+  current(workflowId: string): Promise<{ version: GraphRevision; status: 'active' | 'inactive' } | null>;
+}
 
 export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'validate' | 'checked'>,
   queue: Pick<RunQueue, 'attach' | 'detach' | 'enqueue'>, notify: (item: WorkflowSummary, state: WorkflowDeployment) => void,
-  grant?:(graph:WorkflowDocument)=>string) {
+  grant?:(graph:WorkflowDocument)=>string, team?: () => TeamPublisher | undefined) {
   const registry = db.publications;
   const uncertain = new Map<string, InstalledWorkflow>();
   const connections = new Map<string, InstalledWorkflow>();
@@ -114,6 +123,20 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
     await target.clear(id);
   }
 
+  async function sendToTeam(publisher: TeamPublisher, card: PublicationCard, version: ReturnType<WorkflowCatalog['version']>,
+    action: 'publish' | 'unpublish') {
+    const id = version.graph.id;
+    // `previous` is what the server itself confirmed, not the local index: they differ
+    // after a detour through solo or a failed attempt.
+    const current = await publisher.current(id);
+    const result = teamPublicationResult.parse(await publisher.publish({
+      protocol: teamProtocolVersion, card: { id: card.id, digest: card.digest }, action, version,
+      previous: current ? current.version : null,
+    }));
+    if (result.workflowId !== id || !sameRevision(result.version, version) || result.status !== (action === 'publish' ? 'active' : 'inactive'))
+      throw new Error('Unexpected team server answer');
+  }
+
   async function deploy(client: Engine, id: string) {
     const latest = registry.latest(id);
     if (!latest) throw new Error('Decision required');
@@ -129,6 +152,42 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
       // its own workflow snapshot, including its private resume endpoint.
       await retire(client, id);
       check(client, card);
+      const { previous } = card.content;
+      const leavingTeam = graph.graph.deployment !== 'team' && !!previous &&
+        catalog.version(id, previous.revision).graph.deployment === 'team';
+      if (graph.graph.deployment === 'team' || leavingTeam) {
+        const publisher = team?.();
+        // Without the server neither a team copy nor a former team workflow may change state:
+        // a solo start could run next to a copy still active on the server.
+        if (!publisher) { update(id, 'offline'); return; }
+        if (leavingTeam) {
+          // Switch to solo: the server copy is withdrawn and confirmed before the sidecar starts.
+          const current = await publisher.current(id);
+          if (current?.status === 'active') {
+            const copy = catalog.version(id, current.version.revision);
+            if (!sameRevision(copy, current.version) || copy.graph.deployment !== 'team') throw new Error('Unknown server copy');
+            await sendToTeam(publisher, card, copy, 'unpublish');
+          }
+          check(client, card);
+        }
+      }
+      if (graph.graph.deployment === 'team') {
+        // A team workflow never runs in the local sidecar. Its file stays the source of truth
+        // here; the server gets the approved copy only after this inbox decision.
+        const publisher = team!()!;
+        if (!desired) catalog.files.write(graph.graph, false, file?.hash ?? null);
+        if (!completed) registry.checkpoint(card.id, 'written');
+        await sendToTeam(publisher, card, graph, goal.status === 'active' ? 'publish' : 'unpublish');
+        // The server has applied the copy: from here the local record follows it and is not
+        // rolled back by a later check, or the file and the server would disagree (rule 11).
+        if (!completed) registry.checkpoint(card.id, 'confirmed');
+        db.graphs.apply(id, card.content.version, goal.status);
+        registry.checkpoint(card.id, 'applied');
+        // Its schedule fires on the server, not on this laptop.
+        db.schedules.sync(card, null);
+        update(id, 'inactive');
+        return;
+      }
       if (!desired) catalog.files.write(graph.graph, false, file?.hash ?? null);
       if (!completed) registry.checkpoint(card.id, 'written');
       if (goal.status === 'active') {

@@ -38,6 +38,12 @@ it('exchanges a code once for a device token and stores neither in the clear', (
   expect(store.revoke(enrolled.device.id)).toBe(true);
   expect(store.device(enrolled.token)).toBeUndefined();
   expect(store.device('flt_' + 'x'.repeat(43))).toBeUndefined();
+  expect(store.userId('Анна')).toBe(user.id);
+  expect(store.userId('Борис')).not.toBe(user.id);
+  const pending = store.issueCode(user, 24);
+  expect(store.revokeCodes('Анна')).toBe(2);
+  expect(store.enroll(pending, 'Late')).toBeUndefined();
+  expect(store.devices()).toEqual([expect.objectContaining({ id: enrolled.device.id, user: 'Анна', revoked: true })]);
 });
 
 it('keeps one publication per workflow and reports only an applied copy as current', () => {
@@ -45,14 +51,14 @@ it('keeps one publication per workflow and reports only an applied copy as curre
   const graph = { ...summaryGraph('team-digest', 'billing', 'billing'), deployment: 'team' as const };
   const version = { revision: 1, digest: 'a'.repeat(64), graph };
   const card = { id: '0b0f6c4e-2a7e-4f43-8f5e-7f3f0c9d1a22', digest: 'b'.repeat(64) };
-  store.savePublication({ version, card, action: 'publish', stage: 'applying', engineId: null, deviceId: device.id });
+  store.savePublication({ version, card, action: 'publish', stage: 'applying', engineId: null, deviceId: device.id, owner: user.id });
   expect(store.current('team-digest')).toBeNull();
-  store.savePublication({ version, card, action: 'publish', stage: 'applied', engineId: 'abc', deviceId: device.id });
+  store.savePublication({ version, card, action: 'publish', stage: 'applied', engineId: 'abc', deviceId: device.id, owner: user.id });
   expect(store.current('team-digest')).toEqual({ revision: 1, digest: 'a'.repeat(64) });
   expect(store.publication('team-digest')).toMatchObject({ engineId: 'abc', stage: 'applied', version: { graph } });
   expect(store.publications()).toEqual(['team-digest']);
   const next = { ...version, revision: 2, digest: 'c'.repeat(64) };
-  store.savePublication({ version: next, card, action: 'publish', stage: 'applying', engineId: null, deviceId: device.id });
+  store.savePublication({ version: next, card, action: 'publish', stage: 'applying', engineId: null, deviceId: device.id, owner: user.id });
   expect(store.recover()).toBe(1);
   expect(store.publication('team-digest')?.stage).toBe('failed');
   expect(store.current('team-digest')).toEqual({ revision: 1, digest: 'a'.repeat(64) });

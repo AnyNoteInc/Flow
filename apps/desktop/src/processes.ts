@@ -258,7 +258,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       ready: 'Версия процесса запущена', inactive: 'Новые запуски отключены', failed: 'Не удалось применить решение',
       blocked: 'Нужно новое согласование', applying: 'Применяем решение', offline: 'Движок отключён',
     }[stage], { data: { workflowId: item.id } });
-  },graph=>messageGrant(db,account,graph));
+  },graph=>messageGrant(db,account,graph),
+  // TODO(S5-09): the team publisher over the connectors process once the team settings exist.
+  () => undefined);
   const cleanup = weeklyMemoryCleanup({
     db, memories, agent: graphAgent, redactor,
     sessionId: () => account.owner() ? account.sessionId() : undefined,

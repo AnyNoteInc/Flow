@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -64,6 +65,8 @@ export async function startTeamServer(options: Options) {
   const windows = new Map<string, { start: number; count: number }>();
   function count(key: string) {
     const time = now();
+    // Forget old windows so many source addresses cannot grow the map without bound.
+    if (windows.size > 10_000) for (const [name, item] of windows) if (time - item.start >= 60_000) windows.delete(name);
     const window = windows.get(key);
     if (!window || time - window.start >= 60_000) { windows.set(key, { start: time, count: 1 }); return 1; }
     return ++window.count;
@@ -90,7 +93,9 @@ export async function startTeamServer(options: Options) {
       if (!request.success) throw new HttpError(400);
       const enrolled = store.enroll(request.data.code, request.data.device);
       if (!enrolled) {
-        logger.log('warn', 'team.enroll.rejected', 'Код приглашения не принят', { source: 'team-server' });
+        // A short hash of the address shows guessing without writing the address itself to the log.
+        const from = createHash('sha256').update(address).digest('hex').slice(0, 12);
+        logger.log('warn', 'team.enroll.rejected', 'Код приглашения не принят', { source: 'team-server', data: { from } });
         throw new HttpError(401);
       }
       logger.log('info', 'team.enrolled', 'Устройство подключено', { source: 'team-server', data: { device: enrolled.device.id } });
@@ -110,13 +115,13 @@ export async function startTeamServer(options: Options) {
       } catch (error) {
         if (!(error instanceof PublicationError)) throw error;
         logger.log('warn', 'team.publish.rejected', 'Публикация не применена', { source: 'team-server',
-          data: { reason: error.message, device: device.id } });
+          data: { reason: error.message, ...(error.detail ? { cause: error.detail } : {}), device: device.id } });
         throw new HttpError(error.status);
       }
     }
     const status = /^GET \/v1\/publications\/([a-z][a-z0-9-]{0,39})$/.exec(route);
     if (status) {
-      const found = publications.status(status[1]!);
+      const found = publications.status(device, status[1]!);
       return found ? send(res, 200, found) : send(res, 404);
     }
     throw new HttpError(404);

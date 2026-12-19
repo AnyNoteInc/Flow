@@ -1,14 +1,19 @@
-import { randomUUID } from 'node:crypto';
-import { issueCode, main } from './index.js';
+import { admin, main } from './index.js';
 
-// `flow-team` starts the server; `flow-team enroll-code <name>` prints a one-time code for a new user.
+// `flow-team` starts the server. Administrator commands:
+//   flow-team enroll-code <user name>   one-time code for a new device of this user
+//   flow-team devices                   enrolled devices
+//   flow-team revoke <device id>        the device's token stops working at once
+//   flow-team revoke-codes <user name>  withdraws the user's unused codes
 // Messages name only the failure, never a secret value.
+const commands = ['enroll-code', 'devices', 'revoke', 'revoke-codes'] as const;
 const [command, ...rest] = process.argv.slice(2);
-const run = command === 'enroll-code'
+const argument = rest.join(' ').trim();
+const known = commands.find(item => item === command);
+const run = known
   ? (async () => {
-    const name = rest.join(' ').trim();
-    if (!name || name.length > 128) throw new Error('Usage: flow-team enroll-code <user name>');
-    console.log(await issueCode(process.env, { id: randomUUID(), name }));
+    if (known !== 'devices' && (!argument || argument.length > 128)) throw new Error('Usage: flow-team ' + known + ' <argument>');
+    console.log(await admin(process.env, known, argument));
   })()
   : main().then(() => undefined);
 run.catch((error: unknown) => {
