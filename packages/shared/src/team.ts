@@ -1,0 +1,139 @@
+import { z } from 'zod';
+import { secretRef } from './files.ts';
+import { decision, executionId, inboxItem, runId, runSummary, slotCount } from './ipc.ts';
+import { routedEvent } from './routing.ts';
+import { sourceKind } from './workflows.ts';
+
+// Team mode (S5-01): a headless team core, n8n in queue mode, a relay and agent hosts.
+// These are wire schemas only. Each side validates what it receives.
+
+/** Bumped on any incompatible change of the team core, relay or agent host protocol. */
+export const teamProtocolVersion = 1;
+
+const uuid = z.uuid();
+const timestamp = z.iso.datetime({ offset: true });
+const counter = z.int().nonnegative();
+const label = z.string().trim().min(1).max(128);
+const semver = z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,32})?$/);
+
+export const deploymentMode = z.enum(['solo', 'team']);
+
+// TODO(open-question-8): the real address and certificate authority of the team server.
+// Until then only HTTPS is accepted, including the local stand on 127.0.0.1.
+export const teamServerUrl = z.string().max(256).refine(value => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.protocol === 'https:' && !!url.hostname && !url.username && !url.password &&
+    url.pathname === '/' && !url.search && !url.hash && value === url.origin + '/';
+}, 'Expected an HTTPS origin such as https://flow.example/');
+
+export const teamUser = z.strictObject({ id: uuid, name: label });
+export type TeamUser = z.infer<typeof teamUser>;
+
+export const teamSettings = z.strictObject({
+  mode: deploymentMode,
+  server: teamServerUrl.nullable(),
+  /** The device token itself lives in the OS keychain; only its reference is stored. */
+  device: z.strictObject({ id: uuid, credential: secretRef }).nullable(),
+}).refine(value => value.mode === 'solo' || (value.server !== null && value.device !== null),
+  'Team mode needs an enrolled device');
+export type TeamSettings = z.infer<typeof teamSettings>;
+export const teamSettingsDefaults: TeamSettings = { mode: 'solo', server: null, device: null };
+
+// Enrollment: an administrator issues a one-time code, the desktop exchanges it for a device token.
+// Crockford-style alphabet without 0/O and 1/I/L.
+export const enrollmentCode = z.string().regex(/^[A-HJKMNP-Z2-9]{4}(?:-[A-HJKMNP-Z2-9]{4}){3}$/);
+export const deviceToken = z.string().regex(/^flt_[A-Za-z0-9_-]{43}$/);
+export const teamEnrollRequest = z.strictObject({
+  protocol: z.literal(teamProtocolVersion), code: enrollmentCode, device: label,
+  platform: z.enum(['darwin', 'win32', 'linux']), appVersion: semver,
+});
+/** Crosses only from the team core to the desktop core, never to the renderer. */
+export const teamEnrollResponse = z.strictObject({
+  protocol: z.literal(teamProtocolVersion), server: uuid, deviceId: uuid, user: teamUser, token: deviceToken,
+});
+export type TeamEnrollRequest = z.infer<typeof teamEnrollRequest>;
+export type TeamEnrollResponse = z.infer<typeof teamEnrollResponse>;
+
+const usage = z.strictObject({ busy: counter, total: counter }).refine(slots => slots.busy <= slots.total);
+export const teamConnection = z.enum(['solo', 'connecting', 'online', 'unreachable', 'unauthorized', 'incompatible']);
+export const teamStatus = z.strictObject({
+  state: teamConnection,
+  server: teamServerUrl.nullable(),
+  user: teamUser.nullable(),
+  checkedAt: timestamp.nullable(),
+  version: semver.nullable(),
+  engine: z.strictObject({ workers: counter, slots: usage }).nullable(),
+  agents: z.strictObject({ hosts: counter, online: counter, slots: usage }).refine(a => a.online <= a.hosts).nullable(),
+}).refine(status => status.state === 'solo'
+  ? status.server === null && status.user === null && status.engine === null && status.agents === null
+  : status.server !== null)
+  .refine(status => status.state !== 'online' ||
+    (status.user !== null && status.version !== null && status.engine !== null && status.agents !== null && status.checkedAt !== null));
+export type TeamStatus = z.infer<typeof teamStatus>;
+
+// Relay: webhooks are verified, stored, and handed out per consumer by sequence number.
+export const relayConsumer = z.string().regex(/^(?:team-core|device-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/);
+export const relaySourceConfig = z.strictObject({
+  source: sourceKind, scheme: z.enum(['hmac-sha256', 'token']), secret: secretRef,
+  maxBytes: z.int().min(1024).max(1_048_576),
+}).refine(config => (config.source === 'gitlab') === (config.scheme === 'token'),
+  'GitLab sends a shared token; Sentry and Jira sign the body');
+export const relayEvent = z.strictObject({ sequence: z.int().positive(), id: uuid, receivedAt: timestamp, event: routedEvent });
+export const relayPullRequest = z.strictObject({
+  protocol: z.literal(teamProtocolVersion), consumer: relayConsumer, after: counter,
+  limit: z.int().min(1).max(100), waitSeconds: z.int().min(0).max(30),
+});
+export const relayPage = z.strictObject({ events: z.array(relayEvent).max(100), next: counter, more: z.boolean() })
+  .refine(page => page.events.every((item, i) => i === 0 || item.sequence > page.events[i - 1]!.sequence), 'Unordered page')
+  .refine(page => page.events.length === 0 || page.next === page.events.at(-1)!.sequence, 'Cursor must follow the last event')
+  .refine(page => page.events.length > 0 || !page.more, 'An empty page cannot have more');
+export const relayAck = z.strictObject({ protocol: z.literal(teamProtocolVersion), consumer: relayConsumer, through: z.int().positive() });
+export type RelayEvent = z.infer<typeof relayEvent>;
+export type RelayPage = z.infer<typeof relayPage>;
+export type RelayPullRequest = z.infer<typeof relayPullRequest>;
+export type RelayAck = z.infer<typeof relayAck>;
+export type RelaySourceConfig = z.infer<typeof relaySourceConfig>;
+
+// Agent hosts: one per machine or VM, with its own CODEX_HOME and service ChatGPT account.
+export const agentHostId = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
+export const agentHostHello = z.strictObject({
+  protocol: z.literal(teamProtocolVersion), hostId: agentHostId, platform: z.enum(['darwin', 'win32', 'linux']),
+  codexVersion: semver, slots: slotCount, computerUse: z.boolean(), mode: z.enum(['live', 'replay']),
+}).refine(host => host.platform !== 'linux' || !host.computerUse, 'Computer use is not available on Linux');
+export const agentLease = z.strictObject({
+  leaseId: uuid, hostId: agentHostId, runId, executionId, slot: counter, screen: z.boolean(), expiresAt: timestamp,
+});
+// Paths, roles, prompts and secrets are resolved by the team core, as with the local node bridge.
+export const agentTask = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('worktree.prepare'), taskId: uuid, lease: agentLease, repository: label, base: label }),
+  z.strictObject({ kind: z.literal('worktree.remove'), taskId: uuid, lease: agentLease }),
+  z.strictObject({ kind: z.literal('thread.start'), taskId: uuid, lease: agentLease, role: agentHostId, step: label }),
+  z.strictObject({ kind: z.literal('thread.interrupt'), taskId: uuid, lease: agentLease, threadId: uuid }),
+]);
+export const agentTaskResult = z.strictObject({
+  taskId: uuid, leaseId: uuid, outcome: z.enum(['done', 'failed', 'interrupted', 'expired']),
+  threadId: uuid.optional(), report: z.string().max(4096).optional(), diff: z.string().max(32768).optional(),
+});
+export const agentHostStatus = z.strictObject({
+  hostId: agentHostId, online: z.boolean(), slots: usage, screen: runId.nullable(), seenAt: timestamp,
+});
+export type AgentHostHello = z.infer<typeof agentHostHello>;
+export type AgentLease = z.infer<typeof agentLease>;
+export type AgentTask = z.infer<typeof agentTask>;
+export type AgentTaskResult = z.infer<typeof agentTaskResult>;
+export type AgentHostStatus = z.infer<typeof agentHostStatus>;
+
+// What the desktop shows for the team: runs and approval cards that live on the team core.
+export const runLocation = z.enum(['local', 'team']);
+export const teamRunSummary = runSummary.safeExtend({ location: z.literal('team'), host: agentHostId.nullable() });
+export const teamInboxItem = inboxItem.extend({ location: z.literal('team'), server: uuid, sequence: z.int().positive() });
+/** The same revision check as a local decision, addressed to one team server. */
+export const teamDecision = z.strictObject({ server: uuid, decision });
+export const teamInboxPage = z.strictObject({ items: z.array(teamInboxItem).max(50), next: counter, more: z.boolean() })
+  .refine(page => page.items.every((item, i) => i === 0 || item.sequence > page.items[i - 1]!.sequence), 'Unordered page')
+  .refine(page => page.items.length === 0 || page.next === page.items.at(-1)!.sequence, 'Cursor must follow the last card');
+export type TeamRunSummary = z.infer<typeof teamRunSummary>;
+export type TeamInboxItem = z.infer<typeof teamInboxItem>;
+export type TeamDecision = z.infer<typeof teamDecision>;
+export type TeamInboxPage = z.infer<typeof teamInboxPage>;

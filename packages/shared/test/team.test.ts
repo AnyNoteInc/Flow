@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'vitest';
+import {
+  agentHostHello, agentLease, agentTask, enrollmentCode, relayAck, relayPage, relayPullRequest, relaySourceConfig,
+  teamDecision, teamEnrollResponse, teamRunSummary, teamInboxPage, teamProtocolVersion, teamServerUrl, teamSettings, teamSettingsDefaults, teamStatus,
+} from '../src/index.js';
+
+const id = () => crypto.randomUUID();
+const now = new Date().toISOString();
+const digest = 'a'.repeat(64);
+const event = {
+  source: 'sentry', eventType: 'issue.created', externalId: '241', fingerprint: digest, key: 'sentry:241',
+  project: 'billing', title: 'Повторная оплата', level: 'error', state: 'unresolved', time: now,
+};
+
+describe('team settings', () => {
+  it('accepts only an HTTPS origin, including the local stand', () => {
+    for (const url of ['https://127.0.0.1:8443/', 'https://flow.example/']) expect(teamServerUrl.safeParse(url).success).toBe(true);
+    for (const url of ['http://127.0.0.1:8443/', 'https://flow.example', 'https://flow.example/api', 'https://user:pw@flow.example/',
+      'https://flow.example/?a=1', 'https://flow.example/#x', 'ftp://flow.example/', 'flow.example'])
+      expect(teamServerUrl.safeParse(url).success, url).toBe(false);
+  });
+
+  it('keeps solo by default and needs an enrolled device with a secret reference for team mode', () => {
+    expect(teamSettings.parse(teamSettingsDefaults)).toEqual({ mode: 'solo', server: null, device: null });
+    expect(teamSettings.safeParse({ mode: 'team', server: 'https://flow.example/', device: null }).success).toBe(false);
+    const device = { id: id(), credential: '${secret:team-device}' };
+    expect(teamSettings.safeParse({ mode: 'team', server: 'https://flow.example/', device }).success).toBe(true);
+    expect(teamSettings.safeParse({ mode: 'team', server: 'https://flow.example/', device: { ...device, credential: 'flt_' + 'x'.repeat(43) } }).success).toBe(false);
+  });
+
+  it('accepts unambiguous enrollment codes and well-formed device tokens only', () => {
+    expect(enrollmentCode.safeParse('ABCD-EFGH-JKMN-PQRS').success).toBe(true);
+    expect(enrollmentCode.safeParse('ABCD-EFGH-JKMN-PQR0').success).toBe(false);
+    expect(enrollmentCode.safeParse('abcd-efgh-jkmn-pqrs').success).toBe(false);
+    const response = { protocol: teamProtocolVersion, server: id(), deviceId: id(), user: { id: id(), name: 'Дежурный' }, token: 'flt_' + 'A'.repeat(43) };
+    expect(teamEnrollResponse.safeParse(response).success).toBe(true);
+    expect(teamEnrollResponse.safeParse({ ...response, token: 'secret' }).success).toBe(false);
+    expect(teamEnrollResponse.safeParse({ ...response, protocol: teamProtocolVersion + 1 }).success).toBe(false);
+  });
+});
+
+describe('team status', () => {
+  const online = {
+    state: 'online', server: 'https://flow.example/', user: { id: id(), name: 'Дежурный' }, checkedAt: now, version: '0.5.0',
+    engine: { workers: 2, slots: { busy: 1, total: 4 } }, agents: { hosts: 2, online: 1, slots: { busy: 1, total: 2 } },
+  };
+  it('requires complete data online and none in solo mode', () => {
+    expect(teamStatus.safeParse(online).success).toBe(true);
+    expect(teamStatus.safeParse({ ...online, engine: null }).success).toBe(false);
+    expect(teamStatus.safeParse({ ...online, engine: { workers: 1, slots: { busy: 5, total: 4 } } }).success).toBe(false);
+    expect(teamStatus.safeParse({ ...online, agents: { hosts: 1, online: 2, slots: { busy: 0, total: 1 } } }).success).toBe(false);
+    const solo = { state: 'solo', server: null, user: null, checkedAt: null, version: null, engine: null, agents: null };
+    expect(teamStatus.safeParse(solo).success).toBe(true);
+    expect(teamStatus.safeParse({ ...solo, server: 'https://flow.example/' }).success).toBe(false);
+    expect(teamStatus.safeParse({ ...solo, state: 'unreachable', server: 'https://flow.example/' }).success).toBe(true);
+  });
+});
+
+describe('relay protocol', () => {
+  const item = (sequence: number) => ({ sequence, id: id(), receivedAt: now, event });
+  it('pairs GitLab with a shared token and signed bodies with HMAC', () => {
+    const base = { secret: '${secret:relay-gitlab}', maxBytes: 65536 };
+    expect(relaySourceConfig.safeParse({ ...base, source: 'gitlab', scheme: 'token' }).success).toBe(true);
+    expect(relaySourceConfig.safeParse({ ...base, source: 'sentry', scheme: 'hmac-sha256' }).success).toBe(true);
+    expect(relaySourceConfig.safeParse({ ...base, source: 'sentry', scheme: 'token' }).success).toBe(false);
+    expect(relaySourceConfig.safeParse({ ...base, source: 'gitlab', scheme: 'token', secret: 'plain' }).success).toBe(false);
+    expect(relaySourceConfig.safeParse({ ...base, source: 'jira', scheme: 'hmac-sha256', maxBytes: 4_000_000 }).success).toBe(false);
+  });
+
+  it('orders pages, ties the cursor to the last event and bounds long polling', () => {
+    expect(relayPage.safeParse({ events: [item(3), item(5)], next: 5, more: true }).success).toBe(true);
+    expect(relayPage.safeParse({ events: [item(5), item(3)], next: 3, more: false }).success).toBe(false);
+    expect(relayPage.safeParse({ events: [item(3)], next: 4, more: false }).success).toBe(false);
+    expect(relayPage.safeParse({ events: [], next: 7, more: false }).success).toBe(true);
+    expect(relayPage.safeParse({ events: [], next: 7, more: true }).success).toBe(false);
+    const pull = { protocol: teamProtocolVersion, consumer: 'team-core', after: 0, limit: 100, waitSeconds: 30 };
+    expect(relayPullRequest.safeParse(pull).success).toBe(true);
+    expect(relayPullRequest.safeParse({ ...pull, consumer: 'device-' + id() }).success).toBe(true);
+    expect(relayPullRequest.safeParse({ ...pull, consumer: 'anyone' }).success).toBe(false);
+    expect(relayPullRequest.safeParse({ ...pull, limit: 101 }).success).toBe(false);
+    expect(relayPullRequest.safeParse({ ...pull, waitSeconds: 31 }).success).toBe(false);
+    expect(relayAck.safeParse({ protocol: teamProtocolVersion, consumer: 'team-core', through: 0 }).success).toBe(false);
+  });
+});
+
+describe('agent host protocol', () => {
+  const hello = { protocol: teamProtocolVersion, hostId: 'mac-agent-1', platform: 'darwin', codexVersion: '0.179.0', slots: 2, computerUse: true, mode: 'replay' };
+  const lease = { leaseId: id(), hostId: 'mac-agent-1', runId: id(), executionId: '12', slot: 0, screen: true, expiresAt: now };
+  it('announces capabilities that the platform can provide', () => {
+    expect(agentHostHello.safeParse(hello).success).toBe(true);
+    expect(agentHostHello.safeParse({ ...hello, platform: 'linux' }).success).toBe(false);
+    expect(agentHostHello.safeParse({ ...hello, platform: 'linux', computerUse: false }).success).toBe(true);
+    expect(agentHostHello.safeParse({ ...hello, slots: 0 }).success).toBe(false);
+    expect(agentHostHello.safeParse({ ...hello, codexHome: '/tmp' }).success).toBe(false);
+  });
+
+  it('accepts only known tasks bound to a lease and no free-form paths', () => {
+    expect(agentLease.safeParse(lease).success).toBe(true);
+    expect(agentTask.safeParse({ kind: 'thread.start', taskId: id(), lease, role: 'developer', step: 'develop' }).success).toBe(true);
+    expect(agentTask.safeParse({ kind: 'worktree.prepare', taskId: id(), lease, repository: 'billing-api', base: 'main' }).success).toBe(true);
+    expect(agentTask.safeParse({ kind: 'worktree.prepare', taskId: id(), lease, repository: 'billing-api', base: 'main', path: '/etc' }).success).toBe(false);
+    expect(agentTask.safeParse({ kind: 'shell', taskId: id(), lease }).success).toBe(false);
+  });
+});
+
+describe('team inbox', () => {
+  const server = id();
+  const card = (sequence: number) => ({
+    id: id(), runId: id(), title: 'Повторная оплата', createdAt: now, version: 1, status: 'pending', digest,
+    content: { kind: 'computer', threadId: id(), action: 'Открыть страницу оплаты' }, location: 'team', server, sequence,
+  });
+  it('pages cards in order and decides with the local revision check', () => {
+    expect(teamInboxPage.safeParse({ items: [card(1), card(2)], next: 2, more: false }).success).toBe(true);
+    expect(teamInboxPage.safeParse({ items: [card(2), card(1)], next: 1, more: false }).success).toBe(false);
+    const target = card(3);
+    expect(teamDecision.safeParse({ server, decision: { id: target.id, version: 1, digest, decision: 'approve' } }).success).toBe(true);
+    expect(teamDecision.safeParse({ server, decision: { id: target.id, version: 1, decision: 'approve' } }).success).toBe(false);
+    expect(teamDecision.safeParse({ server: 'local', decision: { id: target.id, version: 1, digest, decision: 'reject' } }).success).toBe(false);
+  });
+});
+
+describe('team runs', () => {
+  it('marks server runs and keeps the local run invariants', () => {
+    const run = {
+      id: id(), workflowId: 'mail-digest', version: { revision: 2, digest }, priority: 3, status: 'running',
+      event: { source: 'schedule', key: 'schedule.1', project: 'billing', title: 'Сводка', time: now },
+      createdAt: now, startedAt: now, finishedAt: null, location: 'team', host: 'mac-agent-1',
+    };
+    expect(teamRunSummary.safeParse(run).success).toBe(true);
+    expect(teamRunSummary.safeParse({ ...run, location: 'local' }).success).toBe(false);
+    expect(teamRunSummary.safeParse({ ...run, version: undefined }).success).toBe(false);
+  });
+});
