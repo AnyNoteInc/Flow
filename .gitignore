@@ -13,3 +13,6 @@ test-results/
 .env.*
 !.env.example
 apps/desktop/vendor/
+
+# Local screenshot helper, never committed
+apps/desktop/e2e/.shots.local.mjs

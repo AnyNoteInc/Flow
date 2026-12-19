@@ -17,3 +17,4 @@ export * from './local-record.js';
 export * from './comm-areas.js';
 export * from './comm-replies.js';
 export * from './relay-client.js';
+export * from './team-client.js';

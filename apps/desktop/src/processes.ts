@@ -1,6 +1,6 @@
 import { localDispatch } from '@flow/integrations';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
-import { withTrigger, commChannel, sourceKind, type SourceKind, type ImportGroup } from '@flow/shared';
+import { withTrigger, commChannel, deploymentView, sourceKind, type SourceKind, type ImportGroup } from '@flow/shared';
 import { sessionRuns } from './session-runs';
 import { watchService, type WatchAccount } from './watch-service';
 import { workflowEditor } from './editor';
@@ -36,7 +36,8 @@ import type { CommSession } from './comm-triage';
 import { commService } from './comm-service';
 import { startSources } from './sources';
 import { relaySource } from './relay-source';
-import { teamInbox } from './team-inbox';
+import { teamMode, type TeamMode } from './team-mode';
+import type { Vault } from './secrets';
 import { keepRunsAwake } from './power';
 import type { Handlers } from './gateway';
 
@@ -57,7 +58,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>,
   openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void,
   assist: (input: AssistantRequest) => Promise<AssistantReply>,
-  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void, account: WatchAccount & CommSession, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings) {
+  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void, account: WatchAccount & CommSession, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
+  teamOptions?: { vault: Pick<Vault, 'put' | 'resolve' | 'remove'>; version: string; deviceName: string }) {
   const replay = db.runs.mode === 'replay';
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
@@ -253,6 +255,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   });
   const editor = catalog && workflowEditor(home, runtime, catalog, redactor);
   const tests = catalog && workflowTests({ home, redactor, catalog, history: db.graphs, runtime, presets, bindings, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT });
+  let team = undefined as TeamMode | undefined;
   const deploy = catalog && tests && workflowDeployments(db, catalog, tests, queue, (item, stage) => {
     publish('workflows.changed', item);
     logs.log(['failed', 'blocked'].includes(stage) ? 'warn' : 'info', 'workflow.' + stage, {
@@ -260,8 +263,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       blocked: 'Нужно новое согласование', applying: 'Применяем решение', offline: 'Движок отключён',
     }[stage], { data: { workflowId: item.id } });
   },graph=>messageGrant(db,account,graph),
-  // TODO(S5-09): the team publisher over the connectors process once the team settings exist.
-  () => undefined);
+  // The team publisher exists only in team mode with an enrolled device (S5-09).
+  () => team?.publisher());
   const cleanup = weeklyMemoryCleanup({
     db, memories, agent: graphAgent, redactor,
     sessionId: () => account.owner() ? account.sessionId() : undefined,
@@ -365,16 +368,20 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     powerMonitor.on('resume', relay.resume);
     relay.start();
   }
-  // Team cards (S5-08). TODO(S5-09): the team server, the transport through the connectors
-  // process with the device token, and the cards in the inbox screen come with the team settings.
-  const teamCards = replay ? teamInbox({ db, target: async () => undefined, logs,
-    notify: item => logs.log('info', 'team.inbox.card', 'Карточка сервера команды', { source: 'team', data: { card: item.id, status: item.status } }),
-    status: online => logs.log(online ? 'info' : 'warn', 'team.inbox.status', online ? 'Сервер команды подключён' : 'Сервер команды недоступен', { source: 'team' }),
+  // Team mode (S5-09): enrollment, connection state, the publisher and team cards, all through
+  // the connectors process. Like the relay source it needs the replay connectors profile.
+  team = sources && teamOptions ? teamMode({
+    db, vault: teamOptions.vault, home, transport: sources.team, logs,
+    device: { name: teamOptions.deviceName, platform: process.platform === 'win32' ? 'win32' : process.platform === 'linux' ? 'linux' : 'darwin',
+      version: teamOptions.version },
+    changed: view => publish('team.changed', view),
+    cards: () => publish('team.cards', null),
+    reachable: () => { void deploy?.teamChanged(); },
   }) : undefined;
-  if (teamCards) {
-    powerMonitor.on('suspend', teamCards.suspend);
-    powerMonitor.on('resume', teamCards.resume);
-    teamCards.start();
+  if (team) {
+    powerMonitor.on('suspend', team.suspend);
+    powerMonitor.on('resume', team.resume);
+    team.start();
   }
   comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
     { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
@@ -431,6 +438,20 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     ...watches?.handlers,
     ...mail?.handlers,
     ...comms?.handlers,
+    // Without the connectors profile the desktop stays in Solo and shows that.
+    ...!team && {
+      'team.status': () => deploymentView.parse({ mode: 'solo', server: null, enrolled: false, problem: null,
+        status: { state: 'solo', server: null, user: null, checkedAt: null, version: null, engine: null, agents: null } }),
+      'team.cards': () => [],
+    },
+    ...team && {
+      'team.status': () => team!.view(),
+      'team.enroll': input => team!.enroll(input),
+      'team.mode': mode => team!.setMode(mode),
+      'team.forget': () => team!.forget(),
+      'team.cards': () => team!.cards(),
+      'team.decide': decision => team!.decide(decision),
+    },
     'schedules.list': () => schedules?.list() ?? [],
     'schedules.preview': trigger => nextDates(trigger).map(date => date.toISOString()),
     'schedules.save': ({ id, version, trigger }) => {
@@ -739,10 +760,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         powerMonitor.off('resume', relay.resume);
         relay.close();
       }
-      if (teamCards) {
-        powerMonitor.off('suspend', teamCards.suspend);
-        powerMonitor.off('resume', teamCards.resume);
-        teamCards.close();
+      if (team) {
+        powerMonitor.off('suspend', team.suspend);
+        powerMonitor.off('resume', team.resume);
+        team.close();
       }
       const stopping = sources?.close();
       sentry = undefined;

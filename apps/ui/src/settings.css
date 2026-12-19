@@ -145,3 +145,11 @@
 .recovery-settings select { width: 100%; max-width: 100%; min-width: 0; }
 .recovery-settings small { overflow-wrap: anywhere; color: var(--muted); }
 .recovery-settings [role=alert] { color: var(--error); }
+
+.deployment-settings { display: grid; gap: 20px; }
+.deployment-settings [role=status][data-state=online] { color: var(--success); }
+.deployment-settings p[role=alert] { margin: 0; color: var(--error); }
+.deployment-enroll { display: grid; gap: 14px; max-width: 520px; }
+.deployment-enroll p { margin: 0; color: var(--secondary); }
+.deployment-enroll label { display: grid; gap: 6px; font: var(--label-large); }
+.deployment-enroll .flow-button { justify-self: start; }

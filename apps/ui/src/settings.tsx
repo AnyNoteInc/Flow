@@ -10,13 +10,14 @@ import { AccessPanel, accessGroups } from './access-settings'
 import { ObservationSettings, DataSettings } from './data-settings'
 import { GeneralSettings, RoleSettings } from './profile-settings'
 import { GroupActions, FileSources, GroupLinks } from './setting-details'
-import { groupsFor, directories } from './setting-groups'
+import { groupsFor, directories, type SettingsSection } from './setting-groups'
+import { DeploymentSettings } from './deployment-settings'
 import type { usePreferences } from './preferences'
-import type { SettingsGroup, SystemSettings, AuthStatus, RequestArgs, SettingsValues } from '@flow/shared'
+import type { SystemSettings, AuthStatus, RequestArgs, SettingsValues } from '@flow/shared'
 import { UpdateSettings } from './updates'
 import './settings.css'
 
-type Group = SettingsGroup
+type Group = SettingsSection
 type Update = RequestArgs<'settings.set'>
 
 function useSystem(group?: SettingsValues) {
@@ -35,8 +36,8 @@ const themes = [
   { id: 'system', icon: Laptop, label: 'Системная' },
 ] as const
 
-export function Settings({ values, error, retry, account, initial, channels }: ReturnType<typeof usePreferences> & { account?: AuthStatus; initial?: Group; channels?: CommData }) {
-  const [selected, select] = useState<Group>(initial ?? 'general')
+export function Settings({ values, error, retry, account, initial, start, channels }: ReturnType<typeof usePreferences> & { account?: AuthStatus; initial?: Group; start?: Group; channels?: CommData }) {
+  const [selected, select] = useState<Group>(initial ?? start ?? 'general')
   const [filter, setFilter] = useState('')
   const [status, setStatus] = useState<'idle' | 'pending' | 'saved' | 'failed' | 'memoryFailed'>('idle')
   const serial = useRef(0)
@@ -45,7 +46,7 @@ export function Settings({ values, error, retry, account, initial, channels }: R
 
   const section = groups.find(item => item.id === selected) ?? groups[0]
   const group = section?.id
-  const current = group && values?.[group === 'agents' ? 'codex' : group]
+  const current = group && group !== 'deployment' ? values?.[group === 'agents' ? 'codex' : group] : undefined
   useEffect(() => {
     serial.current++
     setStatus('idle')
@@ -190,13 +191,16 @@ export function Settings({ values, error, retry, account, initial, channels }: R
             </>
           )}
           {section.id === 'packages' && <TeamSettings />}
+          {section.id === 'deployment' && <DeploymentSettings api={api} />}
           {section.id === 'connectors' && account?.mode === 'replay' && <ChannelSettings data={channels}/>}
-          {accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} {...props} />}
+          {section.id !== 'deployment' && accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} {...props} />}
           {section.id === 'watches' && <ObservationSettings value={values.watches} {...props} />}
           {section.id === 'data' && <DataSettings value={values.data} {...props} />}
-          <GroupLinks group={section.id} />
-          {!['mcp', 'packages'].includes(section.id) && directories[section.id] && <FileSources group={section.id} api={api} />}
-          {!initial && <GroupActions group={section.id} api={api} />}
+          {section.id !== 'deployment' && <>
+            <GroupLinks group={section.id} />
+            {!['mcp', 'packages'].includes(section.id) && directories[section.id] && <FileSources group={section.id} api={api} />}
+            {!initial && <GroupActions group={section.id} api={api} />}
+          </>}
           <footer role="status" data-state={status}>
             {status === 'idle' && (['packages', 'workflows'].includes(section.id)
               ? 'Работаем с локальным профилем' : 'Изменения сохраняются автоматически')}

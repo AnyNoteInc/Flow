@@ -7,7 +7,7 @@ import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { prepareSummary, until } from './support/workflow.mjs';
 
-test('14 settings groups expose scoped sources, conflicts and applied preferences across restarts', { timeout: 100_000 }, async () => {
+test('15 settings groups expose scoped sources, conflicts and applied preferences across restarts', { timeout: 100_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-prefs-'));
   let desktop, page;
   const button = name => page.getByRole('button', { name, exact: true });
@@ -24,7 +24,7 @@ test('14 settings groups expose scoped sources, conflicts and applied preference
   try {
     await open();
     const groups = page.getByRole('navigation', { name: 'Группы настроек' });
-    assert.equal(await groups.getByRole('button').count(), 14);
+    assert.equal(await groups.getByRole('button').count(), 15);
     for (const label of await groups.getByRole('button').allTextContents()) {
       await groups.getByRole('button', { name: label.trim(), exact: true }).click();
       assert.ok((await page.locator('.preferences-form header small').textContent()).trim());

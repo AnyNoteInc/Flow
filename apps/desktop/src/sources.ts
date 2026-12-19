@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { MessageChannelMain, powerMonitor, utilityProcess } from 'electron';
 import { RetryLater, sourcePoller } from '@flow/integrations';
-import { connectorRequest, connectorResponse, relayWorkerRequest, relayWorkerResponse, sourceKind, type RelayWorkerRequest, type RelayWorkerResponse, type RoutedEvent, type SourceExample, type SourceKind, type SourcePage } from '@flow/shared';
+import { connectorRequest, connectorResponse, relayWorkerRequest, relayWorkerResponse, sourceKind, teamWorkerRequest, teamWorkerResponse,
+  type TeamWorkerRequest, type TeamWorkerResponse, type RelayWorkerRequest, type RelayWorkerResponse, type RoutedEvent, type SourceExample, type SourceKind, type SourcePage } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { SessionLogger } from '@flow/logging';
 
@@ -13,7 +14,8 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
   validate: (event: RoutedEvent) => void) {
   let worker: Electron.UtilityProcess | undefined;
   const pending = new Map<string, Pending>();
-  const relayPending = new Map<string, (value?: RelayWorkerResponse) => void>();
+  // Relay and team core requests share one table: both are keyed by a random id.
+  const relayPending = new Map<string, (value?: RelayWorkerResponse | TeamWorkerResponse) => void>();
   // A relay reply that arrives after its timeout is dropped once instead of killing the worker.
   const relayLate = new Set<string>();
   const enabled = new Set<SourceKind>();
@@ -40,7 +42,8 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
         logs.log('warn', 'network.blocked', 'Заблокировано внешнее подключение', { source: 'connectors' });
         return stop();
       }
-      const relayReply = relayWorkerResponse.safeParse(raw);
+      const teamReply = teamWorkerResponse.safeParse(raw);
+      const relayReply = teamReply.success ? teamReply : relayWorkerResponse.safeParse(raw);
       if (relayReply.success) {
         const accept = relayPending.get(relayReply.data.id);
         if (accept) return accept(relayReply.data);
@@ -92,17 +95,27 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
   function relay(input: RelayWorkerRequest) {
     if (closed || asleep) return Promise.resolve(undefined);
     const message = relayWorkerRequest.parse(input);
+    return exchange(message.id, message, ((message.type === 'relay.pull' ? message.waitSeconds : 0) + 15) * 1000)
+      .then(answer => answer?.type.startsWith('relay.') ? answer as RelayWorkerResponse : undefined);
+  }
+  /** One request to the team core; undefined when the worker is unavailable or answered late. */
+  function team(input: TeamWorkerRequest) {
+    if (closed || asleep) return Promise.resolve(undefined);
+    const message = teamWorkerRequest.parse(input);
+    return exchange(message.id, message, ((message.type === 'team.inbox' ? message.waitSeconds : 0) + 20) * 1000)
+      .then(answer => answer?.type.startsWith('team.') ? answer as TeamWorkerResponse : undefined);
+  }
+  function exchange(id: string, message: RelayWorkerRequest | TeamWorkerRequest, limit: number) {
     const child = worker ?? spawn();
-    return new Promise<RelayWorkerResponse | undefined>(resolve => {
-      const limit = ((message.type === 'relay.pull' ? message.waitSeconds : 0) + 15) * 1000;
+    return new Promise<RelayWorkerResponse | TeamWorkerResponse | undefined>(resolve => {
       const timer = setTimeout(() => {
-        relayPending.get(message.id)?.();
+        relayPending.get(id)?.();
         // The worker answers within its own timeout; a backlog of silent replies means it hung.
-        if (relayLate.add(message.id).size > 8) stop();
+        if (relayLate.add(id).size > 8) stop();
       }, limit);
-      relayPending.set(message.id, value => {
+      relayPending.set(id, value => {
         clearTimeout(timer);
-        relayPending.delete(message.id);
+        relayPending.delete(id);
         resolve(value);
       });
       try { child.postMessage(message); } catch { stop(); }
@@ -155,7 +168,7 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
     return ids;
   }
   return {
-    enable, disable, sample, relay,
+    enable, disable, sample, relay, team,
     openStream() {
       if (closed || asleep) throw new Error('Worker unavailable');
       const current = worker ?? spawn();

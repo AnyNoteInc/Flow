@@ -18,6 +18,7 @@ import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
 import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
+import { deploymentMode, teamApprovalContent, teamEnrollInput, deploymentView } from './team-core.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 
 const id = z.string().min(1).max(256);
@@ -261,6 +262,30 @@ export const inboxSnapshot = z.strictObject({
   content: approvalContent,
 });
 export const inboxItem = inboxSnapshot.extend({ digest: z.string().regex(/^[0-9a-f]{64}$/) });
+/**
+ * A card of the team inbox. The sequence grows with every change of the card on the server,
+ * so a desktop that follows the cursor sees each card once and then its later states.
+ */
+export const teamInboxItem = inboxSnapshot.extend({
+  content: teamApprovalContent, digest, location: z.literal('team'), server: z.uuid(), sequence: z.int().positive(),
+});
+/** The same revision check as a local decision, addressed to one team server. A team card is approved or rejected. */
+export const teamDecision = z.strictObject({
+  server: z.uuid(),
+  decision: z.strictObject({ id: runId, version: z.int().positive(), digest, decision: z.enum(['approve', 'reject']) }),
+});
+export const teamInboxPage = z.strictObject({ items: z.array(teamInboxItem).max(50), next: z.int().nonnegative(), more: z.boolean() })
+  .refine(page => page.items.every((item, i) => i === 0 || item.sequence > page.items[i - 1]!.sequence), 'Unordered page')
+  .refine(page => page.items.length === 0 || page.next === page.items.at(-1)!.sequence, 'Cursor must follow the last card');
+/** What the desktop core answers a decision on a team card; the renderer shows the reason. */
+export const teamDecisionResult = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), item: teamInboxItem }),
+  z.strictObject({ ok: z.literal(false), reason: z.enum(['unauthorized', 'unreachable', 'stale', 'unknown']) }),
+]);
+export type TeamInboxItem = z.infer<typeof teamInboxItem>;
+export type TeamDecision = z.infer<typeof teamDecision>;
+export type TeamInboxPage = z.infer<typeof teamInboxPage>;
+export type TeamDecisionResult = z.infer<typeof teamDecisionResult>;
 const inboxFilter = inboxItem.pick({ status: true, runId: true }).partial();
 const revision = inboxItem.pick({ id: true, version: true, digest: true });
 export const decision = z.discriminatedUnion('decision', [
@@ -422,6 +447,13 @@ export const requests = {
   'mcp.list': { args: z.tuple([memorySession]), result: serverDirectory },
   'mcp.review': { args: z.tuple([serverDecision]), result: serverDirectory },
   'agents.list': { args: none, result: z.array(namedItem) },
+  // Team mode (S5-09). The invite code goes to the core once; the device token never comes back.
+  'team.status': { args: none, result: deploymentView },
+  'team.enroll': { args: z.tuple([teamEnrollInput]), result: deploymentView },
+  'team.mode': { args: z.tuple([deploymentMode]), result: deploymentView },
+  'team.forget': { args: none, result: deploymentView },
+  'team.cards': { args: none, result: z.array(teamInboxItem).max(500) },
+  'team.decide': { args: z.tuple([teamDecision]), result: teamDecisionResult },
   ...commRequests,
 };
 
@@ -454,6 +486,8 @@ export const events = {
   'inbox.publication': publicationCard,
   'inbox.new': inboxItem,
   'inbox.changed': inboxItem,
+  'team.changed': deploymentView,
+  'team.cards': done,
   'agent.screen': screenView,
   'connector.status': z.strictObject({ id, status: z.enum(['online', 'offline', 'error']) }),
   'watches.changed': z.strictObject({}),

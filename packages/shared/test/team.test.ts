@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   agentHostConfig, agentHostHello, agentLease, agentLeaseRequest, agentTask, enrollmentCode, relayAck, relayConfig, relayEndpoint, relayTarget, relayWorkerRequest, relayPage, relayPullRequest, relaySourceConfig,
-  teamDecision, teamEnrollResponse, teamRunSummary, teamServerConfig, teamInboxPage, teamProtocolVersion, teamServerUrl, teamSettings, teamSettingsDefaults, teamStatus,
+  teamDecision, teamEnrollResponse, teamRunSummary, teamServerConfig, teamInboxPage, teamProtocolVersion, teamServerUrl, teamSettings, teamSettingsDefaults, teamStatus, teamWorkerRequest, deploymentView, teamEnrollInput,
 } from '../src/index.js';
 
 const id = () => crypto.randomUUID();
@@ -23,7 +23,7 @@ describe('team settings', () => {
   it('keeps solo by default and needs an enrolled device with a secret reference for team mode', () => {
     expect(teamSettings.parse(teamSettingsDefaults)).toEqual({ mode: 'solo', server: null, device: null });
     expect(teamSettings.safeParse({ mode: 'team', server: 'https://flow.example/', device: null }).success).toBe(false);
-    const device = { id: id(), credential: '${secret:team-device}' };
+    const device = { id: id(), server: id(), credential: '${secret:team-device}' };
     expect(teamSettings.safeParse({ mode: 'team', server: 'https://flow.example/', device }).success).toBe(true);
     expect(teamSettings.safeParse({ mode: 'team', server: 'https://flow.example/', device: { ...device, credential: 'flt_' + 'x'.repeat(43) } }).success).toBe(false);
   });
@@ -46,7 +46,9 @@ describe('team status', () => {
   };
   it('requires complete data online and none in solo mode', () => {
     expect(teamStatus.safeParse(online).success).toBe(true);
-    expect(teamStatus.safeParse({ ...online, engine: null }).success).toBe(false);
+    // Server slots come with S5-10: online needs the user, the version and the check time.
+    expect(teamStatus.safeParse({ ...online, engine: null, agents: null }).success).toBe(true);
+    expect(teamStatus.safeParse({ ...online, user: null }).success).toBe(false);
     expect(teamStatus.safeParse({ ...online, engine: { workers: 1, slots: { busy: 5, total: 4 } } }).success).toBe(false);
     expect(teamStatus.safeParse({ ...online, agents: { hosts: 1, online: 2, slots: { busy: 0, total: 1 } } }).success).toBe(false);
     const solo = { state: 'solo', server: null, user: null, checkedAt: null, version: null, engine: null, agents: null };
@@ -196,5 +198,28 @@ describe('team runs', () => {
     expect(teamRunSummary.safeParse(run).success).toBe(true);
     expect(teamRunSummary.safeParse({ ...run, location: 'local' }).success).toBe(false);
     expect(teamRunSummary.safeParse({ ...run, version: undefined }).success).toBe(false);
+  });
+});
+
+describe('desktop transport to the team core (S5-09)', () => {
+  const ca = '-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIU\n-----END CERTIFICATE-----\n';
+  const base = { id: id(), server: 'https://127.0.0.1:8788/', ca, token: 'flt_' + 'a'.repeat(43) };
+  it('sends the device token only with device calls and only certificates as the extra authority', () => {
+    expect(teamWorkerRequest.safeParse({ type: 'team.me', ...base }).success).toBe(true);
+    expect(teamWorkerRequest.safeParse({ type: 'team.me', ...base, ca: null }).success).toBe(true);
+    expect(teamWorkerRequest.safeParse({ type: 'team.me', ...base, ca: '-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n' }).success).toBe(false);
+    expect(teamWorkerRequest.safeParse({ type: 'team.me', ...base, server: 'http://127.0.0.1:8788/' }).success).toBe(false);
+    expect(teamWorkerRequest.safeParse({ type: 'team.inbox', ...base, after: 0, waitSeconds: 30 }).success).toBe(false);
+    expect(teamWorkerRequest.safeParse({ type: 'team.publication', ...base, workflowId: '../etc' }).success).toBe(false);
+    const anonymous = { id: base.id, server: base.server, ca };
+    expect(teamWorkerRequest.safeParse({ type: 'team.enroll', ...anonymous, enroll: { protocol: 1, code: 'ABCD-EFGH-JKMN-PQRS',
+      device: 'MacBook', platform: 'darwin', appVersion: '0.5.0' } }).success).toBe(true);
+  });
+  it('shows the renderer whether the desktop is enrolled, never the token', () => {
+    const status = { state: 'solo', server: null, user: null, checkedAt: null, version: null, engine: null, agents: null };
+    expect(deploymentView.safeParse({ mode: 'solo', server: null, enrolled: false, status, problem: null }).success).toBe(true);
+    expect(deploymentView.safeParse({ mode: 'solo', server: null, enrolled: false, status, problem: null, token: base.token }).success).toBe(false);
+    expect(teamEnrollInput.safeParse({ server: 'https://127.0.0.1:8788/', code: 'ABCD-EFGH-JKMN-PQRS' }).success).toBe(true);
+    expect(teamEnrollInput.safeParse({ server: 'https://127.0.0.1:8788/', code: 'abcd' }).success).toBe(false);
   });
 });

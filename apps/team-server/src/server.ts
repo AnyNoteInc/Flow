@@ -210,7 +210,10 @@ export async function startTeamServer(options: Options) {
     async close() {
       const closed = new Promise<void>(resolve => server.close(() => resolve()));
       server.closeIdleConnections();
+      // Waiting inbox polls answer with what they have instead of holding the shutdown for 25 s.
+      options.inbox?.changed();
       await publications.idle();
+      server.closeAllConnections();
       await closed;
     },
   };

@@ -6,7 +6,7 @@
 // TODO(open-question-8): the real server replaces colima, the self-signed certificate and file secrets.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { request } from 'node:https';
 import { dirname, join } from 'node:path';
@@ -62,9 +62,24 @@ function ensureVm() {
   run('colima', ['start', profile, '--cpu', '4', '--memory', '6', '--disk', '30', '--runtime', 'docker', '--mount', here]);
 }
 const token = () => randomBytes(36).toString('base64url');
+// The desktop trusts the OS store plus this file (S5-09): only the stand's public certificate,
+// written into the development profile, or into FLOW_HOME when it is set.
+// TODO(open-question-8): a company certificate authority replaces the file.
+function trustInProfile(cert) {
+  const home = process.env.FLOW_HOME ?? join(root, '.flow-dev', 'home');
+  const state = join(home, 'state');
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  const target = join(state, 'team-ca.pem');
+  const temporary = target + '.' + process.pid + '.tmp';
+  writeFileSync(temporary, cert, { mode: 0o644, flag: 'wx' });
+  renameSync(temporary, target);
+  return target;
+}
 function certificate() {
   const pem = output('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
-    '-keyout', '/dev/stdout', '-out', '/dev/stdout', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-days', '7']);
+    '-keyout', '/dev/stdout', '-out', '/dev/stdout', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1',
+    // Not an authority: the desktop trusts this file, so it must not be able to sign other servers.
+    '-addext', 'basicConstraints=critical,CA:FALSE', '-days', '7']);
   const block = kind => pem.match(new RegExp(`-----BEGIN ${kind}-----[\\s\\S]+?-----END ${kind}-----\\n`))?.[0];
   const key = block('PRIVATE KEY');
   const cert = block('CERTIFICATE');
@@ -394,6 +409,7 @@ async function up() {
   // Every start is fresh: new secrets cannot open an old database.
   compose('down', '--volumes', '--remove-orphans', '--timeout', '20');
   const { values, ca, core, owner, tls, team } = secrets();
+  say('Сертификат стенда для десктопа: ' + trustInProfile(ca));
   const seed = input => run('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'vault', 'node', '/opt/vault.mjs'],
     { input: JSON.stringify(input) });
   compose('up', '--detach', 'vault');
@@ -409,7 +425,8 @@ async function up() {
   await checkAgents(ca, apiKey);
   await checkApprovals(ca, apiKey);
   say(`Готово. relay: https://127.0.0.1:${ports.relay}, ядро команды: https://127.0.0.1:${ports.team}. ` +
-    'n8n доступен только внутри стенда. Код для устройства: pnpm stand enroll <имя>. Остановка: pnpm stand down');
+    'n8n доступен только внутри стенда. Код для устройства: pnpm stand enroll <имя>, адрес в настройках «Режим развёртывания»: ' +
+    `https://127.0.0.1:${ports.team}. Остановка: pnpm stand down`);
 }
 
 const [command, flag, ...rest] = process.argv.slice(2);

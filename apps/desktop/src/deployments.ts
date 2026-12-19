@@ -284,6 +284,15 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
         await apply(id);
       }
     },
+    /** The team server became reachable or the mode changed: apply team workflows waiting offline. */
+    async teamChanged() {
+      const client = engine;
+      if (closed || !client) return;
+      for (const id of registry.workflows()) {
+        if (closed || engine !== client) return;
+        if (progress.get(id) === 'offline' && !tasks.has(id)) await apply(id).catch(() => undefined);
+      }
+    },
     async close() {
       closed = true;
       disconnect();

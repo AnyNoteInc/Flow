@@ -27,9 +27,18 @@ it('preserves live settings when an older IPC read resolves last', async () => {
 
 it('matches all groups and finds options across titles, sources and descriptions', async () => {
   const { groupsFor } = await import('./setting-groups')
-  expect(groupsFor('')).toHaveLength(14)
+  expect(groupsFor('')).toHaveLength(15)
+  expect(groupsFor('код приглашения').map(group => group.id)).toEqual(['deployment'])
   expect(groupsFor('срок')[0]?.id).toBe('data')
   expect(groupsFor('СЕРВЕРЫ mcp').map(group => group.id)).toEqual(['mcp'])
   expect(groupsFor('ГОРЯЧИЕ КЛАВИШИ').map(group => group.id)).toEqual(['general'])
   expect(groupsFor('отзыв доступа').map(group => group.id)).toEqual(['permissions'])
+})
+
+it('normalizes the team server address to an origin with a trailing slash', async () => {
+  const { normalizeServer } = await import('./deployment-settings')
+  expect(normalizeServer(' https://127.0.0.1:8443 ')).toBe('https://127.0.0.1:8443/')
+  expect(normalizeServer('https://team.example/')).toBe('https://team.example/')
+  expect(normalizeServer('https://team.example/path')).toBe('https://team.example/path')
+  expect(normalizeServer('не адрес')).toBe('не адрес')
 })

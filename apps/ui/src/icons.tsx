@@ -61,6 +61,7 @@ import Trash2Svg from '@material-symbols/svg-400/rounded/delete.svg?raw'
 import MenuSvg from '@material-symbols/svg-400/rounded/menu.svg?raw'
 import ScienceSvg from '@material-symbols/svg-400/rounded/science.svg?raw'
 import AccountSvg from '@material-symbols/svg-400/rounded/account_circle.svg?raw'
+import HubSvg from '@material-symbols/svg-400/rounded/hub.svg?raw'
 
 type SymbolProps = ComponentProps<'svg'> & { size?: number; filled?: boolean }
 
@@ -128,4 +129,5 @@ export const Trash2 = symbol(Trash2Svg)
 export const Menu = symbol(MenuSvg)
 export const Science = symbol(ScienceSvg)
 export const Account = symbol(AccountSvg)
+export const Hub = symbol(HubSvg)
 export { CheckCircle2 as CircleCheck, CircleAlert as AlertCircle }

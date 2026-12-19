@@ -7,6 +7,7 @@ import { useWatches, type WatchData } from './watch-data'
 import { FollowIssue, ObservationCard, ObservationProposal } from './watch-inbox'
 import { CommandReview } from './command-review'
 import { Publication } from './publication'
+import { TeamReview, useTeamCards } from './team-review'
 import type { CommandCard, PublicationCard, InboxDecision, InboxItem, RunSummary, Verification } from '@flow/shared'
 import { Activity, ArrowRight, Check, CheckCircle2, Clock, GitBranch, Inbox as InboxIcon, Logs,
   Monitor, SquarePen } from './icons'
@@ -33,6 +34,7 @@ export function useInbox() {
   const tools = useToolCards(watches.generation)
   const mail = useMailCards(watches.generation)
   const notes = useMemoryCards(watches.generation)
+  const team = useTeamCards()
   const [loadedFor, setGeneration] = useState<number>()
   const [items, setItems] = useState<(InboxItem | PublicationCard | CommandCard)[]>([])
   const [failed, setFailed] = useState(false)
@@ -67,7 +69,8 @@ export function useInbox() {
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
   }, [watches.generation,conversations.runScope,attempt])
   const combined = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...mail, ...conversations.cards, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  const all = [...new Map(combined.map(item => [item.id, item])).values()]
+  const all = [...[...new Map(combined.map(item => [item.id, item])).values()], ...team]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   return {
     conversations, watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, reload: () => { setFailed(false); setLoading(true); retry(value => value + 1) }, runs:scope===conversations.runScope?runs:[], loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
     history: all.filter(item => item.status !== 'pending' && item.status !== 'applying'),
@@ -309,6 +312,8 @@ export function Inbox({ tab, data, replay, itemId }: {
             <ObservationProposal rows={data.conversations.rows} key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
             'hit' in item ?
             <ObservationCard conversation={data.conversations.rows.find(row=>row.id===item.hit.target)} watches={data.watches} key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
+            'location' in item ?
+            <TeamReview key={'team-' + item.server + '-' + item.id + '-' + item.version} item={item} onResult={setMessage} /> :
             'runId' in item ?
             <ChangeCard watches={data.watches} key={item.id + '-' + item.version} item={item} onResult={setMessage} /> :
               'command' in item ? <CommandReview key={item.id + '-' + item.version} item={item} onResult={setMessage} /> :

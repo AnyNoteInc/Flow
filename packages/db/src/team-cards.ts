@@ -16,6 +16,10 @@ export function teamCardDigest(item: Omit<TeamInboxItem, 'digest' | 'location' |
   return createHash('sha256').update(JSON.stringify({ id, runId, title, createdAt, version, status, content })).digest('hex');
 }
 
+// The IPC answer holds at most 500 cards (`team.cards`).
+export const shownPending = 400;
+const shownDecided = 100;
+const keptDecided = 500;
 function statements(flow: Database.Database) {
   return {
     cursor: flow.prepare<[string], number>('SELECT sequence FROM runtime.team_card_cursors WHERE server = ?').pluck(),
@@ -29,7 +33,17 @@ function statements(flow: Database.Database) {
         item = excluded.item, received_at = excluded.received_at
       WHERE excluded.sequence > team_cards.sequence AND excluded.version >= team_cards.version`),
     byId: flow.prepare<[string, string], Row>('SELECT item FROM runtime.team_cards WHERE server = ? AND id = ?'),
-    all: flow.prepare<[string], Row>('SELECT item FROM runtime.team_cards WHERE server = ? ORDER BY sequence'),
+    // What the renderer sees: every pending card up to the limit and the latest decided ones.
+    all: flow.prepare<[string, string], Row>(`SELECT item FROM (
+        SELECT item, sequence FROM (SELECT item, sequence FROM runtime.team_cards WHERE server = ? AND status = 'pending'
+          ORDER BY sequence DESC LIMIT ${shownPending})
+        UNION ALL
+        SELECT item, sequence FROM (SELECT item, sequence FROM runtime.team_cards WHERE server = ? AND status != 'pending'
+          ORDER BY sequence DESC LIMIT ${shownDecided})
+      ) ORDER BY sequence`),
+    // Decided cards are history: the desktop keeps the latest ones, the server keeps the audit.
+    prune: flow.prepare<[string, string]>(`DELETE FROM runtime.team_cards WHERE server = ? AND status != 'pending' AND sequence <
+      (SELECT sequence FROM runtime.team_cards WHERE server = ? AND status != 'pending' ORDER BY sequence DESC LIMIT 1 OFFSET ${keptDecided - 1})`),
     audit: flow.prepare('INSERT INTO runtime.audit_log (ts, actor, action, target, fields) VALUES (?, ?, ?, ?, ?)'),
   };
 }
@@ -69,7 +83,9 @@ export function teamCards(flow: Database.Database) {
         if ((current ?? 0) !== after) throw new TeamCursorChanged();
         if (current === undefined) sql().insertCursor.run(server, 0, now);
         if (page.next !== after && !sql().moveCursor.run(page.next, now, server, after).changes) throw new TeamCursorChanged();
-        return page.items.filter(item => store(server, item, now));
+        const stored = page.items.filter(item => store(server, item, now));
+        sql().prune.run(server, server);
+        return stored;
       }).immediate();
     },
     /** The card the server returned after a decision; it never replaces a newer copy. */
@@ -85,7 +101,7 @@ export function teamCards(flow: Database.Database) {
     },
     get: (server: string, id: string) => read(sql().byId.get(server, id)),
     /** One damaged row never hides the other cards. */
-    list: (server: string) => sql().all.all(server).flatMap(row => { try { return [read(row)!]; } catch { return []; } }),
+    list: (server: string) => sql().all.all(server, server).flatMap(row => { try { return [read(row)!]; } catch { return []; } }),
   };
 }
 export type TeamCards = ReturnType<typeof teamCards>;

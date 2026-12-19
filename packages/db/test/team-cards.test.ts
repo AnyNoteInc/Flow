@@ -61,3 +61,37 @@ it('refuses cards for another server, forged digests and pages that go back', ()
   expect(db.teamCards.cursor(server)).toBe(4);
   expect(db.teamCards.list(server)).toHaveLength(1);
 });
+
+it('keeps the deployment mode with a token reference only and falls back to Solo on a damaged row', async () => {
+  expect(db.team.get()).toEqual({ mode: 'solo', server: null, device: null });
+  const device = { id: '6f1e2d3c-4b5a-4c6d-8e7f-0a1b2c3d4e5f', server, credential: '${secret:team-device}' };
+  db.team.set({ mode: 'team', server: 'https://127.0.0.1:8788/', device }, 'team.enrolled');
+  expect(() => db.team.set({ mode: 'team', server: 'https://127.0.0.1:8788/', device: { ...device, credential: 'flt_' + 'x'.repeat(43) } },
+    'team.enrolled')).toThrow();
+  db.close();
+  await open();
+  expect(db.team.get()).toEqual({ mode: 'team', server: 'https://127.0.0.1:8788/', device });
+  expect(db.settingsRevision()).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'team' })]));
+});
+
+it('lists every pending card and the latest decided ones, and keeps a bounded history', () => {
+  const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`;
+  let after = 0;
+  for (let page = 0; page < 13; page++) {
+    const items = Array.from({ length: 50 }, (_, i) => {
+      const n = page * 50 + i + 1;
+      return card(n, { id: id(n), runId: id(n), ...(n % 50 === 0 ? {} : { status: 'approved' as const, version: 2 }) });
+    });
+    db.teamCards.accept(server, after, { items, next: items.at(-1)!.sequence, more: page < 12 });
+    after = items.at(-1)!.sequence;
+  }
+  const listed = db.teamCards.list(server);
+  expect(listed.filter(item => item.status === 'pending')).toHaveLength(13);
+  expect(listed.filter(item => item.status !== 'pending')).toHaveLength(100);
+  expect(listed.at(-1)!.sequence).toBe(650);
+  expect(listed.every((item, i) => i === 0 || item.sequence > listed[i - 1]!.sequence)).toBe(true);
+  // The oldest decided cards are gone, the pending ones stay.
+  expect(db.teamCards.get(server, id(1))).toBeUndefined();
+  expect(db.teamCards.get(server, id(50))?.status).toBe('pending');
+  expect(db.teamCards.get(server, id(649))?.status).toBe('approved');
+});

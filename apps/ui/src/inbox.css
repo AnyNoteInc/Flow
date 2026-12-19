@@ -147,3 +147,5 @@
 .mail-notes small { color: var(--secondary); }
 .mail-notes p { padding-inline-start: 12px; border-inline-start: 3px solid var(--success); }
 .mail-notes textarea { background: var(--surface); min-width: 0; }
+
+.team-report { margin: 4px 0; white-space: pre-wrap; font: var(--body-medium); }

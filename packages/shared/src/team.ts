@@ -1,78 +1,23 @@
 import { z } from 'zod';
 import { secretRef } from './files.ts';
-import { executionId, inboxSnapshot, runId, runSummary, slotCount } from './ipc.ts';
+import { executionId, runId, runSummary, slotCount, teamDecision } from './ipc.ts';
+import { deviceToken, teamEnrollRequest, teamProtocolVersion, teamServerUrl } from './team-core.ts';
 import { routedEvent } from './routing.ts';
-import { digest, graphRevision, plainInstruction, projectName, referenceName, sourceKind, versionedWorkflow } from './workflows.ts';
+import { graphRevision, plainInstruction, projectName, referenceName, sourceKind, versionedWorkflow } from './workflows.ts';
 
 // Team mode (S5-01): a headless team core, n8n in queue mode, a relay and agent hosts.
-// These are wire schemas only. Each side validates what it receives.
-
-/** Bumped on any incompatible change of the team core, relay or agent host protocol. */
-export const teamProtocolVersion = 1;
+// These are wire schemas only. Each side validates what it receives. Settings, status and
+// card content live in team-core.ts, which ipc.ts can import without a cycle.
+export * from './team-core.ts';
 
 const uuid = z.uuid();
 const timestamp = z.iso.datetime({ offset: true });
 const counter = z.int().nonnegative();
 const label = z.string().trim().min(1).max(128);
 const semver = z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,32})?$/);
+const usage = z.strictObject({ busy: counter, total: counter }).refine(slots => slots.busy <= slots.total);
 const listenHost = z.union([z.literal('127.0.0.1'), z.literal('0.0.0.0'), z.literal('::')]);
 const port = z.int().min(0).max(65535);
-
-export const deploymentMode = z.enum(['solo', 'team']);
-
-// TODO(open-question-8): the real address and certificate authority of the team server.
-// Until then only HTTPS is accepted, including the local stand on 127.0.0.1.
-export const teamServerUrl = z.string().max(256).refine(value => {
-  if (!URL.canParse(value)) return false;
-  const url = new URL(value);
-  return url.protocol === 'https:' && !!url.hostname && !url.username && !url.password &&
-    url.pathname === '/' && !url.search && !url.hash && value === url.origin + '/';
-}, 'Expected an HTTPS origin such as https://flow.example/');
-
-export const teamUser = z.strictObject({ id: uuid, name: label });
-export type TeamUser = z.infer<typeof teamUser>;
-
-export const teamSettings = z.strictObject({
-  mode: deploymentMode,
-  server: teamServerUrl.nullable(),
-  /** The device token itself lives in the OS keychain; only its reference is stored. */
-  device: z.strictObject({ id: uuid, credential: secretRef }).nullable(),
-}).refine(value => value.mode === 'solo' || (value.server !== null && value.device !== null),
-  'Team mode needs an enrolled device');
-export type TeamSettings = z.infer<typeof teamSettings>;
-export const teamSettingsDefaults: TeamSettings = { mode: 'solo', server: null, device: null };
-
-// Enrollment: an administrator issues a one-time code, the desktop exchanges it for a device token.
-// Crockford-style alphabet without 0/O and 1/I/L.
-export const enrollmentCode = z.string().regex(/^[A-HJKMNP-Z2-9]{4}(?:-[A-HJKMNP-Z2-9]{4}){3}$/);
-export const deviceToken = z.string().regex(/^flt_[A-Za-z0-9_-]{43}$/);
-export const teamEnrollRequest = z.strictObject({
-  protocol: z.literal(teamProtocolVersion), code: enrollmentCode, device: label,
-  platform: z.enum(['darwin', 'win32', 'linux']), appVersion: semver,
-});
-/** Crosses only from the team core to the desktop core, never to the renderer. */
-export const teamEnrollResponse = z.strictObject({
-  protocol: z.literal(teamProtocolVersion), server: uuid, deviceId: uuid, user: teamUser, token: deviceToken,
-});
-export type TeamEnrollRequest = z.infer<typeof teamEnrollRequest>;
-export type TeamEnrollResponse = z.infer<typeof teamEnrollResponse>;
-
-const usage = z.strictObject({ busy: counter, total: counter }).refine(slots => slots.busy <= slots.total);
-export const teamConnection = z.enum(['solo', 'connecting', 'online', 'unreachable', 'unauthorized', 'incompatible']);
-export const teamStatus = z.strictObject({
-  state: teamConnection,
-  server: teamServerUrl.nullable(),
-  user: teamUser.nullable(),
-  checkedAt: timestamp.nullable(),
-  version: semver.nullable(),
-  engine: z.strictObject({ workers: counter, slots: usage }).nullable(),
-  agents: z.strictObject({ hosts: counter, online: counter, slots: usage }).refine(a => a.online <= a.hosts).nullable(),
-}).refine(status => status.state === 'solo'
-  ? status.server === null && status.user === null && status.engine === null && status.agents === null
-  : status.server !== null)
-  .refine(status => status.state !== 'online' ||
-    (status.user !== null && status.version !== null && status.engine !== null && status.agents !== null && status.checkedAt !== null));
-export type TeamStatus = z.infer<typeof teamStatus>;
 
 // Relay: webhooks are verified, stored, and handed out per consumer by sequence number.
 export const relayConsumer = z.string().regex(/^(?:team-core|device-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/);
@@ -203,30 +148,7 @@ export type AgentHostStatus = z.infer<typeof agentHostStatus>;
 // What the desktop shows for the team: runs and approval cards that live on the team core.
 export const runLocation = z.enum(['local', 'team']);
 export const teamRunSummary = runSummary.safeExtend({ location: z.literal('team'), host: agentHostId.nullable() });
-/** What a team approval shows: the report of the agent step before it, as data (S5-08). */
-export const teamApprovalContent = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('report'), workflow: z.string().min(1).max(64), step: z.string().min(1).max(100), report: z.string().min(1).max(4096) }),
-]);
-/**
- * A card of the team inbox. The sequence grows with every change of the card on the server,
- * so a desktop that follows the cursor sees each card once and then its later states.
- */
-export const teamInboxItem = inboxSnapshot.extend({
-  content: teamApprovalContent, digest, location: z.literal('team'), server: uuid, sequence: z.int().positive(),
-});
-/** The same revision check as a local decision, addressed to one team server. A team card is approved or rejected. */
-export const teamDecision = z.strictObject({
-  server: uuid,
-  decision: z.strictObject({ id: runId, version: z.int().positive(), digest, decision: z.enum(['approve', 'reject']) }),
-});
-export const teamInboxPage = z.strictObject({ items: z.array(teamInboxItem).max(50), next: counter, more: z.boolean() })
-  .refine(page => page.items.every((item, i) => i === 0 || item.sequence > page.items[i - 1]!.sequence), 'Unordered page')
-  .refine(page => page.items.length === 0 || page.next === page.items.at(-1)!.sequence, 'Cursor must follow the last card');
 export type TeamRunSummary = z.infer<typeof teamRunSummary>;
-export type TeamInboxItem = z.infer<typeof teamInboxItem>;
-export type TeamDecision = z.infer<typeof teamDecision>;
-export type TeamInboxPage = z.infer<typeof teamInboxPage>;
-export type TeamApprovalContent = z.infer<typeof teamApprovalContent>;
 
 // Publication to the team server: after the inbox approval the desktop core sends the
 // approved copy. The server keeps it and deploys it into n8n; the source of truth stays
@@ -245,6 +167,35 @@ export const teamPublicationResult = z.strictObject({
 });
 export type TeamPublication = z.infer<typeof teamPublication>;
 export type TeamPublicationResult = z.infer<typeof teamPublicationResult>;
+
+/** What the server applied for this user (GET /v1/publications/:id); extra fields are ignored. */
+export const teamPublicationState = z.object({ status: z.enum(['active', 'inactive']), applied: graphRevision.nullable() });
+export type TeamPublicationState = z.infer<typeof teamPublicationState>;
+
+// The desktop reaches the team core only through the connectors process (rule 5: no network in
+// the main process). The core sends the server, the token from the keychain and the extra
+// certificate authority of the stand; the worker answers the HTTP status and the parsed JSON body,
+// which the core validates per request.
+// TODO(open-question-8): the real server address; until then the worker reaches only loopback.
+export const teamCa = z.string().max(65_536)
+  .regex(/^(?:-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\s*)+$/);
+const teamCall = { id: uuid, server: teamServerUrl, ca: teamCa.nullable() };
+const deviceCall = { ...teamCall, token: deviceToken };
+export const teamWorkerRequest = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('team.enroll'), ...teamCall, enroll: teamEnrollRequest }),
+  z.strictObject({ type: z.literal('team.me'), ...deviceCall }),
+  z.strictObject({ type: z.literal('team.publish'), ...deviceCall, publication: teamPublication }),
+  z.strictObject({ type: z.literal('team.publication'), ...deviceCall, workflowId: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/) }),
+  z.strictObject({ type: z.literal('team.inbox'), ...deviceCall, after: counter, waitSeconds: z.int().min(0).max(25) }),
+  z.strictObject({ type: z.literal('team.decide'), ...deviceCall, decision: teamDecision }),
+]);
+export const teamWorkerResponse = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('team.reply'), id: uuid, status: z.int().min(200).max(599), body: z.unknown() }),
+  /** untrusted: the TLS check failed; invalid: the answer was not JSON or too large. */
+  z.strictObject({ type: z.literal('team.error'), id: uuid, reason: z.enum(['unreachable', 'untrusted', 'invalid']) }),
+]);
+export type TeamWorkerRequest = z.infer<typeof teamWorkerRequest>;
+export type TeamWorkerResponse = z.infer<typeof teamWorkerResponse>;
 
 /** Read by apps/team-server at start. Keys are references, never values. */
 export const teamServerConfig = z.strictObject({

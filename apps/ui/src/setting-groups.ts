@@ -1,7 +1,9 @@
 import type { FileArea, SettingsGroup } from '@flow/shared'
-import { Bot, Brain, Database, Download, Eye, FolderOpen, GitBranch, Monitor, Palette, Plug, Puzzle, ShieldCheck, Sparkle, Spline } from './icons'
+import { Bot, Brain, Database, Download, Eye, FolderOpen, GitBranch, Hub, Monitor, Palette, Plug, Puzzle, ShieldCheck, Sparkle, Spline } from './icons'
 
-type Section = { id: SettingsGroup; title: string; icon: typeof Palette; terms: string; source: string }
+// The deployment section has no settings group: its state lives in the core and the OS keychain.
+export type SettingsSection = SettingsGroup | 'deployment'
+type Section = { id: SettingsSection; title: string; icon: typeof Palette; terms: string; source: string }
 export const sections: Section[] = [
   { id: 'general', title: 'Общие', icon: Palette, source: 'flow.db · settings',
     terms: 'язык тема оформление светлая тёмная системная меню интерфейс компактный горячие клавиши сочетания переход уведомления автозапуск трей' },
@@ -29,9 +31,12 @@ export const sections: Section[] = [
     terms: 'пакеты доверие установка git импорт' },
   { id: 'data', title: 'Данные и журналы', icon: Database, source: 'flow.db · settings',
     terms: 'уровень подробность срок хранение архив очистка сброс состояние резервная копия экспорт папка workspace' },
+  { id: 'deployment', title: 'Режим развёртывания', icon: Hub, source: 'flow.db · settings · хранилище ключей ОС',
+    terms: 'команда соло сервер адрес код приглашения устройство подключение стенд сертификат' },
   { id: 'updates', title: 'Обновления', icon: Download, source: 'flow.db · versions.json',
     terms: 'канал стабильный пилот версия n8n codex node' },
 ]
+export const sectionId = (value: string | null) => sections.find(item => item.id === value)?.id
 export const directories: Partial<Record<SettingsGroup, FileArea[]>> = {
   agents: ['agents', 'skills'], mcp: ['mcp'], packages: ['packages'], workflows: ['workflows'],
 }

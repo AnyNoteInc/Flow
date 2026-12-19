@@ -15,7 +15,7 @@ import { localProject, toolRules } from './access';
 import { preferences, systemPreferences } from './preferences';
 import { defaultPolicy, toolAuthority } from '@flow/mcp';
 import { lstat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, session, shell } from 'electron';
 import { createConfigService, smokeHome } from '@flow/config';
@@ -30,7 +30,7 @@ import { createProcesses } from './processes';
 import { startEngine } from './engine';
 import { startMcp } from './mcp';
 import { startAgent } from './agent';
-import { createSystemVault, type Vault } from './secrets';
+import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
 import { consumeTestProfile } from './test-profile';
@@ -429,7 +429,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       agent.computerStatus, agent.openReplay,
       (task, signal, job) => job ? memories.execute(job.runId, task.role, context =>
         agent!.graphAgent({ ...task, context }, signal, job)) : agent!.graphAgent(task, signal),
-      () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories, bindingsForRoles);
+      () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories, bindingsForRoles,
+      { vault: QA_REPLAY ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
+        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' });
     if (shutdown.exiting()) return;
     upkeep.collect();
     engine = startEngine({

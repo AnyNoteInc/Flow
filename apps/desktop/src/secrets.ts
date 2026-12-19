@@ -117,3 +117,30 @@ export function createSystemVault(home: string, encryption: Encryption, redactor
     },
   });
 }
+
+/**
+ * The test build has no OS keychain. Team mode still needs its device token there, so the QA
+ * build keeps only the listed names in memory: nothing reaches a file, and a restart forgets them.
+ */
+export function memoryVault(names: readonly string[], redactor: Redactor): Vault {
+  const values = new Map<string, string>();
+  const allowed = new Set(names);
+  const unavailable = async (): Promise<never> => { throw new SecretError('unavailable'); };
+  return {
+    async put(name: string, value: string) {
+      if (!allowed.has(name)) return unavailable();
+      redactor.protect(value);
+      values.set(name, value);
+      return '${secret:' + name + '}';
+    },
+    async resolve(input: unknown, permitted: ReadonlySet<string>) {
+      if (typeof input !== 'string' || !secretRef.safeParse(input).success) return unavailable();
+      const name = input.slice(9, -1);
+      const value = values.get(name);
+      if (!permitted.has(name) || value === undefined) return unavailable();
+      return value;
+    },
+    async remove(name: string) { return values.delete(name); },
+    drain: async () => {},
+  };
+}

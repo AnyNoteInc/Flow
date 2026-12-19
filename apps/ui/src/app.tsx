@@ -6,6 +6,8 @@ import { usePreferences } from './preferences'
 import { Inbox, useInbox } from './inbox'
 import { QuickJump, Sidebar } from './navigation'
 import { inbox, inboxHistory, messages, resolveRoute, type Route } from './routes'
+import { sectionId } from './setting-groups'
+import { DeploymentBanner } from './deployment'
 
 const Chat = lazy(() => import('./chat').then(module => ({ default: module.Chat })))
 const Connections = lazy(() => import('./connections').then(module => ({ default: module.Connections })))
@@ -96,6 +98,7 @@ export function App() {
       <main ref={content}>
         <QuickJump account={account.account} shortcuts={preferences.values?.general.shortcuts} />
         <Notice />
+        <DeploymentBanner />
         <div className="page" key={route.id}>
           {!(route.id === 'processes' && workflow && !test) &&
             <h1>{route === messages || route === inboxHistory ? 'Входящие' : route.label}</h1>}
@@ -133,7 +136,7 @@ export function App() {
           </Suspense>}
           {(route.id === 'settings' || route.id === 'agents' || route.id === 'repos') &&
             <Suspense fallback={<p>Загружаем настройки…</p>}>
-              <Settings {...preferences} channels={decisions.conversations} account={account.account} initial={route.id === 'settings' ? undefined : route.id} />
+              <Settings {...preferences} key={params.get('group') ?? ''} start={sectionId(params.get('group'))} channels={decisions.conversations} account={account.account} initial={route.id === 'settings' ? undefined : route.id} />
             </Suspense>}
           {route.id === 'chat' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} /></Suspense>}
           {(route.id === 'connections' || route.id === 'browser') && <Suspense fallback={<p>Проверяем подключения…</p>}>

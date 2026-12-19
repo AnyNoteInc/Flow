@@ -257,3 +257,10 @@ dialog::backdrop { background: var(--scrim); }
 .section-error { display: flex; align-items: center; gap: 16px; padding: 20px; border-radius: var(--radius-medium);
   color: var(--md-sys-color-on-error-container); background: var(--md-sys-color-error-container); }
 .section-error p { margin: 0; }
+
+.team-banner { display: flex; align-items: flex-start; gap: 12px; margin: 0 0 16px; padding: 14px 18px;
+  border-radius: var(--radius-medium); color: var(--warning); background: var(--warning-container); font: var(--body-medium); }
+.team-banner svg { flex: none; margin-top: 2px; }
+.team-banner strong { display: block; font: var(--title-small); }
+.team-banner p { margin: 4px 0 6px; }
+.team-banner a { color: inherit; font-weight: 600; }
