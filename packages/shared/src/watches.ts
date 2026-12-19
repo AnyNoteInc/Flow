@@ -1,11 +1,13 @@
 import { toolRole } from './tools.ts';
 import { z } from 'zod';
 import { visibleField } from './execution.ts';
-import { digest, editableWorkflowId, graphRevision, plainInstruction, projectName, referenceName, sourceKind } from './workflows.ts';
+import { commChannel, type CommChannel, digest, editableWorkflowId, graphRevision, plainInstruction, projectName, referenceName, sourceKind } from './workflows.ts';
 
 const time = z.iso.datetime({ offset: true });
 const revision = z.int().positive();
+export const watchChannels = z.enum([...sourceKind.options,...commChannel.options]);
 const conditions = {
+  'mattermost.reply':'mattermost','mattermost.mention':'mattermost','mail.reply':'mail','telegram.reply':'telegram',
   'issue.status': 'jira', 'issue.assignee': 'jira', 'issue.field': 'jira', 'issue.comment': 'jira',
   'jql.added': 'jira', 'mr.review': 'gitlab', 'mr.comment': 'gitlab', 'pipeline.status': 'gitlab',
   'issue.regression': 'sentry', 'issue.frequency': 'sentry',
@@ -23,7 +25,7 @@ export const watchCondition = z.strictObject({
   if (status !== !!value) return false;
   if (event === 'mr.review' && !['approved', 'merged', 'changesRequested'].includes(value!)) return false;
   if (event === 'pipeline.status' && !['success', 'running', 'failed'].includes(value!)) return false;
-  return !meaning || event === 'issue.comment' || event === 'mr.comment';
+  return !meaning || event === 'issue.comment' || event === 'mr.comment' || commChannel.safeParse(watchSource(event)).success;
 });
 export const watchAction = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('notify') }),
@@ -32,9 +34,10 @@ export const watchAction = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('run'), id: editableWorkflowId, version: graphRevision }),
 ]);
 export const watchInput = z.strictObject({
-  source: sourceKind, target: referenceName, project: projectName, condition: watchCondition,
+  source: watchChannels, target: referenceName, project: projectName, condition: watchCondition,
   repeat: z.boolean(), expiresAt: time.optional(), action: watchAction, onExpiry: z.enum(['notify', 'draft']),
-}).refine(input => watchSource(input.condition.event) === input.source);
+}).refine(input => watchSource(input.condition.event) === input.source &&
+  (!commChannel.safeParse(input.source).success || (input.project==='messages' && z.uuid().safeParse(input.target).success)));
 export const watchPatch = z.strictObject({
   revision, condition: watchCondition.optional(), action: watchAction.optional(), repeat: z.boolean().optional(),
   expiresAt: time.optional(), onExpiry: z.enum(['notify', 'draft']).optional(),
@@ -50,7 +53,7 @@ export const watchView = watchDefinition.safeExtend({
 });
 export const watchHit = z.strictObject({
   id: z.uuid(), watchId: z.uuid(), revision, eventId: z.uuid().optional(), runId: z.uuid().optional(),
-  source: sourceKind, project: projectName, target: referenceName, creator, expired: z.boolean(),
+  source: watchChannels, project: projectName, target: referenceName, creator, expired: z.boolean(),
   at: time, action: watchAction, summary: plainInstruction.max(500),
 });
 export const watchOwner = digest;
@@ -71,7 +74,7 @@ export type WatchAction = z.infer<typeof watchAction>;
 
 export const watchTools = {
   watch_create: watchInput,
-  watch_list: z.strictObject({ source: sourceKind.optional(), target: referenceName.optional(), limit: z.int().min(1).max(50).optional() }),
+  watch_list: z.strictObject({ source: watchChannels.optional(), target: referenceName.optional(), limit: z.int().min(1).max(50).optional() }),
   watch_get: watchRef.pick({ id: true }),
   watch_update: z.strictObject({ id: z.uuid(), patch: watchPatch }),
   watch_cancel: watchRef,
@@ -90,6 +93,11 @@ export const watchDecision = z.strictObject({
 export type WatchCard = z.infer<typeof watchCard>;
 export type WatchDecision = z.infer<typeof watchDecision>;
 
+export function messageWatch(channel:CommChannel,thread:string) {
+  const events = {mattermost:'mattermost.reply',mail:'mail.reply',telegram:'telegram.reply'} as const;
+  return watchInput.parse({source:channel,project:'messages',target:thread,condition:{event:events[channel]},
+    repeat:false,action:{kind:'notify'},onExpiry:'notify'});
+}
 export function issueStatusWatch(project: string, target: string, value: string) {
   return watchInput.parse({
     source: 'jira', project, target, repeat: false,

@@ -322,14 +322,13 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     return result;
   }
   const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved, acceptedDraft);
-  watches = replay && catalog && deploy ? watchService(db, account, publish, logs, redactor, catalog, deploy, sessions.start, queue) : undefined;
   const routing = commands && deploy && catalog && eventRouting({
-    messages: messageRouting({db,account,catalog,deploy,sessions,checked:report=>{
+    messages: messageRouting({db,account,catalog,deploy,sessions,observe:(event,owner)=>watches?.engine.message(owner,event.id),checked:report=>{
       const current=tests?.checked({id:report.id,version:report.version});
       return !!current && current.profileRevision===report.profileRevision &&
         JSON.stringify(current.profiles)===JSON.stringify(report.profiles);
     },connected:channel=>!shuttingDown && !!comms?.connected(channel)}),
-    db, redactor, commands, queue, deploy, catalog, observe: watches?.engine.observe, builtinReady: () => !shuttingDown && automated &&
+    db, redactor, commands, queue, deploy, catalog, observe: id=>watches?.engine.observe(id), builtinReady: () => !shuttingDown && automated &&
       ['active', 'lastValid'].includes(template.summary().state), notify: item => publish('inbox.command', item),
   });
   const connected = new Set<SourceKind>();
@@ -341,7 +340,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     }, routing.validate) : undefined;
   const comms: ReturnType<typeof commService> | undefined = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
     { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
-    () => publish('comms.status',null), () => schedules?.tick(),routing?.messages, () => { checkMessageRuns(); reviews?.refresh(); },communication);
+    () => publish('comms.status',null), () => schedules?.tick(),routing?.messages, () => { checkMessageRuns(); watches?.engine.permissions(); reviews?.refresh(); },communication);
+  watches = replay && catalog && deploy ? watchService(db,account,publish,logs,redactor,catalog,deploy,sessions.start,queue,
+    channel=>!shuttingDown && !!comms?.connected(channel)) : undefined;
   if (comms) {
     commMaintenance = comms.tick;
     powerMonitor.on('suspend', comms.revoke);

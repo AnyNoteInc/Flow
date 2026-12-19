@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
 import type { SourceExample, WatchView } from '@flow/shared'
-import { Eye, GitBranch, Activity, CheckCircle2, SquarePen, Science, Clock } from './icons'
+import { MessagesSquare,Eye, GitBranch, Activity, CheckCircle2, SquarePen, Science, Clock } from './icons'
 import { actionLabels, watchCreators, watchDate, watchLabels, watchSources, type WatchData } from './watch-data'
 import { WatchForm, scenarioFor } from './watch-form'
 import './watches.css'
 
-const labels = { jira: CheckCircle2, gitlab: GitBranch, sentry: Activity }
+const labels = {mail:MessagesSquare,mattermost:MessagesSquare,telegram:MessagesSquare,jira: CheckCircle2, gitlab: GitBranch, sentry: Activity }
 export function Watches({ data, selected }: { data: WatchData; selected: string | null }) {
   const [form, edit] = useState<WatchView | 'new'>()
   const [source, setSource] = useState('')

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { commThreadKey, messageWatch } from '@flow/shared';
 import type { CommBatch, CommPost, CommDetail } from '@flow/shared';
 import { openStorage, type Storage } from '../src/index.js';
 
@@ -466,4 +467,30 @@ it('can cancel and schedule a follow-up, keeping one receipt and no reusable app
   const sql = file();
   try { expect(sql.prepare('SELECT state FROM comm_outbox').pluck().all()).toEqual(['confirmed']); }
   finally { sql.close(); }
+});
+
+it('retains a legacy random thread ID and skips only the baseline after resetting the runtime',async()=>{
+  const store=await start();
+  store.configure({...store.access(key),enabled:true,allowReply:true});
+  const id=randomUUID();
+  const original=file();
+  const identity=createHash('sha256').update(JSON.stringify(commThreadKey(post.target))).digest('hex');
+  try {
+    original.prepare(`INSERT INTO threads(id,source,created_at,updated_at,owner,mode,connection,comm_key)
+      VALUES(?,'mattermost',1000,1000,?,'replay','work',?)`).run(id,owner,identity);
+  } finally {original.close();}
+  expect(store.ingest(packet(0,post))).toEqual([id]);
+  const watch=db.watches.create(owner,{...messageWatch('mattermost',id),id:randomUUID(),revision:1,creator:'user',status:'waiting',
+    createdAt:new Date(1000).toISOString(),expiresAt:new Date(5000).toISOString()},100,1000,false);
+  db.close();
+  rmSync(join(home,'state'),{recursive:true}); mkdirSync(join(home,'state'));
+  db=await openStorage(home,{migrationsFolder:migrations,mode:'replay'});
+  db.watches.restore(2000,()=>false);
+  const recovered=db.comms(owner);
+  expect(recovered.ingest(packet(0,post))).toEqual([id]);
+  recovered.ingest(packet(1,{...post,externalId:'33',at:2500}));
+  const next=recovered.events.notices()[0]!;
+  expect(db.watches.observeMessage(owner,next,3000,()=> 'match')).toHaveLength(1);
+  expect(db.watches.observeMessage(owner,next,3000,()=> 'match')).toEqual([]);
+  expect(db.watches.hits(owner)[0]).toMatchObject({watchId:watch.id,eventId:next});
 });

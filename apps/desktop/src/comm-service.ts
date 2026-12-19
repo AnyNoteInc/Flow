@@ -183,7 +183,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     if (tg && owner && session && db.comms(owner).access(telegram).enabled && !connected('telegram')) {
       void enableTelegram(owner,session,false).then(() => {
         if (closed || !tg.active(owner,session)) return;
-        triage.resume(); recover(); messages?.flush(); reschedule?.(); changed();
+        triage.resume(); recover(); accessChanged?.(); messages?.flush(); reschedule?.(); changed();
       }).catch(() => { if (!closed && owner === auth.owner()) changed(); });
     }
   }

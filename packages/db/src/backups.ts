@@ -218,7 +218,7 @@ function preserveLocalAuthority(stage: Database.Database) {
   stage.transaction(() => {
     stage.exec('DELETE FROM main.project_roots');
     for (const table of ['permissions', 'trust', 'config_index', 'team_packages', 'memory_library', 'memory_settings',
-      'connectors', 'comm_rules', 'rules', 'schedules', 'watches', 'chat_routes', 'backup_receipts']) {
+      'connectors', 'comm_rules', 'watched_threads', 'rules', 'schedules', 'watches', 'watch_message_refs', 'chat_routes', 'backup_receipts']) {
       stage.exec('DELETE FROM main.' + table + '; INSERT INTO main.' + table + ' SELECT * FROM prior.' + table);
     }
     stage.exec(`DELETE FROM main.settings WHERE name IN ('memory','watches');

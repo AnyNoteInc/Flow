@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { Storage } from '@flow/db';
+import type { MessageNotice, Storage } from '@flow/db';
 import {
-  watchDefinition, watchInput, watchPatch, watchVerdict, watchCheck,
+  commThreadKey,type CommPost,watchDefinition, watchInput, watchPatch, watchVerdict, watchCheck,
   type SourceKind, type WatchDefinition, type WatchInput, type WatchHit,
   type WatchPatch, type WatchView, type WatchRef, type WatchCheck, type WatchVerdict, type RoutedEvent,
 } from '@flow/shared';
@@ -13,6 +13,7 @@ export interface WatchOptions {
   store: Storage['watches'];
   limits: () => Limits;
   current: () => string | undefined;
+  telegramReady?:()=>boolean;
   permitted: (owner: string, item: WatchDefinition) => boolean;
   check: (owner: string, input: WatchCheck, signal: AbortSignal) => Promise<WatchVerdict>;
   notify: (owner?: string, hit?: WatchHit) => void;
@@ -33,6 +34,28 @@ export function exact(item: WatchDefinition, event: RoutedEvent, previous: strin
   if (condition.event === 'jql.added') return !!event.state && previous !== event.state;
   if (condition.event === 'issue.frequency') return (event.change?.current ?? 0) > (event.change?.previous ?? 0);
   return true;
+}
+
+export function exactReply(item:WatchDefinition,anchor:CommPost,event:MessageNotice) {
+  const {post,thread}=event;
+  const {target,actor}=post;
+  const {condition}=item;
+  if (['service','deleted'].includes(anchor.kind) || thread!==item.target || item.source!==target.channel || anchor.self || post.self || actor==='self' ||
+      post.revision!==1 || anchor.externalId===post.externalId || post.at<=anchor.at ||
+      commThreadKey(anchor.target)!==commThreadKey(target) || !['mention','message'].includes(post.kind) ||
+      actor!==anchor.actor || condition.author && actor!==condition.author ||
+      condition.contains && !post.text.toLowerCase().includes(condition.contains.toLowerCase())) return false;
+  const previous=anchor.target;
+  switch(target.channel) {
+    case 'mail': {
+      const subject=(text:string)=>text.trim().replace(/^(?:re:\s*)+/i,'').toLowerCase();
+      return previous.channel==='mail' && previous.from===target.from && subject(previous.subject)===subject(target.subject) &&
+        target.references.includes(previous.parent) && condition.event==='mail.reply';
+    }
+    case 'mattermost': return condition.event==='mattermost.mention' ? post.kind==='mention' :
+      condition.event==='mattermost.reply' && target.sender==='user';
+    case 'telegram': return condition.event==='telegram.reply' && actor==='tg-'+target.peer;
+  }
 }
 
 export function createWatcher(options: WatchOptions) {
@@ -79,7 +102,7 @@ export function createWatcher(options: WatchOptions) {
     while (!closed && !asleep) {
       const owner = options.current();
       if (!owner) return;
-      const work = store.check(owner);
+      const work = store.check(owner,options.telegramReady?.()===false);
       if (!work) return;
       const { item, eventId, event } = work;
       if (Date.parse(item.expiresAt) <= now()) { tick(); continue; }
@@ -88,7 +111,8 @@ export function createWatcher(options: WatchOptions) {
       let verdict: WatchVerdict | 'denied' | 'check' = 'denied';
       try {
         if (permitted(owner, item) && options.limits().semantic) {
-          const request = watchCheck.parse({ meaning: item.condition.meaning, text: event.title });
+          if (options.sensitive(event.title)) throw new Error('Private content');
+          const request = watchCheck.parse({ meaning: item.condition.meaning, text: event.title.slice(0,320).trim() });
           if (options.sensitive(JSON.stringify(request))) throw new Error('Unsafe input');
           const result = watchVerdict.parse(await options.check(owner, request, abort.signal));
           if (options.sensitive(result.summary)) throw new Error('Unsafe verdict');
@@ -107,7 +131,7 @@ export function createWatcher(options: WatchOptions) {
   function pump() {
     if (working || closed || asleep) return;
     const user = options.current();
-    if (!user || !store.check(user)) return;
+    if (!user || !store.check(user,options.telegramReady?.()===false)) return;
     let failed = false;
     working = drain().catch(() => { failed = true; options.failed(); }).finally(() => {
       working = undefined;
@@ -187,6 +211,18 @@ export function createWatcher(options: WatchOptions) {
       schedule();
       pump();
     },
+    message(owner:string,id:string) {
+      checkAlive();
+      if (owner!==options.current()) throw new Error('Changed owner');
+      tick();
+      emit(store.observeMessage(owner,id,now(),(item,anchor,event)=>{
+        if (!permitted(owner,item) || (item.condition.meaning && !options.limits().semantic)) return 'denied';
+        if (!exactReply(item,anchor,event)) return 'ignore';
+        return item.condition.meaning?'check':'match';
+      }));
+      schedule();
+      pump();
+    },
     checked(source: SourceKind, online: boolean) {
       if (closed) return;
       store.checked(source, now(), online);
@@ -198,7 +234,7 @@ export function createWatcher(options: WatchOptions) {
     permissions() {
       checkAlive();
       active?.abort.abort();
-      store.permissions((owner, item) => permitted(owner, item) && (!item.condition.meaning || options.limits().semantic));
+      store.permissions((owner, item) => permitted(owner, item) && (!item.condition.meaning || options.limits().semantic),options.current(),now(),options.telegramReady?.()===false);
       notify();
       pump();
     },

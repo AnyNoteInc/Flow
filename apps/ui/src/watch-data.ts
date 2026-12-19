@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { ChatState, WatchCard, WatchProposalCard, WatchView } from '@flow/shared'
 
-export const watchSources = { jira: 'Jira', gitlab: 'GitLab', sentry: 'Sentry' }
+export const watchSources = { mattermost:'Mattermost', mail:'Почта', telegram:'Telegram', jira: 'Jira', gitlab: 'GitLab', sentry: 'Sentry' }
 export const watchCreators = { user: 'Вы', agent: 'Codex', process: 'Процесс' }
 export const watchLabels = {
   waiting: 'Ждёт', triggered: 'Сработало', expired: 'Истёк срок', cancelled: 'Снято',

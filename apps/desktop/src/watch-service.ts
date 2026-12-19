@@ -9,7 +9,7 @@ import { powerMonitor } from 'electron';
 import { createWatcher, type WatchOptions } from '@flow/watch';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
-import { standardLimits } from '@flow/shared';
+import { commChannel,sourceKind,standardLimits,type CommChannel,type WatchHit } from '@flow/shared';
 import type { EventChannel, FlowEvents, WatchDefinition, WatchInput } from '@flow/shared';
 import type { Handlers } from './gateway';
 
@@ -31,22 +31,41 @@ function available(item: WatchDefinition) {
 }
 
 export function watchService(db: Storage, account: WatchAccount, publish: Publish, logs: SessionLogger, redactor: Redactor,
-  catalog: WorkflowCatalog, deploy: WorkflowDeployments, start: SessionStart, queue: RunQueue) {
+  catalog: WorkflowCatalog, deploy: WorkflowDeployments, start: SessionStart, queue: RunQueue,connected:(channel:CommChannel)=>boolean) {
   function user(generation: number) {
     const owner = account.owner(generation);
     if (!owner) throw new Error('Session changed');
     return owner;
   }
   let replies: ReplyWaits | undefined = undefined;
+  function permitted(owner:string,item:WatchDefinition) {
+    const tracker=sourceKind.safeParse(item.source);
+    if (tracker.success) return !!available(item) && db.access.enabled(tracker.data);
+    try {
+      const store=db.comms(owner);
+      const thread=store.get(item.target);
+      return connected(thread.channel) && thread.status!=='removed' && thread.channel===item.source && store.access(thread.target).enabled;
+    } catch { return false; }
+  }
+  function visible(owner:string,hit:WatchHit) {
+    if (!commChannel.safeParse(hit.source).success) return true;
+    try {
+      const item=db.watches.get(owner,hit.watchId);
+      if (!permitted(owner,item) || owner!==account.owner() || redactor.containsSecret(hit.summary)) return false;
+      const store=db.comms(owner);
+      const event=hit.eventId && store.events.read(hit.eventId);
+      return hit.expired || !!event && event.thread===item.target && event.revision===store.access(event.post.target).revision;
+    } catch { return false; }
+  }
   const engine = createWatcher({
     store: db.watches, limits: () => db.getSettings('watches').watchLimits ?? standardLimits,
-    current: account.owner, permitted: (_, item) => available(item) && db.access.enabled(item.source),
+    current: account.owner, permitted, telegramReady:()=>connected('telegram'),
     check: account.checkWatch, sensitive: text => redactor.containsSecret(text),
     failed: () => logs.log('error', 'watch.failed', 'Не удалось проверить наблюдения'),
     notify(owner, hit) {
       if (owner && hit) replies?.received(owner, hit);
       if (owner && owner !== account.owner()) return;
-      if (hit) publish('watch.hit', { watchId: hit.watchId, expired: hit.expired });
+      if (owner && hit && visible(owner,hit)) publish('watch.hit', { watchId: hit.watchId, expired: hit.expired });
       publish('watches.changed', {});
     },
   });
@@ -63,7 +82,7 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
           (input.source === 'sentry' && event.issue?.externalId === input.target))) throw new Error('Unrelated run');
   }
 
-  const decide = watchDecisions(db, catalog, deploy, account.owner, start);
+  const decide = watchDecisions(db, catalog, deploy, account.owner, start,visible);
   const changed = () => publish('watches.changed', {});
   const { tools, apply } = observationTools(engine, account.owner, db, changed);
   const handlers: Handlers = {
@@ -74,13 +93,19 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
       changed();
       return result;
     },
-    'inbox.watches': ({ generation }) => db.notices.list(user(generation)),
+    'inbox.watches': ({ generation }) => {
+      const owner=user(generation);
+      return db.notices.list(owner).filter(card=>visible(owner,card.hit));
+    },
     'inbox.decideWatch': ({ generation, input }) => {
       try { return decide(user(generation), input); }
       finally { publish('watches.changed', {}); }
     },
     'watches.list': ({ generation }) => engine.list(user(generation)),
-    'watches.hits': ({ generation }) => engine.hits(user(generation)),
+    'watches.hits': ({ generation }) => {
+      const owner=user(generation);
+      return engine.hits(owner).filter(hit=>visible(owner,hit));
+    },
     'watches.create': ({ generation, input, runId }) => {
       const owner = user(generation);
       if (runId) linked(runId, input);

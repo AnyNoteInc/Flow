@@ -15,6 +15,12 @@ type Thread = { id: string; comm_key: string; comm_version: number; comm_state: 
 type State = Pick<CommDetail, 'status' | 'previous' | 'analysis' | 'draft' | 'operation' | 'approvedDigest' | 'receipt' | 'until' | 'runId'>;
 type Stored = { id: string; thread_id: string; comm_revision: number; content: string };
 type Readable = (target: CommPost['target']) => boolean;
+// A private thread reference survives rebuilding the runtime. Its namespace
+// includes the account and mode. No provider name, address or text is exposed.
+function threadIdentity(owner:string,mode:ExecutionMode,key:string) {
+  const hash=commHash(['thread',owner,mode,key]);
+  return [hash.slice(0,8),hash.slice(8,12),'8'+hash.slice(13,16),'a'+hash.slice(17,20),hash.slice(20,32)].join('-');
+}
 const decode = (item: Stored) => commPost.parse(JSON.parse(item.content));
 
 export function correspondence(db: Database.Database, mode: ExecutionMode, identity: string) {
@@ -141,7 +147,9 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     }
     let row = db.prepare<[string,string,string], Thread>(select + ' AND comm_key=?').get(owner, mode, key);
     if (!row) {
-      const id = randomUUID();
+      const saved = db.prepare('SELECT thread_id FROM watched_threads WHERE owner=? AND mode=? AND identity=?').pluck()
+        .get(owner,mode,key);
+      const id = saved ? runId.parse(saved) : threadIdentity(owner,mode,key);
       db.prepare(`INSERT INTO runtime.threads(id,owner,mode,source,connection,created_at,updated_at,comm_key)
         VALUES(?,?,?,?,?,?,?,?)`).run(id, owner, mode, channel, connection, now, now, key);
       row = thread(id);

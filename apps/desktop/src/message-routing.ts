@@ -11,7 +11,7 @@ import type { CommSession } from './comm-triage';
 
 type Deploy = Pick<WorkflowDeployments,'enqueue'|'state'>;
 type Context = { db:Storage; sessions?:ReturnType<typeof sessionRuns>; account:CommSession; catalog:WorkflowCatalog; deploy:Deploy;
-  connected:(channel:CommChannel)=>boolean; checked?:(report:WorkflowTestReport)=>boolean; observe?:(event:MessageNotice)=>void };
+  connected:(channel:CommChannel)=>boolean; checked?:(report:WorkflowTestReport)=>boolean; observe?:(event:MessageNotice,owner:string)=>void };
 
 export function messageGrant(db:Storage,account:CommSession,graph:WorkflowDocument) {
   const owner = account.owner(), {trigger} = graph;
@@ -77,7 +77,7 @@ export function messageRouting({db,account,catalog,deploy,connected,checked,obse
         const message = store.events.read(id);
         if (message && !connected(message.post.target.channel)) continue;
         const event = accessible(owner,id);
-        if (event) observe(event);
+        if (event) observe(event,owner);
         store.events.observed(id);
       } catch { continue; }
     }

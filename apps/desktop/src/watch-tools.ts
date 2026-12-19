@@ -1,5 +1,5 @@
 import type { Storage } from '@flow/db';
-import { watchDefinition, watchTools, type WatchOperation, type WatchProposal, type WatchView } from '@flow/shared';
+import { commChannel,watchDefinition, watchTools, type WatchOperation, type WatchProposal, type WatchView } from '@flow/shared';
 import type { Watcher } from '@flow/watch';
 import type { ToolContext } from '@flow/mcp';
 import { toolCatalog } from './tool-catalog';
@@ -46,7 +46,7 @@ export function observationTools(engine: Watcher, current: () => string | undefi
   add('watch_get', 'Текущее условие, срок и состояние наблюдения', ({ id }, ctx) => project(context(ctx).get(id)));
   add('watch_create', 'Поставить наблюдение. Запуск процесса требует решения человека', (args, ctx) => {
     const { owner, threadId, runId, propose } = context(ctx);
-    if (ctx.decision === 'ask' || args.action.kind !== 'notify' || args.onExpiry !== 'notify')
+    if (ctx.decision === 'ask' || commChannel.safeParse(args.source).success && args.condition.meaning || args.action.kind !== 'notify' || args.onExpiry !== 'notify')
       return propose({ op: 'create', input: args });
     return project(engine.create(owner, args, { creator: 'agent', threadId, runId }));
   }, true);
@@ -54,7 +54,7 @@ export function observationTools(engine: Watcher, current: () => string | undefi
     const { owner, get, propose } = context(ctx);
     const item = get(id);
     if (item.revision !== patch.revision || item.status !== 'waiting') throw new Error('Stale watch');
-    if (ctx.decision === 'ask' || item.creator !== 'agent' || (patch.action ?? item.action).kind !== 'notify' ||
+    if (ctx.decision === 'ask' || commChannel.safeParse(item.source).success && (patch.condition??item.condition).meaning || item.creator !== 'agent' || (patch.action ?? item.action).kind !== 'notify' ||
         (patch.onExpiry ?? item.onExpiry) !== 'notify' || item.action.kind !== 'notify' || item.onExpiry !== 'notify')
       return propose({ op: 'update', previous: snapshot(item), patch });
     return project(engine.update(owner, id, patch));
