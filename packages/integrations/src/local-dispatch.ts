@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto';
 import { stateRecord } from './local-record.js';
 import { emulateReply, initializeLetters, mailDestination } from './local-mail.js';
 import { isDeepStrictEqual } from 'node:util';
-import { runId, commDispatch, commReceipt, type CommDispatch, type CommOutcome, type CommTarget } from '@flow/shared';
+import { telegramDestination } from './telegram.js';
+import { type CommDetail, type CommLimits, runId, commDispatch, commReceipt, type CommDispatch, type CommOutcome, type CommTarget } from '@flow/shared';
 import { mattermostPage, mrDestination } from './mattermost.js';
 
-export function recordedDestination(target: CommTarget) {
+export function recordedDestination(target: CommTarget, item?: CommDetail) {
   if (target.channel === 'mail') return mailDestination(target);
   if (target.channel === 'mattermost' && target.root.startsWith('mr-')) {
     const id = target.root.slice(3);
@@ -13,9 +14,11 @@ export function recordedDestination(target: CommTarget) {
   }
   if (target.channel === 'mattermost') return [2,3,4].some(after =>
     mattermostPage(after)?.posts.some(p => isDeepStrictEqual(p.target, target)));
-  return false;
+  const source = item?.posts.findLast(post => !post.self);
+  return (!item || !!source) && telegramDestination(target,undefined,source);
 }
 export type LocalTransport = {
+  limits?: CommLimits;
   mailbox?: () => void;
   deliver: (job: CommDispatch) => CommOutcome;
   lookup: (job: CommDispatch) => CommOutcome;
@@ -41,6 +44,7 @@ export function localDispatch(home: string, time: () => number = Date.now): Loca
     } catch { return 'unknown'; }
   }
   function deliver(job: CommDispatch): CommOutcome {
+    if (!commDispatch.safeParse(job).success) return 'failed';
     if (job.target.channel === 'mail') return emulateReply(home, job, true, time);
     if (!recordedDestination(job.target)) return 'failed';
     try {
@@ -49,5 +53,6 @@ export function localDispatch(home: string, time: () => number = Date.now): Loca
       return result === 'unknown' ? 'unknown' : lookup(job);
     } catch { return 'unknown'; }
   }
-  return { deliver, lookup, mailbox: () => initializeLetters(home) };
+  const limits = { account: { max: 1, windowMs: 60000 }, chat: { max: 1, windowMs: 90000 } };
+  return { deliver, lookup, limits, mailbox: () => initializeLetters(home) };
 }

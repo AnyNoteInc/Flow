@@ -45,3 +45,36 @@ test('a Telegram recording is isolated across suspend, restart, disconnect and a
     await restarted.refresh();
     assert.equal((await restarted.list()).counts.mattermost,3);
   }));
+
+test('the recorded Telegram user can answer once, only to an approved existing message', {timeout:60000}, () =>
+  exerciseComm(async ({open,home}) => {
+    const app = await open();
+    await app.configure('telegram');
+    await app.refresh('telegram');
+    const data = await telegramReady(app);
+    const row = data.rows.find(item => item.status === 'draft');
+    const expected = await app.detail(row.id);
+    for (const extra of [{chat:'999'}, {forward:true}, {recipients:['1','2']}, {target:expected.target}])
+      await assert.rejects(app.decide(row,'approve',extra));
+    const manual = data.rows.find(item => item.status === 'manual');
+    await app.decide(manual,'edit',{ text:'Проверю расписание.' });
+    const other = await app.detail(manual.id);
+    await app.page.evaluate(id => { location.hash = '#/inbox/messages?item=' + id; },manual.id);
+    const composer = app.page.getByRole('textbox',{ name:'Текст ответа' });
+    await composer.fill('Вечером проверю расписание.');
+    await app.decide(row,'approve');
+    await app.page.getByText(/Пауза Telegram/).waitFor();
+    assert.equal(await composer.inputValue(),'Вечером проверю расписание.');
+    await assert.rejects(app.decide(other,'approve'));
+    await assert.rejects(app.decide(row,'approve'));
+    const sent = await app.detail(row.id);
+    assert.equal(sent.status,'sent');
+    assert.equal(sent.receipt.digest,row.digest);
+    assert.deepEqual(sent.receipt.target,expected.target);
+    assert.equal(sent.posts.at(-1).text,expected.draft);
+    assert.ok(sent.retryAt >= sent.receipt.at + 88000);
+    const second = await open();
+    await telegramReady(second);
+    assert.deepEqual(await second.detail(row.id),sent);
+    assert.equal((await readdir(join(home,'state','comm-receipts'))).length,1);
+  }));

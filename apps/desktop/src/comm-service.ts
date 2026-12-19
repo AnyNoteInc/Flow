@@ -112,12 +112,12 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     const next = store.outbox.claim(operation, (job, item) => {
       const owner = auth.owner();
       return !!owner && allowed(store, job.target) && !privateFields(redactor, job) && mr.valid(owner,item,job.text);
-    });
+    },Date.now(),transport.limits,recordedDestination);
     if (!next) return;
     // The local adapter is synchronous. No await or transaction between this check and the call.
     try {
       const result = transport[next.action](next.job);
-      store.outbox.settle(operation, result);
+      store.outbox.settle(operation, result, Date.now(), next.action);
     } catch {
       store.outbox.settle(operation, 'unknown');
     }
@@ -197,7 +197,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       if ((input.decision === 'edit' || input.decision === 'approve') &&
           !mr.valid(user(generation),current,input.decision === 'edit' ? input.text : current.draft))
         throw new Error('Invalid draft reference');
-      const next = store.decide(input, target => allowed(store, target) && (input.decision !== 'approve' || recordedDestination(target)));
+      const next = store.decide(input, target => allowed(store, target) && (input.decision !== 'approve' || recordedDestination(target,current)), Date.now(), transport.limits);
       if (next.operation) recover();
       changed();
       return null;
@@ -206,7 +206,8 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       const store = db.comms(user(generation));
       const item = store.get(id);
       if (!allowed(store, item.target) || privateFields(redactor, item)) throw new Error('Access denied');
-      return item;
+      const retryAt = store.outbox.wait(item.target,transport.limits);
+      return retryAt ? { ...item, retryAt } : item;
     },
   };
   function revoke() { tg?.close(); triage.pause(); for (const stop of [...active.values()]) stop(); }

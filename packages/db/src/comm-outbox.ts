@@ -1,6 +1,7 @@
+import { communicationLimits } from './comm-limits.js';
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { commDetail, commDispatch, commReceipt, runId, type CommAccess, type CommDetail,
+import { commPause, type CommLimits, commDetail, commDispatch, commReceipt, runId, type CommAccess, type CommDetail,
   type CommDispatch, type CommOutcome, type CommPost, type CommTarget, type ExecutionMode } from '@flow/shared';
 
 type Row = { operation: string; thread: string; state: 'pending' | 'sending' | 'unknown'; snapshot: string;
@@ -12,6 +13,7 @@ type Authority = {
   echo(post: CommPost, at: number): void;
 };
 export function communicationOutbox(db: Database.Database, owner: string, mode: ExecutionMode, auth: Authority) {
+  const limits = communicationLimits(db,owner,mode);
   const select = `SELECT o.operation,o.thread_id AS thread,o.state,a.snapshot,a.digest,a.version
     FROM runtime.comm_outbox o JOIN runtime.threads t ON o.thread_id=t.id
     JOIN runtime.approvals a ON o.approval_id=a.id AND a.item_id=t.id
@@ -31,14 +33,15 @@ export function communicationOutbox(db: Database.Database, owner: string, mode: 
     const job = commDispatch.parse({ operation, digest: row.digest, target: item.target, text: item.draft });
     return { row, item, job, revision };
   }
-  function claim(operation: string, permitted: (job: CommDispatch, item: CommDetail) => boolean, now = Date.now()) {
+  function claim(operation: string, permitted: (job: CommDispatch, item: CommDetail) => boolean, now = Date.now(), policy?: CommLimits,
+    available: (target: CommTarget, item: CommDetail) => boolean = () => true) {
     return db.transaction(() => {
       const { row, item, job, revision } = entry(operation);
       const access = auth.access(item.target);
       if (!access.enabled || !permitted(job, item)) return;
       if (row.state !== 'pending') return { action: 'lookup', job } as const;
       const latest = auth.get(item.id);
-      const valid = access.allowReply && access.revision === revision && latest.status === 'queued' &&
+      const valid = available(job.target,item) && !limits.wait(job.target,policy,now) && access.allowReply && access.revision === revision && latest.status === 'queued' &&
         latest.operation === operation && latest.approvedDigest === job.digest && latest.version === item.version + 1 &&
         latest.source === item.source && latest.runId === item.runId && latest.draft === job.text &&
         JSON.stringify(latest.target) === JSON.stringify(job.target);
@@ -49,17 +52,22 @@ export function communicationOutbox(db: Database.Database, owner: string, mode: 
         if (latest.operation === operation) auth.update(item.id, { status: 'review', draft: latest.draft, runId: latest.runId },now);
         return;
       }
+      limits.reserve(job.target,operation,now);
       return { action: 'deliver', job } as const;
     }).immediate();
   }
-  function settle(operation: string, outcome: CommOutcome, now = Date.now()) {
+  function settle(operation: string, outcome: CommOutcome, now = Date.now(), action: 'deliver' | 'lookup' = 'lookup') {
     return db.transaction(() => {
       const { item, job, row } = entry(operation);
       if (row.state === 'pending') throw new Error('Not dispatched');
-      const receipt = typeof outcome === 'string' ? undefined : commReceipt.parse(outcome);
+      const pause = typeof outcome === 'object' && 'retryAt' in outcome ? commPause.parse(outcome) : undefined;
+      if (pause) limits.pause(operation,pause.retryAt);
+      const receipt = typeof outcome === 'string' || pause ? undefined : commReceipt.parse(outcome);
       if (receipt && (receipt.operation !== operation || receipt.digest !== job.digest ||
           JSON.stringify(receipt.target) !== JSON.stringify(job.target))) throw new Error('Wrong confirmation');
-      const status = receipt ? 'sent' : outcome === 'failed' ? 'failed' : 'unknown';
+      // Only the original call can prove that a rate-limited delivery never started.
+      const declined = outcome === 'failed' || (pause && action === 'deliver' && row.state === 'sending');
+      const status = receipt ? 'sent' : declined ? 'failed' : 'unknown';
       const latest = auth.get(item.id);
       const changed = db.prepare('UPDATE runtime.comm_outbox SET state=?,updated_at=?,receipt=? WHERE operation=? AND state=?')
         .run(receipt ? 'confirmed' : status,now,receipt ? JSON.stringify(receipt) : null,operation,row.state);
@@ -83,5 +91,5 @@ export function communicationOutbox(db: Database.Database, owner: string, mode: 
       return auth.get(item.id);
     }).immediate();
   }
-  return { pending, claim, settle };
+  return { pending, claim, settle, wait: limits.wait };
 }

@@ -81,7 +81,12 @@ export const commDispatch = z.strictObject({
   operation: id, digest, target: commTarget, text: commText,
 });
 export type CommDispatch = z.infer<typeof commDispatch>;
-export type CommOutcome = CommReceipt | 'unknown' | 'failed';
+// Limits come from the adapter, never from a renderer request.
+const commWindow = z.strictObject({ max: z.int().positive().max(1000), windowMs: z.int().positive().max(86400000) });
+export const commLimits = z.strictObject({ account: commWindow, chat: commWindow });
+export type CommLimits = z.infer<typeof commLimits>;
+export const commPause = z.strictObject({ retryAt: stamp });
+export type CommOutcome = CommReceipt | 'unknown' | 'failed' | z.infer<typeof commPause>;
 export const commRow = commRef.extend({
   channel: commChannel, status: commStatus, subject: label, author: label, at: stamp, urgent: z.boolean(),
   excerpt: commText.max(240), runId: id.optional(),
@@ -122,7 +127,7 @@ export const commRequests = {
   'comms.configure': { args: z.tuple([z.strictObject({ ...identity, access: commAccess })]), result: z.null() },
   'comms.refresh': { args: z.tuple([z.strictObject({ ...identity, channel: commChannel })]), result: z.null() },
   'comms.list': { args: z.tuple([commQuery]), result: commList },
-  'comms.get': { args: z.tuple([z.strictObject({ ...identity, id })]), result: commDetail },
+  'comms.get': { args: z.tuple([z.strictObject({ ...identity, id })]), result: commDetail.safeExtend({ retryAt: stamp.optional() }) },
   'inbox.decideMessage': { args: z.tuple([z.strictObject({ ...identity, input: commDecision })]), result: z.null() },
 };
 

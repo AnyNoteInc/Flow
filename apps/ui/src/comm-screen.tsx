@@ -44,10 +44,17 @@ function ConnectionButton({ generation, access }: { generation: number; access: 
   </div>
 }
 
-function MessageDecision({ item, generation, allowReply }: { item: CommDetail; generation: number; allowReply: boolean }) {
+function MessageDecision({ item, generation, allowReply }: { item: CommDetail & { retryAt?: number }; generation: number; allowReply: boolean }) {
   const [text, edit] = useState(item.draft ?? '')
   const [busy, wait] = useState(false)
   const [error, fail] = useState(false)
+  const [now, setNow] = useState(Date.now)
+  const pause = item.retryAt && item.retryAt > now ? item.retryAt : 0
+  useEffect(() => {
+    if (!pause) return
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(86400000, Math.max(1, pause - Date.now())))
+    return () => clearTimeout(timer)
+  }, [pause, now])
   const dirty = text !== (item.draft ?? '') || item.status === 'review'
   const pending = needsReply(item.status)
   const valid = commText.safeParse(text).success
@@ -91,11 +98,12 @@ function MessageDecision({ item, generation, allowReply }: { item: CommDetail; g
         {item.analysis.workflow === 'sentry-fix' && <p>Связанный процесс · Исправление ошибки Sentry</p>}</details>}
       {item.target.channel === 'mattermost' && item.target.root.startsWith('mr-') &&
         <p>Сохраните проверенную ссылку на MR в тексте сообщения.</p>}
+      {pause > 0 && <p role="status">Пауза Telegram. Снова одобрить ответ можно {new Date(pause).toLocaleString('ru')}. Отправки по таймеру нет.</p>}
       {!allowReply && <p>Доступно только чтение. Для отправки включите ответы.</p>}
       <footer>
         {dirty || !item.draft ? <Button variant="primary" disabled={busy || !valid} onClick={() => decide('edit')}>
           Сохранить правку</Button> :
-          <Button variant="primary" disabled={busy || !allowReply} onClick={() => decide('approve')}>
+          <Button variant="primary" disabled={busy || !allowReply || !!pause} onClick={() => decide('approve')}>
             Одобрить и отправить в учебный канал</Button>}
         <Button variant="text" disabled={busy} onClick={() => decide('reject')}>Отклонить</Button>
       </footer>
@@ -115,7 +123,7 @@ function MessageDecision({ item, generation, allowReply }: { item: CommDetail; g
 }
 
 function Thread({ row, data }: { row: CommRow; data: CommData }) {
-  const [item, set] = useState<CommDetail>()
+  const [item, set] = useState<CommDetail & { retryAt?: number }>()
   const [failed, fail] = useState(false)
   const { generation } = data
   useEffect(() => {
@@ -126,7 +134,7 @@ function Thread({ row, data }: { row: CommRow; data: CommData }) {
       if (active) set(value)
     }, () => { if (active) fail(true) })
     return () => { active = false }
-  }, [generation, row.id, row.digest])
+  }, [generation, row])
   if (generation === undefined) return null
   if (failed) return <p className="inbox-notice" role="alert">Беседа недоступна.</p>
   if (!item || item.digest !== row.digest) return <p className="inbox-notice">Открываем беседу…</p>

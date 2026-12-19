@@ -4,7 +4,7 @@ import type Database from 'better-sqlite3';
 import {
   commText, commDecision, type CommDecision, commAccess, type CommAccess, commAnalysis, type CommAnalysis, commBatch, commChannel, commDetail, commList, commPost, commQuery, commRow, commThreadKey,
   digest, needsReply, referenceName, runId,
-  type CommBatch, type CommChannel, type CommDetail, type CommPost, type CommQuery, type ExecutionMode,
+  type CommLimits, type CommBatch, type CommChannel, type CommDetail, type CommPost, type CommQuery, type ExecutionMode,
 } from '@flow/shared';
 
 export const commHash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -180,7 +180,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
   function voidPending(id: string, now: number) {
     return db.prepare("UPDATE runtime.comm_outbox SET state='void',updated_at=? WHERE thread_id=? AND state='pending'").run(now,id).changes;
   }
-  function decide(raw: CommDecision, permitted: Readable, now = Date.now()) {
+  function decide(raw: CommDecision, permitted: Readable, now = Date.now(), policy?: CommLimits) {
     const command = commDecision.parse(raw);
     return db.transaction(() => {
       const row = thread(command.id);
@@ -194,6 +194,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       const approval = randomUUID();
       let state: State;
       if (decision === 'approve') {
+        if (outbox.wait(item.target,policy,now)) throw new Error('Retry later');
         if (!accessNow.allowReply || !draft || !['draft','failed'].includes(item.status)) throw new Error('Review required');
         state = { status: 'queued', operation: randomUUID(), approvedDigest: item.digest, analysis, draft, runId };
       } else if (decision === 'edit') {
@@ -275,11 +276,11 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     if (!include) throw new Error('Invalid conversation cursor');
     return commList.parse({ counts, pending, rows: items.slice(0,limit), next: items.length > limit ? items[limit - 1]!.id : null });
   }
-  return {
-    outbox: communicationOutbox(db, owner, mode, {
+  const outbox = communicationOutbox(db, owner, mode, {
       access, get: id => read(thread(id)), update: (id, state, now) => set(thread(id), state, now),
       echo: (post, now) => { put(commPost.parse(post), false, now); },
-    }),
-    access, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
+    });
+  return {
+    outbox, access, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
   };
 }

@@ -1,4 +1,5 @@
-import { commPost, type CommPost } from '@flow/shared';
+import { isDeepStrictEqual } from 'node:util';
+import { commPost, type CommPost, type CommTarget } from '@flow/shared';
 import { recordedTdl, type TelegramMessage, type TelegramUpdate } from './tdlib.js';
 import { postTime, type CommPage } from './mattermost.js';
 
@@ -61,4 +62,16 @@ export function telegramPage(after: number, recording = telegramUpdates): CommPa
     for (let position = 0; position < after; position++) advance();
     return { next: after+1, posts, baseline: false };
   } finally { void client.close(); }
+}
+
+export function telegramDestination(target: CommTarget, recording = telegramUpdates, source?: CommPost) {
+  if (target.channel !== 'telegram') return false;
+  let latest: CommPost | undefined;
+  for (let i = 1; i <= recording.length; i++) {
+    for (const post of telegramPage(i,recording)!.posts) {
+      if (isDeepStrictEqual(post.target, target)) latest = post;
+    }
+  }
+  return !!latest && !latest.self && latest.kind === 'message' && latest.actor === 'tg-' + target.peer &&
+    (!source || isDeepStrictEqual(latest,source));
 }
