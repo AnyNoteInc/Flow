@@ -9,7 +9,7 @@
 | 2. Процессы и управление | [stage-2-processes.md](stage-2-processes.md) | Завершён локально на тестовых данных. [Отчёт](../stage-2-acceptance.md) |
 | 3. Код, инструменты и память процессов | [stage-3-code-tools-memory.md](stage-3-code-tools-memory.md) | Завершён локально на тестовых данных. [Отчёт](../stage-3-acceptance.md) |
 | 4. Связь | [stage-4-comms.md](stage-4-comms.md) | Завершён локально на тестовых данных. [Отчёт](../stage-4-acceptance.md) |
-| 5. Режим «Команда» | [stage-5-team.md](stage-5-team.md) | крупно |
+| 5. Режим «Команда» | [stage-5-team.md](stage-5-team.md) | План утверждён, работа на локальном стенде в colima |
 
 ## Формат задачи
 
