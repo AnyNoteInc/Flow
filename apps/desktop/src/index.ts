@@ -303,7 +303,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   }
 
   async function initialize() {
-    isolateSession(session.defaultSession);
+    isolateSession(session.defaultSession, replay ? () => {
+      logs.log('warn', 'network.blocked', 'Заблокировано сетевое обращение из окна');
+    } : undefined);
     const db = await openStorage(home, {
       mode: replay ? 'replay' : 'live',
       authorizeDelivery: replay ? authorizeReplayDelivery : undefined,

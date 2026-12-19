@@ -148,6 +148,8 @@ export function WorkflowPage({ id, run,scope }: Props) {
         </div>}
       </div>
       {graph?.trigger.kind === 'schedule' && <p className="workflow-cadence">Расписание · {triggerText(graph.trigger)}</p>}
+      {graph?.trigger.kind === 'message' && record?.draft && !sameRevision(record.applied, record.draft) &&
+        <p className="workflow-cadence">Источник черновика · {triggerText(graph.trigger)}</p>}
       {template && detail && <p>Для этого прогона версия шаблона не записана. Показана текущая схема PAY-241.
         Статусы относятся к выполненным шагам. <a href={'#/processes?run=' + detail.id}>Открыть шаги прогона</a></p>}
       {trigger && record?.draft && editable && !dirty && !busy && <div className="workflow-external">
@@ -176,7 +178,7 @@ export function WorkflowPage({ id, run,scope }: Props) {
               onClick={() => setTab(key)}>{tabs[key]}</Button> : null)}
         </nav>
         {record?.draft && editable && !dirty && !busy && <WorkflowAssistant draft={record.draft} busy={helping}
-          canRun={record.deployment === 'ready' && sameRevision(record.applied, record.draft)}
+          canRun={record.draft.graph.trigger.kind !== 'message' && record.deployment === 'ready' && sameRevision(record.applied, record.draft)}
           setBusy={setHelping} refreshed={() => { reloadTest(n => n + 1); refresh(n => n + 1) }} />}
       </div>
       {record?.draft && editable && !helping && !busy && graph && record.deployment !== 'applying' && <WorkflowTest key={record.draft.revision + '-' + testRefresh} draft={record.draft} graph={graph}

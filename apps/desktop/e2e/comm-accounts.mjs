@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { exerciseComm } from './support/comm.mjs';
+import { testComm } from './support/comm.mjs';
 import { until } from './support/workflow.mjs';
 
-test('the three screens share the channel grant and stale versions stay revoked', {timeout:70000},
-  () => exerciseComm(async ({open})=>{
+testComm('the three screens share the channel grant and stale versions stay revoked', {timeout:70000},
+  async ({open})=>{
     const { page,session,accounts,detail,list,decide } = await open();
     const section = page.getByRole('region',{name:'Каналы связи'});
     const account = section.getByRole('region',{name:'Mattermost',exact:true});
@@ -45,4 +44,4 @@ test('the three screens share the channel grant and stale versions stay revoked'
     await assert.rejects(decide(original,'approve'));
     await assert.rejects(decide(readonly,'approve'));
     assert.equal((await list()).pending,2);
-  }));
+  });

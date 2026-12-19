@@ -10,6 +10,7 @@
     "build": "turbo run build",
     "dev": "turbo run dev --filter=@flow/desktop",
     "demo": "pnpm --filter @flow/desktop run demo",
+    "demo:comms": "pnpm --filter @flow/desktop run demo:comms",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",

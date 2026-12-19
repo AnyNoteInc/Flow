@@ -1,4 +1,5 @@
 import type { WorkflowTrigger } from '@flow/shared'
+import { channelNames } from './comm-data'
 
 export const schedulePresets = new Map([
   ['0 9 * * 1-5', 'По будням в 09:00'],
@@ -10,7 +11,7 @@ export function triggerText(trigger: WorkflowTrigger) {
   switch (trigger.kind) {
     case 'manual': return 'Вручную'
     case 'chat': return 'Из чата'
-    case 'message': return ['Сообщение',trigger.source,trigger.connection,trigger.scope].join(' · ')
+    case 'message': return ['Сообщение', channelNames[trigger.source], trigger.connection, trigger.scope].join(' · ')
     case 'event': return trigger.source + ' · ' + trigger.event
     case 'schedule': {
       // Never approximate a custom expression when asking for consent.

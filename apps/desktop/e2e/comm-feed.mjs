@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { until } from './support/workflow.mjs';
-import { exerciseComm } from './support/comm.mjs';
+import { testComm } from './support/comm.mjs';
 
-test('a real utility process recovers a websocket interruption without duplicating history', { timeout: 60000 },
-  () => exerciseComm(async ({ open }) => {
+testComm('a real utility process recovers a websocket interruption without duplicating history', { timeout: 60000 },
+  async ({ open }) => {
     const { list, detail, refresh, session, configure, page, decide } = await open();
     assert.equal((await list()).rows.length, 0);
     await assert.rejects(list({ generation: session.generation + 1 }));
@@ -38,10 +37,10 @@ test('a real utility process recovers a websocket interruption without duplicati
     await configure();
     assert.notEqual((await detail(root.id)).digest, root.digest);
     await assert.rejects(decide(root, 'approve'));
-  }));
+  });
 
-test('only a saved and approved version reaches the local recipient once', { timeout: 60000 },
-  () => exerciseComm(async ({ open }) => {
+testComm('only a saved and approved version reaches the local recipient once', { timeout: 60000 },
+  async ({ open }) => {
     const { page, session, configure, refresh, detail, decide } = await open();
     await configure();
     await refresh();
@@ -61,4 +60,4 @@ test('only a saved and approved version reaches the local recipient once', { tim
     const reopened = await open();
     await reopened.refresh();
     assert.deepEqual((await reopened.detail(initial.id)).receipt, result.receipt);
-  }));
+  });

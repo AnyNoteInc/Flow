@@ -116,8 +116,16 @@ export const workflowDocument = z.strictObject({
   });
 }, 'Нужна непрерывная последовательность шагов с одним выходом и хотя бы одним агентом.');
 export type WorkflowDocument = z.infer<typeof workflowDocument>;
-export function withTrigger(graph:WorkflowDocument,trigger:WorkflowTrigger):WorkflowDocument {
-  return workflowDocument.parse({...graph,trigger,schemaVersion:trigger.kind==='message'?2:1});
+export function withTrigger(graph: WorkflowDocument, trigger: WorkflowTrigger): WorkflowDocument {
+  // A reminder always goes back to the original conversation. A standalone
+  // summary, on the other hand, has its own independently selected channel.
+  const draft = workflowDocument.parse(graph);
+  if (trigger.kind === 'message' && draft.trigger.kind === 'message' &&
+      draft.nodes.some(node => node.type === 'awaitReply')) {
+    const last = draft.nodes.at(-1);
+    if (last?.type === 'draft') last.parameters.channel = trigger.source;
+  }
+  return workflowDocument.parse({ ...draft, trigger, schemaVersion: trigger.kind === 'message' ? 2 : 1 });
 }
 export function connectSteps(nodes: GraphNode[]): WorkflowDocument['connections'] {
   return Object.fromEntries(nodes.slice(1).map((node, i) => [nodes[i]!.name, {

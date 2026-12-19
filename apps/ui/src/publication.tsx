@@ -6,6 +6,7 @@ import {
 import { Check, Inbox as InboxIcon } from './icons'
 import { workflowLink } from './routes'
 import { TestReport } from './workflow-test'
+import { channelNames } from './comm-data'
 import { triggerText } from './trigger-text'
 
 const titles = { publish: 'Публикация', unpublish: 'Снятие с публикации', archive: 'Архивация' }
@@ -75,7 +76,8 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
       {content.changes.length ? <ul>{content.changes.map((line, i) => <li key={i}>{line}</li>)}</ul> : <p>Повторная активация</p>}
       <dl>{[
         ['Автор', actor(content.author)], ['Инициатор', actor(content.requester)],
-        ['Подключения', content.connections.join(', ')], ['Каналы', content.channels.map(value => '#' + value).join(', ')],
+        ['Подключения', content.connections.join(', ')], ['Каналы', content.channels.map(value => content.trigger.kind === 'message' && value === content.trigger.source ?
+          channelNames[content.trigger.source] : '#' + value).join(', ')],
         ['Внешние адреса', content.addresses.join(', ')], ['Репозитории', content.repositories.join(', ')],
         ['Узлы Code', content.codeNodes.join(', ')],
       ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Нет'}</dd></div>)}</dl>
@@ -85,7 +87,7 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
         <summary>{roles[node.parameters.role]} · {node.parameters.model}</summary><p>{node.parameters.prompt}</p>
       </details>)}
     </div>
-    {content.report && <TestReport value={content.report} />}
+    {content.report && <TestReport value={content.report} fromMessage={content.trigger.kind === 'message'} />}
     <p className="decision-hint">Только локальные тестовые данные. Права доступа не изменятся. Внешних отправок нет.</p>
     {error && <p role="alert">Не удалось сохранить решение. Обновите «Входящие».</p>}
     <footer>
@@ -126,8 +128,11 @@ export function Deployment({ record, disabled }: { record: WorkflowRecord; disab
           applied?.status === 'inactive' ? <Chip>Снят с публикации</Chip> :
             published && applied?.status === 'active' && (deployment === 'ready' ? <>
               <Chip>Активна версия {published.revision}</Chip>
-              <Button variant="primary" disabled={busy || disabled} onClick={() => void act(false)}>
-                Запустить версию {published.revision}</Button>
+              {published.graph.trigger.kind === 'message' ? <>
+                <span>Запуск по новому сообщению · {channelNames[published.graph.trigger.source]}</span>
+                <a className="run-link" href="#/inbox/messages">Открыть сообщения</a>
+              </> : <Button variant="primary" disabled={busy || disabled} onClick={() => void act(false)}>
+                Запустить версию {published.revision}</Button>}
             </> : <Chip>Ожидаем подключения n8n</Chip>)}
     {error && <p role="alert">Не удалось выполнить действие. Проверьте актуальную версию.</p>}
   </div>

@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
 import {day,history,projected} from './support/comm-history.mjs';
-import { exerciseComm } from './support/comm.mjs';
+import { testComm } from './support/comm.mjs';
 import { prepareMessage,receiveMessage,finishMessage } from './support/comm-workflow.mjs';
 
 const channels=['mattermost','mail','telegram'];
-for (const decision of ['approve','reject']) test('communication node '+decision+' is gated by three separate inbox decisions',
-  {timeout:260000},()=>exerciseComm(async({open})=>{
+for (const decision of ['approve','reject']) testComm('communication node '+decision+' is gated by three separate inbox decisions',
+  {timeout:260000},async({open})=>{
     const app=await open();
     for (const channel of channels) await app.configure(channel);
     const plans=[];
@@ -49,9 +48,9 @@ for (const decision of ['approve','reject']) test('communication node '+decision
       await app.refresh(channel);
       assert.equal((await app.page.evaluate(async id=>(await window.flow.runs.list()).filter(r=>r.workflowId===id),id)).length,1);
     }
-  },{engine:true}));
-test('a notice has a separate bot destination and an unknown receipt never resumes a run',
-  {timeout:125000},()=>exerciseComm(async({open,home})=>{
+  },{engine:true});
+testComm('a notice has a separate bot destination and an unknown receipt never resumes a run',
+  {timeout:125000},async({open,home})=>{
     const app=await open();
     await app.configure('mail');await app.configure('mattermost',true,true,'notices');
     const {id}=await prepareMessage(app,'mail',true);
@@ -68,10 +67,9 @@ test('a notice has a separate bot destination and an unknown receipt never resum
     assert.equal(await app.page.evaluate(async id=>(await window.flow.runs.list()).find(r=>r.id===id).status,run.id),'waiting');
     await app.configure('mattermost',false,false,'notices');
     assert.equal((await finishMessage(app,run)).status,'cancelled');
-  },{engine:true}));
+  },{engine:true});
 
-test('a bot receipt stays visible without exposing the workflow of its disconnected source', {timeout:125000},()=>
-  exerciseComm(async({open})=>{
+testComm('a bot receipt stays visible without exposing the workflow of its disconnected source', {timeout:125000},async({open})=>{
     const app=await open();
     await app.configure('mail');await app.configure('mattermost',true,true,'notices');
     const {id}=await prepareMessage(app,'mail',true);
@@ -96,4 +94,4 @@ test('a bot receipt stays visible without exposing the workflow of its disconnec
       assert.equal(JSON.stringify(lines).includes(id),false);
     }
     assert.equal(JSON.stringify(facts).includes(run.id),false);
-  },{engine:true}));
+  },{engine:true});

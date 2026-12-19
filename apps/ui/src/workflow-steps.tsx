@@ -2,6 +2,7 @@ import { Button, Card, Chip, Field } from '@flow/design-system'
 import { connectSteps, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
 import { ArrowUp, Bot, Clock, Trash2 } from './icons'
 import { roleNames } from './setting-groups'
+import { channelNames } from './comm-data'
 import { WorkflowCanvas } from './workflow-canvas'
 
 type Props = {
@@ -91,7 +92,7 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
           <p>Подключение · {step.parameters.connection}</p>
         </>}
         {step.type==='communicate' && graph.trigger.kind==='message' && <>
-          <p>{graph.trigger.source} · {graph.trigger.connection} · {graph.trigger.scope}</p>
+          <p>{channelNames[graph.trigger.source]} · {graph.trigger.connection} · {graph.trigger.scope}</p>
           <label>Получатель<select className="flow-field" disabled={!edit} value={step.parameters.target}
             onChange={e=>update({...step,parameters:e.target.value==='notice' ?
               {target:'notice',connection:'mm-notices',room:'pay-dev'} : {target:'origin'}})}>
@@ -103,8 +104,10 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
           <p>Каждая отправка требует решения во «Входящих». Пробный прогон только проверяет шаги.</p>
         </>}
         {step.type === 'draft' && <>
-          <label>Канал<Field readOnly={!edit || messaging} value={step.parameters.channel}
-            onChange={event => update({ ...step, parameters: { ...step.parameters, channel: event.target.value } })} /></label>
+          {messaging && graph.trigger.kind === 'message' ?
+            <p>Канал напоминания · {channelNames[graph.trigger.source]}. Изменить его можно в разделе «Способ запуска».</p> :
+            <label>Канал<Field readOnly={!edit} value={step.parameters.channel}
+              onChange={event => update({ ...step, parameters: { ...step.parameters, channel: event.target.value } })} /></label>}
           <p>Сообщение останется в черновиках. Отправка требует отдельного решения.</p>
         </>}
         {step.type==='awaitReply' && <>

@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { readFile,writeFile,readdir } from 'node:fs/promises';
-import test from 'node:test';
-import { exerciseComm } from './support/comm.mjs';
+import { testComm } from './support/comm.mjs';
 import { until } from './support/workflow.mjs';
 
 const channels = ['mattermost','mail','telegram'];
@@ -34,8 +33,8 @@ async function fits(page, theme,width,height) {
   }),[]);
 }
 
-test('nine conversations add six decisions, two receipts and one refusal leave three across restart',
-  {timeout:160000}, () => exerciseComm(async ({open,home}) => {
+testComm('nine conversations add six decisions, two receipts and one refusal leave three across restart',
+  {timeout:160000}, async ({open,home}) => {
     const app = await open();
     const { page,session } = app;
     const errors = [];
@@ -110,10 +109,9 @@ test('nine conversations add six decisions, two receipts and one refusal leave t
     await reopened.page.locator('.comm-link').nth(2).waitFor();
     assert.equal(await reopened.page.locator('.comm-link').count(),3);
     for (const path of ['comm-receipts','comm-mail-outbox']) assert.equal((await readdir(join(home,'state',path))).length,1);
-  }, {engine:true,sentry:true}));
+  }, {engine:true,sentry:true});
 
-test('a changed mail fixture can be retried without interrupting a second channel', {timeout:60000}, () =>
-  exerciseComm(async ({open,home}) => {
+testComm('a changed mail fixture can be retried without interrupting a second channel', {timeout:60000}, async ({open,home}) => {
     const app = await open();
     const {page} = app;
     await messages(page);
@@ -131,4 +129,4 @@ test('a changed mail fixture can be retried without interrupting a second channe
     await alert.waitFor({state:'hidden'});
     await button(page,'Обновить почту').waitFor();
     assert.equal((await app.list()).counts.mail,3);
-  }));
+  });

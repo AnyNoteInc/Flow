@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { exerciseComm } from './support/comm.mjs';
+import { testComm } from './support/comm.mjs';
 import { until } from './support/workflow.mjs';
 
 const openMessage = (page,id) => page.evaluate(id=>{ location.hash = '#/inbox/messages?item=' + id; },id);
 const button = (page,name) => page.getByRole('button',{name,exact:true});
 
-test('manual review wins in its scope and daily summary permissions survive a restart',()=>exerciseComm(async({open})=>{
+testComm('manual review wins in its scope and daily summary permissions survive a restart',async({open})=>{
   const { page,configure,refresh,session } = await open();
   await page.evaluate(()=>{location.hash='#/inbox/messages'});
   const form = page.locator('.comm-rules');
@@ -31,9 +30,9 @@ test('manual review wins in its scope and daily summary permissions survive a re
   assert.equal(saved.rules.review,'telegram');
   assert.equal(saved.rules.timeZone,'Europe/Berlin');
   assert.equal(new Intl.DateTimeFormat('ru',{hour:'2-digit',minute:'2-digit',timeZone:saved.rules.timeZone}).format(saved.next),'18:00');
-}));
+});
 
-test('answer later and explicit reminder never authorize a second delivery',()=>exerciseComm(async({open})=>{
+testComm('answer later and explicit reminder never authorize a second delivery',async({open})=>{
   const {page,configure,refresh,detail,decide,session}=await open();
   await configure(); await refresh();
   const draft = await until(page,async s=>(await window.flow.comms.list(s)).rows.find(r=>r.status==='draft'),session);
@@ -67,4 +66,4 @@ test('answer later and explicit reminder never authorize a second delivery',()=>
   },{...session,id:after.id},5000);
   assert.equal(returned.posts.filter(p=>p.self).length,1);
   assert.equal(returned.draft,undefined);
-}));
+});

@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { join } from 'node:path';
 import { readdir, writeFile } from 'node:fs/promises';
-import { exerciseComm } from './support/comm.mjs';
+import { testComm } from './support/comm.mjs';
 import { until } from './support/workflow.mjs';
 
 export async function telegramReady({page,session}) {
@@ -11,8 +10,8 @@ export async function telegramReady({page,session}) {
     return data.rows.length === 3 && data.rows.every(r => r.status !== 'analyzing') && data;
   }, session);
 }
-test('a Telegram recording is isolated across suspend, restart, disconnect and a damaged test store', {timeout: 60000},
-  () => exerciseComm(async ({open,home}) => {
+testComm('a Telegram recording is isolated across suspend, restart, disconnect and a damaged test store', {timeout: 60000},
+  async ({open,home}) => {
     const app = await open();
     await app.configure('telegram',false);
     await app.configure('telegram');
@@ -44,10 +43,9 @@ test('a Telegram recording is isolated across suspend, restart, disconnect and a
     await restarted.configure('mattermost');
     await restarted.refresh();
     assert.equal((await restarted.list()).counts.mattermost,3);
-  }));
+  });
 
-test('the recorded Telegram user can answer once, only to an approved existing message', {timeout:60000}, () =>
-  exerciseComm(async ({open,home}) => {
+testComm('the recorded Telegram user can answer once, only to an approved existing message', {timeout:60000}, async ({open,home}) => {
     const app = await open();
     await app.configure('telegram');
     await app.refresh('telegram');
@@ -77,4 +75,4 @@ test('the recorded Telegram user can answer once, only to an approved existing m
     await telegramReady(second);
     assert.deepEqual(await second.detail(row.id),sent);
     assert.equal((await readdir(join(home,'state','comm-receipts'))).length,1);
-  }));
+  });

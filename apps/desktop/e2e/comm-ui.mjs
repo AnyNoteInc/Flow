@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { join } from 'node:path';
 import { readdir } from 'node:fs/promises';
-import { exerciseComm } from './support/comm.mjs';
+import { testComm } from './support/comm.mjs';
 import { until } from './support/workflow.mjs';
 
 const tabs = page => page.getByRole('navigation', { name: 'Входящие' });
@@ -15,8 +14,8 @@ const receipts = home => readdir(join(home, 'state/comm-receipts')).catch(error 
   return [];
 });
 
-test('an inbox decision and the thread share an ID, a saved edit and a single local receipt', { timeout: 60000 },
-  () => exerciseComm(async ({ open, home }) => {
+testComm('an inbox decision and the thread share an ID, a saved edit and a single local receipt', { timeout: 60000 },
+  async ({ open, home }) => {
     const { page, list, detail } = await open();
     await messages(page);
     await button(page, 'Подключить Mattermost').click();
@@ -50,10 +49,10 @@ test('an inbox decision and the thread share an ID, a saved edit and a single lo
     await thread(reopened.page).getByText(text, { exact: true }).waitFor();
     assert.deepEqual((await reopened.detail(id)).receipt, sent.receipt);
     assert.equal((await receipts(home)).length, 1);
-  }));
+  });
 
-test('rejecting a conversation in the UI never invokes the simulator', { timeout: 60000 },
-  () => exerciseComm(async ({ open, home }) => {
+testComm('rejecting a conversation in the UI never invokes the simulator', { timeout: 60000 },
+  async ({ open, home }) => {
     const { page, session } = await open();
     await messages(page);
     await button(page, 'Подключить Mattermost').click();
@@ -62,4 +61,4 @@ test('rejecting a conversation in the UI never invokes the simulator', { timeout
     await button(page,'Отклонить').click();
     await until(page, async input => (await window.flow.comms.get(input)).status === 'rejected',{ ...session,id });
     assert.deepEqual(await receipts(home), []);
-  }));
+  });

@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, rm, readFile, readdir } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launch } from './launch.mjs';
 import { until } from './workflow.mjs';
+import { stageFourProfiles, verifyRun } from './stage-four.mjs';
+
+export function testComm(name, options, body, flags) {
+  if (typeof options === 'function') {
+    flags = body;
+    body = options;
+    options = {};
+  }
+  stageFourProfiles(name, options, start => exerciseComm(body, flags, start));
+}
 
 export async function exerciseComm(body, flags, start = launch) {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-comms-'));
@@ -46,11 +56,7 @@ export async function exerciseComm(body, flags, start = launch) {
     await body({ open, home });
     await close();
     assert.deepEqual(external, []);
-    const logs = join(home, 'logs');
-    for (const entry of await readdir(logs, { recursive: true })) {
-      if (/\.(?:jsonl|log)$/.test(entry))
-        assert.equal((await readFile(join(logs, entry), 'utf8')).includes('network.blocked'), false, 'Blocked TCP attempt');
-    }
+    await verifyRun(home);
   } finally {
     try { await close(); } finally { await rm(home, { recursive: true, force: true }); }
   }

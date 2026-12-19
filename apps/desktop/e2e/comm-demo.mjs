@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import { testComm } from './support/comm.mjs';
+import { prepareMessage } from './support/comm-workflow.mjs';
+import { waiting } from './support/comm-wait.mjs';
+import { until } from './support/workflow.mjs';
+
+// Exercise the documented path through the controls. Read the public API only
+// for assertions, so a broken button cannot pass by way of a direct IPC call.
+testComm('the guided inbox example runs from a new letter, asks before sending and resumes on a reply',
+  { timeout: 185000 }, async ({ open }) => {
+    const app = await open();
+    const { page } = app;
+    const button = name => page.getByRole('button', { name, exact: true });
+    const link = name => page.getByRole('link', { name, exact: true });
+    await link('Подключения').click();
+    const mail = page.getByRole('region', { name: 'Почта', exact: true });
+    await mail.getByRole('button', { name: 'Подключить без загрузки' }).click();
+    await mail.getByText('Сообщения ещё не загружены').waitFor();
+    await link('Процессы').click();
+    await page.locator('.engine-panel [data-state=ready]').waitFor({ timeout: 80000 });
+    await page.getByText('Уточнить срок · учебный процесс', { exact: true }).click();
+    await page.locator('.message-example select').selectOption({ label: 'Почта · Стенд' });
+    assert.equal(await page.getByLabel('Ждать ответа').isChecked(), true);
+    await button('Создать «Уточнить срок»').click();
+    await button('Протестировать').click();
+    await page.getByText('Отправлено — 0').waitFor({ timeout: 80000 });
+    await page.getByText('Черновик · Почта', { exact: true }).waitFor();
+    await button('На согласование').click();
+    const publication = page.getByRole('article', { name: 'Публикация · Уточнить срок' });
+    await publication.getByText(/Сообщение · Почта · training-mail · stand/).waitFor();
+    await publication.getByRole('button', { name: 'Опубликовать' }).click();
+    await page.getByText('Одобрено', { exact: true }).waitFor();
+    await publication.getByRole('link', { name: 'Открыть схему' }).click();
+    await page.getByText('Запуск по новому сообщению · Почта').waitFor();
+    assert.equal(await button('Запустить версию 1').count(), 0);
+    assert.deepEqual((await app.list()).rows, []);
+    await link('Открыть сообщения').click();
+    await button('Обновить почту').click();
+    const row = await until(page, async s => (await window.flow.comms.list(s)).rows.find(r => r.runId), app.session);
+    await page.locator('[data-thread="'+row.id+'"]').click();
+    const thread = page.getByRole('article', { name: 'Беседа' });
+    await thread.getByRole('link', { name: 'Открыть связанный прогон' }).waitFor();
+    const answer = thread.getByLabel('Текст ответа');
+    assert.match(await answer.inputValue(), /к какому сроку вам нужен стенд/);
+    assert.equal((await app.detail(row.id)).receipt, undefined);
+    await button('Одобрить и отправить в учебный канал').click();
+    await thread.getByRole('region', { name: 'Квитанция' }).waitFor();
+    const watch = await waiting(app, row.runId);
+    assert.equal(watch.target, row.id);
+    await button('Получить учебный ответ').click();
+    await thread.getByText('Стенд нужен в среду до десяти утра.').waitFor();
+    const run = await until(page, async id => {
+      const item = await window.flow.runs.get(id);
+      return item.finishedAt && item;
+    }, row.runId);
+    assert.equal(run.status, 'completed');
+    assert.equal(run.steps.at(-1).summary, 'Ответ доступен в исходной беседе.');
+    assert.equal((await app.detail(row.id)).posts.filter(p => p.self).length, 1);
+  }, { engine: true });
+
+testComm('rebinding a conversation keeps the approved channel until the new draft is checked and approved',
+  { timeout: 180000 }, async ({ open }) => {
+    const app = await open();
+    const { page } = app;
+    const button = name => page.getByRole('button', { name, exact: true });
+    await app.configure('mattermost');
+    await app.configure('mail');
+    const { id, version } = await prepareMessage(app, 'mattermost', false, {}, 120);
+    await page.getByText('Запуск по новому сообщению · Mattermost').waitFor();
+    await button('Помощник схемы').click();
+    await button('Проверить черновик с Codex').waitFor();
+    assert.equal(await button('Запросить запуск через Codex').count(), 0);
+    assert.equal(await button('Предложить правку').count(), 0);
+    await button('Способ запуска').click();
+    const form = page.locator('.trigger-form');
+    const method = form.getByLabel('Способ запуска');
+    assert.equal(await method.inputValue(), 'message');
+    assert.equal(await method.isDisabled(), true);
+    assert.deepEqual(await method.locator('option').allTextContents(), ['Новое сообщение']);
+    await assert.rejects(page.evaluate(input => window.flow.schedules.save(input), { id, version, trigger: { kind: 'manual' } }));
+    await form.getByLabel('Канал, подключение и область').selectOption({ label: 'Почта · training-mail · stand' });
+    await button('Сохранить привязку').click();
+    await form.waitFor({ state: 'hidden' });
+    const record = await until(page, async id => {
+      const found = await window.flow.workflows.get(id);
+      return found.draft.graph.trigger.source === 'mail' && found;
+    }, id);
+    assert.equal(record.draft.graph.nodes.at(-1).parameters.channel, 'mail');
+    assert.equal(record.published.graph.trigger.source, 'mattermost');
+    assert.equal(record.published.graph.nodes.at(-1).parameters.channel, 'mattermost');
+    assert.equal(record.applied.digest, version.digest);
+    await page.getByText('Источник черновика · Сообщение · Почта · training-mail · stand').waitFor();
+    await page.getByText('Запуск по новому сообщению · Mattermost').waitFor();
+    await page.getByRole('button', { name: /Ответ или напоминание/ }).click();
+    await page.getByText(/Канал напоминания · Почта/).waitFor();
+    await button('Протестировать').waitFor();
+    assert.equal(await button('На согласование').count(), 0);
+    await button('Проверить черновик с Codex').click();
+    const report = page.getByRole('link', { name: 'Отчёт о проверке', exact: true });
+    await report.waitFor({ timeout: 80000 });
+    await report.click();
+    await page.getByText('Черновик · Почта', { exact: true }).waitFor();
+    await page.getByText('Отправлено — 0').waitFor();
+    assert.equal((await page.evaluate(id => window.flow.workflows.get(id), id)).applied.digest, version.digest);
+    assert.equal(await page.evaluate(async () => (await window.flow.inbox.publications()).some(p => p.status === 'pending')), false);
+    await page.getByRole('link', { name: 'К текущей схеме' }).click();
+    await button('На согласование').click();
+    const publication = page.locator('.publication[data-current=true]');
+    await publication.getByText(/Сообщение · Почта · training-mail · stand/).waitFor();
+    await publication.getByRole('button', { name: 'Опубликовать' }).click();
+    await until(page, async ({ id, digest }) => {
+      const found = await window.flow.workflows.get(id);
+      return found.deployment === 'ready' && found.applied?.digest === digest && found.published.graph.trigger.source === 'mail';
+    }, { id, digest: record.draft.digest });
+    assert.deepEqual((await app.list()).rows, []);
+    await app.refresh('mattermost');
+    await app.refresh('mail');
+    const item = await until(page, async s => (await window.flow.comms.list(s)).rows.find(row => row.runId), app.session);
+    assert.equal(item.channel, 'mail');
+    assert.equal((await app.detail(item.id)).receipt, undefined);
+    const runs = await page.evaluate(async id => (await window.flow.runs.list()).filter(r => r.workflowId === id), id);
+    assert.deepEqual(runs.map(r => r.event.source), ['mail']);
+  }, { engine: true });

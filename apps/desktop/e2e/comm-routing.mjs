@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { exerciseComm } from './support/comm.mjs';
+import { testComm } from './support/comm.mjs';
 import { prepareSummary,until } from './support/workflow.mjs';
 
-test('a published inbox trigger starts n8n once in the absence of Sentry and cannot send a legacy draft',
-  {timeout:125000},()=>exerciseComm(async({open})=>{
+testComm('a published inbox trigger starts n8n once in the absence of Sentry and cannot send a legacy draft',
+  {timeout:125000},async({open})=>{
     const { page,configure,refresh,list }=await open();
     await configure();
     const trigger=await page.evaluate(async()=>(await window.flow.comms.areas()).find(s=>s.source==='mattermost'));
@@ -19,4 +18,4 @@ test('a published inbox trigger starts n8n once in the absence of Sentry and can
     const all=await list();
     assert.equal(all.rows.length,3);
     assert.equal(all.rows.some(r=>r.status==='sent'),false);
-  },{engine:true}));
+  },{engine:true});

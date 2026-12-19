@@ -2,13 +2,12 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {access,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import test from 'node:test';
 import {checkActivity,privateStorage,ref,history,projected,totals} from './support/comm-history.mjs';
-import {exerciseComm, loadConversations as setup} from './support/comm.mjs';
+import {testComm, loadConversations as setup} from './support/comm.mjs';
 const marker='Проверка видимости правки №552314.';
 const note='В ответе о проверке указывать срок следующего шага.';
-test('audits two real local receipts and links an edit to a separately approved work preference', {timeout:72000},
-  ()=>exerciseComm(async({open,home})=>{
+testComm('audits two real local receipts and links an edit to a separately approved work preference', {timeout:72000},
+  async({open,home})=>{
     const app=await open();
     const {page,session}=app;
     const draft=await setup(app);
@@ -73,9 +72,9 @@ test('audits two real local receipts and links an edit to a separately approved 
     assert.equal((await totals(next)).totals.sent,1);
     const log=correction.log;
     assert.deepEqual(await next.page.evaluate(({session,seq})=>window.flow.logs.query({source:session,seq}),log),[]);
-  }));
+  });
 
-test('a candidate loses its source after a newer letter or revocation and cannot be approved',()=>exerciseComm(async({open,home})=>{
+testComm('a candidate loses its source after a newer letter or revocation and cannot be approved',async({open,home})=>{
   const app=await open(),{page,session}=app;
   const draft=await setup(app);
   const cards=()=>page.evaluate(s=>window.flow.inbox.memory(s),session);
@@ -96,4 +95,4 @@ test('a candidate loses its source after a newer letter or revocation and cannot
     assert.equal((await cards()).length,0);
     await assert.rejects(access(join(home,'memory','people.md')),{code:'ENOENT'});
   }
-}));
+});

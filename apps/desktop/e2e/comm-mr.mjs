@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { exerciseComm } from './support/comm.mjs';
+import { testComm } from './support/comm.mjs';
 import { until } from './support/workflow.mjs';
 
 for (const [sender, decision] of [['user','approve'], ['bot','reject'], ['bot','approve']]) {
-  test('PAY-241 binds a second inbox decision to the MR and ' + sender + ' · ' + decision, { timeout: 130000 },
-    () => exerciseComm(async ({ open, home }) => {
+  testComm('PAY-241 binds a second inbox decision to the MR and ' + sender + ' · ' + decision, { timeout: 130000 },
+    async ({ open, home }) => {
       const { page, session, detail, configure, refresh, list, decide } = await open();
       const issue = page.getByRole('article', { name: 'Повторная оплата' });
       await issue.waitFor({ timeout: 70000 });
@@ -80,5 +79,5 @@ for (const [sender, decision] of [['user','approve'], ['bot','reject'], ['bot','
       await page.locator('.comm-thread').waitFor({ state: 'detached' });
       assert.deepEqual(await page.evaluate(() => window.flow.inbox.drafts()),[]);
       assert.equal((await page.evaluate(id => window.flow.runs.get(id),draft.runId)).delivery.stage,'mr');
-    }, { engine: true, sentry: true }));
+    }, { engine: true, sentry: true });
 }

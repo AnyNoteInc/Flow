@@ -9,7 +9,15 @@ it('prevents device access and downloads including non-network URLs', () => {
     setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(),
     setDevicePermissionHandler: device,
   });
-  isolateSession(renderer as unknown as Electron.Session);
+  const blocked = vi.fn();
+  isolateSession(renderer as unknown as Electron.Session, blocked);
+  const check = renderer.webRequest.onBeforeRequest.mock.calls[0]![0];
+  const reply = vi.fn();
+  for (const url of ['https://example.invalid/private', 'wss://service.invalid', 'data:text/plain,sample']) {
+    check({ url }, reply);
+    expect(reply).toHaveBeenLastCalledWith({ cancel: true });
+  }
+  expect(blocked.mock.calls).toEqual([[], []]);
   const preventDefault = vi.fn();
   renderer.emit('will-download', { preventDefault }, { getURL: () => 'data:text/plain,sample' });
   expect(preventDefault).toHaveBeenCalledOnce();

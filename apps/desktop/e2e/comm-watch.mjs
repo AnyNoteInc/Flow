@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { exerciseComm } from './support/comm.mjs';
+import { testComm } from './support/comm.mjs';
 import { until } from './support/workflow.mjs';
 
 const channels=[
@@ -22,8 +21,8 @@ const watchList=page=>page.evaluate(async()=>{
   return window.flow.watches.list({generation});
 });
 for (const [channel,author,prompt,who] of channels) {
-  test(channel+' creates through chat, edits in watches, checks meaning on a real recorded Codex turn and cancels in the thread',
-    {timeout:52000},()=>exerciseComm(async({open})=>{
+  testComm(channel+' creates through chat, edits in watches, checks meaning on a real recorded Codex turn and cancels in the thread',
+    {timeout:52000},async({open})=>{
       const app=await open();
       const {page}=app;
       page.setDefaultTimeout(8000);
@@ -64,9 +63,9 @@ for (const [channel,author,prompt,who] of channels) {
       assert.equal((await watchList(page))[0].status,'cancelled');
       assert.equal(next.posts.some(p=>p.self),false);
       assert.equal((await page.evaluate(s=>window.flow.inbox.watches(s),{generation}))[0].status,'read');
-    }));
-  test(channel+' creates and updates a watch via the five tools and removes it in chat',
-    {timeout:35000},()=>exerciseComm(async({open})=>{
+    });
+  testComm(channel+' creates and updates a watch via the five tools and removes it in chat',
+    {timeout:35000},async({open})=>{
       const app=await open();
       const {page}=app;
       page.setDefaultTimeout(6000);
@@ -83,9 +82,9 @@ for (const [channel,author,prompt,who] of channels) {
       const [result]=await watchList(page);
       assert.equal(result.status,'cancelled');
       assert.equal(result.repeat,true);
-    }));
+    });
 }
-test('one response makes one notice, unavailable on revocation, with no replay of the old decision',()=>exerciseComm(async({open})=>{
+testComm('one response makes one notice, unavailable on revocation, with no replay of the old decision',async({open})=>{
   const app=await open();
   const {page,session}=app;
   const row=await ready(app,'mail','Вера');
@@ -110,10 +109,10 @@ test('one response makes one notice, unavailable on revocation, with no replay o
   assert.deepEqual(await cards(),[]);
   const ref=({id,digest,version})=>({id,digest,version});
   await assert.rejects(page.evaluate(s=>window.flow.inbox.replyToWatch(s),{...session,notice:ref(notice),item:ref(current)}));
-}));
+});
 
 const ref=({id,digest,version})=>({id,digest,version});
-test('a second letter makes the old watch action stale and only one new watch can consume a card',()=>exerciseComm(async({open})=>{
+testComm('a second letter makes the old watch action stale and only one new watch can consume a card',async({open})=>{
   const app=await open();
   const {page,session}=app;
   const first=await ready(app,'mail','Вера');
@@ -139,8 +138,8 @@ test('a second letter makes the old watch action stale and only one new watch ca
   assert.equal((await watchList(page)).filter(w=>w.status==='waiting').length,1);
   await assert.rejects(reply(third,latest));
   assert.equal((await app.detail(first.id)).status,'info');
-}));
-test('an expired observation makes a separate escalation card and never sends a message',()=>exerciseComm(async({open})=>{
+});
+testComm('an expired observation makes a separate escalation card and never sends a message',async({open})=>{
   const app=await open();
   const {page,session}=app;
   const item=await ready(app,'telegram','Денис');
@@ -151,4 +150,4 @@ test('an expired observation makes a separate escalation card and never sends a 
   assert.equal(note.hit.action.kind,'escalate');
   await page.getByText(/Эскалация · Ответа в срок нет/).waitFor({timeout:4000});
   assert.equal((await app.detail(item.id)).posts.some(p=>p.self),false);
-}));
+});

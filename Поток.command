@@ -9,4 +9,15 @@ if ! command -v pnpm >/dev/null || [[ ! -d node_modules ]]; then
   print -u2 'Для первого запуска установите зависимости по инструкции в README.md.'
   exit 1
 fi
+if [[ "${1:-}" == --comms ]]; then
+  shift
+  if (( $# == 0 )); then
+    exec pnpm demo:comms
+  fi
+  if (( $# == 1 )) && [[ "$1" == --fresh ]]; then
+    exec pnpm demo:comms --fresh
+  fi
+  print -u2 'Для учебной «Связи» доступен только параметр --fresh.'
+  exit 2
+fi
 exec pnpm demo

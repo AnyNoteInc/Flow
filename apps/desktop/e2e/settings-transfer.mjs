@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { appendFile, copyFile, mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { testProfiles } from './support/stage-three.mjs';
+import { regressionProfiles, verifyRun } from './support/stage-four.mjs';
 import { until } from './support/workflow.mjs';
 
-testProfiles('exports only a stable root snapshot from the active training account', { timeout: 45_000 }, async launch => {
+regressionProfiles('exports only a stable root snapshot from the active training account', { timeout: 45_000 }, async launch => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-export-'));
   let desktop;
   try {
@@ -26,13 +26,15 @@ testProfiles('exports only a stable root snapshot from the active training accou
     await assert.rejects(page.evaluate(() => window.flow.settings.export('somewhere')));
     assert.equal(await page.evaluate(() => window.flow.settings.export()), 'flow.export.toml');
     assert.equal(await readFile(file, 'utf8'), first);
+    await desktop.close(); desktop = undefined;
+    await verifyRun(home);
   } finally {
     await desktop?.close();
     await rm(home, { recursive: true, force: true });
   }
 });
 
-testProfiles('imports the reviewed file on another profile with native confirmation and a verified backup', { timeout: 135_000 }, async launch => {
+regressionProfiles('imports the reviewed file on another profile with native confirmation and a verified backup', { timeout: 135_000 }, async launch => {
   const base = await realpath(tmpdir());
   const [source, destination] = await Promise.all(['one', 'two'].map(key => mkdtemp(join(base, 'flow-' + key + '-'))));
   let desktop;
@@ -134,6 +136,8 @@ testProfiles('imports the reviewed file on another profile with native confirmat
     desktop = await launch(destination);
     page = await desktop.firstWindow();
     assert.deepEqual(await check(await session()), expected);
+    await desktop.close(); desktop = undefined;
+    await Promise.all([source, destination].map(verifyRun));
   } finally {
     await desktop?.close();
     await Promise.all([source, destination].map(home => rm(home, { recursive: true, force: true })));

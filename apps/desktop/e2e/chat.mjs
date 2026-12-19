@@ -2,10 +2,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
-import { launch as launchDesktop } from './support/launch.mjs';
+import { stageFourProfiles, verifyRun } from './support/stage-four.mjs';
 
-test('replay chat stays offline, preserves a thread across navigation and clears it on logout', { timeout: 60_000 }, async () => {
+stageFourProfiles('replay chat stays offline, preserves a thread across navigation and clears it on logout', { timeout: 60_000 }, async launchDesktop => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-chat-'));
   let desktop;
   try {
@@ -37,6 +36,7 @@ test('replay chat stays offline, preserves a thread across navigation and clears
     await assert.rejects(page.evaluate(input => window.flow.chat.send(input), { threadId: 'main', generation, text: 'Проверка связи' }));
     await desktop.close();
     desktop = undefined;
+    await verifyRun(home);
     const folder = join(home, 'logs/sessions');
     const log = await readFile(join(folder, (await readdir(folder))[0]), 'utf8');
     assert.match(log, /turn.completed/);

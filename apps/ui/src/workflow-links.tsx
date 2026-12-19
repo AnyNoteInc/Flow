@@ -18,20 +18,20 @@ export function WorkflowLinks({ links }: { links: WorkflowChatLink[] }) {
 }
 
 export function WorkflowReportPage({ id, test, revision }: { id: string; test: string; revision: number }) {
-  const [report, result] = useState<WorkflowTestReport | null>()
+  const [report, result] = useState<{ value: WorkflowTestReport; fromMessage: boolean } | null>()
   useEffect(() => {
     const api = window.flow
     if (!api) return
     let current = true
-    void api.workflows.version({ id, revision }).then(version => api.workflows.lastTest({
-      id, version: { revision, digest: version.digest },
-    })).then(value => { if (current) result(value?.testId === test ? value : null) },
-      () => { if (current) result(null) })
+    void api.workflows.version({ id, revision }).then(async version => {
+      const value = await api.workflows.lastTest({ id, version: { revision, digest: version.digest } })
+      if (current) result(value?.testId === test ? { value, fromMessage: version.graph.trigger.kind === 'message' } : null)
+    }).catch(() => { if (current) result(null) })
     return () => { current = false }
   }, [id, test, revision])
   return <>
     <a href={workflowLink(id)}>К текущей схеме</a>
-    {report ? <TestReport value={report} /> : report === null ?
+    {report ? <TestReport {...report} /> : report === null ?
       <p role="alert">Этот отчёт недоступен. На схеме можно повторить проверку.</p> : <p>Открываем отчёт…</p>}
   </>
 }
@@ -39,6 +39,7 @@ export function WorkflowReportPage({ id, test, revision }: { id: string; test: s
 export function WorkflowAssistant({ draft, busy, setBusy, refreshed, canRun }: {
   draft: VersionedWorkflow; canRun: boolean; busy: boolean; setBusy: (value: boolean) => void; refreshed: () => void
 }) {
+  const conversation = draft.graph.nodes.some(node => node.type === 'communicate')
   const [expanded, toggle] = useState(false)
   const [text, setText] = useState('Добавь проверку сводки')
   const [reply, setReply] = useState<AssistantReply>()
@@ -82,13 +83,16 @@ export function WorkflowAssistant({ draft, busy, setBusy, refreshed, canRun }: {
     <Button variant="tonal" aria-expanded={expanded} onClick={() => toggle(!expanded)}>
       <Bot size={20} />Помощник схемы</Button>
     {expanded && <Card>
-      <h3>Изменить с Codex</h3>
+      <h3>{conversation ? 'Проверка схемы ответа' : 'Изменить с Codex'}</h3>
       <p>Тестовая запись · Только этот процесс · Память выключена</p>
-      <form onSubmit={event => { event.preventDefault(); void request() }}>
-        <input className="flow-field" aria-label="Правка схемы" value={text} onChange={event => setText(event.target.value)}
-          maxLength={2000} disabled={busy} />
-        <Button type="submit" variant="primary" disabled={generation === undefined || busy || !text.trim()}>Предложить правку</Button>
-      </form>
+      {conversation ?
+        <Button variant="primary" disabled={busy || generation === undefined}
+          onClick={() => void request('Проверь схему ответа на сообщение')}>Проверить черновик с Codex</Button> :
+        <form onSubmit={event => { event.preventDefault(); void request() }}>
+          <input className="flow-field" aria-label="Правка схемы" value={text} onChange={event => setText(event.target.value)}
+            maxLength={2000} disabled={busy} />
+          <Button type="submit" variant="primary" disabled={generation === undefined || busy || !text.trim()}>Предложить правку</Button>
+        </form>}
       {canRun && <Button disabled={busy || generation === undefined}
         onClick={() => void request('Запусти утверждённую сводку')}>Запросить запуск через Codex</Button>}
       {busy && <p role="status">Codex обрабатывает запрос…</p>}

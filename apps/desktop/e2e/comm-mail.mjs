@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
 import { join } from 'node:path';
 import { readFile, readdir } from 'node:fs/promises';
-import { exerciseComm } from './support/comm.mjs';
+import { testComm } from './support/comm.mjs';
 import { until } from './support/workflow.mjs';
 
-test('mail backfill preserves three separate chains and quarantines attachment content', { timeout: 60000 },
-  () => exerciseComm(async ({ open }) => {
+testComm('mail backfill preserves three separate chains and quarantines attachment content', { timeout: 60000 },
+  async ({ open }) => {
     const { page, session, configure, refresh, detail, list } = await open();
     await configure('mail');
     await refresh('mail');
@@ -26,10 +25,10 @@ test('mail backfill preserves three separate chains and quarantines attachment c
     assert.ok(!JSON.stringify(manual).includes('Учебное вложение'));
     await refresh('mail');
     assert.deepEqual(await list(),state);
-  }));
+  });
 
-test('mail shows Reply-To, writes a single EML and leaves previous mail and memory untouched', { timeout: 60000 },
-  () => exerciseComm(async ({ open, home }) => {
+testComm('mail shows Reply-To, writes a single EML and leaves previous mail and memory untouched', { timeout: 60000 },
+  async ({ open, home }) => {
     const { page, detail, decide, configure, refresh, session } = await open();
     await page.getByRole('link', { name: 'Сообщения', exact: true }).click();
     await page.getByRole('button', { name: 'Подключить почту', exact: true }).click();
@@ -69,4 +68,4 @@ test('mail shows Reply-To, writes a single EML and leaves previous mail and memo
     assert.ok(raw.endsWith('\r\n\r\n'+item.draft.replaceAll('\n','\r\n')+'\r\n'));
     assert.deepEqual(await snapshot(incoming,'.eml'),before);
     assert.deepEqual(await snapshot(join(home,'memory'),'.md'),memory);
-  }));
+  });

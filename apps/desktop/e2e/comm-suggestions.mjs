@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
-import { exerciseComm } from './support/comm.mjs';
+import { testComm } from './support/comm.mjs';
 import { until } from './support/workflow.mjs';
 
-test('source versions, comparison and a separate read-only question never leak the internal explanation into a reply',
-  {timeout:90000}, () => exerciseComm(async ({open}) => {
+testComm('source versions, comparison and a separate read-only question never leak the internal explanation into a reply',
+  {timeout:90000}, async ({open}) => {
     const {page,session,configure,refresh,detail,decide} = await open();
     const button = name => page.getByRole('button',{ name,exact:true });
     await configure();
@@ -87,4 +86,4 @@ test('source versions, comparison and a separate read-only question never leak t
     assert.ok(body.endsWith(initial.links[0].url));
     for (const hidden of [mine,proof.commit,proof.explanation,initial.analysis.reason,initial.links[1].url])
       assert.equal(body.includes(hidden),false);
-  }));
+  });

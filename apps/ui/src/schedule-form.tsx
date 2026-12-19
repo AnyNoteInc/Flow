@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button, Field } from '@flow/design-system'
 import { scheduleTrigger, type MessageTrigger, type ScheduleTrigger, type VersionedWorkflow, type WorkflowTrigger } from '@flow/shared'
+import { channelNames } from './comm-data'
 import { schedulePresets } from './trigger-text'
 
 const local = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -13,13 +14,16 @@ export function showTime(date: string, timeZone: string) {
 export function TriggerForm({ draft, initial, saved, cancel }: {
   draft: VersionedWorkflow; initial: WorkflowTrigger; saved: (result: VersionedWorkflow) => void; cancel: () => void
 }) {
-  const [areas,setAreas] = useState<MessageTrigger[]>([])
+  const conversationOnly = draft.graph.nodes.some(node => node.type === 'communicate')
+  const [areas, setAreas] = useState<MessageTrigger[]>([])
   useEffect(() => {
     let current = true
     void window.flow?.comms.areas().then(items=>{ if (current) setAreas(items) },()=>{})
     return ()=>{ current=false }
   },[])
-  const [trigger, edit] = useState<WorkflowTrigger>(initial)
+  const [trigger, edit] = useState<WorkflowTrigger>(conversationOnly ? draft.graph.trigger : initial)
+  const areaIndex = trigger.kind === 'message' ? areas.findIndex(area =>
+    area.source === trigger.source && area.connection === trigger.connection && area.scope === trigger.scope) : -1
   const [calculated, setPreview] = useState<{ source: ScheduleTrigger; dates: string[] }>()
   const preview = calculated?.source === trigger ? calculated.dates : undefined
   const [busy, wait] = useState(false)
@@ -35,8 +39,9 @@ export function TriggerForm({ draft, initial, saved, cancel }: {
     }, 160)
     return () => { current = false; clearTimeout(timer) }
   }, [trigger])
+  const disabled = busy || (trigger.kind === 'schedule' && !preview?.length) || (trigger.kind === 'message' && areaIndex < 0)
   async function save() {
-    if (!window.flow || busy) return
+    if (!window.flow || disabled) return
     wait(true)
     fail(false)
     try {
@@ -46,7 +51,7 @@ export function TriggerForm({ draft, initial, saved, cancel }: {
     finally { wait(false) }
   }
   return <form className="trigger-form" onSubmit={e => { e.preventDefault(); void save() }}>
-    <label>Способ запуска<select className="flow-field" disabled={busy} value={trigger.kind} onChange={e => {
+    <label>Способ запуска<select className="flow-field" disabled={busy || conversationOnly} value={trigger.kind} onChange={e => {
       fail(false)
       switch (e.target.value) {
         case 'message': if (areas[0]) edit(areas[0]); break
@@ -56,16 +61,23 @@ export function TriggerForm({ draft, initial, saved, cancel }: {
         case 'event': edit({ kind: 'event', source: 'sentry', event: 'issue.created' })
       }
     }}>
-      <option value="manual">Вручную</option><option value="schedule">По расписанию</option>
-      {!!areas.length && <option value="message">Новое сообщение</option>}
-      <option value="event">По событию</option><option value="chat">Из чата</option>
+      {!conversationOnly && <>
+        <option value="manual">Вручную</option><option value="schedule">По расписанию</option>
+        <option value="event">По событию</option><option value="chat">Из чата</option>
+      </>}
+      {(areas.length > 0 || trigger.kind === 'message') && <option value="message">Новое сообщение</option>}
     </select></label>
     {trigger.kind === 'message' && <>
-      <label>Канал, подключение и область<select className="flow-field" disabled={busy}
-        value={areas.findIndex(area => area.source === trigger.source && area.connection === trigger.connection && area.scope === trigger.scope)}
-        onChange={e => { const area = areas[Number(e.target.value)]; if (area) edit(area) }}>
-        {areas.map((area,i)=><option key={i} value={i}>{area.source} · {area.connection} · {area.scope}</option>)}
+      <label>Канал, подключение и область<select className="flow-field" disabled={busy || !areas.length}
+        value={areaIndex} onChange={e => {
+          const area = areas[Number(e.target.value)]
+          if (area) { fail(false); edit(area) }
+        }}>
+        {areaIndex < 0 && <option value={-1} disabled>Выберите доступный канал</option>}
+        {areas.map((area, i) => <option key={i} value={i}>{channelNames[area.source]} · {area.connection} · {area.scope}</option>)}
       </select></label>
+      {draft.graph.nodes.some(node => node.type === 'awaitReply') &&
+        <p>Вопрос и напоминание всегда относятся к одной беседе. Запуск по расписанию недоступен.</p>}
       <p>Процесс получит только новое сообщение из выбранной области после публикации. Отправку нужно одобрить отдельно.</p>
     </>}
     {trigger.kind === 'event' && <>
@@ -100,7 +112,7 @@ export function TriggerForm({ draft, initial, saved, cancel }: {
     {error && <p role="alert">Не удалось изменить привязку. Проверьте поля и актуальность версии.</p>}
     <footer>
       <Button variant="text" disabled={busy} onClick={cancel}>Отмена</Button>
-      <Button type="submit" variant="primary" disabled={busy || (trigger.kind === 'schedule' && !preview?.length)}>Сохранить привязку</Button>
+      <Button type="submit" variant="primary" disabled={disabled}>Сохранить привязку</Button>
     </footer>
   </form>
 }

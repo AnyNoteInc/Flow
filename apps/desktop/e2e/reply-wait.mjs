@@ -2,16 +2,15 @@ import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import test from 'node:test';
+import { stageFourProfiles, verifyRun } from './support/stage-four.mjs';
 import { connectSteps, summaryGraph } from '@flow/shared';
-import { launch } from './support/launch.mjs';
 import { prepareSummary, until } from './support/workflow.mjs';
 
 import { checkStorage } from './support/check-storage.mjs';
 
-test('n8n pauses on MR !17 and follows exactly one reply or deadline branch, never reusing lost waits', {
+stageFourProfiles('n8n pauses on MR !17 and follows exactly one reply or deadline branch, never reusing lost waits', {
   timeout: 235_000,
-}, async () => {
+}, async launch => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-replies-'));
   let app, page, session;
   async function open() {
@@ -87,6 +86,8 @@ test('n8n pauses on MR !17 and follows exactly one reply or deadline branch, nev
     assert.equal((await status(lost)).status, 'interrupted');
     assert.equal((await status(cancelled)).status, 'cancelled');
     await checkStorage(home);
+    await app.close(); app = undefined;
+    await verifyRun(home);
   } finally {
     await app?.close();
     await rm(home, { recursive: true, force: true, maxRetries: 4 });

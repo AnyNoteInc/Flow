@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import {readdir, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import test from 'node:test';
 import Database from 'better-sqlite3';
-import {exerciseComm,loadConversations} from './support/comm.mjs';
+import {testComm,loadConversations} from './support/comm.mjs';
 import {history,projected,totals,ref} from './support/comm-history.mjs';
 import {prepareMessage,receiveMessage,finishMessage} from './support/comm-workflow.mjs';
 import {channels,hits,notices,reply,waiting} from './support/comm-wait.mjs';
@@ -37,8 +36,8 @@ async function watch(app,row) {
   await app.page.evaluate(s=>window.flow.watches.create(s),{...app.session,input,message:ref(row)});
 }
 
-test('stopping the connector and restarting the app preserves all three acknowledged streams', {timeout:60000},
-  ()=>exerciseComm(async({open,home})=>{
+testComm('stopping the connector and restarting the app preserves all three acknowledged streams', {timeout:60000},
+  async({open,home})=>{
     const app=await open();
     const draft=await loadConversations(app);
     await app.decide(draft('mattermost'),'approve');
@@ -68,10 +67,10 @@ test('stopping the connector and restarting the app preserves all three acknowle
     assert.deepEqual(await next.list(),first);
     assert.deepEqual(progress(home),saved);
     assert.equal((await readdir(join(home,'state/comm-receipts'))).length,1);
-  }));
+  });
 
-test('changing the synthetic owner hides all three streams, notices, counters, log links and deep links',
-  {timeout:74000},()=>exerciseComm(async({open})=>{
+testComm('changing the synthetic owner hides all three streams, notices, counters, log links and deep links',
+  {timeout:74000},async({open})=>{
     const app=await open(),{page,session}=app;
     const draft=await loadConversations(app);
     const marker='Сверить график перед тестовой поставкой.';
@@ -134,10 +133,10 @@ test('changing the synthetic owner hides all three streams, notices, counters, l
     assert.deepEqual(await app.list(),first);
     assert.deepEqual(await app.detail(row.id),delivered);
     await assert.rejects(app.detail(second.id));
-  }));
+  });
 
-test('restoring settings preserves revocation and a reset restores conversations without replaying decisions or deliveries',
-  {timeout:90000},()=>exerciseComm(async({open,home})=>{
+testComm('restoring settings preserves revocation and a reset restores conversations without replaying decisions or deliveries',
+  {timeout:90000},async({open,home})=>{
     const app=await open();
     const draft=await loadConversations(app);
     const mail=draft('mail');
@@ -214,11 +213,11 @@ test('restoring settings preserves revocation and a reset restores conversations
     assert.deepEqual(await next.list(),current);
     assert.equal((await notices(next)).length,1);
     assert.equal(progress(home).events,1);
-  }));
+  });
 
 for (const failure of ['lost engine','reset']) {
-  test(failure+' during a process watch cannot replay the question or leave a dangling run',
-    {timeout:155000},()=>exerciseComm(async({open,home})=>{
+  testComm(failure+' during a process watch cannot replay the question or leave a dangling run',
+    {timeout:155000},async({open,home})=>{
       let app=await open();
       await app.configure('mail');
       const {id}=await prepareMessage(app,'mail',false,{},120);
@@ -266,5 +265,5 @@ for (const failure of ['lost engine','reset']) {
       assert.equal(progress(home).decisions,0);
       assert.deepEqual(await app.page.evaluate(()=>window.flow.runs.list()),[]);
       assert.deepEqual(await notices(app),[]);
-    },{engine:true}));
+    },{engine:true});
 }

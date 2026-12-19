@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import {
   commPost, commAnalysis, commCommand, commUpdate, commDetail, commText, sourceKind, summaryGraph, requests, events,
+  communicationGraph, withTrigger, workflowDocument,
 } from '../src/index.js';
 
 const id = randomUUID();
@@ -16,6 +17,34 @@ const target = { channel, connection, room: 'support', root: '17', sender: 'user
 const post = { externalId: '34', at: 456, target, self: false, actor: 'sam', author: 'Саша',
   kind: 'message', revision: 1, subject: 'Срок проверки', text: 'Когда проверка?' };
 const batch = { ...stamps, batch: randomUUID(), after: 0, next: 8, posts: [post], baseline: true };
+
+it('rebinds a reminder only with its incoming conversation, keeping the published version intact', () => {
+  const origin = { kind: 'message', source: 'mattermost', connection, scope: 'payments' } as const;
+  const mail = { kind: 'message', source: 'mail', connection: 'training-mail', scope: 'stand' } as const;
+  const graph = communicationGraph('ask', 'billing', origin, { target: 'origin' }, 120);
+  const before = structuredClone(graph);
+  const rebound = withTrigger(graph, mail);
+  expect(graph).toEqual(before);
+  expect(rebound.trigger).toEqual(mail);
+  expect(rebound.nodes.slice(0, -1)).toEqual(before.nodes.slice(0, -1));
+  expect(rebound.nodes.at(-1)).toEqual({ ...before.nodes.at(-1), parameters: { channel: 'mail' } });
+  expect(withTrigger(rebound, origin)).toEqual(before);
+  expect(workflowDocument.safeParse({ ...graph, trigger: mail }).success).toBe(false);
+  expect(() => withTrigger({ ...graph, trigger: mail }, origin)).toThrow();
+  expect(() => withTrigger(graph, { kind: 'manual' })).toThrow();
+  expect(() => withTrigger(graph, { kind: 'schedule', cron: '0 9 * * *', timeZone: 'UTC', catchUp: true })).toThrow();
+});
+
+it('preserves independent summary and notice destinations when rebinding a message trigger', () => {
+  const origin = { kind: 'message', source: 'mattermost', connection, scope: 'payments' } as const;
+  const telegram = { kind: 'message', source: 'telegram', connection: 'training-chat', scope: 'dates' } as const;
+  const summary = summaryGraph('morning', 'billing', 'pay-dev');
+  const rebound = withTrigger(withTrigger(summary, origin), telegram);
+  expect(rebound.nodes).toEqual(summary.nodes);
+  expect(withTrigger(rebound, { kind: 'manual' })).toEqual(summary);
+  const notice = communicationGraph('notify', 'billing', origin, { target: 'notice', connection: 'bot', room: 'pay-dev' });
+  expect(withTrigger(notice, telegram).nodes).toEqual(notice.nodes);
+});
 
 it('validates each reply target and its source message', () => {
   for (const dest of [target, { channel: 'telegram', connection, chat: '317', peer: '42', replyTo: '34' },

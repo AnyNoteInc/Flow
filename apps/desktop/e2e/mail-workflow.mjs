@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { access, appendFile, link, mkdtemp, rename, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { testProfiles } from './support/stage-three.mjs';
+import { regressionProfiles, verifyRun } from './support/stage-four.mjs';
 import { until } from './support/workflow.mjs';
 
 async function exercise(launch, body) {
@@ -48,13 +48,15 @@ async function exercise(launch, body) {
   }
   try {
     await body({ open, home, file, lesson, box });
+    await app.close(); app = undefined;
     assert.deepEqual(sent, []);
+    await verifyRun(home);
   } finally {
     try { await app?.close(); } finally { await rm(home, { recursive: true, force: true }); }
   }
 }
 
-testProfiles('two n8n approvals per mail batch preserve exact EML, use the lesson once and stop on empty input',
+regressionProfiles('two n8n approvals per mail batch preserve exact EML, use the lesson once and stop on empty input',
   { timeout: 130_000 }, launch => exercise(launch, async ({ open, box, file, lesson, home }) => {
     const { page, session, initial, status, start, next, decide } = await open();
     // Mail is always external, even with all local diagnostic rules on.
@@ -162,7 +164,7 @@ testProfiles('two n8n approvals per mail batch preserve exact EML, use the lesso
   }));
 
 
-testProfiles('rejects and changed input never move mail or keep message bodies in the decision history',
+regressionProfiles('rejects and changed input never move mail or keep message bodies in the decision history',
   { timeout: 140_000 }, launch => exercise(launch, async ({ open, box, file, home }) => {
     const { page, next, start, decide, session, status } = await open();
     const run = await start();
@@ -203,7 +205,7 @@ testProfiles('rejects and changed input never move mail or keep message bodies i
     await access(box('incoming', 'm05.eml'));
   }));
 
-testProfiles('a restart, partial batch and changed Markdown require new previews without repeating notes',
+regressionProfiles('a restart, partial batch and changed Markdown require new previews without repeating notes',
   { timeout: 160_000 }, launch => exercise(launch, async ({ open, file, box, lesson }) => {
     const first = await open();
     const run = await first.start();
@@ -260,7 +262,7 @@ testProfiles('a restart, partial batch and changed Markdown require new previews
     assert.equal((await second.status()).trash, 4);
   }));
 
-testProfiles('forgetting the role lesson removes its effect on the next batch of mail', { timeout: 120_000 },
+regressionProfiles('forgetting the role lesson removes its effect on the next batch of mail', { timeout: 120_000 },
   launch => exercise(launch, async ({ open, lesson }) => {
     const { page, session, next, start, decide, status } = await open();
     const first = await start();
@@ -283,7 +285,7 @@ testProfiles('forgetting the role lesson removes its effect on the next batch of
     assert.equal((await status()).trash, 4);
   }));
 
-testProfiles('a partial mail save protects corrected lines but still permits editing the missing role note',
+regressionProfiles('a partial mail save protects corrected lines but still permits editing the missing role note',
   { timeout: 110_000 }, launch => exercise(launch, async ({ open, file, lesson, home }) => {
     const first = await open();
     const run = await first.start();
