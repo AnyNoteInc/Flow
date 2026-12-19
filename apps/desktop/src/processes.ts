@@ -357,8 +357,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     channel=>!shuttingDown && !!comms?.connected(channel)) : undefined;
   if (comms) {
     commMaintenance = comms.tick;
-    powerMonitor.on('suspend', comms.revoke);
-    powerMonitor.on('resume', comms.resume);
+    powerMonitor.on('suspend', comms.suspend);
+    powerMonitor.on('resume', comms.wake);
     queue.events.on('capacity', comms.kick);
     comms.resume(); schedules?.tick();
   }
@@ -701,8 +701,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }
       template.disconnect();
       if (comms) {
-        powerMonitor.off('suspend', comms.revoke);
-        powerMonitor.off('resume', comms.resume);
+        powerMonitor.off('suspend', comms.suspend);
+        powerMonitor.off('resume', comms.wake);
         queue.events.off('capacity', comms.kick);
         await comms.close();
       }

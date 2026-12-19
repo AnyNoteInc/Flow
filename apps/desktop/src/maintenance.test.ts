@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -13,7 +13,8 @@ let manage: ReturnType<typeof maintenance>;
 let confirmation: boolean;
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'flow-reset-'));
-  for (const dir of ['backups', 'logs', 'state/runs', 'state/electron', 'workflows']) mkdirSync(join(home, dir), { recursive: true });
+  for (const dir of ['backups', 'logs', 'state/runs', 'state/electron', 'state/comm-mail-inbox', 'state/comm-mail-outbox',
+    'state/comm-receipts', 'state/telegram', 'workflows']) mkdirSync(join(home, dir), { recursive: true });
   db = await openStorage(home, { mode: 'replay', authorizeRestore: authorizeLocalRestore,
     migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
   db.setSettings('general', { theme: 'dark' });
@@ -61,19 +62,33 @@ it('keeps the state on refusal, missing backup destination and a non-test profil
   expect(existsSync(join(home, 'state/runtime.db'))).toBe(true);
 });
 
-it.each(['backup', 'directory'])('retains state after a %s substitution between confirmation and cleanup', async target => {
+it.each(['backup', 'runs', 'telegram', 'comm-mail-outbox', 'comm-receipts'])('retains state after a %s substitution between confirmation and cleanup', async target => {
   const result = await manage.handlers['settings.reset']!();
   if (!result.confirmed) throw new Error('No backup');
   db.close();
   if (target === 'backup') writeFileSync(join(home, result.backup), 'invalid');
   else {
-    renameSync(join(home, 'state/runs'), join(home, 'old'));
-    mkdirSync(join(home, 'state/runs'));
+    renameSync(join(home, 'state', target), join(home, 'old'));
+    mkdirSync(join(home, 'state', target));
   }
   expect(() => manage.finish()).toThrow();
   expect(existsSync(join(home, 'state/runtime.db'))).toBe(true);
   expect(existsSync(join(home, 'state/runs'))).toBe(true);
 });
+
+it.each(['telegram','comm-mail-inbox','comm-mail-outbox','comm-receipts'])(
+  'refuses a linked %s during reset without touching its destination', async target => {
+    const folder = join(home,'state',target);
+    const marker = join(home,'workflows','unrelated');
+    writeFileSync(marker,'keep');
+    rmSync(folder,{recursive:true});
+    symlinkSync(join(home,'workflows'),folder,process.platform==='win32' ? 'junction' : 'dir');
+    await expect(manage.handlers['settings.reset']!()).rejects.toThrow();
+    expect(close).not.toHaveBeenCalled();
+    manage.finish();
+    expect(readFileSync(marker,'utf8')).toBe('keep');
+    expect(existsSync(join(home,'state/runtime.db'))).toBe(true);
+  });
 
 it('does not schedule restoration after an account change or for a non-test context', async () => {
   const owner = 'a'.repeat(64);

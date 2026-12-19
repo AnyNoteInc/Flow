@@ -45,9 +45,11 @@ testProfiles('imports the reviewed file on another profile with native confirmat
     });
     await page.evaluate(async owner => {
       const { settings, repos, memory, comms } = window.flow;
-      const {channel,connection,revision} = (await comms.accounts(owner)).find(row=>row.channel==='telegram');
-      await comms.configure({ ...owner,access:{ channel,connection,revision,enabled:true,allowReply:true } });
-      await comms.refresh({ ...owner,channel });
+      for (const {channel,connection,revision,purpose} of await comms.accounts(owner)) {
+        await comms.configure({ ...owner,access:{ channel,connection,revision,enabled:true,allowReply:true } });
+        if (purpose==='personal') await comms.refresh({ ...owner,channel });
+      }
+      if ((await comms.list(owner)).rows.length!==9) throw new Error('Missing training messages');
       await settings.set('general', { theme: 'dark', layout: 'compact' });
       await settings.set('codex', { slots: 2 });
       await settings.set('memory', { memoryMinRemaining: 55, memoryEnabled: false });
@@ -67,8 +69,9 @@ testProfiles('imports the reviewed file on another profile with native confirmat
     const file = join(destination, 'flow.export.toml');
     await copyFile(join(source, 'flow.export.toml'), file);
     const exported = await readFile(file,'utf8');
-    assert.ok(exported.includes('telegram'));
-    for (const text of ['tg-personal','Мария','9101','7864320','Когда выйдет','allowReply']) assert.ok(!exported.includes(text));
+    for (const channel of ['mattermost','mail','telegram','notices']) assert.ok(exported.includes(channel));
+    for (const text of ['tg-personal','mm-personal','mm-notices','training-mail','Мария','9101','7864320','Когда выйдет',
+      'Олег','Вера','support@example.invalid','allowReply','comm_seen']) assert.ok(!exported.includes(text));
     desktop = await launch(destination, { engine: true });
     page = await desktop.firstWindow();
     page.setDefaultTimeout(15_000);
@@ -118,10 +121,11 @@ testProfiles('imports the reviewed file on another profile with native confirmat
     assert.deepEqual(await check(credentials), expected);
     const imported = await page.evaluate(async s => {
       const {comms} = window.flow;
-      const tg = (await comms.accounts(s)).find(row=>row.channel==='telegram');
-      return [tg.imported,tg.enabled,tg.allowReply,(await comms.list(s)).rows.length];
+      const accounts=await comms.accounts(s);
+      return [accounts.length,accounts.every(row=>row.imported && !row.enabled && !row.allowReply && !row.lastSync),
+        (await comms.list(s)).rows.length];
     },credentials);
-    assert.deepEqual(imported,[true,false,false,0]);
+    assert.deepEqual(imported,[4,true,0]);
     assert.deepEqual(await readdir(join(destination,'state','telegram')),[]);
     const backups = (await readdir(join(destination, 'backups'))).filter(name => name.startsWith('before-import-'));
     assert.equal(backups.length, 1);

@@ -26,12 +26,13 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
   const failures = new Map<CommChannel,'source' | 'storage'>();
   const syncing = new Map<CommChannel,string>();
   let closed = false;
+  let sleeping = false;
   const previews = new Map<string,AbortController>();
   function abortPreviews() { for (const pending of previews.values()) pending.abort(); }
   const active = new Map<CommChannel, () => void>();
   function user(generation: number) {
     const owner = auth.owner(generation);
-    if (closed || !owner || db.runs.mode !== 'replay') throw new Error('Inactive session');
+    if (closed || sleeping || !owner || db.runs.mode !== 'replay') throw new Error('Inactive session');
     return owner;
   }
   type Store = ReturnType<Storage['comms']>;
@@ -42,11 +43,11 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     return subscriptions.some(p => p.connection === target.connection && p.channel === target.channel) && failures.has(target.channel);
   }
   function connected(channel: CommChannel) {
-    return channel !== 'telegram' || !!tg?.active(auth.owner(),auth.sessionId());
+    return !closed && !sleeping && (channel !== 'telegram' || !!tg?.active(auth.owner(),auth.sessionId()));
   }
   function enableTelegram(owner: string, session: string, create: boolean) {
-    if (!tg) throw new Error('Unavailable');
-    return tg.open(owner,session,() => !closed && owner === auth.owner() && session === auth.sessionId(),create);
+    if (!tg || sleeping || closed) throw new Error('Unavailable');
+    return tg.open(owner,session,() => !closed && !sleeping && owner === auth.owner() && session === auth.sessionId(),create);
   }
   tg?.onFailure(() => {
     failures.set('telegram','storage');
@@ -63,7 +64,6 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     const subscription = randomUUID();
     const link = { ...binding, subscription };
     let request: string = randomUUID();
-    let after = store.cursor(binding);
     const permission = store.access(binding);
     if (!permission.enabled) throw new Error('Disabled subscription');
     if (channel === 'mail') transport.mailbox?.();
@@ -72,6 +72,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       if (active.has(channel) || user(generation) !== owner || !connected(channel) ||
           store.access(binding).revision !== permission.revision) throw new Error('Expired access');
     }
+    let after = store.cursor(binding, at => commPage(channel, binding.connection, at));
     const { port, active: current } = open();
     let dirty = false;
     try {
@@ -114,9 +115,9 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
           port.postMessage(commCommand.parse({ jsonrpc: '2.0', id: request, method: 'comms.subscribe', params: { ...link, after } }));
         } catch { stop(); }
       });
-      if (!closed && session === auth.sessionId() && auth.owner(generation) === owner) triage.resume();
+      if (!closed && !sleeping && session === auth.sessionId() && auth.owner(generation) === owner) triage.resume();
     } finally {
-      if (!closed && session === auth.sessionId() && auth.owner(generation) === owner) {
+      if (!closed && !sleeping && session === auth.sessionId() && auth.owner(generation) === owner) {
         if (dirty) { changed(); triage.kick(); }
       }
     }
@@ -127,6 +128,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     if (!profile || !session || syncing.has(channel)) throw new Error('Busy');
     const store = db.comms(owner), access = store.access(profile);
     if (!access.enabled) throw new Error('Inactive channel');
+    const rebuilding = store.rebuilding(profile);
     const ticket = randomUUID();
     syncing.set(channel,ticket);
     statusChanged?.();
@@ -137,6 +139,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       store.synced(profile,access.revision);
       failures.delete(channel);
       messages?.flush(); workflow?.reconcile();
+      if (rebuilding) accessChanged?.();
       reschedule?.();
     } catch {
       if (syncing.get(channel) === ticket && owner === auth.owner(generation) && session === auth.sessionId())
@@ -170,7 +173,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
   }
   function recover() {
     const owner = auth.owner();
-    if (!owner || !auth.sessionId() || closed || db.runs.mode !== 'replay') return;
+    if (!owner || !auth.sessionId() || closed || sleeping || db.runs.mode !== 'replay') return;
     const store = db.comms(owner);
     if (store.expireSteps()) changed();
     for (const operation of store.outbox.pending()) {
@@ -178,13 +181,14 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     }
   }
   function resume() {
+    if (closed || sleeping) return;
     triage.resume(); recover(); messages?.flush();
     const owner = auth.owner(), session = auth.sessionId();
     if (tg && owner && session && db.comms(owner).access(telegram).enabled && !connected('telegram')) {
       void enableTelegram(owner,session,false).then(() => {
         if (closed || !tg.active(owner,session)) return;
         triage.resume(); recover(); accessChanged?.(); messages?.flush(); reschedule?.(); changed();
-      }).catch(() => { if (!closed && owner === auth.owner()) changed(); });
+      }).catch(() => { if (!closed && !sleeping && owner === auth.owner()) changed(); });
     }
   }
   async function preview<T>(ref: { generation: number; id: string; digest: string; version: number },
@@ -214,7 +218,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
   }
   function tick(now: number) {
     const owner = auth.owner();
-    if (closed || !owner || !auth.sessionId() || db.runs.mode !== 'replay') return;
+    if (closed || sleeping || !owner || !auth.sessionId() || db.runs.mode !== 'replay') return;
     const store = db.comms(owner);
     const result = calendar(store).tick(now, !store.access(telegram).enabled || connected('telegram'));
     if (result.changed) changed();
@@ -222,7 +226,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
   }
   function grants() {
     const owner=auth.owner();
-    if (closed || !owner || !auth.sessionId()) return [];
+    if (closed || sleeping || !owner || !auth.sessionId()) return [];
     const store=db.comms(owner);
     return profiles.flatMap(profile=>{
       const access=store.access(profile);
@@ -304,7 +308,9 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
           // A revocation must be durable even when unlocking the session fails.
           tg?.close();
         } else if (access.enabled) {
-          try { await enableTelegram(owner,session,access.revision === 0); }
+          // A confirmed reset removes the training session. Only an explicit
+          // connection from the disabled state can create a missing record.
+          try { await enableTelegram(owner,session,!store.access(access).enabled); }
           catch {
             if (ticket === telegramAttempt && !closed && owner === auth.owner(generation) && session === auth.sessionId() &&
                 store.access(access).revision === access.revision) { failures.set('telegram','storage'); changed(); }
@@ -373,5 +379,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
   };
   function revoke() { telegramAttempt++; failures.clear(); syncing.clear(); abortPreviews(); tg?.close(); triage.pause(); for (const stop of [...active.values()]) stop(); }
   return { handlers, grants, revoke, resume, connected, abortPreviews, tick, kick: triage.kick,
+    suspend() { sleeping = true; revoke(); },
+    wake() { sleeping = false; resume(); },
     close() { closed = true; tg?.onFailure(); revoke(); return triage.close(); } };
 }

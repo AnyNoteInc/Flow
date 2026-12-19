@@ -72,7 +72,7 @@ export function activityStore(db: Database.Database, mode: ExecutionMode) {
       const positions = projectActivity(db, mode, all ? { zone, approvals: 0, audit: 0 } : progress, add);
       // Audit records are append-only, but a damaged or missing receipt
       // must no longer count as a delivery after a full rebuild.
-      if (all) db.prepare(`DELETE FROM runtime.activity_events WHERE mode=? AND historical=0
+      if (all) db.prepare(`DELETE FROM runtime.activity_events WHERE mode=?
         AND json_extract(body,'$.kind')='sent' AND event_key NOT IN (SELECT value FROM json_each(?))`)
         .run(mode,JSON.stringify([...confirmed]));
       // Keep even a collection of untrusted, individually valid intervals
@@ -85,8 +85,8 @@ export function activityStore(db: Database.Database, mode: ExecutionMode) {
         if (!value.success || value.data.mode !== mode || value.data.at > Date.now() ||
             value.data.duration > budget || !runId.safeParse(item.session).success ||
             !Number.isSafeInteger(item.seq) || item.seq < 1) continue;
-        if (value.data.kind==='sent' && !confirmed.has(value.data.key) &&
-            db.prepare('SELECT 1 FROM runtime.threads WHERE id=? AND mode=?').get(value.data.itemId,mode)) continue;
+        // A prior log line cannot stand in for a receipt after state reset.
+        if (value.data.kind==='sent' && !confirmed.has(value.data.key)) continue;
         budget -= value.data.duration;
         add(value.data, true);
         attach({ ...item, fact: value.data });

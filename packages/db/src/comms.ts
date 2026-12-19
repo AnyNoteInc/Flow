@@ -81,16 +81,19 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
   function read(row: Thread): CommDetail {
     if (!row.comm_state) throw new Error('No inbound message');
     const state: State = JSON.parse(row.comm_state);
-    const posts = db.prepare<[string,string],Stored>(`SELECT * FROM (
+    const records = db.prepare<[string,string],Stored>(`SELECT * FROM (
       SELECT * FROM (SELECT rowid AS seq,* FROM runtime.messages WHERE thread_id=? AND comm_key IS NOT NULL
         ORDER BY ts DESC,rowid DESC LIMIT 49)
       UNION SELECT * FROM (SELECT rowid AS seq,* FROM runtime.messages WHERE thread_id=? AND role='incoming'
         ORDER BY ts DESC,rowid DESC LIMIT 1)
-    ) ORDER BY ts,seq`).all(row.id,row.id).map(decode);
+    ) ORDER BY ts,seq`).all(row.id,row.id);
+    const posts = records.map(decode);
     const latest = posts.findLast(p => !p.self);
     if (!latest || posts.some(p => keyFor(p) !== row.comm_key)) throw new Error('Changed conversation');
     const { target, author, subject, at, text } = latest;
-    const source = commHash(posts);
+    // Stable conversation IDs allow watches to survive a reset. A decision,
+    // however, belongs to one specific copy of the inbound records.
+    const source = commHash([records.map(record => record.id), posts]);
     const value = {
       ...state, id: row.id, version: row.comm_version, channel: target.channel, subject, author, at,
       service: latest.kind === 'service' ? true : undefined, excerpt: text.slice(0, 240).trimEnd(), urgent: state.analysis?.urgent ?? false, target, posts, source,
@@ -124,12 +127,38 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     const source = 'comm:' + commHash([owner, mode, commChannel.parse(key.channel), referenceName.parse(key.connection)]);
     const row = db.prepare<[string],{ cursor: string; comm_last: string; updated_at: number }>(
       'SELECT cursor,comm_last,updated_at FROM runtime.connector_cursors WHERE source=?').get(source);
-    return { source, after: Number(row?.cursor ?? 0), last: row?.comm_last, at: row?.updated_at };
+    const checkpoint = db.prepare('SELECT comm_seen FROM connectors WHERE id=? AND comm_owner=? AND comm_mode=?')
+      .pluck().get(connector(key), owner, mode);
+    const rebuilding = !!checkpoint && row?.comm_last !== checkpoint;
+    return { source, after: Number(row?.cursor ?? 0), last: row?.comm_last, at: rebuilding ? undefined : row?.updated_at, rebuilding, checkpoint };
+  }
+  type Page = Pick<CommBatch,'baseline'|'next'|'posts'>;
+  function cursor(key: Key, recordedPage?: (after: number) => Page | undefined) {
+    const { after, rebuilding, last, checkpoint } = current(key);
+    // A crash can commit the runtime WAL ahead of the settings WAL. Advance
+    // the checkpoint only given a verified, ordered prefix from the adapter.
+    if (rebuilding && recordedPage && Number.isSafeInteger(after)) {
+      let seen = false;
+      for (let position = 0; position < after;) {
+        const page = recordedPage(position);
+        if (!page || page.next <= position || page.next > after || page.baseline !== (position === 0)) break;
+        const stamp = commHash([position,page.next,page.baseline,page.posts.map(post => commPost.parse(post))]);
+        if (stamp === checkpoint) seen = true;
+        if (page.next === after && seen && stamp === last) {
+          db.prepare('UPDATE connectors SET comm_seen=? WHERE id=? AND comm_owner=? AND comm_mode=? AND comm_seen=?')
+            .run(last,connector(key),owner,mode,checkpoint);
+        }
+        position = page.next;
+      }
+    }
+    return after;
   }
   function synced(key: Key, revision: number, now = Date.now()) {
     const permission = access(key);
     if (!permission.enabled || permission.revision !== revision) throw new Error('Inactive stream');
-    db.prepare('UPDATE runtime.connector_cursors SET updated_at=? WHERE source=?').run(now,current(key).source);
+    const stream = current(key);
+    if (stream.rebuilding) throw new Error('Unverified history');
+    db.prepare('UPDATE runtime.connector_cursors SET updated_at=? WHERE source=?').run(now,stream.source);
   }
   function put(post: CommPost, baseline: boolean, now: number, routes?: MessageRoutes) {
     const { channel, connection } = post.target;
@@ -199,17 +228,21 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     const batch = commBatch.parse(raw);
     const stamp = commHash([batch.after, batch.next, batch.baseline, batch.posts]);
     return db.transaction(() => {
-      const { source, after, last } = current(batch);
+      const { source, after, last, rebuilding } = current(batch);
       if (after === batch.next && stamp === last) return [];
       if (batch.after !== after || (after === 0) !== batch.baseline) throw new Error('Out of order batch');
       const touched = new Set<string>();
       for (const post of batch.posts) {
-        const id = put(post, batch.baseline, now, routes);
+        // Re-read the source up to and including the previously committed page
+        // without generating work, including across interrupted rebuilds.
+        const id = put(post, batch.baseline || rebuilding, now, routes);
         if (id) touched.add(id);
       }
       db.prepare(`INSERT INTO runtime.connector_cursors(source,cursor,updated_at,comm_last) VALUES(?,?,?,?)
         ON CONFLICT(source) DO UPDATE SET cursor=excluded.cursor, updated_at=excluded.updated_at,
         comm_last=excluded.comm_last, revision=revision+1`).run(source, String(batch.next), now, stamp);
+      if (!rebuilding) db.prepare('UPDATE connectors SET comm_seen=? WHERE id=? AND comm_owner=? AND comm_mode=?')
+        .run(stamp,connector(batch),owner,mode);
       return [...touched];
     }).immediate();
   }
@@ -471,6 +504,6 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       const incoming=(posts:CommPost[])=>commHash(posts.filter(p=>!p.self));
       return incoming(data[3].posts)===incoming(current.posts);
     },
-    receive,followUp,stepDraft,stepFor,expireSteps,events, outbox, policy, wake, access, registered, suggest, synced, lastSync: (key: Key) => current(key).at, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
+    receive,followUp,stepDraft,stepFor,expireSteps,events, outbox, policy, wake, access, registered, suggest, synced, rebuilding: (key: Key) => current(key).rebuilding, lastSync: (key: Key) => current(key).at, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor,
   };
 }

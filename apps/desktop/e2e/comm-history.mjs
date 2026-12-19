@@ -3,18 +3,8 @@ import {randomUUID} from 'node:crypto';
 import {access,readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import test from 'node:test';
-import {exerciseComm} from './support/comm.mjs';
 import {checkActivity,privateStorage,ref,history,projected,totals} from './support/comm-history.mjs';
-import {until} from './support/workflow.mjs';
-
-const setup=async app=>{
-  for (const channel of ['mattermost','mail','telegram']) {await app.configure(channel);await app.refresh(channel);}
-  const all=await until(app.page,async s=>{
-    const {rows}=await window.flow.comms.list(s);
-    return rows.length===9 && rows.every(r=>r.status!=='analyzing') && rows;
-  },app.session);
-  return channel=>all.find(r=>r.status==='draft' && r.channel===channel);
-};
+import {exerciseComm, loadConversations as setup} from './support/comm.mjs';
 const marker='Проверка видимости правки №552314.';
 const note='В ответе о проверке указывать срок следующего шага.';
 test('audits two real local receipts and links an edit to a separately approved work preference', {timeout:72000},

@@ -57,7 +57,7 @@ export function ChannelControl({ account, generation, compact = false }: {
         <Button variant="text" onClick={() => apply('toggle')}>Отключить</Button>
       </>}
       {(issue || failed) && <span role="alert">{issue === 'storage' ?
-        'Сессия недоступна. Проверьте учебное хранилище и повторите подключение.' :
+        'Сессия недоступна. Проверьте учебное хранилище. После сброса отключите Telegram и подключите его заново.' :
         'Не удалось получить сообщения. Повторите попытку.'}</span>}
     </div>
   </section>

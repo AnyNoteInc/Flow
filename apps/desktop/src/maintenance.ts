@@ -8,7 +8,8 @@ import { settingsDefaults, type BackupEntry, type ExecutionMode, type RequestRes
 import type { Handlers } from './gateway';
 
 const files = ['runtime.db', 'runtime.db-wal', 'runtime.db-shm', 'runtime.db-journal'];
-const folders = ['runs', 'browser', 'codex', 'codex-profile', 'n8n', 'mail'];
+const folders = ['runs', 'browser', 'codex', 'codex-profile', 'n8n', 'mail',
+  'comm-receipts', 'comm-mail-outbox', 'comm-mail-inbox', 'telegram'];
 
 export function temporaryProfile(home: string) {
   const path = realpathSync(home);

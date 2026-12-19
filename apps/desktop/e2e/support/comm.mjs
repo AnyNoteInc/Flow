@@ -9,9 +9,16 @@ export async function exerciseComm(body, flags, start = launch) {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-comms-'));
   const external = [];
   let desktop;
+  async function close() {
+    if (!desktop) return;
+    await desktop.close();
+    desktop = undefined;
+  }
   async function open() {
-    if (desktop) await desktop.close();
-    desktop = await start(home, flags);
+    await close();
+    const launched = await start(home, flags);
+    desktop = launched;
+    launched.once('close', () => { if (desktop === launched) desktop = undefined; });
     const page = await desktop.firstWindow();
     page.setDefaultTimeout(15_000);
     page.on('request', request => {
@@ -37,8 +44,7 @@ export async function exerciseComm(body, flags, start = launch) {
   }
   try {
     await body({ open, home });
-    await desktop?.close();
-    desktop = undefined;
+    await close();
     assert.deepEqual(external, []);
     const logs = join(home, 'logs');
     for (const entry of await readdir(logs, { recursive: true })) {
@@ -46,6 +52,19 @@ export async function exerciseComm(body, flags, start = launch) {
         assert.equal((await readFile(join(logs, entry), 'utf8')).includes('network.blocked'), false, 'Blocked TCP attempt');
     }
   } finally {
-    try { await desktop?.close(); } finally { await rm(home, { recursive: true, force: true }); }
+    try { await close(); } finally { await rm(home, { recursive: true, force: true }); }
   }
+}
+
+export async function loadConversations(app) {
+  for (const channel of ['mattermost','mail','telegram']) {
+    await app.configure(channel);
+    await app.refresh(channel);
+  }
+  const all=await until(app.page,async s=>{
+    const {rows}=await window.flow.comms.list(s);
+    return rows.length===9 && rows.every(r=>r.status!=='analyzing') && rows;
+  },app.session);
+  assert.equal(all.filter(row=>row.status==='draft').length,3);
+  return channel=>all.find(r=>r.status==='draft' && r.channel===channel);
 }

@@ -593,3 +593,132 @@ it('reconciles a damaged receipt on full rebuild even if the retained log still 
   db.activity.refresh('UTC',[{fact,seq:1,session:randomUUID()}],true);
   expect(db.activity.query(query,scope).totals.sent).toBe(0);
 });
+
+async function resetRuntime() {
+  db.close();
+  rmSync(join(home,'state'),{recursive:true});
+  mkdirSync(join(home,'state'));
+  db=await openStorage(home,{migrationsFolder:migrations,mode:'replay'});
+  return db.comms(owner);
+}
+
+it('rebuilds old pages as inert history through a restart, then routes only a new event',async()=>{
+  const {store,initial}=await prepared();
+  const end=packet(2,{...post,externalId:'33',at:1500});
+  store.ingest(end);
+  const old=store.get(initial.id);
+  let restored=await resetRuntime();
+  const never=():never=>{throw new Error('Unexpected reroute');};
+  restored.ingest(packet(0),2000,never);
+  restored.ingest(packet(1,post),2001,never);
+  expect(restored.lastSync(key)).toBeUndefined();
+  expect(()=>restored.synced(key,1)).toThrow('Unverified history');
+  restored=await start();
+  expect(restored.cursor(key)).toBe(2);
+  restored.ingest(end,2002,never);
+  restored.synced(key,1,2010);
+  expect(restored.lastSync(key)).toBe(2010);
+  const current=restored.get(initial.id);
+  expect(current).toMatchObject({status:'info',posts:old.posts});
+  expect(current.source).not.toBe(old.source);
+  expect(restored.list({generation:0},allowed).pending).toBe(0);
+  expect(restored.events.notices()).toEqual([]);
+  expect(restored.nextAnalysis(allowed)).toBeUndefined();
+  expect(restored.outbox.pending()).toEqual([]);
+  expect(()=>restored.decide({...ref(initial),decision:'approve'},allowed)).toThrow();
+  let calls=0;
+  restored.ingest(packet(3,{...post,externalId:'34',at:2100}),2101,()=>{calls++;return [];});
+  expect(calls).toBe(1);
+  expect(restored.events.notices()).toHaveLength(1);
+  expect(restored.nextAnalysis(allowed)?.id).toBe(initial.id);
+});
+
+it('does not treat another owner or a damaged checkpoint as authorization to replay work',async()=>{
+  const {initial}=await prepared();
+  const restored=await resetRuntime();
+  const otherStore=db.comms(other);
+  otherStore.configure({...otherStore.access(key),enabled:true});
+  otherStore.ingest(packet(0));
+  otherStore.ingest(packet(1,post));
+  expect(otherStore.events.notices()).toHaveLength(1);
+  restored.ingest(packet(0));
+  restored.ingest(packet(1,{...post,text:'Другая страница'}));
+  expect(restored.get(initial.id).status).toBe('info');
+  expect(restored.events.notices()).toEqual([]);
+  expect(()=>restored.synced(key,1)).toThrow('Unverified history');
+});
+
+it('initializes a missing checkpoint from an existing communication cursor at upgrade',async()=>{
+  const {initial}=await prepared();
+  db.close();
+  const old=new Database(join(home,'flow.db'));
+  try {
+    old.exec('ALTER TABLE connectors DROP COLUMN comm_seen');
+    old.exec('DELETE FROM __drizzle_migrations WHERE rowid=(SELECT max(rowid) FROM __drizzle_migrations)');
+  } finally {old.close();}
+  await start();
+  const restored=await resetRuntime();
+  restored.ingest(packet(0));
+  restored.ingest(packet(1,post));
+  expect(restored.get(initial.id).status).toBe('info');
+  expect(restored.events.notices()).toEqual([]);
+});
+
+it('binds a late receipt to its original operation after revocation and a newer reply',async()=>{
+  const {store,initial}=await prepared();
+  const op=store.decide({...ref(initial),decision:'approve'},allowed).operation!;
+  expect(store.outbox.claim(op,allowed)?.action).toBe('deliver');
+  store.configure({...store.access(key),enabled:false,allowReply:false});
+  expect(store.outbox.claim(op,allowed)).toBeUndefined();
+  const receipt={operation:op,digest:initial.digest,target:post.target,message:'ack',at:2500};
+  expect(()=>db.comms(other).outbox.settle(op,receipt)).toThrow();
+  store.configure({...store.access(key),enabled:true,allowReply:true});
+  store.ingest(packet(2,{...post,at:3000,externalId:'41',text:'Другая просьба'}));
+  expect(store.outbox.claim(op,allowed)?.action).toBe('lookup');
+  expect(()=>store.outbox.settle(op,{...receipt,operation:randomUUID()})).toThrow();
+  const after=store.outbox.settle(op,receipt);
+  expect(after).toMatchObject({status:'review',excerpt:'Другая просьба'});
+  expect(after.receipt).toBeUndefined();
+  expect(()=>store.outbox.settle(op,receipt)).toThrow();
+  expect(store.history(initial.id).entries.filter(e=>e.kind==='sent').map(e=>e.operation)).toEqual([op]);
+  expect(store.outbox.pending()).toEqual([]);
+});
+
+it('repairs a missed migration backfill on the following startup without requiring a pending migration',async()=>{
+  const {initial}=await prepared();
+  db.close();
+  const config=new Database(join(home,'flow.db'));
+  try {config.exec('UPDATE connectors SET comm_seen=NULL');} finally {config.close();}
+  await start();
+  const restored=await resetRuntime();
+  restored.ingest(packet(0));
+  restored.ingest(packet(1,post));
+  expect(restored.get(initial.id).status).toBe('info');
+  expect(restored.events.notices()).toEqual([]);
+});
+
+it('advances a lagging settings WAL only when both page proofs match in the recorded order',async()=>{
+  const store=await start();
+  store.configure({...store.access(key),enabled:true,allowReply:true});
+  const pages=[packet(0),packet(1,post),packet(2,{...post,externalId:'33',at:1200})];
+  store.ingest(pages[0]!);
+  const config=new Database(join(home,'flow.db'));
+  try {
+    const checkpoint=config.prepare('SELECT comm_seen FROM connectors WHERE comm_owner=?').pluck().get(owner);
+    store.ingest(pages[1]!);store.ingest(pages[2]!);
+    config.prepare('UPDATE connectors SET comm_seen=? WHERE comm_owner=?').run(checkpoint,owner);
+  } finally {config.close();}
+  const resumed=await start();
+  expect(resumed.rebuilding(key)).toBe(true);
+  expect(resumed.cursor(key,p=>p===2?packet(2,post):pages[p])).toBe(3);
+  expect(resumed.rebuilding(key)).toBe(true);
+  expect(()=>resumed.synced(key,1)).toThrow('Unverified history');
+  expect(resumed.cursor(key,p=>pages[p])).toBe(3);
+  expect(resumed.rebuilding(key)).toBe(false);
+  resumed.synced(key,1);
+  expect(resumed.events.notices()).toHaveLength(2);
+  const restored=await resetRuntime();
+  for (const page of pages) restored.ingest(page);
+  expect(restored.rebuilding(key)).toBe(false);
+  expect(restored.events.notices()).toHaveLength(0);
+});

@@ -11,7 +11,7 @@ it.each(['revoke','denied','renewed','session','worker','secret','forged','subsc
   'does not advance or acknowledge an invalid subscription (%s)', async reason => {
     const ingest = vi.fn(() => ['id']);
     let revision = 1;
-    const db = { runs: { mode: 'replay' }, comms: () => ({ cursor: () => 2, ingest, access: () => ({ revision, enabled: revision > 0 }) }) } as unknown as Storage;
+    const db = { runs: { mode: 'replay' }, comms: () => ({ cursor: () => 2, rebuilding: () => false, ingest, access: () => ({ revision, enabled: revision > 0 }) }) } as unknown as Storage;
     let session = 'active';
     const messages: CommCommand[] = [];
     const port = Object.assign(new EventEmitter(), {
@@ -82,7 +82,7 @@ it('does not treat a failed personal Mattermost stream as a bot failure', async 
   const job = { operation,digest:item.digest,target,text:url };
   const store = {
     expireSteps:()=>0,
-    cursor:()=>0,access:(key:object)=>({ ...key,enabled:true,allowReply:true,revision:1 }),registered:()=>true,lastSync:()=>undefined,
+    cursor:()=>0,rebuilding:()=>false,access:(key:object)=>({ ...key,enabled:true,allowReply:true,revision:1 }),registered:()=>true,lastSync:()=>undefined,
     get:()=>item,origin:()=>item,
     decide:vi.fn((_,can)=>{ expect(can(target)).toBe(true); return { operation }; }),
     outbox:{ pending:()=>[operation],claim:vi.fn((_,allowed,_time,_limits,valid)=>{

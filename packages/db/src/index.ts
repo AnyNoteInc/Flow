@@ -79,6 +79,16 @@ export async function openStorage(home: string, options: DatabaseOptions & {
     if (flow.prepare("SELECT 1 FROM runtime.sqlite_master WHERE type='table' AND name='activity_source'").get()) {
       flow.prepare('INSERT OR REPLACE INTO runtime.activity_source(singleton,mode) VALUES(1,?)').run(mode);
     }
+    // Profiles from earlier communication builds have a cursor but no reset
+    // checkpoint yet. Older migration fixtures may predate both columns.
+    // Retry even after 0020 has committed in case startup stopped before this step.
+    if (flow.prepare("SELECT 1 FROM pragma_table_info('connectors') WHERE name='comm_seen'").get() &&
+        flow.prepare("SELECT 1 FROM pragma_table_info('connector_cursors','runtime') WHERE name='comm_last'").get()) {
+      flow.exec(`UPDATE connectors AS c SET comm_seen = (
+          SELECT comm_last FROM runtime.connector_cursors WHERE source='comm:'||substr(c.id,6)
+          AND length(comm_last)=64 AND comm_last NOT GLOB '*[^0-9a-f]*')
+        WHERE c.comm_owner IS NOT NULL AND c.comm_seen IS NULL AND c.id LIKE 'comm-%'`);
+    }
     const recovery = recoveryStore(home, flow, options);
     if (existing && !migrating) await recovery.daily();
     const db = drizzle(flow);

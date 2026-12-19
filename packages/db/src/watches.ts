@@ -370,6 +370,12 @@ export function watchStore(db: Database.Database, mode: ExecutionMode, notify: (
         if (hit && hit.watchId === item.id && (hit.expired || (!item.repeat && hit.revision >= item.revision))) {
           write({ ...item, status: hit.expired ? 'expired' : 'triggered', revision: Math.max(hit.revision, item.revision) + 1 });
           audit(item, 'recovered', now);
+        } else if (conversation(item) && item.creator==='process' &&
+            (!item.runId || correspondence(db,mode,row.owner).stepFor(item.runId)?.watch!==item.id)) {
+          // A reset removes the execution and its approval evidence. Leave
+          // independent user watches in place and free the process watch slot.
+          write({ ...item, status:'cancelled', revision:item.revision+1, runId:undefined });
+          audit(item,'cancelled',now);
         } else if (row.position === null) seed(item, now, !permitted(row.owner, item));
       }
     }).immediate();

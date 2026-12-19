@@ -106,6 +106,7 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
       generation.set(source, (generation.get(source) ?? 0) + 1);
       sources.get(source)!.suspend();
     }
+    stop();
   }
   powerMonitor.on('resume', resume);
   powerMonitor.on('suspend', suspend);

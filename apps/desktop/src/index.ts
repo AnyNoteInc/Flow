@@ -322,7 +322,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       if (shutdown.exiting() || !mainWindow) return false;
       const { response } = await dialog.showMessageBox(mainWindow, {
         type: 'warning', message: 'Сбросить временное состояние «Потока»?',
-        detail: 'Остановим прогоны и закроем приложение. Удалятся история чатов, прогоны, предложения, решения, учебная почта, снимки и память Codex. Настройки, Markdown в memory/, процессы, журналы и резервная копия сохранятся.',
+        detail: 'Остановим прогоны и закроем приложение. Удалятся история чатов, прогоны, предложения, решения, учебная почта, переписка, квитанции, сессия Telegram, снимки и память Codex. Настройки, Markdown в memory/, процессы, журналы и резервная копия сохранятся.',
         buttons: ['Отмена', 'Сбросить и закрыть'], defaultId: 0, cancelId: 0,
       });
       return response === 1 && !shutdown.exiting();
