@@ -4,7 +4,7 @@ import { mattermostPage, mailPage, telegramPage } from '@flow/integrations';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import { decodeEscapes, commLink, commPreview, commText, graphAgentTask, graphAgentAnswer, plainInstruction, type CommAnalysis,
-  type CommDetail, type CommLink, type CommStyle, type SourceKind } from '@flow/shared';
+  type CommDetail, type CommRules, type CommLink, type CommStyle, type SourceKind } from '@flow/shared';
 import { localProject } from './access';
 import { repoAvailability } from './repositories';
 import type { GraphAgent } from './summary';
@@ -58,6 +58,13 @@ function attach(text: string, links: CommLink[]) {
   const link = links.find(link => link.kind === 'mr' || link.kind === 'document');
   const extended = link && commText.safeParse(text + '\n\n' + link.url);
   return extended && extended.success ? extended.data : commText.parse(text);
+}
+export function manualByRule(item: CommDetail,rules: CommRules): CommAnalysis | undefined {
+  if (!match(item)) return;
+  if (rules.review === 'all' || rules.review === item.channel)
+    return { group:'manual',urgent:false,reason:'Ручное правило для учебных клиентов имеет приоритет перед черновиком статуса.' };
+  if (!rules.draftStatus)
+    return { group:'manual',urgent:false,reason:'Вы отключили подготовку черновиков для вопросов о статусе.' };
 }
 export function referencedAnswer(db: Storage, item: CommDetail, analysis: CommAnalysis) {
   if (!analysis.draft) return analysis;

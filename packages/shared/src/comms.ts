@@ -2,7 +2,7 @@ import { citation } from './conversations.ts';
 import { repositoryCommit } from './repositories.ts';
 import { z } from 'zod';
 import { credentialLiteral, decodeEscapes, sensitiveKey } from './sensitive.ts';
-import { digest, referenceName, workflowKey } from './workflows.ts';
+import { timeZoneName, digest, referenceName, workflowKey } from './workflows.ts';
 
 // Subscription sources are intentionally separate from polled issue trackers.
 // Provider credentials, server addresses and the owner's identity never cross IPC.
@@ -69,7 +69,7 @@ export type CommStatus = z.infer<typeof commStatus>;
 export const needsReply = (s: CommStatus) => ['draft','manual','review','unknown','failed'].includes(s);
 export const commRef = z.strictObject({ id, version, digest });
 export const commDecision = z.discriminatedUnion('decision', [
-  commRef.extend({ decision: z.enum(['approve','reject','check']) }),
+  commRef.extend({ decision: z.enum(['approve','reject','check','resume']) }),
   commRef.extend({ decision: z.literal('edit'), text: commText }),
   commRef.extend({ decision: z.literal('later'), until: stamp }),
 ]);
@@ -99,6 +99,7 @@ export const commDetail = commRow.extend({
   posts: z.array(commPost).min(1).max(50), source: digest, target: commTarget, analysis: commAnalysis.optional(),
   draft: commText.optional(), receipt: commReceipt.optional(), approvedDigest: digest.optional(), operation: id.optional(), until: stamp.optional(),
 }).refine(d => d.channel === d.target.channel &&
+  (d.status !== 'later' || !!d.until) && (!d.until || d.status === 'sent' || d.status === 'later') &&
   (!d.previous || (['review','unknown'].includes(d.status) && commThreadKey(d.previous.target) === commThreadKey(d.target))) &&
   d.posts.every(p => commThreadKey(p.target) === commThreadKey(d.target)) &&
   d.posts.some(p => !p.self && JSON.stringify(p.target) === JSON.stringify(d.target)) &&
@@ -146,7 +147,20 @@ export const commPreview = z.strictObject({ text: commText, links: z.array(commL
 export const commView = commDetail.safeExtend({ retryAt: stamp.optional(),
   links: z.array(commLink).max(8).optional(), codeAvailable: z.boolean().optional() });
 export type CommView = z.infer<typeof commView>;
+export const commRules = z.strictObject({
+  revision: z.int().nonnegative(), review: z.enum(['off','all',...commChannel.options]),
+  draftStatus: z.boolean(), daily: z.boolean(), timeZone: timeZoneName,
+});
+export type CommRules = z.infer<typeof commRules>;
+export const defaultCommRules: CommRules = { revision:0,review:'off',draftStatus:true,daily:false,timeZone:'Europe/Moscow' };
+export const commSchedule = z.strictObject({
+  rules: commRules, next: stamp.nullable(),
+  digest: z.strictObject({ at:stamp,rows:z.array(commRow).max(50) }).optional(),
+});
+export type CommSchedule = z.infer<typeof commSchedule>;
 export const commRequests = {
+  'comms.rules': { args: z.tuple([z.strictObject(identity)]), result: commSchedule },
+  'comms.setRules': { args: z.tuple([z.strictObject({ ...identity, rules: commRules })]), result: z.null() },
   'comms.rewrite': { args: z.tuple([z.strictObject({ ...identity, ...commRef.shape, style: commStyle })]), result: commPreview },
   'comms.verifyCode': { args: z.tuple([z.strictObject({ ...identity, ...commRef.shape })]), result: commCode },
   'comms.candidates': { args: z.tuple([z.strictObject(identity)]), result: z.array(commCandidate).max(100) },

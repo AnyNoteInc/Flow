@@ -1,4 +1,4 @@
-import { noExternalLink, referencedAnswer } from './comm-answers';
+import { manualByRule, noExternalLink, referencedAnswer } from './comm-answers';
 import { randomUUID } from 'node:crypto';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
@@ -54,6 +54,12 @@ export function commTriage(db: Storage, auth: CommSession, jobs: CommJobs, redac
         const store = db.comms(owner);
         const next = store.nextAnalysis(permitted);
         if (!next) return;
+        const manual = manualByRule(next,store.policy.plan().rules);
+        if (manual) {
+          if (store.analyzed(next,manual)) changed();
+          kick();
+          return;
+        }
         const lease = jobs.reserve();
         if (!lease) return;
         const controller = new AbortController();

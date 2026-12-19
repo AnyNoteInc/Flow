@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { needsReply, type RequestResult, type CommCandidate, type CommChannel, type CommList, type CommRow, type CommStatus } from '@flow/shared'
+import { needsReply, type RequestResult, type CommSchedule, type CommCandidate, type CommChannel, type CommList, type CommRow, type CommStatus } from '@flow/shared'
 
 export const channelNames = { mattermost: 'Mattermost', mail: 'Почта', telegram: 'Telegram' } satisfies Record<CommChannel, string>
 export const responseLabels = {
@@ -8,7 +8,7 @@ export const responseLabels = {
   sent: 'Доставлено в учебный канал', rejected: 'Ответ отклонён', failed: 'Канал отклонил ответ', removed: 'Сообщение удалено',
 } satisfies Record<CommStatus, string>
 export const commHref = (id: string) => '#/inbox/messages?item=' + encodeURIComponent(id)
-type Snapshot = { generation?: number; accounts: RequestResult<'comms.accounts'>; candidates?: CommCandidate[]; list?: CommList; failed?: boolean }
+type Snapshot = { schedule?: CommSchedule; generation?: number; accounts: RequestResult<'comms.accounts'>; candidates?: CommCandidate[]; list?: CommList; failed?: boolean }
 const empty: Snapshot = { accounts: [] }
 export function conversationCards(rows: CommRow[]) {
   return rows.filter(row => needsReply(row.status) || ['sent','rejected'].includes(row.status)).map(row => ({
@@ -42,8 +42,8 @@ export function useCorrespondence(generation?: number) {
     const load = () => {
       const request = ++serial
       const session = { generation }
-      void Promise.all([api.comms.accounts(session), readConversations(generation, api.comms.list, () => request === serial), api.comms.candidates(session)]).then(([accounts, list, candidates]) => {
-        if (request === serial) set({ generation, accounts, list, candidates })
+      void Promise.all([api.comms.accounts(session), readConversations(generation, api.comms.list, () => request === serial), api.comms.candidates(session), api.comms.rules(session)]).then(([accounts, list, candidates, schedule]) => {
+        if (request === serial) set({ generation, accounts, list, candidates,schedule })
       }, () => {
         if (request === serial) set({ ...empty, generation, failed: true })
       })

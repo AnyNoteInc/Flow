@@ -1,0 +1,18 @@
+.comm-rules, .comm-rules > div, .comm-rules details > div, .comm-later { display: grid; gap: 10px; min-width: 0; }
+.comm-rules h3, .comm-rules label:has([type=checkbox]) { display: flex; align-items: center; gap: 8px; }
+.comm-rules h3 { font: var(--title-medium); }
+.comm-rules label, .comm-later label { display: grid; gap: 4px; min-width: 0; font: var(--label-large); }
+.comm-rules summary { font: var(--label-large); cursor: pointer; padding: 8px; color: var(--accent-text); }
+.comm-rules > div p { font: var(--body-small); margin-top: -6px; }
+.comm-rules details > div { padding: 8px; }
+.comm-rules select, .comm-rules input:not([type=checkbox]), .comm-later input {
+  background: var(--surface); color: var(--text); font: var(--body-medium); height: 42px;
+  width: 100%; min-width: 0; padding-inline: 10px; border: 1px solid var(--border); border-radius: 10px;
+}
+.comm-rules input[type=checkbox] { accent-color: var(--primary); flex-shrink: 0; width: 18px; height: 18px; }
+.comm-rules .flow-button { white-space: normal; height: auto; min-height: 40px; padding: 8px; }
+.comm-rules .comm-daily a { color: var(--accent-text); }
+.channel-settings .comm-rules { background: var(--fill); padding: 16px; border-radius: var(--radius-medium); }
+.channel-settings .comm-rules details > div { max-width: 440px; }
+.comm-later { padding: 10px 14px; border-radius: 16px; background: var(--fill); }
+.comm-later details footer { align-items: end; margin-top: 10px; }

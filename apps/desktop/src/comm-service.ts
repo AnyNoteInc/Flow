@@ -1,3 +1,4 @@
+import { commCalendar } from './comm-calendar';
 import { randomUUID } from 'node:crypto';
 import { allowedLinks, codeProject, references, rewriteAnswer } from './comm-answers';
 import { mrResponses } from './comm-mr';
@@ -16,7 +17,7 @@ function privateFields(redactor: Redactor, value: unknown): boolean {
 }
 export function commService(db: Storage, auth: CommSession, open: ReturnType<typeof startSources>['openStream'],
   redactor: Redactor, changed: () => void, jobs: CommJobs, transport: LocalTransport, tg?: TelegramRecording,
-  statusChanged?: () => void) {
+  statusChanged?: () => void, reschedule?: () => void) {
   const mr = mrResponses(db,redactor);
   const profiles = communicationDirectory;
   let telegramAttempt = 0;
@@ -133,6 +134,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
         throw new Error('Stale refresh');
       store.synced(profile,access.revision);
       failures.delete(channel);
+      reschedule?.();
     } catch {
       if (syncing.get(channel) === ticket && owner === auth.owner(generation) && session === auth.sessionId())
         failures.set(channel,channel === 'telegram' && !connected(channel) ? 'storage' : 'source');
@@ -177,7 +179,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     if (tg && owner && session && db.comms(owner).access(telegram).enabled && !connected('telegram')) {
       void enableTelegram(owner,session,false).then(() => {
         if (closed || !tg.active(owner,session)) return;
-        triage.resume(); recover(); changed();
+        triage.resume(); recover(); reschedule?.(); changed();
       }).catch(() => { if (!closed && owner === auth.owner()) changed(); });
     }
   }
@@ -203,7 +205,30 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       return result;
     } finally { previews.delete(ref.id); release(); }
   }
+  function calendar(store: Store) {
+    return commCalendar(store,target => allowed(store,target) && !failed(target));
+  }
+  function tick(now: number) {
+    const owner = auth.owner();
+    if (closed || !owner || !auth.sessionId() || db.runs.mode !== 'replay') return;
+    const store = db.comms(owner);
+    const result = calendar(store).tick(now, !store.access(telegram).enabled || connected('telegram'));
+    if (result.changed) changed();
+    return result.next;
+  }
   const handlers: Handlers = {
+    'comms.rules': ({generation}) => {
+      const view = calendar(db.comms(user(generation))).read();
+      if (privateFields(redactor,view)) throw new Error('Private digest');
+      return view;
+    },
+    'comms.setRules': ({generation,rules}) => {
+      const store = db.comms(user(generation));
+      calendar(store).update(rules);
+      triage.pause(); triage.resume();
+      reschedule?.(); changed();
+      return null;
+    },
     'comms.rewrite': input => preview(input,(item,_,signal) => rewriteAnswer(db,item,input.style,jobs.agent,redactor,signal)),
     'comms.verifyCode': input => preview(input,(item,current,signal) => {
       const project = codeProject(db,item);
@@ -263,7 +288,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
         failures.delete(access.channel);
         active.get(access.channel)?.();
       }
-      abortPreviews(); triage.pause(); resume();
+      abortPreviews(); triage.pause(); resume(); reschedule?.();
       changed();
       return null;
     },
@@ -294,7 +319,8 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       if ((input.decision === 'edit' || input.decision === 'approve') &&
           !allowedLinks(db,current,input.decision === 'edit' ? input.text : current.draft ?? '')) throw new Error('Unverified URL');
       const next = store.decide(input, target => allowed(store, target) && (input.decision !== 'approve' || recordedDestination(target,current)), Date.now(), transport.limits);
-      if (next.operation) recover();
+      if (input.decision === 'approve' && next.operation) recover();
+      if (input.decision === 'later' || input.decision === 'resume') reschedule?.();
       changed();
       return null;
     },
@@ -309,6 +335,6 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     },
   };
   function revoke() { telegramAttempt++; failures.clear(); syncing.clear(); abortPreviews(); tg?.close(); triage.pause(); for (const stop of [...active.values()]) stop(); }
-  return { handlers, revoke, resume, abortPreviews, kick: triage.kick,
+  return { handlers, revoke, resume, abortPreviews, tick, kick: triage.kick,
     close() { closed = true; tg?.onFailure(); revoke(); return triage.close(); } };
 }

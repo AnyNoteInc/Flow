@@ -415,3 +415,55 @@ it('voids a pending reply after a source revocation even if the source later bec
   expect(store.outbox.pending()).toEqual([]);
   expect(() => store.outbox.claim(queued.operation!,allowed)).toThrow();
 });
+
+it('wakes a draft once after restart, with stale decisions and revoked reminders blocked', async () => {
+  const { store, initial } = await prepared();
+  const later = store.decide({ ...ref(initial),decision:'later',until:5000 },allowed,3000);
+  expect(later.status).toBe('later');
+  expect(() => store.decide({ ...ref(later),decision:'approve' },allowed,4100)).toThrow();
+  expect(() => store.decide({ ...ref(initial),decision:'approve' },allowed,4200)).toThrow();
+  expect(store.wake(allowed,4000)).toEqual({next:5000,due:[]});
+  expect(db.comms(other).wake(allowed,5000).due).toEqual([]);
+  const reopened = await start();
+  expect(reopened.wake(()=>false,6000).due).toEqual([]);
+  expect(reopened.wake(allowed,6100).due).toEqual([initial.id]);
+  expect(reopened.wake(allowed,6200).due).toEqual([]);
+  const draft = reopened.get(initial.id);
+  expect(draft).toMatchObject({status:'draft',draft:initial.draft});
+  const again = reopened.decide({...ref(draft),decision:'later',until:7000},allowed,6300);
+  reopened.decide({...ref(again),decision:'resume'},allowed,6400);
+  expect(reopened.wake(allowed,7400).due).toEqual([]);
+  expect(reopened.outbox.pending()).toEqual([]);
+});
+
+it('cancels a deferred draft on a newer question without losing the human response', async () => {
+  const { store,initial } = await prepared();
+  store.decide({ ...ref(initial),decision:'later',until:5000 },allowed,3000);
+  store.ingest(packet(2,{...post,externalId:'33',at:4000,text:'Обновили условия'}));
+  expect(store.get(initial.id)).toMatchObject({status:'review',draft:initial.draft});
+  expect(store.wake(allowed,6000).due).toEqual([]);
+});
+
+it('can cancel and schedule a follow-up, keeping one receipt and no reusable approval', async () => {
+  const { store,initial } = await prepared();
+  const {operation} = store.decide({...ref(initial),decision:'approve'},allowed,2000);
+  store.outbox.claim(operation!,allowed);
+  const sent = store.outbox.settle(operation!,{operation:operation!,digest:initial.digest,target:post.target,message:'ok',at:3000});
+  const reminder = store.decide({...ref(sent),decision:'later',until:5000},allowed,3100);
+  const canceled = store.decide({...ref(reminder),decision:'resume'},allowed,3200);
+  expect(canceled.receipt).toEqual(sent.receipt);
+  expect(store.wake(allowed,6000).due).toEqual([]);
+  store.decide({...ref(canceled),decision:'later',until:9000},allowed,6100);
+  const reopened = await start();
+  expect(reopened.wake(allowed,9100).due).toEqual([initial.id]);
+  const current = reopened.get(initial.id);
+  expect(current.status).toBe('manual');
+  expect(current.draft).toBeUndefined();
+  expect(current.posts.filter(p => p.self)).toHaveLength(1);
+  for (const item of [initial,reminder,canceled,current])
+    expect(()=>reopened.decide({...ref(item),decision:'approve'},allowed)).toThrow();
+  expect(reopened.outbox.pending()).toEqual([]);
+  const sql = file();
+  try { expect(sql.prepare('SELECT state FROM comm_outbox').pluck().all()).toEqual(['confirmed']); }
+  finally { sql.close(); }
+});

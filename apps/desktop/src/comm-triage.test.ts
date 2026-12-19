@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { it, expect, vi } from 'vitest';
 import type { Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import type { CommDetail } from '@flow/shared';
+import { defaultCommRules, type CommDetail } from '@flow/shared';
 import { mattermostPage } from '@flow/integrations';
 import { analyzeMessage, commTriage } from './comm-triage';
 import type { GraphAgent } from './summary';
@@ -47,7 +47,7 @@ it('falls back to manual review if the host fails or tries to set a target', asy
 });
 it('waits for a shared slot and discards an answer from a disconnected account', async () => {
   const analyzed = vi.fn();
-  const store = { nextAnalysis: () => item, analyzed };
+  const store = { policy:{plan:()=>({rules:defaultCommRules})}, nextAnalysis: () => item, analyzed };
   const db = { runs: { mode: 'replay' }, comms: () => store } as unknown as Storage;
   const release = vi.fn();
   let resolve!: (value: ReturnType<typeof answer>) => void;
@@ -76,7 +76,7 @@ it('waits for a shared slot and discards an answer from a disconnected account',
 it.each(['owner','session'] as const)('checks the original %s again before persisting', async key => {
   const auth = { owner: 'a', session: '1' };
   const analyzed = vi.fn(), changed = vi.fn(), release = vi.fn();
-  const store = { nextAnalysis: vi.fn().mockReturnValueOnce(item), analyzed };
+  const store = { policy:{plan:()=>({rules:defaultCommRules})}, nextAnalysis: vi.fn().mockReturnValueOnce(item), analyzed };
   const db = { runs: { mode: 'replay' }, comms: () => store } as unknown as Storage;
   const queue = commTriage(db, { owner: () => auth.owner, sessionId: () => auth.session }, {
     reserve: () => release, agent: async () => { auth[key] = 'new'; return answer(draft); },

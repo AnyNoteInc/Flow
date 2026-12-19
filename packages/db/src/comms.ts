@@ -1,3 +1,4 @@
+import { communicationPolicy } from './comm-policy.js';
 import { communicationOutbox } from './comm-outbox.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
@@ -17,6 +18,7 @@ const decode = (item: Stored) => commPost.parse(JSON.parse(item.content));
 
 export function correspondence(db: Database.Database, mode: ExecutionMode, identity: string) {
   const owner = digest.parse(identity);
+  const policy = communicationPolicy(db,owner,mode);
   const owned = 'owner=? AND mode=? AND comm_key IS NOT NULL';
   const select = 'SELECT id,comm_key,comm_version,comm_state FROM runtime.threads WHERE ' + owned;
   const keyFor = (post: CommPost) => commHash(commThreadKey(post.target));
@@ -202,7 +204,8 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       const accessNow = access(item.target);
       const { decision } = command;
       if (!permitted(item.target) || !accessNow.enabled || command.version !== item.version ||
-          command.digest !== item.digest || !['manual','draft','review','failed'].includes(item.status))
+          command.digest !== item.digest || !['manual','draft','review','failed'].includes(item.status) && !(
+            decision === 'resume' && item.until || decision === 'later' && item.status === 'sent'))
         throw new Error('Stale decision');
       const { analysis, draft, runId } = item;
       const approval = randomUUID();
@@ -213,6 +216,14 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
         state = { status: 'queued', operation: randomUUID(), approvedDigest: item.digest, analysis, draft, runId };
       } else if (decision === 'edit') {
         state = { status: 'draft', draft: command.text, analysis: item.status === 'review' ? undefined : analysis, runId };
+      } else if (decision === 'later') {
+        if (!['draft','manual','sent'].includes(item.status) || command.until <= now || command.until > now + 365*86400000 ||
+            item.until || item.runId) throw new Error('Invalid reminder');
+        state = item.status === 'sent' ? { ...JSON.parse(row.comm_state!),until:command.until } :
+          { status:'later',draft,analysis,until:command.until };
+      } else if (decision === 'resume' && item.until) {
+        state = item.status === 'sent' ? { ...JSON.parse(row.comm_state!),until:undefined } :
+          { status:draft ? 'draft' : 'manual',draft,analysis };
       } else if (decision === 'reject') {
         state = { status: 'rejected', draft, analysis, runId };
       } else throw new Error('Unsupported decision');
@@ -220,13 +231,35 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       if (commHash(data) !== item.digest) throw new Error('Changed authorization');
       db.prepare(`INSERT INTO runtime.approvals(id,item_id,decision,ts,actor,snapshot,digest,version)
         VALUES(?,?,?,?,'user',?,?,?)`).run(approval,item.id,decision,now,JSON.stringify(data),item.digest,item.version);
-      if (state.operation) db.prepare(`INSERT INTO runtime.comm_outbox(operation,thread_id,approval_id,state,created_at,updated_at)
+      if (decision === 'approve' && state.operation) db.prepare(`INSERT INTO runtime.comm_outbox(operation,thread_id,approval_id,state,created_at,updated_at)
         VALUES(?,?,?,'pending',?,?)`).run(state.operation,item.id,approval,now,now);
       set(row,state,now);
       const saved = read(thread(row.id));
       db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user',?,?,?)")
         .run(now, 'comm.' + decision, item.id, JSON.stringify([item.version, item.digest, saved.version, saved.digest, state.operation ?? null]));
       return saved;
+    }).immediate();
+  }
+  function wake(permitted: Readable,now: number) {
+    return db.transaction(() => {
+      const rows = db.prepare<[string,string],Thread>(select +
+        " AND comm_state IS NOT NULL AND json_extract(comm_state,'$.until') IS NOT NULL").all(owner,mode);
+      let next = Infinity;
+      const due: string[] = [];
+      for (const row of rows) {
+        const item = read(row);
+        if (!item.until || !access(item.target).enabled || !permitted(item.target)) continue;
+        if (item.until > now) { next = Math.min(next,item.until); continue; }
+        if (item.status === 'sent') {
+          set(row,{ status:'manual',analysis:{group:'manual',urgent:false,reason:'Вы просили напомнить о продолжении беседы.'} },now);
+        } else if (item.status === 'later') {
+          set(row,{ status:item.draft ? 'draft' : 'manual',draft:item.draft,analysis:item.analysis },now);
+        } else continue;
+        due.push(row.id);
+        db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'system','comm.reminded',?,?)")
+          .run(now,row.id,JSON.stringify([item.version,item.until]));
+      }
+      return { next,due };
     }).immediate();
   }
   function origin(run: string, step: string) {
@@ -295,6 +328,6 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       echo: (post, now) => { put(commPost.parse(post), false, now); },
     });
   return {
-    outbox, access, registered, suggest, synced, lastSync: (key: Key) => current(key).at, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
+    outbox, policy, wake, access, registered, suggest, synced, lastSync: (key: Key) => current(key).at, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
   };
 }

@@ -237,7 +237,14 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     changed: () => publish('memory.changed', null),
     failed: () => logs.log('warn', 'memory.cleanup.skipped', 'Не удалось проверить заметки. Проверка повторится позже.'),
   });
-  const schedules = deploy && scheduleRunner({ db, deploy, maintenance: cleanup.tick,
+  let commMaintenance: ((now:number) => number | undefined) | undefined;
+  const schedules = deploy && scheduleRunner({ db, deploy, maintenance: now => {
+      let next: number | undefined;
+      try { next = commMaintenance?.(now); }
+      catch { logs.log('warn','comm.schedule.failed','Не удалось проверить напоминания.'); }
+      const memory = cleanup.tick(now);
+      return next === undefined ? memory : Math.min(next,memory ?? Infinity);
+    },
     changed: () => publish('schedules.changed', null),
     failed: workflowId => logs.log('warn', 'schedule.failed', 'Не удалось запустить расписание', { data: { workflowId } }),
   });
@@ -313,12 +320,13 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     }, routing.validate) : undefined;
   const comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
     { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
-    () => publish('comms.status',null));
+    () => publish('comms.status',null), () => schedules?.tick());
   if (comms) {
+    commMaintenance = comms.tick;
     powerMonitor.on('suspend', comms.revoke);
     powerMonitor.on('resume', comms.resume);
     queue.events.on('capacity', comms.kick);
-    comms.resume();
+    comms.resume(); schedules?.tick();
   }
   routing?.recover();
   function configureSources() {

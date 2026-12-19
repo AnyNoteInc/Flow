@@ -18,6 +18,7 @@
     { "idx": 13, "version": "6", "when": 1797596400001, "tag": "0013_team_packages", "breakpoints": true },
     { "idx": 14, "version": "6", "when": 1797596500001, "tag": "0014_accepted_profile", "breakpoints": true },
     { "idx": 15, "version": "6", "when": 1797596600001, "tag": "0015_backup_receipts", "breakpoints": true },
-    { "idx": 16, "version": "6", "when": 1797596700001, "tag": "0016_comm_accounts", "breakpoints": true }
+    { "idx": 16, "version": "6", "when": 1797596700001, "tag": "0016_comm_accounts", "breakpoints": true },
+    { "idx": 17, "version": "6", "when": 1797596800001, "tag": "0017_comm_rules", "breakpoints": true }
   ]
 }

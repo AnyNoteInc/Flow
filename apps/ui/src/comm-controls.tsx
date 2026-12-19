@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
 import type { CommAccount } from '@flow/shared'
+import { MessageRules } from './comm-rules'
 import { RefreshCw } from './icons'
 import { channelNames, type CommData } from './comm-data'
 import './comm-controls.css'
@@ -68,6 +69,7 @@ export function ChannelSettings({data}: {data?: CommData}) {
     {data.failed ? <Button onClick={data.reload}>Повторить загрузку</Button> :
       <div>{data.accounts.map(account => <ChannelControl key={data.generation + account.connection}
         account={account} generation={data.generation!}/>)}</div>}
+    <MessageRules data={data}/>
     <a href="#/inbox/messages">Открыть сообщения</a>
   </Card>
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChannelControl } from './comm-controls'
+import { MessageRules, ReplyLater } from './comm-rules'
 import { Suggestions } from './comm-suggestions'
 import { Button, Chip } from '@flow/design-system'
 import { commText, needsReply, type CommChannel, type CommView, type CommRow, type CommTarget } from '@flow/shared'
@@ -97,6 +98,7 @@ function MessageDecision({ item, generation, allowReply }: { item: CommView; gen
         <p>{when(item.receipt.at)} · {destination(item.receipt.target)}</p>
         <details><summary>Квитанция</summary><p>Операция · {item.receipt.operation}</p><p>Сообщение · {item.receipt.message}</p></details>
       </div></section>}
+    <ReplyLater item={item} generation={generation} disabled={busy || dirty}/>
     {item.status === 'rejected' && <p>Решение сохранено. Сообщение не отправлено.</p>}
     {error && <p role="alert">Решение не применено. Сверьте актуальную версию и доступ.</p>}
   </article>
@@ -147,12 +149,7 @@ function ThreadLink({ row, current, open }: { row: CommRow; current?: string; op
 
 function Sources({ data }: { data: CommData }) {
   return <aside className="comm-sources" aria-label="Условия разбора и подключения">
-    <section>
-      <h3><Bot size={21}/>Правила разбора</h3>
-      <div><strong>Вопрос о статусе</strong><p>Предложить черновик с пояснением.</p></div>
-      <div><strong>Требуется проверка</strong><p>Оставить вопрос вам. Вложения не открывать.</p></div>
-      <p className="comm-policy">Каждый ответ отправляется только после вашего одобрения.</p>
-    </section>
+    <MessageRules data={data}/>
     <section>
       <h3><MessagesSquare size={21}/>Учебные каналы</h3>
       {data.accounts.filter(a => a.purpose === 'personal').map(account => <ChannelControl compact
