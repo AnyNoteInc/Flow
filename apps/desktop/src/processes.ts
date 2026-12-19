@@ -1,4 +1,4 @@
-import { localDispatch,subscriptions } from '@flow/integrations';
+import { localDispatch } from '@flow/integrations';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
 import { withTrigger, commChannel, sourceKind, type SourceKind, type ImportGroup } from '@flow/shared';
 import { sessionRuns } from './session-runs';
@@ -133,15 +133,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const presets = () => db.getSettings('codex').presets;
   let watches: ReturnType<typeof watchService> | undefined = undefined;
   let comms: ReturnType<typeof commService> | undefined = undefined;
-  function runAccess() {
-    const owner=account.owner();
-    if (!owner || !account.sessionId() || !comms) return [];
-    const store=db.comms(owner);
-    return subscriptions.flatMap(profile=>{
-      const access=store.access(profile);
-      return access.enabled && comms?.connected(profile.channel) ? [{...access,owner}] : [];
-    });
-  }
+  const runAccess=()=>comms?.grants()??[];
   function readable(id:string) {
     return db.runs.visible(id,runAccess());
   }
@@ -568,7 +560,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (input.kind === 'priority') publish('runs.changed', db.runs.get(input.runId));
       if (input.kind === 'pause') logs.log('info', input.paused ? 'queue.paused' : 'queue.resumed',
         input.paused ? 'Запуск очереди приостановлен' : 'Запуск очереди возобновлён');
-      else logs.log('info', 'queue.' + input.kind, input.kind === 'cancel' ? 'Прогон отменён вручную' : 'Приоритет изменён',
+      else if (!commChannel.safeParse(db.runs.get(input.runId).event.source).success)
+        logs.log('info', 'queue.' + input.kind, input.kind === 'cancel' ? 'Прогон отменён вручную' : 'Приоритет изменён',
         context(input.runId, input.kind === 'priority' ? { priority: input.priority } : {}));
       return null;
     },
@@ -576,7 +569,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'runs.get': id => {
       if (!replay) throw new Error('Disabled workflow');
       if (!readable(id)) throw new Error('Unknown run');
-      const detail = { ...db.runs.detail(id), delivery: db.deliveries.read(id, account.owner()) };
+      const owner=account.owner();
+      const detail = { ...db.runs.detail(id), delivery: db.deliveries.read(id,owner) };
+      if (owner && commChannel.safeParse(detail.event.source).success && detail.event.externalId) {
+        detail.conversationId=db.comms(owner).events.read(detail.event.externalId)?.thread;
+      }
       if (!detail.finishedAt) viewed.set(id, detail.controlRevision);
       return detail;
     },
@@ -603,7 +600,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
   };
   return {
-    handlers, tools,
+    handlers, tools,runAccess,
     activeWorkflow: (id: string) => !!catalog?.list().some(row => row.state === 'active' && row.id === id),
     imported(groups: ImportGroup[], ruleIds: string[]) {
       if (groups.some(id => id === 'repos' || id === 'permissions' || id === 'connections')) accessUpdated(groups.includes('connections'));

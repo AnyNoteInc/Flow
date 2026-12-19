@@ -1,3 +1,4 @@
+import { visibleLog } from './log-access';
 import { activityService } from './activity';
 import { settingsTransfer } from './settings-transfer';
 import { externalTools, type ExternalTools } from './tool-access';
@@ -22,7 +23,7 @@ import { supportArchive } from './support';
 import { localNetwork } from '@flow/integrations';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { authorizeReplayDelivery } from '@flow/integrations';
-import { openStorage, type Storage } from '@flow/db';
+import { audiences, openStorage, type Storage } from '@flow/db';
 import { events, ipcFailure, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
 import { createProcesses } from './processes';
@@ -113,7 +114,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     if (channel === 'settings.accessChanged') agent?.accessChanged();
     if (channel === 'agent.screen') activity?.screen(payload as FlowEvents['agent.screen']);
     if (['runs.changed', 'run.step', 'runs.capacity', 'settings.changed', 'settings.accessChanged', 'schedules.changed',
-      'agent.screen', 'inbox.changed', 'inbox.publication', 'inbox.command', 'watches.changed', 'chat.changed'].includes(channel)) activity?.schedule();
+      'comms.changed','agent.screen', 'inbox.changed', 'inbox.publication', 'inbox.command', 'watches.changed', 'chat.changed'].includes(channel)) activity?.schedule();
     const contents = mainWindow?.webContents;
     if (!contents || contents.isDestroyed() || !isUiDocument(contents.getURL())) return;
     const update = events[channel].safeParse(payload);
@@ -171,12 +172,15 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       data: { loaded: report.loaded.length, pending: report.pending.length, errors: report.errors.length },
     });
   }, redactor.containsSecret);
+  const grants=()=>processes?.runAccess()??[];
+  const canShow=(line:FlowEvents['log.append'])=>visibleLog(storage,grants,line);
   const logs = createSessionLogger(home, {
     redactor,
     deferRetention: true,
     onLine: line => {
       if (line.event === 'activity.record') activity?.written(line);
       if (line.source === 'mcp-gateway') activity?.schedule();
+      if (!canShow(line)) return;
       publish('log.append', line);
       if (line.run) publish('run.log', { ...line, run: line.run });
     },
@@ -217,9 +221,14 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       ...preferences(home, db, system, { codex: CODEX_VERSION, n8n: N8N_VERSION, node: N8N_NODE }, redactor, path => shell.openPath(path)),
       ...updates(app.getVersion(), app.isPackaged && !replay ? UPDATE_BASE_URL : '', () => db.getSettings('updates').updateChannel ?? 'pilot'),
       'engine.status': () => engine!.status(),
-      'logs.list': filter => logs.list(filter),
-      'logs.query': filter => logs.query(filter),
-      'logs.exportForSupport': session => supportArchive(home, logs, session),
+      'logs.list': async filter => {
+        const rows=await logs.list(filter);
+        if (filter?.kind!=='run') return rows;
+        const access=grants();
+        return rows.filter(row=>db.runs.visible(row.id,access));
+      },
+      'logs.query': async filter => (await logs.query(filter,canShow)).filter(canShow),
+      'logs.exportForSupport': session => supportArchive(home, logs, session,db),
       'settings.get': group => db.getSettings(group),
       'settings.set': async (...args) => {
         if (!replay && (args[0] === 'data' && (args[1].workspace || args[1].runRetentionDays) || args[0] === 'watches' || (args[0] === 'general' && (args[1].tray !== undefined || args[1].launchAtLogin !== undefined)) ||
@@ -338,7 +347,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     logs.attachIndex(db.logs);
     logs.log('info', 'storage.ready', 'Базы данных готовы');
     if (replay) {
-      activity = activityService(db, logs, () => publish('activity.changed', null));
+      activity = activityService(db, logs, () => publish('activity.changed', null),
+        ()=>audiences(db.runs.mode,grants()));
       await activity.start();
     }
     const tools = replay ? toolAuthority({
@@ -407,7 +417,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       changed: () => publish('tools.changed', null),
       permissionsChanged: () => { tools?.refresh(); publish('mcp.changed', null); publish('settings.accessChanged', null); },
     });
-    const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null));
+    const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null),()=>processes?.runAccess()??[]);
     processes = await createProcesses(db, logs, publish, redactor, home,
       (task, signal) => {
         if (!bindingsForRoles) throw new Error('Local roles unavailable');

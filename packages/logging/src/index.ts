@@ -76,10 +76,10 @@ export function createSessionLogger(home: string, options: Options = {}) {
     },
     attachIndex(index: LogIndex) { enqueue(() => files.rebuild(index)); },
     list: (filter?: LogListFilter) => read(() => files.list(filter?.kind)),
-    query: (filter: LogQuery) => read(async () => {
+    query: (filter: LogQuery, allow?:(line:LogLine)=>boolean) => read(async () => {
       for (let attempt = 0; attempt < 2; attempt++) {
         const revision = redactor.revision();
-        const rows = await files.query(filter);
+        const rows = await files.query(filter,allow);
         if (revision === redactor.revision()) return rows;
       }
       throw new Error('Правила маскирования обновлены.');

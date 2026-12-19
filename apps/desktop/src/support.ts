@@ -1,3 +1,5 @@
+import type { Storage } from '@flow/db';
+import { visibleLog } from './log-access';
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -37,7 +39,7 @@ function* archive(groups: Map<string, Buffer[]>) {
 
 // Service files span sessions. Reconstruct their session slices from the
 // same cleaned events instead of copying raw files or including other sessions.
-export async function supportArchive(home: string, logs: SessionLogger, selected: string) {
+export async function supportArchive(home: string, logs: SessionLogger, selected: string,db?:Storage) {
   const id = runId.parse(selected === 'current' ? logs.session : selected);
   if (exporting.has(logs)) throw new Error('Export in progress');
   exporting.add(logs);
@@ -45,7 +47,9 @@ export async function supportArchive(home: string, logs: SessionLogger, selected
     const session: Buffer[] = [];
     const groups = new Map([['session.jsonl', session]]);
     let bytes = 0;
+    let filtered=false;
     await logs.visit(line => {
+      if (!visibleLog(db,()=>[],line)) { filtered=true; return; }
       if (line.session !== id || !/^[a-z][a-z0-9-]{0,63}$/.test(line.source)) throw new Error('Unexpected session data');
       const data = Buffer.from(JSON.stringify(line) + '\n');
       bytes += data.length;
@@ -57,6 +61,9 @@ export async function supportArchive(home: string, logs: SessionLogger, selected
       service.push(data);
       groups.set(path, service);
     }, id);
+    if (!session.length && filtered) session.push(Buffer.from(JSON.stringify({
+      source:'core',event:'support.filtered',msg:'В этом сеансе нет доступных для экспорта событий.',
+    })+'\n'));
     if (!session.length) throw new Error('Session unavailable');
     const name = id + '-' + randomUUID() + '.tar.gz';
     const path = join(await folder(home), name);

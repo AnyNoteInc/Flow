@@ -220,7 +220,28 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     if (result.changed) changed();
     return result.next;
   }
+  function grants() {
+    const owner=auth.owner();
+    if (closed || !owner || !auth.sessionId()) return [];
+    const store=db.comms(owner);
+    return profiles.flatMap(profile=>{
+      const access=store.access(profile);
+      return access.enabled && connected(profile.channel)?[{...access,owner}]:[];
+    });
+  }
   const handlers: Handlers = {
+    'comms.history':({generation,id,digest,version})=>{
+      const store=db.comms(user(generation));
+      const item=store.get(id);
+      if (item.digest!==digest || item.version!==version || !allowed(store,item.target) || privateFields(redactor,item))
+        throw new Error('Stale conversation');
+      const history=store.history(id);
+      const access=grants();
+      const runs=history.runs.filter(run=>db.runs.visible(run,access));
+      const entries=history.entries.map(entry=>entry.runId && !runs.includes(entry.runId)?
+        {...entry,runId:undefined}:entry);
+      return {entries,runs};
+    },
     'comms.sampleReply': ({generation,id,version,digest})=>{
       const store=db.comms(user(generation));
       const item=store.get(id),post=sampleReply(item);
@@ -351,6 +372,6 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     },
   };
   function revoke() { telegramAttempt++; failures.clear(); syncing.clear(); abortPreviews(); tg?.close(); triage.pause(); for (const stop of [...active.values()]) stop(); }
-  return { handlers, revoke, resume, connected, abortPreviews, tick, kick: triage.kick,
+  return { handlers, grants, revoke, resume, connected, abortPreviews, tick, kick: triage.kick,
     close() { closed = true; tg?.onFailure(); revoke(); return triage.close(); } };
 }

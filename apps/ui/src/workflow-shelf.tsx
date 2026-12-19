@@ -4,6 +4,7 @@ import { communicationGraph, type MessageTrigger,summaryGraph, type WorkflowSumm
 import { ArrowRight, Science, Spline } from './icons'
 import { MailTemplate } from './mail-review'
 import { Rules } from './rules'
+import { channelNames } from './comm-data'
 import { workflowLink } from './routes'
 import './workflow.css'
 
@@ -62,7 +63,7 @@ export function WorkflowShelf() {
         Уже загруженные сообщения процесс пропустит.</p>
       <div className="workflow-actions">
         <label>Источник<select className="flow-field" value={channel} onChange={e=>choose(Number(e.target.value))}>
-          {areas.map((area,i)=><option key={area.connection} value={i}>{area.source} · {area.scope}</option>)}
+          {areas.map((area,i)=><option key={area.connection} value={i}>{channelNames[area.source]} · {area.scope==='stand'?'Стенд':area.scope==='meeting'?'Встреча':area.scope}</option>)}
         </select></label>
         <label><input type="checkbox" checked={waiting} onChange={e=>setWaiting(e.target.checked)}/> Ждать ответа</label>
         {waiting && <label>Срок в секундах<Field type="number" min={1} max={31536000} value={seconds||''}

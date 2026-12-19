@@ -6,7 +6,7 @@ import {
   memoryEntry, memoryProposal, memoryText, type MemoryQuery, type MemoryRef, type MemoryUpdate, type MemoryPacket, type MemoryCard, type MemoryDecision, type MemoryOutcome,
   type MemoryProposal, type MemoryScope, type SuggestMemory,
 } from '@flow/shared';
-import type { Storage } from '@flow/db';
+import type { RunAccess, Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { trainingFiles } from '@flow/config';
 import { checkedRoot } from './project-workspaces';
@@ -23,7 +23,7 @@ function emptyLibrary(home: string) {
     return lstatSync(folder).isDirectory() && !readdirSync(folder).some(file => /\.md$/i.test(file));
   });
 }
-export function processMemories(home: string, db: Storage, account: Account, redactor: Redactor, logs: Pick<SessionLogger, 'query'>, changed: () => void) {
+export function processMemories(home: string, db: Storage, account: Account, redactor: Redactor, logs: Pick<SessionLogger, 'query'>, changed: () => void,access:()=>RunAccess=()=>[]) {
   let active: ReturnType<typeof create> | undefined;
   const sensitive = (text: string) => redactor.containsSecret(text);
   function project(key: string) {
@@ -64,8 +64,36 @@ export function processMemories(home: string, db: Storage, account: Account, red
         isDeepStrictEqual(item.entry.scope, proposal.scope) && item.entry.source.repo === proposal.source.repo &&
         target.keep?.id === keep?.entry.id && target.keep?.text === keep?.entry.text);
     }
+    function sourceStatus({source}:MemoryProposal) {
+      try {
+        if (source.kind==='message') {
+          const store=db.comms(owner), {target}=store.get(source.id);
+          if (!source.decision || !store.editProof(source.id,source.decision)) return 'stale';
+          return access().some(g=>g.owner===owner && g.channel===target.channel &&
+            g.connection===target.connection && g.enabled)?'valid':'unavailable';
+        }
+        if (source.kind==='step' || source.kind==='log') {
+          if (db.runs.visible(source.id,access())) return 'valid';
+          const {event}=db.runs.get(source.id);
+          const original=event.externalId && db.comms(owner).events.read(event.externalId);
+          if (!original) return 'stale';
+          const grant=db.comms(owner).access(original.post.target);
+          return grant.enabled && grant.revision===original.revision?'unavailable':'stale';
+        }
+        return 'valid';
+      } catch { return 'stale'; }
+    }
+    function available(input:MemoryProposal) {
+      return current() && safe(input) && sourceStatus(input)==='valid';
+    }
+    function discardStale(card:MemoryCard) {
+      if (card.target || sourceStatus(card.proposal)!=='stale') return false;
+      if (card.status==='pending') index.inbox.invalidateSource(card);
+      else index.inbox.finish(card.id,false);
+      return true;
+    }
     function apply(card: MemoryCard, reconcileOnly = false): MemoryOutcome {
-      if (!current() || !safe(card.proposal) || card.status !== 'applying') throw new Error('Нет доступа к памяти.');
+      if (!available(card.proposal) || card.status !== 'applying') throw new Error('Нет доступа к памяти.');
       const { scope } = card.proposal;
       const { confirmedAt, confirmedBy } = index.inbox.approval(card.id, card.version, card.digest);
       const document = snapshot(scope);
@@ -98,7 +126,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
     }
     function decide(command: MemoryDecision): MemoryOutcome {
       const card = index.inbox.get(command.id);
-      if (!current() || !safe(card.proposal) || sensitive(command.text ?? '')) throw new Error('Нет доступа к памяти.');
+      if (!available(card.proposal) || sensitive(command.text ?? '')) throw new Error('Нет доступа к памяти.');
       if (card.status === 'applying') {
         if (card.digest !== command.digest || card.version !== command.version || command.decision !== 'approve')
           throw new Error('Different receipt');
@@ -115,9 +143,10 @@ export function processMemories(home: string, db: Storage, account: Account, red
     }
     function submit(input: MemoryProposal, reason: string, diagnosticRevision?: number): MemoryOutcome {
       const parsed = memoryProposal.parse(input);
-      if (!current() || !safe(parsed) || sensitive(reason)) throw new Error('Недопустимая заметка.');
+      if (!available(parsed) || sensitive(reason)) throw new Error('Недопустимая заметка.');
       const file = snapshot(parsed.scope);
       if (file.entries.some(entry => entry.text === parsed.text)) return 'duplicate';
+      if (!index.inbox.hasCapacity()) index.inbox.list().forEach(discardStale);
       const data = { proposal: parsed, reason: memoryText.parse(reason), fileRevision: file.revision };
       const card = diagnosticRevision === undefined ? index.inbox.propose(data) : index.inbox.diagnostic(data, diagnosticRevision);
       if (!card) return 'duplicate';
@@ -155,6 +184,15 @@ export function processMemories(home: string, db: Storage, account: Account, red
       }
       if (origin.kind === 'manual') return propose({ text, by: 'user', category: 'lesson', scope: origin.scope,
         source: { kind: 'chat', id: 'manual', internal: false, external: 'unknown' } }, 'Вы предложили сохранить эту заметку.');
+      if (origin.kind==='message') {
+        const store=db.comms(owner),item=store.get(origin.id);
+        if (item.digest!==origin.digest || item.version!==origin.version || sensitive(JSON.stringify(item)))
+          throw new Error('Беседа изменилась.');
+        return propose({text,by:'user',category:'preference',scope:{kind:'people'},
+          source:{kind:'message',id:item.id,decision:origin.decision,external:'yes',internal:false}},
+          'Рабочее правило из вашей правки ответа. Исходная переписка в заметку не включена.');
+      }
+      if (!db.runs.visible(origin.run,access())) throw new Error('Unknown source');
       const run = db.runs.detail(origin.run);
       const normalize = (value?: string | null) => value?.trim().replace(/\s+/g, ' ');
       if (run.event.source === 'chat') {
@@ -167,7 +205,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
       } else if (origin.kind === 'log') {
         const [line] = await logs.query({ source: origin.session, run: run.id, seq: origin.seq });
         if (!line || line.session !== origin.session || line.seq !== origin.seq || line.run !== run.id ||
-          normalize(line.msg) !== text || account.owner(generation) !== owner) throw new Error('Unknown log line');
+          normalize(line.msg) !== text || account.owner(generation) !== owner || !db.runs.visible(origin.run,access())) throw new Error('Unknown log line');
       }
       const repo = run.workflowId === 'sentry-fix' ? localProject.id :
         run.workflowId === 'engine-check' || (run.workflowId === 'mail-digest' && run.event.project === 'mail') ? undefined : run.event.project;
@@ -181,7 +219,8 @@ export function processMemories(home: string, db: Storage, account: Account, red
       const pending = index.inbox.list();
       const matches = pending.some(card => card.target) ? cleanupFindings(library.list().items, Date.now()) : [];
       return pending.filter(card => {
-        const visible = safe(card.proposal) && !sensitive(card.reason) && !sensitive(card.target?.before ?? '') &&
+        if (discardStale(card)) return false;
+        const visible = available(card.proposal) && !sensitive(card.reason) && !sensitive(card.target?.before ?? '') &&
           !sensitive(card.target?.keep?.text ?? '');
         if (!card.target || (visible && targetValid(card, matches))) return visible;
         if (card.status === 'pending') index.inbox.invalidateTarget(card);

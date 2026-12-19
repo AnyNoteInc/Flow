@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
-import { activityLabels, type ActivityQuery, type ActivityReport, type DayReport } from '@flow/shared'
+import { commChannel, activityLabels, type ActivityQuery, type ActivityReport, type DayReport } from '@flow/shared'
 import { ActivityMap } from './activity-map'
 import { dateLabel, padded, today, yearStart, type Selection } from './activity-calendar'
 import { ArrowRight, Bot, Clock, Inbox, Logs, Monitor, X } from './icons'
@@ -58,7 +58,7 @@ function Detail({ cell, who, close }: { cell: Selection; who: Who; close: () => 
           item.duration > 0 && duration(item.duration)].filter(Boolean).join(' · ')}</small>
         {item.historical && <Chip>Из журнала</Chip>}
         <footer>
-          {item.itemId && <a href={'#/inbox?item=' + item.itemId}><Inbox size={16} />Решение</a>}
+          {item.itemId && <a href={(commChannel.safeParse(item.channel).success?'#/inbox/messages?item=':'#/inbox?item=') + item.itemId}><Inbox size={16} />Решение</a>}
           {item.runId && <a href={'#/processes?run=' + item.runId + (item.stepId ? '&step=' + item.stepId : '')}>
             Прогон <ArrowRight size={16} /></a>}
           {item.log && <a href={'#/logs?session=' + item.log.session + '&seq=' + item.log.seq}><Logs size={16} />Строка журнала</a>}
@@ -101,12 +101,12 @@ function Breakdown({ report, group, change }: { report: ActivityReport; group: G
       <Chip>Расход токенов · Нет данных</Chip>
     </div>
     {report.groups.length > 0 ? <div className="activity-scroll">
-      <table><thead><tr>{['Группа', 'Действия', 'Успех', 'Ошибки и сбои', 'Одобрено', 'Отклонено', 'MR', 'Ответы', 'Ожидание', 'Экран']
+      <table><thead><tr>{['Группа', 'Действия', 'Успех', 'Ошибки и сбои', 'Одобрено', 'Отклонено', 'Правки', 'Черновики', 'MR', 'Ответы', 'Ждали решения', 'Ждали ответа', 'Экран']
         .map(col => <th key={col} scope="col">{col}</th>)}</tr></thead>
         <tbody>{report.groups.map(({ group: name, totals }) => <tr key={name}>
           <th scope="row">{label(group, name)}</th><td>{totals.count}</td><td>{totals.completed}</td>
           <td>{totals.failed + totals.interrupted}</td><td>{totals.approve}</td><td>{totals.reject}</td>
-          <td>{totals.mr}</td><td>{totals.sent}</td><td>{duration(totals.waitMs)}</td><td>{duration(totals.screenMs)}</td>
+          <td>{totals.edit}</td><td>{totals.draft}</td><td>{totals.mr}</td><td>{totals.sent}</td><td>{duration(totals.waitMs)}</td><td>{duration(totals.replyMs)}</td><td>{duration(totals.screenMs)}</td>
         </tr>)}</tbody>
       </table>
     </div> : <p>В этой группе пока нет действий.</p>}

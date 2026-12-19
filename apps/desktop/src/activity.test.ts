@@ -65,6 +65,13 @@ it('rebuilds read-only, deduplicated history and log locations while rejecting c
     for (const patch of patches) {
       first.ledger.log('info', 'activity.record', 'Проверка', { data: { fact: { ...fact as object, ...patch } } });
     }
+    const old=crypto.randomUUID();
+    for (const [kind,channel,key,runId] of [['step','mail','b',old],['wait','inbox','c',old],
+      ['wait','inbox','d',crypto.randomUUID()]] as const) {
+      first.ledger.log('info','activity.record','Старый журнал',{data:{fact:{
+        ...fact as object,key:key.repeat(64),kind,channel,runId,workflowId:'legacy-message',
+      }}});
+    }
     await first.ledger.list();
     await close();
     await rm(join(home, 'state/runtime.db'));

@@ -37,6 +37,8 @@ function JournalOptions({ entries, selected }: { entries: LogSource[]; selected:
 }
 
 function EventRow({ line, inThread }: { line: LogLine; inThread: boolean }) {
+  const fact=line.data?.fact
+  const message=fact && typeof fact==='object' && 'audience' in fact && 'itemId' in fact && typeof fact.itemId==='string' ? fact.itemId : undefined
   const step = line.data?.stepId
   const card = line.data?.itemId ?? line.data?.cardId
   const validStep = typeof step === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(step)
@@ -50,6 +52,7 @@ function EventRow({ line, inThread }: { line: LogLine; inThread: boolean }) {
       {line.run && line.seq && <Remember origin={{ kind: 'log', run: line.run, seq: line.seq, session: line.session }} text={line.msg} />}
       {typeof card === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(card) &&
         <a className="thread-link" href={'#/inbox?item=' + card}>Решение во «Входящих»</a>}
+      {message && <a className="thread-link" href={'#/inbox/messages?item='+encodeURIComponent(message)}>Открыть решение в беседе</a>}
       {line.thread && !inThread && <a className="thread-link" href={'#/logs?thread=' + line.thread}>
         Тред Codex · {line.thread.slice(0, 8)}
       </a>}

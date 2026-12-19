@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
   localFactEligible, type MemoryPreferences, memoryCandidate, memoryCard, memoryDecision, memoryProposal, runId, scopeName, type ExecutionMode,
-  type MemoryCandidate, type MemoryDecision, type MemoryEntry, type MemoryProposal,
+  type MemoryCandidate, type MemoryCard,type MemoryDecision, type MemoryEntry, type MemoryProposal,
 } from '@flow/shared';
 
 type Suggestion = Pick<MemoryCandidate, 'proposal' | 'fileRevision' | 'reason' | 'target'>;
@@ -155,10 +155,11 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       return action;
     }).immediate();
   }
-  function invalidateTarget(decision: Pick<MemoryDecision, 'id' | 'version' | 'digest'>) {
+  function expire(decision: Pick<MemoryDecision, 'id' | 'version' | 'digest'>,source=false) {
     return db.transaction(() => {
-      const { id, version, digest, target, status } = get(decision.id);
-      if (status !== 'pending' || !target || digest !== decision.digest || version !== decision.version)
+      const { id, version, digest, target, status,proposal } = get(decision.id);
+      const allowed=source ? !target && ['message','step','log'].includes(proposal.source.kind):!!target;
+      if (status !== 'pending' || !allowed || digest !== decision.digest || version !== decision.version)
         throw new Error('Changed suggestion');
       db.prepare("UPDATE runtime.memory_candidates SET status='superseded', card=NULL, fingerprint=? WHERE " + key)
         .run(hash([id, 'expired']), owner, mode, id);
@@ -185,5 +186,7 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       AND json_extract(content,'$.owner')=? ORDER BY created_at DESC LIMIT 100`).pluck().all(mode, owner)
       .map(value => memoryProposal.parse(JSON.parse(String(value)).proposal));
   }
-  return { list, get, hasCapacity, propose, diagnostic, decide, invalidateTarget, finish, drafts, approvedAt, approval, verifiesRule };
+  return { list, get, hasCapacity, propose, diagnostic, decide,
+    invalidateTarget:(card:Pick<MemoryDecision,'id'|'version'|'digest'>)=>expire(card),
+    invalidateSource:(card:MemoryCard)=>expire(card,true),finish, drafts, approvedAt, approval, verifiesRule };
 }

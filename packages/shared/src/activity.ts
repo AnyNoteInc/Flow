@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { digest, inputSource, projectName, timeZoneName, workflowKey } from './workflows.ts';
+import { commChannel,digest, inputSource, projectName, timeZoneName, workflowKey } from './workflows.ts';
 import { executionMode } from './execution.ts';
 
 const counter = z.int().nonnegative();
@@ -9,7 +9,7 @@ const who = actor.or(z.literal('all'));
 const group = z.enum(['process', 'repo', 'agent', 'channel']);
 export const actionKind = z.enum([
   'manual', 'chat', 'settings', 'control', 'takeover', 'release', 'approve', 'reject', 'return', 'edit',
-  'completed', 'failed', 'interrupted', 'cancelled', 'step', 'mr', 'draft', 'sent', 'tool', 'screen', 'wait',
+  'completed', 'failed', 'interrupted', 'cancelled', 'step', 'mr', 'draft', 'sent', 'tool', 'screen', 'wait', 'replyWait',
 ]);
 export type ActionKind = z.infer<typeof actionKind>;
 export const activityLabels: Record<ActionKind, string> = {
@@ -18,7 +18,7 @@ export const activityLabels: Record<ActionKind, string> = {
   return: 'Возвращено на доработку', edit: 'Правка во «Входящих»', completed: 'Прогон завершён', failed: 'Ошибка прогона',
   interrupted: 'Прогон прерван', cancelled: 'Прогон отменён', step: 'Шаг процесса', mr: 'Создан MR',
   draft: 'Подготовлен черновик', sent: 'Отправлен ответ', tool: 'Вызов инструмента', screen: 'Работа с экраном',
-  wait: 'Ожидание решения',
+  wait: 'Ожидание решения', replyWait:'Ожидание ответа',
 };
 const dimensions = {
   workflowId: workflowKey.optional(), repo: projectName.optional(),
@@ -28,13 +28,14 @@ const dimensions = {
 // A fixed metadata projection for recovery. Never include messages, snapshot
 // bodies, comments, prompts, thread owners, file paths or approval proofs.
 export const activityFact = z.strictObject({
-  key: digest, at: counter.max(253_402_214_399_999), mode: executionMode,
+  key: digest, audience:digest.optional(), at: counter.max(253_402_214_399_999), mode: executionMode,
   actor, kind: actionKind, duration: counter,
   runId: z.uuid().optional(), stepId: z.uuid().optional(), itemId: z.uuid().optional(), ...dimensions,
 }).refine(row => !row.stepId || !!row.runId)
+  .refine(row=>row.kind!=='sent' || !!row.audience && !!row.itemId && commChannel.safeParse(row.channel).success)
   .refine(row => (row.actor === 'me') ===
     ['manual','chat','settings','control','takeover','release','approve','reject','return','edit'].includes(row.kind))
-  .refine(row => row.duration === 0 || (['wait', 'screen'].includes(row.kind) && row.duration <= row.at));
+  .refine(row => row.duration === 0 || (['wait', 'replyWait', 'screen'].includes(row.kind) && row.duration <= row.at));
 export type ActivityFact = z.infer<typeof activityFact>;
 
 export const activityQuery = z.strictObject({
@@ -43,7 +44,7 @@ export const activityQuery = z.strictObject({
 const totals = z.strictObject({
   count: counter, completed: counter, failed: counter, interrupted: counter, cancelled: counter,
   approve: counter, reject: counter, return: counter, edit: counter, mr: counter, draft: counter, sent: counter,
-  waitMs: counter, screenMs: counter, tokens: z.null(),
+  waitMs: counter, replyMs:counter, screenMs: counter, tokens: z.null(),
 });
 export type ActivityTotals = z.infer<typeof totals>;
 export const activityReport = z.strictObject({

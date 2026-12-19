@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
+import {day,history,projected} from './support/comm-history.mjs';
 import { exerciseComm } from './support/comm.mjs';
 import { prepareMessage,receiveMessage,finishMessage } from './support/comm-workflow.mjs';
 
@@ -67,4 +68,32 @@ test('a notice has a separate bot destination and an unknown receipt never resum
     assert.equal(await app.page.evaluate(async id=>(await window.flow.runs.list()).find(r=>r.id===id).status,run.id),'waiting');
     await app.configure('mattermost',false,false,'notices');
     assert.equal((await finishMessage(app,run)).status,'cancelled');
+  },{engine:true}));
+
+test('a bot receipt stays visible without exposing the workflow of its disconnected source', {timeout:125000},()=>
+  exerciseComm(async({open})=>{
+    const app=await open();
+    await app.configure('mail');await app.configure('mattermost',true,true,'notices');
+    const {id}=await prepareMessage(app,'mail',true);
+    const {run,item}=await receiveMessage(app,id,'mail');
+    await app.decide(item,'approve');
+    assert.equal((await finishMessage(app,run)).status,'completed');
+    const bot=await app.detail(item.id);
+    const audit=await projected(app,bot);
+    assert.deepEqual(audit.runs,[run.id]);
+    await app.configure('mail',false);
+    const clean=await history(app,bot);
+    assert.deepEqual(clean.runs,[]);
+    assert.equal(JSON.stringify(clean).includes(run.id),false);
+    const facts=await app.page.evaluate(date=>window.flow.activity.day({date,who:'all'}),day());
+    const own=facts.items.filter(e=>e.itemId===item.id);
+    assert.equal(own.filter(e=>e.kind==='sent').length,1);
+    assert.ok(own.every(e=>!e.runId && !e.workflowId && !e.repo));
+    for (const {session,seq} of own.map(e=>e.log)) {
+      const lines=await app.page.evaluate(q=>window.flow.logs.query(q),{source:session,seq});
+      assert.equal(lines.length,1);
+      assert.equal(JSON.stringify(lines).includes(run.id),false);
+      assert.equal(JSON.stringify(lines).includes(id),false);
+    }
+    assert.equal(JSON.stringify(facts).includes(run.id),false);
   },{engine:true}));

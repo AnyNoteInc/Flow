@@ -133,7 +133,7 @@ export function logFiles(home: string, session: string, maxBytes: number, redact
     }
   }
 
-  async function query(input: LogQuery): Promise<LogLine[]> {
+  async function query(input: LogQuery, allow?:(line:LogLine)=>boolean): Promise<LogLine[]> {
     const filter = logQuery.parse(input);
     const rows: LogLine[] = [];
     const needle = filter.text?.toLowerCase();
@@ -147,6 +147,7 @@ export function logFiles(home: string, session: string, maxBytes: number, redact
     for (const file of await segments(home, kind, all ? undefined : id)) {
       for await (const line of read(file, needle)) {
         const key = line.session + ':' + line.seq;
+        if (allow && !allow(line)) continue;
         if (seek) {
           if (key === seek) seek = undefined;
           continue;

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { MessageHistory } from './comm-history'
 import { FollowMessage } from './comm-watch'
 import type {WatchData} from './watch-data'
 import { ChannelControl } from './comm-controls'
@@ -101,6 +102,7 @@ function MessageDecision({ item, generation, allowReply, watches }: {watches?: W
         <p>{when(item.receipt.at)} · {destination(item.receipt.target)}</p>
         <details><summary>Квитанция</summary><p>Операция · {item.receipt.operation}</p><p>Сообщение · {item.receipt.message}</p></details>
       </div></section>}
+    <MessageHistory item={item} watches={watches} generation={generation}/>
     <ReplyLater item={item} generation={generation} disabled={busy || dirty}/>
     {item.status === 'rejected' && <p>Решение сохранено. Сообщение не отправлено.</p>}
     {error && <p role="alert">Решение не применено. Сверьте актуальную версию и доступ.</p>}

@@ -194,7 +194,7 @@ export const runSummary = z.strictObject({
   id: runId, workflowId, version: graphRevision.optional(), retryOf: runId.optional(), priority: runPriority, status: runStatus, event: processEvent,
   createdAt: timestamp, startedAt: timestamp.nullable(), finishedAt: timestamp.nullable(),
 }).refine(run => ['sentry-fix', 'engine-check'].includes(run.workflowId) === (run.version === undefined));
-export const runDetail = runSummary.safeExtend({ controlRevision: z.int().nonnegative(), steps: z.array(runStep).max(100), delivery: delivery.optional() });
+export const runDetail = runSummary.safeExtend({ conversationId:runId.optional(), controlRevision: z.int().nonnegative(), steps: z.array(runStep).max(100), delivery: delivery.optional() });
 export type ProcessEvent = z.infer<typeof processEvent>;
 export type RunStatus = z.infer<typeof runStatus>;
 export type WorkflowId = z.infer<typeof workflowId>;

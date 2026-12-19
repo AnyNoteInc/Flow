@@ -1,3 +1,4 @@
+import { conversationHistory } from './comm-history.js';
 import { messageEvents, type MessageRoutes } from './comm-events.js';
 import { communicationPolicy } from './comm-policy.js';
 import { communicationOutbox } from './comm-outbox.js';
@@ -98,7 +99,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     item.digest = commHash(snapshot(item));
     return item;
   }
-  function set(row: Thread, state: State, now: number) {
+  function set(row: Thread, state: State, now: number, generated=false) {
     const updated = db.prepare(`UPDATE runtime.threads SET comm_version=comm_version+1, comm_state=?, updated_at=?
       WHERE ${owned} AND id=? AND comm_version=?`).run(JSON.stringify(state), now, owner, mode, row.id, row.comm_version);
     if (!updated.changes) throw new Error('Stale conversation');
@@ -110,6 +111,14 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       content=excluded.content WHERE inbox_items.mode=excluded.mode AND json_extract(inbox_items.content,'$.kind')='comm'
       AND json_extract(inbox_items.content,'$.owner')=?`).run(row.id,mode,status,now,current.version,content,owner);
     if (saved.changes !== 1) throw new Error('Conflicting inbox item');
+    if (needsReply(current.status) && (!row.comm_state || !needsReply(JSON.parse(row.comm_state).status))) {
+      db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'system','comm.pending',?,?)")
+        .run(now,current.id,JSON.stringify([current.version,current.digest]));
+    }
+    if (generated && current.status==='draft') {
+      db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'system','comm.draft',?,?)")
+        .run(now,current.id,JSON.stringify([current.version,current.digest,current.runId??null]));
+    }
   }
   function current(key: Key) {
     const source = 'comm:' + commHash([owner, mode, commChannel.parse(key.channel), referenceName.parse(key.connection)]);
@@ -230,7 +239,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
           item.target.channel==='mattermost' && item.target.sender==='bot') throw new Error('Invalid follow-up');
       if (['manual','draft','review','failed'].includes(item.status)) return item;
       if (!['info','sent','rejected'].includes(item.status)) throw new Error('Reply unavailable');
-      set(row,draft ? {status:'draft',draft:commText.parse(draft)}:{status:'manual'},now);
+      set(row,draft ? {status:'draft',draft:commText.parse(draft)}:{status:'manual'},now,true);
       db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,'comm.follow',?,?)")
         .run(now,actor,item.id,JSON.stringify([item.version,item.digest]));
       return read(thread(item.id));
@@ -323,7 +332,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       const id = put(post,true,now);
       if (!id) throw new Error('Duplicate request');
       db.prepare('INSERT INTO runtime.comm_origins(thread_id,run_id,step) VALUES(?,?,?)').run(id,run,step);
-      set(thread(id), { status: 'draft', draft, runId: run },now);
+      set(thread(id), { status: 'draft', draft, runId: run },now,true);
       return read(thread(id));
     }).immediate();
   }
@@ -365,7 +374,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       const row = thread(id);
       const permission = access(read(row).target);
       if (!permission.enabled || !permission.allowReply) throw new Error('Read only');
-      set(row,{status:'draft',draft,runId:run},now);
+      set(row,{status:'draft',draft,runId:run},now,true);
       const item = read(thread(id));
       db.prepare(`INSERT INTO runtime.comm_steps(step_id,run_id,node_id,execution_id,graph_digest,event_id,thread_id,snapshot,created_at)
         VALUES(?,?,?,?,?,?,?,?,?)`).run(step,run,node,execution,binding.graph_digest,event,id,item.source,now);
@@ -412,7 +421,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       const row = thread(before.id);
       const latest = read(row);
       if (latest.status !== 'analyzing' || latest.digest !== before.digest || !access(latest.target).enabled) return false;
-      set(row, { status: analysis.group, draft: analysis.draft, analysis }, now);
+      set(row, { status: analysis.group, draft: analysis.draft, analysis }, now,true);
       return true;
     }).immediate();
   }
@@ -443,6 +452,25 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       echo: (post, now) => { put(commPost.parse(post), false, now); },
     });
   return {
+    history(id:string) {
+      const item=read(thread(id));
+      if (!access(item.target).enabled) throw new Error('No access');
+      return conversationHistory(db,mode,owner,id);
+    },
+    editProof(id:string,decision:string) {
+      const current=read(thread(id));
+      const grant=access(current.target);
+      if (!grant.enabled || current.status==='removed' || current.service) return false;
+      const row=db.prepare<[string,string],{snapshot:string;digest:string}>(`SELECT snapshot,digest FROM runtime.approvals
+          WHERE item_id=? AND id=? AND decision='edit' AND actor='user'`).get(id,runId.parse(decision));
+      if (!row) return false;
+      const data=JSON.parse(row.snapshot);
+      if (commHash(data)!==row.digest || data[0]!==owner || data[1]!==mode || data[2]!==grant.revision ||
+          data[3]?.id!==current.id) return false;
+      // An outbound echo does not invalidate the preceding correction.
+      const incoming=(posts:CommPost[])=>commHash(posts.filter(p=>!p.self));
+      return incoming(data[3].posts)===incoming(current.posts);
+    },
     receive,followUp,stepDraft,stepFor,expireSteps,events, outbox, policy, wake, access, registered, suggest, synced, lastSync: (key: Key) => current(key).at, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
   };
 }

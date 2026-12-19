@@ -54,3 +54,30 @@ test('a rejected decision starts no watch, cancelling releases it and a lost wai
       await checkStorage(home);
     }
   },{engine:true}));
+
+test('cancelling a message run and revoking its grant hides the run, session events and step suggestions',
+  {timeout:130000},()=>exerciseComm(async({open,home})=>{
+    const app=await open(),{page,session}=app;
+    await app.configure('mail');
+    const {id}=await prepareMessage(app,'mail',false,{},120);
+    const {run,item}=await receiveMessage(app,id,'mail');
+    await app.decide(item,'approve');
+    await waiting(app,run.id);
+    const paused=await status(page,run.id);
+    const step=paused.steps.find(s=>s.kind==='communicate');
+    const proposal={...session,origin:{kind:'step',run:run.id,step:step.id},text:step.summary};
+    assert.equal(await page.evaluate(s=>window.flow.memory.suggest(s),proposal),'pending');
+    const [card]=await page.evaluate(s=>window.flow.inbox.memory(s),session);
+    await page.evaluate(q=>window.flow.runs.control(q),{kind:'cancel',runId:run.id,revision:paused.controlRevision});
+    assert.equal((await finishMessage(app,run)).status,'cancelled');
+    await app.configure('mail',false);
+    await assert.rejects(page.evaluate(s=>window.flow.inbox.decideMemory(s),{...session,input:{...ref(card),decision:'approve'}}));
+    assert.deepEqual(await page.evaluate(s=>window.flow.inbox.memory(s),session),[]);
+    assert.deepEqual(await page.evaluate(run=>window.flow.logs.query({source:'all',run}),run.id),[]);
+    assert.equal(JSON.stringify(await page.evaluate(()=>window.flow.logs.query({source:'all'}))).includes(run.id),false);
+    const archive=await page.evaluate(()=>window.flow.logs.exportForSupport('current'));
+    const {gunzipSync}=await import('node:zlib');
+    const {readFile}=await import('node:fs/promises');
+    const {join}=await import('node:path');
+    assert.equal(gunzipSync(await readFile(join(home,archive))).includes(run.id),false);
+  },{engine:true}));

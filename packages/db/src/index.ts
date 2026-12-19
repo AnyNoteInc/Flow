@@ -29,6 +29,8 @@ import { routingStore } from './routing.js';
 import { activityStore } from './activity.js';
 import { logIndex } from './log-index.js';
 import { createRunStore } from './runs.js';
+export { audiences } from './comm-history.js';
+export type { RunAccess } from './overview.js';
 export type { MessageRoutes, MessageNotice } from './comm-events.js';
 export type { RunOrigin, RunStore } from './runs.js';
 import { settings } from './schema.js';

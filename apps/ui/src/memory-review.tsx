@@ -23,7 +23,7 @@ export function useMemoryCards(generation?: number) {
         if (current === serial) set({ generation: session, cards, drafts })
       }, () => { if (current === serial) set({ generation: session, cards: [], drafts: [], error: true }) })
     }
-    const off = [api.on('memory.changed', refresh), api.on('settings.accessChanged', refresh)]
+    const off = [api.on('memory.changed', refresh), api.on('comms.changed',refresh),api.on('comms.status',refresh), api.on('settings.accessChanged', refresh)]
     refresh()
     return () => { serial++; off.forEach(stop => stop()) }
   }, [generation])
@@ -88,7 +88,8 @@ export function MemoryReview({ card, generation, onResult }: {
     </div>
     <p className="decision-hint">{source.external !== 'no' && 'Требуется личная проверка. '}
       {proposal.by === 'engine' ? 'Предложила локальная проверка' : proposal.by === 'user' ? 'Предложили вы' : 'Предложил агент ' + proposal.by}
-      {' · '}{(['step', 'log', 'run'].includes(source.kind) || (source.kind === 'chat' && !['manual', 'personal'].includes(source.id))) ?
+      {' · '}{source.kind==='message'? <a href={'#/inbox/messages?item='+source.id}>Правка ответа в беседе</a> :
+        (['step', 'log', 'run'].includes(source.kind) || (source.kind === 'chat' && !['manual', 'personal'].includes(source.id))) ?
         <a href={'#/processes?run=' + source.id + (source.step ? '&step=' + source.step : source.seq ? '&tab=log' : '')}>Прогон {source.id.slice(0, 8)}</a> :
         source.kind === 'cleanup' ? 'Проверка заметок' : source.kind === 'mail' ? 'Учебная почта' : source.id === 'personal' ? 'Память Codex' : source.id === 'manual' ? 'Вручную' : 'Источник · ' + source.id}</p>
     {error && <p role="alert">Проверьте текст заметки и версию файла. Изменение не подтверждено.</p>}

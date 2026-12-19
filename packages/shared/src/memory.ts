@@ -15,13 +15,15 @@ const safe = (value: string) => !credentialLiteral(value) && !/[<>\p{Cc}\p{Cf}\p
   ![...decodeEscapes(value).matchAll(/([\w-]+)["']?\s*[:=]/g)].some(([, key]) => sensitiveKey.test(key!));
 export const memoryText = z.string().min(1).max(1200).refine(value => value.trim() === value && safe(value));
 export const memorySource = z.strictObject({
-  kind: z.enum(['run', 'step', 'inbox', 'chat', 'log', 'file', 'mail', 'cleanup']),
+  kind: z.enum(['run', 'step', 'inbox', 'chat', 'log', 'file', 'mail', 'message', 'cleanup']),
   id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$/).refine(safe),
   external: z.enum(['yes', 'no', 'unknown']),
-  step: z.uuid().optional(), session: z.uuid().optional(), seq: z.int().positive().optional(),
+  decision:z.uuid().optional(), step: z.uuid().optional(), session: z.uuid().optional(), seq: z.int().positive().optional(),
   repo: workflowKey.optional(),
   internal: z.boolean(),
-}).refine(value => !value.internal || !!value.repo);
+}).refine(value => !value.internal || !!value.repo)
+  .refine(value=>value.kind==='message' ? !!value.decision && z.uuid().safeParse(value.id).success &&
+    value.external==='yes' && !value.internal && !value.repo && !value.step && !value.session && !value.seq : !value.decision);
 export const memoryProposal = z.strictObject({
   scope: memoryScope, source: memorySource, by: workflowKey,
   category: z.enum(['fact', 'lesson', 'preference']), text: memoryText,
@@ -99,6 +101,7 @@ const origin = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('codex') }),
   z.strictObject({ kind: z.literal('chat'), run: z.uuid() }),
   z.strictObject({ kind: z.literal('manual'), scope: memoryScope }),
+  z.strictObject({ kind:z.literal('message'),id:z.uuid(),decision:z.uuid(),version:z.int().positive(),digest }),
   z.strictObject({ kind: z.literal('step'), run: z.uuid(), step: z.uuid() }),
   z.strictObject({ kind: z.literal('log'), run: z.uuid(), session: z.uuid(), seq: z.int().positive() }),
 ]);

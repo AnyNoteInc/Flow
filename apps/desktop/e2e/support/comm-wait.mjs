@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {prepareMessage,receiveMessage,finishMessage} from './comm-workflow.mjs';
 import {until} from './workflow.mjs';
+import {history,totals} from './comm-history.mjs';
 import {checkStorage} from './check-storage.mjs';
 
 export const channels=['mattermost','mail','telegram'];
@@ -67,6 +68,14 @@ export async function waitScenario({open,home},outcome) {
     assert.ok(result.steps.every(s=>s.status==='completed'));
     const latest=await app.detail(item.id);
     assert.equal(latest.posts.filter(p=>p.self).length,1);
+    assert.equal(result.conversationId,item.id);
+    const audit=await history(app,latest);
+    assert.deepEqual(audit.runs,[run.id]);
+    assert.equal(audit.entries.filter(e=>e.kind==='sent').length,1);
+    const {groups}=await totals(app);
+    const metrics=groups.find(g=>g.group===channel).totals;
+    assert.equal(metrics.sent,1);
+    if (outcome==='timeout') assert.ok(metrics.replyMs>0);
     const [hit,...rest]=(await hits(app)).filter(h=>h.runId===run.id);
     assert.ok(hit);
     assert.equal(rest.length,0);
@@ -91,7 +100,14 @@ export async function waitScenario({open,home},outcome) {
     if (outcome==='reply') {
       await page.evaluate(id=>{location.hash='#/processes?run='+id;},run.id);
       await page.locator('.run-detail').getByText(/Ответ доступен в исходной беседе/).waitFor();
+      const first=result.steps.at(-1);
+      const lines=()=>page.evaluate(run=>window.flow.logs.query({source:'all',run}),run.id);
+      assert.ok((await lines()).length>0);
       await app.configure(channel,false);
+      assert.deepEqual(await lines(),[]);
+      assert.equal((await page.evaluate(()=>window.flow.logs.list({kind:'run'}))).some(r=>r.id===run.id),false);
+      await assert.rejects(page.evaluate(q=>window.flow.memory.suggest(q),{...session,
+        origin:{kind:'step',run:run.id,step:first.id},text:first.summary}));
       await page.getByRole('heading',{name:'Прогон недоступен'}).waitFor();
       await assert.rejects(status(page,run.id));
       assert.equal((await page.evaluate(async id=>(await window.flow.runs.list()).some(r=>r.id===id),run.id)),false);

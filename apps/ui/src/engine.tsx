@@ -172,7 +172,7 @@ export function Processes({ conversations,replay, selected, log, step: target }:
         </header>
         <p>{({ sentry: 'Sentry', jira: 'Jira', gitlab: 'GitLab', manual: 'Вручную', schedule: 'По расписанию', chat: 'Из чата',
           watch: 'Наблюдение', mail: 'Почта', telegram: 'Telegram', mattermost: 'Mattermost' })[detail.event.source]} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
-        {conversations.rows.filter(row=>row.runId===detail.id).map(row=><div key={row.id}>
+        {conversations.rows.filter(row=>row.runId===detail.id || row.id===detail.conversationId).map(row=><div key={row.id}>
           <a className="run-link" href={commHref(row.id)}>Открыть беседу · {row.subject}</a>
           <FollowMessage row={row} data={conversations.watches}/>
         </div>)}

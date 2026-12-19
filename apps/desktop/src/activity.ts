@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { retainedActivity, type RetainedActivity, type Storage } from '@flow/db';
-import { activityLabels, type LogLine, type ScreenView } from '@flow/shared';
+import { activityFact, commChannel, inputSource, activityLabels, type LogLine, type ScreenView } from '@flow/shared';
 import type { SessionLogger } from '@flow/logging';
 import type { Handlers } from './gateway';
 
@@ -29,7 +29,7 @@ export function screenClock(record: Storage['activity']['record'], now = Date.no
   };
 }
 
-export function activityService(db: Storage, logs: SessionLogger, changed: () => void) {
+export function activityService(db: Storage, logs: SessionLogger, changed: () => void, access:()=>string[]=()=>[]) {
   const store = db.activity;
   const writing = new Set<string>();
   const screen = screenClock(store.record);
@@ -61,26 +61,37 @@ export function activityService(db: Storage, logs: SessionLogger, changed: () =>
   const handlers: Handlers = {
     'activity.query': input => {
       if (timer) sync();
-      return store.query(input);
+      return store.query(input,access());
     },
     'activity.day': async input => {
       if (timer) sync();
       const sessions = new Set((await logs.list()).map(item => item.id));
-      return store.day(input, sessions);
+      return store.day(input, sessions,access());
     },
   };
   return {
     handlers, schedule,
     async start() {
       const history: RetainedActivity[] = [];
+      const hiddenRuns=new Set<string>(),knownRuns=new Set<string>();
       try {
         if (!store.recovered()) {
           await logs.visit(line => {
-            const item = retainedActivity(line, db.runs.mode);
+            if (line.event==='run.progress' && line.run) hiddenRuns.add(line.run);
+            if (line.event!=='activity.record') return;
+            const fact=activityFact.safeParse(line.data?.fact);
+            if (fact.success && fact.data.runId && commChannel.safeParse(fact.data.channel).success)
+              hiddenRuns.add(fact.data.runId);
+            const item=retainedActivity(line,db.runs.mode);
+            if (item?.fact.runId && inputSource.safeParse(item.fact.channel).success && !item.fact.audience)
+              knownRuns.add(item.fact.runId);
             if (item) history.push(item);
           });
         }
-        sync(history, true);
+        // Older releases recorded conversation waits as ordinary Inbox
+        // events. Reconstruct provenance before accepting those log rows.
+        sync(history.filter(({fact})=>!fact.runId || !!fact.audience ||
+          (knownRuns.has(fact.runId) && !hiddenRuns.has(fact.runId))),true);
         store.markRecovered();
       } catch {
         // Recovery is best-effort. Local workflows, Inbox and storage must

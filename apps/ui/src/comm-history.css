@@ -1,0 +1,15 @@
+.comm-history { color:var(--secondary); font:var(--body-medium); min-width:0; overflow-wrap:anywhere; }
+.comm-history summary { cursor:pointer; color:var(--accent-text); padding-block:10px; font:var(--label-large); }
+.comm-history > summary svg { vertical-align:middle; margin-right:8px; }
+.comm-history nav, .comm-history li { display:flex; align-items:center; flex-wrap:wrap; gap:6px 16px; padding-block:8px; }
+.comm-history nav a { display:inline-flex; align-items:center; gap:4px; }
+.comm-history ul { list-style:none; margin:4px 0; padding:0; }
+.comm-history li { border-block-start:1px solid var(--border); }
+.comm-history li details { width:100%; font:var(--body-small); }
+.comm-history li summary { padding-block:4px; }
+.comm-history li strong,.comm-lesson label { color:var(--text); font:var(--label-large); }
+.comm-history a { color:var(--accent-text); text-decoration:underline; text-underline-offset:3px; }
+.comm-lesson { border-radius:var(--radius-medium); padding:4px 16px; background:var(--fill); }
+.comm-lesson label { display:grid; gap:8px; }
+.comm-lesson textarea { width:100%; box-sizing:border-box; font:var(--body-medium); resize:vertical; }
+.comm-lesson p { margin-block:10px; }

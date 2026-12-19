@@ -143,6 +143,15 @@ export const commCode = z.strictObject({ project: workflowKey, revision: version
   citation, explanation: commText.max(800) });
 export type CommCode = z.infer<typeof commCode>;
 export const commPreview = z.strictObject({ text: commText, links: z.array(commLink).max(8) });
+export const commHistoryEntry=z.strictObject({
+  key:digest,at:stamp,actor:z.enum(['user','system']),
+  kind:z.enum(['draft','edit','approve','reject','sent','later','resume']),
+  version,digest,decision:id.optional(),operation:id.optional(),runId:id.optional(),
+  log:z.strictObject({session:id,seq:version}).optional(),
+});
+export type CommHistoryEntry=z.infer<typeof commHistoryEntry>;
+export const commHistory=z.strictObject({entries:z.array(commHistoryEntry).max(100),runs:z.array(id).max(50)});
+export type CommHistory=z.infer<typeof commHistory>;
 export const commView = commDetail.safeExtend({ sampleReply:z.literal(true).optional(),retryAt: stamp.optional(),
   links: z.array(commLink).max(8).optional(), codeAvailable: z.boolean().optional() });
 export type CommView = z.infer<typeof commView>;
@@ -158,6 +167,7 @@ export const commSchedule = z.strictObject({
 });
 export type CommSchedule = z.infer<typeof commSchedule>;
 export const commRequests = {
+  'comms.history': {args:z.tuple([z.strictObject({...identity,...commRef.shape})]),result:commHistory},
   'inbox.continueWatch': { args:z.tuple([z.strictObject({...identity,notice:commRef})]),result:id },
   'comms.sampleReply': { args: z.tuple([z.strictObject({...identity,...commRef.shape})]), result: z.null() },
   'inbox.replyToWatch': { args:z.tuple([z.strictObject({...identity,notice:commRef,item:commRef})]),result:id },

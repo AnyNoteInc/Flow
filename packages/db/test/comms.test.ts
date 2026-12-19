@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { commThreadKey, messageWatch } from '@flow/shared';
 import type { CommBatch, CommPost, CommDetail } from '@flow/shared';
-import { openStorage, type Storage } from '../src/index.js';
+import { audiences, openStorage, type Storage } from '../src/index.js';
 
 const owner = 'a'.repeat(64);
 const other = 'b'.repeat(64);
@@ -493,4 +493,103 @@ it('retains a legacy random thread ID and skips only the baseline after resettin
   expect(db.watches.observeMessage(owner,next,3000,()=> 'match')).toHaveLength(1);
   expect(db.watches.observeMessage(owner,next,3000,()=> 'match')).toEqual([]);
   expect(db.watches.hits(owner)[0]).toMatchObject({watchId:watch.id,eventId:next});
+});
+
+it('counts a delivery only from its matching receipt and keeps the decision history scoped after recalculation',async()=>{
+  const {store,initial}=await prepared();
+  const marker='Проверю конфиденциальное сообщение в понедельник.';
+  const edited=store.decide({...ref(initial),decision:'edit',text:marker},allowed);
+  const queued=store.decide({...ref(edited),decision:'approve'},allowed);
+  const operation=queued.operation!;
+  store.outbox.claim(operation,()=>true);
+  store.outbox.settle(operation,'unknown');
+  const scope=audiences('replay',[{owner,...store.access(key)}]);
+  const date=new Date().toISOString().slice(0,10);
+  const query={from:date,to:date,who:'all',groupBy:'channel'} as const;
+  const day={date,who:'all'} as const;
+  db.activity.refresh('UTC');
+  expect(db.activity.query(query,scope).totals).toMatchObject({draft:1,edit:1,approve:1,sent:0});
+  const receipt={operation,digest:edited.digest,target:post.target,message:'confirmed',at:Date.now()};
+  store.outbox.settle(operation,receipt);
+  for (const full of [false,true,true]) {
+    db.activity.refresh('UTC',[],full);
+    const data=db.activity.query(query,scope);
+    expect(data.groups.find(g=>g.group==='mattermost')?.totals).toMatchObject({draft:1,edit:1,approve:1,sent:1});
+    expect(db.activity.day(day,undefined,scope).items.filter(e=>e.kind==='sent')).toMatchObject([{itemId:initial.id}]);
+    const history=store.history(initial.id);
+    expect(history.entries).toHaveLength(4);
+    const edit=history.entries.find(e=>e.kind==='edit')!;
+    expect(edit).toMatchObject({actor:'user',digest:initial.digest,version:initial.version});
+    expect(store.editProof(initial.id,edit.decision!)).toBe(true);
+    expect(store.editProof(initial.id,randomUUID())).toBe(false);
+    expect(history.entries.find(e=>e.kind==='sent')).toMatchObject({operation,digest:edited.digest});
+    expect(JSON.stringify([history,data,db.activity.unlinked()])).not.toContain(marker);
+  }
+  for (const grants of [[],audiences('replay',[{owner:other,...store.access(key)}]),audiences('live',[{owner,...store.access(key)}])]) {
+    expect(db.activity.query(query,grants).totals.sent).toBe(0);
+    expect(db.activity.day(day,undefined,grants).items.some(e=>e.itemId===initial.id)).toBe(false);
+  }
+  expect(()=>db.comms(other).history(initial.id)).toThrow();
+  store.configure({...store.access(key),enabled:false,allowReply:false});
+  expect(()=>store.history(initial.id)).toThrow();
+});
+
+it('starts a new human decision clock after a reminder without counting the intervening wait twice',async()=>{
+  const store=await start();
+  const minute=60000;
+  const from=Date.parse('2026-12-18T10:00:00Z');
+  store.configure({...store.access(key),enabled:true,allowReply:true});
+  store.ingest(packet(0),from);
+  const [id]=store.ingest(packet(1,post),from);
+  store.analyzed(store.get(id!),{group:'draft',urgent:false,reason:'Вопрос',draft:'Когда?'},from);
+  const item=store.get(id!);
+  const {operation}=store.decide({...ref(item),decision:'approve'},allowed,from+minute);
+  store.outbox.claim(operation!,()=>true,from+minute);
+  const sent=store.outbox.settle(operation!,{operation:operation!,digest:item.digest,target:post.target,
+    message:'reply',at:from+minute},from+minute);
+  const reminder=store.followUp(sent,'Напомню о вопросе.',from+30*minute,'system');
+  store.decide({...ref(reminder),decision:'reject'},allowed,from+31*minute);
+  const scope=audiences('replay',[{owner,...store.access(key)}]);
+  db.activity.refresh('UTC');
+  const day='2026-12-18';
+  expect(db.activity.query({from:day,to:day,who:'all'},scope).totals).toMatchObject({waitMs:2*minute,draft:2,sent:1});
+});
+
+it('removes pre-scope message facts while upgrading an existing intermediate profile',async()=>{
+  const prior=join(home,'older');
+  cpSync(migrations,prior,{recursive:true});
+  const path=join(prior,'runtime/meta/_journal.json');
+  const journal=JSON.parse(readFileSync(path,'utf8'));
+  journal.entries=journal.entries.slice(0,33);
+  writeFileSync(path,JSON.stringify(journal));
+  await start(prior);
+  const old=file(),day='2026-12-18',at=Date.parse(day);
+  const stale={kind:'draft',mode:'replay',key:'d'.repeat(64),actor:'agents',at,duration:0,channel:'mail',
+    workflowId:'private',runId:randomUUID(),stepId:randomUUID()};
+  old.prepare('INSERT INTO activity_events(mode,event_key,ts,day,hour,actor,body,historical) VALUES(?,?,?,?,?,?,?,0)')
+    .run(stale.mode,stale.key,at,day,0,stale.actor,JSON.stringify(stale));
+  old.close();
+  await start();
+  db.activity.refresh('UTC',[],true);
+  expect(db.activity.query({from:day,to:day,who:'all'}).totals.count).toBe(0);
+  expect(db.activity.day({date:day,who:'all'}).items).toEqual([]);
+});
+
+it('reconciles a damaged receipt on full rebuild even if the retained log still claims delivery',async()=>{
+  const {store,initial}=await prepared();
+  const {operation}=store.decide({...ref(initial),decision:'approve'},allowed);
+  store.outbox.claim(operation!,()=>true);
+  store.outbox.settle(operation!,{operation:operation!,digest:initial.digest,target:post.target,message:'ack',at:Date.now()});
+  const scope=audiences('replay',[{owner,...store.access(key)}]);
+  const date=new Date().toISOString().slice(0,10);
+  const query={from:date,to:date,who:'all'} as const;
+  db.activity.refresh('UTC');
+  expect(db.activity.query(query,scope).totals.sent).toBe(1);
+  const fact=db.activity.unlinked().find(fact=>fact.kind==='sent')!;
+  const raw=file();
+  try {raw.prepare("UPDATE comm_outbox SET receipt=json_set(receipt,'$.digest',?) WHERE operation=?")
+    .run('f'.repeat(64),operation);} finally {raw.close();}
+  expect(store.history(initial.id).entries.some(entry=>entry.kind==='sent')).toBe(false);
+  db.activity.refresh('UTC',[{fact,seq:1,session:randomUUID()}],true);
+  expect(db.activity.query(query,scope).totals.sent).toBe(0);
 });
