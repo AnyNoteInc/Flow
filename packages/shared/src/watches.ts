@@ -31,16 +31,17 @@ export const watchAction = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('notify') }),
   z.strictObject({ kind: z.literal('suggest') }),
   z.strictObject({ kind: z.literal('draft') }),
+  z.strictObject({ kind:z.literal('escalate') }),
   z.strictObject({ kind: z.literal('run'), id: editableWorkflowId, version: graphRevision }),
 ]);
 export const watchInput = z.strictObject({
   source: watchChannels, target: referenceName, project: projectName, condition: watchCondition,
-  repeat: z.boolean(), expiresAt: time.optional(), action: watchAction, onExpiry: z.enum(['notify', 'draft']),
+  repeat: z.boolean(), expiresAt: time.optional(), action: watchAction, onExpiry: z.enum(['notify', 'draft','escalate']),
 }).refine(input => watchSource(input.condition.event) === input.source &&
   (!commChannel.safeParse(input.source).success || (input.project==='messages' && z.uuid().safeParse(input.target).success)));
 export const watchPatch = z.strictObject({
   revision, condition: watchCondition.optional(), action: watchAction.optional(), repeat: z.boolean().optional(),
-  expiresAt: time.optional(), onExpiry: z.enum(['notify', 'draft']).optional(),
+  expiresAt: time.optional(), onExpiry: z.enum(['notify', 'draft','escalate']).optional(),
 }).refine(input => Object.values(input).filter(value => value !== undefined).length > 1);
 export const watchRef = z.strictObject({ id: z.uuid(), revision });
 const creator = z.enum(['user', 'agent', 'process']);
@@ -52,7 +53,7 @@ export const watchView = watchDefinition.safeExtend({
   checkedAt: time.nullable(), error: z.enum(['denied', 'unavailable', 'check']).nullable(),
 });
 export const watchHit = z.strictObject({
-  id: z.uuid(), watchId: z.uuid(), revision, eventId: z.uuid().optional(), runId: z.uuid().optional(),
+  id: z.uuid(), watchId: z.uuid(), revision, messageDigest:digest.optional(),accessRevision:revision.optional(),eventId: z.uuid().optional(), runId: z.uuid().optional(),
   source: watchChannels, project: projectName, target: referenceName, creator, expired: z.boolean(),
   at: time, action: watchAction, summary: plainInstruction.max(500),
 });
@@ -73,7 +74,8 @@ export type WatchVerdict = z.infer<typeof watchVerdict>;
 export type WatchAction = z.infer<typeof watchAction>;
 
 export const watchTools = {
-  watch_create: watchInput,
+  watch_create: z.strictObject(watchInput.shape).refine(input=>watchSource(input.condition.event)===input.source &&
+    (!commChannel.safeParse(input.source).success || input.project==='messages')),
   watch_list: z.strictObject({ source: watchChannels.optional(), target: referenceName.optional(), limit: z.int().min(1).max(50).optional() }),
   watch_get: watchRef.pick({ id: true }),
   watch_update: z.strictObject({ id: z.uuid(), patch: watchPatch }),

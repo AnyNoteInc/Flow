@@ -10,7 +10,7 @@ import { createWatcher, type WatchOptions } from '@flow/watch';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { commChannel,sourceKind,standardLimits,type CommChannel,type WatchHit } from '@flow/shared';
-import type { EventChannel, FlowEvents, WatchDefinition, WatchInput } from '@flow/shared';
+import type { EventChannel, FlowEvents, WatchInput } from '@flow/shared';
 import type { Handlers } from './gateway';
 
 export interface WatchAccount {
@@ -21,7 +21,7 @@ type Publish = <E extends EventChannel>(channel: E, payload: FlowEvents[E]) => v
 
 // TODO(open-question-5, open-question-7): replace the local object catalogue
 // with per-connection access checks before enabling any real source.
-function available(item: WatchDefinition) {
+function available(item: WatchInput) {
   if (item.project !== 'billing') return false;
   switch (item.source) {
     case 'jira': return item.target === (item.condition.event === 'jql.added' ? 'billing-open' : 'PAY-241');
@@ -38,7 +38,7 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
     return owner;
   }
   let replies: ReplyWaits | undefined = undefined;
-  function permitted(owner:string,item:WatchDefinition) {
+  function permitted(owner:string,item:WatchInput) {
     const tracker=sourceKind.safeParse(item.source);
     if (tracker.success) return !!available(item) && db.access.enabled(tracker.data);
     try {
@@ -54,6 +54,7 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
       if (!permitted(owner,item) || owner!==account.owner() || redactor.containsSecret(hit.summary)) return false;
       const store=db.comms(owner);
       const event=hit.eventId && store.events.read(hit.eventId);
+      if (!hit.accessRevision || store.access(store.get(hit.target).target).revision!==hit.accessRevision) return false;
       return hit.expired || !!event && event.thread===item.target && event.revision===store.access(event.post.target).revision;
     } catch { return false; }
   }
@@ -77,21 +78,70 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
 
   function linked(id: string, input: WatchInput) {
     const { event } = db.runs.get(id);
+    if (commChannel.safeParse(input.source).success) {
+      const owner=account.owner();
+      if (!owner) throw new Error('Inactive');
+      const store=db.comms(owner);
+      if (store.stepFor(id)?.id!==input.target && store.events.read(event.externalId??'')?.thread!==input.target)
+        throw new Error('Unrelated conversation');
+      return;
+    }
     if (event.source !== 'sentry' || event.project !== input.project ||
         !((input.source === 'jira' && event.issue?.shortId === input.target) ||
           (input.source === 'sentry' && event.issue?.externalId === input.target))) throw new Error('Unrelated run');
   }
 
-  const decide = watchDecisions(db, catalog, deploy, account.owner, start,visible);
+  function fresh(owner:string,hit:WatchHit) {
+    if (!visible(owner,hit)) return false;
+    if (!commChannel.safeParse(hit.source).success) return true;
+    const watch=db.watches.get(owner,hit.watchId);
+    const current=db.comms(owner).get(hit.target);
+    return hit.messageDigest===current.digest && (watch.status==='waiting' ?
+      watch.repeat && watch.revision===hit.revision && Date.parse(watch.expiresAt)>Date.now() :
+      watch.status===(hit.expired?'expired':'triggered') && watch.revision===hit.revision+1);
+  }
+  const decide = watchDecisions(db, catalog, deploy, account.owner, start,visible,fresh);
   const changed = () => publish('watches.changed', {});
-  const { tools, apply } = observationTools(engine, account.owner, db, changed);
+  const { tools, apply } = observationTools(engine, account.owner, db, changed,permitted);
   const handlers: Handlers = {
-    'inbox.watchRequests': ({ generation }) => db.watchRequests.list(user(generation)),
+    'inbox.watchRequests': ({ generation }) => {
+      const owner=user(generation);
+      return db.watchRequests.list(owner).filter(({proposal:{operation}})=>{
+        const item=operation.op==='create'?operation.input:operation.previous;
+        return !commChannel.safeParse(item.source).success || permitted(owner,item);
+      });
+    },
     'inbox.decideWatchRequest': ({ generation, input }) => {
       const owner = user(generation);
+      const {operation}=db.watchRequests.get(owner,input.id).proposal;
+      const source=operation.op==='create'?operation.input:operation.previous;
+      if (commChannel.safeParse(source.source).success && !permitted(owner,source)) throw new Error('Disconnected');
       const result = db.watchRequests.decide(owner, input, (proposal, id) => apply(owner, proposal, id));
       changed();
       return result;
+    },
+    'inbox.replyToWatch':({generation,notice,item})=>{
+      const owner=user(generation);
+      const card=db.notices.get(owner,notice.id);
+      const store=db.comms(owner),thread=store.get(item.id);
+      if (card.digest!==notice.digest || card.version!==notice.version || card.status!=='pending' || card.launch || card.hit.creator==='process' ||
+          !fresh(owner,card.hit) || card.hit.target!==thread.id || card.hit.source!==thread.channel ||
+          thread.digest!==item.digest || thread.version!==item.version) throw new Error('Stale note');
+      const draft=card.hit.action.kind==='draft'?'Подскажите, пожалуйста, есть ли новости по нашему вопросу?':undefined;
+      if (draft && redactor.containsSecret(draft)) throw new Error('Unsafe reminder');
+      const id= db.notices.consume(owner,notice,()=>store.followUp(thread,draft).id);
+      publish('comms.changed',null);changed();
+      return id;
+    },
+    'inbox.continueWatch':({generation,notice})=>{
+      const owner=user(generation);
+      const card=db.notices.get(owner,notice.id);
+      const watch=db.watches.get(owner,card.hit.watchId);
+      if (!commChannel.safeParse(watch.source).success || watch.status==='waiting' || watch.creator==='process' ||
+          card.launch || !fresh(owner,card.hit)) throw new Error('Expired notice');
+      const {source,project,target,condition,repeat,onExpiry}=watch;
+      return db.notices.consume(owner,notice,()=>engine.create(owner,{source,project,target,condition,repeat,onExpiry,
+        action:{kind:'notify'}},{creator:'user'}).id);
     },
     'inbox.watches': ({ generation }) => {
       const owner=user(generation);
@@ -101,17 +151,30 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
       try { return decide(user(generation), input); }
       finally { publish('watches.changed', {}); }
     },
-    'watches.list': ({ generation }) => engine.list(user(generation)),
+    'watches.list': ({ generation }) => {
+      const owner=user(generation);
+      return engine.list(owner).map(w=>commChannel.safeParse(w.source).success && !permitted(owner,w)?
+        {...w,error:'denied' as const,condition:{event:w.condition.event},action:{kind:'notify' as const}}:w);
+    },
     'watches.hits': ({ generation }) => {
       const owner=user(generation);
       return engine.hits(owner).filter(hit=>visible(owner,hit));
     },
-    'watches.create': ({ generation, input, runId }) => {
+    'watches.create': ({ generation, input, runId,message }) => {
       const owner = user(generation);
+      if (commChannel.safeParse(input.source).success) {
+        const current=db.comms(owner).get(input.target);
+        if (message?.id!==current.id || message.digest!==current.digest || message.version!==current.version ||
+            !permitted(owner,input)) throw new Error('Conversation changed');
+      } else if (message) throw new Error('Not a message');
       if (runId) linked(runId, input);
       return engine.create(owner, input, { creator: 'user', runId });
     },
-    'watches.update': ({ generation, id, patch }) => engine.update(user(generation), id, patch),
+    'watches.update': ({ generation, id, patch }) => {
+      const owner=user(generation),watch=engine.get(owner,id);
+      if (commChannel.safeParse(watch.source).success && !permitted(owner,watch)) throw new Error('Denied');
+      return engine.update(owner,id,patch);
+    },
     'watches.cancel': ({ generation, id, revision }) => {
       waits.cancelled(engine.cancel(user(generation), { id, revision }));
       return null;

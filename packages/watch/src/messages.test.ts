@@ -189,3 +189,35 @@ it('keeps the author pinned across a permission change and ignores a deleted anc
   add(message('mattermost',5));
   expect(engine.hits(owner)).toHaveLength(1);
 });
+
+it('rolls back an inbox consumption if opening a reply fails, then consumes it once',()=>{
+  const {thread}=add(message('mail',1));
+  engine.create(owner,messageWatch('mail',thread),observer);
+  add(message('mail',2));
+  const [card]=db.notices.list(owner);
+  const {id,version,digest}=card!;
+  const ref={id,version,digest};
+  const store=db.comms(owner);
+  const before=store.get(thread);
+  expect(()=>db.notices.consume(owner,ref,()=>{
+    store.followUp(before,'Черновик напоминания');
+    throw new Error('Lost approval');
+  })).toThrow();
+  expect(store.get(thread)).toEqual(before);
+  expect(db.notices.get(owner,id)).toEqual(card);
+  expect(db.notices.consume(owner,ref,()=>thread)).toBe(thread);
+  expect(()=>db.notices.consume(owner,ref,()=>thread)).toThrow();
+});
+
+it.each(['actor','recipient'])('keeps an expiry informational after a change of %s',change=>{
+  const {thread}=add(message('mail',1));
+  engine.create(owner,{...messageWatch('mail',thread),condition:{event:'mail.reply',contains:'согласовано'},onExpiry:'draft'},observer);
+  const reply=message('mail',2);
+  if (change==='actor') reply.actor='other';
+  else if (reply.target.channel==='mail') reply.target.recipient='other@example.invalid';
+  add(reply);
+  clock+=15*day;engine.tick();
+  const [expiry]=engine.hits(owner);
+  expect(expiry?.expired).toBe(true);
+  expect(expiry?.messageDigest).toBeUndefined();
+});

@@ -83,7 +83,7 @@ export function App() {
               data={decisions} replay={account.account?.mode === 'replay'} />}
           {route.id === 'schedule' && <Suspense fallback={<p>Открываем расписание…</p>}><Schedule /></Suspense>}
           {route.id === 'watches' && <Suspense fallback={<p>Открываем наблюдения…</p>}>
-            <Watches key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
+            <Watches conversations={decisions.conversations} key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
           </Suspense>}
           {route.id === 'overview' && <Suspense fallback={<p>Открываем обзор…</p>}>
             <Overview pending={decisions.pending.length} replay={account.account?.mode === 'replay'} />
@@ -97,7 +97,7 @@ export function App() {
           {route.id === 'processes' && workflow && !test && <Suspense fallback={<p>Открываем схему…</p>}>{workflow === 'mail-digest' && params.get('template') === '1' ? <MailPage run={params.get('run')} /> :
             <WorkflowPage key={workflow + ':' + params.get('run')} id={workflow} run={params.get('run')} />}</Suspense>}
           {route.id === 'processes' && !workflow && <Suspense fallback={<p>Открываем процессы…</p>}>
-            <Processes key={decisions.watches.generation} selected={params.get('run') ?? undefined} log={params.get('tab') === 'log'}
+            <Processes conversations={decisions.conversations} key={decisions.watches.generation} selected={params.get('run') ?? undefined} log={params.get('tab') === 'log'}
               step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} />
           </Suspense>}
           {route.id === 'logs' && <Suspense fallback={<p>Открываем журнал…</p>}>

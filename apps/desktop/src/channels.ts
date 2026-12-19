@@ -1,5 +1,8 @@
 // Explicit preload allowlist. The contract check compares both lists with @flow/shared.
 export const requestChannels = [
+  'inbox.continueWatch',
+  'comms.sampleReply',
+  'inbox.replyToWatch',
   'comms.areas',
   'comms.rules',
   'comms.setRules',

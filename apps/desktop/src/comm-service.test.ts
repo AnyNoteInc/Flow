@@ -78,7 +78,7 @@ it('does not treat a failed personal Mattermost stream as a bot failure', async 
   const id=randomUUID(),run=randomUUID(),operation=randomUUID();
   const target = mrDestination(run,'bot');
   const url = 'https://gitlab.invalid/demo/billing/-/merge_requests/241';
-  const item = { id,version:1,digest:'a'.repeat(64),draft:url,target,runId:run };
+  const item = { id,version:1,digest:'a'.repeat(64),draft:url,target,runId:run,posts:[{self:false,target,kind:'service'}] };
   const job = { operation,digest:item.digest,target,text:url };
   const store = {
     expireSteps:()=>0,

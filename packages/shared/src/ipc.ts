@@ -1,4 +1,4 @@
-import { commRequests } from './comms.ts';
+import { commRequests,commRef } from './comms.ts';
 import { portableCollections, transferName, importPreview, importChoice, importReport } from './transfer.ts';
 import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool-access.ts';
 import { serverDecision, serverDirectory } from './trust.ts';
@@ -412,7 +412,7 @@ export const requests = {
   'inbox.decideWatch': { args: z.tuple([watchSession.extend({ input: watchDecision })]), result: watchCard },
   'watches.list': { args: z.tuple([watchSession]), result: z.array(watchView) },
   'watches.hits': { args: z.tuple([watchSession]), result: z.array(watchHit) },
-  'watches.create': { args: z.tuple([watchSession.extend({ input: watchInput, runId: z.uuid().optional() })]), result: watchView },
+  'watches.create': { args: z.tuple([watchSession.extend({ input: watchInput, runId: z.uuid().optional(),message:commRef.optional() })]), result: watchView },
   'watches.update': { args: z.tuple([watchSession.extend({ id: z.uuid(), patch: watchPatch })]), result: watchView },
   'watches.cancel': { args: z.tuple([watchSession.extend(watchRef.shape)]), result: done },
   'repos.list': { args: z.tuple([memorySession]), result: repositoryRegistry },

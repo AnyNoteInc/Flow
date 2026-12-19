@@ -30,6 +30,16 @@ export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: Mcp
       args.id = turn.target.id;
       for (const key of ['expected', 'version']) if (args[key] === '$version') args[key] = turn.target.version;
     }
+    if (call.name==='watch_get' && args.id==='$watch') {
+      if (!watch) throw new Error('No watch selected');
+      args.id=watch.id;
+    }
+    if (call.name==='watch_update' && args.id==='$watch') {
+      if (!watch || !args.patch || typeof args.patch!=='object' || !('revision' in args.patch) ||
+          args.patch.revision!=='$revision') throw new Error('Missing watch revision');
+      args.id=watch.id;
+      args.patch={...args.patch,revision:watch.revision};
+    }
     if (call.name === 'watch_cancel' && args.id === '$watch' && args.revision === '$revision') {
       if (!watch) throw new Error('Ambiguous observation');
       Object.assign(args, watch);
@@ -58,7 +68,9 @@ export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: Mcp
       const matches = items.filter(item => item.creator === 'agent' && item.status === 'waiting');
       if (matches.length === 1 && result.count === items.length)
         watch = watchRef.parse({ id: matches[0].id, revision: matches[0].revision });
-    } else if (['watch_create', 'watch_cancel'].includes(call.name)) {
+    } else if (call.name==='watch_get') {
+      if (!watch || result.id!==watch.id || result.revision!==watch.revision) throw new Error('Changed watch');
+    } else if (['watch_create','watch_update','watch_cancel'].includes(call.name)) {
       if (result.error) throw new Error('Observation unavailable');
       turn.links.push(workflowChatLink.parse({ kind: 'watch', watchId: result.id }));
     } else if (result.cardId) {

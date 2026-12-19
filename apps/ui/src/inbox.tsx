@@ -29,7 +29,7 @@ const runLink = (runId: string) => '#/processes?run=' + encodeURIComponent(runId
 
 export function useInbox() {
   const watches = useWatches()
-  const conversations = useCorrespondence(watches.generation)
+  const conversations = useCorrespondence(watches.generation,watches)
   const tools = useToolCards(watches.generation)
   const mail = useMailCards(watches.generation)
   const notes = useMemoryCards(watches.generation)
@@ -297,16 +297,16 @@ export function Inbox({ tab, data, replay, itemId }: {
             {replay && <Conversations key={'conversations-' + data.conversations.generation} data={data.conversations} selected={itemId} />}
             <Drafts key={'drafts-' + data.watches.generation} memory={data.memoryDrafts} quiet={replay} conversations={data.conversations} />
           </> : cards.length > 0 ? cards.map(item => 'comm' in item ?
-            <ConversationLink key={item.id} row={item.comm}/> : 'toolRequest' in item ?
+            <ConversationLink key={item.id} row={item.comm} data={data.watches}/> : 'toolRequest' in item ?
             <ToolApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> :
             'mail' in item ?
             <MailReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
             'fileRevision' in item ?
             <MemoryReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
             'proposal' in item ?
-            <ObservationProposal key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
+            <ObservationProposal rows={data.conversations.rows} key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
             'hit' in item ?
-            <ObservationCard key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
+            <ObservationCard conversation={data.conversations.rows.find(row=>row.id===item.hit.target)} watches={data.watches} key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
             'runId' in item ?
             <ChangeCard watches={data.watches} key={item.id + '-' + item.version} item={item} onResult={setMessage} /> :
               'command' in item ? <CommandReview key={item.id + '-' + item.version} item={item} onResult={setMessage} /> :

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { runId, watchDecision, watchOwner, watchProposal, watchProposalCard, watchProposalSnapshot,
+import {correspondence} from './comms.js';
+import { commChannel,runId, watchDecision, watchOwner, watchProposal, watchProposalCard, watchProposalSnapshot,
   type ExecutionMode, type WatchDecision, type WatchProposal } from '@flow/shared';
 
 type Row = { id: string; status: string; created: number; version: number; content: string };
@@ -22,8 +23,15 @@ export function watchProposals(db: Database.Database, mode: ExecutionMode, right
     return db.prepare<[string, string], Row>(select + " ORDER BY (status='pending') DESC,rowid DESC LIMIT 150")
       .all(mode, watchOwner.parse(owner)).map(parse);
   }
+  function grant(owner:string,{operation}:Omit<WatchProposal,'rights'>) {
+    const item=operation.op==='create'?operation.input:operation.previous;
+    if (!commChannel.safeParse(item.source).success) return rights();
+    const store=correspondence(db,mode,owner),current=store.get(item.target);
+    if (current.channel!==item.source || !store.access(current.target).enabled) throw new Error('Denied');
+    return createHash('sha256').update(JSON.stringify([rights(),current.digest])).digest('hex');
+  }
   function request(owner: string, raw: Omit<WatchProposal, 'rights'>) {
-    const proposal = watchProposal.parse({ ...raw, rights: rights() });
+    const proposal = watchProposal.parse({ ...raw, rights: grant(owner,raw) });
     const id = randomUUID();
     const now = Date.now();
     return db.transaction(() => {
@@ -42,7 +50,7 @@ export function watchProposals(db: Database.Database, mode: ExecutionMode, right
       if (existing !== digest || version !== snapshot.version || snapshot.status !== 'pending' ||
           (decision !== 'approve' && decision !== 'reject')) throw new Error('Stale proposal');
       const status = decision === 'reject' ? 'rejected' :
-        snapshot.proposal.rights === rights() && apply(snapshot.proposal, id) ? 'approved' : 'expired';
+        snapshot.proposal.rights === grant(owner,snapshot.proposal) && apply(snapshot.proposal, id) ? 'approved' : 'expired';
       const now = Date.now();
       if (status !== 'expired') db.prepare(`INSERT INTO runtime.approvals(id,item_id,decision,ts,actor,snapshot,digest,version)
         VALUES(?,?,?,?,'user',?,?,?)`).run(randomUUID(), id, decision, now, JSON.stringify(snapshot), digest, version);
@@ -52,5 +60,5 @@ export function watchProposals(db: Database.Database, mode: ExecutionMode, right
       return get(owner, id);
     }).immediate();
   }
-  return { request, decide, list };
+  return { request, decide, list, get };
 }

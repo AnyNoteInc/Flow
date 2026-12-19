@@ -1,3 +1,4 @@
+import { knownReply } from './comm-replies.js';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { commDispatch, commReceipt, type CommDispatch, type CommOutcome, type CommTarget } from '@flow/shared';
@@ -7,7 +8,7 @@ import { stateRecord } from './local-record.js';
 
 export function mailDestination(target: CommTarget) {
   if (target.channel !== 'mail') return false;
-  return [...assembleMailbox(letters).accepted.values()].some(post => isDeepStrictEqual(post.target,target));
+  return knownReply(target) || [...assembleMailbox(letters).accepted.values()].some(post => isDeepStrictEqual(post.target,target));
 }
 export function replyBody(text: string) {
   return !/^(?:to|cc|bcc|from|reply-to|message-id|in-reply-to|references|subject|content-[\w-]+|resent-[\w-]+)\s*:/im.test(text);

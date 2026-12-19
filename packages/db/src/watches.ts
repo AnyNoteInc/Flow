@@ -3,7 +3,7 @@ import { type MessageNotice } from './comm-events.js';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  commPost,commChannel,type CommPost,routedEvent, runId, watchDefinition, watchHit, watchOwner, watchView,
+  commThreadKey,commPost,commChannel,type CommPost,routedEvent, runId, watchDefinition, watchHit, watchOwner, watchView,
   type ExecutionMode, type RoutedEvent, type SourceKind, type WatchDefinition, type WatchHit,
   type WatchRef, type WatchVerdict,
 } from '@flow/shared';
@@ -134,7 +134,32 @@ export function watchStore(db: Database.Database, mode: ExecutionMode, notify: (
   }
   function finish(item: WatchDefinition, now: number, eventId?: string, summary?: string) {
     const expired = !eventId;
+    let messageDigest:string|undefined,accessRevision:number|undefined;
+    if (conversation(item)) {
+      const owner=watchOwner.parse(db.prepare('SELECT owner FROM watches WHERE id=? AND mode=?').pluck().get(item.id,mode));
+      const store=correspondence(db,mode,owner);
+      try {
+        const latest=store.get(item.target);
+        const access=store.access(latest.target);
+        const source=eventId ? store.events.read(eventId) : undefined;
+        if (access.enabled) accessRevision=access.revision;
+        const inbound=latest.posts.findLast(post=>!post.self);
+        const row=db.prepare<[string,string],{fingerprint:string;content:string}>(`SELECT w.fingerprint,m.content FROM watch_message_refs w
+          JOIN runtime.messages m ON m.comm_key=w.message_key WHERE w.watch_id=? AND m.thread_id=? AND m.role='incoming'`)
+          .get(item.id,item.target);
+        const initial=row && commPost.parse(JSON.parse(row.content));
+        const destination=initial?.target;
+        const same=initial && inbound && anchorHash(initial)===row!.fingerprint && initial.actor===inbound.actor &&
+          !['deleted','service'].includes(initial.kind) && !['deleted','service'].includes(inbound.kind) &&
+          commThreadKey(initial.target)===commThreadKey(inbound.target) && (destination?.channel!=='mail' ||
+          inbound.target.channel==='mail' && inbound.target.from===destination.from && inbound.target.recipient===destination.recipient &&
+          inbound.target.subject.replace(/^(re:\s*)+/i,'').toLowerCase()===destination.subject.replace(/^(re:\s*)+/i,'').toLowerCase());
+        if (access.enabled && same && (!eventId || source && source.thread===latest.id && source.revision===access.revision &&
+            commHash(source.post)===commHash(inbound))) messageDigest=latest.digest;
+      } catch { /* A missing conversation can expire but cannot authorize a response. */ }
+    }
     const receipt = watchHit.parse({
+      messageDigest,accessRevision,
       id: randomUUID(), watchId: item.id, revision: item.revision, eventId, runId: item.runId, creator: item.creator,
       source: item.source, target: item.target, project: item.project, expired, at: new Date(now).toISOString(),
       action: expired ? { kind: item.onExpiry } : item.action,

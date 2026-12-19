@@ -74,7 +74,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     return row;
   }
   function snapshot(item: CommDetail) {
-    const value = { ...item, digest: undefined };
+    const value = { ...item, digest: undefined, service: undefined };
     return [owner, mode, access(item.target).revision, value];
   }
   function read(row: Thread): CommDetail {
@@ -92,7 +92,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     const source = commHash(posts);
     const value = {
       ...state, id: row.id, version: row.comm_version, channel: target.channel, subject, author, at,
-      excerpt: text.slice(0, 240).trimEnd(), urgent: state.analysis?.urgent ?? false, target, posts, source,
+      service: latest.kind === 'service' ? true : undefined, excerpt: text.slice(0, 240).trimEnd(), urgent: state.analysis?.urgent ?? false, target, posts, source,
     };
     const item = commDetail.parse({ ...value, digest: '0'.repeat(64) });
     item.digest = commHash(snapshot(item));
@@ -202,6 +202,38 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
         ON CONFLICT(source) DO UPDATE SET cursor=excluded.cursor, updated_at=excluded.updated_at,
         comm_last=excluded.comm_last, revision=revision+1`).run(source, String(batch.next), now, stamp);
       return [...touched];
+    }).immediate();
+  }
+  function receive(before:CommDetail,raw:CommPost,now=Date.now(),routes?:MessageRoutes) {
+    const post=commPost.parse(raw);
+    return db.transaction(()=>{
+      const item=read(thread(before.id));
+      if (item.digest!==before.digest || item.version!==before.version || !access(post.target).enabled ||
+          post.self || post.kind==='service' || keyFor(post)!==keyFor(item.posts[0]!) || post.at<=item.at)
+        throw new Error('Unexpected response');
+      const id=put(post,false,now,routes);
+      if (id!==before.id) throw new Error('Duplicate response');
+      const row=thread(id);
+      const current=read(row);
+      const generated = item.status==='draft' && !item.runId && item.analysis?.draft===item.draft &&
+        !db.prepare("SELECT 1 FROM runtime.approvals WHERE item_id=? AND decision='edit'").get(item.id);
+      if (current.status==='analyzing' || generated && current.status==='review')
+        set(row,{status:'info',analysis:{group:'info',urgent:false,reason:'Получен учебный ответ.'}},now);
+      return read(thread(id));
+    }).immediate();
+  }
+  function followUp(before:CommDetail,draft?:string,now=Date.now()) {
+    return db.transaction(()=>{
+      const row=thread(before.id);
+      const item=read(row);
+      if (item.digest!==before.digest || !access(item.target).enabled ||
+          item.target.channel==='mattermost' && item.target.sender==='bot') throw new Error('Invalid follow-up');
+      if (['manual','draft','review','failed'].includes(item.status)) return item;
+      if (!['info','sent','rejected'].includes(item.status)) throw new Error('Reply unavailable');
+      set(row,draft ? {status:'draft',draft:commText.parse(draft)}:{status:'manual'},now);
+      db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user','comm.follow',?,?)")
+        .run(now,item.id,JSON.stringify([item.version,item.digest]));
+      return read(thread(item.id));
     }).immediate();
   }
   function voidPending(id: string, now: number) {
@@ -408,6 +440,6 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       echo: (post, now) => { put(commPost.parse(post), false, now); },
     });
   return {
-    stepDraft,stepFor,expireSteps,events, outbox, policy, wake, access, registered, suggest, synced, lastSync: (key: Key) => current(key).at, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
+    receive,followUp,stepDraft,stepFor,expireSteps,events, outbox, policy, wake, access, registered, suggest, synced, lastSync: (key: Key) => current(key).at, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor: (key: Key) => current(key).after,
   };
 }

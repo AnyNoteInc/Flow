@@ -32,6 +32,17 @@ for (const decision of ['approve','reject']) test('communication node '+decision
       if (decision==='approve') {
         assert.deepEqual(latest.receipt.target,detail.target);
         assert.equal(latest.posts.at(-1).text,text);
+        const {page,session}=app;
+        await page.evaluate(id=>{location.hash='#/processes?run='+id;},run.id);
+        await page.locator('.run-detail').getByRole('button',{name:'Следить',exact:true}).click();
+        await page.getByRole('button',{name:'Начать наблюдение'}).click();
+        const link=page.locator('.run-detail').getByRole('link',{name:/Следим до/});
+        await link.click();
+        const [watch]=await page.evaluate(s=>window.flow.watches.list(s),session);
+        assert.equal(watch.runId,run.id);
+        assert.equal(watch.target,item.id);
+        await page.getByRole('button',{name:'Снять',exact:true}).click();
+        await page.getByText('Наблюдение снято.').waitFor();
       }
       await assert.rejects(app.decide(edited,decision));
       await app.refresh(channel);

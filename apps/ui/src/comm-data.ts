@@ -1,3 +1,4 @@
+import type { WatchData } from './watch-data'
 import { useEffect, useState } from 'react'
 import { needsReply, type RequestResult, type CommSchedule, type CommCandidate, type CommChannel, type CommList, type CommRow, type CommStatus } from '@flow/shared'
 
@@ -32,7 +33,7 @@ export async function readConversations(generation: number, list: NonNullable<Wi
   return { ...first, rows: [...all.values()], next: null }
 }
 
-export function useCorrespondence(generation?: number) {
+export function useCorrespondence(generation?: number,watches?:WatchData) {
   const [data, set] = useState<Snapshot>(empty)
   const [retry, reload] = useState(0)
   useEffect(() => {
@@ -57,6 +58,6 @@ export function useCorrespondence(generation?: number) {
   }, [generation, retry])
   const snapshot = generation === data.generation ? data : empty
   const rows = snapshot.list?.rows ?? []
-  return { ...snapshot, rows, cards: conversationCards(rows), reload: () => reload(x => x + 1) }
+  return { ...snapshot,watches, rows, cards: conversationCards(rows), reload: () => reload(x => x + 1) }
 }
 export type CommData = ReturnType<typeof useCorrespondence>

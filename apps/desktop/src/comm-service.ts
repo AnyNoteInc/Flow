@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { allowedLinks, codeProject, references, rewriteAnswer } from './comm-answers';
 import { mrResponses } from './comm-mr';
 import type { TelegramRecording } from './telegram-session';
-import { sampleArea, telegram, replyBody, communicationDirectory, type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
+import { sampleReply, sampleArea, telegram, replyBody, communicationDirectory, type LocalTransport, recordedDestination, commPage, matchesCommPage, subscriptions } from '@flow/integrations';
 import { commCommand, commUpdate, type CommAccount, type CommDetail, type CommChannel, type CommTarget } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
@@ -221,6 +221,15 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     return result.next;
   }
   const handlers: Handlers = {
+    'comms.sampleReply': ({generation,id,version,digest})=>{
+      const store=db.comms(user(generation));
+      const item=store.get(id),post=sampleReply(item);
+      if (!post || item.version!==version || item.digest!==digest || !allowed(store,item.target) || failed(item.target) ||
+          privateFields(redactor,item) || privateFields(redactor,post)) throw new Error('Unavailable reply');
+      store.receive(item,post,Date.now(),messages?.select);
+      messages?.flush(); workflow?.reconcile(); changed();
+      return null;
+    },
     'comms.areas': () => subscriptions.map(s=>sampleArea(s.channel).trigger),
     'comms.rules': ({generation}) => {
       const view = calendar(db.comms(user(generation))).read();
@@ -338,7 +347,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       const retryAt = store.outbox.wait(item.target,transport.limits);
       const links = references(db,item);
       if (privateFields(redactor,links)) throw new Error('Private reference');
-      return { ...item, ...retryAt && { retryAt }, ...links.length && { links }, ...codeProject(db,item) && { codeAvailable:true } };
+      return { ...item, ...sampleReply(item) && {sampleReply:true as const}, ...retryAt && { retryAt }, ...links.length && { links }, ...codeProject(db,item) && { codeAvailable:true } };
     },
   };
   function revoke() { telegramAttempt++; failures.clear(); syncing.clear(); abortPreviews(); tg?.close(); triage.pause(); for (const stop of [...active.values()]) stop(); }

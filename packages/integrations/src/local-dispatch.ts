@@ -1,3 +1,5 @@
+import { mailPage } from './letters.js';
+import { knownReply } from './comm-replies.js';
 import { noticeDestination } from './comm-areas.js';
 import { createHash } from 'node:crypto';
 import { stateRecord } from './local-record.js';
@@ -8,7 +10,10 @@ import { type CommDetail, type CommLimits, runId, commDispatch, commReceipt, typ
 import { mattermostPage, mrDestination } from './mattermost.js';
 
 export function recordedDestination(target: CommTarget, item?: CommDetail) {
-  if (target.channel === 'mail') return mailDestination(target);
+  const source = item?.posts.findLast(post => !post.self);
+  if (item && !source) return false;
+  if (target.channel === 'mail') return mailDestination(target) && (!item || knownReply(target,source) ||
+    [1,2,3].some(after=>mailPage(after)?.posts.some(post=>isDeepStrictEqual(post,source) && isDeepStrictEqual(post.target,target))));
   if (target.channel==='mattermost' && target.root.startsWith('notice-')) {
     const id = target.root.slice(7);
     return runId.safeParse(id).success && isDeepStrictEqual(noticeDestination(id),target) && (!item || item.runId===id);
@@ -18,9 +23,9 @@ export function recordedDestination(target: CommTarget, item?: CommDetail) {
     return runId.safeParse(id).success && isDeepStrictEqual(mrDestination(id,target.sender), target);
   }
   if (target.channel === 'mattermost') return [2,3,4].some(after =>
-    mattermostPage(after)?.posts.some(p => isDeepStrictEqual(p.target, target)));
-  const source = item?.posts.findLast(post => !post.self);
-  return (!item || !!source) && telegramDestination(target,undefined,source);
+    mattermostPage(after)?.posts.some(p => isDeepStrictEqual(p.target,target) && (!item || isDeepStrictEqual(p,source)))) ||
+      !!source && knownReply(target,source);
+  return (!item || !!source) && (telegramDestination(target,undefined,source) || knownReply(target,source));
 }
 export type LocalTransport = {
   limits?: CommLimits;

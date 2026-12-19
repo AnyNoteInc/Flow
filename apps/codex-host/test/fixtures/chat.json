@@ -1,6 +1,207 @@
 {
   "turns": [
     {
+      "input": "Следи за ответом Олега в Mattermost",
+      "answer": "Сообщу, когда придёт новый ответ от Олега.",
+      "calls": [
+        {
+          "name": "watch_create",
+          "arguments": {
+            "source": "mattermost",
+            "target": "pay-dev", "project": "messages", "condition": { "event": "mattermost.reply" },
+            "action": { "kind": "notify" }, "repeat": false, "onExpiry": "notify"
+          }
+        }
+      ]
+    },
+    {
+      "input": "Сообщай о каждом ответе от Олега",
+      "answer": "Буду сообщать о каждом новом ответе от Олега.",
+      "calls": [
+        {
+          "name": "watch_list",
+          "arguments": {
+            "source": "mattermost", "target": "pay-dev"
+          }
+        },
+        {
+          "name": "watch_get",
+          "arguments": {
+            "id": "$watch"
+          }
+        },
+        {
+          "name": "watch_update",
+          "arguments": {
+            "id": "$watch",
+            "patch": {
+              "revision": "$revision",
+              "repeat": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "input": "Больше не жди ответа от Олега",
+      "answer": "Наблюдение за ответом от Олега снято.",
+      "calls": [
+        {
+          "name": "watch_list",
+          "arguments": {
+            "source": "mattermost", "target": "pay-dev"
+          }
+        },
+        {
+          "name": "watch_get",
+          "arguments": {
+            "id": "$watch"
+          }
+        },
+        {
+          "name": "watch_cancel",
+          "arguments": {
+            "id": "$watch",
+            "revision": "$revision"
+          }
+        }
+      ]
+    },
+    {
+      "input": "Следи за письмом Веры о стенде",
+      "answer": "Сообщу, когда придёт новый ответ от Веры.",
+      "calls": [
+        {
+          "name": "watch_create",
+          "arguments": {
+            "source": "mail",
+            "target": "stand", "project": "messages", "condition": { "event": "mail.reply" },
+            "action": { "kind": "notify" }, "repeat": false, "onExpiry": "notify"
+          }
+        }
+      ]
+    },
+    {
+      "input": "Сообщай о каждом ответе от Веры",
+      "answer": "Буду сообщать о каждом новом ответе от Веры.",
+      "calls": [
+        {
+          "name": "watch_list",
+          "arguments": {
+            "source": "mail", "target": "stand"
+          }
+        },
+        {
+          "name": "watch_get",
+          "arguments": {
+            "id": "$watch"
+          }
+        },
+        {
+          "name": "watch_update",
+          "arguments": {
+            "id": "$watch",
+            "patch": {
+              "revision": "$revision",
+              "repeat": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "input": "Больше не жди ответа от Веры",
+      "answer": "Наблюдение за ответом от Веры снято.",
+      "calls": [
+        {
+          "name": "watch_list",
+          "arguments": {
+            "source": "mail", "target": "stand"
+          }
+        },
+        {
+          "name": "watch_get",
+          "arguments": {
+            "id": "$watch"
+          }
+        },
+        {
+          "name": "watch_cancel",
+          "arguments": {
+            "id": "$watch",
+            "revision": "$revision"
+          }
+        }
+      ]
+    },
+    {
+      "input": "Следи за ответом Дениса в Telegram",
+      "answer": "Сообщу, когда придёт новый ответ от Дениса.",
+      "calls": [
+        {
+          "name": "watch_create",
+          "arguments": {
+            "source": "telegram",
+            "target": "meeting", "project": "messages", "condition": { "event": "telegram.reply" },
+            "action": { "kind": "notify" }, "repeat": false, "onExpiry": "notify"
+          }
+        }
+      ]
+    },
+    {
+      "input": "Сообщай о каждом ответе от Дениса",
+      "answer": "Буду сообщать о каждом новом ответе от Дениса.",
+      "calls": [
+        {
+          "name": "watch_list",
+          "arguments": {
+            "source": "telegram", "target": "meeting"
+          }
+        },
+        {
+          "name": "watch_get",
+          "arguments": {
+            "id": "$watch"
+          }
+        },
+        {
+          "name": "watch_update",
+          "arguments": {
+            "id": "$watch",
+            "patch": {
+              "revision": "$revision",
+              "repeat": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "input": "Больше не жди ответа от Дениса",
+      "answer": "Наблюдение за ответом от Дениса снято.",
+      "calls": [
+        {
+          "name": "watch_list",
+          "arguments": {
+            "source": "telegram", "target": "meeting"
+          }
+        },
+        {
+          "name": "watch_get",
+          "arguments": {
+            "id": "$watch"
+          }
+        },
+        {
+          "name": "watch_cancel",
+          "arguments": {
+            "id": "$watch",
+            "revision": "$revision"
+          }
+        }
+      ]
+    },
+    {
       "input": "Найди PAY-241 через docs",
       "answer": "PAY-241 · Повторное списание при двойном нажатии. Исправление на проверке.",
       "calls": [{ "name": "ext_docs__search", "arguments": { "query": "PAY-241" } }]

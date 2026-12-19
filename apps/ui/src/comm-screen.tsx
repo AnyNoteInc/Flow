@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { FollowMessage } from './comm-watch'
+import type {WatchData} from './watch-data'
 import { ChannelControl } from './comm-controls'
 import { MessageRules, ReplyLater } from './comm-rules'
 import { Suggestions } from './comm-suggestions'
@@ -18,15 +20,15 @@ function destination(target: CommTarget) {
   }
 }
 
-export function ConversationLink({ row }: { row: CommRow }) {
+export function ConversationLink({ row,data }: { row: CommRow;data:WatchData }) {
   return <article className="decision-card comm-link" data-message={row.id}>
     <header className="decision-source"><Chip>{channelNames[row.channel]}</Chip>{row.author}<time>{when(row.at)}</time></header>
     <h2>{row.subject}</h2><p>{row.excerpt}</p>
-    <footer><Chip>{responseLabels[row.status]}</Chip><a href={commHref(row.id)}>Открыть беседу <ArrowRight size={16}/></a></footer>
+    <footer><Chip>{responseLabels[row.status]}</Chip><FollowMessage row={row} data={data} compact/><a href={commHref(row.id)}>Открыть беседу <ArrowRight size={16}/></a></footer>
   </article>
 }
 
-function MessageDecision({ item, generation, allowReply }: { item: CommView; generation: number; allowReply: boolean }) {
+function MessageDecision({ item, generation, allowReply, watches }: {watches?: WatchData; item: CommView; generation: number; allowReply: boolean }) {
   const [text, edit] = useState(item.draft ?? '')
   const [busy, wait] = useState(false)
   const [error, fail] = useState(false)
@@ -63,6 +65,7 @@ function MessageDecision({ item, generation, allowReply }: { item: CommView; gen
       </div>}
       {item.runId && <a href={'#/processes?run=' + item.runId}>Открыть связанный прогон</a>}
     </header>
+    <FollowMessage row={item} data={watches} sample={!!item.sampleReply} disabled={busy || dirty}/>
     <ol aria-label="Переписка">{item.posts.map(post =>
       <li key={post.externalId} data-own={post.self}>
         <div><strong>{post.author}</strong><time>{when(post.at)}</time></div>
@@ -120,7 +123,7 @@ function Thread({ row, data }: { row: CommRow; data: CommData }) {
   if (generation === undefined) return null
   if (failed) return <p className="inbox-notice" role="alert">Беседа недоступна.</p>
   if (!item || item.digest !== row.digest) return <p className="inbox-notice">Открываем беседу…</p>
-  return <MessageDecision key={item.digest} generation={generation} item={item} allowReply={
+  return <MessageDecision watches={data.watches} key={item.digest} generation={generation} item={item} allowReply={
     data.accounts.some(a => a.channel === item.channel && a.connection === item.target.connection && a.enabled && a.state !== 'unavailable' && a.allowReply)} />
 }
 

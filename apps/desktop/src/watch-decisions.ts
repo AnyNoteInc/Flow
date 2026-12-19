@@ -5,18 +5,19 @@ import type { WorkflowCatalog } from './workflow-catalog';
 import type { WorkflowDeployments } from './deployments';
 
 export function watchDecisions(db: Storage, catalog: WorkflowCatalog, deploy: Pick<WorkflowDeployments, 'state' | 'enqueue'>,
-  current: () => string | undefined, start: SessionStart,visible:(owner:string,hit:WatchHit)=>boolean=()=>true) {
+  current: () => string | undefined, start: SessionStart,visible:(owner:string,hit:WatchHit)=>boolean=()=>true,
+  fresh:(owner:string,hit:WatchHit)=>boolean=visible) {
   const { notices } = db;
   function valid(owner: string, card: WatchCard) {
     try {
       const { hit, launch } = card;
       const target = hit.action;
-      if (!visible(owner,hit) || !launch || target.kind !== 'run' || current() !== owner || db.publications.rights(target.id) !== launch.rights)
+      if (!fresh(owner,hit) || !launch || target.kind !== 'run' || current() !== owner || db.publications.rights(target.id) !== launch.rights)
         return false;
       const item = db.watches.get(owner, hit.watchId);
       const chosen = item.action;
       const version = catalog.get(target.id);
-      return chosen.kind === 'run' && chosen.id === target.id && sameRevision(chosen.version, target.version) &&
+      return version.published?.graph.trigger.kind!=='message' && chosen.kind === 'run' && chosen.id === target.id && sameRevision(chosen.version, target.version) &&
         (item.status === 'triggered' ? item.revision === hit.revision + 1 :
           item.status === 'waiting' && item.repeat && item.revision === hit.revision && Date.parse(item.expiresAt) > Date.now()) &&
         !item.error && !version.conflict && version.applied?.status === 'active' &&

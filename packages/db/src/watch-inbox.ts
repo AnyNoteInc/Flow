@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  runId, watchCard, watchDecision, watchHit, watchOwner, watchSnapshot, type ExecutionMode,
-  type WatchDecision, type WatchHit,
+  commChannel,runId, watchCard, watchDecision, watchHit, watchOwner, watchSnapshot, type ExecutionMode,
+  type WatchCard,type WatchDecision, type WatchHit,
 } from '@flow/shared';
 
 type Row = { id: string; version: number; created: number; status: string; content: string; receipt: string };
@@ -20,6 +20,12 @@ function parse(row: Row) {
 
 export function watchInbox(db: Database.Database, mode: ExecutionMode, rights: (workflow: string) => string) {
   function insert(hit: WatchHit) {
+    if (commChannel.safeParse(hit.source).success && hit.eventId &&
+        db.prepare(`SELECT 1 FROM runtime.inbox_items i JOIN runtime.watch_hits h ON h.id=i.id
+          WHERE i.mode=? AND h.event_id=? AND json_extract(h.receipt,'$.target')=?
+          AND ((?='run' AND json_extract(h.receipt,'$.action')=json(?)) OR
+               (?<>'run' AND json_extract(h.receipt,'$.action.kind')<>'run'))`)
+          .get(mode,hit.eventId,hit.target,hit.action.kind,JSON.stringify(hit.action),hit.action.kind)) return;
     const launch = hit.action.kind === 'run' ? { runId: randomUUID(), rights: rights(hit.action.id) } : undefined;
     db.prepare(`INSERT INTO runtime.inbox_items(id,mode,title,status,created_at,content) VALUES(?,?,?,'pending',?,?)`)
       .run(hit.id, mode, hit.target, Date.parse(hit.at), JSON.stringify({ kind: 'watch', hit, launch }));
@@ -80,5 +86,11 @@ export function watchInbox(db: Database.Database, mode: ExecutionMode, rights: (
       return get(owner, id);
     }).immediate();
   }
-  return { insert, get, list, decide, confirmed, finish };
+  function consume(owner:string,ref:Pick<WatchCard,'id'|'version'|'digest'>,action:()=>string) {
+    return db.transaction(()=>{
+      decide(owner,{...ref,decision:'read'},true);
+      return runId.parse(action());
+    }).immediate();
+  }
+  return { insert, get, list, decide, confirmed, finish,consume };
 }

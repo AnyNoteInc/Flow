@@ -1,0 +1,7 @@
+.comm-watch { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0; }
+.comm-watch .run-link { display:inline-flex; align-items:center; gap:6px; color:var(--accent-text); font:var(--label-large); padding-block:8px; }
+.comm-watch > small { font:var(--body-small); color:var(--secondary); }
+.comm-watch > .flow-button { font:var(--label-large); min-height:36px; padding:7px 12px; height:auto; white-space:normal; }
+.comm-watch [role=alert] { color:var(--error); }
+.comm-watch [open] { text-align:start; }
+.comm-watch:not([data-compact=true]) { padding-block:6px; }

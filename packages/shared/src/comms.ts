@@ -90,7 +90,7 @@ export const commPause = z.strictObject({ retryAt: stamp });
 export type CommOutcome = CommReceipt | 'unknown' | 'failed' | z.infer<typeof commPause>;
 export const commRow = commRef.extend({
   channel: commChannel, status: commStatus, subject: label, author: label, at: stamp, urgent: z.boolean(),
-  excerpt: commText.max(240), runId: id.optional(),
+  excerpt: commText.max(240), runId: id.optional(), service: z.literal(true).optional(),
 });
 export type CommRow = z.infer<typeof commRow>;
 export const commDetail = commRow.extend({
@@ -143,7 +143,7 @@ export const commCode = z.strictObject({ project: workflowKey, revision: version
   citation, explanation: commText.max(800) });
 export type CommCode = z.infer<typeof commCode>;
 export const commPreview = z.strictObject({ text: commText, links: z.array(commLink).max(8) });
-export const commView = commDetail.safeExtend({ retryAt: stamp.optional(),
+export const commView = commDetail.safeExtend({ sampleReply:z.literal(true).optional(),retryAt: stamp.optional(),
   links: z.array(commLink).max(8).optional(), codeAvailable: z.boolean().optional() });
 export type CommView = z.infer<typeof commView>;
 export const commRules = z.strictObject({
@@ -158,6 +158,9 @@ export const commSchedule = z.strictObject({
 });
 export type CommSchedule = z.infer<typeof commSchedule>;
 export const commRequests = {
+  'inbox.continueWatch': { args:z.tuple([z.strictObject({...identity,notice:commRef})]),result:id },
+  'comms.sampleReply': { args: z.tuple([z.strictObject({...identity,...commRef.shape})]), result: z.null() },
+  'inbox.replyToWatch': { args:z.tuple([z.strictObject({...identity,notice:commRef,item:commRef})]),result:id },
   'comms.areas': { args: z.tuple([]), result: z.array(messageTrigger).max(100) },
   'comms.rules': { args: z.tuple([z.strictObject(identity)]), result: commSchedule },
   'comms.setRules': { args: z.tuple([z.strictObject({ ...identity, rules: commRules })]), result: z.null() },

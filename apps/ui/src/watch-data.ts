@@ -8,7 +8,7 @@ export const watchLabels = {
   denied: 'Нет доступа', check: 'Проверка не удалась', unavailable: 'Нет связи',
 }
 export const actionLabels = {
-  notify: 'Уведомить', suggest: 'Предложить действие', draft: 'Подготовить напоминание', run: 'Запросить запуск процесса',
+  escalate:'Привлечь внимание',notify: 'Уведомить', suggest: 'Предложить действие', draft: 'Подготовить напоминание', run: 'Запросить запуск процесса',
 }
 export const watchDate = (date: string) => new Date(date).toLocaleString('ru-RU', {
   day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
