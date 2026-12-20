@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import type { Storage } from '@flow/db';
 import type { SessionLogger } from '@flow/logging';
 import {
-  deploymentView, teamCa, teamEnrollInput, teamEnrollResponse, teamMe, teamProtocolVersion, teamPublicationResult, teamPublicationState,
-  type DeploymentMode, type DeploymentView, type TeamDecision, type TeamDecisionResult, type TeamEnrollInput, type TeamStatus,
+  deploymentView, teamCa, teamEnrollInput, teamEnrollResponse, teamMe, teamOverview, teamProtocolVersion, teamPublicationResult, teamPublicationState,
+  type DeploymentMode, type DeploymentView, type TeamDecision, type TeamDecisionResult, type TeamEnrollInput, type TeamOverview, type TeamStatus,
   type TeamWorkerRequest, type TeamWorkerResponse,
 } from '@flow/shared';
 import type { TeamPublisher } from './deployments';
@@ -17,7 +17,7 @@ const tokenRef = '${secret:' + tokenName + '}';
 type Problem = DeploymentView['problem'];
 type Call = { type: 'team.me' } | { type: 'team.publish'; publication: Extract<TeamWorkerRequest, { type: 'team.publish' }>['publication'] }
   | { type: 'team.publication'; workflowId: string } | { type: 'team.inbox'; after: number; waitSeconds: number }
-  | { type: 'team.decide'; decision: TeamDecision };
+  | { type: 'team.decide'; decision: TeamDecision } | { type: 'team.runs' };
 
 export interface TeamModeOptions {
   db: Pick<Storage, 'team' | 'teamCards'>;
@@ -30,6 +30,8 @@ export interface TeamModeOptions {
   changed: (view: DeploymentView) => void;
   /** A team card appeared or changed. */
   cards: () => void;
+  /** The server's slots or runs changed (S5-10). */
+  runs?: () => void;
   /** The publisher became available or went away: team workflows may be applied again. */
   reachable?: () => void;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -63,6 +65,9 @@ export function teamMode(options: TeamModeOptions) {
   const wait = options.wait ?? pause;
   const now = options.now ?? Date.now;
   let status: TeamStatus = solo;
+  // The last answer of GET /v1/runs, only while the server is online (S5-10). Kept in memory:
+  // the server owns its runs, the desktop shows them.
+  let overview: TeamOverview | undefined;
   let problem: Problem = null;
   // The cached token belongs to one enrolled device. Enrolling or forgetting bumps the
   // generation, so a keychain read that started before cannot return a token for another server.
@@ -98,7 +103,8 @@ export function teamMode(options: TeamModeOptions) {
   }
   function report(next: TeamStatus) {
     const before = status.state;
-    status = next;
+    status = next.state === 'online' && overview ? { ...next, engine: overview.engine, agents: overview.agents } : next;
+    if (next.state !== 'online') forgetRuns();
     options.changed(view());
     if ((before === 'online') !== (next.state === 'online')) options.reachable?.();
   }
@@ -151,6 +157,42 @@ export function teamMode(options: TeamModeOptions) {
     }
   }
 
+  function forgetRuns() {
+    if (!overview) return;
+    overview = undefined;
+    options.runs?.();
+  }
+  /** Asks for the server's slots and runs every few seconds while it is online. */
+  async function follow(signal: AbortSignal) {
+    while (!signal.aborted && !closed) {
+      if (status.state === 'online') await runs(signal).catch(() => undefined);
+      if (signal.aborted) return;
+      await wait(status.state === 'online' ? 10_000 : 5_000, signal);
+    }
+  }
+  async function runs(signal: AbortSignal) {
+    const expected = db.team.get().device?.server;
+    const answer = await call({ type: 'team.runs' });
+    // An answer for a loop that was stopped, or for a device that changed meanwhile, is dropped.
+    if (closed || signal.aborted || status.state !== 'online' || db.team.get().device?.server !== expected) return;
+    if (answer?.type === 'team.reply' && answer.status === 401) { await check(); return; }
+    const parsed = answer?.type === 'team.reply' && answer.status === 200 ? teamOverview.safeParse(answer.body) : undefined;
+    if (!parsed?.success || parsed.data.server !== expected) {
+      if (overview) logs.log('warn', 'team.runs.unavailable', 'Прогоны сервера команды недоступны', { source: 'team' });
+      forgetRuns();
+      return;
+    }
+    // The check time changes on every answer; only a change of slots or runs is news.
+    const content = (value?: TeamOverview) => value && JSON.stringify({ ...value, checkedAt: null });
+    const same = content(overview) === content(parsed.data);
+    const slots = JSON.stringify([status.engine, status.agents]) !== JSON.stringify([parsed.data.engine, parsed.data.agents]);
+    overview = parsed.data;
+    if (same) return;
+    status = { ...status, engine: overview.engine, agents: overview.agents };
+    if (slots) options.changed(view());
+    options.runs?.();
+  }
+
   const failure = (answer: TeamWorkerResponse | undefined, map: Partial<Record<number, TeamInboxFailure>>) =>
     ({ failure: answer?.type === 'team.reply' ? map[answer.status] ?? 'unreachable' : 'unreachable' });
   const transport: TeamInboxTransport = {
@@ -178,6 +220,7 @@ export function teamMode(options: TeamModeOptions) {
     const current = new AbortController();
     controller = current;
     void monitor(current.signal).finally(() => { if (controller === current) controller = undefined; });
+    void follow(current.signal);
     inbox.restart();
   }
   function stop() {
@@ -187,6 +230,7 @@ export function teamMode(options: TeamModeOptions) {
   }
   function restart() {
     stop();
+    forgetRuns();
     status = db.team.get().mode === 'solo' ? solo : offline('connecting');
     options.changed(view());
     options.reachable?.();
@@ -195,6 +239,8 @@ export function teamMode(options: TeamModeOptions) {
 
   return {
     view,
+    /** The server's slots and runs for the overview and activity screens; null outside an online team mode. */
+    overview: (): TeamOverview | null => status.state === 'online' && overview && overview.server === db.team.get().device?.server ? overview : null,
     start, restart, close() { closed = true; stop(); },
     suspend: stop,
     resume: start,

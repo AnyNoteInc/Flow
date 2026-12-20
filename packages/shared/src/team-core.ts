@@ -55,6 +55,9 @@ export type TeamEnrollResponse = z.infer<typeof teamEnrollResponse>;
 
 const usage = z.strictObject({ busy: counter, total: counter }).refine(slots => slots.busy <= slots.total);
 /** untrusted: the server's certificate is not trusted by the system or the stand authority. */
+/** n8n workers in queue mode and agent machines with their slots (S5-10). */
+const teamEngine = z.strictObject({ workers: counter, slots: usage });
+const teamAgents = z.strictObject({ hosts: counter, online: counter, slots: usage }).refine(a => a.online <= a.hosts);
 export const teamConnection = z.enum(['solo', 'connecting', 'online', 'unreachable', 'untrusted', 'unauthorized', 'incompatible']);
 export const teamStatus = z.strictObject({
   state: teamConnection,
@@ -62,8 +65,8 @@ export const teamStatus = z.strictObject({
   user: teamUser.nullable(),
   checkedAt: timestamp.nullable(),
   version: semver.nullable(),
-  engine: z.strictObject({ workers: counter, slots: usage }).nullable(),
-  agents: z.strictObject({ hosts: counter, online: counter, slots: usage }).refine(a => a.online <= a.hosts).nullable(),
+  engine: teamEngine.nullable(),
+  agents: teamAgents.nullable(),
 }).refine(status => status.state === 'solo'
   ? status.server === null && status.user === null && status.engine === null && status.agents === null
   : status.server !== null)
@@ -94,3 +97,27 @@ export type DeploymentView = z.infer<typeof deploymentView>;
 export const teamEnrollInput = z.strictObject({ server: teamServerUrl, code: enrollmentCode });
 export type DeploymentMode = z.infer<typeof deploymentMode>;
 export type TeamEnrollInput = z.infer<typeof teamEnrollInput>;
+
+// Agent hosts are named in the team core's configuration; the desktop shows the name.
+export const agentHostId = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
+/** A run of a team workflow as the team core reports it (S5-10). The phase follows n8n. */
+export const teamRunPhase = z.enum(['running', 'waiting', 'completed', 'failed', 'interrupted', 'cancelled']);
+export const teamRun = z.strictObject({
+  id: uuid, workflowId: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/), name: z.string().min(1).max(100), revision: z.int().positive(),
+  phase: teamRunPhase, createdAt: timestamp, finishedAt: timestamp.nullable(),
+  /** The last agent step and the machine it ran on; the card when the run waits for a decision. */
+  step: z.string().min(1).max(100).nullable(), host: agentHostId.nullable(), card: uuid.nullable(),
+}).refine(run => (run.finishedAt === null) === (run.phase === 'running' || run.phase === 'waiting'));
+const teamTotals = z.strictObject({ running: counter, waiting: counter, completed: counter, failed: counter, interrupted: counter, cancelled: counter });
+/**
+ * What the team core shows one user: the server's slots and the runs of the workflows that user
+ * published. Totals cover the last 24 hours; the list holds the latest runs.
+ */
+export const teamOverview = z.strictObject({
+  server: uuid, checkedAt: timestamp,
+  engine: teamEngine.nullable(), agents: teamAgents.nullable(),
+  runs: z.array(teamRun).max(100), totals: teamTotals,
+});
+export type TeamRunPhase = z.infer<typeof teamRunPhase>;
+export type TeamRun = z.infer<typeof teamRun>;
+export type TeamOverview = z.infer<typeof teamOverview>;

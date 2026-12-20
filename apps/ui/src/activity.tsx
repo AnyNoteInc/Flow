@@ -5,6 +5,7 @@ import { ActivityMap } from './activity-map'
 import { dateLabel, padded, today, yearStart, type Selection } from './activity-calendar'
 import { ArrowRight, Bot, Clock, Inbox, Logs, Monitor, X } from './icons'
 import { sourceLabels, elapsed } from './queue-display'
+import { TeamActivity, useTeamOverview } from './team-overview'
 import './activity.css'
 
 const actors = { all: 'Всё', me: 'Я', agents: 'Агенты' }
@@ -115,6 +116,7 @@ function Breakdown({ report, group, change }: { report: ActivityReport; group: G
 }
 
 export function Activity({ replay }: { replay: boolean }) {
+  const team = useTeamOverview()
   const [who, selectActor] = useState<Who>('all')
   const [group, selectGroup] = useState<Group>('process')
   const [cell, select] = useState<Selection>()
@@ -138,7 +140,10 @@ export function Activity({ replay }: { replay: boolean }) {
     load()
     return () => { serial++; stop(); clearInterval(timer) }
   }, [who, group, replay, attempt])
-  if (!window.flow || !replay) return <Card>Карта активности доступна в локальном тестовом режиме.</Card>
+  if (!window.flow || !replay) return <div className="activity-view">
+    <Card>Карта активности доступна в локальном тестовом режиме.</Card>
+    {team && <TeamActivity data={team} />}
+  </div>
   return <div className="activity-view">
     <header>
       <div role="group" aria-label="Чьи действия" className="activity-toggle">
@@ -153,6 +158,7 @@ export function Activity({ replay }: { replay: boolean }) {
         <ActivityMap query={view.query} report={view.report} select={select} />
         <Breakdown report={view.report} group={group} change={selectGroup} />
       </> : <p role="status">Собираем статистику…</p>}
+    {team && <TeamActivity data={team} />}
     {cell && <Detail who={who} cell={cell} close={() => select(undefined)} />}
   </div>
 }

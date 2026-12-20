@@ -10,6 +10,7 @@ import { startNodeBridge } from './bridge.js';
 import { publications } from './publications.js';
 import { runRetentionMs, teamRuns } from './runs.js';
 import { teamInbox } from './inbox.js';
+import { teamOverviews } from './overview.js';
 import { sealer } from './seal.js';
 import { startTeamServer, type TeamLogger } from './server.js';
 
@@ -20,6 +21,7 @@ export { teamRuns, StepError, type TeamRuns } from './runs.js';
 export { startNodeBridge } from './bridge.js';
 export { teamInbox, type TeamInboxService } from './inbox.js';
 export { sealer } from './seal.js';
+export { teamOverviews, type TeamOverviews } from './overview.js';
 
 export const serverVersion = '0.1.0';
 const required = (env: NodeJS.ProcessEnv, name: string) => {
@@ -43,7 +45,9 @@ export function executionStatus(api: Pick<ReturnType<typeof remoteN8n>, 'request
     if (!/^[1-9]\d{0,18}$/.test(id)) return undefined;
     try {
       const found = await api.request('GET', 'executions/' + id) as { id?: unknown; status?: unknown };
-      return String(found?.id) === id && typeof found.status === 'string' ? found.status : undefined;
+      // Only a 404 means n8n no longer knows the execution; an unexpected answer is an error, not an end.
+      if (String(found?.id) !== id || typeof found.status !== 'string') throw new Error('Unexpected execution answer');
+      return found.status;
     } catch (error) {
       if (error instanceof EngineResponseError && error.status === 404) return undefined;
       throw error;
@@ -66,11 +70,13 @@ async function connect(env: NodeJS.ProcessEnv, config: TeamServerConfig, store: 
   if (stateKey) protect(stateKey);
   const seal = stateKey ? sealer(stateKey) : undefined;
   const inbox = seal && teamInbox({ store, sealer: seal, origin: config.n8n.origin, logger, execution: executionStatus(api) });
-  const runs = teamRuns({ store, api, origin: config.n8n.origin, agents: agentPool(hosts, logger), logger, inbox, sealer: seal });
+  const agents = agentPool(hosts, logger);
+  const runs = teamRuns({ store, api, origin: config.n8n.origin, agents, logger, inbox, sealer: seal, execution: executionStatus(api) });
+  const overview = teamOverviews({ store, engine: config.engine, agents: hosts.length ? agents : undefined, logger });
   const bridgeToken = config.bridge && await secrets.resolve(config.bridge.token);
   if (bridgeToken !== undefined && bridgeToken.length < 32) throw new Error('The node bridge token is too short');
   if (bridgeToken) protect(bridgeToken);
-  return { api, runs, bridgeToken, inbox };
+  return { api, runs, bridgeToken, inbox, overview };
 }
 
 /**
@@ -86,18 +92,23 @@ export async function main(env = process.env) {
   let bridge: Awaited<ReturnType<typeof startNodeBridge>> | undefined;
   let resumer: NodeJS.Timeout | undefined;
   try {
-    const { api, runs, bridgeToken, inbox } = await connect(env, config, store, logger, value => redactor.protect(value));
+    const { api, runs, bridgeToken, inbox, overview } = await connect(env, config, store, logger, value => redactor.protect(value));
     const recovered = store.recover();
     store.recoverSteps();
     store.pruneRuns(runRetentionMs);
+    // Runs recorded but never bound before a crash cannot start any more (S5-10).
+    store.abandonRuns(0);
     if (recovered) logger.log('warn', 'team.publish.interrupted', 'Незавершённые публикации помечены как неудачные', { source: 'team-server', data: { count: recovered } });
-    server = await startTeamServer({ config, store, logger, version: serverVersion, inbox, publications: publications({ store, engine: n8nEngine(api), home }) });
+    server = await startTeamServer({ config, store, logger, version: serverVersion, inbox, overview, publications: publications({ store, engine: n8nEngine(api), home }) });
     // Decisions whose resume did not reach n8n (a restart, n8n busy) are retried until confirmed.
-    if (inbox) {
-      void inbox.resume();
-      resumer = setInterval(() => void inbox.resume(), 10_000);
-      resumer.unref();
-    }
+    // Open runs follow n8n, so desktops see them end (S5-10).
+    void runs.refresh().catch(() => undefined);
+    resumer = setInterval(() => {
+      if (inbox) void inbox.resume();
+      void runs.refresh().catch(() => undefined);
+    }, 10_000);
+    resumer.unref();
+    if (inbox) void inbox.resume();
     if (config.bridge && bridgeToken) bridge = await startNodeBridge({ host: config.bridge.host, port: config.bridge.port, token: bridgeToken, runs, logger });
   } catch (error) {
     await server?.close();

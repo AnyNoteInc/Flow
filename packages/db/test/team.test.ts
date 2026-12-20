@@ -1,3 +1,4 @@
+import { randomUUID as randomCard } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -78,7 +79,7 @@ it('binds a dispatched run to the first execution that reports for it', () => {
   store.addRun({ runId, workflowId: 'team-agent', revision: 1, engineId: 'n8n-1' });
   expect(() => store.addRun({ runId, workflowId: 'team-agent', revision: 1, engineId: 'n8n-1' })).toThrow();
   expect(() => store.addRun({ runId: 'a6b7c8d9-0000-4000-8000-000000000000', workflowId: 'missing', revision: 1, engineId: 'x' })).toThrow();
-  expect(store.run(runId)).toEqual({ runId, workflowId: 'team-agent', revision: 1, engineId: 'n8n-1', executionId: null, status: 'started', createdAt: clock });
+  expect(store.run(runId)).toEqual({ runId, workflowId: 'team-agent', revision: 1, engineId: 'n8n-1', executionId: null, status: 'started', phase: 'running', createdAt: clock });
   expect(store.bindRun(runId, '41')).toBe(true);
   expect(store.bindRun(runId, '41')).toBe(true);
   expect(store.bindRun(runId, '42')).toBe(false);
@@ -154,4 +155,53 @@ it('keeps team cards behind one cursor and accepts one decision of the owner on 
   expect(readFileSync(join(root, 'state', 'team.db')).toString('latin1')).not.toContain('signature=');
   store = open();
   expect(store.inbox.get(card.id)?.digest).toBe(decided.ok ? decided.card.digest : '');
+});
+
+it('follows the phase of each run and shows a user only the runs of their workflows (S5-10)', () => {
+  const { device } = store.enroll(store.issueCode(user, 24), 'Desk')!;
+  const other = { id: '8a9b0c1d-2e3f-4a5b-9c6d-7e8f9a0b1c2d', name: 'Борис' };
+  const publish = (id: string, owner: string, engineId: string) => store.savePublication({
+    version: { revision: 1, digest: 'a'.repeat(64), graph: { ...summaryGraph(id, 'billing', 'billing'), deployment: 'team' as const } },
+    card: { id: randomCard(), digest: 'b'.repeat(64) }, action: 'publish', stage: 'applied', engineId, deviceId: device.id, owner });
+  publish('team-mine', user.id, 'n8n-1');
+  publish('team-theirs', other.id, 'n8n-2');
+  const ids = ['10000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000003'];
+  store.addRun({ runId: ids[0]!, workflowId: 'team-mine', revision: 1, engineId: 'n8n-1' });
+  store.bindRun(ids[0]!, '41');
+  store.claimStep(ids[0]!, 'summary');
+  store.finishStep(ids[0]!, 'summary', 'done', 'Готово.', 'agent-1');
+  clock += 1_000;
+  store.addRun({ runId: ids[1]!, workflowId: 'team-mine', revision: 1, engineId: 'n8n-1' });
+  store.failRun(ids[1]!);
+  store.addRun({ runId: ids[2]!, workflowId: 'team-theirs', revision: 1, engineId: 'n8n-2' });
+  store.bindRun(ids[2]!, '43');
+
+  expect(store.dueRuns(clock, 10).map(run => run.runId)).toEqual([ids[0], ids[2]]);
+  expect(store.running()).toBe(2);
+  expect(store.setPhase(ids[0]!, 'waiting')).toBe(true);
+  expect(store.dueRuns(clock, 10).map(run => run.runId)).toEqual([ids[2]]);
+  clock += 1_000;
+  expect(store.setPhase(ids[0]!, 'completed')).toBe(true);
+  expect(store.setPhase(ids[0]!, 'running')).toBe(false);
+  expect(store.setPhase(ids[1]!, 'completed')).toBe(false);
+
+  const mine = store.runsOf(user.id, 10);
+  expect(mine.map(run => [run.runId, run.phase])).toEqual([[ids[1], 'failed'], [ids[0], 'completed']]);
+  expect(mine[1]).toMatchObject({ node: 'summary', host: 'agent-1', finishedAt: clock, card: null, graph: { id: 'team-mine' } });
+  expect(store.totalsOf(user.id, clock - 86_400_000)).toMatchObject({ completed: 1, failed: 1, running: 0 });
+  expect(store.runsOf(other.id, 10).map(run => run.runId)).toEqual([ids[2]]);
+  expect(store.running()).toBe(1);
+  // A checked run without news waits for the next pass; a run never bound is failed after a while.
+  store.touchRun(ids[2]!);
+  expect(store.dueRuns(clock, 10)).toEqual([]);
+  const orphan = '10000000-0000-4000-8000-000000000004';
+  store.addRun({ runId: orphan, workflowId: 'team-mine', revision: 1, engineId: 'n8n-1' });
+  expect(store.abandonRuns(60_000)).toBe(0);
+  clock += 61_000;
+  expect(store.abandonRuns(60_000)).toBe(1);
+  expect(store.run(orphan)).toMatchObject({ status: 'failed', phase: 'failed' });
+  // Old finished runs leave the totals; open ones stay whatever their age.
+  clock += 2 * 86_400_000;
+  expect(store.totalsOf(user.id, clock - 86_400_000)).toMatchObject({ completed: 0, failed: 0 });
+  expect(store.totalsOf(other.id, clock - 86_400_000)).toMatchObject({ running: 1 });
 });

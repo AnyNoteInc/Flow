@@ -18,7 +18,7 @@ import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
 import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
-import { deploymentMode, teamApprovalContent, teamEnrollInput, deploymentView } from './team-core.ts';
+import { deploymentMode, teamApprovalContent, teamEnrollInput, teamOverview, deploymentView } from './team-core.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 
 const id = z.string().min(1).max(256);
@@ -454,6 +454,8 @@ export const requests = {
   'team.forget': { args: none, result: deploymentView },
   'team.cards': { args: none, result: z.array(teamInboxItem).max(500) },
   'team.decide': { args: z.tuple([teamDecision]), result: teamDecisionResult },
+  /** The team server's slots and runs (S5-10); null outside team mode or before the first answer. */
+  'team.overview': { args: none, result: teamOverview.nullable() },
   ...commRequests,
 };
 
@@ -488,6 +490,7 @@ export const events = {
   'inbox.changed': inboxItem,
   'team.changed': deploymentView,
   'team.cards': done,
+  'team.runs': done,
   'agent.screen': screenView,
   'connector.status': z.strictObject({ id, status: z.enum(['online', 'offline', 'error']) }),
   'watches.changed': z.strictObject({}),

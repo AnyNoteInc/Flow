@@ -49,6 +49,7 @@ function route(input: TeamWorkerRequest): { method: 'GET' | 'POST'; path: string
     case 'team.publication': return { method: 'GET', path: 'v1/publications/' + input.workflowId };
     case 'team.inbox': return { method: 'GET', path: 'v1/inbox?after=' + input.after + '&wait=' + input.waitSeconds };
     case 'team.decide': return { method: 'POST', path: 'v1/inbox/decisions', body: input.decision };
+    case 'team.runs': return { method: 'GET', path: 'v1/runs' };
   }
 }
 

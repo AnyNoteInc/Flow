@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
-  agentHostHello, agentLease, agentTaskResult, teamProtocolVersion,
+  agentHostHello, agentHostStatus, agentLease, agentTaskResult, teamProtocolVersion,
   type AgentLease, type AgentTask, type AgentTaskResult,
 } from '@flow/shared';
 import type { TeamLogger } from './server.js';
@@ -54,6 +54,26 @@ export function agentPool(hosts: AgentHostEndpoint[], logger: TeamLogger, option
   }
 
   return {
+    /**
+     * Slots of the agent machines for desktops (S5-10). A host that does not answer in time, or
+     * answers for another identity, counts as offline; its slots are not counted.
+     */
+    async status() {
+      const answers = await Promise.all(hosts.map(async host => {
+        try {
+          // Desktops wait for this answer: a slow machine counts as offline rather than holding them.
+          const response = await call(host, 'GET', '/v1/status', undefined, AbortSignal.timeout(2_000));
+          if (!response.ok) { await response.body?.cancel(); return undefined; }
+          const text = await response.text();
+          if (text.length > 4096) return undefined;
+          const found = agentHostStatus.safeParse(JSON.parse(text));
+          return found.success && found.data.hostId === host.id && found.data.online ? found.data : undefined;
+        } catch { return undefined; }
+      }));
+      const online = answers.filter(answer => answer !== undefined);
+      return { hosts: hosts.length, online: online.length,
+        slots: { busy: online.reduce((sum, host) => sum + host.slots.busy, 0), total: online.reduce((sum, host) => sum + host.slots.total, 0) } };
+    },
     /** Checks that every configured host answers with its own identity. */
     async hello() {
       return Promise.all(hosts.map(async host => {

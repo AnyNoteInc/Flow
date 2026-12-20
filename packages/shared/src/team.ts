@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { secretRef } from './files.ts';
-import { executionId, runId, runSummary, slotCount, teamDecision } from './ipc.ts';
-import { deviceToken, teamEnrollRequest, teamProtocolVersion, teamServerUrl } from './team-core.ts';
+import { executionId, runId, slotCount, teamDecision } from './ipc.ts';
+import { agentHostId, deviceToken, teamEnrollRequest, teamProtocolVersion, teamServerUrl } from './team-core.ts';
 import { routedEvent } from './routing.ts';
 import { graphRevision, plainInstruction, projectName, referenceName, sourceKind, versionedWorkflow } from './workflows.ts';
 
@@ -87,7 +87,6 @@ export type RelayAck = z.infer<typeof relayAck>;
 export type RelaySourceConfig = z.infer<typeof relaySourceConfig>;
 
 // Agent hosts: one per machine or VM, with its own CODEX_HOME and service ChatGPT account.
-export const agentHostId = z.string().regex(/^[a-z][a-z0-9-]{1,39}$/);
 export const agentHostHello = z.strictObject({
   protocol: z.literal(teamProtocolVersion), hostId: agentHostId, platform: z.enum(['darwin', 'win32', 'linux']),
   codexVersion: semver, slots: slotCount, computerUse: z.boolean(), mode: z.enum(['live', 'replay']),
@@ -145,11 +144,6 @@ export type AgentTask = z.infer<typeof agentTask>;
 export type AgentTaskResult = z.infer<typeof agentTaskResult>;
 export type AgentHostStatus = z.infer<typeof agentHostStatus>;
 
-// What the desktop shows for the team: runs and approval cards that live on the team core.
-export const runLocation = z.enum(['local', 'team']);
-export const teamRunSummary = runSummary.safeExtend({ location: z.literal('team'), host: agentHostId.nullable() });
-export type TeamRunSummary = z.infer<typeof teamRunSummary>;
-
 // Publication to the team server: after the inbox approval the desktop core sends the
 // approved copy. The server keeps it and deploys it into n8n; the source of truth stays
 // the publisher's file in ~/.flow/workflows/.
@@ -188,6 +182,7 @@ export const teamWorkerRequest = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('team.publication'), ...deviceCall, workflowId: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/) }),
   z.strictObject({ type: z.literal('team.inbox'), ...deviceCall, after: counter, waitSeconds: z.int().min(0).max(25) }),
   z.strictObject({ type: z.literal('team.decide'), ...deviceCall, decision: teamDecision }),
+  z.strictObject({ type: z.literal('team.runs'), ...deviceCall }),
 ]);
 export const teamWorkerResponse = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('team.reply'), id: uuid, status: z.int().min(200).max(599), body: z.unknown() }),
@@ -205,6 +200,8 @@ export const teamServerConfig = z.strictObject({
   /** n8n in queue mode on the server's internal network, reached only through its public API. */
   n8n: z.strictObject({ origin: z.string().max(256), apiKey: secretRef }),
   enrollmentHours: z.int().min(1).max(168),
+  /** n8n workers in queue mode and their --concurrency, shown to desktops as server slots (S5-10). */
+  engine: z.strictObject({ workers: z.int().min(1).max(64), concurrency: slotCount }).optional(),
   /** Flow nodes on the n8n workers call the core here, over the internal network only. */
   // TODO(open-question-8): TLS for the bridge and agent hosts. Until then plain HTTP is allowed
   // on loopback, or on an address the operator declares internal (insecureInternal).

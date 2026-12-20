@@ -4,6 +4,7 @@
   "entries": [
     { "idx": 0, "version": "6", "when": 1797768000000, "tag": "0000_team", "breakpoints": true },
     { "idx": 1, "version": "6", "when": 1797768100000, "tag": "0001_team_runs", "breakpoints": true },
-    { "idx": 2, "version": "6", "when": 1797768200000, "tag": "0002_team_inbox", "breakpoints": true }
+    { "idx": 2, "version": "6", "when": 1797768200000, "tag": "0002_team_inbox", "breakpoints": true },
+    { "idx": 3, "version": "6", "when": 1797768300000, "tag": "0003_team_run_phase", "breakpoints": true }
   ]
 }

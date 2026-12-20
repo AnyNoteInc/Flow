@@ -5,6 +5,7 @@ import { Activity, ArrowRight, CircleAlert, Clock, Monitor, Logs, Inbox, Spline 
 import { useEngine } from './engine-status'
 import { names, states } from './run-labels'
 import { clockTime, elapsed, observeQueue, phases, runLink, sourceLabels, timeline } from './queue-display'
+import { TeamBoard, useTeamOverview } from './team-overview'
 import './overview.css'
 
 type Send = (action: QueueControl) => void
@@ -166,6 +167,7 @@ function Board({ data, send, busy }: { data: QueueOverview; send: Send; busy: bo
 
 export function Overview({ replay, pending }: { replay: boolean; pending: number }) {
   const { status } = useEngine()
+  const team = useTeamOverview()
   const [data, show] = useState<QueueOverview>()
   const [retry, refresh] = useState(0)
   const [error, fail] = useState(false)
@@ -182,7 +184,10 @@ export function Overview({ replay, pending }: { replay: boolean; pending: number
     catch { warn(true); refresh(i => i + 1) }
     finally { block(false) }
   }
-  if (!window.flow || !replay) return <Card>Управление очередью доступно в локальном тестовом режиме.</Card>
+  if (!window.flow || !replay) return <div className="queue-overview">
+    <Card>Управление локальной очередью доступно в локальном тестовом режиме.</Card>
+    {team && <TeamBoard data={team} />}
+  </div>
   if (error) return <Card role="alert">Не удалось получить состояние прогонов. <Button onClick={() => {
     fail(false); show(undefined); refresh(i => i + 1)
   }}>Повторить</Button></Card>
@@ -202,5 +207,6 @@ export function Overview({ replay, pending }: { replay: boolean; pending: number
     {changed && <p role="alert">Состояние изменилось или действие недоступно. Проверьте обновлённую очередь.</p>}
     <QueueStats data={data} />
     <Board data={data} send={send} busy={busy} />
+    {team && <TeamBoard data={team} />}
   </div>
 }

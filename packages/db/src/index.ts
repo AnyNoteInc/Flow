@@ -212,7 +212,7 @@ export type Storage = Awaited<ReturnType<typeof openStorage>>;
 
 export { retainedActivity, type RetainedActivity } from './activity.js';
 export { openRelayQueue, type RelayQueue, type AppendResult } from './relay.js';
-export { openTeamStore, type TeamStore, type TeamDevice, type TeamPublicationRow, type PublicationStage, type TeamRun } from './team.js';
+export { openTeamStore, type TeamStore, type TeamDevice, type TeamPublicationRow, type PublicationStage, type TeamRun, type TeamRunPhase, type TeamRunRow } from './team.js';
 export { type TeamInbox } from './team-inbox.js';
 export { teamCardDigest, TeamCursorChanged, type TeamCards } from './team-cards.js';
 export type { TeamSettingsStore, TeamSettingsAction } from './team-settings.js';

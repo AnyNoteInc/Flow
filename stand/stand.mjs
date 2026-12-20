@@ -334,6 +334,25 @@ async function checkApprovals(ca, apiKey) {
     }
   };
   await settle('waiting');
+  // S5-10: the owner sees the server run, its agent machine and the card while n8n waits.
+  const overview = async (who, check, goal) => {
+    const deadline = Date.now() + 45_000;
+    for (;;) {
+      const answer = await teamCall('/v1/runs', ca, undefined, who);
+      if (answer.status !== 200) throw new Error('Team runs answered ' + answer.status);
+      const view = JSON.parse(answer.body);
+      if (check(view)) return view;
+      if (Date.now() > deadline) throw new Error('The overview did not show ' + goal);
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  };
+  const mine = view => view.runs.find(item => item.id === run.runId);
+  const waiting = await overview(token, view => mine(view)?.phase === 'waiting' && !!mine(view).card, 'a waiting run');
+  if (mine(waiting).host !== 'stand-agent' || mine(waiting).step !== 'Сводка агента' || waiting.server !== server)
+    throw new Error('The overview lost the agent step of the run');
+  if (waiting.engine?.workers !== 1 || waiting.engine.slots.total !== 2 || waiting.agents?.hosts !== 1 || waiting.agents.online !== 1)
+    throw new Error('The overview lost the server slots: ' + JSON.stringify([waiting.engine, waiting.agents]));
+  if ((await overview(stranger, () => true, 'any answer')).runs.length) throw new Error('Another user sees the server run');
 
   // The desktop opens after the card appeared: its core stores the page and the cursor together.
   const home = mkdtempSync(join(tmpdir(), 'flow-stand-desktop-'));
@@ -374,6 +393,8 @@ async function checkApprovals(ca, apiKey) {
   } finally { rmSync(home, { recursive: true, force: true }); }
 
   await settle('success');
+  const finished = await overview(token, view => mine(view)?.phase === 'completed', 'the completed run');
+  if (finished.totals.completed < 1 || mine(finished).card !== null) throw new Error('The overview did not count the completed run');
   const core = sessionLog('team-server', '/var/lib/flow-team');
   if (!core.some(line => line.event === 'team.inbox.resumed' && line.data?.run === run.runId)) throw new Error('The core did not resume the run');
   if (!core.some(line => line.event === 'team.run.decision' && line.data?.run === run.runId && line.data?.outcome === 'approved'))
@@ -384,6 +405,8 @@ async function checkApprovals(ca, apiKey) {
   if (off.status !== 200) throw new Error('Approval workflow unpublish answered ' + off.status);
   say('одобрения: прогон остановлен на карточке после шага «Агент», закрытый десктоп получил её один раз, ' +
     'подменённое, устаревшее, чужое и повторное решения отклонены, одобрение возобновило выполнение в n8n');
+  say('обзор: владелец видит серверный прогон с машиной агентов и карточкой, слоты воркеров и машин агентов, ' +
+    'завершение по данным n8n; другой пользователь прогон не видит');
 }
 
 function leftovers() {

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
-import type { TeamStore } from '@flow/db';
+import type { TeamRunPhase, TeamStore } from '@flow/db';
 import { executionId, nodeRequest, nodeResult, type NodeRequest, type NodeResult } from '@flow/shared';
 import type { AgentPool } from './agents.js';
 import { runAgeMs, type TeamInboxService } from './inbox.js';
@@ -23,6 +23,12 @@ const numeric = z.union([z.string(), z.number()]).transform(String);
 const execution = z.object({ id: numeric, workflowId: numeric, status: z.string() });
 const accepted = z.object({ executionId: numeric.pipe(executionId) });
 const webhookPath = z.string().regex(/^flow-graph-[0-9a-f-]{36}$/);
+// What people see of an n8n execution status; other values leave the phase as it was.
+const phases: Record<string, TeamRunPhase> = {
+  new: 'running', running: 'running', waiting: 'waiting', success: 'completed', error: 'failed', crashed: 'failed', canceled: 'cancelled',
+};
+const refreshMs = 10_000;
+const unboundMs = 60_000;
 /** A run lives as long as n8n keeps its execution (EXECUTIONS_DATA_MAX_AGE on the stand is 7 days). */
 export const runRetentionMs = 7 * 86_400_000;
 
@@ -35,7 +41,9 @@ export const runRetentionMs = 7 * 86_400_000;
  * one thread; a repeated call is refused.
  */
 export function teamRuns(options: { store: TeamStore; api: EngineApi; origin: string; agents: AgentPool; logger: TeamLogger;
-  inbox?: TeamInboxService; sealer?: Sealer; transport?: typeof fetch; stepMs?: number; now?: () => number }) {
+  inbox?: TeamInboxService; sealer?: Sealer; transport?: typeof fetch; stepMs?: number; now?: () => number;
+  /** The status n8n reports for an execution; undefined when n8n no longer knows it (S5-10). */
+  execution?: (id: string) => Promise<string | undefined> }) {
   const { store, api, agents, logger } = options;
   const transport = options.transport ?? fetch;
   const stepMs = options.stepMs ?? 100_000;
@@ -82,7 +90,9 @@ export function teamRuns(options: { store: TeamStore; api: EngineApi; origin: st
     for (let waited = 0; ; waited += 100) {
       const run = store.run(runId);
       if (!run) throw new StepError(404, 'Unknown run');
-      if (run.status !== 'started' || now() - run.createdAt > runAgeMs) throw new StepError(409, 'The run is over');
+      // A run n8n reported as ended takes no more steps, whatever its execution says later.
+      if (run.status !== 'started' || !['running', 'waiting'].includes(run.phase) || now() - run.createdAt > runAgeMs)
+        throw new StepError(409, 'The run is over');
       if (run.executionId) return { ...run, executionId: run.executionId };
       if (waited >= 30_000) throw new StepError(409, 'The run was never bound');
       await sleep(100, undefined, { signal });
@@ -152,12 +162,14 @@ export function teamRuns(options: { store: TeamStore; api: EngineApi; origin: st
     if (!store.claimStep(run.runId, node.id)) throw new StepError(409, 'The step already ran');
     let state: 'done' | 'failed' = 'failed';
     let report: string | undefined;
+    let host: string | undefined;
     try {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(stepMs)]);
       const result = await agents.thread({ runId: run.runId, executionId: request.executionId }, {
         role: node.parameters.role, step: node.name, model: node.parameters.model, prompt: node.parameters.prompt,
         input: 'Шаг «' + node.name + '» процесса «' + graph.name + '».',
       }, deadline);
+      host = result.host;
       logger.log(result.outcome === 'done' ? 'info' : 'warn', 'team.run.step', 'Шаг прогона на машине агентов', { source: 'team-server',
         data: { run: run.runId, node: node.id, host: result.host, outcome: result.outcome } });
       if (result.outcome !== 'done' || !result.report) throw new StepError(502, 'The agent did not finish');
@@ -165,10 +177,49 @@ export function teamRuns(options: { store: TeamStore; api: EngineApi; origin: st
       report = result.report;
       return nodeResult.parse({ runId: run.runId, outcome: 'next', report: result.report });
     } finally {
-      store.finishStep(run.runId, node.id, state, report);
+      store.finishStep(run.runId, node.id, state, report, host);
     }
   }
 
-  return { dispatch, step };
+  /**
+   * Follows open runs in n8n (S5-10): a few per pass, least recently checked first. A run n8n no
+   * longer knows (404) was interrupted. An unknown status or a failed question about one
+   * execution leaves the run as it was but marks it checked, so it never holds up the others;
+   * after a few failures in one pass n8n is taken as unavailable until the next pass.
+   */
+  let refreshing = false;
+  let pruned = now();
+  async function refresh(limit = 20) {
+    if (!options.execution || refreshing) return 0;
+    refreshing = true;
+    try { return await pass(limit); } finally { refreshing = false; }
+  }
+  async function pass(limit: number) {
+    let changed = 0;
+    let failures = 0;
+    // A long-running core forgets old runs too, not only at start.
+    if (now() - pruned >= 3_600_000) { store.pruneRuns(runRetentionMs); pruned = now(); }
+    // The dispatcher binds a run within its 30 s webhook timeout; a record left by a crash never will be.
+    changed += store.abandonRuns(unboundMs);
+    for (const run of store.dueRuns(now() - refreshMs, limit)) {
+      let status: string | undefined;
+      try { status = await options.execution!(run.executionId); } catch {
+        store.touchRun(run.runId);
+        if (++failures >= 3) break;
+        continue;
+      }
+      const phase = status === undefined ? 'interrupted' : phases[status];
+      if (!phase) { store.touchRun(run.runId); continue; }
+      const before = store.run(run.runId);
+      if (store.setPhase(run.runId, phase) && phase !== 'running' && phase !== 'waiting') {
+        changed++;
+        logger.log(phase === 'completed' ? 'info' : 'warn', 'team.run.ended', 'Прогон на сервере завершён', { source: 'team-server',
+          data: { run: run.runId, workflow: before?.workflowId ?? null, phase } });
+      }
+    }
+    return changed;
+  }
+
+  return { dispatch, step, refresh };
 }
 export type TeamRuns = ReturnType<typeof teamRuns>;

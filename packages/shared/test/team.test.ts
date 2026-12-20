@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   agentHostConfig, agentHostHello, agentLease, agentLeaseRequest, agentTask, enrollmentCode, relayAck, relayConfig, relayEndpoint, relayTarget, relayWorkerRequest, relayPage, relayPullRequest, relaySourceConfig,
-  teamDecision, teamEnrollResponse, teamRunSummary, teamServerConfig, teamInboxPage, teamProtocolVersion, teamServerUrl, teamSettings, teamSettingsDefaults, teamStatus, teamWorkerRequest, deploymentView, teamEnrollInput,
+  teamDecision, teamEnrollResponse, teamOverview, teamRun, teamServerConfig, teamInboxPage, teamProtocolVersion, teamServerUrl, teamSettings, teamSettingsDefaults, teamStatus, teamWorkerRequest, deploymentView, teamEnrollInput,
 } from '../src/index.js';
 
 const id = () => crypto.randomUUID();
@@ -188,16 +188,32 @@ describe('team inbox', () => {
   });
 });
 
-describe('team runs', () => {
-  it('marks server runs and keeps the local run invariants', () => {
-    const run = {
-      id: id(), workflowId: 'mail-digest', version: { revision: 2, digest }, priority: 3, status: 'running',
-      event: { source: 'schedule', key: 'schedule.1', project: 'billing', title: 'Сводка', time: now },
-      createdAt: now, startedAt: now, finishedAt: null, location: 'team', host: 'mac-agent-1',
-    };
-    expect(teamRunSummary.safeParse(run).success).toBe(true);
-    expect(teamRunSummary.safeParse({ ...run, location: 'local' }).success).toBe(false);
-    expect(teamRunSummary.safeParse({ ...run, version: undefined }).success).toBe(false);
+describe('team runs (S5-10)', () => {
+  const run = {
+    id: id(), workflowId: 'stand-approval', name: 'Одобрение на стенде', revision: 2, phase: 'running', createdAt: now, finishedAt: null,
+    step: 'Сводка агента', host: 'agent-1', card: null,
+  };
+  const totals = { running: 1, waiting: 0, completed: 0, failed: 0, interrupted: 0, cancelled: 0 };
+  it('ties the end time to the phase and names the agent machine', () => {
+    expect(teamRun.safeParse(run).success).toBe(true);
+    expect(teamRun.safeParse({ ...run, phase: 'completed' }).success).toBe(false);
+    expect(teamRun.safeParse({ ...run, phase: 'completed', finishedAt: now }).success).toBe(true);
+    expect(teamRun.safeParse({ ...run, host: 'Agent 1' }).success).toBe(false);
+    expect(teamRun.safeParse({ ...run, location: 'team' }).success).toBe(false);
+  });
+  it('keeps slot usage within the total and bounds the list', () => {
+    const overview = { server: id(), checkedAt: now, engine: { workers: 1, slots: { busy: 1, total: 2 } },
+      agents: { hosts: 1, online: 1, slots: { busy: 1, total: 2 } }, runs: [run], totals };
+    expect(teamOverview.safeParse(overview).success).toBe(true);
+    expect(teamOverview.safeParse({ ...overview, engine: null, agents: null, runs: [] }).success).toBe(true);
+    expect(teamOverview.safeParse({ ...overview, engine: { workers: 1, slots: { busy: 3, total: 2 } } }).success).toBe(false);
+    expect(teamOverview.safeParse({ ...overview, agents: { hosts: 1, online: 2, slots: { busy: 0, total: 2 } } }).success).toBe(false);
+    expect(teamOverview.safeParse({ ...overview, runs: Array.from({ length: 101 }, () => run) }).success).toBe(false);
+  });
+  it('asks for runs with the device token and reads the server capacity from its configuration', () => {
+    const request = { type: 'team.runs', id: id(), server: 'https://127.0.0.1:8788/', ca: null, token: 'flt_' + 'a'.repeat(43) };
+    expect(teamWorkerRequest.safeParse(request).success).toBe(true);
+    expect(teamWorkerRequest.safeParse({ ...request, token: undefined }).success).toBe(false);
   });
 });
 

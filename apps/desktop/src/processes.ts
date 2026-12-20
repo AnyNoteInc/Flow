@@ -376,6 +376,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       version: teamOptions.version },
     changed: view => publish('team.changed', view),
     cards: () => publish('team.cards', null),
+    runs: () => publish('team.runs', null),
     reachable: () => { void deploy?.teamChanged(); },
   }) : undefined;
   if (team) {
@@ -443,6 +444,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       'team.status': () => deploymentView.parse({ mode: 'solo', server: null, enrolled: false, problem: null,
         status: { state: 'solo', server: null, user: null, checkedAt: null, version: null, engine: null, agents: null } }),
       'team.cards': () => [],
+      'team.overview': () => null,
     },
     ...team && {
       'team.status': () => team!.view(),
@@ -450,6 +452,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       'team.mode': mode => team!.setMode(mode),
       'team.forget': () => team!.forget(),
       'team.cards': () => team!.cards(),
+      'team.overview': () => team!.overview(),
       'team.decide': decision => team!.decide(decision),
     },
     'schedules.list': () => schedules?.list() ?? [],

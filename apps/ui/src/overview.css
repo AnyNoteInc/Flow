@@ -111,3 +111,19 @@
   .queue-timeline { --caption-width: 78px; padding: 12px; }
   .queue-axis span:nth-child(even) { display: none; }
 }
+
+.team-board header { gap: 12px; }
+.team-board header h2 { margin-right: 0; }
+.team-board header small { margin-left: auto; }
+.team-board h2 svg, .team-activity h2 svg { color: var(--primary); }
+.team-lanes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.team-lanes [data-status=failed] .queue-state, .team-lanes [data-status=interrupted] .queue-state { color: var(--error); }
+.team-lanes [data-status=completed] .queue-state { color: var(--success); }
+@container (max-width: 720px) { .team-lanes { grid-template-columns: minmax(0, 1fr); } }
+.team-activity { display: grid; gap: 14px; padding: 20px; container-type: inline-size; min-width: 0; }
+.team-activity h2 { display: inline-flex; align-items: center; gap: 8px; font: var(--title-large); }
+.team-activity p { margin: 0; color: var(--muted); }
+.team-activity-table { border-collapse: collapse; width: 100%; font: var(--body-medium); font-variant-numeric: tabular-nums; }
+.team-activity-table caption { text-align: start; font: var(--label-large); color: var(--secondary); padding-bottom: 8px; }
+.team-activity-table th, .team-activity-table td { text-align: start; padding: 8px 10px; border-top: 1px solid var(--border-light); }
+.team-activity-table th[scope=row] { font-weight: 500; overflow-wrap: anywhere; }

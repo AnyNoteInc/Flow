@@ -6,8 +6,8 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createAgentHost, replayThreads, startAgentServer, type AgentServer } from '@flow/agent-host';
 import { graphDigest } from '@flow/config';
 import { openTeamStore, type TeamStore } from '@flow/db';
-import { connectSteps, workflowDocument, type GraphNode } from '@flow/shared';
-import { agentPool, startNodeBridge, teamRuns } from '../src/index.js';
+import { connectSteps, teamOverview, workflowDocument, type GraphNode } from '@flow/shared';
+import { agentPool, publications, startNodeBridge, startTeamServer, teamOverviews, teamRuns } from '../src/index.js';
 
 const migrations = join(import.meta.dirname, '../../../packages/db/migrations/team');
 const fixture = JSON.parse(readFileSync(join(import.meta.dirname, '../../agent-host/fixtures/replay.json'), 'utf8')) as { turns: { duration?: number }[] };
@@ -162,4 +162,78 @@ it('gives the slot back when the worker stops waiting', async () => {
   await expect(request).rejects.toThrow();
   await expect.poll(() => hostEvents.some(item => item.event === 'agent.lease.released')).toBe(true);
   expect(hostEvents.some(item => item.event === 'agent.thread.interrupted')).toBe(true);
+});
+
+it('follows runs in n8n and shows their owner the slots, the step and the agent machine (S5-10)', async () => {
+  const pool = agentPool([{ id: 'stand-agent', origin: 'http://127.0.0.1:' + host.port, token: hostToken }], { log() {} }, { retryMs: 50 });
+  const execution = async (id: string) => executions.get(id)?.status;
+  const runs = teamRuns({ store, api, origin: 'http://n8n-main:5678', agents: pool, logger: { log() {} }, transport: webhook, execution });
+  const done = await runs.dispatch('stand-agent');
+  const lost = await runs.dispatch('stand-agent');
+  const open = await runs.dispatch('stand-agent');
+  expect((await step({ runId: done.runId, executionId: done.executionId, kind: 'agent', nodeId: 'summary' })).status).toBe(200);
+  executions.get(done.executionId)!.status = 'success';
+  executions.delete(lost.executionId);
+  executions.get(open.executionId)!.status = 'waiting';
+  expect(await runs.refresh()).toBe(2);
+  // Checked runs wait for the next pass; nothing changes in between.
+  expect(await runs.refresh()).toBe(0);
+
+  const anna = store.userId('Анна');
+  const { token } = store.enroll(store.issueCode({ id: anna, name: 'Анна' }, 24), 'Второй ноутбук')!;
+  const boris = store.enroll(store.issueCode({ id: store.userId('Борис'), name: 'Борис' }, 24), 'Ноутбук Бориса')!.token;
+  const server = await startTeamServer({ config: { listen: { host: '127.0.0.1', port: 0 }, tls: null, enrollmentHours: 24,
+    n8n: { origin: 'http://n8n-main:5678', apiKey: '${secret:n8n-api}' } }, store, logger: { log() {} }, version: '0.1.0',
+    overview: teamOverviews({ store, engine: { workers: 1, concurrency: 2 }, agents: pool }),
+    publications: publications({ store, home: root, engine: {
+      install: async () => { throw new Error('unused'); }, active: async () => true, activate: async () => {}, clear: async () => {} } }) });
+  try {
+    const read = async (device: string) => {
+      const response = await fetch('http://127.0.0.1:' + server.port + '/v1/runs', { headers: { authorization: 'Bearer ' + device } });
+      expect(response.status).toBe(200);
+      return teamOverview.parse(await response.json());
+    };
+    const view = await read(token);
+    expect(view.server).toBe(store.server);
+    expect(view.engine).toEqual({ workers: 1, slots: { busy: 0, total: 2 } });
+    expect(view.agents).toEqual({ hosts: 1, online: 1, slots: { busy: 0, total: 1 } });
+    expect(view.runs.map(run => [run.id, run.phase])).toEqual(expect.arrayContaining([
+      [done.runId, 'completed'], [lost.runId, 'interrupted'], [open.runId, 'waiting']]));
+    expect(view.runs.find(run => run.id === done.runId)).toMatchObject({ name: 'Агент на стенде', step: 'Сводка агента', host: 'stand-agent' });
+    expect(view.totals).toMatchObject({ completed: 1, interrupted: 1, waiting: 1, running: 0 });
+    // Another user sees the server's slots but none of these runs.
+    expect((await read(boris)).runs).toEqual([]);
+    expect((await fetch('http://127.0.0.1:' + server.port + '/v1/runs')).status).toBe(401);
+  } finally { await server.close(); }
+});
+
+it('never lets one execution hold up the others and stops the steps of an ended run (S5-10)', async () => {
+  let clock = Date.now();
+  const broken = new Set<string>();
+  const execution = async (id: string) => {
+    if (broken.has(id)) throw new Error('n8n 500');
+    return executions.get(id)?.status;
+  };
+  const runs = teamRuns({ store, api, origin: 'http://n8n-main:5678', agents: agentPool([], { log() {} }), logger: { log() {} },
+    transport: webhook, execution, now: () => clock });
+  const poison = await runs.dispatch('stand-agent');
+  const odd = await runs.dispatch('stand-agent');
+  const fine = await runs.dispatch('stand-agent');
+  broken.add(poison.executionId);
+  executions.get(odd.executionId)!.status = 'unknown';
+  executions.get(fine.executionId)!.status = 'success';
+  expect(await runs.refresh()).toBe(1);
+  expect(store.run(fine.runId)?.phase).toBe('completed');
+  expect(store.run(poison.runId)?.phase).toBe('running');
+  expect(store.run(odd.runId)?.phase).toBe('running');
+  // The checked runs wait for the next pass (the store's own test fails records never bound).
+  expect(store.dueRuns(clock - 5_000, 20)).toEqual([]);
+  clock += 61_000;
+  broken.clear();
+  executions.get(poison.executionId)!.status = 'error';
+  expect(await runs.refresh()).toBe(1);
+  expect(store.run(poison.runId)?.phase).toBe('failed');
+  // A run that ended takes no more steps.
+  const answer = await step({ runId: poison.runId, executionId: poison.executionId, kind: 'agent', nodeId: 'summary' });
+  expect(answer.status).toBe(409);
 });

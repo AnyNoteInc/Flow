@@ -12,6 +12,10 @@
     "apiKey": "${secret:n8n-api}"
   },
   "enrollmentHours": 24,
+  "engine": {
+    "workers": 1,
+    "concurrency": 2
+  },
   "stateKey": "${secret:team-state-key}",
   "bridge": {
     "host": "10.213.0.10",

@@ -7,6 +7,7 @@ import type { AddressInfo } from 'node:net';
 import type { TeamDevice, TeamStore } from '@flow/db';
 import { teamDecision, teamEnrollRequest, teamInboxPage, teamProtocolVersion, teamServerConfig, type TeamServerConfig } from '@flow/shared';
 import type { TeamInboxService } from './inbox.js';
+import type { TeamOverviews } from './overview.js';
 import { PublicationError, type Publications } from './publications.js';
 
 export interface TeamLogger {
@@ -17,6 +18,8 @@ interface Options {
   store: TeamStore;
   publications: Publications;
   inbox?: TeamInboxService;
+  /** Slots and runs for desktops (S5-10). */
+  overview?: TeamOverviews;
   logger: TeamLogger;
   version: string;
   now?: () => number;
@@ -112,6 +115,10 @@ export async function startTeamServer(options: Options) {
     const device = authenticate(req);
     if (route === 'GET /v1/me')
       return send(res, 200, { protocol: teamProtocolVersion, server: store.server, version: options.version, user: device.user, deviceId: device.id });
+    if (route === 'GET /v1/runs') {
+      if (!options.overview) throw new HttpError(404);
+      return send(res, 200, await options.overview(device.user.id));
+    }
     if (route === 'POST /v1/publications') {
       const body = await json(req);
       try {

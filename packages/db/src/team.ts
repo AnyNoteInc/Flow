@@ -14,6 +14,13 @@ export type TeamPublicationRow = {
   stage: PublicationStage; engineId: string | null; deviceId: string; owner: string; applied: GraphRevision | null;
 };
 export type TeamRun = { runId: string; workflowId: string; revision: number; engineId: string };
+export type TeamRunPhase = 'running' | 'waiting' | 'completed' | 'failed' | 'interrupted' | 'cancelled';
+/** A run as one user sees it: the workflow's graph names the run and its last agent step. */
+export type TeamRunRow = {
+  runId: string; workflowId: string; revision: number; phase: TeamRunPhase; createdAt: number; finishedAt: number | null;
+  graph: VersionedWorkflow['graph']; node: string | null; host: string | null; card: string | null;
+};
+const finalPhases = ['completed', 'failed', 'interrupted', 'cancelled'];
 type PublicationRow = {
   revision: number; digest: string; card_id: string; card_digest: string; action: 'publish' | 'unpublish';
   graph: string; stage: PublicationStage; engine_id: string | null; device_id: string; owner_user_id: string;
@@ -67,16 +74,40 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
   const addRun = db.prepare<[string, string, number, string, number]>(
     'INSERT INTO team_runs (run_id, workflow_id, revision, engine_id, created_at) VALUES (?, ?, ?, ?, ?)');
   const getRun = db.prepare<[string], { workflow_id: string; revision: number; engine_id: string; execution_id: string | null;
-    status: 'started' | 'failed'; created_at: number }>(
-    'SELECT workflow_id, revision, engine_id, execution_id, status, created_at FROM team_runs WHERE run_id = ?');
+    status: 'started' | 'failed'; phase: TeamRunPhase; created_at: number }>(
+    'SELECT workflow_id, revision, engine_id, execution_id, status, phase, created_at FROM team_runs WHERE run_id = ?');
   const bindRun = db.prepare<[string, string, string]>(
     "UPDATE team_runs SET execution_id = ? WHERE run_id = ? AND status = 'started' AND (execution_id IS NULL OR execution_id = ?)");
-  const failRun = db.prepare<[string]>("UPDATE team_runs SET status = 'failed' WHERE run_id = ?");
+  const failRun = db.prepare<[number, string]>(
+    "UPDATE team_runs SET status = 'failed', phase = 'failed', finished_at = coalesce(finished_at, ?) WHERE run_id = ?");
+  // Only an open run changes phase; a final phase is never reopened.
+  const setPhase = db.prepare<{ id: string; phase: TeamRunPhase; at: number; final: number }>(`UPDATE team_runs
+    SET phase = @phase, checked_at = @at, finished_at = CASE WHEN @final = 1 THEN @at ELSE NULL END
+    WHERE run_id = @id AND phase IN ('running', 'waiting')`);
+  const dueRuns = db.prepare<[number, number], { run_id: string; execution_id: string; created_at: number }>(`SELECT run_id, execution_id, created_at
+    FROM team_runs WHERE phase IN ('running', 'waiting') AND execution_id IS NOT NULL AND (checked_at IS NULL OR checked_at < ?)
+    ORDER BY coalesce(checked_at, 0), created_at LIMIT ?`);
+  const ownRuns = db.prepare<[string, number], { run_id: string; workflow_id: string; revision: number; phase: TeamRunPhase;
+    created_at: number; finished_at: number | null; graph: string; node: string | null; host: string | null; card: string | null }>(`
+    SELECT r.run_id, r.workflow_id, r.revision, r.phase, r.created_at, r.finished_at, p.graph,
+      (SELECT s.node_id FROM team_run_steps s WHERE s.run_id = r.run_id ORDER BY s.updated_at DESC LIMIT 1) AS node,
+      (SELECT s.host FROM team_run_steps s WHERE s.run_id = r.run_id AND s.host IS NOT NULL ORDER BY s.updated_at DESC LIMIT 1) AS host,
+      (SELECT i.id FROM team_inbox i WHERE i.run_id = r.run_id AND i.status = 'pending' LIMIT 1) AS card
+    FROM team_runs r JOIN team_publications p ON p.workflow_id = r.workflow_id
+    WHERE p.owner_user_id = ? ORDER BY r.created_at DESC, r.run_id LIMIT ?`);
+  const ownTotals = db.prepare<[string, number], { phase: TeamRunPhase; count: number }>(`SELECT r.phase, count(*) AS count
+    FROM team_runs r JOIN team_publications p ON p.workflow_id = r.workflow_id
+    WHERE p.owner_user_id = ? AND (r.created_at >= ? OR r.phase IN ('running', 'waiting')) GROUP BY r.phase`);
+  const touchRun = db.prepare<[number, string]>("UPDATE team_runs SET checked_at = ? WHERE run_id = ? AND phase IN ('running', 'waiting')");
+  // A run the dispatcher never bound (a crash between the record and the webhook answer) can never start.
+  const abandonRuns = db.prepare<[number, number]>(`UPDATE team_runs SET status = 'failed', phase = 'failed', finished_at = ?
+    WHERE status = 'started' AND execution_id IS NULL AND created_at < ?`);
+  const runningCount = db.prepare<[], number>("SELECT count(*) FROM team_runs WHERE phase = 'running'").pluck();
   const pruneRuns = db.prepare<[number]>('DELETE FROM team_runs WHERE created_at < ?');
   const claimStep = db.prepare<[string, string, number]>(`INSERT INTO team_run_steps (run_id, node_id, state, updated_at) VALUES (?, ?, 'running', ?)
     ON CONFLICT (run_id, node_id) DO UPDATE SET state = 'running', updated_at = excluded.updated_at WHERE team_run_steps.state = 'failed'`);
-  const finishStep = db.prepare<[string, string | null, number, string, string]>(
-    "UPDATE team_run_steps SET state = ?, report = ?, updated_at = ? WHERE run_id = ? AND node_id = ? AND state = 'running'");
+  const finishStep = db.prepare<[string, string | null, string | null, number, string, string]>(
+    "UPDATE team_run_steps SET state = ?, report = ?, host = coalesce(?, host), updated_at = ? WHERE run_id = ? AND node_id = ? AND state = 'running'");
   const stepRow = db.prepare<[string, string], { state: 'running' | 'done' | 'failed'; report: string | null }>(
     'SELECT state, report FROM team_run_steps WHERE run_id = ? AND node_id = ?');
   const resetSteps = db.prepare<[number]>("UPDATE team_run_steps SET state = 'failed', updated_at = ? WHERE state = 'running'");
@@ -143,19 +174,51 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
     addRun(input: TeamRun) {
       addRun.run(input.runId, input.workflowId, input.revision, input.engineId, now());
     },
-    run(runId: string): TeamRun & { executionId: string | null; status: 'started' | 'failed'; createdAt: number } | undefined {
+    run(runId: string): TeamRun & { executionId: string | null; status: 'started' | 'failed'; phase: TeamRunPhase; createdAt: number } | undefined {
       const found = getRun.get(runId);
       return found && { runId, workflowId: found.workflow_id, revision: found.revision, engineId: found.engine_id,
-        executionId: found.execution_id, status: found.status, createdAt: found.created_at };
+        executionId: found.execution_id, status: found.status, phase: found.phase, createdAt: found.created_at };
     },
     /** A run whose start failed can never be bound to an execution. */
-    failRun: (runId: string) => { failRun.run(runId); },
+    failRun: (runId: string) => { failRun.run(now(), runId); },
+    /** Open runs whose execution n8n should be asked about, least recently checked first. */
+    dueRuns: (checkedBefore: number, limit: number) => dueRuns.all(checkedBefore, limit)
+      .map(row => ({ runId: row.run_id, executionId: row.execution_id, createdAt: row.created_at })),
+    /** Marks an open run as checked without a new phase, so it does not hold up the others. */
+    touchRun: (runId: string) => { touchRun.run(now(), runId); },
+    /** Fails runs still unbound after a while; returns how many. */
+    abandonRuns: (olderThanMs: number) => abandonRuns.run(now(), now() - olderThanMs).changes,
+    /** Records what n8n reports; a run that already ended keeps its outcome. */
+    setPhase: (runId: string, phase: TeamRunPhase) =>
+      setPhase.run({ id: runId, phase, at: now(), final: Number(finalPhases.includes(phase)) }).changes === 1,
+    /** The latest runs of the workflows a user published, newest first. */
+    runsOf(userId: string, limit: number): TeamRunRow[] {
+      const graphs = new Map<string, VersionedWorkflow['graph']>();
+      // The graph of the current publication names the run; a damaged one hides only its own runs.
+      return ownRuns.all(userId, limit).flatMap(row => {
+        let graph = graphs.get(row.workflow_id);
+        if (!graph) {
+          try { graph = versionedWorkflow.shape.graph.parse(JSON.parse(row.graph)); } catch { return []; }
+          graphs.set(row.workflow_id, graph);
+        }
+        return [{ runId: row.run_id, workflowId: row.workflow_id, revision: row.revision, phase: row.phase, createdAt: row.created_at,
+          finishedAt: row.finished_at, graph, node: row.node, host: row.host, card: row.card }];
+      });
+    },
+    /** Runs per phase since a moment, open runs always included. */
+    totalsOf(userId: string, since: number) {
+      const totals: Record<TeamRunPhase, number> = { running: 0, waiting: 0, completed: 0, failed: 0, interrupted: 0, cancelled: 0 };
+      for (const row of ownTotals.all(userId, since)) totals[row.phase] = row.count;
+      return totals;
+    },
+    /** Executions that hold an n8n worker slot right now, across all users. */
+    running: () => runningCount.get()!,
     /** Forgets runs older than the engine keeps executions; their steps go with them. */
     pruneRuns: (olderThanMs: number) => pruneRuns.run(now() - olderThanMs).changes,
     /** Claims a step for one thread; a step that failed may run again, a running or finished one may not. */
     claimStep: (runId: string, nodeId: string) => claimStep.run(runId, nodeId, now()).changes === 1,
-    finishStep: (runId: string, nodeId: string, state: 'done' | 'failed', report?: string) => {
-      finishStep.run(state, state === 'done' ? report ?? null : null, now(), runId, nodeId);
+    finishStep: (runId: string, nodeId: string, state: 'done' | 'failed', report?: string, host?: string) => {
+      finishStep.run(state, state === 'done' ? report ?? null : null, host ?? null, now(), runId, nodeId);
     },
     step: (runId: string, nodeId: string) => stepRow.get(runId, nodeId),
     inbox: openTeamInbox(db, server, now),

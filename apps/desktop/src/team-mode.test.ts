@@ -9,7 +9,7 @@ import { openStorage, openTeamStore, type Storage, type TeamStore } from '@flow/
 import { teamRequest } from '@flow/integrations';
 import { createRedactor } from '@flow/logging';
 import { connectSteps, workflowDocument, type DeploymentView, type GraphNode } from '@flow/shared';
-import { publications, sealer, startTeamServer, teamInbox as serverInbox, type TeamInboxService, type TeamServer } from '@flow/team-server';
+import { publications, sealer, startTeamServer, teamInbox as serverInbox, teamOverviews, type TeamInboxService, type TeamServer } from '@flow/team-server';
 import { memoryVault } from './secrets';
 import { teamMode, type TeamMode } from './team-mode';
 
@@ -27,6 +27,7 @@ let address: string;
 const views: DeploymentView[] = [];
 let cardEvents = 0;
 let reachable = 0;
+let runEvents = 0;
 const vault = memoryVault(['team-device'], createRedactor());
 const quick = (_ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
   const timer = setTimeout(resolve, 20);
@@ -71,6 +72,7 @@ beforeEach(async () => {
   server = await startTeamServer({ config: { listen: { host: '127.0.0.1', port: 0 },
     tls: { cert: join(serverHome, 'team.crt'), key: join(serverHome, 'team.key') }, enrollmentHours: 24,
     n8n: { origin, apiKey: '${secret:n8n-api}' } }, store, logger, version: '0.1.0', inbox,
+    overview: teamOverviews({ store, engine: { workers: 1, concurrency: 2 } }),
     publications: publications({ store, home: serverHome, engine: {
       install: async input => ({ id: 'n' + input.revision, path: 'p', name: input.graph.id }),
       active: async () => true, activate: async () => {}, clear: async () => {} } }) });
@@ -79,9 +81,10 @@ beforeEach(async () => {
   views.length = 0;
   cardEvents = 0;
   reachable = 0;
+  runEvents = 0;
   mode = teamMode({ db, vault, home, transport: request => teamRequest(request), logs: { log() {} }, wait: quick,
     device: { name: 'MacBook', platform: 'darwin', version: '0.5.0' },
-    changed: view => views.push(view), cards: () => { cardEvents++; }, reachable: () => { reachable++; } });
+    changed: view => views.push(view), cards: () => { cardEvents++; }, reachable: () => { reachable++; }, runs: () => { runEvents++; } });
 });
 afterEach(async () => {
   mode.close();
@@ -134,6 +137,14 @@ it('enrolls with a code over trusted TLS, keeps the token in the keychain and fo
   expect(decided).toMatchObject({ ok: true, item: { status: 'approved', version: 2 } });
   expect(store.inbox.get(created.id)?.status).toBe('approved');
 
+  // The server's runs and slots (S5-10): the run of this user's workflow, with its card while it waits.
+  store.setPhase(runId, 'waiting');
+  await until(() => mode.overview()?.runs[0]?.phase === 'waiting');
+  expect(mode.overview()).toMatchObject({ server: store.server, engine: { workers: 1, slots: { busy: 0, total: 2 } }, agents: null,
+    runs: [{ id: runId, name: 'Одобрение на стенде', phase: 'waiting' }], totals: { waiting: 1 } });
+  expect(mode.view().status.engine).toEqual({ workers: 1, slots: { busy: 0, total: 2 } });
+  expect(runEvents).toBeGreaterThan(0);
+
   // The S5-06 publisher reaches the same core with the same token.
   const publisher = mode.publisher()!;
   expect(await publisher.current('stand-approval')).toEqual({ version: { revision: 1, digest: graphDigest(document) }, status: 'active' });
@@ -143,6 +154,7 @@ it('enrolls with a code over trusted TLS, keeps the token in the keychain and fo
   store.revoke(device.id);
   mode.restart();
   await until(() => mode.view().status.state === 'unauthorized');
+  expect(mode.overview()).toBeNull();
   expect(mode.publisher()).toBeDefined();
   await expect(mode.publisher()!.current('stand-approval')).rejects.toThrow();
 
