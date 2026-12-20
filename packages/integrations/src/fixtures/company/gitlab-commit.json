@@ -1,0 +1,13 @@
+{
+  "id": "9a1c2f4e7b3d5a6c8e0f1a2b3c4d5e6f7a8b9c0d",
+  "short_id": "9a1c2f4e",
+  "title": "PAY-241: retry the payment once",
+  "message": "PAY-241: retry the payment once\n\nFlow-Delivery: run-241:digest-1",
+  "author_name": "Иван Иванов",
+  "author_email": "ivanov@example.invalid",
+  "created_at": "2026-12-20T10:00:00.000+03:00",
+  "parent_ids": ["1f2e3d4c5b6a79880716253443526170f8e9d0c1"],
+  "stats": { "additions": 3, "deletions": 1, "total": 4 },
+  "status": null,
+  "web_url": "https://gitlab.example.invalid/payments/billing/-/commit/9a1c2f4e7b3d5a6c8e0f1a2b3c4d5e6f7a8b9c0d"
+}

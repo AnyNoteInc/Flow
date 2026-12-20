@@ -3,6 +3,10 @@ export * from './sentry.js';
 export * from './gitlab.js';
 
 export * from './events.js';
+export * from './company-api.js';
+export * from './company-http.js';
+export * from './company-poll.js';
+export * from './company-gitlab.js';
 export { RetryLater } from './batches.js';
 
 export * from './comm-feed.js';

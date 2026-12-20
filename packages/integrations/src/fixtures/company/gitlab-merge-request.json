@@ -1,0 +1,15 @@
+{
+  "id": 5241,
+  "iid": 18,
+  "project_id": 42,
+  "title": "PAY-241 · Повторная оплата",
+  "description": "Исправление подготовлено «Потоком» и одобрено во «Входящих».",
+  "state": "opened",
+  "source_branch": "flow/payment-241",
+  "target_branch": "main",
+  "sha": "9a1c2f4e7b3d5a6c8e0f1a2b3c4d5e6f7a8b9c0d",
+  "merge_status": "checking",
+  "author": { "id": 8, "username": "ivanov", "name": "Иван Иванов" },
+  "web_url": "https://gitlab.example.invalid/payments/billing/-/merge_requests/18",
+  "references": { "short": "!18", "relative": "!18", "full": "payments/billing!18" }
+}

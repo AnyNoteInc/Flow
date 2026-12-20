@@ -1,0 +1,7 @@
+{
+  "forbidden": { "message": "403 Forbidden" },
+  "protected": { "message": "You are not allowed to push into this branch" },
+  "branchExists": { "message": "A branch called 'flow/payment-241' already exists." },
+  "mrExists": { "message": ["Another open merge request already exists for this source branch: !18"] },
+  "notFound": { "message": "404 Branch Not Found" }
+}

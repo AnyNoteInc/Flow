@@ -1,16 +1,21 @@
 import { companyCursor, credentialLiteral, plainInstruction, referenceName, sourceChange, type SourceChange } from '@flow/shared';
 import { RetryLater } from './batches.js';
 
-// The polling side of the company systems (S6-06). A transport sends one GET to a path below the
-// connection's origin; certificates, tokens and the network allowlist belong to it (S6-08, S6-09).
-// Readers here never see a secret: they build paths and queries and parse what comes back.
-export interface ApiRequest { path: string; query: Array<[string, string]> }
+// Requests to the company systems (S6-06, S6-08). A transport sends one request to a path below
+// the connection's origin; certificates and tokens belong to it (company-http.ts). Readers and
+// clients here never see a secret: they build paths, queries and bodies and parse what comes back.
+export interface ApiRequest {
+  path: string; query: Array<[string, string]>;
+  /** GET when absent. Writes go only through clients that the inbox authorized. */
+  method?: 'POST' | 'PUT'; body?: unknown;
+}
 /** Header names in lower case. */
 export interface ApiResponse { status: number; headers: Record<string, string | undefined>; body: unknown }
 export type ApiTransport = (request: ApiRequest) => Promise<ApiResponse>;
 
 /** What went wrong, in the terms of «Настройки → Подключения». */
-export type ApiFailureKind = 'credentials' | 'permissions' | 'address' | 'unavailable' | 'incompatible';
+export type ApiFailureKind = 'credentials' | 'permissions' | 'address' | 'certificate' | 'unreachable' | 'unavailable' |
+  'incompatible' | 'conflict';
 export class ApiFailure extends Error {
   constructor(readonly kind: ApiFailureKind, readonly status?: number) { super('Company API failed: ' + kind); }
 }
@@ -33,6 +38,7 @@ export async function call(transport: ApiTransport, request: ApiRequest, now = D
   if (status === 401) throw new ApiFailure('credentials', status);
   if (status === 403) throw new ApiFailure('permissions', status);
   if (status === 404) throw new ApiFailure('address', status);
+  if (status === 409) throw new ApiFailure('conflict', status);
   if (status >= 500 || status === 429 || status === 408) throw new ApiFailure('unavailable', status);
   throw new ApiFailure('incompatible', status);
 }
@@ -110,6 +116,11 @@ export interface Scan<T> {
   until: number;
   /** The oldest change since the pass started on an object still inside the settle window. */
   waiting?: number;
+  /**
+   * When several lists are merged and one of them stopped early: every object up to here was
+   * seen in all of them. Objects after it wait for the next request, and the pass goes on.
+   */
+  horizon?: Position;
 }
 /**
  * Packs units into one page of at most 100 items. An object's changes stay on one page:
@@ -120,8 +131,9 @@ export function pack<T>(scan: Scan<T>, position: Position) {
   const items: T[] = [];
   let last = position;
   const units = [...scan.units].sort((a, b) => a.at - b.at || a.id - b.id);
+  const { horizon } = scan;
   for (const unit of units) {
-    if (!isAfter(unit.at, unit.id, position) || unit.at >= scan.until) continue;
+    if (!isAfter(unit.at, unit.id, position) || unit.at >= scan.until || (horizon && isAfter(unit.at, unit.id, horizon))) continue;
     if (items.length && items.length + unit.items.length > 100)
       return { items, next: writePosition(last), more: true };
     items.push(...unit.items.slice(-100));
@@ -132,6 +144,8 @@ export function pack<T>(scan: Scan<T>, position: Position) {
     const since = Math.max(position.since, Math.min(scan.until, scan.waiting ?? scan.until));
     return { items, next: writePosition({ at: scan.until, id: 0, since }), more: false };
   }
+  if (!scan.complete && horizon && isAfter(horizon.at, horizon.id, last) && horizon.at < scan.until)
+    return { items, next: writePosition({ at: horizon.at, id: horizon.id, since: position.since }), more: true };
   if (!scan.complete && last === position) throw new Error('Stalled company cursor');
   return { items, next: writePosition(last), more: !scan.complete };
 }

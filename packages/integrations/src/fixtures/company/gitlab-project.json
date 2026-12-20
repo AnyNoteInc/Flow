@@ -1,0 +1,16 @@
+{
+  "id": 42,
+  "description": "Платёжный сервис",
+  "name": "billing",
+  "name_with_namespace": "payments / billing",
+  "path": "billing",
+  "path_with_namespace": "payments/billing",
+  "default_branch": "main",
+  "web_url": "https://gitlab.example.invalid/payments/billing",
+  "archived": false,
+  "visibility": "internal",
+  "permissions": {
+    "project_access": { "access_level": 30, "notification_level": 3 },
+    "group_access": null
+  }
+}

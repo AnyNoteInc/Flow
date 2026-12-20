@@ -7,6 +7,7 @@ import { gitlabReader, jiraReader, sentryReader, type CompanyReader } from './co
 import jiraSearch from './fixtures/company/jira-search.json' with { type: 'json' };
 import gitlabMrs from './fixtures/company/gitlab-merge-requests.json' with { type: 'json' };
 import gitlabNotes from './fixtures/company/gitlab-notes.json' with { type: 'json' };
+import gitlabPipelines from './fixtures/company/gitlab-pipelines.json' with { type: 'json' };
 import sentryProjects from './fixtures/company/sentry-projects.json' with { type: 'json' };
 import sentryIssues from './fixtures/company/sentry-issues.json' with { type: 'json' };
 
@@ -79,7 +80,9 @@ function jiraServer() {
 function gitlabServer() {
   const mrs = new Map<number, (typeof gitlabMrs)[number]>();
   const notes = new Map<number, Array<(typeof gitlabNotes)[number]>>();
+  const pipelines = new Map<number, (typeof gitlabPipelines)[number]>();
   let noteId = 70_000;
+  let pipelineId = 90_000;
   const fake = server((request, now) => {
     const thread = /^api\/v4\/projects\/(\d+)\/merge_requests\/(\d+)\/notes$/.exec(request.path);
     if (thread) {
@@ -88,12 +91,29 @@ function gitlabServer() {
       const page = Number(param(request, 'page')), size = Number(param(request, 'per_page'));
       return ok(now, clone(list.slice((page - 1) * size, page * size)));
     }
+    const project = /^api\/v4\/projects\/payments%2F(billing|ledger)$/.exec(request.path)?.[1];
+    if (project) return ok(now, { id: project === 'billing' ? 42 : 43 });
+    const pipelineProject = /^api\/v4\/projects\/(\d+)\/pipelines$/.exec(request.path)?.[1];
+    if (pipelineProject) {
+      const after = Date.parse(param(request, 'updated_after')!);
+      const list = [...pipelines.values()].filter(item => item.project_id === Number(pipelineProject) && Date.parse(item.updated_at) >= after)
+        .sort((a, b) => a.updated_at.localeCompare(b.updated_at) || a.id - b.id);
+      return ok(now, clone(list.slice(0, Number(param(request, 'per_page')))));
+    }
     const after = Date.parse(param(request, 'updated_after')!);
     const list = [...mrs.values()].filter(mr => Date.parse(mr.updated_at) >= after)
       .sort((a, b) => a.updated_at.localeCompare(b.updated_at) || a.id - b.id);
     return ok(now, clone(list.slice(0, Number(param(request, 'per_page')))));
   });
-  function act(iid: number, kind: 'comment' | 'approve' | 'merge', path = 'payments/billing', at = fake.now) {
+  function act(iid: number, kind: 'comment' | 'approve' | 'merge' | 'pipeline', path = 'payments/billing', at = fake.now) {
+    if (kind === 'pipeline') {
+      // A pipeline finishes without touching its merge request.
+      const time = new Date(at).toISOString();
+      const id = ++pipelineId;
+      pipelines.set(id, { ...clone(gitlabPipelines[0]!), id, project_id: path === 'payments/billing' ? 42 : 43,
+        ref: 'refs/merge-requests/' + iid + '/head', status: id % 2 ? 'success' : 'failed', created_at: time, updated_at: time });
+      return 'mr-' + iid + '#' + id;
+    }
     const id = 5000 + iid + (path === 'payments/billing' ? 0 : 1000);
     const mr = mrs.get(id) ?? { ...clone(gitlabMrs[0]!), id, iid, project_id: path === 'payments/billing' ? 42 : 43,
       state: 'opened', merged_at: null as unknown as string, merged_by: null as unknown as (typeof gitlabMrs)[number]['merged_by'],
@@ -197,7 +217,8 @@ it('reads a recorded Jira search into status, assignee, field and comment change
 });
 
 it('reads recorded GitLab merge requests and notes into comments, approvals and merges', async () => {
-  const fake = server((request, now) => ok(now, clone(request.path.endsWith('/notes') ? gitlabNotes : gitlabMrs)));
+  const fake = server((request, now) => ok(now, clone(request.path.endsWith('/notes') ? gitlabNotes :
+    request.path === 'api/v4/projects/payments%2Fbilling' ? { id: 42 } : request.path.endsWith('/pipelines') ? gitlabPipelines : gitlabMrs)));
   fake.now = start + 5 * 60_000;
   const read = gitlabReader({ projects: ['payments/billing'] }, { transport: fake.transport, limits, now: () => fake.now });
   const page = await read('at:' + start);
@@ -205,9 +226,12 @@ it('reads recorded GitLab merge requests and notes into comments, approvals and 
     ['payments-billing', 'mr-17', 9002, 'mr.comment', 'ivanov'],
     ['payments-billing', 'mr-17', 9003, 'mr.review', 'petrova'],
     ['payments-billing', 'mr-17', 5017, 'mr.review', 'petrova'],
+    ['payments-billing', 'mr-18', 77012, 'pipeline.status', 'gitlab'],
   ]);
   expect(page.changes.map(item => 'status' in item.payload ? item.payload.status : item.payload.kind))
-    .toEqual(['mr.comment', 'approved', 'merged']);
+    .toEqual(['mr.comment', 'approved', 'merged', 'failed']);
+  expect(fake.requests.at(-1)).toEqual({ path: 'api/v4/projects/42/pipelines', query: [['updated_after', new Date(start).toISOString()],
+    ['order_by', 'updated_at'], ['sort', 'asc'], ['per_page', '10']] });
   expect(fake.requests[0]).toEqual({ path: 'api/v4/merge_requests', query: [['scope', 'all'], ['state', 'all'],
     ['updated_after', new Date(start).toISOString()], ['order_by', 'updated_at'], ['sort', 'asc'], ['per_page', '10']] });
   expect(fake.requests[1]!.path).toBe('api/v4/projects/42/merge_requests/17/notes');
@@ -239,7 +263,7 @@ const scenarios = {
   gitlab: () => {
     const fake = gitlabServer();
     return { fake, read: () => gitlabReader({ projects: ['payments/billing', 'payments/ledger'] }, { transport: fake.transport, limits, now: () => fake.now }),
-      act: (n: number) => fake.act(1 + n % 35, n % 5 ? 'comment' : 'approve', n % 4 ? 'payments/billing' : 'payments/ledger') };
+      act: (n: number) => fake.act(1 + n % 35, n % 7 === 3 ? 'pipeline' : n % 5 ? 'comment' : 'approve', n % 4 ? 'payments/billing' : 'payments/ledger') };
   },
   sentry: () => {
     const fake = sentryServer();
@@ -342,4 +366,23 @@ it('carries comment text only when it is safe to show', () => {
   expect(commentText('{{ $json.secret }}')).not.toContain('{{');
   expect(commentText('a'.repeat(400))).toHaveLength(300);
   expect(commentText(null)).toMatch(/не показан/);
+});
+
+it('gitlab: a busy pipeline list that stops early holds the cursor for the merge requests too', async () => {
+  const { fake, read } = scenarios.gitlab();
+  const app = harness('gitlab', read);
+  await app.poll();
+  const expected: string[] = [];
+  // Seventy pipelines finish while comments arrive in between: more than one request can carry.
+  for (let n = 0; n < 70; n++) {
+    fake.now += 5_000;
+    expected.push(fake.act(1 + n % 9, n % 5 ? 'pipeline' : 'comment'));
+  }
+  fake.now += 60_000;
+  await app.poll();
+  expect(app.fresh).toHaveLength(expected.length);
+  expect(unique(app.fresh)).toEqual(unique(expected));
+  const pipelineRequests = fake.requests.filter(request => request.path.endsWith('/pipelines')).length;
+  expect(pipelineRequests).toBeGreaterThan(3);
+  await app.close();
 });

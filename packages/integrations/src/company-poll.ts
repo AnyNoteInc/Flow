@@ -7,6 +7,7 @@ import {
   ApiFailure, call, change, commentText, isAfter, numericId, pack, readPosition, referenceOf, serverTime, timestamp, writePosition,
   type ApiResponse, type ApiTransport, type Position, type Scan, type Unit,
 } from './company-api.js';
+import { gitlabPipelineStatus } from './company-gitlab.js';
 
 // Readers of Sentry, GitLab and Jira of the company (S6-06). Each one turns "what changed since
 // the cursor" into a source page for sourcePoller. The cursor moves only between objects in the
@@ -150,6 +151,10 @@ const gitlabNote = z.looseObject({
   id: z.int().positive(), body: z.string().nullish(), system: z.boolean(), created_at: z.string(), author: gitlabUser,
 });
 type GitlabMr = z.infer<typeof gitlabMr>;
+const gitlabPipeline = z.looseObject({
+  id: z.int().positive(), ref: z.string(), status: z.string(), created_at: z.string(), updated_at: z.string(), user: gitlabUser,
+});
+type GitlabPipeline = z.infer<typeof gitlabPipeline>;
 export function gitlabProjectName(path: string) {
   const slug = path.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z0-9]+|-+$/g, '');
   return projectName.parse(slug.length > 64 ? slug.slice(-64).replace(/^[^a-z0-9]+/, '') : slug);
@@ -192,18 +197,42 @@ export function gitlabReader(connection: { projects: string[]; polling?: PollLim
       const at = timestamp(mr.merged_at);
       if (at >= since && at <= updated) add('merged', mr.id, at, referenceOf(mr.merged_by?.username, 'user'), { kind: 'mr.review', status: 'merged' });
     }
-    // TODO(S6-08): pipeline statuses come from the pipelines API of each project.
     return [...result.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.revision - b.revision);
   }
+  const ids = new Map<string, number>();
+  async function projectId(path: string, local: number) {
+    const known = ids.get(path);
+    if (known) return known;
+    const response = await call(options.transport, { path: 'api/v4/projects/' + encodeURIComponent(path), query: [] }, local);
+    const id = parse(z.looseObject({ id: z.int().positive() }), response.body).id;
+    ids.set(path, id);
+    return id;
+  }
+  /** A pipeline as watches see it: on its merge request, or on its branch. */
+  function pipelineChange(pipeline: GitlabPipeline, path: string): SourceChange | undefined {
+    const status = gitlabPipelineStatus(pipeline.status);
+    if (!status) return undefined;
+    const request = /^refs\/merge-requests\/([1-9][0-9]{0,9})\/(?:head|merge|train)$/.exec(pipeline.ref)?.[1];
+    // A running pipeline keeps updating; its start is the moment that stays the same.
+    const at = timestamp(status === 'running' ? pipeline.created_at : pipeline.updated_at);
+    return change({ project: gitlabProjectName(path), object: request ? 'mr-' + request : referenceOf('branch-' + pipeline.ref, 'branch'),
+      actor: referenceOf(pipeline.user?.username, 'gitlab'), revision: pipeline.id, at: iso(at), payload: { kind: 'pipeline.status', status } });
+  }
+  const later = (a: Position, b: Position) => isAfter(a.at, a.id, b);
   return async after => {
     const local = clock();
     const position = readPosition(after);
     if (!position) return baseline('gitlab', await list(local, local), limits, local);
     const units: Unit<SourceChange>[] = [];
-    let until = 0, count = 0, complete = false, from: Position = position, waiting: number | undefined;
+    const horizons: Position[] = [];
+    let until = Infinity, waiting: number | undefined;
+    const settle = (response: ApiResponse) => {
+      if (until === Infinity) until = serverTime(response, local) - limits.settleSeconds * 1000;
+      return response;
+    };
+    let count = 0, complete = false, from: Position = position;
     for (let index = 0; index < limits.maxPages && !complete && count <= 100; index++) {
-      const response = await list(from.at, local);
-      if (!index) until = serverTime(response, local) - limits.settleSeconds * 1000;
+      const response = settle(await list(from.at, local));
       const mrs = parse(z.array(gitlabMr), response.body);
       let moved = false;
       for (const mr of mrs) {
@@ -227,7 +256,33 @@ export function gitlabReader(connection: { projects: string[]; polling?: PollLim
       if (mrs.length < limits.pageSize) complete = true;
       else if (!moved) break;
     }
-    return page('gitlab', { units, complete, until, waiting }, position);
+    // A list that stopped early bounds the cursor, unless it already reached the settle line.
+    if (!complete && from.at < until) horizons.push(from);
+    // Pipeline statuses change without touching their merge request: a list per project.
+    for (const path of connection.projects) {
+      const id = await projectId(path, local);
+      let ended = false, last: Position = position;
+      for (let index = 0; index < limits.maxPages && !ended; index++) {
+        const response = settle(await call(options.transport, { path: `api/v4/projects/${id}/pipelines`, query: [
+          ['updated_after', iso(last.at)], ['order_by', 'updated_at'], ['sort', 'asc'], ['per_page', String(limits.pageSize)]] }, local));
+        const pipelines = parse(z.array(gitlabPipeline), response.body);
+        let moved = false;
+        for (const pipeline of pipelines) {
+          const at = timestamp(pipeline.updated_at);
+          if (!isAfter(at, pipeline.id, last)) continue;
+          last = { at, id: pipeline.id, since: position.since };
+          moved = true;
+          if (at >= until) continue;
+          const item = pipelineChange(pipeline, path);
+          units.push({ at, id: pipeline.id, items: item ? [item] : [] });
+        }
+        if (pipelines.length < limits.pageSize) ended = true;
+        else if (!moved) break;
+      }
+      if (!ended && last.at < until) horizons.push(last);
+    }
+    const horizon = horizons.sort((a, b) => later(a, b) ? 1 : later(b, a) ? -1 : 0)[0];
+    return page('gitlab', { units, complete: !horizon, until, waiting, horizon }, position);
   };
 }
 
