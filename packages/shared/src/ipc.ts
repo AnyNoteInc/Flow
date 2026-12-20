@@ -450,8 +450,7 @@ export const requests = {
   // Team mode (S5-09). The invite code goes to the core once; the device token never comes back.
   'team.status': { args: none, result: deploymentView },
   'team.enroll': { args: z.tuple([teamEnrollInput]), result: deploymentView },
-  // The local server is switched on through its own channels (S6-07), never by naming the mode.
-  'team.mode': { args: z.tuple([deploymentMode.exclude(['local'])]), result: deploymentView },
+  'team.mode': { args: z.tuple([deploymentMode]), result: deploymentView },
   'team.forget': { args: none, result: deploymentView },
   /** Relay events for personal workflows through the team core (S5-15). */
   'team.relayEvents': { args: z.tuple([z.boolean()]), result: deploymentView },

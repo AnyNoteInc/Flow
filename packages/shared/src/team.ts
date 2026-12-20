@@ -3,8 +3,6 @@ import { secretRef } from './files.ts';
 import { executionId, runId, slotCount, teamDecision } from './ipc.ts';
 import { agentHostId, deviceToken, teamEnrollRequest, teamProtocolVersion, teamServerUrl } from './team-core.ts';
 import { routedEvent } from './routing.ts';
-import { pollSchedule } from './local-server.ts';
-import { pollableConnection } from './services.ts';
 import { graphRevision, plainInstruction, projectName, referenceName, sourceKind, versionedWorkflow } from './workflows.ts';
 
 // Team mode (S5-01): a headless team core, n8n in queue mode, a relay and agent hosts.
@@ -107,9 +105,7 @@ export const agentTask = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('worktree.prepare'), taskId: uuid, lease: agentLease, repository: label, base: label }),
   z.strictObject({ kind: z.literal('worktree.remove'), taskId: uuid, lease: agentLease }),
   z.strictObject({ kind: z.literal('thread.start'), taskId: uuid, lease: agentLease, role: agentRole, step: label,
-    model: referenceName, prompt: plainInstruction, input: plainInstruction,
-    /** The process's own Codex memory in the agent service's CODEX_HOME (S6-14); absent means none. */
-    memory: z.boolean().optional() }),
+    model: referenceName, prompt: plainInstruction, input: plainInstruction }),
   /** target is the taskId of the thread.start to stop: the Codex thread id is known only at the end. */
   z.strictObject({ kind: z.literal('thread.interrupt'), taskId: uuid, lease: agentLease, target: uuid }),
 ]);
@@ -133,8 +129,6 @@ export const agentHostConfig = z.strictObject({
   mode: z.enum(['live', 'replay']),
   token: secretRef,
   leaseMinutes: z.int().min(1).max(240),
-  /** Codex memory for process threads in this host's own CODEX_HOME (S6-14), kept apart from any chat. */
-  memory: z.boolean().optional(),
   /** Plain HTTP beyond loopback only on a network that is declared internal (the stand). */
   insecureInternal: z.literal(true).optional(),
 }).refine(config => config.listen.host === '127.0.0.1' || config.insecureInternal,
@@ -242,16 +236,6 @@ export const teamServerConfig = z.strictObject({
    */
   relay: z.strictObject({ origin: internalOrigin.refine(value => value.startsWith('https:'), 'The relay is reached over TLS only'),
     ca: z.string().min(1).max(4096).optional(), token: secretRef }).optional(),
-  /**
-   * The local server polls company systems instead of the relay (S6-06). Each schedule names one of
-   * the connections; their tokens are references resolved by the secret provider of the VM.
-   */
-  connections: z.array(pollableConnection).max(32)
-    .refine(items => new Set(items.map(item => item.name)).size === items.length, 'Duplicate connection name').optional(),
-  polling: z.array(pollSchedule).max(32)
-    .refine(items => new Set(items.map(item => item.connection)).size === items.length, 'One schedule per connection').optional(),
 }).refine(config => config.tls !== null || config.listen.host === '127.0.0.1', 'Without TLS the team server listens on loopback only')
-  .refine(config => (config.polling ?? []).every(schedule => (config.connections ?? []).some(item => item.name === schedule.connection)),
-    'A schedule names an unknown connection')
   .refine(config => !config.bridge || config.stateKey, 'The node bridge needs a state key for approvals');
 export type TeamServerConfig = z.infer<typeof teamServerConfig>;

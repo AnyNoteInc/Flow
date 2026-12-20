@@ -96,7 +96,7 @@ export const workflowDocument = z.strictObject({
   nodes: z.array(graphNode).min(1).max(24), connections: edges,
   /** Team workflows run on the team server after an approved publication; absent means the local sidecar. */
   deployment: z.literal('team').optional(),
-  /** Codex memory of this process's threads on the local server (S6-14); absent means on. Test runs never use it. */
+  /** Codex memory of this process's threads, kept apart from the chat (S6-14); absent means on. Test runs never use it. */
   memory: z.boolean().optional(),
 }).refine(graph => {
   // The approved subset is a single path. Neither the node list nor a
