@@ -99,8 +99,8 @@ function useHistory(requested?: string) {
     listFailed, detailFailed: !!current && current === detailFailed, retry: () => setAttempt(n => n + 1) }
 }
 
-interface ProcessProps { conversations:CommData;replay: boolean; selected?: string; log?: boolean; step?: string }
-export function Processes({ conversations,replay, selected, log, step: target }: ProcessProps) {
+interface ProcessProps { conversations:CommData;replay: boolean; live?: boolean; selected?: string; log?: boolean; step?: string }
+export function Processes({ conversations,replay, live = false, selected, log, step: target }: ProcessProps) {
   const engine = useEngine()
   const { list, current, select, detail, listFailed, detailFailed, retry } = useHistory(selected)
   const [pending, setPending] = useState(false)
@@ -134,7 +134,7 @@ export function Processes({ conversations,replay, selected, log, step: target }:
         detail?.workflowId === 'sentry-fix' ? 'Разбор ошибок' : 'Проверка движка'}</span>
       {detail?.event.issue && <Chip>{detail.event.issue.shortId}</Chip>}
     </div> : <>
-      {replay && <WorkflowShelf />}
+      {(replay || live) && <WorkflowShelf live={live} />}
       {replay && <Sample full />}
       <div className="process-overview">
       <Card className="process-start">

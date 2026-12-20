@@ -6,10 +6,12 @@ import { EngineTimeout, confirmLabStep, executeDraft, withLab, type N8nApi, type
 import type { Storage } from '@flow/db';
 import {
   type Presets, type SourceKind, sameRevision, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
-  type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation,
+  type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation, type ServiceConnection,
 } from '@flow/shared';
 import { testedProfiles, expectedNode, localSummary, summaryFixture, TestFailure, type GraphAgent } from './summary';
 import type { RoleBindings } from './role-bindings';
+import { companySummary } from './company-summary';
+import { substituteData, substituteValidation } from './substitute';
 import type { WorkflowCatalog } from './workflow-catalog';
 
 interface Options {
@@ -24,16 +26,32 @@ interface Options {
   available?: (source: SourceKind) => boolean;
   transcript: string;
   timeout?: number;
+  /** S6-17.3c: outside the test profile a test runs on data built from the process (substitute.ts). */
+  company?: Company;
+}
+interface Company { connection: (name: string) => ServiceConnection | undefined }
+
+/** The live executor on substitute data, reporting in the shape of a test report. */
+function substituteSummary(document: VersionedWorkflow, agent: GraphAgent, company: Company, presets?: Presets) {
+  const steps = companySummary({ agent, ...substituteData(document.graph), connection: company.connection, ...(presets && { presets }) });
+  return {
+    apply: steps.apply,
+    result() {
+      const { summary, channel, events } = steps.result();
+      if (!summary) throw new TestFailure('unexpectedStep');
+      return { summary, ...(channel && { channel }), events, sent: 0 as const };
+    },
+  };
 }
 
-export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, agent: GraphAgent, signal: AbortSignal, presets?: Presets,redactor?:Redactor) {
+export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, agent: GraphAgent, signal: AbortSignal, presets?: Presets,redactor?:Redactor, company?: Company) {
   const steps: string[] = [];
   let execution: string | undefined;
   let engine: { api: Pick<N8nApi, 'request'>; id: string } | undefined;
   let running = false;
   let failure: TestFailure | undefined;
   const delivery = document.graph.nodes.some(node=>node.type==='communicate') ? communicationPlan(document.graph,agent,presets,redactor) : undefined;
-  const summary = localSummary(agent, undefined, presets);
+  const summary = company ? substituteSummary(document, agent, company, presets) : localSummary(agent, undefined, presets);
   // A team approval waits for a person on the server. The test on recorded data has no
   // team inbox: the lab graph leaves the approval out and the plan records it as passed.
   const passApprovals = () => {
@@ -84,7 +102,7 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
 
 export function workflowTests(options: Options) {
   const { history, catalog } = options;
-  const fixtures = summaryFixture(options.transcript);
+  const fixtures = options.company ? substituteValidation(options.company.connection) : summaryFixture(options.transcript);
   let pending: { id: string; controller: AbortController; result: Promise<WorkflowTestResult> } | undefined;
   let closed = false;
   function validate(graph: WorkflowDocument): WorkflowValidation {
@@ -112,7 +130,8 @@ export function workflowTests(options: Options) {
     return draft;
   }
   async function run(input: WorkflowTestInput, controller: AbortController, check?: () => void): Promise<WorkflowTestResult> {
-    const deadline = AbortSignal.timeout(options.timeout ?? 75_000);
+    // A live Codex answers slower than a recorded thread.
+    const deadline = AbortSignal.timeout(options.timeout ?? (options.company ? 300_000 : 75_000));
     const signal = AbortSignal.any([controller.signal, deadline]);
     let plan: ReturnType<typeof testPlan> | undefined;
     try {
@@ -125,7 +144,7 @@ export function workflowTests(options: Options) {
       const { presets: snapshot, revision: profileRevision } = configuration(document.graph);
       const profiles = testedProfiles(document.graph, snapshot);
       const agent = document.graph.nodes.some(node=>node.type==='communicate') ? options.agent : options.bindings?.forGraph(options.agent, document.graph, profileRevision) ?? options.agent;
-      const guard = testPlan(input, document, agent, signal, snapshot,options.redactor);
+      const guard = testPlan(input, document, agent, signal, snapshot,options.redactor, options.company);
       plan = guard;
       const execution = await withLab(runtime, join(options.home, 'state', 'n8n'), signal,
         api => executeDraft(api, document.graph, input.testId, id => guard.bind(api, id)), guard.perform);

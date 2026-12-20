@@ -72,7 +72,7 @@ export function companySummary({ agent, run, recent, connection, presets = defau
     return { summary: (prefix ? prefix + ' · Черновик для #' : 'Подготовлен черновик для #') + node.parameters.channel };
   }
   function result() {
-    return { summary: report, drafts: drafts.length, events: collected.length, sent: 0 as const };
+    return { summary: report, drafts: drafts.length, ...(drafts[0] && { channel: drafts[0].channel }), events: collected.length, sent: 0 as const };
   }
   return { apply, result };
 }

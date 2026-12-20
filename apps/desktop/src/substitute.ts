@@ -1,0 +1,67 @@
+import { createHash } from 'node:crypto';
+import {
+  workflowDocument, type ProcessEvent, type RoutedEvent, type ServiceConnection, type SourceKind, type WorkflowDocument, type WorkflowValidation,
+} from '@flow/shared';
+import { companyWait } from './reply-wait';
+import { firstDate } from './schedules';
+
+/**
+ * S6-17.3c: data for a test run outside the test profile. It is built from the process itself:
+ * the trigger gives the run's event, each collect step gets three events of its system for the
+ * process's project. Nothing is read from the company or recorded from a real system; every
+ * title says the event is a test one. Change the version when the data changes, so earlier
+ * reports stop counting as a fresh test.
+ */
+export const substituteVersion = 'company-substitute-1';
+export const substituteFixture = createHash('sha256').update(JSON.stringify({ substitute: substituteVersion })).digest('hex');
+
+const kinds: Record<SourceKind, { type: string; state: string; level?: ProcessEvent['level'] }> = {
+  sentry: { type: 'issue.created', state: 'unresolved', level: 'error' },
+  gitlab: { type: 'mr.comment', state: 'opened' },
+  jira: { type: 'issue.updated', state: 'open' },
+};
+
+export function substituteData(graph: WorkflowDocument, now: () => number = Date.now) {
+  const { trigger, project } = graph;
+  const time = (offset: number) => new Date(now() - offset * 60_000).toISOString();
+  const event: ProcessEvent = trigger.kind === 'event'
+    ? { source: trigger.source, eventType: trigger.event, project, key: 'substitute-run', title: 'Тестовое событие · ' + trigger.event,
+      time: time(0), externalId: 'substitute-run' }
+    : { source: trigger.kind === 'schedule' ? 'schedule' : 'manual', project, key: 'substitute-run',
+      title: 'Тестовый запуск · ' + graph.name, time: time(0) };
+  function recent(source: SourceKind, of: string, since: number): RoutedEvent[] {
+    if (of !== project) return [];
+    const kind = kinds[source];
+    return [1, 2, 3].map(index => ({
+      source, eventType: kind.type, project, state: kind.state, ...(kind.level && { level: kind.level }),
+      key: 'substitute-' + source + '-' + index, externalId: 'substitute-' + index,
+      fingerprint: createHash('sha256').update('substitute:' + source + ':' + index).digest('hex'),
+      title: 'Тестовое событие ' + index + ' · ' + source + ' · ' + project, time: time(index * 10),
+    })).filter(item => Date.parse(item.time) >= since);
+  }
+  return { run: { event }, recent };
+}
+
+/**
+ * Which processes a test run outside the test profile can check. Every collect step names a saved
+ * company connection of its own system; a wait names a GitLab MR or a Jira issue. Messages and
+ * their replies arrive with Exchange and Telegram in S6-17.5.
+ */
+export function substituteValidation(connection: (name: string) => ServiceConnection | undefined) {
+  function validate(value: WorkflowDocument): WorkflowValidation {
+    const parsed = workflowDocument.safeParse(value);
+    if (!parsed.success) return { ok: false, reason: 'forbidden' };
+    const { nodes, trigger } = parsed.data;
+    try { firstDate(trigger); } catch { return { ok: false, reason: 'forbidden' }; }
+    // TODO(S6-17.5): message triggers, communicate and awaitReply steps on company channels.
+    if (trigger.kind === 'message' || nodes.some(node => node.type === 'communicate' || node.type === 'awaitReply'))
+      return { ok: false, reason: 'missingFixture' };
+    for (const node of nodes) {
+      if (node.type === 'collect' && connection(node.parameters.connection)?.kind !== node.parameters.source)
+        return { ok: false, reason: 'missingFixture' };
+      if (node.type === 'wait' && !companyWait(node.parameters)) return { ok: false, reason: 'forbidden' };
+    }
+    return { ok: true, fixture: substituteFixture };
+  }
+  return { validate, fixture: substituteFixture };
+}

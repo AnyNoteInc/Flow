@@ -3,6 +3,11 @@ import type { RunQueue, StepContext } from '@flow/engine';
 import { commChannel, messageWatch, sameRevision, type GraphNode, type ReplyOutcome, type RunSummary, type WatchHit, type WatchView } from '@flow/shared';
 import { exactReply, type Watcher } from '@flow/watch';
 
+/** Outside the test profile a wait follows a comment on a named GitLab MR or Jira issue (S6-17.3b). */
+export function companyWait({ source, target }: { source: string; target: string }) {
+  return (source === 'gitlab' || source === 'jira') && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(target);
+}
+
 type Active = {
   owner: string;
   ref: Parameters<RunQueue['resumeWait']>[0];
@@ -60,7 +65,7 @@ export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resume
     // named merge request or issue of the run's own project.
     const events = { gitlab: 'mr.comment', jira: 'issue.comment' } as const;
     const { source, target } = node.parameters;
-    if (live ? source === 'sentry' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(target) : source !== 'gitlab' || target !== 'mr-17')
+    if (live ? !companyWait(node.parameters) : source !== 'gitlab' || target !== 'mr-17')
       throw new Error('Inactive wait');
     const watch = watches.create(owner, {
       source, target, project: live ? run.event.project : 'billing', repeat: false, onExpiry: 'notify',

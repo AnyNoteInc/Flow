@@ -566,7 +566,8 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000).catch(() => {}); };
     signal.addEventListener('abort', abort, { once: true });
     try {
-      const reply = await invoke({ method: 'graphAgent', task }, job ? 100_000 : 20_000, undefined, job && {
+      // A recorded test answer is quick; a live Codex gets the time of a run, test runs included (S6-17.3c).
+      const reply = await invoke({ method: 'graphAgent', task }, job || mode !== 'replay' ? 100_000 : 20_000, undefined, job && {
         workflowId: job.workflowId, runId: job.runId, role: task.role, profileSlot: task.binding?.slot, externalContext: task.context?.some(row => row.source.external !== 'no'),
       });
       signal.throwIfAborted();

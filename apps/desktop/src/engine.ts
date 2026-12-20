@@ -49,6 +49,9 @@ export function startEngine(options: Options) {
   const ephemeral = new Map<string, string>();
   let temporary: Awaited<ReturnType<typeof ephemeralProfile>> | undefined;
   let isolatedRuntime: Runtime | undefined;
+  // The runtime a lab (test run, editor) starts from: its own empty profile and no queue (lab.ts).
+  // Outside the test profile too since S6-17.3c, where test runs use substitute data.
+  let labRuntime: Runtime | undefined;
   let sidecar: Sidecar | undefined;
   let dispose: (() => Promise<void>) | undefined;
   let status: EngineStatus = { version: N8N_VERSION, slots, state: 'starting' };
@@ -101,6 +104,7 @@ export function startEngine(options: Options) {
       runtime = component.runtime;
     }
     abort.signal.throwIfAborted();
+    labRuntime = runtime;
     if (test) {
       await cleanLabs(root);
       temporary = await ephemeralProfile(root, 'replay');
@@ -120,7 +124,7 @@ export function startEngine(options: Options) {
     if (!abort.signal.aborted) onStatus({ ...status, state: 'failed', reason: 'component' });
   });
   return {
-    testRuntime: () => abort.signal.aborted ? undefined : isolatedRuntime,
+    testRuntime: () => abort.signal.aborted ? undefined : labRuntime,
     status: () => status,
     api: () => sidecar?.api(),
     restartTestEngine() {

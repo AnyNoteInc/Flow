@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, Chip, Field } from '@flow/design-system'
-import { communicationGraph, type MessageTrigger,summaryGraph, type WorkflowSummary } from '@flow/shared'
+import { communicationGraph, companySummaryGraph, type MessageTrigger,summaryGraph, type WorkflowSummary } from '@flow/shared'
 import { ArrowRight, Science, Spline } from './icons'
 import { MailTemplate } from './mail-review'
 import { Rules } from './rules'
@@ -8,7 +8,7 @@ import { channelNames } from './comm-data'
 import { workflowLink } from './routes'
 import './workflow.css'
 
-export function WorkflowShelf() {
+export function WorkflowShelf({ live = false }: { live?: boolean }) {
   const [waiting,setWaiting]=useState(true)
   const [seconds,setSeconds]=useState(120)
   const [areas,setAreas] = useState<MessageTrigger[]>([])
@@ -18,6 +18,7 @@ export function WorkflowShelf() {
   const [failed, setFailed] = useState(false)
   const [rules, toggleRules] = useState(() => window.location.hash.includes('rules=1'))
   const [creating, setCreating] = useState(false)
+  const [missing, setMissing] = useState(false)
   useEffect(() => {
     const api = window.flow
     if (!api) return
@@ -42,7 +43,12 @@ export function WorkflowShelf() {
       const base = area ? 'request-date-'+area.source : 'morning-digest'
       let id = base
       for (let index = 2; ids.has(id); index++) id = base + '-' + index
-      const graph=area ? communicationGraph(id,'billing-api',area,undefined,waiting?seconds:undefined) : summaryGraph(id,'billing-api','billing')
+      // Outside the test profile a summary starts from the company's Sentry connection and its first project (S6-17.3c).
+      const sentry = live ? (await window.flow.company.connections.list()).map(view => view.connection).find(item => item.kind === 'sentry') : undefined
+      if (live && (sentry?.kind !== 'sentry' || !sentry.projects[0])) { setMissing(true); return }
+      setMissing(false)
+      const graph=area ? communicationGraph(id,'billing-api',area,undefined,waiting?seconds:undefined) :
+        sentry?.kind === 'sentry' && sentry.projects[0] ? companySummaryGraph(id, sentry.name, sentry.projects[0]) : summaryGraph(id,'billing-api','billing')
       await window.flow.workflows.saveDraft({graph,expected:null})
       window.location.hash = workflowLink(id)
     } catch { setFailed(true) } finally { setCreating(false) }
@@ -73,6 +79,7 @@ export function WorkflowShelf() {
       </div>
       {waiting && <p>После доставки ждём ответа в исходной беседе. Если срок истечёт, предложим напоминание. Оно останется черновиком до вашего решения.</p>}
     </details>}
+    {missing && <p role="alert">Добавьте подключение Sentry с проектом в <a href="#/settings?group=connectors">Настройках</a>, чтобы создать сводку.</p>}
     {rules && <Rules workflows={items} />}
     {failed && <p role="alert">Не удалось обновить каталог. <Button onClick={() => setAttempt(a => a + 1)}>Повторить</Button></p>}
     <div className="workflow-cards">

@@ -175,6 +175,12 @@ export function summaryGraph(id: string, project: string, channel: string): Work
   return workflowDocument.parse({ schemaVersion: 1, id, name: 'Утренняя сводка', project,
     trigger: { kind: 'manual' }, nodes, connections: connectSteps(nodes) });
 }
+/** The same summary on a company Sentry connection: its name and one of its projects (S6-17.3c). */
+export function companySummaryGraph(id: string, connection: string, project: string): WorkflowDocument {
+  const graph = summaryGraph(id, project, project);
+  return workflowDocument.parse({ ...graph, nodes: graph.nodes.map(node => node.type === 'collect' ?
+    { ...node, parameters: { ...node.parameters, connection } } : node) });
+}
 
 
 export const workflowActor = z.strictObject({

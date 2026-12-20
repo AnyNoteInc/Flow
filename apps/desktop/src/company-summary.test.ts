@@ -40,7 +40,7 @@ it('collects the delivered events of the run project and gives the agent the run
   expect(inputs[0]).not.toContain('sentry-5521');
   expect(inputs[0]).not.toContain('a'.repeat(64));
   expect(await summary.apply(draft, signal)).toEqual({ summary: 'Подготовлен черновик для #billing' });
-  expect(summary.result()).toEqual({ summary: 'Две ошибки в billing-api.', drafts: 1, events: 2, sent: 0 });
+  expect(summary.result()).toEqual({ summary: 'Две ошибки в billing-api.', drafts: 1, channel: 'billing', events: 2, sent: 0 });
 });
 
 it('reads only a saved connection of the node source and refuses a draft before any report', async () => {

@@ -123,7 +123,7 @@ export function App() {
             <WorkflowPage scope={runScope} key={workflow + ':' + params.get('run') + (params.has('run')?runScope:'')} id={workflow} run={params.get('run')} />}</Suspense>}
           {route.id === 'processes' && !workflow && <Suspense fallback={<p>Открываем процессы…</p>}>
             <Processes conversations={decisions.conversations} key={runScope} selected={params.get('run') ?? undefined} log={params.get('tab') === 'log'}
-              step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} />
+              step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} live={account.account?.mode === 'live'} />
           </Suspense>}
           {route.id === 'logs' && <Suspense fallback={<p>Открываем журнал…</p>}>
             <Logs key={hash+runScope} thread={thread} session={params.get('session') ?? undefined}

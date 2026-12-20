@@ -264,7 +264,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
   });
   const editor = catalog && workflowEditor(home, runtime, catalog, redactor);
-  const tests = catalog && workflowTests({ home, redactor, catalog, history: db.graphs, runtime, presets, bindings, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT });
+  const tests = catalog && workflowTests({ home, redactor, catalog, history: db.graphs, runtime, presets, bindings, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT,
+    ...(live && { company: { connection: (name: string) => db.companyConnections.get(name)?.connection } }) });
   let team = undefined as TeamMode | undefined;
   const deploy = catalog && tests && workflowDeployments(db, catalog, tests, queue, (item, stage) => {
     publish('workflows.changed', item);
