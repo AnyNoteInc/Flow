@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { reviewPayload, workflowAnswer, type WorkspaceLocation, type Verification, type WorkflowAnswer, type WorkflowTask, type RunSummary, type NodeResult } from '@flow/shared';
-import { createSampleWorktree, removeStrandedSample, sampleIds, type SampleWorktree } from './worktree.js';
+import { reviewPayload, workflowAnswer, type ProposedFile, type WorkspaceLocation, type Verification, type WorkflowAnswer, type WorkflowTask, type RunSummary, type NodeResult } from '@flow/shared';
+import { createSampleWorktree, removeStrandedSample, sampleIds } from './worktree.js';
 import type { RunOptions, StepContext } from './queue.js';
 
 export interface WorkResult {
@@ -14,9 +14,21 @@ export interface WorkResult {
   proof?: { author: string; reviewer: string; digest: string };
 }
 export interface ScreenRequest { card: string; thread: string; digest: string }
+/** The worktree of a run: the recorded sample, or a company repository outside the test profile (S6-17.3d2). */
+export interface RunWorktree {
+  path: string;
+  branch: string;
+  apply(round: number, proposal?: ProposedFile, authorize?: () => void): Promise<{ diff: string; tests: string[] }>;
+  verifyDiff(proposed: string): Promise<void>;
+  commit(approvedDiff: string, authorize?: () => void): Promise<string>;
+  close(): Promise<void>;
+}
 export interface RehearsalOptions {
   home: string;
   workspace?: () => WorkspaceLocation | undefined;
+  /** Outside the test profile: the run's worktree of a company repository, and the cleanup of one left by a crash. */
+  worktree?: (run: RunSummary, workspace: WorkspaceLocation) => Promise<RunWorktree>;
+  stranded?: (run: RunSummary) => Promise<void>;
   session?: () => () => void;
   guard?: (run: RunSummary, role: WorkflowTask['role']) => () => void;
   agent: (task: WorkflowTask, signal: AbortSignal) => Promise<WorkflowAnswer>;
@@ -25,7 +37,7 @@ export interface RehearsalOptions {
   approval: (run: RunSummary, work: WorkResult) => Promise<void>;
   decision: (run: RunSummary) => { choice: 'approved' | 'return' | 'rejected'; comment?: string; digest?: string };
   delivery?: {
-    publish: (run: RunSummary, work: WorkResult, tree: SampleWorktree, digest: string, signal: AbortSignal, guard?: () => void) => Promise<string>;
+    publish: (run: RunSummary, work: WorkResult, tree: RunWorktree, digest: string, signal: AbortSignal, guard?: () => void) => Promise<string>;
     draft: (run: RunSummary, digest: string) => string;
   };
   cleanup?: (run: RunSummary) => Promise<void>;
@@ -37,7 +49,7 @@ interface Job {
   author?: string;
   authorCheck?: () => void;
   reviewCheck?: () => void;
-  tree: SampleWorktree;
+  tree: RunWorktree;
   permission?: ScreenRequest;
   work: WorkResult;
   phase: 'develop' | 'review' | 'return' | 'accepted' | 'verified' | 'waiting' | 'approved' | 'rejected' | 'published' | 'drafted';
@@ -53,7 +65,7 @@ export function rehearsal(options: RehearsalOptions) {
     jobs.delete(run.id);
     try {
       if (job) await job.tree.close();
-      else if (run.workflowId === 'sentry-fix') await removeStrandedSample(options.home, run.id);
+      else if (run.workflowId === 'sentry-fix') await (options.stranded ? options.stranded(run) : removeStrandedSample(options.home, run.id));
     }
     finally { await options.cleanup?.(run); }
   }
@@ -92,7 +104,7 @@ export function rehearsal(options: RehearsalOptions) {
       if (job) throw new Error('Duplicate checkout');
       const session = options.session?.();
       const workspace = options.workspace?.() ?? 'workspace';
-      const tree = await createSampleWorktree(options.home, runId, workspace);
+      const tree: RunWorktree = options.worktree ? await options.worktree(run, workspace) : await createSampleWorktree(options.home, runId, workspace);
       jobs.set(runId, {
         tree, workspace, session, threads: new Set(), phase: 'develop', work: { branch: tree.branch, round: 0, diff: '', tests: [], report: '' },
       });
@@ -127,7 +139,7 @@ export function rehearsal(options: RehearsalOptions) {
           job.author = answer.threadId;
           job.authorCheck = access;
           job.reviewCheck = undefined;
-          const { diff, tests } = await tree.apply(round, answer.patch!, () => { signal.throwIfAborted(); job.session?.(); access?.(); });
+          const { diff, tests } = await tree.apply(round, answer.patch, () => { signal.throwIfAborted(); job.session?.(); access?.(); });
           access?.();
           signal.throwIfAborted();
           Object.assign(work, { diff, tests, round, report: answer.report, review: undefined, proof: undefined, verification: undefined });

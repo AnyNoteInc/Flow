@@ -56,6 +56,10 @@ export const workflowTask = z.strictObject({
   runId: z.uuid(), threadId: z.uuid(), role: z.enum(['developer', 'reviewer']),
   round: z.int().min(1).max(3), workspace: workspaceLocation.optional(),
   comment: z.string().max(1000).optional(),
+  // S6-17.3d2: outside the test profile the error the run was started for, and the role's model.
+  issue: z.strictObject({ shortId: z.string().regex(/^[A-Z0-9]{1,20}-[A-Z0-9]{1,12}$/), title: z.string().min(1).max(320),
+    link: z.string().max(295), level: z.enum(['debug', 'info', 'warning', 'error', 'fatal']).optional() }).optional(),
+  model: referenceName.optional(), effort: rolePreset.shape.effort.optional(),
 }).refine(task => (task.role === 'reviewer') === !!task.evidence);
 export type WorkflowTask = z.infer<typeof workflowTask>;
 export const workflowAnswer = z.strictObject({
@@ -63,7 +67,8 @@ export const workflowAnswer = z.strictObject({
   patch: proposedFile.optional(), reviewed: digest.optional(),
   report: z.string().min(1).max(500),
   outcome: z.enum(['fix', 'accept', 'return', 'reject']),
-}).refine(answer => answer.outcome === 'fix' ? !!answer.patch && !answer.reviewed : !answer.patch && !!answer.reviewed);
+// A recorded developer proposes one file; a live one edits the worktree itself and sends no patch (S6-17.3d2).
+}).refine(answer => answer.outcome === 'fix' ? !answer.reviewed : !answer.patch && !!answer.reviewed);
 export type WorkflowAnswer = z.infer<typeof workflowAnswer>;
 export const screenAction = z.strictObject({
   index: z.int().min(0).max(2), scene: z.enum(['cart', 'processing', 'receipt']),

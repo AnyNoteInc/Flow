@@ -13,7 +13,10 @@ import { commandReview } from './command-review';
 import { workflowTools } from './workflow-tools';
 import type { Presets, ChatRouteOption, WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
-import { powerMonitor, powerSaveBlocker } from 'electron';
+import { app, powerMonitor, powerSaveBlocker } from 'electron';
+import { join } from 'node:path';
+import { companyFix } from './company-fix';
+import { repositoryCommands } from './repo-commands';
 import type { Runtime } from '@flow/engine';
 import type { GraphAgent } from './summary';
 import { publicationService } from './publication';
@@ -84,7 +87,12 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     }),
   );
   const checks = createVerification(home, db, replay, computer, playback, openReplay, account.owner);
+  // S6-17.3d2: outside the test profile the fix works on a company repository; tests run in the Codex sandbox.
+  const fix = live && companyFix({ home, db, redactor, gitlab: () => live.gitlab(),
+    commands: repositoryCommands({ codexHome: join(home, 'state', 'codex'),
+      codex: join(app.isPackaged ? process.resourcesPath : join(__dirname, '..', 'vendor'), 'codex', 'bin', process.platform === 'win32' ? 'codex.exe' : 'codex') }) });
   const work = rehearsal({
+    ...(fix && { worktree: fix.worktree, stranded: fix.stranded }),
     home, workspace: () => db.getSettings('data').workspace, permission: checks.permission, verify: checks.verify,
     session() {
       const user = account.owner(), session = account.sessionId();
@@ -94,6 +102,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       };
     },
     guard: (run, role) => {
+      if (fix) {
+        const permitted = () => { if (run.workflowId !== 'sentry-fix' || !fix.repository(run)) throw new Error('Unauthorized role'); };
+        permitted();
+        return permitted;
+      }
       if (!bindings || run.workflowId !== 'sentry-fix' || !runPermitted(db, run)) throw new Error('Unauthorized role');
       return bindings.lock(role, localProject.id, run.workflowId);
     },
@@ -105,7 +118,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       const scope = context(task.runId, fields);
       logs.log('info', 'codex.turn.start', label + ' · круг ' + task.round, { source: 'codex-host', ...scope });
       try {
-        const answer = await agent(task, signal);
+        const answer = await agent(fix ? fix.task(task) : task, signal);
         logs.log('info', 'codex.turn.completed', label + ' завершил работу', {
           ...scope, source: 'codex-host', thread: answer.threadId,
           data: { ...scope.data, model: answer.model, outcome: answer.outcome },

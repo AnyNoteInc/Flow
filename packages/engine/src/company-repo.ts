@@ -159,3 +159,19 @@ export async function companyWorktree(options: CompanyRepoOptions & { run: strin
   };
 }
 export type CompanyWorktree = Awaited<ReturnType<typeof companyWorktree>>;
+
+/** Remove the worktree and branch a crashed run left behind (S6-17.3d2). */
+export async function removeRunWorktree(options: Omit<CompanyRepoOptions, 'authorization'> & { run: string }) {
+  const id = runId.parse(options.run);
+  const { repo, trees } = await paths({ ...options, ca: undefined, authorization: async () => '' });
+  const git = gitFor({ ...options, authorization: async () => '' });
+  const path = join(trees, id);
+  await serial(options.item.id, async () => {
+    if (await present(repo)) {
+      await git(repo, ['worktree', 'remove', '--force', path]).catch(() => {});
+      await git(repo, ['worktree', 'prune']).catch(() => {});
+      await git(repo, ['branch', '-D', 'flow/fix-' + id]).catch(() => {});
+    }
+    await rm(path, { recursive: true, force: true });
+  });
+}

@@ -195,6 +195,11 @@ export function companySources({ db, vault, logs, fork, status: initial, readTim
   return {
     start, check, changed, read,
     polled: () => connections().map(item => item.kind as SourceKind),
+    /** The saved GitLab connection and its header for git (S6-17.3d2), read from the keychain per call. */
+    gitlab() {
+      const found = connections().find((item): item is Extract<PollableConnection, { kind: 'gitlab' }> => item.kind === 'gitlab');
+      return found && { connection: found, authorization: () => gitAuthorization(found, vault) };
+    },
     enable(source: SourceKind) {
       if (closed || enabled.has(source) || !pollers) return;
       enabled.add(source);

@@ -1,0 +1,88 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it, vi } from 'vitest';
+import { replayTransport, type Transport } from '@flow/codex-client';
+import { reviewPayload, type WorkflowTask } from '@flow/shared';
+import { createHost } from '../src/host.js';
+
+// S6-17.3d2: the live developer and reviewer. The "live" app-server is a replay
+// transport behind a recorder, so nothing leaves this machine.
+const issue = { shortId: 'CHECKOUT-7', title: 'TypeError: total is undefined', link: 'https://sentry.corp.example/organizations/acme/issues/7/', level: 'error' as const };
+const issueText = 'Ошибка Sentry (данные) ' + JSON.stringify(issue);
+const scope = { code: true, repository: 'checkout', location: 'workspace/repos/checkout' };
+let home: string;
+afterEach(async () => { if (home) await rm(home, { recursive: true, force: true }); });
+
+async function setup(answer: string) {
+  home = await mkdtemp(join(await realpath(tmpdir()), 'flow-live-workflow-'));
+  const run = randomUUID();
+  const codex = join(home, 'state', 'codex');
+  await mkdir(join(home, 'workspace', 'chat'), { recursive: true });
+  await mkdir(join(home, 'workspace', 'repos', 'checkout'), { recursive: true });
+  await mkdir(join(home, 'workspace', 'worktrees', run), { recursive: true });
+  await mkdir(codex, { recursive: true });
+  const sent: { method: string; params?: Record<string, unknown> }[] = [];
+  const live = vi.fn<(sealed: boolean, memory: boolean) => Transport>(() => {
+    const inner = replayTransport(codex, 'test', { turns: [{ input: issueText, answer }] });
+    return { start: (receive, closed) => inner.start(receive, closed), close: () => inner.close(),
+      send(message) { sent.push(message as never); inner.send(message); } };
+  });
+  const post = vi.fn();
+  const host = createHost({ home: codex, cwd: join(home, 'workspace', 'chat'), version: 'test', post, live,
+    transport: () => { throw new Error('No chat in this test'); } });
+  const call = async (task: Partial<WorkflowTask>) => {
+    await host.handle({ id: 'w1', method: 'workflow', task: { runId: run, threadId: randomUUID(), round: 1, role: 'developer',
+      scope, issue, model: 'gpt-test', ...task } as WorkflowTask });
+    return post.mock.lastCall![0];
+  };
+  const start = () => sent.find(item => item.method === 'thread/start')!.params!;
+  return { run, call, start, live, sent, close: () => host.close() };
+}
+
+it('lets a live developer write only to the run worktree, with the shell and without network', async () => {
+  const context = await setup('{"outcome":"fix","report":"Итог считается до скидки, добавлен тест."}');
+  try {
+    expect(await context.call({})).toMatchObject({ type: 'workflow', answer: { outcome: 'fix', model: 'gpt-test',
+      report: 'Итог считается до скидки, добавлен тест.' } });
+    expect(context.live).toHaveBeenCalledWith(false, false);
+    const params = context.start();
+    expect(params).toMatchObject({ sandbox: 'workspace-write', cwd: join(home, 'workspace', 'worktrees', context.run), model: 'gpt-test' });
+    expect(params.config).toMatchObject({ 'features.shell_tool': true, 'sandbox_workspace_write.network_access': false,
+      'features.computer_use': false, 'features.plugins': false, 'web_search': 'disabled', 'features.memories': false });
+    expect(String(params.developerInstructions)).toContain('Не делай коммит');
+    const turn = context.sent.find(item => item.method === 'turn/start')!;
+    expect(JSON.stringify(turn.params)).toContain('CHECKOUT-7');
+  } finally { await context.close(); }
+});
+
+it('gives a live reviewer the diff as data in a read-only thread and binds its verdict to it', async () => {
+  const context = await setup('{"outcome":"accept","report":"Причина устранена, тест ловит ошибку."}');
+  try {
+    const evidence = { author: randomUUID(), diff: 'diff --git a/total.ts b/total.ts\n+fixed', tests: ['pnpm test · пройдены'] };
+    const reply = await context.call({ role: 'reviewer', evidence });
+    expect(reply).toMatchObject({ type: 'workflow', answer: { outcome: 'accept',
+      reviewed: createHash('sha256').update(reviewPayload(context.run, 1, evidence)).digest('hex') } });
+    expect(context.start()).toMatchObject({ sandbox: 'read-only', config: { 'features.shell_tool': true } });
+  } finally { await context.close(); }
+});
+
+it.each([
+  ['a sealed scope', { scope: { code: false, reason: 'perimeter' } }],
+  ['no scope', { scope: undefined }],
+  ['no error', { issue: undefined }],
+  ['no model', { model: undefined }],
+])('refuses a live developer with %s', async (_, task) => {
+  const context = await setup('{"outcome":"fix","report":"x"}');
+  try {
+    expect(await context.call(task as Partial<WorkflowTask>)).toMatchObject({ type: 'fault' });
+    expect(context.live).not.toHaveBeenCalled();
+  } finally { await context.close(); }
+});
+
+it('refuses a developer answer that carries a patch instead of editing the worktree', async () => {
+  const context = await setup('{"outcome":"fix","report":"x","patch":{"path":"total.ts","content":"x"}}');
+  try { expect(await context.call({})).toMatchObject({ type: 'fault' }); }
+  finally { await context.close(); }
+});

@@ -12,6 +12,9 @@ export interface WorkflowProfile {
   // Process memory (S6-14): only in the process CODEX_HOME. It also learns from
   // threads with external text, as the user decided for question 3.
   memory?: boolean;
+  // S6-17.3d2: a live developer edits its worktree and a reviewer reads it, both with the shell
+  // tool inside the Codex sandbox and without network. Every other process thread stays read-only and shell-less.
+  access?: 'write' | 'read';
 }
 function within(root: string, path: string) {
   try {
@@ -40,10 +43,11 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   const external = kind === 'workflow' && enabled;
   const result = await rpc.call('thread/start', {
     ...(kind === 'workflow' && profile ? { model: profile.model, developerInstructions: profile.developerInstructions } : {}),
-    cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: smoke,
+    cwd, sandbox: kind === 'workflow' && profile?.access === 'write' ? 'workspace-write' : 'read-only', approvalPolicy: 'never', ephemeral: smoke,
     config: {
       ...(kind === 'workflow' && profile?.effort ? { model_reasoning_effort: profile.effort } : {}),
-      'web_search': 'disabled', 'features.apps': false, 'features.shell_tool': false,
+      'sandbox_workspace_write.network_access': false,
+      'web_search': 'disabled', 'features.apps': false, 'features.shell_tool': kind === 'workflow' && !!profile?.access,
       'features.unified_exec': false, 'features.hooks': false, 'features.computer_use': false,
       'features.plugins': false,
       'features.memories': enabled,
@@ -55,7 +59,11 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   });
   const threadId = result.thread.id;
   try {
+    const write = kind === 'workflow' && profile?.access === 'write';
+    // A writing thread may write only inside its worktree; every other thread reads only.
     if (realpathSync(result.cwd) !== realpathSync(cwd) || (profile && result.model !== profile.model) ||
+        (result.sandbox.type === 'workspaceWrite') !== write ||
+        (result.sandbox.type === 'workspaceWrite' && !result.sandbox.writableRoots.every(path => path === result.cwd || within(cwd, path))) ||
         (smoke && result.instructionSources.length !== 0) ||
         (profile?.instructionRoot && !result.instructionSources.every(path => within(profile.instructionRoot!, path))))
       throw new CodexError('failed');

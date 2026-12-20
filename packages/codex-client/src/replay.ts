@@ -89,7 +89,8 @@ export function replayTransport(home: string, version: string, fixture: unknown,
           preferences.start(id, params);
           if (params.developerInstructions) workflows.add(id);
           return respond({ thread: { id }, model: params.model ?? 'replay', cwd: params.cwd,
-            sandbox: { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });
+            sandbox: params.sandbox === 'workspace-write' ? { type: 'workspaceWrite', networkAccess: false, writableRoots: [] } :
+              { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });
         }
         case 'turn/start': {
           const { threadId, input } = z.object({

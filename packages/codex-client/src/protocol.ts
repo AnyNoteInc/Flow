@@ -74,14 +74,16 @@ export const protocol = {
   'config/mcpServer/reload': { input: empty, output: empty },
   'thread/start': {
     input: z.strictObject({
-      cwd: id, sandbox: z.literal('read-only'), approvalPolicy: z.literal('never'),
+      // S6-17.3d2: only a live developer thread writes, to its worktree and without network.
+      cwd: id, sandbox: z.enum(['read-only', 'workspace-write']), approvalPolicy: z.literal('never'),
       model: id.optional(), developerInstructions: id.optional(),
       ephemeral: z.boolean(), config: z.record(z.string(), z.json()),
     }),
     output: z.object({
       thread, model: id, cwd: id,
       approvalPolicy: z.literal('never'),
-      sandbox: z.object({ type: z.literal('readOnly'), networkAccess: z.literal(false) }),
+      sandbox: z.union([z.object({ type: z.literal('readOnly'), networkAccess: z.literal(false) }),
+        z.object({ type: z.literal('workspaceWrite'), networkAccess: z.literal(false), writableRoots: z.array(id).default([]) })]),
       instructionSources: z.array(z.string()).default([]),
     }),
   },
