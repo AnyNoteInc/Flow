@@ -1,17 +1,25 @@
 import { communicationPlan,type CommunicationRuns } from './comm-workflow';
 import type { ReplyWaits } from './reply-wait';
 import type { RunOptions, StepContext } from '@flow/engine';
-import { graphOperation, type Presets, type SourceKind, type RunSummary, type VersionedWorkflow } from '@flow/shared';
+import { graphOperation, type Presets, type RoutedEvent, type ServiceConnection, type SourceKind, type RunSummary, type VersionedWorkflow } from '@flow/shared';
 import type { RoleBindings } from './role-bindings';
 import type { WorkflowCatalog } from './workflow-catalog';
 import { expectedNode, localSummary, type GraphAgent } from './summary';
+import { companySummary } from './company-summary';
+
+/** S6-17.3b: outside the test profile, steps read company events and saved connections. */
+export interface CompanyData {
+  recent: (source: SourceKind, project: string, since: number) => RoutedEvent[];
+  connection: (name: string) => ServiceConnection | undefined;
+}
 
 // Keep the precise plan with a started run even when the deployment switches.
 // The execution ID and installed n8n workflow are independently bound by the queue.
 export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgent, privateInput: (run: RunSummary) => string | undefined,
   registerWait: ReplyWaits['register'], profiles: (run: string) => Presets | undefined, available: (source: SourceKind) => boolean,
-  bindings?: RoleBindings,communication?:CommunicationRuns) {
-  type Context = { delivery?:ReturnType<typeof communicationPlan>; plan: VersionedWorkflow; summary: ReturnType<typeof localSummary> };
+  bindings?: RoleBindings,communication?:CommunicationRuns, company?: CompanyData) {
+  type Summary = Pick<ReturnType<typeof localSummary>, 'apply'> & { result(): { sent: 0 } };
+  type Context = { delivery?:ReturnType<typeof communicationPlan>; plan: VersionedWorkflow; summary: Summary };
   const jobs = new Map<string, Context>();
   function resolve({ run, request, previous }: StepContext) {
     if (!run.version || !catalog || previous[0]?.kind !== 'dispatch') throw new Error('Missing graph version');
@@ -23,8 +31,11 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
       const preset = profiles(run.id);
       const atStart = bindings && (() => bindings.configuration(plan.graph, preset).presets);
       const delivery = plan.graph.nodes.some(n=>n.type==='communicate') ? communicationPlan(plan.graph,agent,atStart?.() ?? preset,communication?.redactor) : undefined;
-      job = { plan,delivery, summary: localSummary((task, signal) =>
-        target(task, signal, { runId: run.id, workflowId: run.workflowId, memory: plan.graph.memory !== false }), message, preset, atStart) };
+      const step: GraphAgent = (task, signal) =>
+        target(task, signal, { runId: run.id, workflowId: run.workflowId, memory: plan.graph.memory !== false });
+      job = { plan,delivery, summary: company
+        ? companySummary({ agent: step, run, recent: company.recent, connection: company.connection, ...(preset && { presets: preset }), ...(atStart && { atStart }), ...(message && { message }) })
+        : localSummary(step, message, preset, atStart) };
     }
     if (!jobs.has(run.id) && previous.length !== 1) throw new Error('Lost graph context');
     const node = expectedNode(job.plan, run.version, previous.length - 1, request);

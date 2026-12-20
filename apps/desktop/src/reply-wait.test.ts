@@ -131,3 +131,28 @@ it.each([owner, 'b'.repeat(64)])('never rebinds an old queued wait after sign-in
     parameters: { target: 'mr-17', source: 'gitlab', timeoutMinutes: 1 } })).toThrow('Inactive wait');
   expect(engine.list(owner).some(item => item.runId === run.id)).toBe(false);
 });
+
+// S6-17.3b: outside the test profile a wait follows a comment on the named MR or issue of the run's project.
+it('waits for the named merge request or issue of the run project outside the test profile', () => {
+  pending.revoke();
+  const live = replyWaits(db.runs, { resumeWait, cancel }, engine, () => owner, failed, db, true);
+  const start = (key: string, project: string) => {
+    const { run } = db.runs.enqueue('daily', { source: 'manual', key, title: 'Проверка', project, time: new Date().toISOString() },
+      0, { revision: 1, digest: 'c'.repeat(64) });
+    live.changed(run);
+    const started = db.runs.claim(10, ['daily'])!;
+    db.runs.bind(run.id, key === 'mr' ? '51' : key === 'issue' ? '52' : '53', 'flow');
+    db.runs.begin(run.id, 'wait', 'response');
+    return { run: started, executionId: key === 'mr' ? '51' : key === 'issue' ? '52' : '53' };
+  };
+  const register = (key: string, parameters: { source: 'gitlab' | 'jira' | 'sentry'; target: string }) => {
+    const { run, executionId } = start(key, 'payments');
+    live.register({ run, previous: [], signal: new AbortController().signal, request: { runId: run.id, executionId, nodeId: 'response', kind: 'wait' } },
+      { id: 'response', name: 'Ожидание', type: 'wait', position: [0, 0], parameters: { ...parameters, timeoutMinutes: 30 } });
+  };
+  register('mr', { source: 'gitlab', target: 'mr-58' });
+  register('issue', { source: 'jira', target: 'PAY-12' });
+  expect(engine.list(owner).filter(item => item.project === 'payments' && item.status === 'waiting').map(item => [item.source, item.target, item.condition.event]))
+    .toEqual(expect.arrayContaining([['gitlab', 'mr-58', 'mr.comment'], ['jira', 'PAY-12', 'issue.comment']]));
+  expect(() => register('sentry', { source: 'sentry', target: '5521' })).toThrow('Inactive wait');
+});

@@ -159,7 +159,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }, (ctx, node) => {
     if (!watches) throw new Error('Watch unavailable');
     watches.waits.register(ctx, node);
-  }, id => profiles.get(id), db.access.enabled, bindings,communication);
+  }, id => profiles.get(id), db.access.enabled, bindings,communication,
+  live && { recent: db.routing.recent, connection: name => db.companyConnections.get(name)?.connection });
   const mail = replay && catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
   function permitted(run: ReturnType<typeof db.runs.get>):boolean {

@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  digest, matchesEvent, routeAction, routedEvent, routeRule, runId, workflowKey,
-  type ExecutionMode, type GraphRevision, type RouteRule, type RoutedEvent,
+  digest, matchesEvent, projectName, routeAction, routedEvent, routeRule, runId, sourceKind, workflowKey,
+  type ExecutionMode, type SourceKind, type GraphRevision, type RouteRule, type RoutedEvent,
 } from '@flow/shared';
 
 type SelectVersion = (rule: RouteRule) => GraphRevision | null | undefined;
@@ -87,8 +87,15 @@ export function routingStore(db: Database.Database, mode: ExecutionMode, rights:
       WHERE mode=? AND origin_id IS NULL AND observed=0 AND (? IS NULL OR id=?) ORDER BY rowid`)
       .all(mode, id ?? null, id ?? null).map(row => ({ id: row.id, event: routedEvent.parse(JSON.parse(row.payload)) }));
   }
+  /** S6-17.3b: what a collect step reads — events of one source and project accepted since a moment, newest first. */
+  function recent(source: SourceKind, project: string, since: number, limit = 50) {
+    return db.prepare(`SELECT payload FROM runtime.events WHERE mode=? AND source=? AND origin_id IS NULL AND occurred_at>=?
+      AND json_extract(payload,'$.project')=? ORDER BY occurred_at DESC, rowid DESC LIMIT ?`).pluck()
+      .all(mode, sourceKind.parse(source), since, projectName.parse(project), Math.min(Math.max(1, limit), 100))
+      .map(raw => routedEvent.parse(JSON.parse(String(raw))));
+  }
   return {
-    list, get, save, accept, deliveries, observations,
+    list, get, save, accept, deliveries, observations, recent,
     observed(id: string) {
       db.prepare('UPDATE runtime.events SET observed=1 WHERE mode=? AND id=? AND origin_id IS NULL').run(mode, runId.parse(id));
     },

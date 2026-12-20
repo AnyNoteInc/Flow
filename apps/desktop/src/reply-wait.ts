@@ -15,7 +15,7 @@ type Active = {
 
 export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resumeWait' | 'cancel'>,
   watches: Pick<Watcher, 'create' | 'cancelRun' | 'message'>, current: () => string | undefined, failed: () => void,
-  database?:Pick<Storage,'comms'>) {
+  database?:Pick<Storage,'comms'>, live = false) {
   const owners = new Map<string, string | undefined>();
   const pending = new Map<string, Active>();
   // A receipt may precede n8n's waiting status. Consume it once, only after
@@ -56,10 +56,15 @@ export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resume
       for (const id of messages.events.notices(binding.cursor,binding.id)) watches.message(owner,id);
       return;
     }
-    if (node.parameters.source !== 'gitlab' || node.parameters.target !== 'mr-17') throw new Error('Inactive wait');
+    // The test profile waits for its recorded MR. Outside it (S6-17.3b) a wait follows a comment on the
+    // named merge request or issue of the run's own project.
+    const events = { gitlab: 'mr.comment', jira: 'issue.comment' } as const;
+    const { source, target } = node.parameters;
+    if (live ? source === 'sentry' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(target) : source !== 'gitlab' || target !== 'mr-17')
+      throw new Error('Inactive wait');
     const watch = watches.create(owner, {
-      source: 'gitlab', target: node.parameters.target, project: 'billing', repeat: false, onExpiry: 'notify',
-      condition: { event: 'mr.comment' }, action: { kind: 'notify' },
+      source, target, project: live ? run.event.project : 'billing', repeat: false, onExpiry: 'notify',
+      condition: { event: events[source as keyof typeof events] }, action: { kind: 'notify' },
       expiresAt: new Date(Date.now() + node.parameters.timeoutMinutes * 60_000).toISOString(),
     }, { creator: 'process', runId: run.id });
     pending.set(run.id, { owner, watch, ref });

@@ -71,7 +71,7 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
     },
   });
   const waits = replyWaits(db.runs, queue, engine, account.owner,
-    () => logs.log('error', 'watch.cancel.failed', 'Не удалось завершить ожидание ответа'), db);
+    () => logs.log('error', 'watch.cancel.failed', 'Не удалось завершить ожидание ответа'), db, db.runs.mode !== 'replay');
   replies = waits;
   powerMonitor.on('suspend', engine.suspend);
   powerMonitor.on('resume', engine.resume);
