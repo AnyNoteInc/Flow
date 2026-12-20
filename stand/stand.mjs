@@ -6,6 +6,7 @@
 // TODO(open-question-8): the real server replaces colima, the self-signed certificate and file secrets.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { request } from 'node:https';
@@ -62,6 +63,19 @@ function ensureVm() {
   run('colima', ['start', profile, '--cpu', '4', '--memory', '6', '--disk', '30', '--runtime', 'docker', '--mount', here]);
 }
 const token = () => randomBytes(36).toString('base64url');
+// S5-11: every value the stand generates or is handed (passwords, keys, tokens, codes) is kept
+// here by name, and at the end of `up` searched for in logs, container settings and volumes.
+const canaries = new Map();
+function remember(name, value) {
+  if (!value) return value;
+  let key = name;
+  // A repeated name keeps both values: none drops out of the check.
+  for (let n = 2; canaries.has(key) && canaries.get(key) !== value; n++) key = name + ' #' + n;
+  canaries.set(key, value);
+  return value;
+}
+// A PEM key is searched for by its first base64 line, which survives any newline escaping.
+const pemLine = pem => pem.split('\n').find(line => /^[A-Za-z0-9+/=]{40,}$/.test(line));
 // The desktop trusts the OS store plus this file (S5-09): only the stand's public certificate,
 // written into the development profile, or into FLOW_HOME when it is set.
 // TODO(open-question-8): a company certificate authority replaces the file.
@@ -115,6 +129,15 @@ function secrets() {
     relay: { uid: uids.relay, files: { 'relay-sentry': token(), 'relay-gitlab': token(), 'relay-jira': token(),
       'relay-core': token(), 'relay-tls.key': tls.key, 'relay-tls.crt': tls.cert } },
   };
+  // Hashes (owner-hash, users.acl) and the public certificate are not secrets.
+  for (const [service, { files }] of Object.entries(values)) {
+    for (const [name, value] of Object.entries(files)) {
+      if (name === 'owner-hash' || name === 'users.acl' || name.endsWith('.crt')) continue;
+      remember(service + '/' + name, name.endsWith('.key') ? pemLine(value) : value);
+    }
+  }
+  remember('n8n owner password', owner);
+  for (const [name, value] of Object.entries(team)) remember('team-server/' + name, value);
   return { values, ca: tls.cert, core: values.relay.files['relay-core'], owner, tls, team };
 }
 
@@ -140,20 +163,23 @@ function n8nApiKey(owner) {
     });`;
   const key = piped(['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'n8n-main', 'node', '-e', script], owner);
   if (!/^[\x21-\x7e]{16,1024}$/.test(key)) throw new Error('n8n API key failed');
-  return key;
+  return remember('team-server/n8n-api', key);
 }
 const teamAdmin = (...args) => output('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'team-server',
   'node', '/opt/flow-team/team.cjs', ...args]);
 const enrollCode = name => {
   const code = teamAdmin('enroll-code', name).trim();
   if (!/^[A-HJKMNP-Z2-9]{4}(?:-[A-HJKMNP-Z2-9]{4}){3}$/.test(code)) throw new Error('Enrollment code failed');
-  return code;
+  return remember('enrollment code: ' + name, code);
 };
 
 function relayCall(path, ca, options) { return call(ports.relay, path, ca, options); }
-function teamCall(path, ca, body, token) {
-  return call(ports.team, path, ca, { method: body === undefined ? 'GET' : 'POST', body: body === undefined ? undefined : JSON.stringify(body),
+async function teamCall(path, ca, body, token) {
+  const answer = await call(ports.team, path, ca, { method: body === undefined ? 'GET' : 'POST', body: body === undefined ? undefined : JSON.stringify(body),
     headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) } });
+  // Device tokens exist only in these answers: each one becomes a canary too.
+  if (path === '/v1/enroll' && answer.status === 200) remember('device token: ' + body.device, JSON.parse(answer.body).token);
+  return answer;
 }
 function call(port, path, ca, { method = 'GET', body, headers = {} } = {}) {
   return new Promise((resolve, reject) => {
@@ -166,8 +192,10 @@ function call(port, path, ca, { method = 'GET', body, headers = {} } = {}) {
     req.end(body);
   });
 }
+// The nonce of the last test run: it stays in n8n's execution data and proves the dump is read (S5-11).
+let checkNonce;
 async function check({ ca, core } = {}) {
-  const nonce = randomUUID();
+  const nonce = checkNonce = randomUUID();
   // n8n publishes no port: the webhook is called from inside the main container.
   const script = "fetch('http://127.0.0.1:5678/webhook/stand-check', { method: 'POST', headers: { 'content-type': 'application/json' }," +
     " body: JSON.stringify({ nonce: process.env.STAND_NONCE }), signal: AbortSignal.timeout(60000) })" +
@@ -409,6 +437,105 @@ async function checkApprovals(ca, apiKey) {
     'завершение по данным n8n; другой пользователь прогон не видит');
 }
 
+// Entries of a tar stream: name and content. GNU long names and pax paths are followed.
+function* tarEntries(bytes) {
+  let long;
+  for (let offset = 0; offset + 512 <= bytes.length;) {
+    const head = bytes.subarray(offset, offset + 512);
+    if (head.every(byte => byte === 0)) break;
+    const field = (start, length) => head.subarray(start, start + length).toString('utf8').replace(/\0.*$/s, '');
+    const size = parseInt(field(124, 12).trim() || '0', 8);
+    const type = field(156, 1);
+    const data = bytes.subarray(offset + 512, offset + 512 + size);
+    offset += 512 + Math.ceil(size / 512) * 512;
+    if (type === 'L') { long = data.toString('utf8').replace(/\0.*$/s, ''); continue; }
+    if (type === 'x') { long = /\d+ path=([^\n]*)\n/.exec(data.toString('utf8'))?.[1]; continue; }
+    const prefix = field(345, 155);
+    const name = long ?? (prefix ? prefix + '/' : '') + field(0, 100);
+    long = undefined;
+    const link = field(157, 100);
+    yield { name, link, data: type === '0' || type === '' || type === '7' ? data : Buffer.alloc(0) };
+  }
+}
+// The content to search: gzip (rotated logs, support archives) is opened, a tar inside it too.
+function* readable(name, data) {
+  yield { name, data };
+  if (data[0] === 0x1f && data[1] === 0x8b) {
+    let plain;
+    try { plain = gunzipSync(data, { maxOutputLength: 256 * 1024 * 1024 }); } catch { return; }
+    yield { name: name + ' (gzip)', data: plain };
+    if (plain.length >= 512 && plain.subarray(257, 262).toString('latin1') === 'ustar') {
+      for (const inner of tarEntries(plain)) yield { name: name + ':' + inner.name, data: inner.data };
+    }
+  }
+}
+
+// S5-11: no generated value is left in what the stand writes or shows: container logs, container
+// settings, the services' own folders (databases, session logs, rotated logs) and the team core's
+// support archive. Tokens and codes are searched for as they are and JSON-escaped.
+// Exceptions are listed with their reason: each is where its owner has to keep the value.
+const kept = [
+  // n8n keeps the API keys it issued in its own database: in the data files, the WAL and the dump of that data.
+  { secret: 'team-server/n8n-api', where: /^postgres(?::\.\/(?:\d+\/docker\/)?(?:base|pg_wal)\/| dump$)/,
+    reason: 'n8n хранит выпущенный им ключ API в своей базе' },
+  // n8n writes the encryption key it was given into its settings file on its tmpfs home.
+  { secret: 'n8n/encryption-key', where: /^n8n-(?:main|worker):\.\/config$/, reason: 'n8n держит ключ шифрования в своём файле настроек на tmpfs' },
+];
+function checkSecrets() {
+  const support = teamAdmin('support').trim();
+  if (!/^logs\/support\/[0-9a-f-]{36}\.tar\.gz$/.test(support)) throw new Error('Team support archive failed');
+  const sources = [];
+  const services = [...base, 'team-server'];
+  for (const service of services) {
+    sources.push({ name: 'logs ' + service, data: Buffer.from(output('docker', ['compose', '-f', join(here, 'compose.yaml'), 'logs', '--no-log-prefix', service])) });
+  }
+  const ids = output('docker', ['compose', '-f', join(here, 'compose.yaml'), 'ps', '-aq']).trim().split('\n').filter(Boolean);
+  sources.push({ name: 'docker inspect', data: Buffer.from(output('docker', ['inspect', ...ids])) });
+  // Each service's own folder, packed inside the container as its own user and read here.
+  const folders = { 'team-server': ['/var/lib/flow-team'], relay: ['/var/lib/flow-relay'], 'agent-host': ['/var/lib/flow-agent'],
+    postgres: ['/var/lib/postgresql', '70'], 'n8n-main': ['/home/node/.n8n'], 'n8n-worker': ['/home/node/.n8n'] };
+  // Postgres compresses long values (TOAST), so its files alone could hide a token inside execution
+  // data: the dump holds every row as plain text. The test run's nonce in its execution data must show up.
+  const dump = spawnSync('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', '-u', '70', 'postgres',
+    'pg_dumpall', '-U', 'postgres'], { cwd: here, env, maxBuffer: 1024 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  if (dump.status !== 0) throw new Error('Could not dump the n8n database');
+  if (!checkNonce || !dump.stdout.includes(checkNonce)) throw new Error('The n8n database dump is missing the test run');
+  sources.push({ name: 'postgres dump', data: dump.stdout });
+  let archive = false;
+  for (const [service, [folder, user]] of Object.entries(folders)) {
+    const packed = spawnSync('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', ...(user ? ['-u', user] : []), service,
+      'tar', '-C', folder, '-cf', '-', '.'], { cwd: here, env, maxBuffer: 1024 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (packed.status !== 0) throw new Error('Could not read the folder of ' + service);
+    let count = 0;
+    for (const entry of tarEntries(packed.stdout)) {
+      count++;
+      if (service === 'team-server' && entry.name === './' + support) archive = true;
+      // A value in a file name or a link target counts as written too.
+      sources.push({ name: service + ': имена файлов', data: Buffer.from(entry.name + '\0' + entry.link) });
+      for (const part of readable(service + ':' + entry.name, entry.data)) sources.push(part);
+    }
+    if (!count) throw new Error('The folder of ' + service + ' is empty');
+  }
+  if (!archive) throw new Error('The support archive is not in the team core folder');
+  const found = [];
+  const allowed = new Set();
+  for (const [secret, value] of canaries) {
+    const forms = [...new Set([value, JSON.stringify(value).slice(1, -1)])].map(form => Buffer.from(form));
+    for (const source of sources) {
+      if (!forms.some(form => source.data.includes(form))) continue;
+      const rule = kept.find(item => item.secret === secret && item.where.test(source.name));
+      if (rule) allowed.add(rule.reason);
+      else found.push(secret + ' → ' + source.name);
+    }
+  }
+  // A path may itself hold the value: the report never prints one.
+  const masked = text => [...canaries.values()].reduce((result, value) => result.replaceAll(value, '[значение]'), text);
+  if (found.length) throw new Error('Secret values found: ' + masked([...new Set(found)].join('; ')));
+  say(`секреты: ${canaries.size} контрольных значений не найдены в журналах ${services.length} контейнеров, их настройках, ` +
+    `базах и журналах служб и в архиве поддержки ядра команды (${sources.length} источников)` +
+    (allowed.size ? '; допустимо: ' + [...allowed].join(', ') : ''));
+}
+
 function leftovers() {
   const filter = ['--filter', 'label=com.docker.compose.project=flow-stand'];
   return {
@@ -447,6 +574,7 @@ async function up() {
   await checkTeam(ca);
   await checkAgents(ca, apiKey);
   await checkApprovals(ca, apiKey);
+  checkSecrets();
   say(`Готово. relay: https://127.0.0.1:${ports.relay}, ядро команды: https://127.0.0.1:${ports.team}. ` +
     'n8n доступен только внутри стенда. Код для устройства: pnpm stand enroll <имя>, адрес в настройках «Режим развёртывания»: ' +
     `https://127.0.0.1:${ports.team}. Остановка: pnpm stand down`);
@@ -457,13 +585,13 @@ try {
   if (command === 'up') await up();
   else if (command === 'check') await check();
   else if (command === 'enroll' && flag) console.log(enrollCode([flag, ...rest].join(' ')));
-  // Administrator commands of the team core: devices, revoke <device id>, revoke-codes <name>, run <workflow id>.
-  else if (command === 'team' && ['devices', 'revoke', 'revoke-codes', 'run'].includes(flag)) process.stdout.write(teamAdmin(flag, ...rest));
+  // Administrator commands of the team core: devices, revoke <device id>, revoke-codes <name>, run <workflow id>, support.
+  else if (command === 'team' && ['devices', 'revoke', 'revoke-codes', 'run', 'support'].includes(flag)) process.stdout.write(teamAdmin(flag, ...rest));
   else if (command === 'down') {
     down();
     if (flag === '--vm') run('colima', ['stop', profile]);
   } else {
-    console.error('Использование: pnpm stand up | check | enroll <имя> | team devices|revoke <id>|revoke-codes <имя>|run <процесс> | down [--vm]');
+    console.error('Использование: pnpm stand up | check | enroll <имя> | team devices|revoke <id>|revoke-codes <имя>|run <процесс>|support | down [--vm]');
     process.exitCode = 2;
   }
 } catch (error) {

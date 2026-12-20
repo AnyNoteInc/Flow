@@ -1,7 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { openRelayQueue } from '@flow/db';
-import { createRedactor, createSessionLogger } from '@flow/logging';
+import { createRedactor, createSessionLogger, logFolders } from '@flow/logging';
 import { relayConfig } from '@flow/shared';
 import { fileSecrets } from '@flow/config';
 import { startRelay } from './server.js';
@@ -23,7 +23,7 @@ export async function main(env = process.env) {
   };
   const home = required('FLOW_HOME');
   // The relay owns its FLOW_HOME on the server: queue in state/, session logs in logs/sessions.
-  for (const folder of ['state', 'logs', join('logs', 'sessions')]) await mkdir(join(home, folder), { recursive: true, mode: 0o700 });
+  for (const folder of ['state', 'logs', ...logFolders.map(name => join('logs', name))]) await mkdir(join(home, folder), { recursive: true, mode: 0o700 });
   const config = relayConfig.parse(JSON.parse(await readFile(required('FLOW_RELAY_CONFIG'), 'utf8')));
   const redactor = createRedactor();
   const logger = createSessionLogger(home, { redactor });

@@ -5,6 +5,8 @@ import { logFiles } from './files.js';
 import { createRedactor, type Redactor } from './redact.js';
 
 export { createRedactor, type Redactor } from './redact.js';
+/** Every folder of FLOW_HOME/logs. A server creates them all: retention lists each one and stops at a missing folder. */
+export const logFolders = ['sessions', 'runs', 'codex', 'processes', 'archive'] as const;
 
 interface Options {
   onLine?: (line: LogLine) => void;

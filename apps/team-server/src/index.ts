@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { fileSecrets } from '@flow/config';
 import { openTeamStore, type TeamStore } from '@flow/db';
 import { EngineResponseError, n8nEngine, remoteN8n } from '@flow/engine';
-import { createRedactor, createSessionLogger } from '@flow/logging';
+import { createRedactor, createSessionLogger, logFolders } from '@flow/logging';
 import { teamServerConfig, type TeamServerConfig } from '@flow/shared';
 import { agentPool } from './agents.js';
 import { startNodeBridge } from './bridge.js';
@@ -12,6 +12,7 @@ import { runRetentionMs, teamRuns } from './runs.js';
 import { teamInbox } from './inbox.js';
 import { teamOverviews } from './overview.js';
 import { sealer } from './seal.js';
+import { supportArchive } from './support.js';
 import { startTeamServer, type TeamLogger } from './server.js';
 
 export { startTeamServer, type TeamServer, type TeamLogger } from './server.js';
@@ -22,6 +23,7 @@ export { startNodeBridge } from './bridge.js';
 export { teamInbox, type TeamInboxService } from './inbox.js';
 export { sealer } from './seal.js';
 export { teamOverviews, type TeamOverviews } from './overview.js';
+export { supportArchive, secretRefs } from './support.js';
 
 export const serverVersion = '0.1.0';
 const required = (env: NodeJS.ProcessEnv, name: string) => {
@@ -32,7 +34,7 @@ const required = (env: NodeJS.ProcessEnv, name: string) => {
 /** The server's FLOW_HOME uses the same layout as ~/.flow: workflows/, logs/, state/team.db. */
 async function prepare(env: NodeJS.ProcessEnv) {
   const home = required(env, 'FLOW_HOME');
-  for (const folder of ['state', 'workflows', 'logs', join('logs', 'sessions')]) await mkdir(join(home, folder), { recursive: true, mode: 0o700 });
+  for (const folder of ['state', 'workflows', 'logs', ...logFolders.map(name => join('logs', name))]) await mkdir(join(home, folder), { recursive: true, mode: 0o700 });
   const store = openTeamStore(join(home, 'state', 'team.db'), { migrationsFolder: required(env, 'FLOW_MIGRATIONS') });
   return { home, store };
 }
@@ -137,10 +139,23 @@ export async function main(env = process.env) {
  * Administrator commands. They run as the same application on the same team.db, one at a time.
  * A code is printed once and stored only as a hash; the same name keeps the same user.
  */
-export async function admin(env: NodeJS.ProcessEnv, command: 'enroll-code' | 'devices' | 'revoke' | 'revoke-codes' | 'run', argument: string) {
+export async function admin(env: NodeJS.ProcessEnv, command: 'enroll-code' | 'devices' | 'revoke' | 'revoke-codes' | 'run' | 'support',
+  argument: string) {
   const config = await readConfig(env);
-  const { store } = await prepare(env);
+  const { home, store } = await prepare(env);
   try {
+    if (command === 'support') {
+      // The archive reads the logs through a redactor that knows every secret of the config (S5-11).
+      const redactor = createRedactor();
+      const logger = createSessionLogger(home, { redactor, deferRetention: true });
+      try {
+        const archive = await supportArchive({ home, config, secrets: fileSecrets(required(env, 'FLOW_SECRETS')), redactor,
+          devices: () => store.devices(), version: serverVersion });
+        logger.log('info', 'team.support.created', 'Архив поддержки сервера собран', { source: 'team-server',
+          data: { lines: archive.lines, sessions: archive.sessions } });
+        return archive.path;
+      } finally { await logger.close(); }
+    }
     if (command === 'run') {
       // The administrator's start of a run is audited in the server's own log.
       const redactor = createRedactor();

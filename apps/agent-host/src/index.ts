@@ -1,7 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileSecrets } from '@flow/config';
-import { createRedactor, createSessionLogger } from '@flow/logging';
+import { createRedactor, createSessionLogger, logFolders } from '@flow/logging';
 import { agentHostConfig } from '@flow/shared';
 import { createAgentHost } from './host.js';
 import { startAgentServer } from './server.js';
@@ -37,7 +37,7 @@ export async function main(env = process.env) {
   const home = required(env, 'FLOW_HOME');
   const codexHome = join(home, 'state', 'codex');
   const workspace = join(home, 'workspace');
-  for (const folder of [codexHome, workspace, join(home, 'logs', 'sessions')]) await mkdir(folder, { recursive: true, mode: 0o700 });
+  for (const folder of [codexHome, workspace, ...logFolders.map(name => join(home, 'logs', name))]) await mkdir(folder, { recursive: true, mode: 0o700 });
   const redactor = createRedactor();
   const logger = createSessionLogger(home, { redactor });
   try {
