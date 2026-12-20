@@ -10,7 +10,7 @@
 | 3. Код, инструменты и память процессов | [stage-3-code-tools-memory.md](stage-3-code-tools-memory.md) | Завершён локально на тестовых данных. [Отчёт](../stage-3-acceptance.md) |
 | 4. Связь | [stage-4-comms.md](stage-4-comms.md) | Завершён локально на тестовых данных. [Отчёт](../stage-4-acceptance.md) |
 | 5. Режим «Команда» | [stage-5-team.md](stage-5-team.md) | Завершён на локальном стенде в colima. [Отчёт](../stage-5-acceptance.md) |
-| 6. Пилот в среде компании | [stage-6-pilot.md](stage-6-pilot.md) | План утверждён, начата S6-01 |
+| 6. Пилот в среде компании | [stage-6-pilot.md](stage-6-pilot.md) | План утверждён, S6-01 сделана |
 
 ## Формат задачи
 
