@@ -19,6 +19,7 @@ export function sentryClient(reader: SentryReader) {
   };
 }
 
+// TODO(S6-09): issues read from the company's Sentry link to its own address, not this one.
 function recordedIssueLink(id: string) {
   if (!/^[1-9][0-9]{0,15}$/.test(id)) throw new Error('Unsupported recorded issue');
   return 'https://sentry.invalid/issues/' + id + '/';

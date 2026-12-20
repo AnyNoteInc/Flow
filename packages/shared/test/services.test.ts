@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  connectSteps, defaultObservabilityLimits, elasticsearchConnection, exchangeConnection, gitlabConnection, grafanaConnection,
-  jaegerConnection, jiraConnection, sentryConnection, serviceConnections, serviceOrigin, workflowDocument,
+  companyCursor, connectSteps, connectorCursor, defaultObservabilityLimits, defaultPollLimits, elasticsearchConnection, exchangeConnection, gitlabConnection, grafanaConnection,
+  jaegerConnection, jiraConnection, pollLimits, sentryConnection, serviceConnections, serviceOrigin, workflowDocument,
 } from '../src/index.js';
 import type { GraphNode } from '../src/index.js';
 
@@ -64,6 +64,28 @@ describe('company connections (S6-02)', () => {
   });
 });
 
+
+describe('company polling (S6-06)', () => {
+  it('keeps a position in time and id, with the start of the pass no later than the position', () => {
+    for (const cursor of ['at:1797750000000', 'at:1797750000000-10241', 'at:1797750000000-10241.1797740000000', 'at:1797750000000.1797750000000'])
+      expect(companyCursor.safeParse(cursor).success, cursor).toBe(true);
+    for (const cursor of ['at:179775000000', 'at:1797750000000-0', 'at:1797750000000-1234567890123456', 'at:1797750000000.1797760000000',
+      'at:1797750000000-5.', 'at:01797750000000', 'at:1797750000000 ', 'from:1797750000000'])
+      expect(companyCursor.safeParse(cursor).success, cursor).toBe(false);
+    // Recorded sources keep their counters next to the new positions.
+    for (const cursor of ['sample:241', 'batch:2', 'at:1797750000000-7.1797740000000'])
+      expect(connectorCursor.safeParse(cursor).success, cursor).toBe(true);
+  });
+
+  it('bounds how hard one poll presses a company API', () => {
+    expect(pollLimits.parse(defaultPollLimits)).toEqual({ pageSize: 50, maxPages: 5, settleSeconds: 30 });
+    for (const value of [{ ...defaultPollLimits, pageSize: 5 }, { ...defaultPollLimits, pageSize: 101 }, { ...defaultPollLimits, maxPages: 0 },
+      { ...defaultPollLimits, maxPages: 21 }, { ...defaultPollLimits, settleSeconds: 301 }, { ...defaultPollLimits, extra: 1 }])
+      expect(pollLimits.safeParse(value).success, JSON.stringify(value)).toBe(false);
+    expect(jiraConnection.safeParse({ ...jira, polling: { pageSize: 100, maxPages: 20, settleSeconds: 0 } }).success).toBe(true);
+    expect(sentryConnection.safeParse({ ...sentry, polling: { pageSize: 100 } }).success).toBe(false);
+  });
+});
 
 describe('process memory (S6-02)', () => {
   it('keeps a memory switch on each process', () => {

@@ -18,7 +18,15 @@ export const sentryCursor = z.string().regex(/^sample:[1-9]\d{2,9}$/);
 export const sentryPage = z.strictObject({
   issues: z.array(sentryIssue).max(100), next: sentryCursor, more: z.boolean(),
 });
-export const connectorCursor = z.string().regex(/^[a-z0-9-]{1,20}:[1-9][0-9]{0,14}$/);
+/**
+ * Position of a poll of a company system (S6-06): `at:<ms>[-<id>][.<ms>]`. Objects changed before
+ * the first millisecond were read, and at it the objects up to this id. The last millisecond is
+ * where the current pass started: changes since then are read from every object it reaches.
+ * Recorded sources keep their own opaque counters.
+ */
+export const companyCursor = z.string().regex(/^at:[1-9][0-9]{12}(?:-[1-9][0-9]{0,14})?(?:\.[1-9][0-9]{12})?$/)
+  .refine(value => !value.includes('.') || Number(value.split('.')[1]) <= Number(value.slice(3, 16)), 'A pass starts before its position');
+export const connectorCursor = z.union([z.string().regex(/^[a-z0-9-]{1,20}:[1-9][0-9]{0,14}$/), companyCursor]);
 export const sourceExample = z.discriminatedUnion('source', [
   z.strictObject({ source: z.literal('jira'), action: z.enum(['done', 'reopen', 'assign', 'field', 'comment', 'ownComment', 'jql']) }),
   z.strictObject({ source: z.literal('gitlab'), action: z.enum(['reply', 'ownComment', 'approved', 'merged', 'failed', 'passed']) }),

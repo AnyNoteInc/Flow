@@ -1,0 +1,65 @@
+{
+  "expand": "schema,names",
+  "startAt": 0,
+  "maxResults": 50,
+  "total": 1,
+  "issues": [
+    {
+      "expand": "operations,versionedRepresentations,editmeta,changelog,renderedFields",
+      "id": "10241",
+      "self": "https://jira.example.invalid/rest/api/2/issue/10241",
+      "key": "PAY-241",
+      "fields": {
+        "updated": "2026-12-20T10:00:05.000+0300",
+        "comment": {
+          "comments": [
+            {
+              "self": "https://jira.example.invalid/rest/api/2/issue/10241/comment/20001",
+              "id": "20001",
+              "author": { "name": "ivanov", "key": "JIRAUSER10100", "displayName": "Иван Иванов" },
+              "body": "Посмотрите лог: https://kibana.example.invalid/app/discover#/view/1",
+              "created": "2026-12-20T10:00:05.000+0300",
+              "updated": "2026-12-20T10:00:05.000+0300"
+            }
+          ],
+          "maxResults": 1,
+          "total": 1,
+          "startAt": 0
+        }
+      },
+      "changelog": {
+        "startAt": 0,
+        "maxResults": 3,
+        "total": 3,
+        "histories": [
+          {
+            "id": "30001",
+            "author": { "name": "petrova", "key": "JIRAUSER10101", "displayName": "Анна Петрова" },
+            "created": "2026-12-20T10:00:02.000+0300",
+            "items": [
+              { "field": "status", "fieldtype": "jira", "from": "1", "fromString": "Open", "to": "3", "toString": "In Progress" },
+              { "field": "assignee", "fieldtype": "jira", "from": null, "fromString": null, "to": "ivanov", "toString": "Иван Иванов" }
+            ]
+          },
+          {
+            "id": "30002",
+            "author": { "name": "petrova", "key": "JIRAUSER10101", "displayName": "Анна Петрова" },
+            "created": "2026-12-20T10:00:03.000+0300",
+            "items": [
+              { "field": "status", "fieldtype": "jira", "from": "3", "fromString": "In Progress", "to": "10001", "toString": "На проверке" }
+            ]
+          },
+          {
+            "id": "30003",
+            "author": { "name": "petrova", "key": "JIRAUSER10101", "displayName": "Анна Петрова" },
+            "created": "2026-12-20T10:00:04.000+0300",
+            "items": [
+              { "field": "priority", "fieldtype": "jira", "from": "3", "fromString": "Medium", "to": "2", "toString": "High" },
+              { "field": "Password", "fieldtype": "custom", "from": null, "fromString": null, "to": null, "toString": "Synthetic" }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

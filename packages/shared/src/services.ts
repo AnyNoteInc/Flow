@@ -5,7 +5,7 @@ import { referenceName } from './workflows.ts';
 // Company systems of the stage 6 pilot (S6-02): GitLab, Sentry and Jira are polled, Exchange
 // carries mail, Grafana, Elasticsearch and Jaeger are read by agents through Flow's own MCP
 // servers. Addresses come from settings; tokens and passwords are ${secret:…} references only.
-// The same schemas are read by the desktop core and by the team core in the local server VM.
+// In the pilot the desktop core reads them (S6-R); the team core can read the same schemas later.
 
 /**
  * A company system's address: HTTPS only, no credentials, query or fragment. A path prefix is
@@ -30,15 +30,26 @@ const unique = <T>(items: T[]) => new Set(items).size === items.length;
 const list = <T extends z.ZodType>(item: T, max: number) => z.array(item).min(1).max(max).refine(unique, 'Duplicate entry');
 const common = { name: referenceName, origin: serviceOrigin, ca: companyCa.optional() };
 
+/**
+ * How hard one poll may press a company API (S6-06). The interval between polls is set per source
+ * in «Наблюдения» (1–5 minutes). Objects changed within the last settleSeconds wait for the next poll,
+ * so a search index that lags behind the database loses nothing.
+ */
+export const pollLimits = z.strictObject({
+  pageSize: z.int().min(10).max(100), maxPages: z.int().min(1).max(20), settleSeconds: z.int().min(0).max(300),
+});
+export const defaultPollLimits = pollLimits.parse({ pageSize: 50, maxPages: 5, settleSeconds: 30 });
+const polling = { polling: pollLimits.optional() };
+
 export const sentryConnection = z.strictObject({
-  kind: z.literal('sentry'), ...common, organization: sentrySlug, projects: list(sentrySlug, 50), token: secretRef,
+  kind: z.literal('sentry'), ...common, organization: sentrySlug, projects: list(sentrySlug, 50), token: secretRef, ...polling,
 });
 export const gitlabConnection = z.strictObject({
-  kind: z.literal('gitlab'), ...common, projects: list(gitlabProjectPath, 100), token: secretRef,
+  kind: z.literal('gitlab'), ...common, projects: list(gitlabProjectPath, 100), token: secretRef, ...polling,
 });
 /** Jira Server or Data Center: a personal access token as Bearer, or a user and password as Basic. */
 export const jiraConnection = z.strictObject({
-  kind: z.literal('jira'), ...common, projects: list(jiraProjectKey, 50),
+  kind: z.literal('jira'), ...common, projects: list(jiraProjectKey, 50), ...polling,
   auth: z.discriminatedUnion('scheme', [
     z.strictObject({ scheme: z.literal('bearer'), token: secretRef }),
     z.strictObject({ scheme: z.literal('basic'), user: referenceName, password: secretRef }),
@@ -112,3 +123,4 @@ export type ExchangeConnection = z.infer<typeof exchangeConnection>;
 export type ObservabilityLimits = z.infer<typeof observabilityLimits>;
 export type ServiceKind = z.infer<typeof serviceKind>;
 export type ServiceCheck = z.infer<typeof serviceCheck>;
+export type PollLimits = z.infer<typeof pollLimits>;

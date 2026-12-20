@@ -1,0 +1,16 @@
+[
+  {
+    "id": "4241",
+    "shortId": "BILLING-API-3F",
+    "title": "TypeError: Cannot read properties of undefined (reading 'amount')",
+    "culprit": "billing/retry.ts in retryPayment",
+    "level": "error",
+    "status": "unresolved",
+    "firstSeen": "2026-12-20T07:00:05.120000Z",
+    "lastSeen": "2026-12-20T07:00:06.000000Z",
+    "count": "3",
+    "userCount": 2,
+    "permalink": "https://sentry.example.invalid/organizations/acme/issues/4241/",
+    "project": { "id": "12", "slug": "billing-api", "name": "billing-api" }
+  }
+]
