@@ -225,6 +225,15 @@ function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: Wat
     </> : <>
       <p>{item.title}</p>
       <p>{content.action}</p>
+      {content.launch && <>
+        <dl className="decision-launch">
+          <dt>Команда запуска</dt><dd><code>{content.launch.command}</code></dd>
+          <dt>Адрес</dt><dd><code>{content.launch.address}</code></dd>
+        </dl>
+        <p className="decision-hint">Приложение запустится в рабочей копии прогона с вашими правами, без песочницы.
+          Проверьте изменения перед разрешением.</p>
+        <Changes diff={content.launch.diff} />
+      </>}
       <p className="decision-hint">Разрешение действует один раз. Вы можете продолжить без этой проверки.</p>
     </>}
     {active && !mode && <>

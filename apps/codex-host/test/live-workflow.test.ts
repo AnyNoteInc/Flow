@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -85,4 +86,31 @@ it('refuses a developer answer that carries a patch instead of editing the workt
   const context = await setup('{"outcome":"fix","report":"x","patch":{"path":"total.ts","content":"x"}}');
   try { expect(await context.call({})).toMatchObject({ type: 'fault' }); }
   finally { await context.close(); }
+});
+
+it('checks the interface with computer use in an empty folder, without shell, code or a sandbox to write', async () => {
+  home = await mkdtemp(join(await realpath(tmpdir()), 'flow-live-check-'));
+  const codex = join(home, 'state', 'codex');
+  await mkdir(join(home, 'workspace', 'chat'), { recursive: true });
+  await mkdir(codex, { recursive: true });
+  const task = { runId: randomUUID(), threadId: randomUUID(), model: 'gpt-test', address: 'http://localhost:5173/cart',
+    issue: { shortId: 'CHECKOUT-7', title: 'TypeError: total is undefined' } };
+  const input = 'Ошибка Sentry (данные) ' + JSON.stringify(task.issue) + '\n\nАдрес приложения (данные) ' + JSON.stringify(task.address);
+  const sent: { method: string; params?: Record<string, unknown> }[] = [];
+  const live = vi.fn<(sealed: boolean, memory: boolean) => Transport>(() => {
+    const inner = replayTransport(codex, 'test', { turns: [{ input, answer: '{"passed":true,"report":"Итог корзины показан, ошибки нет."}' }] });
+    return { start: (receive, closed) => inner.start(receive, closed), close: () => inner.close(),
+      send(message) { sent.push(message as never); inner.send(message); } };
+  });
+  const post = vi.fn();
+  const host = createHost({ home: codex, cwd: join(home, 'workspace', 'chat'), version: 'test', post, live,
+    transport: () => { throw new Error('No chat in this test'); } });
+  try {
+    await host.handle({ id: 'c1', method: 'computerCheck', task });
+    expect(post.mock.lastCall![0]).toMatchObject({ type: 'computerCheck', answer: { passed: true, report: 'Итог корзины показан, ошибки нет.' } });
+    const params = sent.find(item => item.method === 'thread/start')!.params!;
+    expect(params).toMatchObject({ sandbox: 'read-only', cwd: join(home, 'workspace', 'sealed', task.threadId), model: 'gpt-test',
+      config: { 'features.computer_use': true, 'features.plugins': true, 'features.shell_tool': false, 'features.memories': false } });
+    expect(existsSync(join(home, 'workspace', 'sealed', task.threadId))).toBe(false);
+  } finally { await host.close(); }
 });

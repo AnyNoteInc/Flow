@@ -9,7 +9,7 @@ import { prepareCodex, prepareCodexRuns, memoryOwnership, trainingExcerpt, type 
 import type { OpenReplay } from '@flow/screen';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { hostMessage, hostRequest, sampleQuestion, smokePrompt, type HostMessage,
-  type AuthStatus, type ChatState, type WorkflowTask, type GraphAgentTask, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
+  type AuthStatus, type ChatState, type WorkflowTask, type GraphAgentTask, type ComputerCheckTask, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
 import { monitorComputer } from './computer';
 import { manageMemory, type AgentCommand } from './agent-memory';
 import type { Handlers } from './gateway';
@@ -560,6 +560,19 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (!active() || !projects.allowed({ id:project,revision,workspace },proof.commit)) throw new Error('Stale reference');
     return proof;
   }
+  /** S6-17.3d3: the live interface check after the person approved starting the application. */
+  async function computerCheck(task: ComputerCheckTask, signal: AbortSignal) {
+    if (mode !== 'live' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Computer check disabled');
+    signal.throwIfAborted();
+    const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000).catch(() => {}); };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      const reply = await invoke({ method: 'computerCheck', task }, 660_000);
+      signal.throwIfAborted();
+      if (reply.type !== 'computerCheck' || redactor.containsSecret(reply.answer.report)) { abort(); throw new Error('Computer check failed'); }
+      return reply.answer;
+    } finally { signal.removeEventListener('abort', abort); }
+  }
   async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string; memory?: boolean }) {
     // Live graph threads run in the employee's Codex; codex-host seals any
     // thread whose scope does not name one repository without the perimeter flag.
@@ -605,5 +618,5 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       },
     };
   };
-  return { handlers, owner, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, computerCheck, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

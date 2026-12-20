@@ -32,7 +32,7 @@ export interface RehearsalOptions {
   session?: () => () => void;
   guard?: (run: RunSummary, role: WorkflowTask['role']) => () => void;
   agent: (task: WorkflowTask, signal: AbortSignal) => Promise<WorkflowAnswer>;
-  permission?: (run: RunSummary, signal: AbortSignal) => Promise<ScreenRequest | undefined>;
+  permission?: (run: RunSummary, signal: AbortSignal, work?: WorkResult) => Promise<ScreenRequest | undefined>;
   verify?: (run: RunSummary, round: number, permission: ScreenRequest, signal: AbortSignal, workspace: WorkspaceLocation, guard: () => Promise<void>) => Promise<Verification>;
   approval: (run: RunSummary, work: WorkResult) => Promise<void>;
   decision: (run: RunSummary) => { choice: 'approved' | 'return' | 'rejected'; comment?: string; digest?: string };
@@ -168,7 +168,7 @@ export function rehearsal(options: RehearsalOptions) {
         if (job.phase !== 'accepted') throw new Error('Review required');
         await checkReviewed(runId, work.diff);
         signal.throwIfAborted();
-        job.permission = await options.permission?.(run, signal);
+        job.permission = await options.permission?.(run, signal, structuredClone(work));
         if (!job.permission) result.outcome = 'skipped';
         return { result, meta: { summary: 'Доступ к окну не запрашивался.' } };
       case 'verify': {

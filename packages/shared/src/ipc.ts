@@ -244,7 +244,7 @@ export const evidence = z.strictObject({
   key: z.enum(['before', 'after']), label: text.max(100), digest: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export const verification = z.strictObject({
-  mode: z.enum(['skipped', 'replay', 'passed']),
+  mode: z.enum(['skipped', 'replay', 'passed', 'failed']),
   message: text.max(240), screenshots: z.array(evidence).max(2),
 }).refine(({ mode, screenshots }) => mode === 'skipped' ? screenshots.length === 0 :
   screenshots[0]?.key === 'before' && screenshots[1]?.key === 'after' && screenshots[0].digest !== screenshots[1].digest);
@@ -257,7 +257,9 @@ export const approvalContent = z.discriminatedUnion('kind', [
     tests: z.array(text.max(240)).min(1).max(12), verification, draft,
     target: deliveryTarget.optional(), // Existing pre-delivery cards cannot authorize publication.
   }),
-  z.strictObject({ kind: z.literal('computer'), threadId: runId, action: text.max(320) }),
+  z.strictObject({ kind: z.literal('computer'), threadId: runId, action: text.max(320),
+    // S6-17.3d3: outside the test profile the approval also starts the repository's application, without a sandbox.
+    launch: z.strictObject({ command: text.max(160), address: text.max(200), diff: text.max(32768) }).optional() }),
 ]);
 export const inboxSnapshot = z.strictObject({
   id: runId, runId, title: processEvent.shape.title, createdAt: timestamp, version: z.int().positive(),

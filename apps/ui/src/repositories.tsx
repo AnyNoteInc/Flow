@@ -41,8 +41,11 @@ function Registry({ generation }: { generation: number }) {
     if (busy || !api) return
     const value = repositoryConfig.safeParse(change.item)
     const company = registry?.targets.find(t => t.id === change.item.id)?.company
-    if (company && value.success && (!knownRunner(value.data.setup) || !knownRunner(value.data.test))) {
+    if (company && value.success && [value.data.setup, value.data.test, value.data.launch ?? ''].some(item => !knownRunner(item))) {
       warn('Команда должна начинаться с программы сборки: ' + repositoryRunners.join(', ') + '.'); return
+    }
+    if (company && value.success && !value.data.launch !== !value.data.address) {
+      warn('Для проверки в браузере укажите и команду запуска, и адрес.'); return
     }
     if (!value.success) { warn('Проверьте адрес, ветку и команды. Исключите пароли и составные команды.'); return }
     wait(true)
@@ -87,9 +90,16 @@ function Registry({ generation }: { generation: number }) {
         </select></label>
         <label>Команда установки<Field value={item.setup} maxLength={160} onChange={e => patch({ setup: e.target.value })} /></label>
         <label>Команда тестов<Field value={item.test} maxLength={160} onChange={e => patch({ test: e.target.value })} /></label>
+        {target.company && <>
+          <label>Команда запуска для проверки<Field value={item.launch ?? ''} maxLength={160} placeholder="pnpm dev"
+            onChange={e => patch({ launch: e.target.value || undefined })} /></label>
+          <label>Адрес приложения<Field value={item.address ?? ''} maxLength={200} placeholder="http://127.0.0.1:3000/"
+            onChange={e => patch({ address: e.target.value || undefined })} /></label>
+        </>}
       </fieldset>
       <p>{target.company ? 'Команда начинается с программы сборки: ' + repositoryRunners.join(', ') +
-        '. Без оболочки и путей. Тесты запускаются в рабочей копии прогона. Клон берётся по HTTPS с токеном подключения GitLab.' :
+        '. Без оболочки и путей. Тесты запускаются в рабочей копии прогона. Клон берётся по HTTPS с токеном подключения GitLab.' +
+        ' Команду запуска и адрес на этом компьютере (localhost) задайте, если изменения нужно проверить в браузере: перед запуском появится карточка во «Входящих».' :
         'Поддерживаются учебные команды pnpm install, npm ci, pnpm test и npm test.'} Сохранение не запускает их и не обращается к серверу.</p>
       <Switch label="Код не покидает периметр" disabled={busy} checked={item.perimeter} onChange={perimeter => patch({ perimeter })}
         hint={item.perimeter ? sealedNotice.perimeter :

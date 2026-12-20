@@ -29,6 +29,9 @@ export const repositoryConfig = z.strictObject({
   id: workflowKey, remote: repositoryRemote, defaultBranch: repositoryBranch,
   source: z.enum(['local', 'clone']), perimeter: z.boolean().default(true), enabled: z.boolean(),
   setup: command, test: command, links: repositoryLinks,
+  // S6-17.3d3: how to start the application for a computer use check, and where it answers. Loopback only.
+  launch: command.optional(), address: z.union([z.literal(''), z.string().max(200)
+    .regex(/^http:\/\/(?:localhost|127\.0\.0\.1):[1-9][0-9]{0,4}(?:\/[A-Za-z0-9._~/-]*)?$/)]).optional(),
   agents: z.array(z.enum(agentRoles)).max(3).refine(unique),
   workflows: z.array(workflowKey).max(50).refine(unique),
 });

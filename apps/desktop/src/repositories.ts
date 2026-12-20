@@ -41,14 +41,15 @@ export function companyTargets(connections: ServiceConnection[]): RepositoryTarg
 }
 function companyTarget(item: RepositoryConfig, target: RepositoryTarget) {
   const { company } = target;
+  // The computer use check needs both how to start the application and where it answers, or neither (S6-17.3d3).
   return !!company && item.source === 'clone' && knownRunner(item.setup) && knownRunner(item.test) &&
-    !item.links.mattermostChannel && (!item.links.sentryProject || company.sentryProject.includes(item.links.sentryProject)) &&
+    knownRunner(item.launch ?? '') && !item.launch === !item.address && !item.links.mattermostChannel && (!item.links.sentryProject || company.sentryProject.includes(item.links.sentryProject)) &&
     (!item.links.jiraProject || company.jiraProject.includes(item.links.jiraProject));
 }
 export function validTarget(item: RepositoryConfig, targets: readonly RepositoryTarget[] = examples) {
   const target = targets.find(value => value.id === item.id && value.remote === item.remote);
   if (target?.company) return companyTarget(item, target);
-  return !!target && target.branches.includes(item.defaultBranch) &&
+  return !!target && target.branches.includes(item.defaultBranch) && !item.launch && !item.address &&
     ['', 'pnpm install', 'pnpm install --frozen-lockfile', 'npm ci'].includes(item.setup) &&
     ['', 'pnpm test', 'pnpm test --check', 'pnpm test --run', 'npm test'].includes(item.test) &&
     Object.entries(item.links).every(([key, ref]) => target.links[key as keyof typeof item.links] === ref);

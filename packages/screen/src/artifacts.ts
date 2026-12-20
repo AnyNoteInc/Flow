@@ -55,11 +55,13 @@ function hashPng(bytes: Buffer) {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-export async function saveScreenshot(home: string, run: string, round: number, key: Evidence['key'], bytes: Buffer) {
+const replayLabels = { before: 'Перед оплатой', after: 'После оплаты' };
+export async function saveScreenshot(home: string, run: string, round: number, key: Evidence['key'], bytes: Buffer,
+  labels: Record<Evidence['key'], string> = replayLabels) {
   const digest = hashPng(bytes);
   const path = await pathFor(home, run, round, key, true);
   await writeFile(path, bytes, { flag: 'wx', mode: 0o600 });
-  return evidence.parse({ key, label: key === 'before' ? 'Перед оплатой' : 'После оплаты', digest });
+  return evidence.parse({ key, label: labels[key], digest });
 }
 
 export async function readScreenshot(home: string, run: string, round: number, entry: Evidence) {
@@ -81,12 +83,12 @@ export async function readScreenshot(home: string, run: string, round: number, e
 
 
 export async function saveEvidence(home: string, run: string, round: number, frames: Record<Evidence['key'], Buffer>,
-  signal: AbortSignal) {
+  signal: AbortSignal, labels?: Record<Evidence['key'], string>) {
   const saved: Evidence[] = [];
   try {
     for (const key of ['before', 'after'] as const) {
       signal.throwIfAborted();
-      saved.push(await saveScreenshot(home, run, round, key, frames[key]));
+      saved.push(await saveScreenshot(home, run, round, key, frames[key], labels));
     }
     signal.throwIfAborted();
     return saved;

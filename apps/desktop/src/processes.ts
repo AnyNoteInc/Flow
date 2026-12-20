@@ -16,6 +16,8 @@ import { randomUUID } from 'node:crypto';
 import { app, powerMonitor, powerSaveBlocker } from 'electron';
 import { join } from 'node:path';
 import { companyFix } from './company-fix';
+import { companyCheck } from './company-check';
+import { checkWindow } from './check-window';
 import { repositoryCommands } from './repo-commands';
 import type { Runtime } from '@flow/engine';
 import type { GraphAgent } from './summary';
@@ -33,7 +35,7 @@ import type { Redactor, SessionLogger } from '@flow/logging';
 import { createVerification } from './verification';
 import { companyIssueMatches, replayTarget } from '@flow/integrations';
 import type { CompanySources } from './company-sources';
-import { sameRevision, requests, type ComputerUseStatus, type EventChannel, type FlowEvents } from '@flow/shared';
+import { sameRevision, requests, type ComputerUseStatus, type ComputerCheckTask, type ComputerCheckAnswer, type EventChannel, type FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
 import { telegramRecording } from './telegram-session';
 import type { CommSession } from './comm-triage';
@@ -62,7 +64,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   home: string, agent: RehearsalOptions['agent'], computer: () => Promise<ComputerUseStatus>,
   openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void,
   assist: (input: AssistantRequest) => Promise<AssistantReply>,
-  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void, account: WatchAccount & CommSession, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
+  acceptedDraft: (thread: string, target: WorkflowTestTarget) => void,
+  account: WatchAccount & CommSession & { computerCheck?: (task: ComputerCheckTask, signal: AbortSignal) => Promise<ComputerCheckAnswer> }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
   teamOptions?: { vault: Pick<Vault, 'put' | 'resolve' | 'remove'>; version: string; deviceName: string },
   company?: CompanySources) {
   const replay = db.runs.mode === 'replay';
@@ -91,9 +94,12 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const fix = live && companyFix({ home, db, redactor, gitlab: () => live.gitlab(),
     commands: repositoryCommands({ codexHome: join(home, 'state', 'codex'),
       codex: join(app.isPackaged ? process.resourcesPath : join(__dirname, '..', 'vendor'), 'codex', 'bin', process.platform === 'win32' ? 'codex.exe' : 'codex') }) });
+  // S6-17.3d3: outside the test profile Computer Use checks the started application after the person approved it.
+  const liveCheck = fix && account.computerCheck && companyCheck({ home, db, fix, owner: account.owner, status: computer,
+    window: checkWindow, check: account.computerCheck });
   const work = rehearsal({
     ...(fix && { worktree: fix.worktree, stranded: fix.stranded }),
-    home, workspace: () => db.getSettings('data').workspace, permission: checks.permission, verify: checks.verify,
+    home, workspace: () => db.getSettings('data').workspace, permission: liveCheck ? liveCheck.permission : checks.permission, verify: liveCheck ? liveCheck.verify : checks.verify,
     session() {
       const user = account.owner(), session = account.sessionId();
       if (!user || !session) throw new Error('No active session');
@@ -617,7 +623,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         }
         if (fix) {
           // Outside the test profile the run's repository must still be the one the process may show Codex.
-          if (pending.content.kind !== 'change' || !fix.repository(db.runs.get(pending.runId))) throw new Error('Permission revoked');
+          if (!fix.repository(db.runs.get(pending.runId)) || pending.content.kind === 'computer' && !db.access.application())
+            throw new Error('Permission revoked');
         } else {
           if (!db.access.repo(localProject.id) || !db.access.enabled('sentry')) throw new Error('Permission revoked');
           if (pending.content.kind === 'computer' ? !db.access.application() : !db.access.enabled('gitlab'))

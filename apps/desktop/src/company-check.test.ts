@@ -1,0 +1,144 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { openStorage, type Storage } from '@flow/db';
+import { readScreenshot } from '@flow/screen';
+import { repositoryRecord, type ComputerUseStatus } from '@flow/shared';
+import { companyCheck } from './company-check';
+
+const event = { source: 'sentry' as const, eventType: 'issue.created', key: 'sentry:7', project: 'checkout', title: 'TypeError: total is undefined',
+  time: new Date().toISOString(), level: 'error' as const, issue: { type: 'issue.created' as const, externalId: '7', shortId: 'CHECKOUT-7',
+    fingerprint: 'f'.repeat(64), link: 'https://sentry.corp.example/organizations/acme/issues/7/' } };
+const ready = { platform: 'darwin', platformSupported: true, pluginInstalled: true, pluginEnabled: true, mcpReady: true,
+  screenRecording: true, accessibility: true, canInstall: false, simulated: false, reason: 'ready' } satisfies ComputerUseStatus;
+const work = { diff: 'diff --git a/total.ts b/total.ts\n+fixed' };
+
+/** The smallest bytes the evidence store accepts as a PNG: the signature and an IHDR header. */
+function png(shade: number) {
+  const bytes = Buffer.alloc(33, shade);
+  Buffer.from('89504e470d0a1a0a', 'hex').copy(bytes);
+  bytes.writeUInt32BE(13, 8);
+  bytes.write('IHDR', 12, 'ascii');
+  bytes.writeUInt32BE(1280, 16);
+  bytes.writeUInt32BE(800, 20);
+  return bytes;
+}
+
+let home: string, db: Storage, server: Server, address: string;
+beforeEach(async () => {
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'flow-company-check-')));
+  for (const folder of ['state', 'state/runs', 'backups']) mkdirSync(join(home, folder));
+  db = await openStorage(home, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
+  server = createServer((_, response) => response.end('ok'));
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  address = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/';
+});
+afterEach(async () => {
+  db.close();
+  await new Promise(resolve => server.close(resolve));
+  rmSync(home, { recursive: true, force: true });
+});
+
+function setup(options: { launch?: string; status?: ComputerUseStatus; frames?: Buffer[]; passed?: boolean; address?: string } = {}) {
+  const item = repositoryRecord.parse({ revision: 1, id: 'checkout', remote: 'https://git.corp.example/shop/checkout.git', source: 'clone', perimeter: false,
+    enabled: true, defaultBranch: 'main', setup: '', test: 'pnpm test', links: { sentryProject: 'checkout' },
+    agents: ['developer', 'reviewer'], workflows: ['sentry-fix'],
+    ...options.launch !== '' && { launch: options.launch ?? 'pnpm dev', address: options.address ?? address } });
+  const frames = [...options.frames ?? [png(1), png(2)]];
+  const app = { stop: vi.fn() };
+  const window = { snapshot: vi.fn(async () => frames.shift()!), close: vi.fn() };
+  const launch = vi.fn(() => app);
+  const opened = vi.fn(async () => window);
+  const check = vi.fn(async (task: { threadId: string }) => ({ threadId: task.threadId, passed: options.passed ?? true,
+    report: 'Итог корзины показывает 0 ₽, ошибки нет.' }));
+  const status = vi.fn(async () => options.status ?? ready);
+  const subject = companyCheck({ home, db, fix: { repository: () => item }, owner: () => 'a'.repeat(64), status,
+    window: opened, check, launch, readyTimeoutMs: 1500 });
+  return { subject, app, window, launch, opened, check, status };
+}
+const runOf = () => db.runs.enqueue('sentry-fix', event).run;
+const grant = (card: string) => ({ thread: 'thread', card, digest: 'd'.repeat(64) });
+
+it('asks in the Inbox with the launch command, the address and the diff before anything starts', async () => {
+  const { subject, launch } = setup();
+  const run = runOf();
+  db.runs.claim(1, ['sentry-fix']);
+  db.runs.begin(run.id, 'permission');
+  const asked = await subject.permission!(run, new AbortController().signal, { ...work } as never);
+  expect(asked).toMatchObject({ card: expect.any(String), thread: expect.any(String), digest: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  const card = db.inbox.get(asked!.card);
+  expect(card.content).toMatchObject({ kind: 'computer', threadId: asked!.thread,
+    launch: { command: 'pnpm dev', address, diff: work.diff } });
+  expect(card.content.kind === 'computer' && card.content.action).toContain('без песочницы');
+  expect(launch).not.toHaveBeenCalled();
+});
+
+it('does not ask without a launch command, without computer use or when the person turned the application access off', async () => {
+  const run = runOf();
+  const signal = new AbortController().signal;
+  expect(await setup({ launch: '' }).subject.permission!(run, signal, work as never)).toBeUndefined();
+  expect(await setup({ status: { ...ready, simulated: true } }).subject.permission!(run, signal, work as never)).toBeUndefined();
+  expect(await setup({ status: { ...ready, reason: 'permissions' } }).subject.permission!(run, signal, work as never)).toBeUndefined();
+  expect(await setup().subject.permission!(run, signal, undefined)).toBeUndefined();
+  vi.spyOn(db.access, 'application').mockReturnValue(false);
+  expect(await setup().subject.permission!(run, signal, work as never)).toBeUndefined();
+  expect(db.inbox.list({ runId: run.id })).toEqual([]);
+});
+
+it('starts nothing when the person declined', async () => {
+  const { subject, launch, opened } = setup();
+  const run = runOf();
+  vi.spyOn(db.inbox, 'granted').mockReturnValue(false);
+  const guard = vi.fn(async () => {});
+  const result = await subject.verify!(run, 1, grant('card'), new AbortController().signal, 'workspace', guard);
+  expect(result).toEqual({ mode: 'skipped', message: expect.stringContaining('отклонили'), screenshots: [] });
+  expect(launch).not.toHaveBeenCalled();
+  expect(opened).not.toHaveBeenCalled();
+  expect(guard).not.toHaveBeenCalled();
+});
+
+it('starts the approved application in the run worktree, checks it and keeps both screenshots', async () => {
+  const { subject, launch, opened, check, app, window } = setup();
+  const run = runOf();
+  const granted = vi.spyOn(db.inbox, 'granted').mockReturnValue(true);
+  const guard = vi.fn(async () => {});
+  const result = await subject.verify!(run, 2, grant('card'), new AbortController().signal, 'workspace', guard);
+  expect(granted).toHaveBeenCalledWith(run.id, 'card', 'thread', 'd'.repeat(64));
+  expect(launch).toHaveBeenCalledWith('pnpm dev', join(home, 'workspace', 'worktrees', run.id));
+  expect(opened).toHaveBeenCalledWith(address, expect.any(AbortSignal));
+  expect(check).toHaveBeenCalledWith(expect.objectContaining({ runId: run.id, threadId: 'thread', address, model: expect.any(String),
+    issue: { shortId: 'CHECKOUT-7', title: event.title } }), expect.any(AbortSignal));
+  expect(result.mode).toBe('passed');
+  expect(result.message).toContain('ошибки нет');
+  expect(result.screenshots.map(frame => frame.label)).toEqual(['До проверки', 'После проверки']);
+  expect(await readScreenshot(home, run.id, 2, result.screenshots[1]!)).toMatch(/^data:image\/png;base64,/);
+  expect(guard).toHaveBeenCalledTimes(2);
+  expect(window.close).toHaveBeenCalledOnce();
+  expect(app.stop).toHaveBeenCalledOnce();
+});
+
+it('reports a failed check and skips a check that did not change the window', async () => {
+  vi.spyOn(db.inbox, 'granted').mockReturnValue(true);
+  const signal = new AbortController().signal;
+  const failed = await setup({ passed: false }).subject.verify!(runOf(), 1, grant('card'), signal, 'workspace', async () => {});
+  expect(failed.mode).toBe('failed');
+  const still = setup({ frames: [png(3), png(3)] });
+  const same = await still.subject.verify!(runOf(), 1, grant('card'), signal, 'workspace', async () => {});
+  expect(same).toMatchObject({ mode: 'skipped', screenshots: [] });
+  expect(still.window.close).toHaveBeenCalledOnce();
+  expect(still.app.stop).toHaveBeenCalledOnce();
+});
+
+it('stops the application when it never answers on its address', async () => {
+  vi.spyOn(db.inbox, 'granted').mockReturnValue(true);
+  const silent = await new Promise<Server>(resolve => { const s = createServer(); s.listen(0, '127.0.0.1', () => resolve(s)); });
+  const port = (silent.address() as { port: number }).port;
+  await new Promise(resolve => silent.close(resolve));
+  const { subject, app, opened } = setup({ address: 'http://127.0.0.1:' + port + '/' });
+  await expect(subject.verify!(runOf(), 1, grant('card'), new AbortController().signal, 'workspace', async () => {}))
+    .rejects.toThrow('did not answer');
+  expect(opened).not.toHaveBeenCalled();
+  expect(app.stop).toHaveBeenCalledOnce();
+});

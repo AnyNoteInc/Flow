@@ -15,6 +15,8 @@ export interface WorkflowProfile {
   // S6-17.3d2: a live developer edits its worktree and a reviewer reads it, both with the shell
   // tool inside the Codex sandbox and without network. Every other process thread stays read-only and shell-less.
   access?: 'write' | 'read';
+  // S6-17.3d3: the live interface check alone gets computer use: no shell, read-only, an empty folder.
+  computer?: true;
 }
 function within(root: string, path: string) {
   try {
@@ -48,8 +50,9 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
       ...(kind === 'workflow' && profile?.effort ? { model_reasoning_effort: profile.effort } : {}),
       'sandbox_workspace_write.network_access': false,
       'web_search': 'disabled', 'features.apps': false, 'features.shell_tool': kind === 'workflow' && !!profile?.access,
-      'features.unified_exec': false, 'features.hooks': false, 'features.computer_use': false,
-      'features.plugins': false,
+      'features.unified_exec': false, 'features.hooks': false,
+      'features.computer_use': kind === 'workflow' && profile?.computer === true && !profile.access,
+      'features.plugins': kind === 'workflow' && profile?.computer === true && !profile.access,
       'features.memories': enabled,
       'memories.use_memories': enabled,
       'memories.generate_memories': enabled,

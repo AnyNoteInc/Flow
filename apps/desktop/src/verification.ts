@@ -152,11 +152,12 @@ export function createVerification(home: string, db: Storage, replay: boolean, s
     });
   };
   async function preview({ id, key, version, digest }: Pick<InboxItem, 'id' | 'version' | 'digest'> & { key: 'before' | 'after' }) {
-    if (!replay) throw new Error('Replay only');
     const item = db.inbox.get(id);
     if (item.version !== version || item.digest !== digest) throw new Error('Changed evidence');
     const data = item.content;
-    if (data.kind !== 'change' || data.verification.mode !== 'replay') throw new Error('No screenshot');
+    // Recorded screenshots in the test profile; a live check's own screenshots outside it (S6-17.3d3).
+    if (data.kind !== 'change' || (replay ? data.verification.mode !== 'replay' : !['passed', 'failed'].includes(data.verification.mode)))
+      throw new Error('No screenshot');
     const entry = data.verification.screenshots.find(frame => frame.key === key);
     if (!entry) throw new Error('No such screenshot');
     return readScreenshot(home, item.runId, data.round, entry);

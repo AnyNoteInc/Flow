@@ -32,6 +32,10 @@
 .verification { flex-wrap: nowrap; font-size: 13px; }
 .verification svg { flex-shrink: 0; color: var(--primary); }
 .verification[data-mode=skipped] svg { color: var(--warning); }
+.verification[data-mode=failed] svg { color: var(--error); }
+.decision-launch { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+.decision-launch dt { color: var(--secondary); }
+.decision-launch dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .patch, .decision-draft {
   background: var(--fill);
   border-radius: var(--radius-medium);

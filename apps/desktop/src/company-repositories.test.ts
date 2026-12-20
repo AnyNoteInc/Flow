@@ -27,8 +27,11 @@ it('offers the projects of the company GitLab connection with links from the oth
   expect(validTarget(item, targets)).toBe(true);
   expect(validTarget(item, examples)).toBe(false);
   for (const change of [{ test: 'bash test.sh' }, { setup: 'curl example' }, { source: 'local' as const },
-    { links: { sentryProject: 'other' } }, { links: { mattermostChannel: 'dev' } }, { remote: 'https://git.corp.example:8443/shop/other.git' }])
+    { links: { sentryProject: 'other' } }, { links: { mattermostChannel: 'dev' } }, { remote: 'https://git.corp.example:8443/shop/other.git' },
+    { launch: 'pnpm dev' }, { address: 'http://127.0.0.1:3000/' }, { launch: 'bash run.sh', address: 'http://127.0.0.1:3000/' }])
     expect(validTarget({ ...item, ...change }, targets)).toBe(false);
+  expect(validTarget({ ...item, launch: 'pnpm dev', address: 'http://localhost:3000/' }, targets)).toBe(true);
+  expect(repositoryConfig.safeParse({ ...item, launch: 'pnpm dev', address: 'http://example.com:3000/' }).success).toBe(false);
   expect(repositoryConfig.safeParse({ ...item, test: 'pnpm test; rm -rf /' }).success).toBe(false);
   expect(repositoryConfig.safeParse({ ...item, test: './gradlew test' }).success).toBe(false);
 });
