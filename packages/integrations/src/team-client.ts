@@ -3,8 +3,8 @@ import tls from 'node:tls';
 import { teamWorkerRequest, teamWorkerResponse, type TeamWorkerRequest, type TeamWorkerResponse } from '@flow/shared';
 
 type Send = (url: URL, options: RequestOptions, body: string | undefined) => Promise<{ status: number; text: string }>;
-// A page holds at most 50 cards of a few kilobytes each.
-const maxBody = 2 * 1024 * 1024;
+// A page holds at most 50 cards of a few kilobytes each; a relay page, as for the relay itself, 100 events.
+const maxBody = 8 * 1024 * 1024;
 const untrusted = new Set(['DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
   'UNABLE_TO_GET_ISSUER_CERT', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID', 'CERT_UNTRUSTED',
   'CERT_SIGNATURE_FAILURE', 'ERR_TLS_CERT_ALTNAME_INVALID', 'HOSTNAME_MISMATCH']);
@@ -50,6 +50,8 @@ function route(input: TeamWorkerRequest): { method: 'GET' | 'POST'; path: string
     case 'team.inbox': return { method: 'GET', path: 'v1/inbox?after=' + input.after + '&wait=' + input.waitSeconds };
     case 'team.decide': return { method: 'POST', path: 'v1/inbox/decisions', body: input.decision };
     case 'team.runs': return { method: 'GET', path: 'v1/runs' };
+    case 'team.relay.pull': return { method: 'POST', path: 'v1/relay/pull', body: input.pull };
+    case 'team.relay.ack': return { method: 'POST', path: 'v1/relay/ack', body: input.ack };
   }
 }
 
@@ -64,7 +66,7 @@ export async function teamRequest(raw: TeamWorkerRequest, transport: Send = send
   const call = route(input);
   const url = new URL(call.path, input.server);
   const body = call.body === undefined ? undefined : JSON.stringify(call.body);
-  const wait = input.type === 'team.inbox' ? input.waitSeconds : 0;
+  const wait = input.type === 'team.inbox' ? input.waitSeconds : input.type === 'team.relay.pull' ? input.pull.waitSeconds : 0;
   // The stand's own authority is trusted only for a loopback server, never for a named host.
   const loopback = url.hostname === '127.0.0.1' || url.hostname === '[::1]';
   const options: RequestOptions = {

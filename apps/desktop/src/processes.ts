@@ -357,17 +357,12 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       watches?.engine.checked(id, online);
       publish('connector.status', { id, status: online ? 'online' : 'offline' });
     }, routing.validate) : undefined;
-  // Team relay subscription. S5-09 supplies the endpoint, consumer and keychain token from
-  // the team settings; until then there is no target and the loop stays idle.
+  // Relay events for personal workflows come through the team core with the device token (S5-15):
+  // the desktop holds no relay token. Outside team mode, or with the setting off, the loop stays idle.
   const relay = sources && routing ? relaySource({
-    target: async () => undefined, transport: sources.relay, validate: routing.validate, accept: routing.accept, logs,
+    feed: async () => team?.relayFeed(), validate: routing.validate, accept: routing.accept, logs,
     status: online => logs.log(online ? 'info' : 'warn', 'relay.status', online ? 'Relay подключён' : 'Relay недоступен', { source: 'connectors' }),
   }) : undefined;
-  if (relay) {
-    powerMonitor.on('suspend', relay.suspend);
-    powerMonitor.on('resume', relay.resume);
-    relay.start();
-  }
   // Team mode (S5-09): enrollment, connection state, the publisher and team cards, all through
   // the connectors process. Like the relay source it needs the replay connectors profile.
   team = sources && teamOptions ? teamMode({
@@ -378,11 +373,17 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     cards: () => publish('team.cards', null),
     runs: () => publish('team.runs', null),
     reachable: () => { void deploy?.teamChanged(); },
+    relay: () => relay?.restart(),
   }) : undefined;
   if (team) {
     powerMonitor.on('suspend', team.suspend);
     powerMonitor.on('resume', team.resume);
     team.start();
+  }
+  if (relay) {
+    powerMonitor.on('suspend', relay.suspend);
+    powerMonitor.on('resume', relay.resume);
+    relay.start();
   }
   comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
     { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
@@ -451,6 +452,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       'team.enroll': input => team!.enroll(input),
       'team.mode': mode => team!.setMode(mode),
       'team.forget': () => team!.forget(),
+      'team.relayEvents': enabled => team!.setRelayEvents(enabled),
       'team.cards': () => team!.cards(),
       'team.overview': () => team!.overview(),
       'team.decide': decision => team!.decide(decision),

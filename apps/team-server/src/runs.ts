@@ -55,18 +55,21 @@ export function teamRuns(options: { store: TeamStore; api: EngineApi; origin: st
     return { ...publication, engineId: publication.engineId };
   }
 
-  /** Starts a run of the applied copy through its webhook, as the desktop core does for Solo. */
-  async function dispatch(workflowId: string) {
+  /**
+   * Starts a run of the applied copy through its webhook, as the desktop core does for Solo.
+   * A trigger passes its own run id and the event as plain text for the agent (S5-15).
+   */
+  async function dispatch(workflowId: string, start: { runId?: string; input?: string } = {}) {
     const publication = applied(workflowId);
     if (!publication) throw new StepError(404, 'No applied copy');
     const copy = installed.parse(await api.request('GET', 'workflows/' + engineId.parse(publication.engineId)));
     if (copy.id !== publication.engineId || !copy.active) throw new StepError(409, 'The copy is not active');
     const trigger = copy.nodes.find(node => node.type === 'n8n-nodes-base.webhook');
     const path = webhookPath.parse(trigger?.parameters?.path);
-    const runId = randomUUID();
-    store.addRun({ runId, workflowId, revision: publication.version.revision, engineId: publication.engineId });
+    const runId = start.runId ?? randomUUID();
+    store.addRun({ runId, workflowId, revision: publication.version.revision, engineId: publication.engineId, input: start.input });
     try {
-      // TODO(S5-15): runs start from relay events; the event becomes the run's input.
+      // The event stays in the core: n8n only learns the run id.
       const response = await transport(options.origin + '/webhook/' + path, {
         method: 'POST', redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(30_000),
         headers: { 'content-type': 'application/json' }, body: JSON.stringify({ runId }),
@@ -150,10 +153,32 @@ export function teamRuns(options: { store: TeamStore; api: EngineApi; origin: st
     throw new StepError(409, 'No decision is due');
   }
 
+  /**
+   * Steps that stay inside the core (S5-15). «Сбор событий» stands for the event that started the run:
+   * the server has no connection of its own to Sentry (open question 7). «Черновик» keeps the
+   * draft as the run's result: the team's channels are not reachable from the server, and sending
+   * would need its own decision, so nothing leaves the stand.
+   */
+  async function internal(request: NodeRequest, signal: AbortSignal): Promise<NodeResult> {
+    const { run, graph } = await current(request, signal);
+    const node = graph.nodes.find(item => item.id === request.nodeId);
+    const expected = request.kind === 'collect' ? 'collect' : 'draft';
+    if (node?.type !== expected) throw new StepError(404, 'Unknown step');
+    if (!store.claimStep(run.runId, node.id)) throw new StepError(409, 'The step already ran');
+    // The event itself stays in the core and goes to the agent step only: n8n keeps just this line.
+    const report = node.type === 'collect' ? (run.input ? 'Событие прогона передано шагу агента.' : 'Событий нет: прогон запущен вручную.')
+      : 'Черновик для канала ' + node.parameters.channel + ' сохранён на сервере. Отправка не выполнялась.';
+    store.finishStep(run.runId, node.id, 'done', report);
+    logger.log('info', 'team.run.internal', node.type === 'collect' ? 'Событие прогона передано шагу' : 'Черновик сохранён без отправки',
+      { source: 'team-server', data: { run: run.runId, node: node.id, kind: request.kind } });
+    return nodeResult.parse({ runId: run.runId, outcome: 'next', report });
+  }
+
   async function step(input: unknown, signal: AbortSignal): Promise<NodeResult> {
     const request = nodeRequest.parse(input);
     if (request.kind === 'approval' && !request.nodeId) return approval(request, signal);
     if (request.kind === 'decision' && !request.nodeId) return decision(request, signal);
+    if ((request.kind === 'collect' || (request.kind === 'compose' && !request.response)) && request.nodeId) return internal(request, signal);
     // Other steps need repositories (open question 5) or the team's channels; none runs here yet.
     if (request.kind !== 'agent' || !request.nodeId) throw new StepError(501, 'Step not available on the server');
     const { run, graph } = await current(request, signal);
@@ -167,7 +192,7 @@ export function teamRuns(options: { store: TeamStore; api: EngineApi; origin: st
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(stepMs)]);
       const result = await agents.thread({ runId: run.runId, executionId: request.executionId }, {
         role: node.parameters.role, step: node.name, model: node.parameters.model, prompt: node.parameters.prompt,
-        input: 'Шаг «' + node.name + '» процесса «' + graph.name + '».',
+        input: 'Шаг «' + node.name + '» процесса «' + graph.name + '».' + (run.input ? '\nСобытие: ' + run.input : ''),
       }, deadline);
       host = result.host;
       logger.log(result.outcome === 'done' ? 'info' : 'warn', 'team.run.step', 'Шаг прогона на машине агентов', { source: 'team-server',

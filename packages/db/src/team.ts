@@ -72,11 +72,18 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
       applied_digest = CASE excluded.stage WHEN 'applied' THEN excluded.applied_digest ELSE team_publications.applied_digest END`);
   const interrupted = db.prepare<[number]>("UPDATE team_publications SET stage = 'failed', updated_at = ? WHERE stage = 'applying'");
   const listPublications = db.prepare<[], { workflow_id: string }>('SELECT workflow_id FROM team_publications ORDER BY workflow_id');
-  const addRun = db.prepare<[string, string, number, string, number]>(
-    'INSERT INTO team_runs (run_id, workflow_id, revision, engine_id, created_at) VALUES (?, ?, ?, ?, ?)');
+  const addRun = db.prepare<[string, string, number, string, number, string | null]>(
+    'INSERT INTO team_runs (run_id, workflow_id, revision, engine_id, created_at, input) VALUES (?, ?, ?, ?, ?, ?)');
   const getRun = db.prepare<[string], { workflow_id: string; revision: number; engine_id: string; execution_id: string | null;
-    status: 'started' | 'failed'; phase: TeamRunPhase; created_at: number }>(
-    'SELECT workflow_id, revision, engine_id, execution_id, status, phase, created_at FROM team_runs WHERE run_id = ?');
+    status: 'started' | 'failed'; phase: TeamRunPhase; created_at: number; input: string | null }>(
+    'SELECT workflow_id, revision, engine_id, execution_id, status, phase, created_at, input FROM team_runs WHERE run_id = ?');
+  const getTrigger = db.prepare<[string], { run_id: string; execution_id: string | null; status: string | null }>(`SELECT t.run_id, r.execution_id, r.status
+    FROM team_triggers t LEFT JOIN team_runs r ON r.run_id = t.run_id WHERE t.key = ?`);
+  const putTrigger = db.prepare<[string, string, string, number]>(`INSERT INTO team_triggers (key, workflow_id, run_id, created_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT (key) DO UPDATE SET run_id = excluded.run_id`);
+  const pruneTriggers = db.prepare<[number]>('DELETE FROM team_triggers WHERE created_at < ?');
+  const dropTriggersOf = db.prepare<[string]>('DELETE FROM team_triggers WHERE workflow_id = ?');
+  const appliedAt = db.prepare<[string], number>('SELECT updated_at FROM team_publications WHERE workflow_id = ?').pluck();
   const bindRun = db.prepare<[string, string, string]>(
     "UPDATE team_runs SET execution_id = ? WHERE run_id = ? AND status = 'started' AND (execution_id IS NULL OR execution_id = ?)");
   const failRun = db.prepare<[number, string]>(
@@ -179,6 +186,7 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
       if (!row(id)) return 'unknown' as const;
       if (openRunsOf.get(id)! > 0) return 'busy' as const;
       dropRunsOf.run(id);
+      dropTriggersOf.run(id);
       dropPublication.run(id);
       return 'released' as const;
     }).immediate(),
@@ -197,13 +205,14 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
     /** The last copy applied to n8n, whatever happened to later attempts. */
     current: (id: string): GraphRevision | null => row(id)?.applied ?? null,
     /** A run the core dispatched into the applied copy of a workflow. */
-    addRun(input: TeamRun) {
-      addRun.run(input.runId, input.workflowId, input.revision, input.engineId, now());
+    addRun(input: TeamRun & { input?: string }) {
+      addRun.run(input.runId, input.workflowId, input.revision, input.engineId, now(), input.input ?? null);
     },
-    run(runId: string): TeamRun & { executionId: string | null; status: 'started' | 'failed'; phase: TeamRunPhase; createdAt: number } | undefined {
+    run(runId: string): TeamRun & { executionId: string | null; status: 'started' | 'failed'; phase: TeamRunPhase; createdAt: number;
+      input: string | null } | undefined {
       const found = getRun.get(runId);
       return found && { runId, workflowId: found.workflow_id, revision: found.revision, engineId: found.engine_id,
-        executionId: found.execution_id, status: found.status, phase: found.phase, createdAt: found.created_at };
+        executionId: found.execution_id, status: found.status, phase: found.phase, createdAt: found.created_at, input: found.input };
     },
     /** A run whose start failed can never be bound to an execution. */
     failRun: (runId: string) => { failRun.run(now(), runId); },
@@ -239,8 +248,20 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
     },
     /** Executions that hold an n8n worker slot right now, across all users. */
     running: () => runningCount.get()!,
-    /** Forgets runs older than the engine keeps executions; their steps go with them. */
-    pruneRuns: (olderThanMs: number) => pruneRuns.run(now() - olderThanMs).changes,
+    /** Forgets runs older than the engine keeps executions; their steps and triggers go with them. */
+    pruneRuns: (olderThanMs: number) => { pruneTriggers.run(now() - olderThanMs); return pruneRuns.run(now() - olderThanMs).changes; },
+    /**
+     * Whether a trigger (a relay event or a schedule slot for one workflow) already started a run
+     * (S5-15). A run that was never recorded, or failed before n8n gave it an execution, does not
+     * count: it never ran. (At start the core fails every unbound run, so none is left half-way.)
+     */
+    triggered(key: string) {
+      const found = getTrigger.get(key);
+      return !!found && (found.execution_id !== null || found.status === 'started');
+    },
+    recordTrigger: (key: string, workflowId: string, runId: string) => { putTrigger.run(key, workflowId, runId, now()); },
+    /** When the current copy of a workflow was last written; a schedule never fires before it. */
+    appliedAt: (workflowId: string) => appliedAt.get(workflowId),
     /** Claims a step for one thread; a step that failed may run again, a running or finished one may not. */
     claimStep: (runId: string, nodeId: string) => claimStep.run(runId, nodeId, now()).changes === 1,
     finishStep: (runId: string, nodeId: string, state: 'done' | 'failed', report?: string, host?: string) => {

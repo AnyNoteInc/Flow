@@ -23,6 +23,7 @@ describe('n8n boundaries', () => {
       N8N_RUNNERS_BROKER_LISTEN_ADDRESS: '127.0.0.1', N8N_RUNNERS_BROKER_PORT: '64001',
       N8N_DIAGNOSTICS_ENABLED: 'false', N8N_VERSION_NOTIFICATIONS_ENABLED: 'false',
       N8N_BLOCK_ENV_ACCESS_IN_NODE: 'true', N8N_COMMUNITY_PACKAGES_ENABLED: 'false',
+      N8N_TEMPLATES_ENABLED: 'false', N8N_LICENSE_AUTO_RENEW_ENABLED: 'false', N8N_DISABLED_MODULES: 'mcp-registry',
     });
     expect(Object.keys(env).some(name => /^(OPENAI|CODEX|GITHUB|NODE_OPTIONS|FLOW)|PASSWORD|SECRET|TOKEN|ENCRYPTION_KEY/.test(name))).toBe(false);
     expect(env.NODES_INCLUDE).not.toMatch(/executeCommand|httpRequest|code"/);

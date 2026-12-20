@@ -46,6 +46,8 @@ x-n8n: &n8n
     N8N_PERSONALIZATION_ENABLED: "false"
     N8N_COMMUNITY_PACKAGES_ENABLED: "false"
     N8N_LICENSE_AUTO_RENEW_ENABLED: "false"
+    # The MCP server catalog is fetched from api.n8n.io: nothing leaves the stand.
+    N8N_DISABLED_MODULES: mcp-registry
     # The public API serves only the team core on the internal network; n8n publishes no port.
     N8N_PUBLIC_API_SWAGGERUI_DISABLED: "true"
     # The owner exists from the first start, so nobody can claim the instance through /rest/owner/setup.
@@ -170,7 +172,8 @@ services:
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     depends_on: { vault: { condition: service_healthy } }
-    networks: [relay]
+    # relay-core: the team core pulls events here by the name «relay» (S5-15).
+    networks: [relay, relay-core]
     ports: ["127.0.0.1:${FLOW_STAND_RELAY_PORT:-8787}:8787"]
     environment:
       FLOW_RELAY_CONFIG: /etc/flow-relay/relay.json
@@ -201,11 +204,13 @@ services:
       vault: { condition: service_healthy }
       n8n-main: { condition: service_healthy }
       agent-host: { condition: service_healthy }
+      relay: { condition: service_healthy }
     # The node bridge listens only on the core's fixed backend address (team.json).
     networks:
       backend: { ipv4_address: 10.213.0.10 }
       team: {}
       agents: {}
+      relay-core: {}
     ports: ["127.0.0.1:${FLOW_STAND_TEAM_PORT:-8788}:8788"]
     environment:
       FLOW_TEAM_CONFIG: /etc/flow-team/team.json
@@ -280,7 +285,7 @@ services:
 
 # backend has no way out. relay and team only carry their published ports; the team core
 # reaches n8n through backend, the relay reaches nothing else. agents joins only the team
-# core and the agent machine, without a way out. Published ports need a
+# core and the agent machine, relay-core only the team core and the relay, both without a way out. Published ports need a
 # non-internal network, so relay, the team core and the cache can still reach out.
 # TODO(open-question-8): an egress policy on the real server.
 networks:
@@ -288,6 +293,7 @@ networks:
     internal: true
     ipam: { config: [{ subnet: 10.213.0.0/24 }] }
   agents: { internal: true, ipam: { config: [{ subnet: 10.213.1.0/24 }] } }
+  relay-core: { internal: true, ipam: { config: [{ subnet: 10.213.2.0/24 }] } }
   relay: {}
   team: {}
   cache: {}

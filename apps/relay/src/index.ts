@@ -28,7 +28,7 @@ export async function main(env = process.env) {
   const redactor = createRedactor();
   const logger = createSessionLogger(home, { redactor });
   const queue = openRelayQueue(join(home, 'state', 'relay.db'), {
-    migrationsFolder: required('FLOW_MIGRATIONS'), consumers: config.consumers.map(item => item.consumer),
+    migrationsFolder: required('FLOW_MIGRATIONS'), consumers: config.consumers.map(item => item.consumer), brokered: config.consumers.some(item => item.broker),
   });
   let relay;
   try {

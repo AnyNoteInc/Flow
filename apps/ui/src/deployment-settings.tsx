@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Button, Field } from '@flow/design-system'
 import { teamEnrollInput, type DeploymentMode, type DeploymentView, type FlowApi } from '@flow/shared'
 import { connectionProblems, useDeployment } from './deployment'
+import { Switch } from './profile-settings'
 
 const modes = [
   { id: 'solo', label: 'Соло', text: 'Процессы и агенты работают только на этом устройстве.' },
@@ -63,6 +64,7 @@ export function DeploymentSettings({ api }: { api: FlowApi }) {
   }
   const choose = (mode: DeploymentMode) => run(() => api.team.mode(mode), 'Не удалось сменить режим.')
   const forget = () => run(() => api.team.forget(), 'Не удалось отключить устройство.')
+  const relayEvents = (enabled: boolean) => run(() => api.team.relayEvents(enabled), 'Не удалось изменить подписку на события relay.')
   return <div className="deployment-settings">
     <fieldset disabled={busy} className="theme-picker">
       <legend>Режим</legend>
@@ -76,6 +78,9 @@ export function DeploymentSettings({ api }: { api: FlowApi }) {
       <span>Сервер команды<small>{view.server ?? 'Не указан'}</small></span>
       <strong role="status" data-state={view.status.state}>{statusText(view)}</strong>
     </div>
+    {view.enrolled && <Switch label="События relay для личных процессов"
+      hint="Webhook из Sentry, Jira и GitLab приходят через сервер команды по ключу устройства. Работает в режиме «Команда»."
+      checked={view.relayEvents === true} disabled={busy || view.mode !== 'team'} onChange={enabled => void relayEvents(enabled)} />}
     {view.enrolled ? <div className="preference-row">
       <span>Устройство<small>Ключ устройства хранится в хранилище ключей ОС. После отключения режим вернётся к «Соло».</small></span>
       <Button variant="text" disabled={busy} onClick={() => void forget()}>Отключить устройство</Button>

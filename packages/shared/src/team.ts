@@ -48,8 +48,10 @@ export const relayConfig = z.strictObject({
   listen: z.strictObject({ host: listenHost, port }), // 0 picks a free port (tests)
   tls: z.strictObject({ cert: z.string().min(1).max(4096), key: z.string().min(1).max(4096) }).nullable(),
   sources: z.array(relaySourceConfig).min(1).max(3).refine(list => new Set(list.map(item => item.source)).size === list.length, 'Duplicate source'),
-  consumers: z.array(z.strictObject({ consumer: relayConsumer, token: secretRef })).min(1).max(256)
-    .refine(list => new Set(list.map(item => item.consumer)).size === list.length, 'Duplicate consumer'),
+  // broker: the team core pulls for enrolled devices as device-<id> with its own token (S5-15).
+  consumers: z.array(z.strictObject({ consumer: relayConsumer, token: secretRef, broker: z.literal(true).optional() })).min(1).max(256)
+    .refine(list => new Set(list.map(item => item.consumer)).size === list.length, 'Duplicate consumer')
+    .refine(list => list.every(item => !item.broker || item.consumer === 'team-core'), 'Only the team core brokers for devices'),
   retentionDays: z.int().min(1).max(90),
   hooksPerMinute: z.int().min(1).max(6000),
 }).refine(config => config.tls !== null || config.listen.host === '127.0.0.1', 'Without TLS the relay listens on loopback only');
@@ -176,6 +178,14 @@ export type TeamPublicationState = z.infer<typeof teamPublicationState>;
 export const teamCa = z.string().max(65_536)
   .regex(/^(?:-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\s*)+$/);
 const teamCall = { id: uuid, server: teamServerUrl, ca: teamCa.nullable() };
+/**
+ * Relay events for personal workflows through the team core (S5-15): the core pulls as
+ * device-<id> for the authenticated device, so the desktop has no relay token of its own.
+ */
+export const teamDeviceRelayPull = z.strictObject({ protocol: z.literal(teamProtocolVersion), after: counter,
+  limit: z.int().min(1).max(100), waitSeconds: z.int().min(0).max(25) });
+export const teamDeviceRelayAck = z.strictObject({ protocol: z.literal(teamProtocolVersion), through: z.int().positive() });
+export type TeamDeviceRelayPull = z.infer<typeof teamDeviceRelayPull>;
 const deviceCall = { ...teamCall, token: deviceToken };
 export const teamWorkerRequest = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('team.enroll'), ...teamCall, enroll: teamEnrollRequest }),
@@ -185,6 +195,8 @@ export const teamWorkerRequest = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('team.inbox'), ...deviceCall, after: counter, waitSeconds: z.int().min(0).max(25) }),
   z.strictObject({ type: z.literal('team.decide'), ...deviceCall, decision: teamDecision }),
   z.strictObject({ type: z.literal('team.runs'), ...deviceCall }),
+  z.strictObject({ type: z.literal('team.relay.pull'), ...deviceCall, pull: teamDeviceRelayPull }),
+  z.strictObject({ type: z.literal('team.relay.ack'), ...deviceCall, ack: teamDeviceRelayAck }),
 ]);
 export const teamWorkerResponse = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('team.reply'), id: uuid, status: z.int().min(200).max(599), body: z.unknown() }),
@@ -217,6 +229,13 @@ export const teamServerConfig = z.strictObject({
     .refine(host => host.origin.startsWith('https:') || /^http:\/\/127\.0\.0\.1(?::\d+)?$/.test(host.origin) || host.insecureInternal,
       'Plain HTTP to an agent host needs an internal network')).max(16)
     .refine(hosts => new Set(hosts.map(host => host.id)).size === hosts.length, 'Duplicate agent host').optional(),
+  /**
+   * The relay, pulled as team-core (S5-15): its events start team workflows on the server, and the
+   * core brokers pulls for enrolled desktops as device-<id>. ca is a PEM file of the relay's own
+   * authority; without it only the system authorities are trusted.
+   */
+  relay: z.strictObject({ origin: internalOrigin.refine(value => value.startsWith('https:'), 'The relay is reached over TLS only'),
+    ca: z.string().min(1).max(4096).optional(), token: secretRef }).optional(),
 }).refine(config => config.tls !== null || config.listen.host === '127.0.0.1', 'Without TLS the team server listens on loopback only')
   .refine(config => !config.bridge || config.stateKey, 'The node bridge needs a state key for approvals');
 export type TeamServerConfig = z.infer<typeof teamServerConfig>;

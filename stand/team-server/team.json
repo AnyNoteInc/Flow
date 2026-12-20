@@ -30,5 +30,10 @@
       "token": "${secret:agent-host}",
       "insecureInternal": true
     }
-  ]
+  ],
+  "relay": {
+    "origin": "https://relay:8787",
+    "ca": "/run/flow-secrets/relay-ca.crt",
+    "token": "${secret:relay-core}"
+  }
 }

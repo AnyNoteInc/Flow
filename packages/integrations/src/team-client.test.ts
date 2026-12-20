@@ -42,6 +42,13 @@ it('reaches the team core over TLS with the stand authority and the device token
   await teamRequest({ type: 'team.enroll', id: randomUUID(), server: origin, ca: cert,
     enroll: { protocol: 1, code: 'ABCD-EFGH-JKMN-PQRS', device: 'MacBook', platform: 'darwin', appVersion: '0.5.0' } });
   expect(seen.at(-1)).toMatchObject({ url: '/v1/enroll', auth: undefined });
+  // S5-15: relay events through the core, with the device token and no consumer of the desktop's choosing.
+  const pull = { protocol: 1 as const, after: 3, limit: 50, waitSeconds: 0 };
+  await teamRequest({ type: 'team.relay.pull', id: randomUUID(), server: origin, ca: cert, token, pull });
+  expect(seen.at(-1)).toMatchObject({ method: 'POST', url: '/v1/relay/pull', auth: 'Bearer ' + token });
+  expect(JSON.parse(seen.at(-1)!.body)).toEqual(pull);
+  await teamRequest({ type: 'team.relay.ack', id: randomUUID(), server: origin, ca: cert, token, ack: { protocol: 1, through: 4 } });
+  expect(seen.at(-1)).toMatchObject({ method: 'POST', url: '/v1/relay/ack', body: '{"protocol":1,"through":4}' });
   expect(await teamRequest({ type: 'team.me', id: randomUUID(), server: origin, ca: cert, token: 'flt_' + 'b'.repeat(43) }))
     .toMatchObject({ type: 'team.reply', status: 401, body: null });
 });

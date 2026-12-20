@@ -87,3 +87,20 @@ it('starts a new consumer at the end of the queue instead of replaying history',
   expect(q.read(device, 0, 10).events.map(item => item.sequence)).toEqual([3]);
   expect(q.read('team-core', 0, 10).events).toHaveLength(3);
 });
+
+it('forgets an idle brokered device cursor after the retention period, so revoked devices stop counting (S5-15)', () => {
+  queue = openRelayQueue(join(root, 'relay.db'), { migrationsFolder, consumers: ['team-core'], brokered: true, now: () => clock });
+  queue.subscribe(device);
+  expect(queue.read(device, 0, 10).events).toEqual([]);
+  clock += 10 * 86_400_000;
+  queue.prune(14);
+  expect(queue.acknowledged(device)).toBe(0);
+  clock += 6 * 86_400_000;
+  queue.prune(14);
+  expect(() => queue!.read(device, 0, 10)).toThrow('Unknown relay consumer');
+  // The device subscribes again at the end on its next pull through the core.
+  queue.append(event(1));
+  queue.subscribe(device);
+  expect(queue.read(device, 0, 10).events).toEqual([]);
+  expect(queue.acknowledged('team-core')).toBe(0);
+});

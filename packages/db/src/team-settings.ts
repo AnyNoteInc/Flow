@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { teamSettings, teamSettingsDefaults, type TeamSettings } from '@flow/shared';
 
-export type TeamSettingsAction = 'team.enrolled' | 'team.mode' | 'team.forgotten';
+export type TeamSettingsAction = 'team.enrolled' | 'team.mode' | 'team.forgotten' | 'team.relay';
 
 /**
  * The deployment mode of this desktop (S5-09), in flow.db next to the other settings. Only the
@@ -23,7 +23,7 @@ export function teamSettingsStore(flow: Database.Database) {
       const next = teamSettings.parse(value);
       flow.transaction(() => {
         write.run(JSON.stringify(next), now);
-        audit.run(now, 'user', action, 'team', JSON.stringify([next.mode, next.device ? 'enrolled' : 'none']));
+        audit.run(now, 'user', action, 'team', JSON.stringify([next.mode, next.device ? 'enrolled' : 'none', ...(next.relayEvents ? ['relay'] : [])]));
       }).immediate();
       return next;
     },

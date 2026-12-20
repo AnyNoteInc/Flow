@@ -9,7 +9,11 @@ export type AppendResult = { sequence: number; duplicate: boolean };
 
 // The relay is a separate server process, and this queue is its only database.
 // A sequence is never reused (AUTOINCREMENT), so a cursor stays meaningful after pruning.
-export function openRelayQueue(file: string, options: DatabaseOptions & { consumers: string[]; now?: () => number }) {
+/** Devices a brokering core may subscribe (S5-15); each one is a cursor row and nothing more. */
+const maxDevices = 1024;
+const isDevice = (consumer: string) => consumer.startsWith('device-');
+
+export function openRelayQueue(file: string, options: DatabaseOptions & { consumers: string[]; brokered?: boolean; now?: () => number }) {
   const now = options.now ?? Date.now;
   const consumers = new Set(options.consumers.map(item => relayConsumer.parse(item)));
   if (!consumers.size) throw new Error('No relay consumers');
@@ -47,14 +51,26 @@ export function openRelayQueue(file: string, options: DatabaseOptions & { consum
   // A consumer removed from the configuration is revoked: its cursor must not hold back pruning.
   const listed = db.prepare<[], { consumer: string }>('SELECT consumer FROM relay_consumers');
   const revoke = db.prepare<[string]>('DELETE FROM relay_consumers WHERE consumer = ?');
+  // Device cursors subscribed through the broker survive a restart; with brokering off they go.
+  const brokered = options.brokered === true;
+  const devices = db.prepare<[], number>("SELECT count(*) FROM relay_consumers WHERE consumer LIKE 'device-%'").pluck();
+  // A device cursor idle past the retention holds nothing a device could still get: it goes, and the
+  // device subscribes again at the end on its next pull (S5-15). Revoked devices stop counting.
+  const idleDevices = db.prepare<[number], string>("SELECT consumer FROM relay_consumers WHERE consumer LIKE 'device-%' AND updated_at < ?").pluck();
+  // Only cursors the broker created go: a device named in the configuration keeps its own.
+  const forgetDevices = (before: number) => {
+    if (!brokered) return;
+    db.transaction(() => { for (const consumer of idleDevices.all(before)) if (!consumers.has(consumer)) revoke.run(consumer); }).immediate();
+  };
   db.transaction(() => {
-    for (const { consumer } of listed.all()) if (!consumers.has(consumer)) revoke.run(consumer);
+    for (const { consumer } of listed.all()) if (!consumers.has(consumer) && !(brokered && isDevice(consumer))) revoke.run(consumer);
     for (const consumer of consumers) register.run(consumer, latest(), now());
   })();
 
   function known(consumer: string) {
-    if (!consumers.has(consumer)) throw new Error('Unknown relay consumer');
-    return acked.get(consumer)!.acked;
+    const found = (consumers.has(consumer) || (brokered && isDevice(consumer))) && acked.get(consumer);
+    if (!found) throw new Error('Unknown relay consumer');
+    return found.acked;
   }
   /** The highest sequence ever issued, including pruned events. */
   function latest() {
@@ -63,6 +79,18 @@ export function openRelayQueue(file: string, options: DatabaseOptions & { consum
 
   return {
     latest,
+    /**
+     * A device the brokering core speaks for gets its cursor on first use, at the current end:
+     * it never replays history into personal processes (S5-15).
+     */
+    subscribe(consumer: string) {
+      if (!brokered || !isDevice(relayConsumer.parse(consumer))) throw new Error('Unknown relay consumer');
+      db.transaction(() => {
+        if (acked.get(consumer)) return;
+        if (devices.get()! >= maxDevices) throw new Error('Too many relay devices');
+        register.run(consumer, latest(), now());
+      }).immediate();
+    },
     /**
      * Stores a verified event once. Redelivery of the same webhook (same source and
      * event key, which already carries the external id, fingerprint and window) is a no-op.
@@ -111,7 +139,9 @@ export function openRelayQueue(file: string, options: DatabaseOptions & { consum
     prune(retentionDays: number) {
       // One day more than the retention: the relay accepts event times up to a day ahead, so a
       // replayed signed body must still meet its dedupe key until it is too old to pass (S5-14).
-      const through = oldest.get(now() - (retentionDays + 1) * 86_400_000)?.sequence;
+      const cutoff = now() - (retentionDays + 1) * 86_400_000;
+      forgetDevices(cutoff);
+      const through = oldest.get(cutoff)?.sequence;
       if (!through) return 0;
       return db.transaction(() => {
         setMeta.run('pruned', through);

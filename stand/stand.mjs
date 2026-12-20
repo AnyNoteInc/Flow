@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Local team-mode stand (S5-03, S5-06, S5-07, S5-12): `pnpm stand up | check | enroll <name> | team <command> | turbo <args> | down [--vm]`.
+// Local team-mode stand (S5-03…S5-15): `pnpm stand up | check | enroll <name> | team <command> | turbo <args> | failures | accept | hook | egress | down [--vm]`.
 // Runs in its own colima profile on 127.0.0.1 with test data only. Images come from
 // versions.json. Secrets are generated here, kept in memory and written only into
 // the vault's tmpfs volume, so every `up` starts a fresh stand.
 // TODO(open-question-8): the real server replaces colima, the self-signed certificate and file secrets.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -91,9 +91,10 @@ function trustInProfile(cert, name = 'team-ca.pem') {
   renameSync(temporary, target);
   return target;
 }
-function certificate() {
+function certificate(names = []) {
   const pem = output('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
-    '-keyout', '/dev/stdout', '-out', '/dev/stdout', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1',
+    '-keyout', '/dev/stdout', '-out', '/dev/stdout', '-subj', '/CN=127.0.0.1',
+    '-addext', 'subjectAltName=' + ['IP:127.0.0.1', ...names.map(name => 'DNS:' + name)].join(','),
     // Not an authority: the desktop trusts this file, so it must not be able to sign other servers.
     '-addext', 'basicConstraints=critical,CA:FALSE', '-days', '7']);
   const block = kind => pem.match(new RegExp(`-----BEGIN ${kind}-----[\\s\\S]+?-----END ${kind}-----\\n`))?.[0];
@@ -115,7 +116,8 @@ function secrets() {
   const redis = token();
   const tls = certificate();
   // S5-14: the relay parses untrusted webhooks, so it holds its own key, not the team core's.
-  const relayTls = certificate();
+  // S5-15: the team core reaches it by its name on the internal relay-core network.
+  const relayTls = certificate(['relay']);
   const cacheTls = certificate();
   const owner = token();
   // The node bridge token is shared by the n8n workers and the team core; the agent host
@@ -626,6 +628,161 @@ async function checkFailures(ca = readFileSync(join(process.env.FLOW_HOME ?? joi
     'после восстановления принято один раз, прогон завершён');
 }
 
+// S5-15: a test Sentry webhook, signed with the relay's key from the vault, to the relay on 127.0.0.1.
+// The title is the one the recorded thread of «Разбор ошибок» answers.
+const hookTitle = 'Повторная оплата в корзине';
+async function sentryHook(title = hookTitle, id = String(300 + Math.floor(Math.random() * 600))) {
+  const secret = vaultSecret('relay/relay-sentry');
+  const relayCa = vaultSecret('relay/relay-tls.crt');
+  const time = new Date().toISOString();
+  const body = JSON.stringify({ action: 'created', data: { issue: { id, shortId: 'PAY-' + id, title, level: 'error', status: 'unresolved',
+    project: { slug: 'billing-api' }, firstSeen: time, lastSeen: time } } });
+  const signature = createHmac('sha256', secret).update(body).digest('hex');
+  const answer = await relayCall('/hooks/sentry', relayCa, { method: 'POST', body,
+    headers: { 'content-type': 'application/json', 'sentry-hook-resource': 'issue', 'sentry-hook-signature': signature } });
+  if (answer.status !== 202 || JSON.parse(answer.body).status !== 'stored') throw new Error('The relay did not store the test hook: ' + answer.status);
+  return id;
+}
+
+// S5-15: what leaves the stand. Counters in the colima VM count packets the stand's compose
+// networks send to addresses outside private, loopback, link-local and multicast ranges.
+// The VM's own traffic (colima, NTP) is counted apart and not attributed to the stand.
+const privateRanges = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '169.254.0.0/16', '100.64.0.0/10', '224.0.0.0/4', '255.255.255.255/32'];
+const vm = script => output('colima', ['ssh', '--profile', profile, '--', 'sudo', 'sh', '-c', script]);
+// TEST-NET-1 (RFC 5737): a documentation address that reaches nobody, used to prove the counter counts.
+const canaryAddress = '192.0.2.1';
+function egressStart() {
+  const chain = (name, hook) => [
+    `iptables -N ${name} 2>/dev/null || iptables -F ${name}`,
+    ...privateRanges.map(range => `iptables -A ${name} -d ${range} -j RETURN`),
+    // Where packets out go is logged (destination only, rate-limited) so the report can name them.
+    `iptables -A ${name} -m limit --limit 20/min -j LOG --log-prefix "${name}: "`,
+    `iptables -A ${name} -m comment --comment flow-external -j RETURN`,
+    `while iptables -D ${hook} 2>/dev/null; do :; done`,
+    `iptables -I ${hook}`,
+  ];
+  const [forward, own] = [chain('FLOW-EGRESS', 'DOCKER-USER -i br-+ -j FLOW-EGRESS'), chain('FLOW-VM', 'OUTPUT -j FLOW-VM')];
+  vm([...forward, ...own, 'iptables -Z FLOW-EGRESS', 'iptables -Z FLOW-VM', 'dmesg -C'].join(' && '));
+  // Positive control: one connection attempt from the relay (on a network with a way out) to the
+  // documentation address must show up, or the measurement would prove nothing.
+  output('docker', composeArgs('exec', '-T', 'relay', 'node', '-e',
+    `require('net').connect(9, '${canaryAddress}').on('error', () => {}); setTimeout(() => process.exit(0), 1500)`));
+  const control = egressReport();
+  if (control.stand.external.packets < 1) throw new Error('The egress counter did not see the control packet');
+  vm('iptables -Z FLOW-EGRESS && iptables -Z FLOW-VM && dmesg -C');
+  return { at: new Date().toISOString(), control: control.stand.external.packets };
+}
+function egressReport() {
+  const read = name => {
+    const rules = vm(`iptables -L ${name} -v -x -n`).split('\n').filter(line => /^\s*\d+\s+\d+\s+RETURN/.test(line));
+    const counted = (line = '') => { const [packets, bytes] = line.trim().split(/\s+/).map(Number); return { packets, bytes }; };
+    return { external: counted(rules.find(line => line.includes('flow-external'))),
+      inside: rules.filter(line => !line.includes('flow-external')).reduce((sum, line) => sum + counted(line).packets, 0) };
+  };
+  const log = vm('dmesg');
+  const targets = name => [...new Set([...log.matchAll(new RegExp(name + ': .*?DST=(\\S+).*?PROTO=(\\S+)(?:.*?DPT=(\\d+))?', 'g'))]
+    .map(([, dst, proto, port]) => dst + ' ' + proto + (port ? ':' + port : '')))];
+  return { stand: { ...read('FLOW-EGRESS'), targets: targets('FLOW-EGRESS') }, vm: { ...read('FLOW-VM'), targets: targets('FLOW-VM') } };
+}
+
+function reportEgress(counting) {
+  const report = egressReport();
+  console.log(JSON.stringify({ since: counting?.at ?? null, control: counting?.control ?? null, ...report }));
+  if (report.stand.external.packets !== 0)
+    throw new Error(`The stand sent ${report.stand.external.packets} packets outside private ranges`);
+  say(`исходящие: из сетей стенда за пределы частных диапазонов — 0 пакетов (контрольный пакет на ${canaryAddress} счётчик увидел); ` +
+    `собственный трафик VM наружу: ${report.vm.external.packets} пакетов` + (report.vm.targets.length ? ' → ' + report.vm.targets.join(', ') : ''));
+  return report;
+}
+
+// S5-15: the control scenario of stage 5 without any desktop. Two team workflows are published as
+// a desktop does after its «Входящие» approve them; then a Sentry webhook arrives at the relay and a
+// schedule slot comes due, both run on the server with the agent step on the agent machine, and
+// both stop on a team card. One decision approves, the other rejects: the rejected run ends without
+// its draft step. A device pulls relay events through the core, and a revoked one gets nothing.
+async function checkAcceptance(ca = readFileSync(join(process.env.FLOW_HOME ?? join(root, '.flow-dev', 'home'), 'state', 'team-ca.pem'), 'utf8')) {
+  const { graphDigest } = await import(pathToFileURL(join(root, 'packages/config/dist/index.js')).href);
+  const { connectSteps, summaryGraph, workflowDocument } = await import(pathToFileURL(join(root, 'packages/shared/dist/index.js')).href);
+  const enrolled = await teamCall('/v1/enroll', ca, { protocol: 1, code: enrollCode('Приёмка'), device: 'Приёмка',
+    platform: 'darwin', appVersion: '0.5.0' });
+  if (enrolled.status !== 200) throw new Error('Team enrollment answered ' + enrolled.status);
+  const { token, server, deviceId } = JSON.parse(enrolled.body);
+  // The graph the desktop's template makes, with the team approval after the agent step.
+  const graph = (id, name, trigger) => {
+    const base = summaryGraph(id, 'billing-api', 'billing');
+    const nodes = [...base.nodes.slice(0, 2), { id: 'approval-1', name: 'Одобрение', type: 'approval', position: [500, 0], parameters: {} },
+      { ...base.nodes[2], position: [750, 0] }];
+    return workflowDocument.parse({ ...base, name, deployment: 'team', trigger, nodes, connections: connectSteps(nodes) });
+  };
+  const slot = new Date(Math.ceil((Date.now() + 75_000) / 60_000) * 60_000);
+  const workflows = [
+    graph('stand-error-triage', 'Разбор ошибок', { kind: 'event', source: 'sentry', event: 'issue.created' }),
+    graph('stand-morning', 'Утренний разбор', { kind: 'schedule', cron: `${slot.getUTCMinutes()} ${slot.getUTCHours()} * * *`, timeZone: 'UTC', catchUp: false }),
+  ];
+  for (const document of workflows) {
+    const version = { revision: 1, digest: graphDigest(document), graph: document };
+    const card = { id: randomUUID(), digest: createHash('sha256').update(document.id).digest('hex') };
+    const published = await teamCall('/v1/publications', ca, { protocol: 1, card, action: 'publish', version, previous: null }, token);
+    if (published.status !== 200 || JSON.parse(published.body).status !== 'active') throw new Error(document.id + ' publication answered ' + published.status);
+  }
+  // The device subscribes through the core: its first pull starts at the end of the queue.
+  const pull = (after, who = token) => teamCall('/v1/relay/pull', ca, { protocol: 1, after, limit: 50, waitSeconds: 0 }, who);
+  const first = await pull(0);
+  if (first.status !== 200) throw new Error('Device relay pull answered ' + first.status);
+
+  const hook = await sentryHook();
+  const runs = async () => JSON.parse((await teamCall('/v1/runs', ca, undefined, token)).body).runs;
+  const of = (list, id) => list.find(item => item.workflowId === id);
+  const waiting = await until(async () => {
+    const list = await runs();
+    return workflows.every(item => of(list, item.id)?.phase === 'waiting' && of(list, item.id).card) && list;
+  }, 240_000, 'both runs waiting on a card');
+  const event = of(waiting, 'stand-error-triage');
+  const morning = of(waiting, 'stand-morning');
+  if (Date.parse(morning.createdAt) < slot.getTime()) throw new Error('The schedule fired before its slot');
+  const core = sessionLog('team-server', '/var/lib/flow-team');
+  if (!core.some(line => line.event === 'team.trigger.event' && line.data?.workflow === 'stand-error-triage'))
+    throw new Error('The relay event did not start «Разбор ошибок»');
+  if (!core.some(line => line.event === 'team.trigger.schedule' && line.data?.workflow === 'stand-morning' && line.data?.slot === slot.toISOString()))
+    throw new Error('The schedule did not start «Утренний разбор» at ' + slot.toISOString());
+  const host = sessionLog('agent-host', '/var/lib/flow-agent');
+  for (const run of [event, morning]) if (!host.some(line => line.event === 'agent.thread.done' && line.data?.run === run.id))
+    throw new Error('The agent step of ' + run.workflowId + ' did not run on the agent machine');
+
+  // The device got the event through the core, and the core alone holds the relay token.
+  const page = await pull(JSON.parse(first.body).next);
+  const pulled = page.status === 200 ? JSON.parse(page.body).events : [];
+  if (!pulled.some(item => item.event.externalId === hook)) throw new Error('The device did not get the relay event through the core');
+  const acked = await teamCall('/v1/relay/ack', ca, { protocol: 1, through: pulled.at(-1).sequence }, token);
+  if (acked.status !== 200) throw new Error('Device relay ack answered ' + acked.status);
+
+  const cards = JSON.parse((await teamCall('/v1/inbox?after=0', ca, undefined, token)).body).items;
+  const cardOf = run => cards.find(item => item.runId === run.id && item.status === 'pending');
+  const decide = (item, decision) => teamCall('/v1/inbox/decisions', ca, { server,
+    decision: { id: item.id, version: item.version, digest: item.digest, decision } }, token);
+  if (!cardOf(event) || !cardOf(morning)) throw new Error('A team card is missing');
+  if (!cardOf(event).content.report.includes('PAY-311')) throw new Error('The card does not show the agent report on the event');
+  if ((await decide(cardOf(event), 'approve')).status !== 200) throw new Error('The approval was refused');
+  if ((await decide(cardOf(morning), 'reject')).status !== 200) throw new Error('The rejection was refused');
+  const ended = await until(async () => {
+    const list = await runs();
+    return [event, morning].every(run => ['completed', 'failed', 'interrupted', 'cancelled'].includes(of(list, run.workflowId)?.phase)) && list;
+  }, 120_000, 'both runs ended');
+  if (of(ended, 'stand-error-triage').phase !== 'completed' || of(ended, 'stand-morning').phase !== 'completed')
+    throw new Error('Unexpected ends: ' + ended.map(item => item.workflowId + ' ' + item.phase).join(', '));
+  const internal = sessionLog('team-server', '/var/lib/flow-team').filter(line => line.event === 'team.run.internal' && line.data?.kind === 'compose');
+  if (!internal.some(line => line.data.run === event.id)) throw new Error('The approved run did not keep its draft');
+  if (internal.some(line => line.data.run === morning.id)) throw new Error('The rejected run went on to its draft');
+
+  // A revoked device gets nothing through the core.
+  teamAdmin('revoke', deviceId);
+  if ((await pull(0)).status !== 401) throw new Error('A revoked device still pulls relay events');
+  for (const document of workflows) teamAdmin('release', document.id);
+  say('приёмка: без десктопа webhook Sentry через relay и расписание в ' + slot.toISOString().slice(11, 16) + ' UTC запустили «Разбор ошибок» ' +
+    'и «Утренний разбор» на сервере, шаг агента прошёл на машине агентов, обе карточки ждали решения; одобренный прогон сохранил черновик ' +
+    'без отправки, отклонённый завершился без него; устройство получило событие через ядро, отозванное — нет');
+}
+
 // Entries of a tar stream: name and content. GNU long names and pax paths are followed.
 function* tarEntries(bytes) {
   let long;
@@ -759,15 +916,21 @@ async function up() {
   compose('up', '--detach', '--build', '--wait', '--wait-timeout', '300', ...base);
   say('Выпускаю ключ n8n для ядра команды');
   const apiKey = n8nApiKey(owner);
-  seed({ 'team-server': { uid: uids.team, files: { 'n8n-api': apiKey, 'team-tls.key': tls.key, 'team-tls.crt': tls.cert, ...team } } });
+  // S5-15: the core pulls the relay as team-core and trusts only the relay's own certificate for it.
+  seed({ 'team-server': { uid: uids.team, files: { 'n8n-api': apiKey, 'team-tls.key': tls.key, 'team-tls.crt': tls.cert, ...team,
+    'relay-core': core, 'relay-ca.crt': relayCa } } });
   compose('up', '--detach', '--build', '--wait', '--wait-timeout', '300', 'team-server');
+  // S5-15: from here on every check runs with the egress counters of the VM.
+  const counting = egressStart();
   await check({ ca, relayCa, core });
   await checkTeam(ca);
   await checkAgents(ca, apiKey);
   await checkApprovals(ca, apiKey);
   await checkCache(cacheCa);
   await checkFailures(ca, apiKey);
+  await checkAcceptance(ca);
   checkSecrets();
+  reportEgress(counting);
   say(`Готово. relay: https://127.0.0.1:${ports.relay}, ядро команды: https://127.0.0.1:${ports.team}. ` +
     'n8n доступен только внутри стенда. Код для устройства: pnpm stand enroll <имя>, адрес в настройках «Режим развёртывания»: ' +
     `https://127.0.0.1:${ports.team}. Кэш Turborepo: https://127.0.0.1:${ports.cache}, сборка с ним: pnpm stand turbo run build. Остановка: pnpm stand down`);
@@ -782,6 +945,13 @@ try {
   else if (command === 'team' && ['devices', 'revoke', 'revoke-codes', 'run', 'release', 'support'].includes(flag)) process.stdout.write(teamAdmin(flag, ...rest));
   // Failures of the team server (S5-13) on a stand that is up.
   else if (command === 'failures') await checkFailures();
+  // The control scenario of stage 5 without a desktop (S5-15), measured for egress.
+  else if (command === 'accept') { const counting = egressStart(); await checkAcceptance(); reportEgress(counting); }
+  // A signed test Sentry webhook to the relay; prints the issue id.
+  else if (command === 'hook' && flag === 'sentry') console.log(await sentryHook(rest.join(' ') || undefined));
+  // Egress counters in the VM: `egress start`, then `egress report` prints JSON and fails on any packet out.
+  else if (command === 'egress' && flag === 'start') console.log(JSON.stringify(egressStart()));
+  else if (command === 'egress' && flag === 'report') reportEgress();
   // turbo with the stand's cache, e.g. `pnpm stand turbo run build --filter=@flow/desktop...`.
   else if (command === 'turbo' && flag) {
     const result = spawnSync('pnpm', ['turbo', flag, ...rest], { cwd: root, env: turboEnv(), stdio: 'inherit' });
@@ -790,7 +960,7 @@ try {
     down();
     if (flag === '--vm') run('colima', ['stop', profile]);
   } else {
-    console.error('Использование: pnpm stand up | check | enroll <имя> | team devices|revoke <id>|revoke-codes <имя>|run <процесс>|release <процесс>|support | turbo <аргументы turbo> | failures | down [--vm]');
+    console.error('Использование: pnpm stand up | check | enroll <имя> | team devices|revoke <id>|revoke-codes <имя>|run <процесс>|release <процесс>|support | turbo <аргументы turbo> | failures | accept | hook sentry [заголовок] | egress start|report | down [--vm]');
     process.exitCode = 2;
   }
 } catch (error) {

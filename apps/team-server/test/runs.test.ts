@@ -141,6 +141,23 @@ it('refuses steps the core cannot vouch for', async () => {
   expect(hostEvents.some(item => item.event === 'agent.lease.granted')).toBe(false);
 });
 
+it('keeps the draft on the server without sending it and hands the started event to the step (S5-15)', async () => {
+  const runs = teamRuns({ store, api, origin: 'http://n8n-main:5678', agents: agentPool([], { log() {} }), logger: { log() {} }, transport: webhook });
+  const runId = randomUUID();
+  const run = await runs.dispatch('stand-agent', { runId, input: 'sentry · issue.created · billing · Повторная оплата' });
+  expect(run.runId).toBe(runId);
+  expect(store.run(runId)?.input).toBe('sentry · issue.created · billing · Повторная оплата');
+  const base = { runId, executionId: run.executionId, kind: 'compose', nodeId: 'message' };
+  // The graph has no «Сбор событий» step under this id.
+  expect((await step({ ...base, kind: 'collect' })).status).toBe(404);
+  const draft = await step(base);
+  expect(draft.status).toBe(200);
+  expect(await draft.json()).toEqual({ runId, outcome: 'next', report: 'Черновик для канала billing сохранён на сервере. Отправка не выполнялась.' });
+  expect((await step(base)).status).toBe(409);
+  expect((await step({ ...base, nodeId: 'summary' })).status).toBe(404);
+  expect(coreEvents).toContain('team.run.internal');
+});
+
 it('runs each step once: a repeated call is refused after the thread finished', async () => {
   const runs = teamRuns({ store, api, origin: 'http://n8n-main:5678', agents: agentPool([], { log() {} }), logger: { log() {} }, transport: webhook });
   const run = await runs.dispatch('stand-agent');

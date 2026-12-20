@@ -31,6 +31,7 @@ export const requestChannels = [
   'team.enroll',
   'team.mode',
   'team.forget',
+  'team.relayEvents',
   'team.cards',
   'team.decide',
   'team.overview',

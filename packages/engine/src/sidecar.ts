@@ -102,6 +102,8 @@ export function n8nEnvironment(profile: string, runtime: Runtime, slots: number,
     N8N_DIAGNOSTICS_ENABLED: 'false', N8N_VERSION_NOTIFICATIONS_ENABLED: 'false',
     N8N_PERSONALIZATION_ENABLED: 'false', N8N_TEMPLATES_ENABLED: 'false',
     N8N_LICENSE_AUTO_RENEW_ENABLED: 'false', N8N_COMMUNITY_PACKAGES_ENABLED: 'false',
+    // The MCP server catalog is fetched from api.n8n.io at start and on a timer: the engine stays on loopback.
+    N8N_DISABLED_MODULES: 'mcp-registry',
     N8N_PUBLIC_API_SWAGGERUI_DISABLED: 'true', N8N_BLOCK_ENV_ACCESS_IN_NODE: 'true',
     N8N_BLOCK_FILE_ACCESS_TO_N8N_FILES: 'true', N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: 'true',
     N8N_INSTANCE_OWNER_MANAGED_BY_ENV: 'true', N8N_INSTANCE_OWNER_EMAIL: ownerEmail,

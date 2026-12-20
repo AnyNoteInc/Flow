@@ -33,6 +33,8 @@ export const teamSettings = z.strictObject({
   /** The device token itself lives in the OS keychain; only its reference is stored. */
   /** The enrolled device: its id, the server's id (cards are kept per server) and the token reference. */
   device: z.strictObject({ id: uuid, server: uuid, credential: secretRef }).nullable(),
+  /** Relay events for personal workflows come through the team core as device-<id> (S5-15). */
+  relayEvents: z.boolean().optional(),
 }).refine(value => value.mode === 'solo' || (value.server !== null && value.device !== null),
   'Team mode needs an enrolled device');
 export type TeamSettings = z.infer<typeof teamSettings>;
@@ -90,6 +92,8 @@ export type TeamMe = z.infer<typeof teamMe>;
  */
 export const deploymentView = z.strictObject({
   mode: deploymentMode, server: teamServerUrl.nullable(), enrolled: z.boolean(), status: teamStatus,
+  /** Whether relay events for personal workflows are pulled through the team core (S5-15). */
+  relayEvents: z.boolean().optional(),
   /** Why the last enrollment failed: the code, the certificate, the address or the protocol. */
   problem: z.enum(['code', 'untrusted', 'unreachable', 'incompatible']).nullable(),
 });

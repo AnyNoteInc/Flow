@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { openRelayQueue, type RelayQueue } from '@flow/db';
-import { relayPage, teamProtocolVersion, type RelayConfig } from '@flow/shared';
+import { relayConfig as relayConfigSchema, relayPage, teamProtocolVersion, type RelayConfig } from '@flow/shared';
 import { fileSecrets, main, startRelay, type Relay } from '../src/index.js';
 
 const migrations = join(import.meta.dirname, '../../../packages/db/migrations/relay');
@@ -242,4 +242,36 @@ it('does not log a client that hangs up mid-body as a relay failure (S5-14)', as
   // The relay still answers, and its log has no failure for the five clients that left.
   expect((await sentry(issue)).status).toBe(202);
   expect(logs.filter(line => line.includes('relay.failed'))).toEqual([]);
+});
+
+it('lets the brokering team core pull and acknowledge for devices, each from its own cursor at the end (S5-15)', async () => {
+  queue.close();
+  queue = openRelayQueue(join(root, 'relay.db'), { migrationsFolder: migrations, consumers: ['team-core', device], brokered: true });
+  await start({ consumers: [{ consumer: 'team-core', token: '${secret:relay-core}', broker: true }, { consumer: device, token: '${secret:relay-device}' }] });
+  await sentry({ action: 'created', data: { issue } });
+  const laptop = 'device-22222222-3333-4444-8555-666666666666';
+  // A new device starts at the end of the queue: history never reaches personal processes.
+  expect((await read(await pull({ consumer: laptop }))).events).toEqual([]);
+  await sentry({ action: 'created', data: { issue: { ...issue, id: '242', shortId: 'PAY-242' } } });
+  const page = await read(await pull({ consumer: laptop }));
+  expect(page.events.map(item => item.sequence)).toEqual([2]);
+  expect((await api('/v1/ack', { protocol: teamProtocolVersion, consumer: laptop, through: 2 })).status).toBe(200);
+  expect((await read(await pull({ consumer: laptop }))).events).toEqual([]);
+  // The core's own cursor is untouched; a device token cannot act for another device or the core.
+  expect((await read(await pull())).events).toHaveLength(2);
+  expect((await pull({ consumer: laptop }, secrets['relay-device'])).status).toBe(403);
+  expect((await pull({ consumer: 'team-core' }, secrets['relay-device'])).status).toBe(403);
+  // The device cursor survives a restart of the relay.
+  await relay!.close();
+  queue.close();
+  queue = openRelayQueue(join(root, 'relay.db'), { migrationsFolder: migrations, consumers: ['team-core', device], brokered: true });
+  expect(queue.acknowledged(laptop)).toBe(2);
+  queue.close();
+  queue = openRelayQueue(join(root, 'relay.db'), { migrationsFolder: migrations, consumers: ['team-core', device] });
+  expect(() => queue.acknowledged(laptop)).toThrow('Unknown relay consumer');
+  relay = undefined;
+});
+
+it('refuses a broker other than the team core', () => {
+  expect(() => relayConfigSchema.parse({ ...config, consumers: [{ consumer: device, token: '${secret:relay-device}', broker: true }] })).toThrow();
 });

@@ -9,8 +9,10 @@ import { openStorage, openTeamStore, type Storage, type TeamStore } from '@flow/
 import { teamRequest } from '@flow/integrations';
 import { createRedactor } from '@flow/logging';
 import { connectSteps, workflowDocument, type DeploymentView, type GraphNode } from '@flow/shared';
-import { publications, sealer, startTeamServer, teamInbox as serverInbox, teamOverviews, type TeamInboxService, type TeamServer } from '@flow/team-server';
+import { publications, sealer, startTeamServer, teamInbox as serverInbox, teamOverviews, type RelayClient, type TeamInboxService,
+  type TeamServer } from '@flow/team-server';
 import { memoryVault } from './secrets';
+import { relaySource } from './relay-source';
 import { teamMode, type TeamMode } from './team-mode';
 
 const migrations = join(import.meta.dirname, '../../../packages/db/migrations');
@@ -54,8 +56,8 @@ async function until(check: () => boolean) {
   for (let i = 0; i < 500 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 10));
   expect(check()).toBe(true);
 }
-function startCore(port: number) {
-  return startTeamServer({ config: { listen: { host: '127.0.0.1', port },
+function startCore(port: number, relay?: RelayClient) {
+  return startTeamServer({ relay, config: { listen: { host: '127.0.0.1', port },
     tls: { cert: join(serverHome, 'team.crt'), key: join(serverHome, 'team.key') }, enrollmentHours: 24,
     n8n: { origin, apiKey: '${secret:n8n-api}' } }, store, logger: { log() {} }, version: '0.1.0', inbox,
     overview: teamOverviews({ store, engine: { workers: 1, concurrency: 2 } }),
@@ -235,3 +237,46 @@ it('refuses a non-loopback server and never sends a token read before the device
   expect(requests.filter(request => JSON.stringify(request).includes('flt_'))).toHaveLength(0);
   other.close();
 }, 60_000);
+
+it('pulls relay events for personal workflows through the team core only when asked to (S5-15)', async () => {
+  const asked: string[] = [];
+  const sentry = { source: 'sentry' as const, eventType: 'issue.created', externalId: '7', fingerprint: 'f'.repeat(64), key: 'k7',
+    project: 'billing', title: 'Ошибка оплаты', time: new Date().toISOString() };
+  let served = false;
+  const relay: RelayClient = {
+    async pull(consumer, after) {
+      asked.push(consumer + ' pull ' + after);
+      if (served) { await new Promise(resolve => setTimeout(resolve, 20)); return { status: 200, page: { events: [], next: 1, more: false } }; }
+      served = true;
+      return { status: 200, page: { events: [{ sequence: 1, id: randomUUID(), receivedAt: new Date().toISOString(), event: sentry }], next: 1, more: false } };
+    },
+    async ack(consumer, through) { asked.push(consumer + ' ack ' + through); return { status: 200 }; },
+  };
+  await server.close();
+  server = await startCore(0, relay);
+  address = 'https://127.0.0.1:' + server.port + '/';
+  writeFileSync(join(home, 'state', 'team-ca.pem'), cert);
+  await mode.enroll({ server: address, code: code('Анна') });
+  expect(mode.relayFeed()).toBeUndefined();
+  expect(() => mode.setRelayEvents(true)).not.toThrow();
+  // Only team mode pulls: in Solo the setting is kept but idle.
+  expect(mode.relayFeed()).toBeUndefined();
+  mode.setMode('team');
+  expect(mode.view().relayEvents).toBe(true);
+  const accepted: string[] = [];
+  const source = relaySource({ feed: async () => mode.relayFeed(), validate: () => undefined, accept: event => { accepted.push(event.key); },
+    logs: { log() {} }, status: () => {}, wait: quick });
+  source.start();
+  await until(() => asked.some(item => item.endsWith('ack 1')));
+  source.close();
+  const device = db.team.get().device!.id;
+  expect(accepted).toEqual(['k7']);
+  expect(asked.slice(0, 2)).toEqual(['device-' + device + ' pull 0', 'device-' + device + ' ack 1']);
+  expect(mode.setRelayEvents(false).relayEvents).toBe(false);
+  expect(mode.relayFeed()).toBeUndefined();
+  // A forgotten device keeps no subscription.
+  mode.setRelayEvents(true);
+  await mode.forget();
+  expect(db.team.get().relayEvents).toBeUndefined();
+  expect(() => mode.setRelayEvents(true)).toThrow('Not enrolled');
+}, 30_000);

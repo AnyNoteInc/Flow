@@ -5,9 +5,11 @@ import { createServer as createHttpServer, type IncomingMessage, type ServerResp
 import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import type { TeamDevice, TeamStore } from '@flow/db';
-import { teamDecision, teamEnrollRequest, teamInboxPage, teamProtocolVersion, teamServerConfig, type TeamServerConfig } from '@flow/shared';
+import { teamDecision, teamDeviceRelayAck, teamDeviceRelayPull, teamEnrollRequest, teamInboxPage, teamProtocolVersion, teamServerConfig,
+  type TeamServerConfig } from '@flow/shared';
 import type { TeamInboxService } from './inbox.js';
 import type { TeamOverviews } from './overview.js';
+import type { RelayClient } from './relay.js';
 import { PublicationError, type Publications } from './publications.js';
 
 export interface TeamLogger {
@@ -20,6 +22,8 @@ interface Options {
   inbox?: TeamInboxService;
   /** Slots and runs for desktops (S5-10). */
   overview?: TeamOverviews;
+  /** Relay events for personal workflows of enrolled desktops, pulled as device-<id> (S5-15). */
+  relay?: RelayClient;
   logger: TeamLogger;
   version: string;
   now?: () => number;
@@ -38,6 +42,8 @@ const requestTimeout = 15_000;
 // A long poll waits up to 25 s after the request arrived (requestTimeout covers only receiving it); two per device.
 const longPollSeconds = 25;
 const pollsPerDevice = 2;
+// Long polls the core holds open to the relay on behalf of devices, all devices together (S5-15).
+const relayPollsTotal = 128;
 const pageSize = 50;
 
 async function privateKey(path: string) {
@@ -77,6 +83,11 @@ export async function startTeamServer(options: Options) {
   const addressKey = randomBytes(32);
   const windows = new Map<string, { start: number; count: number }>();
   const polls = new Map<string, number>();
+  const relayPolls = new Set<string>();
+  // The relay's answer to the core is not the device's: its own refusals become "try later".
+  function relayRefusal(status: number): never {
+    throw new HttpError(status === 409 || status === 400 ? status : 503);
+  }
   function count(key: string) {
     const time = now();
     // Forget old windows so many source addresses cannot grow the map without bound.
@@ -192,6 +203,33 @@ export async function startTeamServer(options: Options) {
       options.inbox.changed();
       void options.inbox.resume();
       return send(res, 200, card);
+    }
+    if (route === 'POST /v1/relay/pull') {
+      if (!options.relay) throw new HttpError(404);
+      const request = teamDeviceRelayPull.safeParse(await json(req));
+      if (!request.success) throw new HttpError(400);
+      if (relayPolls.has(device.id)) throw new HttpError(429);
+      // Every device poll holds a connection to the relay, which also takes the webhooks: bounded for all devices.
+      if (relayPolls.size >= relayPollsTotal) throw new HttpError(503);
+      relayPolls.add(device.id);
+      // A device that hangs up does not keep the core's request to the relay open.
+      const left = new AbortController();
+      res.once('close', () => left.abort());
+      let answer: Awaited<ReturnType<RelayClient['pull']>>;
+      try {
+        answer = await options.relay.pull('device-' + device.id, request.data.after, request.data.limit, request.data.waitSeconds, left.signal);
+      } catch { throw new HttpError(503); } finally { relayPolls.delete(device.id); }
+      // A device revoked during the long poll gets nothing that arrived meanwhile.
+      if (authenticate(req).id !== device.id) throw new HttpError(401);
+      return 'page' in answer ? send(res, 200, answer.page) : relayRefusal(answer.status);
+    }
+    if (route === 'POST /v1/relay/ack') {
+      if (!options.relay) throw new HttpError(404);
+      const request = teamDeviceRelayAck.safeParse(await json(req));
+      if (!request.success) throw new HttpError(400);
+      let answer: { status: number };
+      try { answer = await options.relay.ack('device-' + device.id, request.data.through); } catch { throw new HttpError(503); }
+      return answer.status === 200 ? send(res, 200, { acked: request.data.through }) : relayRefusal(answer.status);
     }
     const status = /^GET \/v1\/publications\/([a-z][a-z0-9-]{0,39})$/.exec(route);
     if (status) {

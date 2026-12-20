@@ -117,6 +117,12 @@ describe('relay config', () => {
     expect(relayConfig.safeParse({ ...config, consumers: [...config.consumers, ...config.consumers] }).success).toBe(false);
     expect(relayConfig.safeParse({ ...config, sources: [...config.sources, ...config.sources] }).success).toBe(false);
   });
+  it('lets only the team core broker pulls for devices (S5-15)', () => {
+    expect(relayConfig.safeParse({ ...config, consumers: [{ ...config.consumers[0], broker: true }] }).success).toBe(true);
+    const device = 'device-' + id();
+    expect(relayConfig.safeParse({ ...config, consumers: [{ consumer: device, token: '${secret:relay-device}', broker: true }] }).success).toBe(false);
+    expect(relayConfig.safeParse({ ...config, consumers: [{ ...config.consumers[0], broker: false }] }).success).toBe(false);
+  });
 });
 
 describe('agent host protocol', () => {
@@ -167,6 +173,12 @@ describe('agent host protocol', () => {
     expect(teamServerConfig.safeParse({ ...core, agentHosts: [...core.agentHosts, ...core.agentHosts] }).success).toBe(false);
     expect(teamServerConfig.safeParse({ ...core, agentHosts: [{ ...core.agentHosts[0], origin: 'http://agent-host:8790/v1' }] }).success).toBe(false);
     expect(teamServerConfig.safeParse({ ...core, bridge: { ...core.bridge, token: 'plain' } }).success).toBe(false);
+    // S5-15: the core reaches the relay over TLS only, with a token reference.
+    const relay = { origin: 'https://relay:8787', ca: '/run/flow-secrets/relay-ca.crt', token: '${secret:relay-core}' };
+    expect(teamServerConfig.safeParse({ ...core, relay }).success).toBe(true);
+    expect(teamServerConfig.safeParse({ ...core, relay: { ...relay, origin: 'http://relay:8787' } }).success).toBe(false);
+    expect(teamServerConfig.safeParse({ ...core, relay: { ...relay, origin: 'https://relay:8787/v1' } }).success).toBe(false);
+    expect(teamServerConfig.safeParse({ ...core, relay: { ...relay, token: 'plain-relay-token' } }).success).toBe(false);
   });
 });
 
@@ -229,6 +241,13 @@ describe('desktop transport to the team core (S5-09)', () => {
     expect(teamWorkerRequest.safeParse({ type: 'team.me', ...base, server: 'http://127.0.0.1:8788/' }).success).toBe(false);
     expect(teamWorkerRequest.safeParse({ type: 'team.inbox', ...base, after: 0, waitSeconds: 30 }).success).toBe(false);
     expect(teamWorkerRequest.safeParse({ type: 'team.publication', ...base, workflowId: '../etc' }).success).toBe(false);
+    // S5-15: relay events through the core name no consumer and no relay token: the device token decides.
+    const pull = { protocol: 1, after: 0, limit: 50, waitSeconds: 25 };
+    expect(teamWorkerRequest.safeParse({ type: 'team.relay.pull', ...base, pull }).success).toBe(true);
+    expect(teamWorkerRequest.safeParse({ type: 'team.relay.pull', ...base, pull: { ...pull, consumer: 'team-core' } }).success).toBe(false);
+    expect(teamWorkerRequest.safeParse({ type: 'team.relay.pull', ...base, pull: { ...pull, waitSeconds: 30 } }).success).toBe(false);
+    expect(teamWorkerRequest.safeParse({ type: 'team.relay.ack', ...base, ack: { protocol: 1, through: 0 } }).success).toBe(false);
+    expect(teamWorkerRequest.safeParse({ type: 'team.relay.ack', ...base, ack: { protocol: 1, through: 3 } }).success).toBe(true);
     const anonymous = { id: base.id, server: base.server, ca };
     expect(teamWorkerRequest.safeParse({ type: 'team.enroll', ...anonymous, enroll: { protocol: 1, code: 'ABCD-EFGH-JKMN-PQRS',
       device: 'MacBook', platform: 'darwin', appVersion: '0.5.0' } }).success).toBe(true);

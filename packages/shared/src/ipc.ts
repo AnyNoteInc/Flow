@@ -452,6 +452,8 @@ export const requests = {
   'team.enroll': { args: z.tuple([teamEnrollInput]), result: deploymentView },
   'team.mode': { args: z.tuple([deploymentMode]), result: deploymentView },
   'team.forget': { args: none, result: deploymentView },
+  /** Relay events for personal workflows through the team core (S5-15). */
+  'team.relayEvents': { args: z.tuple([z.boolean()]), result: deploymentView },
   'team.cards': { args: none, result: z.array(teamInboxItem).max(500) },
   'team.decide': { args: z.tuple([teamDecision]), result: teamDecisionResult },
   /** The team server's slots and runs (S5-10); null outside team mode or before the first answer. */

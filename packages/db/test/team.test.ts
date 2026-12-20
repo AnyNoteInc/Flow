@@ -79,7 +79,7 @@ it('binds a dispatched run to the first execution that reports for it', () => {
   store.addRun({ runId, workflowId: 'team-agent', revision: 1, engineId: 'n8n-1' });
   expect(() => store.addRun({ runId, workflowId: 'team-agent', revision: 1, engineId: 'n8n-1' })).toThrow();
   expect(() => store.addRun({ runId: 'a6b7c8d9-0000-4000-8000-000000000000', workflowId: 'missing', revision: 1, engineId: 'x' })).toThrow();
-  expect(store.run(runId)).toEqual({ runId, workflowId: 'team-agent', revision: 1, engineId: 'n8n-1', executionId: null, status: 'started', phase: 'running', createdAt: clock });
+  expect(store.run(runId)).toEqual({ runId, workflowId: 'team-agent', revision: 1, engineId: 'n8n-1', executionId: null, status: 'started', phase: 'running', createdAt: clock, input: null });
   expect(store.bindRun(runId, '41')).toBe(true);
   expect(store.bindRun(runId, '41')).toBe(true);
   expect(store.bindRun(runId, '42')).toBe(false);
@@ -103,6 +103,35 @@ it('binds a dispatched run to the first execution that reports for it', () => {
   clock += 8 * 86_400_000;
   expect(store.pruneRuns(7 * 86_400_000)).toBe(2);
   expect(store.run(runId)).toBeUndefined();
+});
+
+it('starts a trigger at most once unless its run never reached the engine', () => {
+  const { device } = store.enroll(store.issueCode(user, 24), 'Desk')!;
+  const graph = { ...summaryGraph('team-hook', 'billing', 'billing'), deployment: 'team' as const };
+  const card = { id: '0b0f6c4e-2a7e-4f43-8f5e-7f3f0c9d1a24', digest: 'b'.repeat(64) };
+  store.savePublication({ version: { revision: 1, digest: 'a'.repeat(64), graph }, card, action: 'publish', stage: 'applied',
+    engineId: 'n8n-1', deviceId: device.id, owner: user.id });
+  expect(store.appliedAt('team-hook')).toBe(clock);
+  expect(store.appliedAt('missing')).toBeUndefined();
+  const key = 'relay:7:team-hook';
+  expect(store.triggered(key)).toBe(false);
+  const first = 'c1d2e3f4-0000-4000-8000-000000000001';
+  // Recorded, but the core fell before the run row: the trigger may start again.
+  store.recordTrigger(key, 'team-hook', first);
+  expect(store.triggered(key)).toBe(false);
+  store.addRun({ runId: first, workflowId: 'team-hook', revision: 1, engineId: 'n8n-1', input: 'sentry · issue · billing' });
+  expect(store.triggered(key)).toBe(true);
+  expect(store.run(first)?.input).toBe('sentry · issue · billing');
+  store.failRun(first);
+  expect(store.triggered(key)).toBe(false);
+  const second = 'c1d2e3f4-0000-4000-8000-000000000002';
+  store.recordTrigger(key, 'team-hook', second);
+  store.addRun({ runId: second, workflowId: 'team-hook', revision: 1, engineId: 'n8n-1' });
+  expect(store.bindRun(second, '9')).toBe(true);
+  expect(store.triggered(key)).toBe(true);
+  clock += 8 * 86_400_000;
+  store.pruneRuns(7 * 86_400_000);
+  expect(store.triggered(key)).toBe(false);
 });
 
 it('keeps team cards behind one cursor and accepts one decision of the owner on the shown version', () => {

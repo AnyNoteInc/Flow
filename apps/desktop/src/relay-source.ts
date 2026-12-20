@@ -3,11 +3,18 @@ import type { SessionLogger } from '@flow/logging';
 import { relayConsumer, relayEndpoint, relayToken, type RelayTarget, type RelayWorkerRequest, type RelayWorkerResponse, type RoutedEvent } from '@flow/shared';
 
 type Target = Omit<RelayTarget, 'token'> & { token: string };
+/** Pull and acknowledge for one subscription; undefined when the worker is unavailable. */
+export interface RelayFeed {
+  pull(after: number, limit: number, waitSeconds: number): Promise<RelayWorkerResponse | undefined>;
+  ack(through: number): Promise<RelayWorkerResponse | undefined>;
+}
 interface Options {
   /** The current relay subscription with the token already read from the keychain, or none. */
-  target: () => Promise<Target | undefined>;
+  target?: () => Promise<Target | undefined>;
   /** Sends one request through the connectors process; undefined when the worker is unavailable. */
-  transport: (request: RelayWorkerRequest) => Promise<RelayWorkerResponse | undefined>;
+  transport?: (request: RelayWorkerRequest) => Promise<RelayWorkerResponse | undefined>;
+  /** Instead of target and transport: a subscription the team core brokers for this device (S5-15). */
+  feed?: () => Promise<RelayFeed | undefined>;
   validate: (event: RoutedEvent) => void;
   /** Durable and idempotent: the routing store deduplicates by event key in one transaction. */
   accept: (event: RoutedEvent) => unknown;
@@ -45,24 +52,37 @@ export function relaySource(options: Options) {
     if (online !== value) { online = value; options.status(value); }
   }
 
+  /** The subscription to pull from now: none is idle, a misconfigured one is reported once. */
+  async function connect(): Promise<RelayFeed | 'idle' | 'invalid'> {
+    if (options.feed) return await options.feed().catch(() => undefined) ?? 'idle';
+    const target = await options.target?.().catch(() => undefined);
+    if (!target || !options.transport) return 'idle';
+    if (!usable(target)) return 'invalid';
+    const send = options.transport;
+    const base = { endpoint: target.endpoint, consumer: target.consumer, token: target.token };
+    return {
+      pull: (after, limit, waitSeconds) => send({ type: 'relay.pull', id: randomUUID(), ...base, after, limit, waitSeconds }),
+      ack: through => send({ type: 'relay.ack', id: randomUUID(), ...base, through }),
+    };
+  }
+
   async function loop(signal: AbortSignal) {
     // The server keeps the acknowledged cursor; a fresh loop starts from there.
     let after = 0;
     let delay = 2_000;
     const backoff = async (max = 60_000) => { await wait(delay, signal); delay = Math.min(delay * 2, max); };
     while (!signal.aborted) {
-      const target = await options.target().catch(() => undefined);
+      const feed = await connect();
       if (signal.aborted) return;
       // No subscription is not an outage: the source simply stays idle.
-      if (!target) return;
-      if (!usable(target)) {
+      if (feed === 'idle') return;
+      if (feed === 'invalid') {
         options.logs.log('warn', 'relay.target.invalid', 'Подписка на relay настроена неверно', { source: 'connectors' });
         report(false);
         return;
       }
-      const base = { endpoint: target.endpoint, consumer: target.consumer, token: target.token };
       const started = Date.now();
-      const answer = await options.transport({ type: 'relay.pull', id: randomUUID(), ...base, after, limit: pageSize, waitSeconds: longPoll });
+      const answer = await feed.pull(after, pageSize, longPoll);
       if (signal.aborted) return;
       if (!answer || answer.type !== 'relay.page') {
         report(false);
@@ -90,7 +110,7 @@ export function relaySource(options: Options) {
       }
       if (through) {
         after = through;
-        const acked = await options.transport({ type: 'relay.ack', id: randomUUID(), ...base, through });
+        const acked = await feed.ack(through);
         if (signal.aborted) return;
         // An unacknowledged page is pulled again after a restart and deduplicated by routing.
         if (acked?.type !== 'relay.acked') options.logs.log('warn', 'relay.ack.failed', 'Не удалось подтвердить события relay', { source: 'connectors' });

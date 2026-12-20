@@ -6,7 +6,7 @@
     { "source": "gitlab", "scheme": "token", "secret": "${secret:relay-gitlab}", "maxBytes": 262144, "projects": { "payments/billing": "billing" } },
     { "source": "jira", "scheme": "hmac-sha256", "secret": "${secret:relay-jira}", "maxBytes": 262144 }
   ],
-  "consumers": [{ "consumer": "team-core", "token": "${secret:relay-core}" }],
+  "consumers": [{ "consumer": "team-core", "token": "${secret:relay-core}", "broker": true }],
   "retentionDays": 14,
   "hooksPerMinute": 120
 }

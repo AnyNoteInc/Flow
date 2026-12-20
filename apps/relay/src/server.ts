@@ -82,12 +82,12 @@ export async function startRelay(options: Options) {
     options.protect?.(secret);
     sources.set(source.source, { config: source, secret });
   }
-  const tokens: { consumer: string; digest: Buffer }[] = [];
-  for (const { consumer, token } of config.consumers) {
+  const tokens: { consumer: string; digest: Buffer; broker: boolean }[] = [];
+  for (const { consumer, token, broker } of config.consumers) {
     const value = await options.secrets.resolve(token);
     if (value.length < minimumSecret) throw new Error('Consumer token is too short');
     options.protect?.(value);
-    tokens.push({ consumer, digest: digest(value) });
+    tokens.push({ consumer, digest: digest(value), broker: broker === true });
   }
   const tls = config.tls && { cert: await readFile(config.tls.cert), key: await privateKey(config.tls.key) };
 
@@ -106,10 +106,20 @@ export async function startRelay(options: Options) {
     if (!match) throw new HttpError(401);
     const given = digest(match[1]!);
     // Compare with every token so the time does not depend on which consumer matched.
-    let found: string | undefined;
-    for (const item of tokens) if (timingSafeEqual(item.digest, given)) found = item.consumer;
+    let found: (typeof tokens)[number] | undefined;
+    for (const item of tokens) if (timingSafeEqual(item.digest, given)) found = item;
     if (!found) throw new HttpError(401);
     return found;
+  }
+  /**
+   * The consumer a request may act as: its own, or for the brokering team core any device it
+   * names (S5-15). The core has checked the device; the relay keeps one cursor per device.
+   */
+  function actingAs(token: (typeof tokens)[number], requested: string) {
+    if (requested === token.consumer) return requested;
+    if (!token.broker || !requested.startsWith('device-')) throw new HttpError(403);
+    try { queue.subscribe(requested); } catch { throw new HttpError(429); }
+    return requested;
   }
 
   const waiters = new Set<() => void>();
@@ -161,10 +171,10 @@ export async function startRelay(options: Options) {
   }
 
   async function pull(req: IncomingMessage, res: ServerResponse) {
-    const consumer = authenticate(req);
+    const token = authenticate(req);
     const request = relayPullRequest.safeParse(json(await readBody(req, apiLimit)));
     if (!request.success) throw new HttpError(400);
-    if (request.data.consumer !== consumer) throw new HttpError(403);
+    const consumer = actingAs(token, request.data.consumer);
     if ((pulls.get(consumer) ?? 0) >= pullsPerConsumer) throw new HttpError(429);
     pulls.set(consumer, (pulls.get(consumer) ?? 0) + 1);
     try { await poll(res, consumer, request.data); }
@@ -194,10 +204,10 @@ export async function startRelay(options: Options) {
   }
 
   async function ack(req: IncomingMessage, res: ServerResponse) {
-    const consumer = authenticate(req);
+    const token = authenticate(req);
     const request = relayAck.safeParse(json(await readBody(req, apiLimit)));
     if (!request.success) throw new HttpError(400);
-    if (request.data.consumer !== consumer) throw new HttpError(403);
+    const consumer = actingAs(token, request.data.consumer);
     if (request.data.through > queue.latest()) throw new HttpError(409);
     send(res, 200, { protocol: teamProtocolVersion, acked: queue.ack(consumer, request.data.through) });
   }

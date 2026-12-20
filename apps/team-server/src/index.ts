@@ -8,6 +8,7 @@ import { teamServerConfig, type TeamServerConfig } from '@flow/shared';
 import { agentPool } from './agents.js';
 import { startNodeBridge } from './bridge.js';
 import { publications } from './publications.js';
+import { relayClient, relayTransport, teamTriggers } from './relay.js';
 import { runRetentionMs, teamRuns } from './runs.js';
 import { teamInbox } from './inbox.js';
 import { teamOverviews } from './overview.js';
@@ -24,6 +25,7 @@ export { teamInbox, type TeamInboxService } from './inbox.js';
 export { sealer } from './seal.js';
 export { teamOverviews, type TeamOverviews } from './overview.js';
 export { supportArchive, secretRefs } from './support.js';
+export { relayClient, relayTransport, teamTriggers, eventSummary, dueSlot, type RelayClient, type TeamTriggers } from './relay.js';
 
 export const serverVersion = '0.1.0';
 const required = (env: NodeJS.ProcessEnv, name: string) => {
@@ -81,7 +83,14 @@ async function connect(env: NodeJS.ProcessEnv, config: TeamServerConfig, store: 
   const bridgeToken = config.bridge && await secrets.resolve(config.bridge.token);
   if (bridgeToken !== undefined && bridgeToken.length < 32) throw new Error('The node bridge token is too short');
   if (bridgeToken) protect(bridgeToken);
-  return { api, runs, bridgeToken, inbox, overview };
+  let relay;
+  if (config.relay) {
+    const token = await secrets.resolve(config.relay.token);
+    protect(token);
+    const ca = config.relay.ca ? await readFile(config.relay.ca) : undefined;
+    relay = relayClient(relayTransport({ origin: config.relay.origin, token, ca }));
+  }
+  return { api, runs, bridgeToken, inbox, overview, relay };
 }
 
 /**
@@ -96,8 +105,9 @@ export async function main(env = process.env) {
   let server;
   let bridge: Awaited<ReturnType<typeof startNodeBridge>> | undefined;
   let resumer: NodeJS.Timeout | undefined;
+  let triggers: ReturnType<typeof teamTriggers> | undefined;
   try {
-    const { api, runs, bridgeToken, inbox, overview } = await connect(env, config, store, logger, value => redactor.protect(value));
+    const { api, runs, bridgeToken, inbox, overview, relay } = await connect(env, config, store, logger, value => redactor.protect(value));
     const recovered = store.recover();
     const lost = store.recoverSteps();
     if (lost) logger.log('warn', 'team.run.interrupted', 'Шаги, прерванные перезапуском ядра: их прогоны помечены прерванными', { source: 'team-server', data: { count: lost } });
@@ -105,7 +115,8 @@ export async function main(env = process.env) {
     // Runs recorded but never bound before a crash cannot start any more (S5-10).
     store.abandonRuns(0);
     if (recovered) logger.log('warn', 'team.publish.interrupted', 'Незавершённые публикации помечены как неудачные', { source: 'team-server', data: { count: recovered } });
-    server = await startTeamServer({ config, store, logger, version: serverVersion, inbox, overview, publications: publications({ store, engine: n8nEngine(api), home }) });
+    server = await startTeamServer({ config, store, logger, version: serverVersion, inbox, overview, relay,
+      publications: publications({ store, engine: n8nEngine(api), home }) });
     // Decisions whose resume did not reach n8n (a restart, n8n busy) are retried until confirmed.
     // Open runs follow n8n, so desktops see them end (S5-10).
     void runs.refresh().catch(() => undefined);
@@ -116,19 +127,24 @@ export async function main(env = process.env) {
     resumer.unref();
     if (inbox) void inbox.resume();
     if (config.bridge && bridgeToken) bridge = await startNodeBridge({ host: config.bridge.host, port: config.bridge.port, token: bridgeToken, runs, logger });
+    // Relay events and schedules start team workflows while every desktop is closed (S5-15).
+    triggers = teamTriggers({ store, logger, relay, dispatch: (workflowId, start) => runs.dispatch(workflowId, start) });
+    triggers.start();
   } catch (error) {
+    await triggers?.close();
     await server?.close();
     store.close();
     await logger.close();
     throw error;
   }
   logger.log('info', 'team.ready', 'Сервер команды принимает запросы', { source: 'team-server',
-    data: { port: server.port, bridge: bridge?.port ?? null, agentHosts: config.agentHosts?.length ?? 0 } });
+    data: { port: server.port, bridge: bridge?.port ?? null, agentHosts: config.agentHosts?.length ?? 0, relay: !!config.relay } });
   let stopping = false;
   const stop = async () => {
     if (stopping) return;
     stopping = true;
     clearInterval(resumer);
+    await triggers?.close();
     await bridge?.close();
     await server.close();
     store.close();

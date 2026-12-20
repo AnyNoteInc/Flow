@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import type { Storage } from '@flow/db';
 import type { SessionLogger } from '@flow/logging';
 import {
-  deploymentView, teamCa, teamEnrollInput, teamEnrollResponse, teamMe, teamOverview, teamProtocolVersion, teamPublicationResult, teamPublicationState,
-  type DeploymentMode, type DeploymentView, type TeamDecision, type TeamDecisionResult, type TeamEnrollInput, type TeamOverview, type TeamStatus,
-  type TeamWorkerRequest, type TeamWorkerResponse,
+  deploymentView, relayPage, teamCa, teamEnrollInput, teamEnrollResponse, teamMe, teamOverview, teamProtocolVersion, teamPublicationResult,
+  teamPublicationState, type DeploymentMode, type DeploymentView, type RelayWorkerResponse, type TeamDecision, type TeamDecisionResult,
+  type TeamEnrollInput, type TeamOverview, type TeamStatus, type TeamWorkerRequest, type TeamWorkerResponse,
 } from '@flow/shared';
 import type { TeamPublisher } from './deployments';
 import { teamInbox, type TeamInboxFailure, type TeamInboxTransport } from './team-inbox';
@@ -17,7 +17,20 @@ const tokenRef = '${secret:' + tokenName + '}';
 type Problem = DeploymentView['problem'];
 type Call = { type: 'team.me' } | { type: 'team.publish'; publication: Extract<TeamWorkerRequest, { type: 'team.publish' }>['publication'] }
   | { type: 'team.publication'; workflowId: string } | { type: 'team.inbox'; after: number; waitSeconds: number }
-  | { type: 'team.decide'; decision: TeamDecision } | { type: 'team.runs' };
+  | { type: 'team.decide'; decision: TeamDecision } | { type: 'team.runs' }
+  | { type: 'team.relay.pull'; pull: Extract<TeamWorkerRequest, { type: 'team.relay.pull' }>['pull'] }
+  | { type: 'team.relay.ack'; ack: Extract<TeamWorkerRequest, { type: 'team.relay.ack' }>['ack'] };
+/** Relay events pulled through the team core (S5-15), answered as the relay source expects them. */
+export interface RelayFeed {
+  pull(after: number, limit: number, waitSeconds: number): Promise<RelayWorkerResponse | undefined>;
+  ack(through: number): Promise<RelayWorkerResponse | undefined>;
+}
+function relayReason(status: number): Extract<RelayWorkerResponse, { type: 'relay.error' }>['reason'] {
+  if (status === 401 || status === 403) return 'unauthorized';
+  if (status === 409) return 'cursor';
+  if (status === 429 || status === 503) return 'busy';
+  return status >= 500 ? 'unreachable' : 'invalid';
+}
 
 export interface TeamModeOptions {
   db: Pick<Storage, 'team' | 'teamCards'>;
@@ -34,6 +47,8 @@ export interface TeamModeOptions {
   runs?: () => void;
   /** The publisher became available or went away: team workflows may be applied again. */
   reachable?: () => void;
+  /** The relay subscription through the core may have changed: the relay source starts again (S5-15). */
+  relay?: () => void;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
   now?: () => number;
 }
@@ -99,7 +114,8 @@ export function teamMode(options: TeamModeOptions) {
   }
   function view(): DeploymentView {
     const settings = db.team.get();
-    return deploymentView.parse({ mode: settings.mode, server: settings.server, enrolled: !!settings.device, status, problem });
+    return deploymentView.parse({ mode: settings.mode, server: settings.server, enrolled: !!settings.device, status, problem,
+      relayEvents: !!settings.relayEvents });
   }
   function report(next: TeamStatus) {
     const before = status.state;
@@ -238,6 +254,7 @@ export function teamMode(options: TeamModeOptions) {
     status = db.team.get().mode === 'solo' ? solo : offline('connecting');
     options.changed(view());
     options.reachable?.();
+    options.relay?.();
     start();
   }
 
@@ -305,6 +322,44 @@ export function teamMode(options: TeamModeOptions) {
       logs.log('info', 'team.forgotten', 'Устройство отключено от сервера команды', { source: 'team' });
       restart();
       return view();
+    },
+    /** Relay events for personal workflows through the team core; the device token is the only key. */
+    setRelayEvents(enabled: boolean) {
+      const current = db.team.get();
+      if (enabled && !current.device) throw new Error('Not enrolled');
+      if (!!current.relayEvents !== enabled) {
+        db.team.set({ ...current, relayEvents: enabled }, 'team.relay');
+        logs.log('info', 'team.relay', enabled ? 'События relay для личных процессов включены' : 'События relay для личных процессов выключены', { source: 'team' });
+        options.relay?.();
+      }
+      return view();
+    },
+    /** The relay feed through the core, only in team mode with an enrolled device that asked for it. */
+    relayFeed(): RelayFeed | undefined {
+      const settings = db.team.get();
+      if (settings.mode !== 'team' || !settings.device || !settings.relayEvents) return undefined;
+      const unreachable = (): RelayWorkerResponse => ({ type: 'relay.error', id: randomUUID(), reason: 'unreachable' });
+      const refused = (answer: TeamWorkerResponse | undefined): RelayWorkerResponse | undefined =>
+        !answer || answer.type === 'team.error' ? unreachable() : answer.status === 200 ? undefined
+          : { type: 'relay.error', id: answer.id, reason: relayReason(answer.status) };
+      return {
+        async pull(after, limit, waitSeconds) {
+          const answer = await call({ type: 'team.relay.pull', pull: { protocol: teamProtocolVersion, after, limit, waitSeconds } });
+          if (answer?.type === 'team.reply' && answer.status === 401) void check();
+          const refusal = refused(answer);
+          if (refusal || answer?.type !== 'team.reply') return refusal;
+          const page = relayPage.safeParse(answer.body);
+          return page.success ? { type: 'relay.page', id: answer.id, page: page.data } : { type: 'relay.error', id: answer.id, reason: 'invalid' };
+        },
+        async ack(through) {
+          const answer = await call({ type: 'team.relay.ack', ack: { protocol: teamProtocolVersion, through } });
+          const refusal = refused(answer);
+          if (refusal || answer?.type !== 'team.reply') return refusal;
+          const acked = (answer.body as { acked?: unknown } | null)?.acked;
+          return typeof acked === 'number' && Number.isSafeInteger(acked) && acked >= 0
+            ? { type: 'relay.acked', id: answer.id, acked } : { type: 'relay.error', id: answer.id, reason: 'invalid' };
+        },
+      };
     },
     cards() {
       const device = db.team.get().device;
