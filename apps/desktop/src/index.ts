@@ -13,11 +13,13 @@ import { teamPackages, type TeamPackages } from './team-packages';
 import { processMemories } from './process-memory';
 import { localProject, toolRules } from './access';
 import { preferences, systemPreferences } from './preferences';
+import { menuBar } from './menu-bar';
+import { loginItem } from './login-item';
 import { defaultPolicy, toolAuthority } from '@flow/mcp';
 import { lstat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { join, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, protocol, safeStorage, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, safeStorage, session, shell, Tray } from 'electron';
 import { createConfigService, smokeHome } from '@flow/config';
 import { supportArchive } from './support';
 import { localNetwork } from '@flow/integrations';
@@ -109,8 +111,40 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   let pendingBackup: Promise<void> | undefined;
 
   const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
-  const system = systemPreferences(replay, kind => publish('settings.notice', kind));
+  // S6-04: the menu bar icon and the login item. The icon is real in the test profile too; the
+  // login item changes the system only in a packaged build outside it.
+  const bar = menuBar({
+    createTray: () => {
+      const tray = new Tray(nativeImage.createFromPath(join(__dirname, 'tray', 'flowTemplate.png')));
+      logs.log('info', 'tray.shown', 'Значок «Потока» в строке меню включён');
+      return tray;
+    },
+    buildMenu: items => Menu.buildFromTemplate(items),
+    dock: process.platform === 'darwin' ? app.dock : undefined,
+    windowOpen: () => mainWindow !== undefined,
+    open: () => {
+      if (!mainWindow) openWindow();
+      else { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
+    },
+    quit: () => app.quit(),
+    status: () => {
+      try {
+        return { running: storage?.runs.overview().totals.running ?? 0, pending: storage?.inbox.list({ status: 'pending' }).length ?? 0 };
+      } catch { return { running: 0, pending: 0 }; }
+    },
+  });
+  let barRefresh: NodeJS.Timeout | undefined;
+  const refreshBar = () => {
+    barRefresh ??= setTimeout(() => { barRefresh = undefined; bar.refresh(); }, 300);
+    barRefresh.unref();
+  };
+  const system = systemPreferences(replay, kind => publish('settings.notice', kind), {
+    tray: on => bar.configure(on),
+    login: loginItem({ platform: process.platform, real: app.isPackaged && !replay,
+      set: settings => app.setLoginItemSettings(settings), get: options => app.getLoginItemSettings(options) }),
+  });
   function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
+    if (['runs.changed', 'inbox.changed', 'inbox.new', 'inbox.publication', 'inbox.command'].includes(channel)) refreshBar();
     if (channel === 'settings.accessChanged') agent?.accessChanged();
     if (channel === 'agent.screen') activity?.screen(payload as FlowEvents['agent.screen']);
     if (['runs.changed', 'run.step', 'runs.capacity', 'settings.changed', 'settings.accessChanged', 'schedules.changed',
@@ -198,6 +232,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   const shutdown = protectQuit(async () => {
     await starting?.catch(() => {});
     clearInterval(dailyBackup);
+    clearTimeout(barRefresh);
+    bar.close();
     external?.close();
     servers?.close();
     await upkeep?.drain();
@@ -212,8 +248,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     upkeep?.finish();
   }, () => app.quit(), reportShutdownFailure);
   app.on('before-quit', shutdown.beforeQuit);
+  // macOS keeps the app after its window closes, as every Mac app does; elsewhere only the menu bar icon does.
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    if (process.platform !== 'darwin' && !bar.keepsRunning()) app.quit();
   });
 
   function createHandlers(db: Storage, revokeTools: () => void): Handlers {
@@ -231,7 +268,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       'logs.exportForSupport': session => supportArchive(home, logs, session,db),
       'settings.get': group => db.getSettings(group),
       'settings.set': async (...args) => {
-        if (!replay && (args[0] === 'data' && (args[1].workspace || args[1].runRetentionDays) || args[0] === 'watches' || (args[0] === 'general' && (args[1].tray !== undefined || args[1].launchAtLogin !== undefined)) ||
+        if (!replay && (args[0] === 'data' && (args[1].workspace || args[1].runRetentionDays) || args[0] === 'watches' ||
             (args[0] === 'codex' && args[1].presets))) throw new Error('Test profile required');
         if (args[0] === 'data' && args[1].workspace) await prepareWorkspace(home, args[1].workspace);
         if (args[0] === 'memory' && agent) await agent.saveMemory(args[1], () => db.setSettings(...args));
@@ -290,15 +327,22 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     window.once('closed', () => {
       mainWindow = undefined;
       processes?.screenClosed();
+      bar.windowChanged();
     });
+    bar.windowChanged();
     window.once('ready-to-show', () => {
       if (shutdown.exiting()) return;
       window.show();
       logs.log('info', 'window.ready', 'Главное окно открыто');
     });
     void window.loadURL(uiUrl).catch(() => {
-      console.error('Не удалось открыть интерфейс «Потока». Проверьте сборку.');
-      app.quit();
+      // Closing the window while it loads fails the load too (ERR_FAILED), a moment before the
+      // window is gone. Only a window that is still there means the interface itself is broken.
+      setTimeout(() => {
+        if (window.isDestroyed() || shutdown.exiting()) return;
+        console.error('Не удалось открыть интерфейс «Потока». Проверьте сборку.');
+        app.quit();
+      }, 1000);
     });
   }
 

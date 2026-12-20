@@ -2,7 +2,7 @@ import { localProject } from './access';
 import { settingsDirectory, writeGroupExport } from '@flow/config';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
-import { sourceKind, internalTool, toolRole, type NoticeKind, type PreviewResult, type SettingsGroup, type SettingsValues,
+import { sourceKind, internalTool, toolRole, type LoginItemState, type NoticeKind, type PreviewResult, type SettingsGroup, type SettingsValues,
   type SystemPreview, type SystemSettings } from '@flow/shared';
 import type { Handlers } from './gateway';
 
@@ -10,12 +10,30 @@ type Toggle = 'notifications' | 'launchAtLogin' | 'tray';
 type Switches = Required<Pick<SettingsValues, Toggle>>;
 type Versions = Pick<SystemSettings, 'codex' | 'n8n' | 'node'>;
 
-export function systemPreferences(simulated: boolean, deliver: (kind: NoticeKind) => void) {
+/** S6-04: what the general switches change outside the window. */
+export interface SystemHooks {
+  tray(on: boolean): void;
+  login: { apply(on: boolean): LoginItemState; state(): LoginItemState };
+}
+
+export function systemPreferences(simulated: boolean, deliver: (kind: NoticeKind) => void, hooks?: SystemHooks) {
   let current: Switches = { notifications: true, launchAtLogin: false, tray: false };
+  let applied: boolean | undefined;
+  let login: LoginItemState = 'unavailable';
   function apply(settings: SettingsValues) {
     current = { notifications: settings.notifications ?? true, launchAtLogin: settings.launchAtLogin ?? false,
       tray: settings.tray ?? false };
+    if (!hooks) return;
+    hooks.tray(current.tray);
+    if (applied === current.launchAtLogin) return;
+    const first = applied === undefined;
+    applied = current.launchAtLogin;
+    // At start an item that is already off is left alone: removing a missing item is not a change.
+    const present = ['enabled', 'approval'].includes(hooks.login.state());
+    login = first && !current.launchAtLogin && !present ? hooks.login.state() : hooks.login.apply(current.launchAtLogin);
   }
+  // The user may approve or remove the item in System Settings meanwhile.
+  const loginState = () => hooks && login !== 'failed' ? hooks.login.state() : login;
   function notify(kind: NoticeKind) {
     if (current.notifications) deliver(kind);
     return current.notifications;
@@ -28,7 +46,8 @@ export function systemPreferences(simulated: boolean, deliver: (kind: NoticeKind
       case 'close': return current.tray ? 'tray' : 'quit';
     }
   }
-  return { simulated, apply, notify, preview, status: (versions: Versions) => ({ ...versions, simulated, ...current }) };
+  return { simulated, apply, notify, preview,
+    status: (versions: Versions): SystemSettings => ({ ...versions, simulated, ...current, loginItem: loginState() }) };
 }
 
 export function groupFields(db: Storage, group: SettingsGroup) {

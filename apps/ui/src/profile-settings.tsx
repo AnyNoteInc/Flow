@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '@flow/design-system'
 import {
   agentRoles, defaultPresets, instructionPresets, shortcutDefaults, shortcutKeys,
-  type AgentRole, type AuthStatus, type FlowApi, type PreviewResult, type RequestArgs, type RolePreset,
+  type AgentRole, type AuthStatus, type FlowApi, type LoginItemState, type PreviewResult, type RequestArgs, type RolePreset,
   type SettingsValues, type SystemPreview, type SystemSettings,
 } from '@flow/shared'
 import { roleNames } from './setting-groups'
@@ -26,6 +26,14 @@ export function Switch({ label, hint, checked, disabled, onChange }: {
   </label>
 }
 
+// S6-04: what the system did with the login item, in the switch's hint.
+const loginHints: Record<LoginItemState, string> = {
+  enabled: 'Открывать «Поток» при входе в систему.',
+  approval: 'Разрешите «Поток» в Системные настройки → Основные → Объекты входа.',
+  off: 'Открывать «Поток» при входе в систему.',
+  failed: 'Система не включила автозапуск. Попробуйте ещё раз или добавьте «Поток» в объекты входа вручную.',
+  unavailable: 'Открывать «Поток» при входе в систему. В этой сборке автозапуск не меняет настройки компьютера.',
+}
 const previews: Record<PreviewResult, string> = {
   notify: 'Тестовое уведомление доставлено', start: 'Поток откроется после входа', tray: 'Поток продолжит работу в трее',
   quit: 'Приложение завершит работу', none: 'Действие отключено',
@@ -69,19 +77,19 @@ export function GeneralSettings({ value, busy, change, system, api }: SettingPro
     <h3>Уведомления и запуск</h3>
     <Switch label="Уведомления" hint="Показывать в окне новые решения и события наблюдений." disabled={busy}
       checked={value.notifications} onChange={notifications => void change('general', { notifications })} />
-    <Switch label="Автозапуск" hint="Открывать «Поток» при входе в систему." disabled={!os || busy}
+    <Switch label="Автозапуск" hint={loginHints[system?.loginItem ?? 'unavailable']} disabled={busy}
       checked={value.launchAtLogin} onChange={launchAtLogin => void change('general', { launchAtLogin })} />
-    <Switch label="Работать из трея" hint="При закрытии окна оставить процессы в работе." disabled={!os || busy}
+    <Switch label="Работать из трея" hint="Значок в строке меню. При закрытом окне процессы продолжают работать, а «Поток» не занимает место в Dock." disabled={busy}
       checked={value.tray} onChange={tray => void change('general', { tray })} />
     <div className="preference-note">
       {os ? <>
-        <p>В тестовом профиле запуск и трей имитируются. Настройки компьютера сохранятся без изменений.</p>
+        <p>В тестовом профиле автозапуск имитируется: настройки входа в систему не меняются. Значок в строке меню настоящий.</p>
         <div className="preference-actions">
           {([['notification', 'Уведомление'], ['startup', 'Вход в систему'], ['close', 'Закрытие окна']] as const).map(([id, text]) =>
             <Button key={id} variant="tonal" disabled={busy} onClick={() => void preview(id)}>{text}</Button>)}
         </div>
         {result && <p role="status">{result}</p>}
-      </> : 'Автозапуск и работа из трея доступны для проверки в тестовом профиле.'}
+      </> : 'Выход из «Потока» через значок в строке меню или ⌘Q останавливает все процессы.'}
     </div>
   </>
 }

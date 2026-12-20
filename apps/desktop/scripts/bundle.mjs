@@ -80,6 +80,7 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
   });
   await Promise.all([
     cp('../ui/dist', join(outdir, 'ui'), { recursive: true }),
+    cp('resources/tray', join(outdir, 'tray'), { recursive: true }),
     cp('../../packages/db/migrations', join(outdir, 'migrations'), { recursive: true }),
     ...recordings.map(({ data, output }) => data && writeFile(join(outdir, output), data)),
   ]);
