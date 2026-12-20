@@ -19,14 +19,15 @@
   },
   "dependencies": {
     "@flow/shared": "workspace:*",
+    "sax": "1.8.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@flow/tsconfig": "workspace:*",
     "@flow/eslint-config": "workspace:*",
-    "typescript": "6.0.3",
+    "@flow/tsconfig": "workspace:*",
+    "@types/node": "24.19.5",
     "eslint": "10.17.0",
-    "vitest": "5.1.2",
-    "@types/node": "24.19.5"
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
   }
 }

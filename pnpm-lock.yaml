@@ -869,6 +869,9 @@ importers:
       '@flow/shared':
         specifier: workspace:*
         version: link:../shared
+      sax:
+        specifier: 1.8.1
+        version: 1.8.1
       zod:
         specifier: 4.6.7
         version: 4.6.7

@@ -56,7 +56,7 @@ export const jiraConnection = z.strictObject({
   ]),
 });
 
-/** Exchange Server on premises over EWS (question 6). How it signs in is settled by S6-10. */
+/** Exchange Server on premises over EWS (question 6, S6-10). */
 export const exchangeUser = z.string().max(256).regex(/^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\[A-Za-z0-9][A-Za-z0-9._-]{0,103}|[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190})$/,
   'Expected DOMAIN\\user or user@domain');
 export const mailboxAddress = z.email().max(254);
@@ -68,10 +68,19 @@ export const exchangeConnection = z.strictObject({
     return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash &&
       url.pathname.toLowerCase() === '/ews/exchange.asmx' && value === url.href;
   }, 'Expected https://<server>/EWS/Exchange.asmx'),
-  mailbox: mailboxAddress, user: exchangeUser,
-  // TODO(S6-10): which of these the company's Exchange accepts; Kerberos needs a ticket, not a password.
-  auth: z.enum(['ntlm', 'basic']), password: secretRef,
+  mailbox: mailboxAddress,
+  // Chromium's network stack signs in (S6-10). NTLM and Basic take the password from the keychain;
+  // Negotiate uses the Kerberos ticket of the Mac and keeps no password at all.
+  auth: z.discriminatedUnion('scheme', [
+    z.strictObject({ scheme: z.enum(['ntlm', 'basic']), user: exchangeUser, password: secretRef }),
+    z.strictObject({ scheme: z.literal('negotiate') }),
+  ]),
 });
+/**
+ * Where the mailbox reader stands: the EWS sync state of the inbox. `b:` while the first pass
+ * only records what is already there, `s:` once new letters are read.
+ */
+export const ewsCursor = z.string().max(32770).regex(/^[bs]:(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/);
 
 /** Every observability read is bounded: time, rows and bytes (S6-12). */
 export const observabilityLimits = z.strictObject({
@@ -144,6 +153,7 @@ export type ExchangeConnection = z.infer<typeof exchangeConnection>;
 export type ObservabilityLimits = z.infer<typeof observabilityLimits>;
 export type ServiceKind = z.infer<typeof serviceKind>;
 export type ServiceCheck = z.infer<typeof serviceCheck>;
+export type EwsCursor = z.infer<typeof ewsCursor>;
 export type PollLimits = z.infer<typeof pollLimits>;
 export type SentryEventSummary = z.infer<typeof sentryEventSummary>;
 export type JiraIssueSummary = z.infer<typeof jiraIssueSummary>;

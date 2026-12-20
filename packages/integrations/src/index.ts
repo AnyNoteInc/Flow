@@ -10,6 +10,7 @@ export * from './company-gitlab.js';
 export * from './company-jira.js';
 export * from './company-sentry.js';
 export * from './company-check.js';
+export * from './company-ews.js';
 export { RetryLater } from './batches.js';
 
 export * from './comm-feed.js';

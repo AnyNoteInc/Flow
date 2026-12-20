@@ -21,7 +21,8 @@ function safeText(text: string) {
 export const commText = z.string().min(1).max(4000).refine(safeText);
 const label = commText.max(180).refine(value => !value.includes('\n') && !value.includes('://'));
 const address = z.email().max(254).refine(safeText);
-const threadRef = z.string().min(1).max(170).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*(?:@[a-zA-Z0-9.-]+)?$/).refine(safeText);
+export const commThreadRef = z.string().min(1).max(170).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*(?:@[a-zA-Z0-9.-]+)?$/).refine(safeText);
+const threadRef = commThreadRef;
 const numeric = z.string().regex(/^[1-9][0-9]{0,18}$/);
 export const commTarget = z.discriminatedUnion('channel', [
   z.strictObject({ channel: z.literal('mattermost'), connection: referenceName, room: referenceName,
