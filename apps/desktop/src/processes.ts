@@ -132,8 +132,17 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     delivery: replay ? replayDelivery(db, checks.checkEvidence, undefined, account.owner) : undefined,
     approval: async (run, result) => {
-      if (!replay || !run.event.issue || !result.review || !result.proof || !result.verification) throw new Error('Missing evidence');
       const previous = db.inbox.list({ runId: run.id, status: 'returned' })[0];
+      if (fix) {
+        const content = fix.card(run, result, previous?.content.kind === 'change' ? previous.content.draft : undefined);
+        if (content.kind !== 'change' || [content.report, content.review, content.diff, ...content.tests, content.draft]
+          .some(value => redactor.containsSecret(value))) throw new Error('Unsafe evidence');
+        const identity = account.owner();
+        if (!identity) throw new Error('Missing reviewer');
+        db.inbox.create(run.id, content, identity);
+        return;
+      }
+      if (!replay || !run.event.issue || !result.review || !result.proof || !result.verification) throw new Error('Missing evidence');
       const draft = previous?.content.kind === 'change' ? previous.content.draft :
         'Исправили повторную оплату. Теперь второй клик не создаёт ещё один платёж. Тесты пройдены.';
       for (const value of [result.report, result.review, result.diff, ...result.tests, draft, result.verification.message]) {
@@ -589,7 +598,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     'inbox.list': filter => replay || live ? db.inbox.list(filter).filter(i => db.inbox.visible(i.id,account.owner())) : [],
     'inbox.decide': async raw => {
-      if (!replay || shuttingDown || !sentry) throw new Error('Unavailable workflow');
+      if (shuttingDown || (replay ? !sentry : !fix)) throw new Error('Unavailable workflow');
       if ('patch' in raw && redactor.containsSecret(raw.patch)) throw new Error('Sensitive text');
       if (!db.inbox.visible(raw.id,account.owner())) throw new Error('Unavailable');
       const pending = db.inbox.get(raw.id);
@@ -606,10 +615,15 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
             queue.cancel(pending.runId);
           throw error;
         }
-        if (!db.access.repo(localProject.id) || !db.access.enabled('sentry')) throw new Error('Permission revoked');
-        if (pending.content.kind === 'computer' ? !db.access.application() : !db.access.enabled('gitlab'))
-          throw new Error('Permission revoked');
-        if (shuttingDown || !sentry) throw new Error('Unavailable workflow');
+        if (fix) {
+          // Outside the test profile the run's repository must still be the one the process may show Codex.
+          if (pending.content.kind !== 'change' || !fix.repository(db.runs.get(pending.runId))) throw new Error('Permission revoked');
+        } else {
+          if (!db.access.repo(localProject.id) || !db.access.enabled('sentry')) throw new Error('Permission revoked');
+          if (pending.content.kind === 'computer' ? !db.access.application() : !db.access.enabled('gitlab'))
+            throw new Error('Permission revoked');
+        }
+        if (shuttingDown || (replay ? !sentry : !fix)) throw new Error('Unavailable workflow');
       }
       work.checkSession(pending.runId);
       if (raw.decision === 'edit') db.inbox.decide(raw);

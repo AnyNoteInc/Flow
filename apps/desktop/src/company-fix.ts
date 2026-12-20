@@ -1,7 +1,7 @@
 import type { Storage } from '@flow/db';
-import { companyWorktree, removeRunWorktree, type RunWorktree } from '@flow/engine';
+import { companyWorktree, removeRunWorktree, type RunWorktree, type WorkResult } from '@flow/engine';
 import type { Redactor } from '@flow/logging';
-import { defaultPresets, type RepositoryRecord, type RunSummary, type ServiceConnection, type WorkflowTask, type WorkspaceLocation } from '@flow/shared';
+import { approvalContent, defaultPresets, type ApprovalContent, type RepositoryRecord, type RunSummary, type ServiceConnection, type WorkflowTask, type WorkspaceLocation } from '@flow/shared';
 import { processScope, repositoryTargets, validTarget } from './repositories';
 import { testLines, type CommandResult } from './repo-commands';
 
@@ -79,6 +79,19 @@ export function companyFix({ home, db, redactor, gitlab, commands, transport }: 
       issue: { shortId: issue.shortId, title: run.event.title, link: issue.link, ...(run.event.level && { level: run.event.level }) },
       model: preset.model, effort: preset.effort };
   }
-  return { repository, worktree, stranded, task };
+  /**
+   * S6-17.3d3: the Inbox card of a reviewed change. It names no delivery target yet, so approving it
+   * cannot publish anything: pushing and the merge request arrive with S6-17.4.
+   */
+  function card(run: RunSummary, work: WorkResult, previousDraft?: string): ApprovalContent {
+    const issue = run.event.issue;
+    if (!issue || !repository(run) || !work.review || !work.proof || !work.verification) throw new FixUnavailable('repository');
+    return approvalContent.parse({
+      kind: 'change', project: run.event.project, issue: issue.shortId, round: work.round, report: work.report, review: work.review,
+      proof: work.proof, diff: work.diff, tests: work.tests, verification: work.verification,
+      draft: previousDraft ?? 'Исправили ошибку ' + issue.shortId + '. ' + work.report,
+    });
+  }
+  return { repository, worktree, stranded, task, card };
 }
 export type CompanyFix = ReturnType<typeof companyFix>;

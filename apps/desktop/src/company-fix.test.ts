@@ -123,3 +123,18 @@ it.skipIf(process.platform !== 'darwin' || !existsSync(codex))('runs tests in th
     expect(existsSync(join(outside, 'x.txt'))).toBe(false);
   } finally { server.close(); rmSync(outside, { recursive: true, force: true }); }
 });
+
+it('builds an Inbox card of a reviewed change without a delivery target', () => {
+  const { fix } = setup();
+  const { run } = db.runs.enqueue('sentry-fix', event);
+  const author = randomUUID(), reviewer = randomUUID();
+  const work = { branch: 'flow/fix-' + run.id, round: 2, diff: 'diff --git a/total.ts b/total.ts\n+fixed', tests: ['pnpm test · пройдены за 3 с'],
+    report: 'Сумма начиналась без нуля.', review: 'Причина устранена.', proof: { author, reviewer, digest: 'a'.repeat(64) },
+    verification: { mode: 'skipped' as const, message: 'Проверка интерфейса пропущена.', screenshots: [] } };
+  const content = fix.card(run, work);
+  expect(content).toMatchObject({ kind: 'change', issue: 'CHECKOUT-7', project: 'checkout', round: 2, draft: 'Исправили ошибку CHECKOUT-7. Сумма начиналась без нуля.' });
+  expect(content).not.toHaveProperty('target');
+  expect(fix.card(run, work, 'Исправленный черновик')).toMatchObject({ draft: 'Исправленный черновик' });
+  expect(() => fix.card(run, { ...work, proof: undefined })).toThrow('repository');
+  expect(() => fix.card({ ...run, event: { ...event, project: 'other' } }, work)).toThrow('repository');
+});
