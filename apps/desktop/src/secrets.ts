@@ -122,9 +122,10 @@ export function createSystemVault(home: string, encryption: Encryption, redactor
  * The test build has no OS keychain. Team mode still needs its device token there, so the QA
  * build keeps only the listed names in memory: nothing reaches a file, and a restart forgets them.
  */
-export function memoryVault(names: readonly string[], redactor: Redactor): Vault {
+export function memoryVault(names: readonly string[] | ((name: string) => boolean), redactor: Redactor): Vault {
   const values = new Map<string, string>();
-  const allowed = new Set(names);
+  const listed = typeof names === 'function' ? undefined : new Set(names);
+  const allowed = { has: (name: string) => secretName.safeParse(name).success && (listed ? listed.has(name) : (names as (name: string) => boolean)(name)) };
   const unavailable = async (): Promise<never> => { throw new SecretError('unavailable'); };
   return {
     async put(name: string, value: string) {

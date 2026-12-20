@@ -13,6 +13,7 @@ import { GroupActions, FileSources, GroupLinks } from './setting-details'
 import { groupsFor, directories, type SettingsSection } from './setting-groups'
 import { DeploymentSettings } from './deployment-settings'
 import { ProcessCodexMemory } from './process-codex-memory'
+import { CompanyConnections } from './company-connections'
 import type { usePreferences } from './preferences'
 import type { SystemSettings, AuthStatus, RequestArgs, SettingsValues } from '@flow/shared'
 import { UpdateSettings } from './updates'
@@ -194,6 +195,7 @@ export function Settings({ values, error, retry, account, initial, start, channe
           )}
           {section.id === 'packages' && <TeamSettings />}
           {section.id === 'deployment' && <DeploymentSettings api={api} />}
+          {section.id === 'connectors' && <CompanyConnections />}
           {section.id === 'connectors' && account?.mode === 'replay' && <ChannelSettings data={channels}/>}
           {section.id !== 'deployment' && accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} {...props} />}
           {section.id === 'watches' && <ObservationSettings value={values.watches} {...props} />}

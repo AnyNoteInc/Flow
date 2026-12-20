@@ -1,0 +1,194 @@
+import { useEffect, useState } from 'react'
+import { Button, Chip, Field } from '@flow/design-system'
+import {
+  companyConnectionSave, connectionSecretRef, connectionSecretRefs, defaultObservabilityLimits,
+  type CompanyConnectionProblem, type CompanyConnectionView, type ConnectionSecretSlot, type ServiceConnection, type ServiceKind,
+} from '@flow/shared'
+
+const kinds: Record<ServiceKind, string> = {
+  sentry: 'Sentry', gitlab: 'GitLab', jira: 'Jira', exchange: 'Exchange',
+  grafana: 'Grafana', elasticsearch: 'Elasticsearch', jaeger: 'Jaeger', telegram: 'Telegram',
+}
+const schemes: Partial<Record<ServiceKind, [string, string][]>> = {
+  jira: [['bearer', 'Персональный токен'], ['basic', 'Пользователь и пароль']],
+  exchange: [['ntlm', 'NTLM'], ['basic', 'Basic через TLS'], ['negotiate', 'Kerberos (Negotiate)']],
+  elasticsearch: [['apiKey', 'Ключ API'], ['basic', 'Пользователь и пароль']],
+  jaeger: [['none', 'Без токена'], ['token', 'Токен']],
+}
+const lists: Partial<Record<ServiceKind, string>> = {
+  sentry: 'Проекты', gitlab: 'Проекты (группа/проект)', jira: 'Ключи проектов', grafana: 'Источники данных (uid)',
+  elasticsearch: 'Индексы (префикс и *)', jaeger: 'Сервисы (пусто — все)',
+}
+const secretTitles: Record<ConnectionSecretSlot, string> = { token: 'Токен', password: 'Пароль', key: 'Ключ API', apiHash: 'api_hash' }
+const problems: Record<CompanyConnectionProblem, string> = {
+  stale: 'Подключение изменили, пока открыт редактор. Откройте его заново.',
+  secretRequired: 'Введите секрет. Новое подключение, новый адрес или новый сертификат требуют его заново.',
+  nameTaken: 'Это имя уже занято другим подключением.',
+  limit: 'Можно сохранить не больше 64 подключений.',
+  keychain: 'Хранилище ключей macOS недоступно. Подключение не сохранено.',
+}
+
+type Draft = {
+  expected: number | null; original?: ServiceConnection; kind: ServiceKind; name: string; address: string; ca: string
+  items: string; organization: string; mailbox: string; scheme: string; user: string; apiId: string; secret: string
+}
+
+function slotOf(kind: ServiceKind, scheme: string): ConnectionSecretSlot | undefined {
+  if (kind === 'telegram') return 'apiHash'
+  if (kind === 'exchange') return scheme === 'negotiate' ? undefined : 'password'
+  if (kind === 'jaeger') return scheme === 'token' ? 'token' : undefined
+  if (kind === 'jira' || kind === 'elasticsearch') return scheme === 'basic' ? 'password' : scheme === 'apiKey' ? 'key' : 'token'
+  return 'token'
+}
+function empty(kind: ServiceKind): Draft {
+  return { expected: null, kind, name: '', address: '', ca: '', items: '', organization: '', mailbox: '', user: '', apiId: '', secret: '',
+    scheme: schemes[kind]?.[0]?.[0] ?? '' }
+}
+function draftOf({ connection: c, revision }: CompanyConnectionView): Draft {
+  const auth = 'auth' in c ? c.auth : undefined
+  return { ...empty(c.kind), expected: revision, original: c, name: c.name,
+    address: c.kind === 'exchange' ? c.ews : c.kind === 'telegram' ? '' : c.origin,
+    ca: c.kind !== 'telegram' ? c.ca ?? '' : '',
+    items: (c.kind === 'grafana' ? c.datasources : c.kind === 'elasticsearch' ? c.indices : c.kind === 'jaeger' ? c.services :
+      'projects' in c ? c.projects : []).join('\n'),
+    organization: c.kind === 'sentry' ? c.organization : '', mailbox: c.kind === 'exchange' ? c.mailbox : '',
+    scheme: auth ? auth.scheme : c.kind === 'jaeger' ? (c.token ? 'token' : 'none') : '',
+    user: auth && 'user' in auth ? auth.user : '', apiId: c.kind === 'telegram' ? String(c.apiId) : '' }
+}
+function build(d: Draft) {
+  const name = d.name.trim()
+  const slot = slotOf(d.kind, d.scheme)
+  const ref = slot && connectionSecretRef(name, slot)
+  const items = d.items.split(/[\s,]+/).filter(Boolean)
+  const ca = d.ca.trim() ? { ca: d.ca.trim() + '\n' } : {}
+  const common = { name, origin: d.address.trim(), ...ca }
+  const kept = d.original?.kind === d.kind ? d.original : undefined
+  const limits = kept && 'limits' in kept ? kept.limits : defaultObservabilityLimits
+  const polling = kept && 'polling' in kept && kept.polling ? { polling: kept.polling } : {}
+  const auth = (secret: string) => d.scheme === 'basic' ? { scheme: 'basic', user: d.user.trim(), password: ref } : { scheme: d.scheme, [secret]: ref }
+  const connection = {
+    sentry: () => ({ kind: 'sentry', ...common, organization: d.organization.trim(), projects: items, token: ref, ...polling }),
+    gitlab: () => ({ kind: 'gitlab', ...common, projects: items, token: ref, ...polling }),
+    jira: () => ({ kind: 'jira', ...common, projects: items, auth: auth('token'), ...polling }),
+    exchange: () => ({ kind: 'exchange', name, ...ca, ews: d.address.trim(), mailbox: d.mailbox.trim(),
+      auth: d.scheme === 'negotiate' ? { scheme: 'negotiate' } : { scheme: d.scheme, user: d.user.trim(), password: ref } }),
+    grafana: () => ({ kind: 'grafana', ...common, token: ref, datasources: items, limits }),
+    elasticsearch: () => ({ kind: 'elasticsearch', ...common, indices: items, limits, auth: auth('key') }),
+    jaeger: () => ({ kind: 'jaeger', ...common, services: items, limits, ...ref && { token: ref } }),
+    telegram: () => ({ kind: 'telegram', name, apiId: Number(d.apiId), apiHash: ref,
+      chats: kept?.kind === 'telegram' ? kept.chats : [] }),
+  }[d.kind]()
+  return companyConnectionSave.safeParse({ connection, expected: d.expected, secrets: slot && d.secret ? { [slot]: d.secret } : {} })
+}
+function address(c: ServiceConnection) {
+  return c.kind === 'exchange' ? c.ews + ' · ' + c.mailbox : c.kind === 'telegram' ? 'api_id ' + c.apiId : c.origin
+}
+
+// S6-17.1: company systems for the pilot. Secrets are entered here once and kept in the OS keychain.
+export function CompanyConnections() {
+  const [items, setItems] = useState<CompanyConnectionView[]>()
+  const [draft, edit] = useState<Draft>()
+  const [removing, setRemoving] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [tick, refresh] = useState(0)
+  useEffect(() => {
+    let active = true
+    void window.flow?.company.connections.list().then(next => { if (active) setItems(next) }, () => { if (active) setItems([]) })
+    return () => { active = false }
+  }, [tick])
+  const api = window.flow
+  if (!api) return null
+  function patch(part: Partial<Draft>) { if (draft) edit({ ...draft, ...part }) }
+  async function save() {
+    if (!draft || busy) return
+    const input = build(draft)
+    if (!input.success) {
+      setMessage('Проверьте поля: ' + [...new Set(input.error.issues.map(issue => String(issue.path.at(-1) ?? issue.path[0] ?? '')))].join(', ') + '.')
+      return
+    }
+    setBusy(true); setMessage('')
+    try {
+      const result = await api!.company.connections.save(input.data)
+      if (result.ok) { edit(undefined); setMessage('Подключение «' + result.item.connection.name + '» сохранено.') }
+      else setMessage(problems[result.problem])
+    } catch { setMessage('Не удалось сохранить подключение.') }
+    finally { setBusy(false); refresh(value => value + 1) }
+  }
+  async function remove(view: CompanyConnectionView) {
+    setBusy(true); setMessage('')
+    try {
+      const result = await api!.company.connections.remove({ name: view.connection.name, expected: view.revision })
+      setMessage(result.ok ? 'Подключение удалено вместе с секретами.' : result.problem === 'stale' ? problems.stale :
+        'Подключение удалено, но хранилище ключей не удалило его секрет. Удалите запись «company.' + view.connection.name + '» в «Связке ключей».')
+    } catch { setMessage('Не удалось удалить подключение.') }
+    finally { setRemoving(undefined); setBusy(false); refresh(value => value + 1) }
+  }
+  const slot = draft && slotOf(draft.kind, draft.scheme)
+  // The keychain keeps the secret only while it goes to the same address and CA.
+  const before = draft?.original && draftOf({ connection: draft.original, revision: 1, updatedAt: '' })
+  const stored = !!(draft?.original && before && slot && slot in connectionSecretRefs(draft.original) &&
+    before.address.trim() === draft.address.trim() && before.ca.trim() === draft.ca.trim())
+  return <section className="repository-list" aria-label="Подключения компании">
+    <h3>Подключения компании</h3>
+    <p>Адреса систем компании и учётные данные для пилота. Токены и пароли хранятся в хранилище ключей macOS и после сохранения
+      не показываются. Сохранение не обращается к системам компании.</p>
+    {message && <p role="status">{message}</p>}
+    {draft ? <div className="preference-note">
+      <h4>{draft.expected ? 'Изменить подключение' : 'Новое подключение'}</h4>
+      <fieldset className="repo-fields" disabled={busy}>
+        <label>Система<select aria-label="Система" className="flow-field" value={draft.kind} disabled={!!draft.expected}
+          onChange={event => edit({ ...empty(event.target.value as ServiceKind), name: draft.name, address: draft.address, ca: draft.ca })}>
+          {(Object.keys(kinds) as ServiceKind[]).map(kind => <option key={kind} value={kind}>{kinds[kind]}</option>)}
+        </select></label>
+        <label>Имя<Field aria-label="Имя подключения" value={draft.name} maxLength={80} disabled={!!draft.expected}
+          onChange={event => patch({ name: event.target.value })} /></label>
+        {draft.kind !== 'telegram' && <label className="repo-wide">{draft.kind === 'exchange' ? 'Адрес EWS' : 'Адрес'}
+          <Field aria-label="Адрес" value={draft.address} maxLength={256} placeholder={draft.kind === 'exchange'
+            ? 'https://mail.company.ru/EWS/Exchange.asmx' : 'https://' + draft.kind + '.company.ru/'}
+            onChange={event => patch({ address: event.target.value })} /></label>}
+        {draft.kind === 'sentry' && <label>Организация<Field aria-label="Организация" value={draft.organization} maxLength={64}
+          onChange={event => patch({ organization: event.target.value })} /></label>}
+        {draft.kind === 'exchange' && <label>Почтовый ящик<Field aria-label="Почтовый ящик" type="email" value={draft.mailbox} maxLength={254}
+          onChange={event => patch({ mailbox: event.target.value })} /></label>}
+        {draft.kind === 'telegram' && <label>api_id<Field aria-label="api_id" inputMode="numeric" value={draft.apiId} maxLength={10}
+          onChange={event => patch({ apiId: event.target.value })} /></label>}
+        {lists[draft.kind] && <label className="repo-wide">{lists[draft.kind]}<textarea aria-label={lists[draft.kind]} className="flow-field"
+          rows={3} value={draft.items} onChange={event => patch({ items: event.target.value })} /></label>}
+        {schemes[draft.kind] && <label>Вход<select aria-label="Способ входа" className="flow-field" value={draft.scheme}
+          onChange={event => patch({ scheme: event.target.value, secret: '' })}>
+          {schemes[draft.kind]!.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
+        </select></label>}
+        {(draft.scheme === 'basic' || draft.scheme === 'ntlm') && <label>Пользователь<Field aria-label="Пользователь" value={draft.user}
+          maxLength={256} placeholder={draft.kind === 'exchange' ? 'DOMAIN\\user' : ''} onChange={event => patch({ user: event.target.value })} /></label>}
+        {slot && <label>{secretTitles[slot]}<Field aria-label={secretTitles[slot]} type="password" autoComplete="off" value={draft.secret}
+          maxLength={16384} placeholder={stored ? 'Сохранён. Оставьте пустым, чтобы не менять' : ''}
+          onChange={event => patch({ secret: event.target.value })} /></label>}
+        {draft.kind !== 'telegram' && <label className="repo-wide">Центр сертификации компании (PEM, если сертификата нет в системе)
+          <textarea aria-label="Центр сертификации" className="flow-field" rows={3} value={draft.ca} onChange={event => patch({ ca: event.target.value })} /></label>}
+      </fieldset>
+      {draft.scheme === 'negotiate' && <p>Вход по билету Kerberos этого Mac. Пароль не хранится.</p>}
+      {draft.expected !== null && <p>После смены адреса или сертификата секрет нужно ввести заново.</p>}
+      <div className="preference-actions">
+        <Button variant="primary" disabled={busy} onClick={() => void save()}>Сохранить подключение</Button>
+        <Button disabled={busy} onClick={() => { edit(undefined); setMessage('') }}>Отмена</Button>
+      </div>
+    </div> : <>
+      {items === undefined ? <p>Загружаем подключения…</p> : !items.length && <p>Подключений пока нет.</p>}
+      {items?.map(view => <article key={view.connection.name} className="preference-note" aria-label={view.connection.name}>
+        <div className="preference-actions"><h4>{view.connection.name}</h4><Chip>{kinds[view.connection.kind]}</Chip></div>
+        <p>{address(view.connection)}</p>
+        {removing === view.connection.name ? <div className="preference-actions">
+          <span>Удалить подключение и его секрет?</span>
+          <Button variant="primary" disabled={busy} onClick={() => void remove(view)}>Удалить</Button>
+          <Button disabled={busy} onClick={() => setRemoving(undefined)}>Отмена</Button>
+        </div> : <div className="preference-actions">
+          <Button variant="tonal" disabled={busy} onClick={() => { setMessage(''); edit(draftOf(view)) }}>Изменить</Button>
+          <Button disabled={busy} onClick={() => setRemoving(view.connection.name)}>Удалить</Button>
+        </div>}
+      </article>)}
+      <div><Button variant="primary" disabled={busy || items === undefined || items.length >= 64}
+        onClick={() => { setMessage(''); edit(empty('gitlab')) }}>Добавить подключение</Button></div>
+    </>}
+  </section>
+}

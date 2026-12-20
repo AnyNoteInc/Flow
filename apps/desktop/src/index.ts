@@ -34,6 +34,7 @@ import { startEngine } from './engine';
 import { startMcp } from './mcp';
 import { startAgent } from './agent';
 import { createSystemVault, memoryVault, type Vault } from './secrets';
+import { companyConnections } from './company-connections';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
 import { consumeTestProfile } from './test-profile';
@@ -538,7 +539,10 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           publish('settings.changed', { group, patch: db.getSettings(group) });
       },
     } });
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+    // S6-17.1: the test build keeps company secrets in memory only, like the team device token.
+    const connections = companyConnections({ store: db.companyConnections,
+      vault: QA_REPLAY ? memoryVault(name => name.startsWith('company.'), redactor) : vault, changed: () => undefined });
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     // Monotonic timers stop while a laptop sleeps: check hourly and run once
     // per calendar day instead of after 24 hours of uptime.
     let upkeepDay = new Date().toDateString();

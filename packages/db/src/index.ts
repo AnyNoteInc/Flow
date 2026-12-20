@@ -19,6 +19,7 @@ import { teamSettingsStore } from './team-settings.js';
 import { confirmations } from './confirmations.js';
 import { repositoryStore } from './repositories.js';
 import { accessStore } from './access.js';
+import { companyConnectionStore } from './company-connections.js';
 import { toolPermissions } from './permissions.js';
 import { publicationStore } from './publications.js';
 import { graphHistory } from './graphs.js';
@@ -184,6 +185,7 @@ export async function openStorage(home: string, options: DatabaseOptions & {
       routing: routingStore(flow, mode, publications.rights),
       runs, inbox, deliveries, permissions, repos: repositoryStore(flow), access: accessStore(flow, permissions), publications, commands: commandStore(flow, mode, publications.rights), graphs: graphHistory(flow, mode),
       cursor, sentry: cursor('sentry'),
+      companyConnections: companyConnectionStore(flow),
 
       backup: recovery.daily,
       restoreChoices: recovery.list, prepareRestore: recovery.prepare, verifyCopy: recovery.verifyCopy,

@@ -13,6 +13,7 @@ import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, wa
 import { sourceExample } from './connectors.ts';
 import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyItem } from './conversations.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
+import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
 import { z } from 'zod';
 import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
@@ -327,6 +328,10 @@ export const requests = {
   'settings.set': { args: settingsArgs, result: done },
   'settings.access': { args: none, result: accessSettings },
   'settings.editAccess': { args: z.tuple([accessEdit]), result: accessSettings },
+  // S6-17.1: company connections; secret values go in once and never come back.
+  'company.connections.list': { args: none, result: companyConnectionList },
+  'company.connections.save': { args: z.tuple([companyConnectionSave]), result: companyConnectionSaveResult },
+  'company.connections.remove': { args: z.tuple([companyConnectionRemove]), result: companyConnectionRemoveResult },
   'settings.storage': { args: none, result: storageSummary },
   'settings.backup': { args: none, result: backupFile },
   'settings.backups': { args: z.tuple([memorySession]), result: backupList },

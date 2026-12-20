@@ -1,0 +1,80 @@
+import {
+  connectionEndpoint, connectionSecretName, connectionSecretRefs,
+  type CompanyConnectionRemove, type CompanyConnectionSave, type CompanyConnectionView, type ConnectionSecretSlot, type ServiceConnection,
+} from '@flow/shared';
+import type { Handlers } from './gateway';
+import type { Vault } from './secrets';
+
+interface Store {
+  list(): CompanyConnectionView[];
+  get(name: string): CompanyConnectionView | undefined;
+  save(connection: ServiceConnection, expected: number | null): CompanyConnectionView;
+  remove(name: string, expected: number): CompanyConnectionView;
+}
+interface Options {
+  store: Store;
+  vault: Pick<Vault, 'put' | 'remove'>;
+  /** Readers, transports and tools reload connections after a change. */
+  changed: (name: string) => void;
+}
+
+const slots = (connection: ServiceConnection) => Object.keys(connectionSecretRefs(connection)) as ConnectionSecretSlot[];
+
+// S6-17.1: the core owns company connections. A secret value comes once from the editor,
+// goes to the OS keychain under the name the core gives it and never comes back. A connection
+// whose address or CA changes must get every secret again, so an edit cannot send a stored
+// token to another server.
+export function companyConnections({ store, vault, changed }: Options) {
+  let previous: Promise<unknown> = Promise.resolve();
+  function serial<T>(action: () => Promise<T>): Promise<T> {
+    const result = previous.then(action);
+    previous = result.then(() => undefined, () => undefined);
+    return result;
+  }
+
+  const save = (input: CompanyConnectionSave) => serial(async () => {
+    const { connection, expected, secrets } = input;
+    const current = store.get(connection.name);
+    if (expected === null && current) return { ok: false as const, problem: 'nameTaken' as const };
+    if (expected !== (current?.revision ?? null)) return { ok: false as const, problem: 'stale' as const };
+    if (current && current.connection.kind !== connection.kind) return { ok: false as const, problem: 'nameTaken' as const };
+    if (!current && store.list().length >= 64) return { ok: false as const, problem: 'limit' as const };
+    const kept = current && connectionEndpoint(current.connection) === connectionEndpoint(connection) ? slots(current.connection) : [];
+    const needed = slots(connection);
+    if (needed.some(slot => secrets[slot] === undefined && !kept.includes(slot)))
+      return { ok: false as const, problem: 'secretRequired' as const };
+    try {
+      for (const slot of needed) {
+        const value = secrets[slot];
+        if (value !== undefined) await vault.put(connectionSecretName(connection.name, slot), value);
+      }
+    } catch { return { ok: false as const, problem: 'keychain' as const }; }
+    const item = store.save(connection, expected);
+    // A slot the connection no longer uses, such as a password after switching to Negotiate.
+    for (const slot of current ? slots(current.connection).filter(slot => !needed.includes(slot)) : []) {
+      await vault.remove(connectionSecretName(connection.name, slot)).catch(() => undefined);
+    }
+    changed(connection.name);
+    return { ok: true as const, item };
+  });
+
+  const remove = ({ name, expected }: CompanyConnectionRemove) => serial(async () => {
+    const current = store.get(name);
+    if (!current || current.revision !== expected) return { ok: false as const, problem: 'stale' as const };
+    // The document goes first: from here on nothing uses the connection.
+    store.remove(name, expected);
+    changed(name);
+    let left = false;
+    for (const slot of slots(current.connection)) {
+      await vault.remove(connectionSecretName(name, slot)).catch(() => { left = true; });
+    }
+    return left ? { ok: false as const, problem: 'keychain' as const } : { ok: true as const };
+  });
+
+  const handlers: Handlers = {
+    'company.connections.list': () => store.list(),
+    'company.connections.save': save,
+    'company.connections.remove': remove,
+  };
+  return { handlers, list: () => store.list(), get: (name: string) => store.get(name) };
+}
