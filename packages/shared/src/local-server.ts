@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { secretName } from './files.ts';
-import { deviceToken, teamServerUrl } from './team-core.ts';
+import { enrollmentCode, teamServerUrl } from './team-core.ts';
 import { companyCa, serviceOrigin } from './services.ts';
 import { referenceName } from './workflows.ts';
 
@@ -72,7 +72,10 @@ export const localRequest = z.discriminatedUnion('type', [
   /** erase also deletes the VM disk and the service's keychain items. */
   z.strictObject({ type: z.literal('disable'), ...call, erase: z.boolean() }),
   z.strictObject({ type: z.literal('resources'), ...call, resources: localResources }),
-  /** Issues a new device token for this desktop and revokes the previous one. */
+  /**
+   * Issues a one-time enrollment code from the core in the VM. The desktop exchanges it for a device
+   * token through the usual team enrollment, so the token is known only to the desktop and the core.
+   */
   z.strictObject({ type: z.literal('pair'), ...call }),
   z.strictObject({ type: z.literal('secret.set'), ...call, name: secretName, value: secretValue }),
   z.strictObject({ type: z.literal('secret.delete'), ...call, name: secretName }),
@@ -85,8 +88,8 @@ export const localErrorCode = z.enum(['protocol', 'busy', 'state', 'keychain', '
 export const localResponse = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('hello'), ...call, protocol: z.literal(localProtocolVersion), version: semver }),
   z.strictObject({ type: z.literal('status'), ...call, status: localServerStatus }),
-  /** Crosses only to the desktop core, which keeps the token as ${secret:local-device}. */
-  z.strictObject({ type: z.literal('paired'), ...call, server: localServerUrl, ca: companyCa, token: deviceToken }),
+  /** Crosses only to the desktop core, which enrolls with the code and keeps the token in the keychain. */
+  z.strictObject({ type: z.literal('paired'), ...call, server: localServerUrl, ca: companyCa, code: enrollmentCode }),
   z.strictObject({ type: z.literal('secrets'), ...call, names: z.array(secretName).max(256) }),
   z.strictObject({ type: z.literal('login'), ...call, url: z.url({ protocol: /^https$/ }).max(256),
     code: z.string().regex(/^[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8})?$/), expiresAt: timestamp }),

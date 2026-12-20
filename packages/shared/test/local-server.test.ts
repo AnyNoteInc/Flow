@@ -108,8 +108,8 @@ describe('local server (S6-02)', () => {
     expect(localResponse.safeParse({ type: 'secrets', id: id(), names: ['sentry', 'gitlab'] }).success).toBe(true);
     expect(localResponse.safeParse({ type: 'secrets', id: id(), names: ['sentry'], values: ['x'] }).success).toBe(false);
     expect(localResponse.safeParse({ type: 'paired', id: id(), server: 'https://127.0.0.1:18788/', ca,
-      token: 'flt_' + 'a'.repeat(43) }).success).toBe(true);
-    expect(localResponse.safeParse({ type: 'paired', id: id(), server: 'https://flow.example/', ca, token: 'flt_' + 'a'.repeat(43) }).success).toBe(false);
+      code: 'ABCD-EFGH-JKMN-PQRS' }).success).toBe(true);
+    expect(localResponse.safeParse({ type: 'paired', id: id(), server: 'https://flow.example/', ca, code: 'ABCD-EFGH-JKMN-PQRS' }).success).toBe(false);
     expect(localResponse.safeParse({ type: 'login', id: id(), url: 'https://auth.openai.com/codex/device', code: 'ABCD-1234', expiresAt: now }).success).toBe(true);
     expect(localResponse.safeParse({ type: 'login', id: id(), url: 'http://auth.example/', code: 'ABCD-1234', expiresAt: now }).success).toBe(false);
     expect(localResponse.safeParse({ type: 'error', id: id(), code: 'keychain' }).success).toBe(true);
