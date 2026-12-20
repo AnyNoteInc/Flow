@@ -12,12 +12,6 @@ import type { WorkflowDeployments } from './deployments';
 import type { WorkflowCatalog } from './workflow-catalog';
 
 export const paymentRule = paymentRuleFor(recordedPaymentProject);
-function inScope(rule: RouteRule) {
-  return rule.workflowId !== paymentRule.workflowId || rule.project === paymentRule.project;
-}
-function knownSource(event: RoutedEvent, workflowId?: string) {
-  return recordedIssueMatches(event, workflowId) && (!event.issue || event.externalId === event.issue.externalId);
-}
 
 interface Options {
   db: Storage;
@@ -30,11 +24,22 @@ interface Options {
   notify(card: CommandCard): void;
   messages?: MessageRouting;
   observe?(id: string, event: RoutedEvent): void;
+  /**
+   * S6-17.3a: outside the test profile, issues come from the company's Sentry and are checked
+   * against its connection. Without this the recorded issues and the payment rule apply.
+   */
+  issues?(event: RoutedEvent): boolean;
 }
 
-export function eventRouting({ db, commands, redactor, queue, deploy, catalog, builtinReady, notify, observe, messages }: Options) {
+export function eventRouting({ db, commands, redactor, queue, deploy, catalog, builtinReady, notify, observe, messages, issues }: Options) {
   const store = db.routing;
-  store.save(paymentRule, true);
+  if (!issues) store.save(paymentRule, true);
+  function inScope(rule: RouteRule) {
+    return !!issues || rule.workflowId !== paymentRule.workflowId || rule.project === paymentRule.project;
+  }
+  function knownSource(event: RoutedEvent, workflowId?: string) {
+    return (issues ? issues(event) : recordedIssueMatches(event, workflowId)) && (!event.issue || event.externalId === event.issue.externalId);
+  }
 
   function version(rule: RouteRule) {
     if (!inScope(rule)) return;

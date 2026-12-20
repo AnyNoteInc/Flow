@@ -18,6 +18,12 @@ export interface BatchOptions {
   validate?: (event: RoutedEvent) => void;
   onError: (reason: unknown) => void;
   checked?: () => void;
+  /**
+   * S6-17.3a: a company system's page may carry an event that fails validation, such as a title
+   * that looks like a secret. With this callback such an event is reported and skipped instead
+   * of stopping the poll at that page forever. Recorded sources keep failing the whole page.
+   */
+  reject?: (event: RoutedEvent) => void;
 }
 export function batches<C>(options: BatchOptions, pull: (after: string | null, command?: C) => Promise<Batch>) {
   let timer: NodeJS.Timeout | undefined;
@@ -44,8 +50,11 @@ export function batches<C>(options: BatchOptions, pull: (after: string | null, c
       // An empty final page may confirm the cursor that we already hold.
       if (visited.has(page.next) && (page.more || cursor !== page.next || page.events.length))
         throw new Error('Stalled cursor');
-      if (options.validate) page.events.forEach(options.validate);
-      for (const event of page.events) {
+      const events = options.validate && options.reject ? page.events.filter(event => {
+        try { options.validate!(event); return true; } catch { options.reject!(event); return false; }
+      }) : page.events;
+      if (options.validate && !options.reject) page.events.forEach(options.validate);
+      for (const event of events) {
         const receipt = await options.publish(event);
         if (!current(epoch)) return [];
         if (!receipt) throw new Error('Missing event acknowledgement');

@@ -51,7 +51,8 @@ export async function authorizationOf(connection: PollableConnection, vault: Pic
 // S6-17.2: the core side of the connectors process outside the test profile. It sends the process
 // the documents of the polled connections, answers its requests for Authorization values, checks
 // the pages it returns and runs the pollers of S6-06 over them.
-export function companySources({ db, vault, logs, fork, status, readTimeoutMs = 120_000 }: Options) {
+export function companySources({ db, vault, logs, fork, status: initial, readTimeoutMs = 120_000 }: Options) {
+  let status = initial;
   let worker: CompanyWorker | undefined;
   let config: PollableConnection[] = [];
   let closed = false;
@@ -166,10 +167,15 @@ export function companySources({ db, vault, logs, fork, status, readTimeoutMs = 
     if (!after) { enabled.delete(source); status(source, false); }
     else if (enabled.has(source) && !asleep) void poller?.resume();
   }
-  function start(route: (event: RoutedEvent) => string | undefined, validate: (event: RoutedEvent) => void) {
+  function start(route: (event: RoutedEvent) => string | undefined, validate: (event: RoutedEvent) => void,
+    report?: (source: SourceKind, online: boolean, reason?: Reason) => void) {
     if (pollers) throw new Error('Started');
+    if (report) status = report;
     pollers = new Map(sourceKind.options.map(source => [source, sourcePoller({
       source, minutes: 1, cursor: db.cursor(source), read, validate, publish: route,
+      // An event that fails the core's checks is skipped and named in the journal, without its content.
+      reject: event => logs.log('warn', 'event.rejected', 'Событие не прошло проверку и пропущено', {
+        source: 'connectors', data: { source, type: event.eventType } }),
       checked: () => { if (!closed) status(source, true); },
       onError(error) {
         if (closed || !enabled.has(source)) return;
@@ -209,3 +215,4 @@ export function companySources({ db, vault, logs, fork, status, readTimeoutMs = 
     },
   };
 }
+export type CompanySources = ReturnType<typeof companySources>;

@@ -469,6 +469,19 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       permissionsChanged: () => { tools?.refresh(); publish('mcp.changed', null); publish('settings.accessChanged', null); },
     });
     const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null),()=>processes?.runAccess()??[]);
+    // S6-17.1: the test build keeps company secrets in memory only, like the team device token.
+    const companyVault = QA_REPLAY ? memoryVault(name => name.startsWith('company.'), redactor) : vault;
+    // S6-17.2: the connectors process of the company systems. The test profile reaches loopback only.
+    const polled = companySources({ db, vault: companyVault, logs,
+      fork: () => utilityProcess.fork(join(__dirname, 'company-connectors.cjs'), [], {
+        serviceName: 'Flow Company Connectors', cwd: home, stdio: 'ignore',
+        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: 'company', ...(replay && { FLOW_CONNECTOR_LOOPBACK: '1' }),
+          ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+      }),
+      status: (id, online) => publish('connector.status', { id, status: online ? 'online' : 'offline' }) });
+    company = polled;
+    powerMonitor.on('suspend', polled.suspend);
+    powerMonitor.on('resume', polled.resume);
     processes = await createProcesses(db, logs, publish, redactor, home,
       (task, signal) => {
         if (!bindingsForRoles) throw new Error('Local roles unavailable');
@@ -482,7 +495,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         agent!.graphAgent(task, signal),
       () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories, bindingsForRoles,
       { vault: QA_REPLAY ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
-        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' });
+        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled);
     if (shutdown.exiting()) return;
     upkeep.collect();
     engine = startEngine({
@@ -541,20 +554,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           publish('settings.changed', { group, patch: db.getSettings(group) });
       },
     } });
-    // S6-17.1: the test build keeps company secrets in memory only, like the team device token.
-    const companyVault = QA_REPLAY ? memoryVault(name => name.startsWith('company.'), redactor) : vault;
-    // S6-17.2: the connectors process of the company systems. The test profile reaches loopback only.
-    const polled = companySources({ db, vault: companyVault, logs,
-      fork: () => utilityProcess.fork(join(__dirname, 'company-connectors.cjs'), [], {
-        serviceName: 'Flow Company Connectors', cwd: home, stdio: 'ignore',
-        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: 'company', ...(replay && { FLOW_CONNECTOR_LOOPBACK: '1' }),
-          ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
-      }),
-      status: (id, online) => publish('connector.status', { id, status: online ? 'online' : 'offline' }) });
-    company = polled;
-    powerMonitor.on('suspend', polled.suspend);
-    powerMonitor.on('resume', polled.resume);
-    const connections = companyConnections({ store: db.companyConnections, vault: companyVault, changed: polled.changed });
+    const connections = companyConnections({ store: db.companyConnections, vault: companyVault,
+      changed: (before, after) => { polled.changed(before, after); processes?.configureSources(); } });
     const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers,
       'company.connections.check': (name: string) => polled.check(name), ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     // Monotonic timers stop while a laptop sleeps: check hourly and run once
