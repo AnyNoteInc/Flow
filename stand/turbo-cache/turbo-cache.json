@@ -1,0 +1,26 @@
+{
+  "listen": {
+    "host": "0.0.0.0",
+    "port": 8786
+  },
+  "tls": {
+    "cert": "/run/flow-secrets/cache-tls.crt",
+    "key": "/run/flow-secrets/cache-tls.key"
+  },
+  "team": "flow",
+  "tokens": [
+    {
+      "name": "developers",
+      "token": "${secret:turbo-write}",
+      "write": true
+    },
+    {
+      "name": "readers",
+      "token": "${secret:turbo-read}",
+      "write": false
+    }
+  ],
+  "maxArtifactMiB": 512,
+  "maxTotalGiB": 4,
+  "retentionDays": 14
+}

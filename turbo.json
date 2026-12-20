@@ -1,5 +1,15 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
+  "remoteCache": {
+    "apiUrl": "https://127.0.0.1:8786",
+    "loginUrl": "https://127.0.0.1:8786",
+    "signature": true,
+    "timeout": 30,
+    "uploadTimeout": 300
+  },
+  "futureFlags": {
+    "longerSignatureKey": true
+  },
   "tasks": {
     "build": {
       "dependsOn": [

@@ -760,7 +760,8 @@ flow/
 │  ├─ connectors/               # utilityProcess: Mattermost, Telegram, почта, опрос Sentry, Jira, GitLab, события для наблюдений
 │  ├─ relay/                    # сервер вебхуков для режима «Команда»
 │  ├─ team-server/              # ядро команды: серверные прогоны, «Входящие» команды, team.db
-│  └─ agent-host/               # машина агентов: codex app-server, worktree, замок экрана
+│  ├─ agent-host/               # машина агентов: codex app-server, worktree, замок экрана
+│  └─ turbo-cache/              # общий кэш Turborepo внутри периметра (S5-12)
 ├─ packages/                    # всё, что подключается как библиотека
 │  ├─ shared/                   # типы, zod-схемы, IPC- и RPC-контракты, схемы файлов ~/.flow
 │  ├─ db/                       # flow.db и runtime.db: схемы Drizzle, миграции, резервные копии, экспорт
@@ -778,7 +779,7 @@ flow/
 │  ├─ tsconfig/                 # общие настройки TypeScript
 │  └─ eslint-config/            # общие правила линтера
 ├─ .github/                     # workflows: ci, release, promote, components; dependabot
-├─ stand/                      # локальный стенд «Команды» в colima: compose, образы relay, ядра команды, n8n и машины агентов, запуск и остановка (S5-03, S5-06, S5-07)
+├─ stand/                      # локальный стенд «Команды» в colima: compose, образы relay, ядра команды, n8n, машины агентов и кэша Turborepo, запуск и остановка (S5-03, S5-06, S5-07, S5-12)
 ├─ versions.json                # закреплённые версии Codex, n8n, Node.js, TDLib; для «Команды» также Redis, Postgres и дайджесты образов стенда
 ├─ turbo.json
 ├─ pnpm-workspace.yaml          # apps/*, packages/*
@@ -790,6 +791,8 @@ flow/
 ```json
 {
   "$schema": "https://turborepo.dev/schema.json",
+  "remoteCache": { "apiUrl": "https://127.0.0.1:8786", "signature": true },
+  "futureFlags": { "longerSignatureKey": true },
   "tasks": {
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
     "typecheck": { "dependsOn": ["^build"] },
@@ -805,7 +808,7 @@ flow/
 
 ## Сборка, обновления, распространение
 
-- **Turborepo.** Все команды запускаются из корня: `pnpm turbo run build`, `test`, `lint`, `typecheck`; одно приложение вместе с его зависимостями — `--filter=@flow/desktop...`. Результаты задач кэшируются: неизменившиеся пакеты не пересобираются. Общий удалённый кэш для команды поднимается внутри периметра на своём сервере ([Remote Caching](https://turborepo.dev/docs/core-concepts/remote-caching)). CI на GitHub.com этот кэш не видит и пользуется кэшем GitHub Actions. Телеметрия отключается командой `turbo telemetry disable`.
+- **Turborepo.** Все команды запускаются из корня: `pnpm turbo run build`, `test`, `lint`, `typecheck`; одно приложение вместе с его зависимостями — `--filter=@flow/desktop...`. Результаты задач кэшируются: неизменившиеся пакеты не пересобираются. Общий удалённый кэш для команды поднимается внутри периметра на своём сервере ([Remote Caching](https://turborepo.dev/docs/core-concepts/remote-caching)). Это `apps/turbo-cache`, свой сервер с API удалённого кэша Turborepo. Разработчик подключается к нему переменными `TURBO_API`, `TURBO_TEAM`, `TURBO_TOKEN` и `TURBO_REMOTE_CACHE_SIGNATURE_KEY`, секреты хранит в хранилище ключей ОС. `turbo` подписывает артефакты общим ключом команды, у сервера этого ключа нет. По умолчанию `turbo.json` направляет кэш на адрес стенда, а не в облако. Без токена сборка идёт только на локальном кэше ([описание для команды](turbo-cache.md)). CI на GitHub.com этот кэш не видит и пользуется кэшем GitHub Actions. Телеметрия отключается командой `turbo telemetry disable`.
 - **Версия Electron.** Берётся актуальная стабильная линия и обновляется каждые 1–2 мажорных релиза: на момент написания свежая стабильная — v43 с Chromium 150 и Node 24.17 ([релизы Electron](https://releases.electronjs.org/)). Обновление проверяется сквозными тестами, отдельное внимание — изменениям API вроде удаления синхронного `safeStorage`.
 - **Упаковка.** electron-builder в `apps/desktop`: DMG и ZIP для macOS (основная платформа, arm64 и x64; ZIP нужен автообновлению), установщик NSIS для Windows, AppImage для Linux (только ограниченный режим). Main, preload и utility-процессы собираются бандлером в самодостаточные файлы, renderer — Vite в статические файлы из `apps/ui`; отдельно в установщик попадают только нативные модули (better-sqlite3, tdl), пересобранные под Electron через `@electron/rebuild`.
 - **Codex.** Бинарник Codex закрепляется на проверенной версии и обновляется вместе с «Потоком» только после тестов протокола app-server. Плагин Computer Use приходит из приложения ChatGPT или Codex, поэтому установщик проверяет, что одно из них есть, и предлагает поставить.

@@ -248,10 +248,38 @@ services:
       interval: 2s
       retries: 60
 
+  # The shared Turborepo cache (S5-12) on 127.0.0.1:8786. It reaches nothing: its network only
+  # carries the published port. Artifacts are signed by the developers' turbo, not by the cache.
+  turbo-cache:
+    build:
+      context: ../apps/turbo-cache/dist/bundle
+      dockerfile: ../../../../stand/turbo-cache/Dockerfile
+      args: { NODE_IMAGE: "${FLOW_NODE_IMAGE:?run through stand.mjs}" }
+    image: flow-stand-turbo-cache:local
+    restart: unless-stopped
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    depends_on: { vault: { condition: service_healthy } }
+    networks: [cache]
+    ports: ["127.0.0.1:${FLOW_STAND_CACHE_PORT:-8786}:8786"]
+    environment:
+      FLOW_TURBO_CACHE_CONFIG: /etc/flow-turbo-cache/turbo-cache.json
+      FLOW_SECRETS: /run/flow-secrets
+    volumes:
+      - { type: volume, source: secrets, target: /run/flow-secrets, read_only: true, volume: { subpath: turbo-cache } }
+      - { type: volume, source: turbo-cache, target: /var/lib/flow-turbo-cache }
+      - { type: bind, source: ./turbo-cache/turbo-cache.json, target: /etc/flow-turbo-cache/turbo-cache.json, read_only: true }
+    tmpfs: [/tmp]
+    healthcheck:
+      test: [CMD, node, -e, "require('https').get({ host: '127.0.0.1', port: 8786, path: '/v1/health', rejectUnauthorized: false }, r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 2s
+      retries: 60
+
 # backend has no way out. relay and team only carry their published ports; the team core
 # reaches n8n through backend, the relay reaches nothing else. agents joins only the team
 # core and the agent machine, without a way out. Published ports need a
-# non-internal network, so relay and the team core can still reach out.
+# non-internal network, so relay, the team core and the cache can still reach out.
 # TODO(open-question-8): an egress policy on the real server.
 networks:
   backend:
@@ -260,6 +288,7 @@ networks:
   agents: { internal: true }
   relay: {}
   team: {}
+  cache: {}
 
 volumes:
   secrets:
@@ -268,3 +297,4 @@ volumes:
   postgres: {}
   relay: {}
   team: {}
+  turbo-cache: {}

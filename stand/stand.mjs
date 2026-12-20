@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Local team-mode stand (S5-03, S5-06, S5-07): `pnpm stand up | check | enroll <name> | team <command> | down [--vm]`.
+// Local team-mode stand (S5-03, S5-06, S5-07, S5-12): `pnpm stand up | check | enroll <name> | team <command> | turbo <args> | down [--vm]`.
 // Runs in its own colima profile on 127.0.0.1 with test data only. Images come from
 // versions.json. Secrets are generated here, kept in memory and written only into
 // the vault's tmpfs volume, so every `up` starts a fresh stand.
@@ -17,17 +17,19 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const profile = process.env.FLOW_STAND_PROFILE ?? 'flow-stand';
 const context = 'colima-' + profile;
-const ports = { relay: Number(process.env.FLOW_STAND_RELAY_PORT ?? 8787), team: Number(process.env.FLOW_STAND_TEAM_PORT ?? 8788) };
+const ports = { relay: Number(process.env.FLOW_STAND_RELAY_PORT ?? 8787), team: Number(process.env.FLOW_STAND_TEAM_PORT ?? 8788),
+  cache: Number(process.env.FLOW_STAND_CACHE_PORT ?? 8786) };
 const versions = JSON.parse(readFileSync(join(root, 'versions.json'), 'utf8'));
 const env = {
   ...process.env, DOCKER_CONTEXT: context,
   FLOW_N8N_IMAGE: versions.images.n8n, FLOW_REDIS_IMAGE: versions.images.redis,
   FLOW_POSTGRES_IMAGE: versions.images.postgres, FLOW_NODE_IMAGE: versions.images.node,
-  FLOW_STAND_RELAY_PORT: String(ports.relay), FLOW_STAND_TEAM_PORT: String(ports.team), FLOW_CODEX_VERSION: versions.codex,
+  FLOW_STAND_RELAY_PORT: String(ports.relay), FLOW_STAND_TEAM_PORT: String(ports.team), FLOW_STAND_CACHE_PORT: String(ports.cache), FLOW_CODEX_VERSION: versions.codex,
 };
 // The uids the images run as: n8n is node (1000), the alpine postgres and redis images use 70 and 999.
-const uids = { n8n: 1000, postgres: 70, redis: 999, relay: 10001, team: 10002, agent: 10003 };
-const base = ['vault', 'postgres', 'redis', 'n8n-setup', 'n8n-main', 'n8n-worker', 'relay', 'agent-host'];
+// turbo-client owns the developers' signature key, which no service reads.
+const uids = { n8n: 1000, postgres: 70, redis: 999, relay: 10001, team: 10002, agent: 10003, cache: 10004, client: 10005 };
+const base = ['vault', 'postgres', 'redis', 'n8n-setup', 'n8n-main', 'n8n-worker', 'relay', 'agent-host', 'turbo-cache'];
 
 const say = message => console.log('· ' + message);
 function run(command, args, options = {}) {
@@ -79,11 +81,11 @@ const pemLine = pem => pem.split('\n').find(line => /^[A-Za-z0-9+/=]{40,}$/.test
 // The desktop trusts the OS store plus this file (S5-09): only the stand's public certificate,
 // written into the development profile, or into FLOW_HOME when it is set.
 // TODO(open-question-8): a company certificate authority replaces the file.
-function trustInProfile(cert) {
+function trustInProfile(cert, name = 'team-ca.pem') {
   const home = process.env.FLOW_HOME ?? join(root, '.flow-dev', 'home');
   const state = join(home, 'state');
   mkdirSync(state, { recursive: true, mode: 0o700 });
-  const target = join(state, 'team-ca.pem');
+  const target = join(state, name);
   const temporary = target + '.' + process.pid + '.tmp';
   writeFileSync(temporary, cert, { mode: 0o644, flag: 'wx' });
   renameSync(temporary, target);
@@ -112,6 +114,7 @@ function secrets() {
   const db = token();
   const redis = token();
   const tls = certificate();
+  const cacheTls = certificate();
   const owner = token();
   // The node bridge token is shared by the n8n workers and the team core; the agent host
   // token by the team core and the agent machine. The state key seals resume addresses.
@@ -128,6 +131,11 @@ function secrets() {
     'agent-host': { uid: uids.agent, files: { 'agent-host': team['agent-host'] } },
     relay: { uid: uids.relay, files: { 'relay-sentry': token(), 'relay-gitlab': token(), 'relay-jira': token(),
       'relay-core': token(), 'relay-tls.key': tls.key, 'relay-tls.crt': tls.cert } },
+    // S5-12: the cache knows only its tokens. The signature key is the developers' secret: turbo
+    // signs and checks artifacts with it, the cache never sees it.
+    // Its own certificate: the cache parses uploads from every developer and must not be able to pose as the team core.
+    'turbo-cache': { uid: uids.cache, files: { 'turbo-write': token(), 'turbo-read': token(), 'cache-tls.key': cacheTls.key, 'cache-tls.crt': cacheTls.cert } },
+    'turbo-client': { uid: uids.client, files: { 'signature-key': randomBytes(32).toString('base64url') } },
   };
   // Hashes (owner-hash, users.acl) and the public certificate are not secrets.
   for (const [service, { files }] of Object.entries(values)) {
@@ -138,7 +146,7 @@ function secrets() {
   }
   remember('n8n owner password', owner);
   for (const [name, value] of Object.entries(team)) remember('team-server/' + name, value);
-  return { values, ca: tls.cert, core: values.relay.files['relay-core'], owner, tls, team };
+  return { values, ca: tls.cert, cacheCa: cacheTls.cert, core: values.relay.files['relay-core'], owner, tls, team };
 }
 
 // The team core's n8n API key: the owner logs in inside n8n-main (no published port) and
@@ -437,6 +445,60 @@ async function checkApprovals(ca, apiKey) {
     'завершение по данным n8n; другой пользователь прогон не видит');
 }
 
+// S5-12: turbo with the stand's cache. Tokens and the signature key are read from the vault
+// into the child's environment only; nothing is printed or written. The certificate is the
+// stand's public one in the profile (SSL_CERT_FILE replaces the system roots for turbo).
+const cacheCaFile = 'turbo-cache-ca.pem';
+function turboEnv({ token = 'turbo-write', key } = {}) {
+  const read = file => output('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'vault', 'cat', '/run/flow-secrets/' + file]);
+  const clean = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('TURBO_') && name !== 'SSL_CERT_FILE'));
+  return { ...clean, TURBO_API: 'https://127.0.0.1:' + ports.cache, TURBO_TEAM: 'flow', TURBO_TELEMETRY_DISABLED: '1',
+    SSL_CERT_FILE: join(process.env.FLOW_HOME ?? join(root, '.flow-dev', 'home'), 'state', cacheCaFile),
+    ...(token ? { TURBO_TOKEN: read('turbo-cache/' + token) } : {}),
+    TURBO_REMOTE_CACHE_SIGNATURE_KEY: key ?? read('turbo-client/signature-key') };
+}
+function turbo(args, environment) {
+  const result = spawnSync('pnpm', ['turbo', ...args], { cwd: root, env: environment, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  if (result.status !== 0) throw new Error('turbo ' + args[0] + ' failed: ' + (result.stderr || '').split('\n').filter(Boolean).slice(-3).join(' '));
+  const cached = /Cached:\s+(\d+) cached, (\d+) total/.exec(result.stdout);
+  if (!cached) throw new Error('turbo printed no cache summary');
+  return { cached: Number(cached[1]), total: Number(cached[2]) };
+}
+
+// A build on this Mac against the stand's cache: the first run uploads, a run with an empty local
+// cache gets every task from the cache, a run without a token works as before and never calls it,
+// a reader cannot upload, and an artifact signed with another key is not used.
+async function checkCache(ca) {
+  const reader = turboEnv({ token: 'turbo-read' }).TURBO_TOKEN;
+  const stats = async () => {
+    const answer = await call(ports.cache, '/v1/stats?slug=flow', ca, { headers: { authorization: 'Bearer ' + reader } });
+    if (answer.status !== 200) throw new Error('Cache stats answered ' + answer.status);
+    return JSON.parse(answer.body);
+  };
+  const folder = mkdtempSync(join(tmpdir(), 'flow-stand-turbo-'));
+  try {
+    const build = (name, environment, ...flags) => turbo(['run', 'build', '--filter=@flow/shared', '--cache-dir=' + join(folder, name),
+      '--output-logs=none', ...flags], environment);
+    const before = await stats();
+    const first = build('a', turboEnv());
+    const stored = await stats();
+    if (first.cached !== 0 || stored.stored - before.stored !== first.total) throw new Error('The first build did not fill the cache');
+    const second = build('b', turboEnv());
+    const read = await stats();
+    if (second.cached !== second.total || read.hits - stored.hits !== second.total) throw new Error('The second build did not use the cache: ' + JSON.stringify(second));
+    const plain = build('c', turboEnv({ token: null }));
+    if (plain.cached !== 0 || JSON.stringify(await stats()) !== JSON.stringify(read)) throw new Error('A build without a token reached the cache');
+    build('d', turboEnv({ token: 'turbo-read' }), '--force');
+    const refused = await stats();
+    if (refused.refused - read.refused !== second.total || refused.stored !== read.stored) throw new Error('A reader uploaded to the cache');
+    const foreign = build('e', turboEnv({ key: remember('turbo: чужой ключ подписи', randomBytes(32).toString('base64url')) }));
+    const after = await stats();
+    if (foreign.cached !== 0 || after.kept - refused.kept !== foreign.total) throw new Error('An artifact with another signature was used or replaced');
+    say(`кэш Turborepo: первая сборка заполнила кэш (${first.total} задачи), сборка с пустым локальным кэшем взяла все из кэша стенда, ` +
+      'без токена сборка прошла без обращений к нему, токен чтения не выгрузил артефакт, чужая подпись отклонена, артефакт не заменён');
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+}
+
 // Entries of a tar stream: name and content. GNU long names and pax paths are followed.
 function* tarEntries(bytes) {
   let long;
@@ -493,7 +555,8 @@ function checkSecrets() {
   sources.push({ name: 'docker inspect', data: Buffer.from(output('docker', ['inspect', ...ids])) });
   // Each service's own folder, packed inside the container as its own user and read here.
   const folders = { 'team-server': ['/var/lib/flow-team'], relay: ['/var/lib/flow-relay'], 'agent-host': ['/var/lib/flow-agent'],
-    postgres: ['/var/lib/postgresql', '70'], 'n8n-main': ['/home/node/.n8n'], 'n8n-worker': ['/home/node/.n8n'] };
+    postgres: ['/var/lib/postgresql', '70'], 'n8n-main': ['/home/node/.n8n'], 'n8n-worker': ['/home/node/.n8n'],
+    'turbo-cache': ['/var/lib/flow-turbo-cache'] };
   // Postgres compresses long values (TOAST), so its files alone could hide a token inside execution
   // data: the dump holds every row as plain text. The test run's nonce in its execution data must show up.
   const dump = spawnSync('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', '-u', '70', 'postgres',
@@ -554,12 +617,13 @@ async function up() {
   ensureVm();
   say('Собираю relay, ядро команды, сервис агентов и узлы «Потока»');
   run('pnpm', ['turbo', 'run', 'build', '--filter=@flow/relay', '--filter=@flow/team-server', '--filter=@flow/agent-host',
-    '--filter=@flow/n8n-nodes-flow', '--output-logs=errors-only'], { cwd: root });
-  for (const name of ['@flow/relay', '@flow/team-server', '@flow/agent-host']) run('pnpm', ['--filter', name, 'run', 'bundle'], { cwd: root, stdio: 'ignore' });
+    '--filter=@flow/n8n-nodes-flow', '--filter=@flow/turbo-cache', '--output-logs=errors-only'], { cwd: root });
+  for (const name of ['@flow/relay', '@flow/team-server', '@flow/agent-host', '@flow/turbo-cache']) run('pnpm', ['--filter', name, 'run', 'bundle'], { cwd: root, stdio: 'ignore' });
   // Every start is fresh: new secrets cannot open an old database.
   compose('down', '--volumes', '--remove-orphans', '--timeout', '20');
-  const { values, ca, core, owner, tls, team } = secrets();
+  const { values, ca, cacheCa, core, owner, tls, team } = secrets();
   say('Сертификат стенда для десктопа: ' + trustInProfile(ca));
+  say('Сертификат кэша Turborepo: ' + trustInProfile(cacheCa, cacheCaFile));
   const seed = input => run('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'vault', 'node', '/opt/vault.mjs'],
     { input: JSON.stringify(input) });
   compose('up', '--detach', 'vault');
@@ -574,10 +638,11 @@ async function up() {
   await checkTeam(ca);
   await checkAgents(ca, apiKey);
   await checkApprovals(ca, apiKey);
+  await checkCache(cacheCa);
   checkSecrets();
   say(`Готово. relay: https://127.0.0.1:${ports.relay}, ядро команды: https://127.0.0.1:${ports.team}. ` +
     'n8n доступен только внутри стенда. Код для устройства: pnpm stand enroll <имя>, адрес в настройках «Режим развёртывания»: ' +
-    `https://127.0.0.1:${ports.team}. Остановка: pnpm stand down`);
+    `https://127.0.0.1:${ports.team}. Кэш Turborepo: https://127.0.0.1:${ports.cache}, сборка с ним: pnpm stand turbo run build. Остановка: pnpm stand down`);
 }
 
 const [command, flag, ...rest] = process.argv.slice(2);
@@ -587,11 +652,15 @@ try {
   else if (command === 'enroll' && flag) console.log(enrollCode([flag, ...rest].join(' ')));
   // Administrator commands of the team core: devices, revoke <device id>, revoke-codes <name>, run <workflow id>, support.
   else if (command === 'team' && ['devices', 'revoke', 'revoke-codes', 'run', 'support'].includes(flag)) process.stdout.write(teamAdmin(flag, ...rest));
-  else if (command === 'down') {
+  // turbo with the stand's cache, e.g. `pnpm stand turbo run build --filter=@flow/desktop...`.
+  else if (command === 'turbo' && flag) {
+    const result = spawnSync('pnpm', ['turbo', flag, ...rest], { cwd: root, env: turboEnv(), stdio: 'inherit' });
+    process.exitCode = result.status ?? 1;
+  } else if (command === 'down') {
     down();
     if (flag === '--vm') run('colima', ['stop', profile]);
   } else {
-    console.error('Использование: pnpm stand up | check | enroll <имя> | team devices|revoke <id>|revoke-codes <имя>|run <процесс>|support | down [--vm]');
+    console.error('Использование: pnpm stand up | check | enroll <имя> | team devices|revoke <id>|revoke-codes <имя>|run <процесс>|support | turbo <аргументы turbo> | down [--vm]');
     process.exitCode = 2;
   }
 } catch (error) {
