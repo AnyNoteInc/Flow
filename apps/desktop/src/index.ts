@@ -29,6 +29,7 @@ import { audiences, openStorage, type Storage } from '@flow/db';
 import { events, ipcFailure, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
 import { createProcesses } from './processes';
+import { processScope } from './repositories';
 import { startEngine } from './engine';
 import { startMcp } from './mcp';
 import { startAgent } from './agent';
@@ -472,7 +473,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
       agent.computerStatus, agent.openReplay,
       (task, signal, job) => job ? memories.execute(job.runId, task.role, context =>
-        agent!.graphAgent({ ...task, context }, signal, job)) : agent!.graphAgent(task, signal),
+        agent!.graphAgent({ ...task, context, ...(!replay && { scope: processScope(db, job.workflowId) }) }, signal, job)) :
+        agent!.graphAgent(task, signal),
       () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories, bindingsForRoles,
       { vault: QA_REPLAY ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
         deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' });

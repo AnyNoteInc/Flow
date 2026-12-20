@@ -33,7 +33,8 @@ testProfiles('repository settings are closed by default, versioned and bound to 
       await button('Разбор ошибок').click();
       await page.getByLabel('Команда тестов').fill('pnpm test --check');
       await button('Сохранить проект').click();
-      await row(id).getByText('Нужен внутренний Codex').waitFor();
+      await row(id).getByText('Без кода и снимков').waitFor();
+      await row(id).getByText(/Codex получает только текст события, без файлов, изменений и снимков экрана/).waitFor();
       await button('Изменить проект', row(id)).click();
       await page.getByLabel('Ветка', { exact: true }).selectOption('develop');
       if (id === ids[0]) await page.getByLabel('Рабочая копия', { exact: true }).selectOption('local');

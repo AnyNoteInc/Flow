@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Button, Chip, Field } from '@flow/design-system'
-import { agentRoles, repositoryConfig, type RepositoryConfig, type RepositoryRegistry, type RepositoryTarget } from '@flow/shared'
+import { agentRoles, repositoryConfig, sealedNotice, type RepositoryConfig, type RepositoryRegistry, type RepositoryTarget } from '@flow/shared'
 import { Switch } from './profile-settings'
 import { roleNames } from './setting-groups'
 import { useOwnerGeneration } from './owner'
 
 const availability = {
-  disabled: 'Отключён', internal: 'Нужен внутренний Codex', available: 'Учебный проект', unavailable: 'Проверьте адрес',
+  disabled: 'Отключён', internal: 'Без кода и снимков', available: 'Учебный проект', unavailable: 'Проверьте адрес',
 }
 const linkTitles = { sentryProject: 'Проект Sentry', jiraProject: 'Проект Jira', mattermostChannel: 'Канал Mattermost' }
 function defaults(target: RepositoryTarget): RepositoryConfig {
@@ -82,7 +82,8 @@ function Registry({ generation }: { generation: number }) {
       </fieldset>
       <p>Поддерживаются учебные команды pnpm install, npm ci, pnpm test и npm test. Сохранение не запускает их и не обращается к серверу.</p>
       <Switch label="Код не покидает периметр" disabled={busy} checked={item.perimeter} onChange={perimeter => patch({ perimeter })}
-        hint="Внутренний Codex пока недоступен. В закрытом проекте запросы и Computer Use заблокированы." />
+        hint={item.perimeter ? sealedNotice.perimeter :
+          'Codex получает код, изменения и снимки экрана этого репозитория в его процессах и вопросах.'} />
       <h4>Роли</h4><div className="preference-actions">{agentRoles.map(role => <Button key={role} disabled={busy}
         aria-pressed={item.agents.includes(role)} variant={item.agents.includes(role) ? 'tonal' : 'text'}
         onClick={() => patch({ agents: toggle(item.agents, role) })}>{roleNames[role]}</Button>)}</div>
@@ -109,6 +110,7 @@ function Registry({ generation }: { generation: number }) {
         className="preference-note" aria-label={project.id}>
         <div className="preference-actions"><h3>{project.id}</h3><Chip>{availability[state]}</Chip></div>
         <p>{project.defaultBranch} · {location}</p>
+        {state === 'internal' && <p>{sealedNotice.perimeter}</p>}
         <p>{Object.values(project.links).join(' · ') || 'Без связей'}</p>
         <div className="preference-actions">
           <Button variant="tonal" disabled={busy} onClick={() => edit({ expected: revision, item: project, epoch })}>Изменить проект</Button>

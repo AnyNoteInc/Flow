@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import {
+  workflowScope, type ThreadScope,
   repositoryRegistry, type WorkspaceLocation, type RepositoryConfig, type RepositoryRecord, type RepositorySave, type RepositoryTarget,
 } from '@flow/shared';
 import type { Handlers } from './gateway';
@@ -29,6 +30,14 @@ export function repoAvailability(item: RepositoryRecord) {
   if (!validTarget(item)) return 'unavailable' as const;
   // TODO(open-question-4): do not fall back to the external provider.
   return item.perimeter ? 'internal' as const : 'available' as const;
+}
+// S6-13: what a process thread may show Codex. A repository the adapter does
+// not recognise counts as switched off.
+export function processScope(db: Storage, workflowId: string): ThreadScope {
+  const workspace = db.getSettings('data').workspace;
+  return workflowScope(workflowId, db.repos.list().map(item => ({
+    ...item, enabled: item.enabled && validTarget(item), location: localLocation(item, workspace),
+  })));
 }
 export function repositoryHandlers(db: Storage, owner: (generation: number) => string | undefined,
   redactor: Redactor, workflows: () => string[], changed: () => void): Handlers {

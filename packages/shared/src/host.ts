@@ -4,6 +4,7 @@ import { workspaceLocation } from './access.js';
 import { rolePreset } from './preferences.js';
 import { watchCheck, watchVerdict } from './watches.js';
 import { repositorySlot } from './repositories.ts';
+import { threadScope } from './codex-scope.ts';
 import { questionAnswer } from './conversations.js';
 import { toolLease } from './tools.js';
 import { digest, workflowLinks, workflowTestTarget, plainInstruction, referenceName } from './workflows.js';
@@ -23,6 +24,7 @@ export type ThreadMemory = z.infer<typeof threadMemory>;
 
 export const graphAgentTask = z.strictObject({
   binding: boundProfile.optional(),
+  scope: threadScope.optional(),
   context: memoryPacket.optional(),
   threadId: z.uuid(), model: referenceName, prompt: plainInstruction,
   effort: rolePreset.shape.effort.optional(), instruction: rolePreset.shape.instruction.optional(),
@@ -45,6 +47,7 @@ export const proposedFile = z.strictObject({
 export type ProposedFile = z.infer<typeof proposedFile>;
 export const workflowTask = z.strictObject({
   evidence: reviewEvidence.optional(),
+  scope: threadScope.optional(),
   binding: boundProfile.optional(),
   context: memoryPacket.optional(),
   runId: z.uuid(), threadId: z.uuid(), role: z.enum(['developer', 'reviewer']),
@@ -71,6 +74,7 @@ export const hostRequest = z.discriminatedUnion('method', [
     tools: z.literal(true).optional(), session: z.uuid().optional() }),
   z.strictObject({ id, method: z.literal('workflow'), task: workflowTask }),
   z.strictObject({ id, method: z.literal('screenPlay'), ...screenKey, workspace: workspaceLocation.optional(),
+    scope: threadScope.optional(),
     resume: z.strictObject({ index: screenAction.shape.index, changed: z.boolean() }).optional() }),
   z.strictObject({ id, method: z.literal('screenInterrupt'), ...screenKey }),
   z.strictObject({ id, method: z.literal('screenEnd'), ...screenKey }),

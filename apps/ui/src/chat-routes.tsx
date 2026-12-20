@@ -78,7 +78,7 @@ export function RouteSelect({ route, disabled, choose, generation }: {
     {expired && <option disabled value="expired">{choice.id} · Выберите версию</option>}
     <option disabled={!sources?.legacy} value="billing-api">billing-api · main</option>
     {projects.map(({ item, availability }) => <option key={item.id} value={item.id} disabled={availability !== 'available'}>
-      {item.id} · {availability === 'available' ? item.defaultBranch : availability === 'internal' ? 'Нужен внутренний Codex' : 'Недоступен'}
+      {item.id} · {availability === 'available' ? item.defaultBranch : availability === 'internal' ? 'Код не покидает периметр' : 'Недоступен'}
     </option>)}
   </select>}</>
 }

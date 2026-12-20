@@ -1,10 +1,20 @@
 import { realpathSync } from 'node:fs';
+import { isAbsolute, relative } from 'node:path';
 import type { RolePreset, ThreadMemory } from '@flow/shared';
 import { CodexError, type RpcClient } from './rpc.js';
 
 export interface WorkflowProfile {
   model: string; developerInstructions: string; effort?: RolePreset['effort'];
   skills?: { name: string; path: string; digest: string }[];
+  // A sealed thread loads instructions only from this folder (CODEX_HOME),
+  // never an AGENTS.md found next to or above its working folder.
+  instructionRoot?: string;
+}
+function within(root: string, path: string) {
+  try {
+    const step = relative(realpathSync(root), realpathSync(path));
+    return !!step && !step.startsWith('..') && !isAbsolute(step);
+  } catch { return false; }
 }
 export type ThreadKind = 'chat' | 'workflow' | 'smoke';
 
@@ -42,7 +52,9 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   const threadId = result.thread.id;
   try {
     if (realpathSync(result.cwd) !== realpathSync(cwd) || (profile && result.model !== profile.model) ||
-        (smoke && result.instructionSources.length !== 0)) throw new CodexError('failed');
+        (smoke && result.instructionSources.length !== 0) ||
+        (profile?.instructionRoot && !result.instructionSources.every(path => within(profile.instructionRoot!, path))))
+      throw new CodexError('failed');
     // Ephemeral threads reject all metadata writes, including memoryMode/set.
     if (smoke) await ensureNoSummary(rpc, threadId);
     else await setThreadMemory(rpc, threadId, enabled);

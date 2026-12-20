@@ -545,7 +545,9 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     return proof;
   }
   async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string }) {
-    if (mode !== 'replay' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Graph agent disabled');
+    // Live graph threads run in the employee's Codex; codex-host seals any
+    // thread whose scope does not name one repository without the perimeter flag.
+    if (mode === 'smoke' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Graph agent disabled');
     signal.throwIfAborted();
     const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000).catch(() => {}); };
     signal.addEventListener('abort', abort, { once: true });
