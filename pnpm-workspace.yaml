@@ -12,6 +12,8 @@ allowBuilds:
   cpu-features: false
   isolated-vm: false
   ssh2: false
+  # tdl loads its bundled N-API prebuilds; nothing is compiled on install (S6-11).
+  tdl: false
   better-sqlite3: true
   electron: true
   esbuild: true

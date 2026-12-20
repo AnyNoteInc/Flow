@@ -108,12 +108,22 @@ export const jaegerConnection = z.strictObject({
   services: z.array(jaegerService).max(50).refine(unique, 'Duplicate entry'), limits: observabilityLimits,
 });
 
+/**
+ * Telegram under the user's own account through TDLib (S6-11). The application's api_id and
+ * api_hash come from my.telegram.org; the hash is a secret. Only the chosen chats are read.
+ */
+export const telegramConnection = z.strictObject({
+  kind: z.literal('telegram'), name: referenceName, apiId: z.int().min(1).max(2147483647), apiHash: secretRef,
+  chats: z.array(z.string().regex(/^-?[1-9][0-9]{0,18}$/)).max(100).refine(unique, 'Duplicate entry'),
+});
+
 export const pollableConnection = z.discriminatedUnion('kind', [sentryConnection, gitlabConnection, jiraConnection]);
 export const observabilityConnection = z.discriminatedUnion('kind', [grafanaConnection, elasticsearchConnection, jaegerConnection]);
 export const serviceConnection = z.discriminatedUnion('kind', [
   sentryConnection, gitlabConnection, jiraConnection, exchangeConnection, grafanaConnection, elasticsearchConnection, jaegerConnection,
+  telegramConnection,
 ]);
-export const serviceKind = z.enum(['sentry', 'gitlab', 'jira', 'exchange', 'grafana', 'elasticsearch', 'jaeger']);
+export const serviceKind = z.enum(['sentry', 'gitlab', 'jira', 'exchange', 'grafana', 'elasticsearch', 'jaeger', 'telegram']);
 /** Connection names are unique across kinds: a workflow node names one without its kind. */
 export const serviceConnections = z.array(serviceConnection).max(64)
   .refine(items => unique(items.map(item => item.name)), 'Duplicate connection name');
@@ -154,6 +164,7 @@ export type ObservabilityLimits = z.infer<typeof observabilityLimits>;
 export type ServiceKind = z.infer<typeof serviceKind>;
 export type ServiceCheck = z.infer<typeof serviceCheck>;
 export type EwsCursor = z.infer<typeof ewsCursor>;
+export type TelegramConnection = z.infer<typeof telegramConnection>;
 export type PollLimits = z.infer<typeof pollLimits>;
 export type SentryEventSummary = z.infer<typeof sentryEventSummary>;
 export type JiraIssueSummary = z.infer<typeof jiraIssueSummary>;

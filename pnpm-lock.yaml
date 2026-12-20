@@ -869,9 +869,15 @@ importers:
       '@flow/shared':
         specifier: workspace:*
         version: link:../shared
+      prebuilt-tdlib:
+        specifier: 0.1008072.0
+        version: 0.1008072.0
       sax:
         specifier: 1.8.1
         version: 1.8.1
+      tdl:
+        specifier: 8.1.0
+        version: 8.1.0(supports-color@7.2.0)
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -1596,6 +1602,48 @@ packages:
 
   '@pinojs/redact@0.4.0':
     resolution: {integrity: sha512-k2ENnmBugE/rzQfEcdWHcCY+/FM3VLzH9cYEsbdsoqrvzAKRhUZeRNhAZvB8OitQJ1TBed3yqWtdjzS6wJKBwg==}
+
+  '@prebuilt-tdlib/darwin-arm64@0.1008072.0':
+    resolution: {integrity: sha512-58ABTo389II7OnFUSDnGpu86nXKhH+c6uTYDS0aX2mrBGgO450UfZRuoZwi22qmxle4T8/KqY2LiT7Axjd4HUg==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@prebuilt-tdlib/darwin-x64@0.1008072.0':
+    resolution: {integrity: sha512-722sdEMIzpvuDaqmVTfm5lTSwzC5g/V3hvtmuG++pidcn8C6FGt0xDIbIN9l141wINLoAbGiNigQkSp4ysSwfA==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@prebuilt-tdlib/linux-arm64-glibc@0.1008072.0':
+    resolution: {integrity: sha512-JPioZZbhFMpun7VrSaLJWneDaKcguIT7t9CSqDK0702D7Wy78qFl/zbYAeuMwFbLVhRP55s4r5rckCpSVfKltw==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@prebuilt-tdlib/linux-arm64-musl@0.1008072.0':
+    resolution: {integrity: sha512-jWkv2+lsYH72MTi5rmR2RQ3ioRenosxAoc8jmUQkkS1vHCP/y5wvN62MR3CxQuTvXACeq+KXP63//0TBA91FKA==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@prebuilt-tdlib/linux-x64-glibc@0.1008072.0':
+    resolution: {integrity: sha512-hsbFa5ASedbfhtXHEBMgfavvUEJUlQ3wLq7gZYMAc3lb1W4VTCowb3NaEBJnLOZt20m1SHtAHZKxDdiwRm6u3Q==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@prebuilt-tdlib/linux-x64-musl@0.1008072.0':
+    resolution: {integrity: sha512-msH0uZDR0Aysp+noLO/6ETUYnyGVJ+TuRuktv1OEOp/igszvULbuVY2XeN1SDMmQkbAQNaTmmrPnABKt0W70Eg==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@prebuilt-tdlib/types@0.1008072.0':
+    resolution: {integrity: sha512-d1wVO9VF3CtiDCW7Fwa8xfDrTaGjZPOcDQeZ1GbSqYNpnt5HfBRoujd875JTh0T9Q+uDp8xcNbcft/O4DbHNgw==}
+
+  '@prebuilt-tdlib/win32-x64@0.1008072.0':
+    resolution: {integrity: sha512-+w/A+4wxkDUb0F6AZbqcV/pcQAdzyC6g1X605jMfr8xXS2AeN2Qz0MqIbzL7ZmRxdP8Vuqu8mOItSasn3SL4tA==}
+    cpu: [x64]
+    os: [win32]
 
   '@resvg/resvg-js-android-arm-eabi@2.6.2':
     resolution: {integrity: sha512-FrJibrAk6v29eabIPgcTUMPXiEz8ssrAk7TXxsiZzww9UTQ1Z5KAbFJs+Z0Ez+VZTYgnE5IQJqBcoSiMebtPHA==}
@@ -3319,6 +3367,9 @@ packages:
     resolution: {integrity: sha512-sey5XPoGJ2VBCcwtHhvwSbMMkYvXyvZkn+FjHsoFij3bcWjJRN4+3Zt7GsZOkgZ8J0maJFCWsYtralZDJVQncg==}
     engines: {node: '>=22.12.0'}
 
+  node-addon-api@7.1.1:
+    resolution: {integrity: sha512-5m3bsyrjFWE1xf7nz7YXdN4udnVtXK6/Yfgn5qnahL6bCkf2yKt4k3nuTKAtT4r3IG8JNR2ncsIMdZuAzJjHQQ==}
+
   node-addon-api@8.9.2:
     resolution: {integrity: sha512-VijLXbi3UACN69I0JVXJsX4tjACjNoQDgv2gTF6sx2wWEi8tkSg2eX8p5gSIFi8z2+DL3oHmY6OyKce38SDolg==}
     engines: {node: ^18 || ^20 || >= 21}
@@ -3476,6 +3527,9 @@ packages:
     resolution: {integrity: sha512-b9Eb8h2eVqNE8edvKdwqkrY6O7kAwmI8kcnBv1NScolYJbo59XUF0noFq+lxbC1yN20bmC0WBEbDC5H/7ASb0A==}
     engines: {node: '>=14.0.0'}
     hasBin: true
+
+  prebuilt-tdlib@0.1008072.0:
+    resolution: {integrity: sha512-KEZpJv6YGOxcTQ09uvp4bzSJxPxVtVChSU/cgf41fD8VFtv05g8S8BsX8Df7ktgb0GkxokzJjC6DEZY4j2Ujew==}
 
   prelude-ls@1.2.1:
     resolution: {integrity: sha512-vkcDPrRZo1QZLbn5RLGPpg/WmIQ65qoWWhcGKf/b5eplkkarX0m9z8ppCat4mlOqUsWpyNuYgO3VRyrYHSzX5g==}
@@ -3800,6 +3854,10 @@ packages:
   tar@8.1.9:
     resolution: {integrity: sha512-Plyss5boVYRxjz6MJKWsEvXdCsIHqIheY/E/ZqbNIbsPhh0IBIvfumnSHzjeZT3tNV3k5+37+YR5sGoFi9ZIBg==}
     engines: {node: '>=22'}
+
+  tdl@8.1.0:
+    resolution: {integrity: sha512-idpw60gjJdiJALQg0+6UbxtJTMxVhzZAgCO6QzL81gqBYCkEFjm9zM9HwTTQGeOaAavw4yRHymR68yUUiCoKrA==}
+    engines: {node: '>=16.14.0'}
 
   temp-file@3.4.0:
     resolution: {integrity: sha512-C5tjlC/HCtVUOi3KWVokd4vHVViOmGjtLwIh4MuzPo/nMYTV/p1urt3RnMz2IWXDdKEGJH3k5+KPxtqRsUYGtg==}
@@ -4617,6 +4675,30 @@ snapshots:
       webcrypto-core: 1.9.2
 
   '@pinojs/redact@0.4.0': {}
+
+  '@prebuilt-tdlib/darwin-arm64@0.1008072.0':
+    optional: true
+
+  '@prebuilt-tdlib/darwin-x64@0.1008072.0':
+    optional: true
+
+  '@prebuilt-tdlib/linux-arm64-glibc@0.1008072.0':
+    optional: true
+
+  '@prebuilt-tdlib/linux-arm64-musl@0.1008072.0':
+    optional: true
+
+  '@prebuilt-tdlib/linux-x64-glibc@0.1008072.0':
+    optional: true
+
+  '@prebuilt-tdlib/linux-x64-musl@0.1008072.0':
+    optional: true
+
+  '@prebuilt-tdlib/types@0.1008072.0':
+    optional: true
+
+  '@prebuilt-tdlib/win32-x64@0.1008072.0':
+    optional: true
 
   '@resvg/resvg-js-android-arm-eabi@2.6.2':
     optional: true
@@ -6332,6 +6414,8 @@ snapshots:
     dependencies:
       semver: 7.8.6
 
+  node-addon-api@7.1.1: {}
+
   node-addon-api@8.9.2: {}
 
   node-api-version@0.2.1:
@@ -6488,6 +6572,17 @@ snapshots:
     dependencies:
       commander: 9.5.0
     optional: true
+
+  prebuilt-tdlib@0.1008072.0:
+    optionalDependencies:
+      '@prebuilt-tdlib/darwin-arm64': 0.1008072.0
+      '@prebuilt-tdlib/darwin-x64': 0.1008072.0
+      '@prebuilt-tdlib/linux-arm64-glibc': 0.1008072.0
+      '@prebuilt-tdlib/linux-arm64-musl': 0.1008072.0
+      '@prebuilt-tdlib/linux-x64-glibc': 0.1008072.0
+      '@prebuilt-tdlib/linux-x64-musl': 0.1008072.0
+      '@prebuilt-tdlib/types': 0.1008072.0
+      '@prebuilt-tdlib/win32-x64': 0.1008072.0
 
   prelude-ls@1.2.1: {}
 
@@ -6857,6 +6952,14 @@ snapshots:
       yallist: 5.0.0
 
   tar@8.1.9: {}
+
+  tdl@8.1.0(supports-color@7.2.0):
+    dependencies:
+      debug: 4.4.3(supports-color@7.2.0)
+      node-addon-api: 7.1.1
+      node-gyp-build: 4.8.4
+    transitivePeerDependencies:
+      - supports-color
 
   temp-file@3.4.0:
     dependencies:

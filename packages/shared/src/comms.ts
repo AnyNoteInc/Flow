@@ -24,6 +24,7 @@ const address = z.email().max(254).refine(safeText);
 export const commThreadRef = z.string().min(1).max(170).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.+-]*(?:@[a-zA-Z0-9.-]+)?$/).refine(safeText);
 const threadRef = commThreadRef;
 const numeric = z.string().regex(/^[1-9][0-9]{0,18}$/);
+export const telegramChatId = z.string().regex(/^-?[1-9][0-9]{0,18}$/);
 export const commTarget = z.discriminatedUnion('channel', [
   z.strictObject({ channel: z.literal('mattermost'), connection: referenceName, room: referenceName,
     root: referenceName, space: z.enum(['direct','channel']), sender: z.enum(['user','bot']) })
@@ -31,8 +32,9 @@ export const commTarget = z.discriminatedUnion('channel', [
   z.strictObject({ channel: z.literal('mail'), connection: referenceName, mailbox: address, from: address,
     recipient: address, subject: label, chain: threadRef, parent: threadRef, references: z.array(threadRef).max(32) })
     .refine(t => !t.references.includes(t.parent) && new Set(t.references).size === t.references.length),
+  // Groups have negative chat ids in TDLib; the peer is the person who wrote.
   z.strictObject({ channel: z.literal('telegram'), connection: referenceName,
-    chat: numeric, peer: numeric, replyTo: numeric }),
+    chat: telegramChatId, peer: numeric, replyTo: numeric }),
 ]);
 export type CommTarget = z.infer<typeof commTarget>;
 
@@ -206,3 +208,34 @@ export const commUpdate = z.union([
 export type CommBatch = z.infer<typeof commBatch>;
 export type CommCommand = z.infer<typeof commCommand>;
 export type CommUpdate = z.infer<typeof commUpdate>;
+
+// Telegram under the user's own account (S6-11). What the settings show while signing in: the
+// step, and why the last answer was refused. The phone number, the code and the password go to
+// TDLib and nowhere else: none of them is part of any state, log or IPC answer.
+const loginError = z.enum(['phone', 'code', 'expired', 'password', 'flood', 'failed']);
+const loginNote = { error: loginError.optional(), retryAt: stamp.optional() };
+export const telegramLogin = z.discriminatedUnion('step', [
+  z.strictObject({ step: z.literal('starting') }),
+  z.strictObject({ step: z.literal('phone'), ...loginNote }),
+  z.strictObject({ step: z.literal('code'), via: z.enum(['app', 'sms', 'call', 'other']),
+    length: z.int().min(1).max(16).optional(), ...loginNote }),
+  z.strictObject({ step: z.literal('password'), hint: label.max(64).optional(), ...loginNote }),
+  z.strictObject({ step: z.literal('ready'), user: label.max(128) }),
+  z.strictObject({ step: z.literal('unsupported'), reason: z.enum(['registration', 'email', 'other-device', 'other']) }),
+  z.strictObject({ step: z.literal('closing') }),
+  z.strictObject({ step: z.literal('closed') }),
+]);
+export const telegramAnswer = z.discriminatedUnion('step', [
+  z.strictObject({ step: z.literal('phone'), phone: z.string().regex(/^\+?[0-9]{7,15}$/) }),
+  z.strictObject({ step: z.literal('code'), code: z.string().regex(/^[\p{L}\p{N}]{1,16}(?: [\p{L}\p{N}]{1,16}){0,7}$/u) }),
+  z.strictObject({ step: z.literal('password'), password: z.string().min(1).max(256) }),
+]);
+/** A chat to pick in the settings. Channels, bots, secret chats and Saved Messages are not offered. */
+export const telegramChat = z.strictObject({ id: telegramChatId, title: label, kind: z.enum(['private', 'group']) });
+/** The newest message read in each chosen chat. */
+export const telegramCursor = z.record(telegramChatId, z.string().regex(/^(?:0|[1-9][0-9]{0,18})$/))
+  .refine(value => Object.keys(value).length <= 100);
+export type TelegramLogin = z.infer<typeof telegramLogin>;
+export type TelegramAnswer = z.infer<typeof telegramAnswer>;
+export type TelegramChat = z.infer<typeof telegramChat>;
+export type TelegramCursor = z.infer<typeof telegramCursor>;

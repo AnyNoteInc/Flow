@@ -2,7 +2,7 @@
   "codex": "0.179.0",
   "n8n": "2.50.16",
   "node": "24",
-  "tdlib": "TODO",
+  "tdlib": "1.8.72",
   "redis": "8.12.2",
   "postgres": "18.7",
   "images": {
