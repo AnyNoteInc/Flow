@@ -11,8 +11,11 @@ import { ApiFailure, type ApiRequest, type ApiResponse, type ApiTransport } from
 export interface CompanyHttpOptions {
   origin: string;
   ca?: string;
-  /** The Authorization header, e.g. `Bearer …`; resolved from a ${secret:…} reference by the caller. */
-  authorization: () => Promise<string>;
+  /**
+   * The Authorization header, e.g. `Bearer …`, `Basic …` or Elasticsearch's `ApiKey …`; resolved from a
+   * ${secret:…} reference by the caller. Absent for a system that takes no token (Jaeger behind the network).
+   */
+  authorization?: () => Promise<string>;
   timeoutMs?: number;
   maxBytes?: number;
 }
@@ -45,14 +48,14 @@ export function companyHttp(options: CompanyHttpOptions): ApiTransport {
     const url = new URL(request.path, origin);
     if (url.origin !== origin.origin || !url.pathname.startsWith(origin.pathname)) throw new ApiFailure('address');
     for (const [key, value] of request.query) url.searchParams.append(key, value);
-    const authorization = await options.authorization();
-    if (!/^(?:Bearer|Basic) [A-Za-z0-9._~+/=-]{1,4096}$/.test(authorization)) throw new ApiFailure('credentials');
+    const authorization = options.authorization ? await options.authorization() : undefined;
+    if (authorization !== undefined && !/^(?:Bearer|Basic|ApiKey) [A-Za-z0-9._~+/=-]{1,4096}$/.test(authorization)) throw new ApiFailure('credentials');
     const body = request.body === undefined ? undefined : Buffer.from(JSON.stringify(request.body));
     return new Promise((resolve, reject) => {
       const outgoing = httpsRequest(url, {
         method: request.method ?? 'GET', ca, timeout, agent: false, minVersion: 'TLSv1.2',
         headers: {
-          accept: 'application/json', authorization, 'user-agent': 'Flow',
+          accept: 'application/json', 'user-agent': 'Flow', ...(authorization && { authorization }),
           ...(body && { 'content-type': 'application/json', 'content-length': String(body.length) }),
         },
       }, incoming => {

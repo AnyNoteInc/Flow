@@ -1,0 +1,181 @@
+{
+  "data": [
+    {
+      "traceID": "4bf92f3577b34da6a3ce929d0e0e4736",
+      "spans": [
+        {
+          "traceID": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "spanID": "00f067aa0ba902b7",
+          "operationName": "POST /api/checkout",
+          "references": [],
+          "startTime": 1797577262470000,
+          "duration": 10020000,
+          "processID": "p1",
+          "tags": [
+            {
+              "key": "span.kind",
+              "type": "string",
+              "value": "server"
+            },
+            {
+              "key": "http.method",
+              "type": "string",
+              "value": "POST"
+            },
+            {
+              "key": "http.route",
+              "type": "string",
+              "value": "/api/checkout"
+            },
+            {
+              "key": "http.status_code",
+              "type": "int64",
+              "value": 504
+            },
+            {
+              "key": "error",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "key": "http.request.header.authorization",
+              "type": "string",
+              "value": "Bearer secret"
+            }
+          ],
+          "logs": [
+            {
+              "timestamp": 1797577272480000,
+              "fields": [
+                {
+                  "key": "event",
+                  "type": "string",
+                  "value": "exception"
+                },
+                {
+                  "key": "exception.message",
+                  "type": "string",
+                  "value": "PaymentTimeoutException: charge timed out"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "traceID": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "spanID": "53995c3f42cd8ad8",
+          "operationName": "POST /charge",
+          "references": [
+            {
+              "refType": "CHILD_OF",
+              "traceID": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanID": "00f067aa0ba902b7"
+            }
+          ],
+          "startTime": 1797577262475000,
+          "duration": 10000000,
+          "processID": "p2",
+          "tags": [
+            {
+              "key": "span.kind",
+              "type": "string",
+              "value": "server"
+            },
+            {
+              "key": "otel.status_code",
+              "type": "string",
+              "value": "ERROR"
+            },
+            {
+              "key": "peer.service",
+              "type": "string",
+              "value": "bank-api"
+            }
+          ],
+          "logs": [
+            {
+              "timestamp": 1797577272474000,
+              "fields": [
+                {
+                  "key": "event",
+                  "type": "string",
+                  "value": "upstream bank timeout"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "traceID": "4bf92f3577b34da6a3ce929d0e0e4736",
+          "spanID": "a1b2c3d4e5f60718",
+          "operationName": "SELECT orders",
+          "references": [
+            {
+              "refType": "CHILD_OF",
+              "traceID": "4bf92f3577b34da6a3ce929d0e0e4736",
+              "spanID": "00f067aa0ba902b7"
+            }
+          ],
+          "startTime": 1797577262471000,
+          "duration": 3000,
+          "processID": "p1",
+          "tags": [
+            {
+              "key": "db.system",
+              "type": "string",
+              "value": "postgresql"
+            },
+            {
+              "key": "db.statement",
+              "type": "string",
+              "value": "select * from orders where id = 8841"
+            }
+          ],
+          "logs": []
+        }
+      ],
+      "processes": {
+        "p1": {
+          "serviceName": "checkout",
+          "tags": [
+            {
+              "key": "hostname",
+              "type": "string",
+              "value": "checkout-7d9f-x2"
+            }
+          ]
+        },
+        "p2": {
+          "serviceName": "payments-gateway",
+          "tags": []
+        }
+      },
+      "warnings": null
+    },
+    {
+      "traceID": "1f2e3d4c5b6a7980",
+      "spans": [
+        {
+          "traceID": "1f2e3d4c5b6a7980",
+          "spanID": "0102030405060708",
+          "operationName": "POST /api/checkout",
+          "references": [],
+          "startTime": 1797577202470000,
+          "duration": 180000,
+          "processID": "p1",
+          "tags": [],
+          "logs": []
+        }
+      ],
+      "processes": {
+        "p1": {
+          "serviceName": "checkout"
+        }
+      }
+    }
+  ],
+  "total": 0,
+  "limit": 0,
+  "offset": 0,
+  "errors": null
+}

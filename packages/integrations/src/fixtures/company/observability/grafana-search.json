@@ -1,0 +1,26 @@
+[
+  {
+    "id": 12,
+    "uid": "checkout",
+    "title": "Checkout",
+    "uri": "db/checkout",
+    "url": "/d/checkout/checkout",
+    "type": "dash-db",
+    "tags": [
+      "payments",
+      "sla"
+    ],
+    "folderTitle": "Payments",
+    "folderUid": "payments"
+  },
+  {
+    "id": 31,
+    "uid": "infra-nodes",
+    "title": "Узлы кластера",
+    "uri": "db/infra-nodes",
+    "url": "/d/infra-nodes/nodes",
+    "type": "dash-db",
+    "tags": [],
+    "folderTitle": "Инфраструктура"
+  }
+]

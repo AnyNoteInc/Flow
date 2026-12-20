@@ -88,10 +88,10 @@ export const observabilityLimits = z.strictObject({
   maxRangeHours: z.int().min(1).max(168), maxBytes: z.int().min(1024).max(4 * 1024 * 1024),
 });
 export const defaultObservabilityLimits = observabilityLimits.parse({ timeoutSeconds: 20, maxResults: 200, maxRangeHours: 24, maxBytes: 1024 * 1024 });
-const datasourceUid = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
+export const datasourceUid = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
 /** An index pattern; a bare * would open every index, so a prefix is required. */
 export const indexPattern = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,99}\*?$/);
-const jaegerService = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/);
+export const jaegerService = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/);
 export const grafanaConnection = z.strictObject({
   kind: z.literal('grafana'), ...common, token: secretRef, datasources: list(datasourceUid, 20), limits: observabilityLimits,
 });
@@ -165,6 +165,9 @@ export type ServiceKind = z.infer<typeof serviceKind>;
 export type ServiceCheck = z.infer<typeof serviceCheck>;
 export type EwsCursor = z.infer<typeof ewsCursor>;
 export type TelegramConnection = z.infer<typeof telegramConnection>;
+export type GrafanaConnection = z.infer<typeof grafanaConnection>;
+export type ElasticsearchConnection = z.infer<typeof elasticsearchConnection>;
+export type JaegerConnection = z.infer<typeof jaegerConnection>;
 export type PollLimits = z.infer<typeof pollLimits>;
 export type SentryEventSummary = z.infer<typeof sentryEventSummary>;
 export type JiraIssueSummary = z.infer<typeof jiraIssueSummary>;

@@ -1,0 +1,104 @@
+{
+  "took": 41,
+  "timed_out": false,
+  "_shards": {
+    "total": 6,
+    "successful": 6,
+    "skipped": 0,
+    "failed": 0
+  },
+  "hits": {
+    "total": {
+      "value": 3,
+      "relation": "eq"
+    },
+    "max_score": null,
+    "hits": [
+      {
+        "_index": ".ds-logs-checkout-2026.12.18-000001",
+        "_id": "a1",
+        "_score": null,
+        "_source": {
+          "@timestamp": "2026-12-18T07:01:12.481Z",
+          "message": "Payment authorization timed out after 10000 ms, order 8841",
+          "log": {
+            "level": "ERROR"
+          },
+          "service": {
+            "name": "checkout"
+          },
+          "trace": {
+            "id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          },
+          "span": {
+            "id": "00f067aa0ba902b7"
+          },
+          "host": {
+            "name": "checkout-7d9f-x2"
+          },
+          "error": {
+            "type": "PaymentTimeoutException",
+            "message": "POST https://payments-gateway.internal/charge timed out",
+            "stack_trace": "at Charge.call(Charge.java:88)"
+          },
+          "http": {
+            "response": {
+              "status_code": 504
+            }
+          },
+          "url": {
+            "path": "/api/checkout"
+          },
+          "user": {
+            "email": "buyer@example.com"
+          }
+        },
+        "sort": [
+          1797663672481
+        ]
+      },
+      {
+        "_index": ".ds-logs-payments-2026.12.18-000001",
+        "_id": "a2",
+        "_score": null,
+        "_source": {
+          "@timestamp": "2026-12-18T07:01:12.470Z",
+          "message": "Bank call failed: upstream timeout, retry budget exhausted",
+          "log": {
+            "level": "WARN"
+          },
+          "service": {
+            "name": "payments-gateway"
+          },
+          "trace": {
+            "id": "4bf92f3577b34da6a3ce929d0e0e4736"
+          },
+          "span": {
+            "id": "53995c3f42cd8ad8"
+          }
+        },
+        "sort": [
+          1797663672470
+        ]
+      },
+      {
+        "_index": ".ds-logs-checkout-2026.12.18-000001",
+        "_id": "a3",
+        "_score": null,
+        "_source": {
+          "@timestamp": "2026-12-18T07:00:58.002Z",
+          "message": "retrying with header Authorization: Bearer glpat-AbCdEfGhIjKlMnOpQrSt",
+          "log": {
+            "level": "DEBUG"
+          },
+          "service": {
+            "name": "checkout"
+          }
+        },
+        "sort": [
+          1797663658002
+        ]
+      }
+    ]
+  }
+}

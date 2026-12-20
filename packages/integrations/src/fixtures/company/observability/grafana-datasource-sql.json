@@ -1,0 +1,8 @@
+{
+  "id": 2,
+  "uid": "pg-billing",
+  "name": "Billing",
+  "type": "grafana-postgresql-datasource",
+  "access": "proxy",
+  "readOnly": false
+}

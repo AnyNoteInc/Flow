@@ -8626,7 +8626,12 @@
         "watch_list",
         "watch_get",
         "watch_update",
-        "watch_cancel"
+        "watch_cancel",
+        "metrics_dashboards",
+        "metrics_query",
+        "logs_search",
+        "traces_search",
+        "trace_get"
       ]
     },
     "__schema49": {
