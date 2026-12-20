@@ -71,7 +71,10 @@ async function connect(env: NodeJS.ProcessEnv, config: TeamServerConfig, store: 
   const stateKey = config.stateKey && await secrets.resolve(config.stateKey);
   if (stateKey) protect(stateKey);
   const seal = stateKey ? sealer(stateKey) : undefined;
-  const inbox = seal && teamInbox({ store, sealer: seal, origin: config.n8n.origin, logger, execution: executionStatus(api) });
+  // A decision waits for this answer, and a desktop gives up after 15 s: n8n has 5 s to say the
+  // run still waits, or the decision is refused as unavailable and nothing is stored (S5-13).
+  const quick = remoteN8n({ origin: config.n8n.origin, apiKey, timeoutMs: 5_000 });
+  const inbox = seal && teamInbox({ store, sealer: seal, origin: config.n8n.origin, logger, execution: executionStatus(quick) });
   const agents = agentPool(hosts, logger);
   const runs = teamRuns({ store, api, origin: config.n8n.origin, agents, logger, inbox, sealer: seal, execution: executionStatus(api) });
   const overview = teamOverviews({ store, engine: config.engine, agents: hosts.length ? agents : undefined, logger });
@@ -96,7 +99,8 @@ export async function main(env = process.env) {
   try {
     const { api, runs, bridgeToken, inbox, overview } = await connect(env, config, store, logger, value => redactor.protect(value));
     const recovered = store.recover();
-    store.recoverSteps();
+    const lost = store.recoverSteps();
+    if (lost) logger.log('warn', 'team.run.interrupted', 'Шаги, прерванные перезапуском ядра: их прогоны помечены прерванными', { source: 'team-server', data: { count: lost } });
     store.pruneRuns(runRetentionMs);
     // Runs recorded but never bound before a crash cannot start any more (S5-10).
     store.abandonRuns(0);

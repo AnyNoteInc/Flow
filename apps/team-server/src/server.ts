@@ -162,8 +162,16 @@ export async function startTeamServer(options: Options) {
       // A decision addressed to another server is refused, never applied here.
       if (command.data.server !== store.server) throw new HttpError(409);
       // The run must still wait in n8n: a card of an ended or aged run expires instead.
+      let left = false;
+      res.once('close', () => { if (!res.writableFinished) left = true; });
       const state = await options.inbox.check(command.data.decision.id, device.user.id);
       if (state === 'unavailable') throw new HttpError(503);
+      // A desktop that gave up while n8n was asked shows the decision as not sent: it is not stored.
+      if (left) {
+        logger.log('warn', 'team.inbox.left', 'Решение не сохранено: устройство не дождалось ответа', { source: 'team-server',
+          data: { card: command.data.decision.id, device: device.id } });
+        return;
+      }
       const result = state === undefined ? { ok: false as const, reason: 'unknown' as const } : state === 'stale' ? { ok: false as const, reason: 'stale' as const } :
         store.inbox.decide({ ...command.data.decision, user: device.user.id, device: device.id, startedAfter: options.inbox.startedAfter() });
       if (!result.ok) {

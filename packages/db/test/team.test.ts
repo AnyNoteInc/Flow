@@ -90,6 +90,8 @@ it('binds a dispatched run to the first execution that reports for it', () => {
   store.finishStep(runId, 'summary', 'failed');
   expect(store.claimStep(runId, 'summary')).toBe(true);
   expect(store.recoverSteps()).toBe(1);
+  // The thread was lost with the core: its run cannot go on.
+  expect(store.run(runId)?.phase).toBe('interrupted');
   expect(store.claimStep(runId, 'summary')).toBe(true);
   store.finishStep(runId, 'summary', 'done');
   expect(store.claimStep(runId, 'summary')).toBe(false);

@@ -149,11 +149,15 @@ export function teamMode(options: TeamModeOptions) {
     report({ state: 'online', server: settings.server, user: me.data.user, checkedAt: new Date(now()).toISOString(),
       version: me.data.version, engine: null, agents: null });
   }
+  // The inbox notices a lost or regained server first; it wakes the monitor so a short outage
+  // is not shown for a whole online interval (S5-13).
+  let nudge = new AbortController();
   async function monitor(signal: AbortSignal) {
     while (!signal.aborted && !closed) {
       await check().catch(() => report(offline('unreachable')));
       if (signal.aborted) return;
-      await wait(status.state === 'online' ? 60_000 : 15_000, signal);
+      nudge = new AbortController();
+      await wait(status.state === 'online' ? 60_000 : 15_000, AbortSignal.any([signal, nudge.signal]));
     }
   }
 
@@ -208,7 +212,7 @@ export function teamMode(options: TeamModeOptions) {
   };
   const inbox = teamInbox({
     db, logs, notify: () => options.cards(),
-    status: online => { if (!online && status.state === 'online') void check().catch(() => undefined); },
+    status: online => { if (online !== (status.state === 'online')) nudge.abort(); },
     target: async () => {
       const settings = db.team.get();
       return settings.mode === 'team' && settings.device ? { server: settings.device.server, transport } : undefined;

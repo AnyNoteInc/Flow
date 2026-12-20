@@ -102,6 +102,8 @@ beforeEach(async () => {
   const seal = sealer('s'.repeat(48));
   inbox = teamInbox({ store, sealer: seal, origin, logger, transport, execution: async id => {
     if (state === 'down') throw new Error('n8n down');
+    // A slow n8n: the answer comes after the desktop has given up.
+    if (state === 'slow') { await new Promise(resolve => setTimeout(resolve, 300)); return 'waiting'; }
     return id === '41' && state !== 'gone' ? state : undefined;
   } });
   const runs = teamRuns({ store, api, origin, logger, inbox, sealer: seal, transport,
@@ -233,6 +235,27 @@ it('expires a card whose execution can no longer continue and asks again while n
   expect(store.inbox.unresumed()).toEqual([]);
   expect(events).toContain('team.inbox.expired');
   expect(resumes).toEqual([]);
+});
+
+it('stores no decision for a desktop that gave up while n8n was asked (S5-13)', async () => {
+  const runs = teamRuns({ store, api, origin, logger: { log() {} }, transport, agents: agentPool([], { log() {} }) });
+  const run = await runs.dispatch('stand-approval');
+  const base = { runId: run.runId, executionId: run.executionId };
+  expect((await step({ ...base, kind: 'agent', nodeId: 'summary' })).status).toBe(200);
+  expect((await step({ ...base, kind: 'approval', resumeUrl: signature('41') })).status).toBe(200);
+  const card = store.inbox.forStep(run.runId, 'approval-1')!;
+  const body = JSON.stringify({ server: store.server, decision: { id: card.id, version: card.version, digest: card.digest, decision: 'approve' } });
+  const decide = (signal?: AbortSignal) => fetch('http://127.0.0.1:' + server.port + '/v1/inbox/decisions', { method: 'POST', signal, body,
+    headers: { authorization: 'Bearer ' + owner, 'content-type': 'application/json' } });
+  state = 'slow';
+  await expect(decide(AbortSignal.timeout(50))).rejects.toThrow();
+  await expect.poll(() => events.includes('team.inbox.left')).toBe(true);
+  expect(store.inbox.get(card.id)).toMatchObject({ status: 'pending', version: 1 });
+  expect(store.inbox.unresumed()).toEqual([]);
+  // Sent again, the decision is taken once.
+  expect((await decide()).status).toBe(200);
+  expect(store.inbox.get(card.id)).toMatchObject({ status: 'approved', version: 2 });
+  expect((await decide()).status).toBe(409);
 });
 
 it('opens a sealed resume address only for its own run and with a full tag', () => {

@@ -111,6 +111,11 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
   const stepRow = db.prepare<[string, string], { state: 'running' | 'done' | 'failed'; report: string | null }>(
     'SELECT state, report FROM team_run_steps WHERE run_id = ? AND node_id = ?');
   const resetSteps = db.prepare<[number]>("UPDATE team_run_steps SET state = 'failed', updated_at = ? WHERE state = 'running'");
+  // A run whose thread was lost in a core crash, or that waited past its age, can never go on.
+  const interruptLost = db.prepare<{ at: number }>(`UPDATE team_runs SET phase = 'interrupted', checked_at = @at, finished_at = @at
+    WHERE phase IN ('running', 'waiting') AND run_id IN (SELECT run_id FROM team_run_steps WHERE state = 'running')`);
+  const interruptAged = db.prepare<{ at: number; before: number }>(`UPDATE team_runs SET phase = 'interrupted', checked_at = @at, finished_at = @at
+    WHERE phase IN ('running', 'waiting') AND created_at < @before`);
 
   function row(id: string): TeamPublicationRow | undefined {
     const found = getPublication.get(id);
@@ -226,8 +231,13 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
     bindRun: (runId: string, executionId: string) => bindRun.run(executionId, runId, executionId).changes === 1,
     /** After a crash an attempt in progress is unknown: mark it failed so it can be retried. */
     recover: () => interrupted.run(now()).changes,
-    /** After a crash a running step has no thread any more: it may be retried. */
-    recoverSteps: () => resetSteps.run(now()).changes,
+    /**
+     * After a crash a running step has no thread any more: its run is interrupted (the worker's
+     * request to the core failed with it), and the step may be claimed again. Returns the steps.
+     */
+    recoverSteps: () => db.transaction(() => { interruptLost.run({ at: now() }); return resetSteps.run(now()).changes; }).immediate(),
+    /** Interrupts open runs created before a moment: past the age limit their cards expire. Returns how many. */
+    interruptAged: (createdBefore: number) => interruptAged.run({ at: now(), before: createdBefore }).changes,
     close() { db.close(); },
   };
 }

@@ -54,6 +54,15 @@ async function until(check: () => boolean) {
   for (let i = 0; i < 500 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 10));
   expect(check()).toBe(true);
 }
+function startCore(port: number) {
+  return startTeamServer({ config: { listen: { host: '127.0.0.1', port },
+    tls: { cert: join(serverHome, 'team.crt'), key: join(serverHome, 'team.key') }, enrollmentHours: 24,
+    n8n: { origin, apiKey: '${secret:n8n-api}' } }, store, logger: { log() {} }, version: '0.1.0', inbox,
+    overview: teamOverviews({ store, engine: { workers: 1, concurrency: 2 } }),
+    publications: publications({ store, home: serverHome, engine: {
+      install: async input => ({ id: 'n' + input.revision, path: 'p', name: input.graph.id }),
+      active: async () => true, activate: async () => {}, clear: async () => {} } }) });
+}
 const code = (name: string) => store.issueCode({ id: store.userId(name), name }, 24);
 
 beforeEach(async () => {
@@ -69,13 +78,7 @@ beforeEach(async () => {
   const logger = { log() {} };
   inbox = serverInbox({ store, sealer: sealer('s'.repeat(48)), origin, logger, transport: async () => new Response(null, { status: 503 }),
     execution: async () => 'waiting' });
-  server = await startTeamServer({ config: { listen: { host: '127.0.0.1', port: 0 },
-    tls: { cert: join(serverHome, 'team.crt'), key: join(serverHome, 'team.key') }, enrollmentHours: 24,
-    n8n: { origin, apiKey: '${secret:n8n-api}' } }, store, logger, version: '0.1.0', inbox,
-    overview: teamOverviews({ store, engine: { workers: 1, concurrency: 2 } }),
-    publications: publications({ store, home: serverHome, engine: {
-      install: async input => ({ id: 'n' + input.revision, path: 'p', name: input.graph.id }),
-      active: async () => true, activate: async () => {}, clear: async () => {} } }) });
+  server = await startCore(0);
   address = 'https://127.0.0.1:' + server.port + '/';
   db = await openStorage(home, { mode: 'replay', migrationsFolder: migrations });
   views.length = 0;
@@ -186,6 +189,27 @@ it('shows an unreachable server and keeps the choice across a restart', async ()
     n8n: { origin, apiKey: '${secret:n8n-api}' } }, store, logger: { log() {} }, version: '0.1.0',
     publications: publications({ store, home: serverHome, engine: {
       install: async () => { throw new Error('unused'); }, active: async () => true, activate: async () => {}, clear: async () => {} } }) });
+}, 60_000);
+
+it('sees the server again soon after a restart, without waiting out the online interval (S5-13)', async () => {
+  // Only the online interval (60 s) never ends by itself here: the monitor must be woken.
+  const slow = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
+    const timer = ms >= 60_000 ? undefined : setTimeout(resolve, 20);
+    signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+  mode.close();
+  mode = teamMode({ db, vault, home, transport: request => teamRequest(request), logs: { log() {} }, wait: slow,
+    device: { name: 'MacBook', platform: 'darwin', version: '0.5.0' }, changed: () => {}, cards: () => {} });
+  writeFileSync(join(home, 'state', 'team-ca.pem'), cert);
+  await mode.enroll({ server: address, code: code('Анна') });
+  mode.setMode('team');
+  mode.start();
+  await until(() => mode.view().status.state === 'online');
+  const { port } = server;
+  await server.close();
+  await until(() => mode.view().status.state === 'unreachable');
+  server = await startCore(port);
+  await until(() => mode.view().status.state === 'online');
 }, 60_000);
 
 it('refuses a non-loopback server and never sends a token read before the device changed', async () => {

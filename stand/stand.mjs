@@ -499,6 +499,129 @@ async function checkCache(ca) {
   } finally { rmSync(folder, { recursive: true, force: true }); }
 }
 
+// S5-13: failures of the team server. Runs on a stand that is up: `pnpm stand failures` or at the
+// end of `up`. The recorded thread of «Сбои на стенде» lasts 15 s, so the worker, Redis or the
+// core can go away while it runs; every run is checked for its end, its threads and its card.
+const composeArgs = (...args) => ['compose', '-f', join(here, 'compose.yaml'), ...args];
+function vaultSecret(file) { return output('docker', composeArgs('exec', '-T', 'vault', 'cat', '/run/flow-secrets/' + file)); }
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function until(check, ms, goal) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error('Timed out waiting for ' + goal);
+    await pause(1000);
+  }
+}
+function restartService(service, how) {
+  if (how === 'kill') run('docker', composeArgs('kill', '-s', 'SIGKILL', service), { stdio: 'ignore' });
+  else run('docker', composeArgs('restart', service), { stdio: 'ignore' });
+  run('docker', composeArgs('up', '--detach', '--wait', '--wait-timeout', '180', '--no-recreate', service), { stdio: 'ignore' });
+}
+
+async function checkFailures(ca = readFileSync(join(process.env.FLOW_HOME ?? join(root, '.flow-dev', 'home'), 'state', 'team-ca.pem'), 'utf8'),
+  apiKey = vaultSecret('team-server/n8n-api')) {
+  const { graphDigest } = await import(pathToFileURL(join(root, 'packages/config/dist/index.js')).href);
+  const { connectSteps, workflowDocument } = await import(pathToFileURL(join(root, 'packages/shared/dist/index.js')).href);
+  const enrolled = await teamCall('/v1/enroll', ca, { protocol: 1, code: enrollCode('Проверка сбоев'), device: 'Проверка сбоев',
+    platform: 'darwin', appVersion: '0.5.0' });
+  if (enrolled.status !== 200) throw new Error('Team enrollment answered ' + enrolled.status);
+  const { token, server } = JSON.parse(enrolled.body);
+  const nodes = [
+    { id: 'summary', name: 'Сводка агента', type: 'agent', position: [0, 0],
+      parameters: { role: 'analyst', model: 'default', prompt: 'Сгруппируй тестовые ошибки и назови самую частую.' } },
+    { id: 'approval-1', name: 'Одобрение 1', type: 'approval', position: [250, 0], parameters: {} },
+  ];
+  const graph = workflowDocument.parse({ schemaVersion: 1, id: 'stand-failures', name: 'Сбои на стенде', project: 'billing',
+    deployment: 'team', trigger: { kind: 'manual' }, nodes, connections: connectSteps(nodes) });
+  const version = { revision: 1, digest: graphDigest(graph), graph };
+  const card = { id: randomUUID(), digest: createHash('sha256').update('stand-failures').digest('hex') };
+  const published = await teamCall('/v1/publications', ca, { protocol: 1, card, action: 'publish', version, previous: null }, token);
+  // A repeated `pnpm stand failures` finds the copy already published.
+  if (published.status !== 409 && (published.status !== 200 || JSON.parse(published.body).status !== 'active'))
+    throw new Error('Failure workflow publication answered ' + published.status);
+
+  const hostLog = () => sessionLog('agent-host', '/var/lib/flow-agent');
+  const coreLog = () => sessionLog('team-server', '/var/lib/flow-team');
+  const count = (runId, event) => hostLog().filter(line => line.event === event && line.data?.run === runId).length;
+  const phase = async runId => {
+    const answer = await teamCall('/v1/runs', ca, undefined, token);
+    return answer.status === 200 ? JSON.parse(answer.body).runs.find(item => item.id === runId)?.phase : undefined;
+  };
+  const cards = async runId => JSON.parse((await teamCall('/v1/inbox?after=0', ca, undefined, token)).body).items.filter(item => item.runId === runId);
+  const pending = (runId, goal) => until(async () => (await cards(runId)).find(item => item.status === 'pending'), 120_000, goal);
+  const decide = item => teamCall('/v1/inbox/decisions', ca, { server,
+    decision: { id: item.id, version: item.version, digest: item.digest, decision: 'approve' } }, token);
+  const start = async () => {
+    const started = JSON.parse(teamAdmin('run', 'stand-failures'));
+    await until(() => count(started.runId, 'agent.thread.started') > 0, 180_000, 'the agent thread of ' + started.runId);
+    return started;
+  };
+  const ends = async (runId, want, goal) => {
+    const got = await until(async () => {
+      const found = await phase(runId);
+      return ['completed', 'failed', 'interrupted', 'cancelled'].includes(found) && found;
+    }, 300_000, goal);
+    if (got !== want) throw new Error(`${goal}: the run ended ${got}, expected ${want}`);
+  };
+  // Each run starts its thread once; `done` says whether that thread finished.
+  const once = (runId, done) => {
+    const started = count(runId, 'agent.thread.started');
+    const finished = count(runId, 'agent.thread.done');
+    if (started !== 1 || finished !== done) throw new Error(`Run ${runId}: ${started} threads started, ${finished} finished`);
+  };
+
+  // The worker dies mid-thread: n8n gives up on the stalled job and never runs it again.
+  const worker = await start();
+  restartService('n8n-worker', 'kill');
+  await ends(worker.runId, 'interrupted', 'the run of a killed worker');
+  once(worker.runId, 0);
+  if (count(worker.runId, 'agent.thread.interrupted') !== 1) throw new Error('The thread of a killed worker was not stopped');
+  const core = coreLog();
+  if (!core.some(line => line.event === 'team.bridge.left') || core.some(line => line.event === 'team.bridge.failed'))
+    throw new Error('A worker that left was logged as a core error');
+  say(`сбои: воркер n8n убит во время шага агента — выполнение ${execution(apiKey, worker.executionId).status}, прогон прерван, ` +
+    'тред остановлен и не повторён');
+
+  // Redis restarts mid-thread and again while the run waits for its decision.
+  const redis = await start();
+  restartService('redis', 'restart');
+  const waiting = await pending(redis.runId, 'the card after a Redis restart');
+  restartService('redis', 'restart');
+  if ((await decide(waiting)).status !== 200) throw new Error('A decision after a Redis restart was refused');
+  await ends(redis.runId, 'completed', 'the run across Redis restarts');
+  once(redis.runId, 1);
+  if ((await cards(redis.runId)).length !== 1) throw new Error('A Redis restart repeated the card');
+  say('сбои: Redis перезапущен во время шага агента и во время ожидания решения — прогон продолжился, тред один, карточка одна, решение применено');
+
+  // The core dies mid-thread: the worker's step fails with it, and the core interrupts the run at start.
+  const lost = await start();
+  restartService('team-server', 'kill');
+  await ends(lost.runId, 'interrupted', 'the run of a killed core');
+  once(lost.runId, 0);
+  if (count(lost.runId, 'agent.thread.interrupted') !== 1) throw new Error('The thread of a killed core was not stopped');
+  if (!coreLog().some(line => line.event === 'team.run.interrupted')) throw new Error('The core did not interrupt the lost run');
+  say('сбои: ядро убито во время шага агента — после запуска прогон прерван, тред остановлен и не повторён');
+
+  // The core restarts while a run waits, and n8n is out when the decision comes: it is refused and kept.
+  const outage = await start();
+  const item = await pending(outage.runId, 'the card before a core restart');
+  restartService('team-server', 'restart');
+  run('docker', composeArgs('pause', 'n8n-main'), { stdio: 'ignore' });
+  let refused;
+  try { refused = await decide(item); } finally { run('docker', composeArgs('unpause', 'n8n-main'), { stdio: 'ignore' }); }
+  if (refused.status !== 503) throw new Error('A decision while n8n was out answered ' + refused.status);
+  const kept = await cards(outage.runId);
+  if (kept.length !== 1 || kept[0].status !== 'pending' || kept[0].version !== item.version) throw new Error('A refused decision changed the card');
+  if ((await decide(item)).status !== 200) throw new Error('The decision after the outage was refused');
+  if ((await decide(item)).status !== 409) throw new Error('The same decision was taken twice');
+  await ends(outage.runId, 'completed', 'the run after a core restart and an n8n outage');
+  once(outage.runId, 1);
+  say('сбои: ядро перезапущено во время ожидания, решение при недоступном n8n отклонено (503) и не потеряно, ' +
+    'после восстановления принято один раз, прогон завершён');
+}
+
 // Entries of a tar stream: name and content. GNU long names and pax paths are followed.
 function* tarEntries(bytes) {
   let long;
@@ -639,6 +762,7 @@ async function up() {
   await checkAgents(ca, apiKey);
   await checkApprovals(ca, apiKey);
   await checkCache(cacheCa);
+  await checkFailures(ca, apiKey);
   checkSecrets();
   say(`Готово. relay: https://127.0.0.1:${ports.relay}, ядро команды: https://127.0.0.1:${ports.team}. ` +
     'n8n доступен только внутри стенда. Код для устройства: pnpm stand enroll <имя>, адрес в настройках «Режим развёртывания»: ' +
@@ -652,6 +776,8 @@ try {
   else if (command === 'enroll' && flag) console.log(enrollCode([flag, ...rest].join(' ')));
   // Administrator commands of the team core: devices, revoke <device id>, revoke-codes <name>, run <workflow id>, support.
   else if (command === 'team' && ['devices', 'revoke', 'revoke-codes', 'run', 'support'].includes(flag)) process.stdout.write(teamAdmin(flag, ...rest));
+  // Failures of the team server (S5-13) on a stand that is up.
+  else if (command === 'failures') await checkFailures();
   // turbo with the stand's cache, e.g. `pnpm stand turbo run build --filter=@flow/desktop...`.
   else if (command === 'turbo' && flag) {
     const result = spawnSync('pnpm', ['turbo', flag, ...rest], { cwd: root, env: turboEnv(), stdio: 'inherit' });
@@ -660,7 +786,7 @@ try {
     down();
     if (flag === '--vm') run('colima', ['stop', profile]);
   } else {
-    console.error('Использование: pnpm stand up | check | enroll <имя> | team devices|revoke <id>|revoke-codes <имя>|run <процесс>|support | turbo <аргументы turbo> | down [--vm]');
+    console.error('Использование: pnpm stand up | check | enroll <имя> | team devices|revoke <id>|revoke-codes <имя>|run <процесс>|support | turbo <аргументы turbo> | failures | down [--vm]');
     process.exitCode = 2;
   }
 } catch (error) {

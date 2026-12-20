@@ -55,6 +55,11 @@ export async function startNodeBridge(options: { port: number; host: string; tok
   const server = createServer({ requestTimeout: 0, headersTimeout: 5_000, keepAliveTimeout: 5_000, maxHeaderSize: 4096,
     connectionsCheckingInterval: 1_000 }, (req, res) => {
     handle(req, res).catch(() => {
+      // A worker that died or gave up mid-step is not a core error: the step is already released.
+      if (res.destroyed || req.destroyed) {
+        logger.log('warn', 'team.bridge.left', 'Воркер ушёл до конца шага', { source: 'team-server' });
+        return;
+      }
       logger.log('error', 'team.bridge.failed', 'Шаг прогона завершился ошибкой', { source: 'team-server' });
       send(res, 500);
     });

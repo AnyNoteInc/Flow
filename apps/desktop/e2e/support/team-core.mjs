@@ -30,23 +30,29 @@ export function graph() {
     deployment: 'team', trigger: { kind: 'manual' }, nodes, connections: connectSteps(nodes) });
 }
 // A team core on 127.0.0.1 with a fresh self-signed certificate; n8n is not needed for a card and a decision.
-export async function teamCore(folder, { agents } = {}) {
+// `execution` stands for n8n's answer about a run (S5-13: it may throw, as an n8n that is out).
+export async function teamCore(folder, { agents, execution = async () => 'waiting', logger = { log() {} } } = {}) {
   await mkdir(join(folder, 'state'), { mode: 0o700 });
   const tls = certificate();
   await writeFile(join(folder, 'team.crt'), tls.cert);
   await writeFile(join(folder, 'team.key'), tls.key, { mode: 0o600 });
   const store = openTeamStore(join(folder, 'state', 'team.db'), { migrationsFolder: migrations });
-  const logger = { log() {} };
-  const inbox = teamInbox({ store, sealer: seal, origin, logger, transport: async () => new Response(null, { status: 503 }),
-    execution: async () => 'waiting' });
-  const server = await startTeamServer({ config: { listen: { host: '127.0.0.1', port: 0 },
-    tls: { cert: join(folder, 'team.crt'), key: join(folder, 'team.key') }, enrollmentHours: 24,
-    n8n: { origin, apiKey: '${secret:n8n-api}' } }, store, logger, version: '0.1.0', inbox,
-    overview: teamOverviews({ store, engine: { workers: 1, concurrency: 2 }, agents }),
-    publications: publications({ store, home: folder, engine: {
-      install: async input => ({ id: 'n' + input.revision, path: 'p', name: input.graph.id }),
-      active: async () => true, activate: async () => {}, clear: async () => {} } }) });
-  return { store, inbox, server, cert: tls.cert, address: 'https://127.0.0.1:' + server.port + '/' };
+  const inbox = teamInbox({ store, sealer: seal, origin, logger, transport: async () => new Response(null, { status: 503 }), execution });
+  const core = { store, inbox, cert: tls.cert };
+  const start = async port => {
+    core.server = await startTeamServer({ config: { listen: { host: '127.0.0.1', port },
+      tls: { cert: join(folder, 'team.crt'), key: join(folder, 'team.key') }, enrollmentHours: 24,
+      n8n: { origin, apiKey: '${secret:n8n-api}' } }, store, logger, version: '0.1.0', inbox,
+      overview: teamOverviews({ store, engine: { workers: 1, concurrency: 2 }, agents }),
+      publications: publications({ store, home: folder, engine: {
+        install: async input => ({ id: 'n' + input.revision, path: 'p', name: input.graph.id }),
+        active: async () => true, activate: async () => {}, clear: async () => {} } }) });
+  };
+  await start(0);
+  core.address = 'https://127.0.0.1:' + core.server.port + '/';
+  /** The server process comes back on the same address with the same database (S5-13). */
+  core.restart = () => start(core.server.port);
+  return core;
 }
 /** The approved copy of the stand workflow, published by the first enrolled device's user. */
 export function publish(core) {

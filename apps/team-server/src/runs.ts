@@ -25,7 +25,7 @@ const accepted = z.object({ executionId: numeric.pipe(executionId) });
 const webhookPath = z.string().regex(/^flow-graph-[0-9a-f-]{36}$/);
 // What people see of an n8n execution status; other values leave the phase as it was.
 const phases: Record<string, TeamRunPhase> = {
-  new: 'running', running: 'running', waiting: 'waiting', success: 'completed', error: 'failed', crashed: 'failed', canceled: 'cancelled',
+  new: 'running', running: 'running', waiting: 'waiting', success: 'completed', error: 'failed', crashed: 'interrupted', canceled: 'cancelled',
 };
 const refreshMs = 10_000;
 const unboundMs = 60_000;
@@ -201,6 +201,8 @@ export function teamRuns(options: { store: TeamStore; api: EngineApi; origin: st
     if (now() - pruned >= 3_600_000) { store.pruneRuns(runRetentionMs); pruned = now(); }
     // The dispatcher binds a run within its 30 s webhook timeout; a record left by a crash never will be.
     changed += store.abandonRuns(unboundMs);
+    // A run that waited past its age can never take a decision any more (S5-13).
+    changed += store.interruptAged(now() - runAgeMs);
     for (const run of store.dueRuns(now() - refreshMs, limit)) {
       let status: string | undefined;
       try { status = await options.execution!(run.executionId); } catch {

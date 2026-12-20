@@ -162,6 +162,9 @@ it('gives the slot back when the worker stops waiting', async () => {
   await expect(request).rejects.toThrow();
   await expect.poll(() => hostEvents.some(item => item.event === 'agent.lease.released')).toBe(true);
   expect(hostEvents.some(item => item.event === 'agent.thread.interrupted')).toBe(true);
+  // A worker that leaves is a warning, never a core error (S5-13).
+  await expect.poll(() => coreEvents.includes('team.bridge.left')).toBe(true);
+  expect(coreEvents).not.toContain('team.bridge.failed');
 });
 
 it('follows runs in n8n and shows their owner the slots, the step and the agent machine (S5-10)', async () => {
@@ -236,4 +239,33 @@ it('never lets one execution hold up the others and stops the steps of an ended 
   // A run that ended takes no more steps.
   const answer = await step({ runId: poison.runId, executionId: poison.executionId, kind: 'agent', nodeId: 'summary' });
   expect(answer.status).toBe(409);
+});
+
+it('interrupts runs a worker crash, a core crash or age has ended, and never repeats their thread (S5-13)', async () => {
+  let clock = Date.now();
+  const execution = async (id: string) => executions.get(id)?.status;
+  const runs = teamRuns({ store, api, origin: 'http://n8n-main:5678', agents: agentPool([], { log() {} }), logger: { log() {} },
+    transport: webhook, execution, now: () => clock });
+  const crashed = await runs.dispatch('stand-agent');
+  const lost = await runs.dispatch('stand-agent');
+  const aged = await runs.dispatch('stand-agent');
+  // n8n marks the execution of a killed worker as crashed once its job stalls.
+  executions.get(crashed.executionId)!.status = 'crashed';
+  // The core died while the agent step of this run ran: at start the run is interrupted.
+  expect(store.claimStep(lost.runId, 'summary')).toBe(true);
+  expect(store.recoverSteps()).toBe(1);
+  expect(store.run(lost.runId)?.phase).toBe('interrupted');
+  executions.get(lost.executionId)!.status = 'error';
+  executions.get(aged.executionId)!.status = 'waiting';
+  expect(await runs.refresh()).toBe(1);
+  expect(store.run(crashed.runId)?.phase).toBe('interrupted');
+  expect(store.run(lost.runId)?.phase).toBe('interrupted');
+  expect(store.run(aged.runId)?.phase).toBe('waiting');
+  clock += 86_400_000 + 60_000;
+  expect(await runs.refresh()).toBe(1);
+  expect(store.run(aged.runId)?.phase).toBe('interrupted');
+  // No interrupted run takes its step again, whatever n8n retries.
+  for (const run of [crashed, lost, aged])
+    expect((await step({ runId: run.runId, executionId: run.executionId, kind: 'agent', nodeId: 'summary' })).status).toBe(409);
+  expect(hostEvents.some(item => item.event === 'agent.thread.started')).toBe(false);
 });
