@@ -516,6 +516,7 @@
                         "stale",
                         "secretRequired",
                         "nameTaken",
+                        "kindTaken",
                         "limit",
                         "keychain"
                       ]
@@ -602,6 +603,62 @@
                   "additionalProperties": false
                 }
               ]
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "company.connections.check": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/__schema57"
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "$ref": "#/$defs/__schema57"
+                },
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "ok",
+                    "address",
+                    "certificate",
+                    "credentials",
+                    "permissions",
+                    "unreachable",
+                    "incompatible"
+                  ]
+                },
+                "checkedAt": {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                },
+                "subject": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]{0,254}$"
+                }
+              },
+              "required": [
+                "name",
+                "result",
+                "checkedAt"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -7619,6 +7676,7 @@
         "company.connections.list",
         "company.connections.save",
         "company.connections.remove",
+        "company.connections.check",
         "settings.storage",
         "settings.backup",
         "settings.backups",

@@ -1,6 +1,7 @@
 import { visibleField } from './execution.ts';
 import { sourceKind, plainInstruction, projectName, referenceName } from './workflows.ts';
 import { z } from 'zod';
+import { pollableConnection, serviceCheck } from './services.ts';
 
 // Projected subset of a Sentry issue response. Extra upstream fields never cross the utility process boundary.
 export const sentryIssue = z.object({
@@ -65,8 +66,29 @@ export const connectorRequest = z.strictObject({
 }).refine(value => !value.example || value.example.source === value.source);
 export const connectorResponse = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('page'), id: z.uuid(), page: sourcePage }),
-  z.strictObject({ type: z.literal('error'), id: z.uuid(), retryAfterSeconds: z.int().min(1).max(3600).optional() }),
+  z.strictObject({ type: z.literal('error'), id: z.uuid(), retryAfterSeconds: z.int().min(1).max(3600).optional(),
+    /** What a company system answered, for «Настройки» (S6-17.2). */
+    reason: serviceCheck.shape.result.exclude(['ok']).optional() }),
 ]);
+
+// S6-17.2: the connectors process outside the test profile. The core sends the documents of the
+// company connections it polls; the process reaches only their addresses and asks the core for the
+// Authorization value of a connection on every request, so no token is kept there.
+export const companyWorkerConfig = z.strictObject({
+  type: z.literal('company.config'),
+  connections: z.array(pollableConnection).max(3).refine(items => new Set(items.map(item => item.kind)).size === items.length),
+});
+export const companySecretRequest = z.strictObject({ type: z.literal('company.secret'), id: z.uuid(), name: referenceName });
+export const companySecretReply = z.strictObject({
+  type: z.literal('company.secret'), id: z.uuid(),
+  authorization: z.string().regex(/^(?:Bearer|Basic) [A-Za-z0-9._~+/=-]{1,8192}$/).optional(),
+});
+export const companyCheckRequest = z.strictObject({ type: z.literal('company.check'), id: z.uuid(), name: referenceName });
+export const companyCheckReply = z.strictObject({ type: z.literal('company.checked'), id: z.uuid(), check: serviceCheck });
+export const companyWorkerRequest = z.discriminatedUnion('type', [companyWorkerConfig, companySecretReply, companyCheckRequest]);
+export type CompanyWorkerConfig = z.infer<typeof companyWorkerConfig>;
+export type CompanySecretRequest = z.infer<typeof companySecretRequest>;
+export type CompanyCheckReply = z.infer<typeof companyCheckReply>;
 export type SourceKind = z.infer<typeof sourceKind>;
 export type SourceExample = z.infer<typeof sourceExample>;
 export type SourcePage = z.infer<typeof sourcePage>;

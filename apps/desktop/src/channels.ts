@@ -40,6 +40,7 @@ export const requestChannels = [
   'company.connections.list',
   'company.connections.save',
   'company.connections.remove',
+  'company.connections.check',
   'settings.editAccess',
   'settings.storage',
   'settings.backup',

@@ -1,5 +1,5 @@
 import {
-  connectionEndpoint, connectionSecretName, connectionSecretRefs,
+  connectionEndpoint, connectionSecretName, connectionSecretRefs, singleConnectionKinds,
   type CompanyConnectionRemove, type CompanyConnectionSave, type CompanyConnectionView, type ConnectionSecretSlot, type ServiceConnection,
 } from '@flow/shared';
 import type { Handlers } from './gateway';
@@ -15,7 +15,7 @@ interface Options {
   store: Store;
   vault: Pick<Vault, 'put' | 'remove'>;
   /** Readers, transports and tools reload connections after a change. */
-  changed: (name: string) => void;
+  changed: (before?: ServiceConnection, after?: ServiceConnection) => void;
 }
 
 const slots = (connection: ServiceConnection) => Object.keys(connectionSecretRefs(connection)) as ConnectionSecretSlot[];
@@ -39,6 +39,8 @@ export function companyConnections({ store, vault, changed }: Options) {
     if (expected !== (current?.revision ?? null)) return { ok: false as const, problem: 'stale' as const };
     if (current && current.connection.kind !== connection.kind) return { ok: false as const, problem: 'nameTaken' as const };
     if (!current && store.list().length >= 64) return { ok: false as const, problem: 'limit' as const };
+    if (!current && (singleConnectionKinds as readonly string[]).includes(connection.kind) &&
+      store.list().some(item => item.connection.kind === connection.kind)) return { ok: false as const, problem: 'kindTaken' as const };
     const kept = current && connectionEndpoint(current.connection) === connectionEndpoint(connection) ? slots(current.connection) : [];
     const needed = slots(connection);
     if (needed.some(slot => secrets[slot] === undefined && !kept.includes(slot)))
@@ -54,7 +56,7 @@ export function companyConnections({ store, vault, changed }: Options) {
     for (const slot of current ? slots(current.connection).filter(slot => !needed.includes(slot)) : []) {
       await vault.remove(connectionSecretName(connection.name, slot)).catch(() => undefined);
     }
-    changed(connection.name);
+    changed(current?.connection, item.connection);
     return { ok: true as const, item };
   });
 
@@ -63,7 +65,7 @@ export function companyConnections({ store, vault, changed }: Options) {
     if (!current || current.revision !== expected) return { ok: false as const, problem: 'stale' as const };
     // The document goes first: from here on nothing uses the connection.
     store.remove(name, expected);
-    changed(name);
+    changed(current.connection, undefined);
     let left = false;
     for (const slot of slots(current.connection)) {
       await vault.remove(connectionSecretName(name, slot)).catch(() => { left = true; });

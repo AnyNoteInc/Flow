@@ -147,6 +147,8 @@ export async function openStorage(home: string, options: DatabaseOptions & {
               .run(next, Date.now(), cursorKey, connectorCursor.parse(previous));
           if (!change.changes) throw new Error('Cursor changed');
         },
+        /** S6-17.2: a company connection that now reads another server or other projects starts over. */
+        reset() { flow.prepare('DELETE FROM runtime.connector_cursors WHERE source=?').run(cursorKey); },
       };
     }
     const runs = createRunStore(flow, mode);

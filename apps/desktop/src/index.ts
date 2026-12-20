@@ -19,7 +19,7 @@ import { defaultPolicy, toolAuthority } from '@flow/mcp';
 import { lstat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { join, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, safeStorage, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, protocol, safeStorage, session, shell, Tray, utilityProcess } from 'electron';
 import { createConfigService, smokeHome } from '@flow/config';
 import { supportArchive } from './support';
 import { localNetwork } from '@flow/integrations';
@@ -35,6 +35,7 @@ import { startMcp } from './mcp';
 import { startAgent } from './agent';
 import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { companyConnections } from './company-connections';
+import { companySources } from './company-sources';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
 import { consumeTestProfile } from './test-profile';
@@ -111,6 +112,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   let upkeep: ReturnType<typeof maintenance> | undefined;
   let activity: ReturnType<typeof activityService> | undefined;
   let pendingBackup: Promise<void> | undefined;
+  let company: ReturnType<typeof companySources> | undefined;
 
   const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
   // S6-04: the menu bar icon and the login item. The icon is real in the test profile too; the
@@ -240,7 +242,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     servers?.close();
     await upkeep?.drain();
     await finalize([
-      [() => config.close(), () => pendingBackup, () => processes?.close(), () => engine?.close(), () => agent?.close()],
+      [() => config.close(), () => pendingBackup, () => company?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
       [() => projects?.close(), () => vault.drain(), () => gateway?.close()],
       [() => activity?.close()],
       [() => logs.log('info', 'core.stop', 'Сеанс завершён')],
@@ -540,9 +542,21 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
     } });
     // S6-17.1: the test build keeps company secrets in memory only, like the team device token.
-    const connections = companyConnections({ store: db.companyConnections,
-      vault: QA_REPLAY ? memoryVault(name => name.startsWith('company.'), redactor) : vault, changed: () => undefined });
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+    const companyVault = QA_REPLAY ? memoryVault(name => name.startsWith('company.'), redactor) : vault;
+    // S6-17.2: the connectors process of the company systems. The test profile reaches loopback only.
+    const polled = companySources({ db, vault: companyVault, logs,
+      fork: () => utilityProcess.fork(join(__dirname, 'company-connectors.cjs'), [], {
+        serviceName: 'Flow Company Connectors', cwd: home, stdio: 'ignore',
+        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: 'company', ...(replay && { FLOW_CONNECTOR_LOOPBACK: '1' }),
+          ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+      }),
+      status: (id, online) => publish('connector.status', { id, status: online ? 'online' : 'offline' }) });
+    company = polled;
+    powerMonitor.on('suspend', polled.suspend);
+    powerMonitor.on('resume', polled.resume);
+    const connections = companyConnections({ store: db.companyConnections, vault: companyVault, changed: polled.changed });
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers,
+      'company.connections.check': (name: string) => polled.check(name), ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     // Monotonic timers stop while a laptop sleeps: check hourly and run once
     // per calendar day instead of after 24 hours of uptime.
     let upkeepDay = new Date().toDateString();

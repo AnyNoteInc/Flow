@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button, Chip, Field } from '@flow/design-system'
 import {
   companyConnectionSave, connectionSecretRef, connectionSecretRefs, defaultObservabilityLimits,
-  type CompanyConnectionProblem, type CompanyConnectionView, type ConnectionSecretSlot, type ServiceConnection, type ServiceKind,
+  type CompanyConnectionProblem, type CompanyConnectionView, type ConnectionSecretSlot, type ServiceCheck, type ServiceConnection, type ServiceKind,
 } from '@flow/shared'
 
 const kinds: Record<ServiceKind, string> = {
@@ -24,9 +24,18 @@ const problems: Record<CompanyConnectionProblem, string> = {
   stale: 'Подключение изменили, пока открыт редактор. Откройте его заново.',
   secretRequired: 'Введите секрет. Новое подключение, новый адрес или новый сертификат требуют его заново.',
   nameTaken: 'Это имя уже занято другим подключением.',
+  kindTaken: 'Подключение этой системы уже есть. Sentry, GitLab, Jira, Exchange и Telegram подключаются по одному разу.',
   limit: 'Можно сохранить не больше 64 подключений.',
   keychain: 'Хранилище ключей macOS недоступно. Подключение не сохранено.',
 }
+
+const checkTitles: Record<ServiceCheck['result'], string> = {
+  ok: 'Подключено', address: 'По адресу отвечает не эта система', certificate: 'Сертификат сервера не принят',
+  credentials: 'Токен или пароль не приняты', permissions: 'Недостаточно прав', unreachable: 'Сервер недоступен',
+  incompatible: 'Неподдерживаемая версия или ответ',
+}
+// S6-17.2: the polled systems are checked through the connectors process; the others in later steps.
+const checkable = new Set<ServiceKind>(['sentry', 'gitlab', 'jira'])
 
 type Draft = {
   expected: number | null; original?: ServiceConnection; kind: ServiceKind; name: string; address: string; ca: string
@@ -92,6 +101,7 @@ export function CompanyConnections() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [tick, refresh] = useState(0)
+  const [checks, setChecks] = useState<Record<string, ServiceCheck | 'pending'>>({})
   useEffect(() => {
     let active = true
     void window.flow?.company.connections.list().then(next => { if (active) setItems(next) }, () => { if (active) setItems([]) })
@@ -110,10 +120,24 @@ export function CompanyConnections() {
     setBusy(true); setMessage('')
     try {
       const result = await api!.company.connections.save(input.data)
-      if (result.ok) { edit(undefined); setMessage('Подключение «' + result.item.connection.name + '» сохранено.') }
+      if (result.ok) {
+        edit(undefined)
+        setChecks(value => { const next = { ...value }; delete next[result.item.connection.name]; return next })
+        setMessage('Подключение «' + result.item.connection.name + '» сохранено.')
+      }
       else setMessage(problems[result.problem])
     } catch { setMessage('Не удалось сохранить подключение.') }
     finally { setBusy(false); refresh(value => value + 1) }
+  }
+  async function check(name: string) {
+    setChecks(value => ({ ...value, [name]: 'pending' }))
+    try {
+      const result = await api!.company.connections.check(name)
+      setChecks(value => ({ ...value, [name]: result }))
+    } catch {
+      setChecks(value => { const next = { ...value }; delete next[name]; return next })
+      setMessage('Не удалось проверить подключение.')
+    }
   }
   async function remove(view: CompanyConnectionView) {
     setBusy(true); setMessage('')
@@ -178,11 +202,19 @@ export function CompanyConnections() {
       {items?.map(view => <article key={view.connection.name} className="preference-note" aria-label={view.connection.name}>
         <div className="preference-actions"><h4>{view.connection.name}</h4><Chip>{kinds[view.connection.kind]}</Chip></div>
         <p>{address(view.connection)}</p>
+        {(() => {
+          const state = checks[view.connection.name]
+          if (!state) return null
+          if (state === 'pending') return <p role="status">Проверяем подключение…</p>
+          return <p role="status" data-result={state.result}>{checkTitles[state.result]}{state.subject ? ' · ' + state.subject : ''}</p>
+        })()}
         {removing === view.connection.name ? <div className="preference-actions">
           <span>Удалить подключение и его секрет?</span>
           <Button variant="primary" disabled={busy} onClick={() => void remove(view)}>Удалить</Button>
           <Button disabled={busy} onClick={() => setRemoving(undefined)}>Отмена</Button>
         </div> : <div className="preference-actions">
+          {checkable.has(view.connection.kind) && <Button variant="tonal" disabled={busy || checks[view.connection.name] === 'pending'}
+            onClick={() => void check(view.connection.name)}>Проверить подключение</Button>}
           <Button variant="tonal" disabled={busy} onClick={() => { setMessage(''); edit(draftOf(view)) }}>Изменить</Button>
           <Button disabled={busy} onClick={() => setRemoving(view.connection.name)}>Удалить</Button>
         </div>}

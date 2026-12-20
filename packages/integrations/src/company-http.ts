@@ -52,7 +52,9 @@ export function companyHttp(options: CompanyHttpOptions): ApiTransport {
     if (authorization !== undefined && !/^(?:Bearer|Basic|ApiKey) [A-Za-z0-9._~+/=-]{1,4096}$/.test(authorization)) throw new ApiFailure('credentials');
     const body = request.body === undefined ? undefined : Buffer.from(JSON.stringify(request.body));
     return new Promise((resolve, reject) => {
-      const outgoing = httpsRequest(url, {
+      // The connectors process refuses a socket to any other host before DNS: that is "unreachable".
+      let outgoing: ReturnType<typeof httpsRequest>;
+      try { outgoing = httpsRequest(url, {
         method: request.method ?? 'GET', ca, timeout, agent: false, minVersion: 'TLSv1.2',
         headers: {
           accept: 'application/json', 'user-agent': 'Flow', ...(authorization && { authorization }),
@@ -84,6 +86,7 @@ export function companyHttp(options: CompanyHttpOptions): ApiTransport {
           resolve({ status, headers, body: parsed });
         });
       });
+      } catch (error) { return reject(failure(error)); }
       outgoing.on('timeout', () => outgoing.destroy(new ApiFailure('unreachable')));
       outgoing.on('error', error => reject(failure(error)));
       outgoing.end(body);

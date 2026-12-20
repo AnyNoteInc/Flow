@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testProfiles } from './support/stage-three.mjs';
@@ -70,3 +72,61 @@ testProfiles('company connections keep their token out of the profile and the wi
     await rm(home, { recursive: true, force: true });
   }
 });
+
+/** A GitLab answering on loopback over HTTPS, with a certificate authority made for this run. */
+async function companyGitLab(folder) {
+  const run = (...args) => execFileSync('openssl', args, { cwd: folder, stdio: 'ignore' });
+  run('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.pem', '-days', '1', '-subj', '/CN=Company Test CA');
+  run('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'server.key', '-out', 'server.csr', '-subj', '/CN=127.0.0.1');
+  await writeFile(join(folder, 'san.ext'), 'subjectAltName=IP:127.0.0.1\n');
+  run('x509', '-req', '-in', 'server.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-out', 'server.pem', '-days', '1', '-extfile', 'san.ext');
+  const seen = [];
+  const server = createServer({ key: await readFile(join(folder, 'server.key')), cert: await readFile(join(folder, 'server.pem')) }, (request, response) => {
+    seen.push({ url: request.url, authorization: request.headers.authorization });
+    response.writeHead(200, { 'content-type': 'application/json', date: new Date().toUTCString() });
+    response.end(JSON.stringify(request.url === '/gitlab/api/v4/version' ? { version: '17.5.0' } :
+      request.url?.startsWith('/gitlab/api/v4/projects/') ? { id: 7, path_with_namespace: 'payments/billing-api', default_branch: 'main',
+        archived: false, permissions: { project_access: { access_level: 30 } } } : []));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const ca = await readFile(join(folder, 'ca.pem'), 'utf8');
+  return { server, seen, ca, origin: `https://127.0.0.1:${server.address().port}/gitlab/` };
+}
+
+// S6-17.2: «Проверить подключение» goes through the company connectors process to the
+// connection's own address only. The test profile reaches loopback servers and nothing else.
+testProfiles('company connections are checked through the connectors process, on loopback only', { timeout: 90_000 }, async launch => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-company-'));
+  const certificates = await mkdtemp(join(await realpath(tmpdir()), 'flow-company-ca-'));
+  const gitlab = await companyGitLab(certificates);
+  const token = 'glpat-e2eCheckToken5Kd9';
+  let desktop;
+  try {
+    desktop = await launch(home);
+    const page = await desktop.firstWindow();
+    page.setDefaultTimeout(20_000);
+    const save = connection => page.evaluate(input => window.flow.company.connections.save(input), connection);
+    assert.deepEqual((await save({ expected: null, secrets: { token }, connection: { kind: 'gitlab', name: 'gitlab-main', origin: gitlab.origin,
+      ca: gitlab.ca, projects: ['payments/billing-api'], token: '${secret:company.gitlab-main.token}' } })).ok, true);
+    assert.deepEqual((await save({ expected: null, secrets: { token: 'sntrys_e2e' }, connection: { kind: 'sentry', name: 'sentry',
+      origin: 'https://sentry.company.test/', organization: 'company', projects: ['billing-api'], token: '${secret:company.sentry.token}' } })).ok, true);
+    await page.getByRole('link', { name: 'Настройки', exact: true }).click();
+    await page.getByRole('button', { name: 'Подключения', exact: true }).click();
+    const panel = page.getByRole('region', { name: 'Подключения компании' });
+    const card = panel.getByRole('article', { name: 'gitlab-main' });
+    await card.getByRole('button', { name: 'Проверить подключение' }).click();
+    await card.getByText('Подключено', { exact: true }).waitFor();
+    assert.ok(gitlab.seen.length >= 2);
+    assert.ok(gitlab.seen.every(item => item.authorization === 'Bearer ' + token));
+    // A company host outside loopback is never reached from the test profile.
+    const sentry = panel.getByRole('article', { name: 'sentry' });
+    await sentry.getByRole('button', { name: 'Проверить подключение' }).click();
+    await sentry.getByText('Сервер недоступен', { exact: true }).waitFor();
+    assert.ok(!(await page.content()).includes(token));
+  } finally {
+    await desktop?.close();
+    gitlab.server.close();
+    await rm(home, { recursive: true, force: true });
+    await rm(certificates, { recursive: true, force: true });
+  }
+}, [0]);

@@ -28,7 +28,7 @@ beforeEach(async () => {
   db = await openStorage(home, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
   keychain = new Map(); failing = false; changes = [];
   service = companyConnections({
-    store: db.companyConnections, changed: name => changes.push(name),
+    store: db.companyConnections, changed: (before, after) => changes.push((after ?? before)!.name),
     vault: {
       async put(name, value) { if (failing) throw new Error('keychain'); keychain.set(name, value); return '${secret:' + name + '}'; },
       async remove(name) { if (failing) throw new Error('keychain'); return keychain.delete(name); },
@@ -134,3 +134,17 @@ it('keeps company secrets of the test build in memory, and nothing else', async 
   await expect(vault.put('openai', 'sk-test')).rejects.toThrow();
   expect(redactor.text('token ' + token)).not.toContain(token);
 });
+
+it('keeps one connection per polled or signed-in system, and any number of observability ones', async () => {
+  const save = service.handlers['company.connections.save']!;
+  await save({ connection: gitlab as never, expected: null, secrets: { token } });
+  const second = { ...gitlab, name: 'gitlab-second', token: '${secret:company.gitlab-second.token}' };
+  expect(await save({ connection: second as never, expected: null, secrets: { token } })).toEqual({ ok: false, problem: 'kindTaken' });
+  const limits = { timeoutSeconds: 20, maxResults: 200, maxRangeHours: 24, maxBytes: 1 << 20 };
+  for (const name of ['grafana-a', 'grafana-b']) {
+    const grafana = { kind: 'grafana', name, origin: 'https://grafana.company.test/', datasources: ['prom'], limits,
+      token: '${secret:company.' + name + '.token}' };
+    expect(await save({ connection: grafana as never, expected: null, secrets: { token: 'glsa-' + name } })).toMatchObject({ ok: true });
+  }
+});
+

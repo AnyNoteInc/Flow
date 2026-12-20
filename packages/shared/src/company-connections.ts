@@ -30,6 +30,15 @@ export function connectionEndpoint(connection: ServiceConnection) {
   return JSON.stringify([connection.kind, connection.kind === 'exchange' ? connection.ews : connection.origin, connection.ca ?? null]);
 }
 
+/** Systems the app polls or signs in to: one connection of each. */
+export const singleConnectionKinds = ['sentry', 'gitlab', 'jira', 'exchange', 'telegram'] as const;
+
+/** What a poll reads: another server or other projects start the cursor over. */
+export function pollingIdentity(connection: ServiceConnection) {
+  if (connection.kind !== 'sentry' && connection.kind !== 'gitlab' && connection.kind !== 'jira') return undefined;
+  return JSON.stringify([connection.kind, connection.origin, connection.kind === 'sentry' ? connection.organization : null, connection.projects]);
+}
+
 /** A saved connection: every secret reference is the canonical one for its name and slot. */
 export const companyConnection = serviceConnection.superRefine((value, context) => {
   for (const [slot, ref] of Object.entries(connectionSecretRefs(value)) as [ConnectionSecretSlot, string][]) {
@@ -68,6 +77,8 @@ export const companyConnectionProblem = z.enum([
   'secretRequired',
   // The name belongs to a connection of another kind.
   'nameTaken',
+  // Sentry, GitLab, Jira, Exchange and Telegram have one connection each: the app polls or signs in to it.
+  'kindTaken',
   'limit',
   // The OS keychain refused or is unavailable.
   'keychain',

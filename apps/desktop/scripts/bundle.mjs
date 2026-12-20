@@ -59,6 +59,8 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
     entryPoints: {
       index: 'src/index.ts', preload: 'src/preload.ts',
       'codex-host': '../codex-host/dist/index.js', 'mcp-gateway': '../mcp-gateway/dist/index.js',
+      // S6-17.2: the company connectors process ships in every build; recordings only in the test one.
+      'company-connectors': '../connectors/dist/company.js',
       ...(includeReplay ? { connectors: '../connectors/dist/index.js' } : {}),
     },
     define: {
