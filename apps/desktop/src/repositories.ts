@@ -3,7 +3,8 @@ import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import {
   workflowScope, type ThreadScope,
-  repositoryRegistry, type WorkspaceLocation, type RepositoryConfig, type RepositoryRecord, type RepositorySave, type RepositoryTarget,
+  repositoryRegistry, repositoryTarget, knownRunner, workflowKey, type WorkspaceLocation, type RepositoryConfig, type RepositoryRecord, type RepositorySave, type RepositoryTarget,
+  type ServiceConnection,
 } from '@flow/shared';
 import type { Handlers } from './gateway';
 
@@ -18,35 +19,68 @@ export const examples: RepositoryTarget[] = [
 export function localLocation(item: RepositoryConfig, location: WorkspaceLocation = 'workspace') {
   return location + '/repos/' + (item.source === 'local' ? 'source-' : '') + item.id;
 }
-export function validTarget(item: RepositoryConfig) {
-  const target = examples.find(value => value.id === item.id && value.remote === item.remote);
+/**
+ * S6-17.3d1: outside the test profile the projects of the company GitLab connection. The id is the
+ * last part of the project path; a project whose id repeats an earlier one is left out.
+ */
+export function companyTargets(connections: ServiceConnection[]): RepositoryTarget[] {
+  const of = <K extends ServiceConnection['kind']>(kind: K) =>
+    connections.find((item): item is Extract<ServiceConnection, { kind: K }> => item.kind === kind);
+  const gitlab = of('gitlab'), sentry = of('sentry'), jira = of('jira');
+  if (!gitlab) return [];
+  const seen = new Set<string>();
+  return gitlab.projects.flatMap(path => {
+    const id = workflowKey.safeParse(path.split('/').at(-1)!.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, ''));
+    if (!id.success || seen.has(id.data)) return [];
+    const target = repositoryTarget.safeParse({ id: id.data, remote: new URL(path.toLowerCase() + '.git', gitlab.origin).href,
+      branches: ['main'], links: {}, company: { sentryProject: sentry?.projects ?? [], jiraProject: jira?.projects ?? [] } });
+    if (!target.success) return [];
+    seen.add(id.data);
+    return [target.data];
+  });
+}
+function companyTarget(item: RepositoryConfig, target: RepositoryTarget) {
+  const { company } = target;
+  return !!company && item.source === 'clone' && knownRunner(item.setup) && knownRunner(item.test) &&
+    !item.links.mattermostChannel && (!item.links.sentryProject || company.sentryProject.includes(item.links.sentryProject)) &&
+    (!item.links.jiraProject || company.jiraProject.includes(item.links.jiraProject));
+}
+export function validTarget(item: RepositoryConfig, targets: readonly RepositoryTarget[] = examples) {
+  const target = targets.find(value => value.id === item.id && value.remote === item.remote);
+  if (target?.company) return companyTarget(item, target);
   return !!target && target.branches.includes(item.defaultBranch) &&
     ['', 'pnpm install', 'pnpm install --frozen-lockfile', 'npm ci'].includes(item.setup) &&
     ['', 'pnpm test', 'pnpm test --check', 'pnpm test --run', 'npm test'].includes(item.test) &&
     Object.entries(item.links).every(([key, ref]) => target.links[key as keyof typeof item.links] === ref);
 }
-export function repoAvailability(item: RepositoryRecord) {
+export function repoAvailability(item: RepositoryRecord, targets: readonly RepositoryTarget[] = examples) {
   if (!item.enabled) return 'disabled' as const;
-  if (!validTarget(item)) return 'unavailable' as const;
+  if (!validTarget(item, targets)) return 'unavailable' as const;
   // TODO(open-question-4): do not fall back to the external provider.
   return item.perimeter ? 'internal' as const : 'available' as const;
 }
 // S6-13: what a process thread may show Codex. A repository the adapter does
 // not recognise counts as switched off.
+/** The repositories a profile may use: the training examples, or outside the test profile the company's. */
+export function repositoryTargets(db: Storage) {
+  return db.runs.mode === 'replay' ? examples : companyTargets(db.companyConnections.list().map(view => view.connection));
+}
 export function processScope(db: Storage, workflowId: string): ThreadScope {
   const workspace = db.getSettings('data').workspace;
+  const targets = repositoryTargets(db);
   return workflowScope(workflowId, db.repos.list().map(item => ({
-    ...item, enabled: item.enabled && validTarget(item), location: localLocation(item, workspace),
+    ...item, enabled: item.enabled && validTarget(item, targets), location: localLocation(item, workspace),
   })));
 }
 export function repositoryHandlers(db: Storage, owner: (generation: number) => string | undefined,
   redactor: Redactor, workflows: () => string[], changed: () => void): Handlers {
   function list({ generation }: { generation: number }) {
-    if (db.runs.mode !== 'replay' || !owner(generation)) throw new Error('Repository settings unavailable');
-    const projects = db.repos.list().filter(item => validTarget(item) && !redactor.containsSecret(JSON.stringify(item)));
+    if (!owner(generation)) throw new Error('Repository settings unavailable');
+    const targets = repositoryTargets(db);
+    const projects = db.repos.list().filter(item => validTarget(item, targets) && !redactor.containsSecret(JSON.stringify(item)));
     return repositoryRegistry.parse({
-      epoch: db.access.epoch(), workspace: db.getSettings('data').workspace, workflows: workflows(), targets: examples,
-      projects: projects.map(item => ({ item, availability: repoAvailability(item), location: localLocation(item, db.getSettings('data').workspace) })),
+      epoch: db.access.epoch(), workspace: db.getSettings('data').workspace, workflows: workflows(), targets,
+      projects: projects.map(item => ({ item, availability: repoAvailability(item, targets), location: localLocation(item, db.getSettings('data').workspace) })),
     });
   }
   function save(command: RepositorySave, create: boolean) {
@@ -57,7 +91,7 @@ export function repositoryHandlers(db: Storage, owner: (generation: number) => s
       isDeepStrictEqual({ ...item, revision: expected }, { ...previous.item, enabled: item.enabled, perimeter: item.perimeter }) &&
       (!item.enabled || previous.item.enabled) && (item.perimeter || !previous.item.perimeter);
     if (epoch !== state.epoch || create !== (expected === null) || create === !!previous ||
-        !validTarget(item) || (!revoking && item.workflows.some(id => !state.workflows.includes(id))) ||
+        !validTarget(item, state.targets) || (!revoking && item.workflows.some(id => !state.workflows.includes(id))) ||
         redactor.containsSecret(JSON.stringify(item))) throw new Error('Invalid repository');
     db.repos.save(item, expected, epoch);
     const updated = list(command);

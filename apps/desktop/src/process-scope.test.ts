@@ -3,11 +3,14 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
-import type { RepositoryConfig } from '@flow/shared';
-import { examples, processScope } from './repositories';
+import type { RepositoryConfig, ServiceConnection } from '@flow/shared';
+import { companyTargets, processScope } from './repositories';
 
 let db: Storage, home: string;
-const [first, second] = examples;
+// Outside the test profile the repositories come from the company GitLab connection (S6-17.3d1).
+const gitlab: ServiceConnection = { kind: 'gitlab', name: 'gitlab', origin: 'https://git.corp.example/',
+  projects: ['store/catalog-api', 'store/shipping-api'], token: '${secret:company.gitlab.token}' };
+const [first, second] = companyTargets([gitlab]);
 const config = (target = first!, patch: Partial<RepositoryConfig> = {}): RepositoryConfig => ({
   id: target.id, remote: target.remote, enabled: true, perimeter: false, links: {}, source: 'clone', defaultBranch: 'main',
   setup: 'pnpm install', test: 'pnpm test', agents: ['developer'], workflows: ['payment-incident'], ...patch,
@@ -17,6 +20,7 @@ beforeEach(async () => {
   home = mkdtempSync(join(realpathSync(tmpdir()), 'flow-scope-'));
   for (const name of ['state', 'backups']) mkdirSync(join(home, name), { recursive: true });
   db = await openStorage(home, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
+  db.companyConnections.save(gitlab, null);
 });
 afterEach(() => { db.close(); rmSync(home, { recursive: true, force: true }); });
 
@@ -39,6 +43,6 @@ it('gives a process thread code only from its single open repository', () => {
   save(config(first, { enabled: false }));
   expect(processScope(db, 'payment-incident')).toEqual({ code: false, reason: 'disabled' });
   // A repository the adapter does not recognise never opens its code.
-  save(config(first, { defaultBranch: 'release' }));
+  save(config(first, { test: 'bash test.sh' }));
   expect(processScope(db, 'payment-incident')).toEqual({ code: false, reason: 'disabled' });
 });

@@ -15799,7 +15799,7 @@
     "__schema418": {
       "type": "string",
       "maxLength": 256,
-      "pattern": "^(?:https:\\/\\/|git@)[a-z0-9][a-z0-9.-]{0,127}(?:\\/|:)[a-z0-9_-]+(?:\\/[a-z0-9_-]+)+(?:\\.git)?$"
+      "pattern": "^(?:https:\\/\\/[a-z0-9][a-z0-9.-]{0,127}(?::[1-9][0-9]{0,4})?\\/|git@[a-z0-9][a-z0-9.-]{0,127}:)[a-z0-9_-]+(?:\\/[a-z0-9_-]+)+(?:\\.git)?$"
     },
     "__schema419": {
       "type": "string",
@@ -15823,7 +15823,7 @@
     "__schema423": {
       "type": "string",
       "maxLength": 160,
-      "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_.-]*(?: [A-Za-z0-9_.-]+)*)?$"
+      "pattern": "^(?:[A-Za-z0-9][A-Za-z0-9_.-]*(?: [A-Za-z0-9_.:=-]+)*)?$"
     },
     "__schema424": {
       "type": "object",
@@ -15881,6 +15881,30 @@
           "items": {
             "$ref": "#/$defs/__schema419"
           }
+        },
+        "company": {
+          "type": "object",
+          "properties": {
+            "sentryProject": {
+              "maxItems": 50,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema57"
+              }
+            },
+            "jiraProject": {
+              "maxItems": 50,
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema57"
+              }
+            }
+          },
+          "required": [
+            "sentryProject",
+            "jiraProject"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

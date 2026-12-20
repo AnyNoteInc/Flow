@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Chip, Field } from '@flow/design-system'
-import { agentRoles, repositoryConfig, sealedNotice, type RepositoryConfig, type RepositoryRegistry, type RepositoryTarget } from '@flow/shared'
+import { agentRoles, knownRunner, repositoryConfig, repositoryRunners, sealedNotice, type RepositoryConfig, type RepositoryRegistry, type RepositoryTarget } from '@flow/shared'
 import { Switch } from './profile-settings'
 import { roleNames } from './setting-groups'
 import { useOwnerGeneration } from './owner'
@@ -12,7 +12,7 @@ const linkTitles = { sentryProject: 'Проект Sentry', jiraProject: 'Про�
 function defaults(target: RepositoryTarget): RepositoryConfig {
   return { id: target.id, remote: target.remote, defaultBranch: target.branches[0]!, source: 'clone',
     enabled: true, perimeter: true, agents: ['developer', 'reviewer'], workflows: [], test: 'pnpm test',
-    setup: 'pnpm install --frozen-lockfile', links: { ...target.links } }
+    setup: 'pnpm install --frozen-lockfile', links: target.company ? {} : { ...target.links } }
 }
 type Edit = { item: RepositoryConfig; expected: number | null; epoch: number }
 const toggle = <T,>(items: T[], item: T) => items.includes(item) ? items.filter(id => id !== item) : [...items, item]
@@ -40,6 +40,10 @@ function Registry({ generation }: { generation: number }) {
     const api = window.flow
     if (busy || !api) return
     const value = repositoryConfig.safeParse(change.item)
+    const company = registry?.targets.find(t => t.id === change.item.id)?.company
+    if (company && value.success && (!knownRunner(value.data.setup) || !knownRunner(value.data.test))) {
+      warn('Команда должна начинаться с программы сборки: ' + repositoryRunners.join(', ') + '.'); return
+    }
     if (!value.success) { warn('Проверьте адрес, ветку и команды. Исключите пароли и составные команды.'); return }
     wait(true)
     warn('')
@@ -59,28 +63,34 @@ function Registry({ generation }: { generation: number }) {
   function patch(part: Partial<RepositoryConfig>) {
     if (draft) edit({ ...draft, item: { ...draft.item, ...part } })
   }
-  return <section className="repository-list" aria-label="Учебные репозитории">
+  const company = targets.some(t => t.company)
+  const choices = (key: keyof typeof linkTitles) => target?.company ? key === 'mattermostChannel' ? [] :
+    target.company[key] : [target?.links[key]].filter((value): value is string => !!value)
+  return <section className="repository-list" aria-label={company ? 'Репозитории компании' : 'Учебные репозитории'}>
     {feedback}
     {draft && item && target ? <div className="preference-note">
       <h3>{draft.expected ? 'Параметры проекта' : 'Новый репозиторий'}</h3>
       <fieldset className="repo-fields" disabled={busy}>
-        <label>Учебный проект<select aria-label="Учебный проект" className="flow-field" value={item.id} disabled={!!draft.expected}
+        <label>{company ? 'Проект GitLab' : 'Учебный проект'}<select aria-label={company ? 'Проект GitLab' : 'Учебный проект'} className="flow-field" value={item.id} disabled={!!draft.expected}
           onChange={event => edit({ ...draft, item: defaults(free.find(t => t.id === event.target.value)!) })}>
           {(draft.expected ? [target] : free).map(t => <option key={t.id}>{t.id}</option>)}
         </select></label>
-        <label>Ветка<select aria-label="Ветка" className="flow-field" value={item.defaultBranch} onChange={e => patch({ defaultBranch: e.target.value })}>
+        {target.company ? <label>Ветка<Field aria-label="Ветка" value={item.defaultBranch} maxLength={80} onChange={e => patch({ defaultBranch: e.target.value })} /></label> :
+          <label>Ветка<select aria-label="Ветка" className="flow-field" value={item.defaultBranch} onChange={e => patch({ defaultBranch: e.target.value })}>
           {target.branches.map(branch => <option key={branch}>{branch}</option>)}
-        </select></label>
-        <label className="repo-wide">Адрес Git<Field value={item.remote} maxLength={256} onChange={e => patch({ remote: e.target.value })} /></label>
+        </select></label>}
+        <label className="repo-wide">Адрес Git<Field value={item.remote} maxLength={256} readOnly={!!target.company} onChange={e => patch({ remote: e.target.value })} /></label>
         <label className="repo-wide">Рабочая копия<select aria-label="Рабочая копия" className="flow-field" value={item.source}
           onChange={e => patch({ source: e.target.value === 'local' ? 'local' : 'clone' })}>
           <option value="clone">Клон в {registry.workspace}/repos/{item.id}</option>
-          <option value="local">Учебная копия {registry.workspace}/repos/source-{item.id}</option>
+          {!target.company && <option value="local">Учебная копия {registry.workspace}/repos/source-{item.id}</option>}
         </select></label>
         <label>Команда установки<Field value={item.setup} maxLength={160} onChange={e => patch({ setup: e.target.value })} /></label>
         <label>Команда тестов<Field value={item.test} maxLength={160} onChange={e => patch({ test: e.target.value })} /></label>
       </fieldset>
-      <p>Поддерживаются учебные команды pnpm install, npm ci, pnpm test и npm test. Сохранение не запускает их и не обращается к серверу.</p>
+      <p>{target.company ? 'Команда начинается с программы сборки: ' + repositoryRunners.join(', ') +
+        '. Без оболочки и путей. Тесты запускаются в рабочей копии прогона. Клон берётся по HTTPS с токеном подключения GitLab.' :
+        'Поддерживаются учебные команды pnpm install, npm ci, pnpm test и npm test.'} Сохранение не запускает их и не обращается к серверу.</p>
       <Switch label="Код не покидает периметр" disabled={busy} checked={item.perimeter} onChange={perimeter => patch({ perimeter })}
         hint={item.perimeter ? sealedNotice.perimeter :
           'Codex получает код, изменения и снимки экрана этого репозитория в его процессах и вопросах.'} />
@@ -99,7 +109,7 @@ function Registry({ generation }: { generation: number }) {
             if (e.target.value) links[key] = e.target.value
             else delete links[key]
             patch({ links })
-          }}><option value="">Без связи</option><option>{target.links[key]}</option></select></label>)}
+          }}><option value="">Без связи</option>{choices(key).map(value => <option key={value}>{value}</option>)}</select></label>)}
       </div>
       <div className="preference-actions">
         <Button variant="primary" disabled={busy} onClick={() => void save(draft)}>Сохранить проект</Button>
@@ -108,7 +118,7 @@ function Registry({ generation }: { generation: number }) {
     </div> : <>
       {projects.map(({ item: { revision, ...project }, availability: state, location }) => <article key={project.id}
         className="preference-note" aria-label={project.id}>
-        <div className="preference-actions"><h3>{project.id}</h3><Chip>{availability[state]}</Chip></div>
+        <div className="preference-actions"><h3>{project.id}</h3><Chip>{state === 'available' && company ? 'Код доступен Codex' : availability[state]}</Chip></div>
         <p>{project.defaultBranch} · {location}</p>
         {state === 'internal' && <p>{sealedNotice.perimeter}</p>}
         <p>{Object.values(project.links).join(' · ') || 'Без связей'}</p>
@@ -126,6 +136,6 @@ function Registry({ generation }: { generation: number }) {
 }
 export function Repositories() {
   const generation = useOwnerGeneration()
-  return generation === undefined ? <p>Для настройки учебных проектов откройте тестовый профиль.</p> :
+  return generation === undefined ? <p>Для настройки репозиториев войдите в Codex.</p> :
     <Registry generation={generation} key={generation} />
 }

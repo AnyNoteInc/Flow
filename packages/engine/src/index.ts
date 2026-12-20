@@ -23,3 +23,4 @@ export * from './inspect.js';
 export * from './editor.js';
 
 export * from './project-tree.js';
+export * from './company-repo.js';

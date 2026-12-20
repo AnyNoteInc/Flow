@@ -48,6 +48,12 @@ export async function authorizationOf(connection: PollableConnection, vault: Pic
   return 'Bearer ' + token;
 }
 
+/** Git over HTTPS to the company GitLab (S6-17.3d1): the token as the password of a Basic header. */
+export async function gitAuthorization(connection: PollableConnection, vault: Pick<Vault, 'resolve'>) {
+  if (connection.kind !== 'gitlab') throw new Error('Not a GitLab connection');
+  return 'Basic ' + Buffer.from('oauth2:' + (await authorizationOf(connection, vault)).slice('Bearer '.length), 'utf8').toString('base64');
+}
+
 // S6-17.2: the core side of the connectors process outside the test profile. It sends the process
 // the documents of the polled connections, answers its requests for Authorization values, checks
 // the pages it returns and runs the pollers of S6-06 over them.
