@@ -267,6 +267,8 @@ export const publicationContent = z.strictObject({
   channels: z.array(referenceName).max(24), repositories: z.array(projectName).max(24),
   addresses: z.array(referenceName).max(24), connections: z.array(referenceName).max(24),
   codeNodes: z.array(label).max(24), agents: z.array(graphNode.options[1]).max(24),
+  /** The team server the decision is for (S5-14): a team copy is never sent to another one. */
+  server: z.uuid().optional(),
 }).refine(item => !!item.commGrant === (item.trigger.kind === 'message' && item.action === 'publish'))
   .refine(item => item.action !== 'publish' || (!!item.report && item.report.id === item.workflowId &&
   sameRevision(item.report.version, item.version) && sameRevision(item.version, item.draft)));

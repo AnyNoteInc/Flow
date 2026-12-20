@@ -206,4 +206,16 @@ it('follows the phase of each run and shows a user only the runs of their workfl
   clock += 2 * 86_400_000;
   expect(store.totalsOf(user.id, clock - 86_400_000)).toMatchObject({ completed: 0, failed: 0 });
   expect(store.totalsOf(other.id, clock - 86_400_000)).toMatchObject({ running: 1 });
+  // S5-14: the administrator frees an id with its runs; not while a run is open.
+  expect(store.userName(user.id)).toBe(user.name);
+  expect(store.userName(other.id)).toBeUndefined();
+  expect(store.releasePublication('team-theirs')).toBe('busy');
+  expect(store.releasePublication('team-mine')).toBe('released');
+  expect(store.publication('team-mine')).toBeUndefined();
+  expect(store.runsOf(user.id, 10)).toEqual([]);
+  expect(store.run(ids[0]!)).toBeUndefined();
+  expect(store.releasePublication('team-mine')).toBe('unknown');
+  expect(store.deviceActive(device.id)).toBe(true);
+  store.revoke(device.id);
+  expect(store.deviceActive(device.id)).toBe(false);
 });

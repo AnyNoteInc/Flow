@@ -114,6 +114,8 @@ function secrets() {
   const db = token();
   const redis = token();
   const tls = certificate();
+  // S5-14: the relay parses untrusted webhooks, so it holds its own key, not the team core's.
+  const relayTls = certificate();
   const cacheTls = certificate();
   const owner = token();
   // The node bridge token is shared by the n8n workers and the team core; the agent host
@@ -130,7 +132,7 @@ function secrets() {
     'n8n-worker': { uid: uids.n8n, files: { 'node-bridge': team['node-bridge'] } },
     'agent-host': { uid: uids.agent, files: { 'agent-host': team['agent-host'] } },
     relay: { uid: uids.relay, files: { 'relay-sentry': token(), 'relay-gitlab': token(), 'relay-jira': token(),
-      'relay-core': token(), 'relay-tls.key': tls.key, 'relay-tls.crt': tls.cert } },
+      'relay-core': token(), 'relay-tls.key': relayTls.key, 'relay-tls.crt': relayTls.cert } },
     // S5-12: the cache knows only its tokens. The signature key is the developers' secret: turbo
     // signs and checks artifacts with it, the cache never sees it.
     // Its own certificate: the cache parses uploads from every developer and must not be able to pose as the team core.
@@ -146,7 +148,7 @@ function secrets() {
   }
   remember('n8n owner password', owner);
   for (const [name, value] of Object.entries(team)) remember('team-server/' + name, value);
-  return { values, ca: tls.cert, cacheCa: cacheTls.cert, core: values.relay.files['relay-core'], owner, tls, team };
+  return { values, ca: tls.cert, relayCa: relayTls.cert, cacheCa: cacheTls.cert, core: values.relay.files['relay-core'], owner, tls, team };
 }
 
 // The team core's n8n API key: the owner logs in inside n8n-main (no published port) and
@@ -202,7 +204,7 @@ function call(port, path, ca, { method = 'GET', body, headers = {} } = {}) {
 }
 // The nonce of the last test run: it stays in n8n's execution data and proves the dump is read (S5-11).
 let checkNonce;
-async function check({ ca, core } = {}) {
+async function check({ ca, relayCa, core } = {}) {
   const nonce = checkNonce = randomUUID();
   // n8n publishes no port: the webhook is called from inside the main container.
   const script = "fetch('http://127.0.0.1:5678/webhook/stand-check', { method: 'POST', headers: { 'content-type': 'application/json' }," +
@@ -219,17 +221,19 @@ async function check({ ca, core } = {}) {
   if (!worker.includes(`Worker finished execution ${id} `)) throw new Error('The worker did not run execution ' + id);
   if (main.includes(`Worker started execution ${id} `)) throw new Error('The main process ran execution ' + id);
   say(`n8n: воркер выполнил тестовый запуск ${id} из очереди Redis`);
-  if (ca) {
-    const health = await relayCall('/v1/health', ca);
+  if (relayCa) {
+    // The relay's certificate is its own: a client that trusts the team core does not trust it (S5-14).
+    if (await relayCall('/v1/health', ca).then(() => true, () => false)) throw new Error('The relay presents the team core certificate');
+    const health = await relayCall('/v1/health', relayCa);
     if (health.status !== 200) throw new Error('Relay health answered ' + health.status);
-    const forged = await relayCall('/hooks/sentry', ca, { method: 'POST', body: '{}',
+    const forged = await relayCall('/hooks/sentry', relayCa, { method: 'POST', body: '{}',
       headers: { 'content-type': 'application/json', 'sentry-hook-resource': 'issue', 'sentry-hook-signature': '0'.repeat(64) } });
     if (forged.status !== 401) throw new Error('Relay accepted an unsigned hook: ' + forged.status);
-    const pull = await relayCall('/v1/pull', ca, { method: 'POST',
+    const pull = await relayCall('/v1/pull', relayCa, { method: 'POST',
       body: JSON.stringify({ protocol: 1, consumer: 'team-core', after: 0, limit: 1, waitSeconds: 0 }),
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + core } });
     if (pull.status !== 200) throw new Error('Relay pull answered ' + pull.status);
-    say('relay: TLS на 127.0.0.1, неподписанный хук отклонён, потребитель team-core авторизован');
+    say('relay: TLS на 127.0.0.1 со своим сертификатом, неподписанный хук отклонён, потребитель team-core авторизован');
   }
 }
 
@@ -744,7 +748,7 @@ async function up() {
   for (const name of ['@flow/relay', '@flow/team-server', '@flow/agent-host', '@flow/turbo-cache']) run('pnpm', ['--filter', name, 'run', 'bundle'], { cwd: root, stdio: 'ignore' });
   // Every start is fresh: new secrets cannot open an old database.
   compose('down', '--volumes', '--remove-orphans', '--timeout', '20');
-  const { values, ca, cacheCa, core, owner, tls, team } = secrets();
+  const { values, ca, relayCa, cacheCa, core, owner, tls, team } = secrets();
   say('Сертификат стенда для десктопа: ' + trustInProfile(ca));
   say('Сертификат кэша Turborepo: ' + trustInProfile(cacheCa, cacheCaFile));
   const seed = input => run('docker', ['compose', '-f', join(here, 'compose.yaml'), 'exec', '-T', 'vault', 'node', '/opt/vault.mjs'],
@@ -757,7 +761,7 @@ async function up() {
   const apiKey = n8nApiKey(owner);
   seed({ 'team-server': { uid: uids.team, files: { 'n8n-api': apiKey, 'team-tls.key': tls.key, 'team-tls.crt': tls.cert, ...team } } });
   compose('up', '--detach', '--build', '--wait', '--wait-timeout', '300', 'team-server');
-  await check({ ca, core });
+  await check({ ca, relayCa, core });
   await checkTeam(ca);
   await checkAgents(ca, apiKey);
   await checkApprovals(ca, apiKey);
@@ -774,8 +778,8 @@ try {
   if (command === 'up') await up();
   else if (command === 'check') await check();
   else if (command === 'enroll' && flag) console.log(enrollCode([flag, ...rest].join(' ')));
-  // Administrator commands of the team core: devices, revoke <device id>, revoke-codes <name>, run <workflow id>, support.
-  else if (command === 'team' && ['devices', 'revoke', 'revoke-codes', 'run', 'support'].includes(flag)) process.stdout.write(teamAdmin(flag, ...rest));
+  // Administrator commands of the team core: devices, revoke <device id>, revoke-codes <name>, run <workflow id>, release <workflow id>, support.
+  else if (command === 'team' && ['devices', 'revoke', 'revoke-codes', 'run', 'release', 'support'].includes(flag)) process.stdout.write(teamAdmin(flag, ...rest));
   // Failures of the team server (S5-13) on a stand that is up.
   else if (command === 'failures') await checkFailures();
   // turbo with the stand's cache, e.g. `pnpm stand turbo run build --filter=@flow/desktop...`.
@@ -786,7 +790,7 @@ try {
     down();
     if (flag === '--vm') run('colima', ['stop', profile]);
   } else {
-    console.error('Использование: pnpm stand up | check | enroll <имя> | team devices|revoke <id>|revoke-codes <имя>|run <процесс>|support | turbo <аргументы turbo> | failures | down [--vm]');
+    console.error('Использование: pnpm stand up | check | enroll <имя> | team devices|revoke <id>|revoke-codes <имя>|run <процесс>|release <процесс>|support | turbo <аргументы turbo> | failures | down [--vm]');
     process.exitCode = 2;
   }
 } catch (error) {

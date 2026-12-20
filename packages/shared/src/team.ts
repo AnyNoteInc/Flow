@@ -118,7 +118,9 @@ export const agentHostStatus = z.strictObject({
 export const agentHostConfig = z.strictObject({
   hostId: agentHostId,
   // TODO(open-question-8): TLS between the team core and agent machines on the real server.
-  listen: z.strictObject({ host: listenHost, port }),
+  // Like the bridge, one address only: a machine with computer use has more interfaces (S5-14).
+  listen: z.strictObject({ host: z.union([z.literal('127.0.0.1'), z.ipv4()])
+    .refine(host => host !== '0.0.0.0', 'Bind the agent host to its internal address'), port }),
   slots: slotCount,
   computerUse: z.boolean(),
   // TODO(open-question-2): live mode with the service account once code may leave for Codex.

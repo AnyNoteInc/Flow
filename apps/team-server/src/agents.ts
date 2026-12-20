@@ -12,6 +12,29 @@ type ThreadSpec = Omit<Extract<AgentTask, { kind: 'thread.start' }>, 'kind' | 't
 class Busy extends Error {}
 
 /**
+ * Reads a JSON answer of an agent machine up to a limit (S5-14): a compromised or impersonated
+ * machine must not exhaust the core's memory with an endless body.
+ */
+export async function boundedJson(response: Response, limit: number): Promise<unknown> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > limit) { await response.body?.cancel(); throw new Error('Answer too large'); }
+  const reader = response.body?.getReader();
+  const parts: Uint8Array[] = [];
+  let length = 0;
+  if (reader) for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    length += value.byteLength;
+    if (length > limit) { await reader.cancel(); throw new Error('Answer too large'); }
+    parts.push(value);
+  }
+  return JSON.parse(Buffer.concat(parts).toString('utf8')) as unknown;
+}
+const smallAnswer = 4096;
+// A thread's report is at most 4096 characters; with JSON escapes a few times that in bytes.
+const taskAnswer = 65_536;
+
+/**
  * The team core's side of the agent machines: a run waits for a free slot on any host, runs
  * one thread there and always gives the slot back. Hosts count their own slots, so two cores
  * or a restarted core cannot overcommit a machine.
@@ -31,7 +54,7 @@ export function agentPool(hosts: AgentHostEndpoint[], logger: TeamLogger, option
     const response = await call(host, 'POST', '/v1/leases', { protocol: teamProtocolVersion, ...run }, AbortSignal.any([signal, AbortSignal.timeout(10_000)]));
     if (response.status === 429 || response.status === 423) { await response.body?.cancel(); throw new Busy(); }
     if (response.status !== 201) { await response.body?.cancel(); throw new Error('Lease refused: ' + response.status); }
-    const body: unknown = await response.json();
+    const body = await boundedJson(response, smallAnswer);
     const granted = agentLease.safeParse(body);
     if (!granted.success || granted.data.hostId !== host.id || granted.data.runId !== run.runId ||
         granted.data.executionId !== run.executionId || granted.data.screen !== run.screen) {
@@ -64,9 +87,7 @@ export function agentPool(hosts: AgentHostEndpoint[], logger: TeamLogger, option
           // Desktops wait for this answer: a slow machine counts as offline rather than holding them.
           const response = await call(host, 'GET', '/v1/status', undefined, AbortSignal.timeout(2_000));
           if (!response.ok) { await response.body?.cancel(); return undefined; }
-          const text = await response.text();
-          if (text.length > 4096) return undefined;
-          const found = agentHostStatus.safeParse(JSON.parse(text));
+          const found = agentHostStatus.safeParse(await boundedJson(response, smallAnswer));
           return found.success && found.data.hostId === host.id && found.data.online ? found.data : undefined;
         } catch { return undefined; }
       }));
@@ -79,7 +100,7 @@ export function agentPool(hosts: AgentHostEndpoint[], logger: TeamLogger, option
       return Promise.all(hosts.map(async host => {
         const response = await call(host, 'GET', '/v1/hello', undefined, AbortSignal.timeout(10_000));
         if (!response.ok) { await response.body?.cancel(); throw new Error('Agent host ' + host.id + ' answered ' + response.status); }
-        const hello = agentHostHello.parse(await response.json());
+        const hello = agentHostHello.parse(await boundedJson(response, smallAnswer));
         if (hello.hostId !== host.id) throw new Error('Agent host identity mismatch');
         return hello;
       }));
@@ -104,7 +125,7 @@ export function agentPool(hosts: AgentHostEndpoint[], logger: TeamLogger, option
             const taskId = randomUUID();
             const response = await call(host, 'POST', '/v1/tasks', { kind: 'thread.start', taskId, lease: granted, ...spec }, signal);
             if (!response.ok) { await response.body?.cancel(); throw new Error('Task answered ' + response.status); }
-            const result = agentTaskResult.parse(await response.json());
+            const result = agentTaskResult.parse(await boundedJson(response, taskAnswer));
             if (result.taskId !== taskId || result.leaseId !== granted.leaseId) throw new Error('Unrelated task result');
             return { ...result, host: host.id };
           } finally { await release(host, granted.leaseId); }

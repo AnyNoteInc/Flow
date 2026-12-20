@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -31,6 +31,8 @@ class HttpError extends Error {
 // A team workflow is at most 24 nodes; the approved copy with its metadata fits well within this.
 const bodyLimit = 256 * 1024;
 const enrollPerMinute = 10;
+// A user publishes after approving a card; more than this in a minute is a loop or a stolen token (S5-14).
+const publishPerMinute = 10;
 const connectionsPerAddress = 32;
 const requestTimeout = 15_000;
 // A long poll waits up to 25 s after the request arrived (requestTimeout covers only receiving it); two per device.
@@ -71,6 +73,8 @@ export async function startTeamServer(options: Options) {
   const now = options.now ?? Date.now;
   const tls = config.tls && { cert: await readFile(config.tls.cert), key: await privateKey(config.tls.key) };
 
+  // Addresses in the log are keyed per process: an unsalted hash of an IPv4 address is reversed in seconds (S5-14).
+  const addressKey = randomBytes(32);
   const windows = new Map<string, { start: number; count: number }>();
   const polls = new Map<string, number>();
   function count(key: string) {
@@ -104,7 +108,7 @@ export async function startTeamServer(options: Options) {
       const enrolled = store.enroll(request.data.code, request.data.device);
       if (!enrolled) {
         // A short hash of the address shows guessing without writing the address itself to the log.
-        const from = createHash('sha256').update(address).digest('hex').slice(0, 12);
+        const from = createHmac('sha256', addressKey).update(address).digest('hex').slice(0, 12);
         logger.log('warn', 'team.enroll.rejected', 'Код приглашения не принят', { source: 'team-server', data: { from } });
         throw new HttpError(401);
       }
@@ -120,6 +124,7 @@ export async function startTeamServer(options: Options) {
       return send(res, 200, await options.overview(device.user.id));
     }
     if (route === 'POST /v1/publications') {
+      if (count('publish:' + device.user.id) > publishPerMinute) throw new HttpError(429);
       const body = await json(req);
       try {
         const result = await publications.publish(device, body);
@@ -166,6 +171,8 @@ export async function startTeamServer(options: Options) {
       res.once('close', () => { if (!res.writableFinished) left = true; });
       const state = await options.inbox.check(command.data.decision.id, device.user.id);
       if (state === 'unavailable') throw new HttpError(503);
+      // A device revoked while n8n was asked decides nothing (S5-14).
+      if (!left && authenticate(req).id !== device.id) throw new HttpError(401);
       // A desktop that gave up while n8n was asked shows the decision as not sent: it is not stored.
       if (left) {
         logger.log('warn', 'team.inbox.left', 'Решение не сохранено: устройство не дождалось ответа', { source: 'team-server',

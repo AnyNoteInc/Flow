@@ -48,10 +48,16 @@ async function readBody(req: IncomingMessage, limit: number) {
   if (Number.isFinite(declared) && declared > limit) throw new HttpError(413);
   const parts: Buffer[] = [];
   let length = 0;
-  for await (const piece of req as AsyncIterable<Buffer>) {
-    length += piece.length;
-    if (length > limit) throw new HttpError(413);
-    parts.push(piece);
+  try {
+    for await (const piece of req as AsyncIterable<Buffer>) {
+      length += piece.length;
+      if (length > limit) throw new HttpError(413);
+      parts.push(piece);
+    }
+  } catch (error) {
+    // A client that hangs up mid-body is not a relay failure (S5-14): nothing to log or answer.
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(400);
   }
   return Buffer.concat(parts);
 }
@@ -123,7 +129,8 @@ export async function startRelay(options: Options) {
         logger.log('warn', 'relay.hook.rejected', 'Отклонён вебхук с неверной подписью', { source: 'relay', data: { source: parsed.data } });
       throw new HttpError(401);
     }
-    if (count('signed:' + parsed.data) > config.hooksPerMinute) throw new HttpError(429);
+    // A coarse cap on verified requests bounds parsing; the real quota is per project below.
+    if (count('signed:' + parsed.data) > config.hooksPerMinute * 10) throw new HttpError(429);
     let events;
     try { events = parse(source.config, req.headers, json(body)); } catch {
       // A verified sender will not fix a malformed body by retrying: accept and drop it.
@@ -134,6 +141,14 @@ export async function startRelay(options: Options) {
     const oldest = now() - config.retentionDays * 86_400_000, newest = now() + 86_400_000;
     events = events.filter(event => { const time = Date.parse(event.time); return time >= oldest && time <= newest; });
     if (!events.length) return send(res, 202, { status: 'ignored' });
+    // Each project has its own quota (S5-14): a flood of issues in one project, or hooks from
+    // projects outside the map, cannot push out the events of another.
+    for (const project of new Set(events.map(event => event.project))) {
+      if (count('project:' + parsed.data + ':' + project) <= config.hooksPerMinute) continue;
+      if (count('limited:' + parsed.data) === 1)
+        logger.log('warn', 'relay.hook.limited', 'Превышена частота вебхуков проекта', { source: 'relay', data: { source: parsed.data } });
+      throw new HttpError(429);
+    }
     const results = events.map(event => queue.append(event));
     const stored = results.filter(item => !item.duplicate).length;
     if (stored) {
@@ -205,7 +220,9 @@ export async function startRelay(options: Options) {
   const listener = (req: IncomingMessage, res: ServerResponse) => {
     handle(req, res).catch(error => {
       const status = error instanceof HttpError ? error.status : 500;
-      if (status === 500) logger.log('error', 'relay.failed', 'Ошибка обработки запроса', { source: 'relay' });
+      // A request whose client left is not logged; a real failure once per window, so no peer can flood the log.
+      if (status === 500 && !req.destroyed && count('failed') === 1)
+        logger.log('error', 'relay.failed', 'Ошибка обработки запроса', { source: 'relay' });
       // Drain nothing more from a rejected request.
       if (status === 413) res.setHeader('connection', 'close');
       send(res, status);

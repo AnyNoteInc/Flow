@@ -1,7 +1,7 @@
 {
   "hostId": "stand-agent",
   "listen": {
-    "host": "0.0.0.0",
+    "host": "10.213.1.20",
     "port": 8790
   },
   "slots": 1,

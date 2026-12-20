@@ -8,7 +8,7 @@ import { EngineResponseError, type WorkflowEngine } from '@flow/engine';
 import { sameRevision, teamProtocolVersion, teamPublication, type TeamPublicationResult } from '@flow/shared';
 
 export class PublicationError extends Error {
-  constructor(readonly status: 400 | 403 | 409 | 429 | 502, message: string, readonly detail?: string) { super(message); }
+  constructor(readonly status: 400 | 401 | 403 | 409 | 429 | 502, message: string, readonly detail?: string) { super(message); }
 }
 
 /** Writes the approved copy into the server's workflows/ folder: private, atomic, never through a link. */
@@ -48,6 +48,8 @@ export function publications(options: { store: TeamStore; engine: WorkflowEngine
     if (!parsed.success) throw new PublicationError(400, 'Invalid publication');
     const { card, action, version, previous } = parsed.data;
     if (graphDigest(version.graph) !== version.digest) throw new PublicationError(400, 'Digest mismatch');
+    // A publication that waited behind another one must not outlive a revoked device (S5-14).
+    if (!store.deviceActive(device.id)) throw new PublicationError(401, 'Device revoked');
     const id = version.graph.id;
     const existing = store.publication(id);
     // Only the user who first published a team workflow may change it. Sharing comes with S5-08.

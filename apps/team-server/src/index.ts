@@ -1,4 +1,4 @@
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileSecrets } from '@flow/config';
 import { openTeamStore, type TeamStore } from '@flow/db';
@@ -143,7 +143,7 @@ export async function main(env = process.env) {
  * Administrator commands. They run as the same application on the same team.db, one at a time.
  * A code is printed once and stored only as a hash; the same name keeps the same user.
  */
-export async function admin(env: NodeJS.ProcessEnv, command: 'enroll-code' | 'devices' | 'revoke' | 'revoke-codes' | 'run' | 'support',
+export async function admin(env: NodeJS.ProcessEnv, command: 'enroll-code' | 'devices' | 'revoke' | 'revoke-codes' | 'run' | 'release' | 'support',
   argument: string) {
   const config = await readConfig(env);
   const { home, store } = await prepare(env);
@@ -166,7 +166,28 @@ export async function admin(env: NodeJS.ProcessEnv, command: 'enroll-code' | 'de
       const logger = createSessionLogger(required(env, 'FLOW_HOME'), { redactor });
       try {
         const { runs } = await connect(env, config, store, logger, value => redactor.protect(value));
-        return JSON.stringify(await runs.dispatch(argument));
+        const started = await runs.dispatch(argument);
+        // Workflow ids are shared by the whole team: the administrator sees whose copy runs (S5-14).
+        const owner = store.publication(argument)?.owner;
+        return JSON.stringify({ ...started, owner: owner ? store.userName(owner) ?? null : null });
+      } finally { await logger.close(); }
+    }
+    if (command === 'release') {
+      // Frees an id another user took first: its copies in n8n go inactive, its record and runs go.
+      const redactor = createRedactor();
+      const logger = createSessionLogger(required(env, 'FLOW_HOME'), { redactor });
+      try {
+        const existing = store.publication(argument);
+        if (!existing) return 'not found';
+        const { api } = await connect(env, config, store, logger, value => redactor.protect(value));
+        await n8nEngine(api).clear(argument);
+        const result = store.releasePublication(argument);
+        if (result === 'released') {
+          await rm(join(home, 'workflows', argument + '.json'), { force: true });
+          logger.log('warn', 'team.publication.released', 'Администратор освободил идентификатор процесса', { source: 'team-server',
+            data: { workflow: argument, owner: existing.owner } });
+        }
+        return result;
       } finally { await logger.close(); }
     }
     if (command === 'enroll-code') return store.issueCode({ id: store.userId(argument), name: argument }, config.enrollmentHours);

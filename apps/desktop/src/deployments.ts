@@ -65,6 +65,9 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
       throw new InvalidApproval();
     const graph = catalog.version(id, version.revision);
     if (!sameRevision(graph, version)) throw new InvalidApproval();
+    // A team decision holds only for the server it named: after enrolling elsewhere it needs a new one (S5-14).
+    if ((graph.graph.deployment === 'team' || content.server) && (!content.server || content.server !== db.team.get().device?.server))
+      throw new InvalidApproval();
     const applied = db.graphs.applied(id);
     const goal = { ...version, status: outcome[action] };
     const completed = latest.stage === 'applied';

@@ -109,7 +109,9 @@ export function openRelayQueue(file: string, options: DatabaseOptions & { consum
      * cannot make the queue grow without bound. Consumers behind the cut see a gap on their next read.
      */
     prune(retentionDays: number) {
-      const through = oldest.get(now() - retentionDays * 86_400_000)?.sequence;
+      // One day more than the retention: the relay accepts event times up to a day ahead, so a
+      // replayed signed body must still meet its dedupe key until it is too old to pass (S5-14).
+      const through = oldest.get(now() - (retentionDays + 1) * 86_400_000)?.sequence;
       if (!through) return 0;
       return db.transaction(() => {
         setMeta.run('pruned', through);

@@ -56,7 +56,11 @@ it('removes events by age even if a consumer stalls and reports the gap once', (
   for (const n of [1, 2, 3]) q.append(event(n));
   q.ack('team-core', 3);
   q.ack(device, 1);
-  clock += 15 * 86_400_000;
+  clock += 14.5 * 86_400_000;
+  // Past the retention but within the extra day the dedupe keys stay (S5-14).
+  expect(q.prune(14)).toBe(0);
+  expect(q.append(event(2))).toMatchObject({ duplicate: true });
+  clock += 1.5 * 86_400_000;
   q.append(event(4));
   expect(q.prune(14)).toBe(3);
   expect(q.prune(14)).toBe(0);

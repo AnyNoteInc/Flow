@@ -144,9 +144,11 @@ describe('agent host protocol', () => {
   });
 
   it('configures hosts and the core with secret references only', () => {
-    const host = { hostId: 'stand-agent', listen: { host: '0.0.0.0', port: 8790 }, slots: 1, computerUse: false, mode: 'replay',
+    const host = { hostId: 'stand-agent', listen: { host: '10.213.1.20', port: 8790 }, slots: 1, computerUse: false, mode: 'replay',
       token: '${secret:agent-host}', leaseMinutes: 15, insecureInternal: true };
     expect(agentHostConfig.safeParse(host).success).toBe(true);
+    // Every interface is refused, as for the node bridge (S5-14).
+    for (const any of ['0.0.0.0', '::']) expect(agentHostConfig.safeParse({ ...host, listen: { host: any, port: 8790 } }).success).toBe(false);
     expect(agentHostConfig.safeParse({ ...host, insecureInternal: undefined }).success).toBe(false);
     expect(agentHostConfig.safeParse({ ...host, insecureInternal: undefined, listen: { host: '127.0.0.1', port: 8790 } }).success).toBe(true);
     expect(agentHostConfig.safeParse({ ...host, token: 'plain-token-value' }).success).toBe(false);

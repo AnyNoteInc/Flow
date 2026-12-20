@@ -42,6 +42,11 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     const reply = graph.nodes.find(node=>node.type==='awaitReply');
     if (reply && action==='publish') changes.push('В исходной беседе ждём ответ до ' + reply.parameters.timeoutSeconds +
       ' с. Если ответа нет, подготовим черновик напоминания. Для отправки потребуется новое решение.');
+    // A team copy, or the withdrawal of one, is approved for the server enrolled now and no other (S5-14).
+    const team = graph.deployment === 'team' || (!!applied && catalog.version(id, applied.revision).graph.deployment === 'team');
+    const settings = db.team.get();
+    if (team && !settings.device) throw new Error('Team server required');
+    if (team) changes.push('Сервер команды · ' + settings.server);
     const wait = graph.nodes.find(node => node.type === 'wait');
     if (wait) {
       const { source, target, timeoutMinutes } = wait.parameters;
@@ -60,6 +65,7 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
         [node.parameters.target==='origin'?message.source:node.parameters.room] : node.type === 'draft' && !delivery ? [node.parameters.channel] : []),
       // No network, repository or Code node is representable in the current allowlist.
       addresses: [], repositories: [], codeNodes: [],
+      ...team && { server: settings.device!.server },
     });
   }
   function now({ content }: PublicationCard) {

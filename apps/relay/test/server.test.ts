@@ -1,3 +1,4 @@
+import { connect } from 'node:net';
 import { createHmac } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -195,6 +196,11 @@ it('limits body size, content type, unknown sources, concurrent polls and the si
   expect((await sentry({ action: 'created', data: { issue } })).status).toBe(202);
   expect((await sentry({ action: 'created', data: { issue } })).status).toBe(429);
   expect(queue.latest()).toBe(1);
+  // Another project has its own quota (S5-14).
+  const other = { ...issue, id: '242', shortId: 'CHK-242', project: { slug: 'checkout' } };
+  expect((await sentry({ action: 'created', data: { issue: other } })).status).toBe(202);
+  expect(queue.latest()).toBe(2);
+  expect(logs.filter(line => line.includes('relay.hook.limited'))).toHaveLength(1);
 });
 
 it('refuses to start with a secret readable by others or a short source key', async () => {
@@ -223,4 +229,17 @@ it('runs from the environment and keeps secrets and event text out of its logs',
     .filter(file => file.endsWith('.jsonl')).map(file => readFileSync(join(home, 'logs', file), 'utf8')).join('\n');
   expect(written).toContain('relay.hook.stored');
   for (const value of [...Object.values(secrets), 'Повторная оплата']) expect(written).not.toContain(value);
+});
+
+it('does not log a client that hangs up mid-body as a relay failure (S5-14)', async () => {
+  await start();
+  for (let i = 0; i < 5; i++) await new Promise<void>(resolve => {
+    const socket = connect(relay!.port, '127.0.0.1', () => {
+      socket.write('POST /hooks/sentry HTTP/1.1\r\nHost: relay\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{"a":');
+      setTimeout(() => { socket.destroy(); setTimeout(resolve, 50); }, 50);
+    });
+  });
+  // The relay still answers, and its log has no failure for the five clients that left.
+  expect((await sentry(issue)).status).toBe(202);
+  expect(logs.filter(line => line.includes('relay.failed'))).toEqual([]);
 });

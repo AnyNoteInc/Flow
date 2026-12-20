@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -132,4 +133,36 @@ it('lets only the owner change or read a team workflow, from any of their device
   expect(store.publication('team-digest')?.owner).toBe(store.userId('Анна'));
   expect(store.revoke(laptop.deviceId)).toBe(true);
   expect((await publish(laptop.token, version(3), 3, version(2))).status).toBe(401);
+});
+
+it('refuses what a revoked device left waiting, limits publications per user and keys logged addresses (S5-14)', async () => {
+  await server.close();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const slow: WorkflowEngine = { ...engine, async install(input) { if (input.revision === 1) await held; return engine.install(input); } };
+  server = await startTeamServer({ config, store, version: '0.1.0', publications: publications({ store, engine: slow, home: root }),
+    logger: { log: (level, event, msg, context) => logs.push(JSON.stringify({ level, event, msg, context })) } });
+  const anna = await enroll();
+  const first = publish(anna.token, version(1), 1, null);
+  await expect.poll(() => calls.includes('clear team-digest')).toBe(true);
+  const queued = publish(anna.token, version(2), 2, version(1));
+  expect(store.revoke(anna.deviceId)).toBe(true);
+  release();
+  expect((await first).status).toBe(200);
+  // The second publication waited behind the first; the device was revoked meanwhile.
+  expect((await queued).status).toBe(401);
+  expect(store.publication('team-digest')?.version.revision).toBe(1);
+
+  const boris = await enroll('Борис');
+  const answers: number[] = [];
+  for (let n = 0; n < 11; n++) answers.push((await publish(boris.token, version(1), n, version(1))).status);
+  expect(answers.slice(0, 10).every(status => status === 403)).toBe(true);
+  expect(answers[10]).toBe(429);
+
+  expect((await post('/v1/enroll', { protocol: teamProtocolVersion, code: 'ABCD-EFGH-JKMN-PQRS', device: 'x', platform: 'darwin', appVersion: '0.5.0' })).status).toBe(401);
+  const rejected = logs.map(line => JSON.parse(line)).find(line => line.event === 'team.enroll.rejected');
+  const from = rejected.context.data.from as string;
+  expect(from).toMatch(/^[0-9a-f]{12}$/);
+  for (const address of ['127.0.0.1', '::ffff:127.0.0.1', '::1'])
+    expect(from).not.toBe(createHash('sha256').update(address).digest('hex').slice(0, 12));
 });

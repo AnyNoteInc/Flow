@@ -234,7 +234,9 @@ services:
     cap_drop: [ALL]
     depends_on:
       vault: { condition: service_healthy }
-    networks: [agents]
+    # The agent host listens only on its fixed address in the internal agents network (S5-14).
+    networks:
+      agents: { ipv4_address: 10.213.1.20 }
     environment:
       FLOW_AGENT_CONFIG: /etc/flow-agent/agent.json
       FLOW_SECRETS: /run/flow-secrets
@@ -244,7 +246,7 @@ services:
       - { type: bind, source: ./agent-host/agent.json, target: /etc/flow-agent/agent.json, read_only: true }
     tmpfs: ["/var/lib/flow-agent:uid=10003,gid=10003,mode=0700", /tmp]
     healthcheck:
-      test: [CMD, node, -e, "require('http').get({ host: '127.0.0.1', port: 8790, path: '/v1/health' }, r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+      test: [CMD, node, -e, "require('http').get({ host: '10.213.1.20', port: 8790, path: '/v1/health' }, r => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
       interval: 2s
       retries: 60
 
@@ -285,7 +287,7 @@ networks:
   backend:
     internal: true
     ipam: { config: [{ subnet: 10.213.0.0/24 }] }
-  agents: { internal: true }
+  agents: { internal: true, ipam: { config: [{ subnet: 10.213.1.0/24 }] } }
   relay: {}
   team: {}
   cache: {}

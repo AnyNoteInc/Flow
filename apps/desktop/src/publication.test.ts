@@ -402,6 +402,9 @@ it('sends an approved team workflow to the team core only after the inbox decisi
   const store = openTeamStore(join(serverHome, 'state', 'team.db'), { migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations/team') });
   try {
     const { device } = store.enroll(store.issueCode({ id: randomUUID(), name: 'Анна' }, 24), 'MacBook')!;
+    // The decision names the server this desktop is enrolled with (S5-14).
+    const enrolled = { id: device.id, server: store.server, credential: '${secret:team-device}' };
+    db.team.set({ mode: 'team', server: 'https://127.0.0.1:8788/', device: enrolled }, 'team.enrolled');
     const installed: number[] = [];
     const server = publications({ store, home: serverHome, engine: {
       install: async input => { installed.push(input.revision); return { id: 'n' + input.revision, path: 'p', name: input.graph.id }; },
@@ -461,6 +464,27 @@ it('sends an approved team workflow to the team core only after the inbox decisi
     expect([...copies.values()].some(copy => copy.active)).toBe(false);
     expect(installed).toHaveLength(2);
     expect(installed.at(-1)).toBe(version.revision);
+    expect(db.publications.latest(id)?.card.content).toMatchObject({ server: store.server,
+      changes: expect.arrayContaining(['Сервер команды · https://127.0.0.1:8788/']) });
+
+    // Enrolled with another server: the approved copy is not sent there, a new decision is needed (S5-14).
+    publish.mockClear();
+    db.team.set({ mode: 'team', server: 'https://127.0.0.1:9443/', device: { ...enrolled, server: randomUUID() } }, 'team.enrolled');
+    deploy.disconnect();
+    await deploy.connect(api);
+    expect(publish).not.toHaveBeenCalled();
+    expect(deploy.state(id)).toBe('blocked');
+    // A card waiting for a decision expires when the server changes, and none is made without one.
+    db.team.set({ mode: 'team', server: 'https://127.0.0.1:8788/', device: enrolled }, 'team.enrolled');
+    version = revisionOf(catalog.save({ graph: { ...graph, name: 'Сводка другого сервера', deployment: 'team' }, expected: version }));
+    report = { ...report, version, testId: randomUUID() };
+    db.graphs.recordTest(report);
+    const waiting = request().id;
+    db.team.set({ mode: 'team', server: 'https://127.0.0.1:9443/', device: { ...enrolled, server: randomUUID() } }, 'team.enrolled');
+    expect(service.list().find(item => item.id === waiting)?.status).toBe('expired');
+    expect(publish).not.toHaveBeenCalled();
+    db.team.set({ mode: 'solo', server: null, device: null }, 'team.forgotten');
+    expect(() => request()).toThrow('Team server required');
     await deploy.close();
   } finally {
     store.close();

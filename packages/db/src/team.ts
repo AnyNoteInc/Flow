@@ -53,6 +53,7 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
   const findDevice = db.prepare<[string], { id: string; user_id: string; user_name: string; name: string }>(
     'SELECT id, user_id, user_name, name FROM team_devices WHERE token_hash = ? AND revoked_at IS NULL');
   const revokeDevice = db.prepare<[number, string]>('UPDATE team_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL');
+  const activeDevice = db.prepare<[string], number>('SELECT 1 FROM team_devices WHERE id = ? AND revoked_at IS NULL').pluck();
   const knownUser = db.prepare<[string, string], { user_id: string }>(
     'SELECT user_id FROM team_devices WHERE user_name = ? UNION ALL SELECT user_id FROM team_enrollments WHERE user_name = ? LIMIT 1');
   const listDevices = db.prepare<[], { id: string; user_name: string; name: string; created_at: number; revoked_at: number | null }>(
@@ -104,6 +105,11 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
     WHERE status = 'started' AND execution_id IS NULL AND created_at < ?`);
   const runningCount = db.prepare<[], number>("SELECT count(*) FROM team_runs WHERE phase = 'running'").pluck();
   const pruneRuns = db.prepare<[number]>('DELETE FROM team_runs WHERE created_at < ?');
+  const openRunsOf = db.prepare<[string], number>("SELECT count(*) FROM team_runs WHERE workflow_id = ? AND phase IN ('running', 'waiting')").pluck();
+  const dropRunsOf = db.prepare<[string]>('DELETE FROM team_runs WHERE workflow_id = ?');
+  const dropPublication = db.prepare<[string]>('DELETE FROM team_publications WHERE workflow_id = ?');
+  const userName = db.prepare<[string, string], string>(
+    'SELECT user_name FROM team_devices WHERE user_id = ? UNION ALL SELECT user_name FROM team_enrollments WHERE user_id = ? LIMIT 1').pluck();
   const claimStep = db.prepare<[string, string, number]>(`INSERT INTO team_run_steps (run_id, node_id, state, updated_at) VALUES (?, ?, 'running', ?)
     ON CONFLICT (run_id, node_id) DO UPDATE SET state = 'running', updated_at = excluded.updated_at WHERE team_run_steps.state = 'failed'`);
   const finishStep = db.prepare<[string, string | null, string | null, number, string, string]>(
@@ -160,7 +166,22 @@ export function openTeamStore(file: string, options: DatabaseOptions & { now?: (
       return found && { id: found.id, user: { id: found.user_id, name: found.user_name }, name: found.name };
     },
     revoke: (id: string) => revokeDevice.run(now(), id).changes === 1,
+    /** Whether a device is still allowed in: checked again after any wait. */
+    deviceActive: (id: string) => activeDevice.get(id) === 1,
     publication: row,
+    /** The name an administrator gave a user. */
+    userName: (id: string) => userName.get(id, id),
+    /**
+     * Frees a workflow id for anyone to publish again (S5-14), with its runs and cards. Refused
+     * while a run of it is open; the caller deactivates its copies in n8n first.
+     */
+    releasePublication: (id: string): 'released' | 'busy' | 'unknown' => db.transaction(() => {
+      if (!row(id)) return 'unknown' as const;
+      if (openRunsOf.get(id)! > 0) return 'busy' as const;
+      dropRunsOf.run(id);
+      dropPublication.run(id);
+      return 'released' as const;
+    }).immediate(),
     publications: () => listPublications.all().map(item => item.workflow_id),
     /** The owner is fixed by the first publication; later rows keep it (ON CONFLICT leaves the column alone). */
     savePublication(input: Omit<TeamPublicationRow, 'applied'>) {
