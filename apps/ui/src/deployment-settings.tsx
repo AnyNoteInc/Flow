@@ -62,7 +62,7 @@ export function DeploymentSettings({ api }: { api: FlowApi }) {
       return next
     }, 'Не удалось подключить устройство. Повторите попытку.')
   }
-  const choose = (mode: DeploymentMode) => run(() => api.team.mode(mode), 'Не удалось сменить режим.')
+  const choose = (mode: Exclude<DeploymentMode, 'local'>) => run(() => api.team.mode(mode), 'Не удалось сменить режим.')
   const forget = () => run(() => api.team.forget(), 'Не удалось отключить устройство.')
   const relayEvents = (enabled: boolean) => run(() => api.team.relayEvents(enabled), 'Не удалось изменить подписку на события relay.')
   return <div className="deployment-settings">

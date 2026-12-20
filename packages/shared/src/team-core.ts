@@ -13,7 +13,8 @@ const counter = z.int().nonnegative();
 const label = z.string().trim().min(1).max(128);
 const semver = z.string().regex(/^\d{1,4}\.\d{1,4}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,32})?$/);
 
-export const deploymentMode = z.enum(['solo', 'team']);
+/** local: the stage 6 local server, a VM on this laptop that the desktop reaches as a one-user team server. */
+export const deploymentMode = z.enum(['solo', 'team', 'local']);
 
 // TODO(open-question-8): the real address and certificate authority of the team server.
 // Until then only HTTPS is accepted, including the local stand on 127.0.0.1.
@@ -36,7 +37,9 @@ export const teamSettings = z.strictObject({
   /** Relay events for personal workflows come through the team core as device-<id> (S5-15). */
   relayEvents: z.boolean().optional(),
 }).refine(value => value.mode === 'solo' || (value.server !== null && value.device !== null),
-  'Team mode needs an enrolled device');
+  'Team mode needs an enrolled device')
+  .refine(value => value.mode !== 'local' || (value.server !== null && new URL(value.server).hostname === '127.0.0.1'),
+    'The local server listens on 127.0.0.1 only');
 export type TeamSettings = z.infer<typeof teamSettings>;
 export const teamSettingsDefaults: TeamSettings = { mode: 'solo', server: null, device: null };
 

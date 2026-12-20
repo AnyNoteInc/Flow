@@ -1,0 +1,114 @@
+import { z } from 'zod';
+import { secretRef } from './files.ts';
+import { referenceName } from './workflows.ts';
+
+// Company systems of the stage 6 pilot (S6-02): GitLab, Sentry and Jira are polled, Exchange
+// carries mail, Grafana, Elasticsearch and Jaeger are read by agents through Flow's own MCP
+// servers. Addresses come from settings; tokens and passwords are ${secret:…} references only.
+// The same schemas are read by the desktop core and by the team core in the local server VM.
+
+/**
+ * A company system's address: HTTPS only, no credentials, query or fragment. A path prefix is
+ * allowed because Jira and GitLab often live under one (https://tools.example/jira/).
+ */
+export const serviceOrigin = z.string().max(256).refine(value => {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.protocol === 'https:' && !!url.hostname && !url.username && !url.password && !url.search && !url.hash &&
+    url.pathname.endsWith('/') && !url.pathname.includes('//') && !/\/\.\.?\//.test(url.pathname) && value === url.href;
+}, 'Expected an HTTPS address such as https://sentry.example/ (with a trailing slash)');
+
+/** The company's certificate authority, when the system's certificate is not in the OS store. */
+export const companyCa = z.string().max(65_536)
+  .regex(/^(?:-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\s*)+$/);
+
+const sentrySlug = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
+export const gitlabProjectPath = z.string().max(255).regex(/^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/)
+  .refine(path => !path.split('/').some(part => part === '.' || part === '..'));
+export const jiraProjectKey = z.string().regex(/^[A-Z][A-Z0-9_]{1,19}$/);
+const unique = <T>(items: T[]) => new Set(items).size === items.length;
+const list = <T extends z.ZodType>(item: T, max: number) => z.array(item).min(1).max(max).refine(unique, 'Duplicate entry');
+const common = { name: referenceName, origin: serviceOrigin, ca: companyCa.optional() };
+
+export const sentryConnection = z.strictObject({
+  kind: z.literal('sentry'), ...common, organization: sentrySlug, projects: list(sentrySlug, 50), token: secretRef,
+});
+export const gitlabConnection = z.strictObject({
+  kind: z.literal('gitlab'), ...common, projects: list(gitlabProjectPath, 100), token: secretRef,
+});
+/** Jira Server or Data Center: a personal access token as Bearer, or a user and password as Basic. */
+export const jiraConnection = z.strictObject({
+  kind: z.literal('jira'), ...common, projects: list(jiraProjectKey, 50),
+  auth: z.discriminatedUnion('scheme', [
+    z.strictObject({ scheme: z.literal('bearer'), token: secretRef }),
+    z.strictObject({ scheme: z.literal('basic'), user: referenceName, password: secretRef }),
+  ]),
+});
+
+/** Exchange Server on premises over EWS (question 6). How it signs in is settled by S6-10. */
+export const exchangeUser = z.string().max(256).regex(/^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\[A-Za-z0-9][A-Za-z0-9._-]{0,103}|[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190})$/,
+  'Expected DOMAIN\\user or user@domain');
+export const mailboxAddress = z.email().max(254);
+export const exchangeConnection = z.strictObject({
+  kind: z.literal('exchange'), name: referenceName, ca: companyCa.optional(),
+  ews: z.string().max(256).refine(value => {
+    if (!URL.canParse(value)) return false;
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash &&
+      url.pathname.toLowerCase() === '/ews/exchange.asmx' && value === url.href;
+  }, 'Expected https://<server>/EWS/Exchange.asmx'),
+  mailbox: mailboxAddress, user: exchangeUser,
+  // TODO(S6-10): which of these the company's Exchange accepts; Kerberos needs a ticket, not a password.
+  auth: z.enum(['ntlm', 'basic']), password: secretRef,
+});
+
+/** Every observability read is bounded: time, rows and bytes (S6-12). */
+export const observabilityLimits = z.strictObject({
+  timeoutSeconds: z.int().min(1).max(60), maxResults: z.int().min(1).max(1000),
+  maxRangeHours: z.int().min(1).max(168), maxBytes: z.int().min(1024).max(4 * 1024 * 1024),
+});
+export const defaultObservabilityLimits = observabilityLimits.parse({ timeoutSeconds: 20, maxResults: 200, maxRangeHours: 24, maxBytes: 1024 * 1024 });
+const datasourceUid = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
+/** An index pattern; a bare * would open every index, so a prefix is required. */
+export const indexPattern = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,99}\*?$/);
+const jaegerService = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/);
+export const grafanaConnection = z.strictObject({
+  kind: z.literal('grafana'), ...common, token: secretRef, datasources: list(datasourceUid, 20), limits: observabilityLimits,
+});
+export const elasticsearchConnection = z.strictObject({
+  kind: z.literal('elasticsearch'), ...common, indices: list(indexPattern, 20), limits: observabilityLimits,
+  auth: z.discriminatedUnion('scheme', [
+    z.strictObject({ scheme: z.literal('apiKey'), key: secretRef }),
+    z.strictObject({ scheme: z.literal('basic'), user: referenceName, password: secretRef }),
+  ]),
+});
+/** Jaeger's query service. Services may be empty: then every service it knows is readable. */
+export const jaegerConnection = z.strictObject({
+  kind: z.literal('jaeger'), ...common, token: secretRef.optional(),
+  services: z.array(jaegerService).max(50).refine(unique, 'Duplicate entry'), limits: observabilityLimits,
+});
+
+export const pollableConnection = z.discriminatedUnion('kind', [sentryConnection, gitlabConnection, jiraConnection]);
+export const observabilityConnection = z.discriminatedUnion('kind', [grafanaConnection, elasticsearchConnection, jaegerConnection]);
+export const serviceConnection = z.discriminatedUnion('kind', [
+  sentryConnection, gitlabConnection, jiraConnection, exchangeConnection, grafanaConnection, elasticsearchConnection, jaegerConnection,
+]);
+export const serviceKind = z.enum(['sentry', 'gitlab', 'jira', 'exchange', 'grafana', 'elasticsearch', 'jaeger']);
+/** Connection names are unique across kinds: a workflow node names one without its kind. */
+export const serviceConnections = z.array(serviceConnection).max(64)
+  .refine(items => unique(items.map(item => item.name)), 'Duplicate connection name');
+
+/** What a connection check found, so the settings can say what to fix. */
+export const serviceCheck = z.strictObject({
+  name: referenceName,
+  result: z.enum(['ok', 'address', 'certificate', 'credentials', 'permissions', 'unreachable', 'incompatible']),
+  checkedAt: z.iso.datetime({ offset: true }),
+});
+
+export type ServiceConnection = z.infer<typeof serviceConnection>;
+export type PollableConnection = z.infer<typeof pollableConnection>;
+export type ObservabilityConnection = z.infer<typeof observabilityConnection>;
+export type ExchangeConnection = z.infer<typeof exchangeConnection>;
+export type ObservabilityLimits = z.infer<typeof observabilityLimits>;
+export type ServiceKind = z.infer<typeof serviceKind>;
+export type ServiceCheck = z.infer<typeof serviceCheck>;
