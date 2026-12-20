@@ -8,7 +8,11 @@ import type { Notification } from './protocol.js';
 import { RpcClient, CodexError, type Transport } from './rpc.js';
 
 export type Login = 'apiKey' | 'chatgpt' | null;
-export interface Account { method: Login; pending: boolean; reset?: boolean; owner?: string; loginError?: 'credentials' | 'failed' }
+export interface Account {
+  method: Login; pending: boolean; reset?: boolean; owner?: string; loginError?: 'credentials' | 'failed';
+  // Same ChatGPT user in the same workspace, for comparing two CODEX_HOMEs (S6-14). Stays in codex-host.
+  identity?: string;
+}
 export interface SessionOptions {
   cwd: string;
   home: string;
@@ -102,6 +106,8 @@ export class CodexSession {
       status = { method, pending: false };
       this.loginError = undefined;
       if (personal && userId) status.owner = createHash('sha256').update('flow-memory:' + userId).digest('hex');
+      if (method === 'chatgpt' && userId)
+        status.identity = createHash('sha256').update(JSON.stringify(['flow-account', userId, personal, account?.workspaceName ?? null])).digest('hex');
     } else {
       status = { method: null, pending: !!this.loginId };
       if (this.loginError) status.loginError = this.loginError;
@@ -173,11 +179,12 @@ export class CodexSession {
     return this.preview();
   }
 
-  async resetMemory() {
+  // The process profile may be reset while signed out: the store is local.
+  async resetMemory(signedIn = true) {
     if (this.options.smoke) throw new CodexError('unauthorized');
     if (this.active.size || this.starting.size) throw new CodexError('busy');
     const status = await this.account();
-    if (!status.method || status.reset) throw new CodexError('unauthorized');
+    if (signedIn && (!status.method || status.reset)) throw new CodexError('unauthorized');
     await this.rpc.call('memory/reset', {});
     const previous = [...this.threads.values()];
     this.threads.clear();

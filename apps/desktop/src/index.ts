@@ -433,7 +433,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       conversations: replay ? { history: db.chats, projects, repo: () => db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
         disconnect: () => processes?.closeSessionRuns(),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) } : undefined,
-      readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint });
+      readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint,
+      audit: action => db.trackProcessMemory(action, 'codex-runs') });
     if (replay) teams = teamPackages(home, db, agent.owner, redactor, () => {
       servers?.refresh();
       processes?.profilesChanged();
@@ -473,7 +474,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
       agent.computerStatus, agent.openReplay,
       (task, signal, job) => job ? memories.execute(job.runId, task.role, context =>
-        agent!.graphAgent({ ...task, context, ...(!replay && { scope: processScope(db, job.workflowId) }) }, signal, job)) :
+        agent!.graphAgent({ ...task, context,
+          ...(!replay && { scope: processScope(db, job.workflowId), ...(job.memory && { memory: true as const }) }) }, signal, job)) :
         agent!.graphAgent(task, signal),
       () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories, bindingsForRoles,
       { vault: QA_REPLAY ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),

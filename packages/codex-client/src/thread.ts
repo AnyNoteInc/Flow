@@ -9,6 +9,9 @@ export interface WorkflowProfile {
   // A sealed thread loads instructions only from this folder (CODEX_HOME),
   // never an AGENTS.md found next to or above its working folder.
   instructionRoot?: string;
+  // Process memory (S6-14): only in the process CODEX_HOME. It also learns from
+  // threads with external text, as the user decided for question 3.
+  memory?: boolean;
 }
 function within(root: string, path: string) {
   try {
@@ -33,7 +36,8 @@ async function ensureNoSummary(rpc: RpcClient, threadId: string) {
 export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   memory?: ThreadMemory, profile?: WorkflowProfile) {
   const smoke = kind === 'smoke';
-  const enabled = kind === 'chat' && memory?.enabled === true;
+  const enabled = kind === 'chat' ? memory?.enabled === true : kind === 'workflow' && profile?.memory === true;
+  const external = kind === 'workflow' && enabled;
   const result = await rpc.call('thread/start', {
     ...(kind === 'workflow' && profile ? { model: profile.model, developerInstructions: profile.developerInstructions } : {}),
     cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: smoke,
@@ -45,7 +49,7 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
       'features.memories': enabled,
       'memories.use_memories': enabled,
       'memories.generate_memories': enabled,
-      'memories.disable_on_external_context': true,
+      'memories.disable_on_external_context': !external,
       'memories.min_rate_limit_remaining_percent': memory?.minimumRemaining ?? 30,
     },
   });

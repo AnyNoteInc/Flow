@@ -2404,6 +2404,86 @@
           ],
           "additionalProperties": false
         },
+        "memory.processes.status": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "account": {
+                  "type": "string",
+                  "enum": [
+                    "signedOut",
+                    "pending",
+                    "ready",
+                    "otherAccount",
+                    "unavailable"
+                  ]
+                }
+              },
+              "required": [
+                "account"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "memory.processes.login": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema7"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "memory.processes.logout": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema7"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "memory.processes.reset": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/__schema0"
+            },
+            "result": {
+              "$ref": "#/$defs/__schema7"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "memory.list": {
           "type": "object",
           "properties": {
@@ -7402,6 +7482,10 @@
         "memory.codex.setForThread",
         "memory.codex.reset",
         "memory.codex.openFolder",
+        "memory.processes.status",
+        "memory.processes.login",
+        "memory.processes.logout",
+        "memory.processes.reset",
         "memory.list",
         "memory.search",
         "memory.update",

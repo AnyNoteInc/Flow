@@ -12,6 +12,7 @@ import { GeneralSettings, RoleSettings } from './profile-settings'
 import { GroupActions, FileSources, GroupLinks } from './setting-details'
 import { groupsFor, directories, type SettingsSection } from './setting-groups'
 import { DeploymentSettings } from './deployment-settings'
+import { ProcessCodexMemory } from './process-codex-memory'
 import type { usePreferences } from './preferences'
 import type { SystemSettings, AuthStatus, RequestArgs, SettingsValues } from '@flow/shared'
 import { UpdateSettings } from './updates'
@@ -146,7 +147,7 @@ export function Settings({ values, error, retry, account, initial, start, channe
                 : 'Для работы с памятью нужен подтверждённый аккаунт ChatGPT.'}</p>}
               <label className="preference-row">
                 <span>Запоминать чаты<small>{smoke ? 'В проверочном режиме память всегда выключена.' :
-                  'Применять память к новым личным чатам и запоминать завершённые разговоры. Память Codex в процессах выключена.'}</small></span>
+                  'Применять память к новым личным чатам и запоминать завершённые разговоры. Память процессов хранится отдельно.'}</small></span>
                 <input className="flow-switch" type="checkbox" role="switch" aria-label="Память Codex"
                   disabled={busy || !available} checked={remember}
                   onChange={event => void change('memory', { memoryEnabled: event.target.checked })} />
@@ -167,6 +168,7 @@ export function Settings({ values, error, retry, account, initial, start, channe
                 <Button disabled={busy || !available} onClick={() => void memoryAction('openFolder')}><FolderOpen size={17} aria-hidden />Открыть папку</Button>
                 <Button disabled={busy || !available} onClick={() => void memoryAction('reset')}><Trash2 size={17} aria-hidden />Сбросить память Codex</Button>
               </div>
+              <ProcessCodexMemory />
               <MemorySettings />
             </>
           )}

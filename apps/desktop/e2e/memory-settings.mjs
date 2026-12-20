@@ -24,6 +24,13 @@ testProfiles('memory settings apply only to new proven diagnostics and survive a
     assert.equal(await page.evaluate(input => window.flow.memory.suggest(input), manual), 'pending');
     await page.getByRole('link', { name: 'Настройки', exact: true }).click();
     await page.getByRole('button', { name: 'Память', exact: true }).click();
+    // S6-14: the recorded profile has no process CODEX_HOME and never signs in to one.
+    const processes = page.getByRole('region', { name: 'Память Codex в процессах' });
+    await processes.getByText('Недоступна', { exact: true }).waitFor();
+    assert.ok(await processes.getByRole('button', { name: 'Сбросить память процессов' }).isDisabled());
+    assert.equal(await processes.getByRole('button', { name: 'Войти для процессов' }).count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.flow.memory.processes.status()), { account: 'unavailable' });
+    await assert.rejects(page.evaluate(() => window.flow.memory.processes.login()));
     const budget = page.getByLabel('Объём контекста', { exact: true });
     const save = page.getByRole('button', { name: 'Сохранить правила' });
     await budget.fill('17000');

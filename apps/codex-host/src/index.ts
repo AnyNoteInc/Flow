@@ -1,7 +1,7 @@
 import { testProfile } from './test-profile.js';
 import { parseRecording } from './recording.js';
 import { lstatSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { installedCache, verifiedComputerPlugin, verifiedComputerCatalog } from '@flow/config';
 import { marketplaceRoot, replayTransport, stdioTransport } from '@flow/codex-client';
@@ -27,6 +27,7 @@ const settings = z.object({
 const version = settings.FLOW_CODEX_VERSION;
 const home = settings.CODEX_HOME;
 const cwd = settings.FLOW_CHAT_CWD;
+const runsHome = join(dirname(home), 'codex-runs');
 declare const TEST_WATCH: string;
 declare const TEST_QUESTION: string;
 declare const TEST_CHAT: string;
@@ -54,11 +55,14 @@ const host = createHost({
   verifyPrepared: name => settings.FLOW_CODEX_MODE === 'replay' ||
     (settings.FLOW_CODEX_MODE === 'live' && verifiedComputerCatalog(home) === name),
   // Process threads outside tests: the employee's own Codex, without gateway
-  // tools until S6-17 binds them. A sealed thread never loads plugins.
-  live: settings.FLOW_CODEX_MODE === 'live' ? sealed => stdioTransport({ home, cwd, binary: settings.FLOW_CODEX_BINARY,
-    profile: settings.HOME, credentials: 'keyring',
-    disablePlugins: sealed || !![installedCache(home), marketplaceRoot(home)].some(path => lstatSync(path, { throwIfNoEntry: false })) &&
+  // tools until S6-17 binds them. A sealed thread never loads plugins. A thread
+  // with process memory runs in the second CODEX_HOME, which has no plugins (S6-14).
+  live: settings.FLOW_CODEX_MODE === 'live' ? (sealed, memory) => stdioTransport({ home: memory ? runsHome : home, cwd,
+    binary: settings.FLOW_CODEX_BINARY, profile: settings.HOME, credentials: 'keyring',
+    disablePlugins: memory || sealed || !![installedCache(home), marketplaceRoot(home)].some(path => lstatSync(path, { throwIfNoEntry: false })) &&
       !verifiedComputerPlugin(home) }) : undefined,
+  runs: settings.FLOW_CODEX_MODE === 'live' ? () => stdioTransport({ home: runsHome, cwd, binary: settings.FLOW_CODEX_BINARY,
+    profile: settings.HOME, credentials: 'keyring', disablePlugins: true }) : undefined,
   transport: (disablePlugins, tools) => settings.FLOW_CODEX_MODE === 'replay'
     ? replayTransport(home, version, parseRecording(readFileSync(join(__dirname, 'replay.json')), TEST_CHAT), tools, identity)
     : stdioTransport({ home, cwd, binary: settings.FLOW_CODEX_BINARY, profile: settings.HOME,

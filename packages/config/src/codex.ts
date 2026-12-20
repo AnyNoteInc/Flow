@@ -132,20 +132,10 @@ function managedPlugin(codex: string) {
   return { marketplaces: { 'openai-bundled': { source_type: 'local', source: root } }, plugins };
 }
 
-// All app-server paths belong to Flow. Keep the user profile, chat cwd and scratch
-// files separate from the user's Codex installation and repositories.
-export function prepareCodex(home: string, options: ProfileOptions = {}) {
-  const state = join(home, 'state');
-  const codex = join(state, 'codex');
-  const profile = join(state, 'codex-profile');
-  const cwd = join(home, 'workspace', 'chat');
-  for (const path of [home, state, codex, profile, join(profile, 'tmp'), join(home, 'workspace'), cwd]) directory(path);
-  const memory = chatMemory(options.memory, options.smoke);
-  const port = options.smoke ? undefined : options.gatewayPort;
-  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) throw new Error('Неверный порт MCP.');
-  syncInstructions(codex, options.smoke ? undefined : options.sources);
-  const settings = stringify({
-    ...(!options.smoke ? managedPlugin(codex) : {}),
+type Memory = { enabled: boolean; external: boolean; minimumRemaining: number };
+function codexSettings(memory: Memory, options: { smoke?: boolean; port?: number; computer: boolean; managed: object }) {
+  return stringify({
+    ...options.managed,
     cli_auth_credentials_store: options.smoke ? 'ephemeral' : 'keyring',
     mcp_oauth_credentials_store: 'keyring',
     check_for_update_on_startup: false,
@@ -157,22 +147,68 @@ export function prepareCodex(home: string, options: ProfileOptions = {}) {
     features: {
       shell_tool: false, unified_exec: false, shell_snapshot: false, hooks: false,
       external_agent_memory_import: false, apps: false, memories: memory.enabled,
-      plugins: !options.smoke, computer_use: !options.smoke,
+      plugins: options.computer, computer_use: options.computer,
     },
     memories: {
       generate_memories: memory.enabled,
       use_memories: memory.enabled,
-      disable_on_external_context: memory.disableOnExternalContext,
+      disable_on_external_context: !memory.external,
       min_rate_limit_remaining_percent: memory.minimumRemaining,
     },
-    ...(port ? { mcp_servers: { flow: {
-      url: 'http://127.0.0.1:' + port + '/mcp',
+    ...(options.port ? { mcp_servers: { flow: {
+      url: 'http://127.0.0.1:' + options.port + '/mcp',
       bearer_token_env_var: 'FLOW_GATEWAY_TOKEN', startup_timeout_sec: 5,
     } } } : {}),
     analytics: { enabled: false },
   });
-  write(codex, 'config.toml', settings);
+}
+function gatewayPort(options: ProfileOptions) {
+  const port = options.smoke ? undefined : options.gatewayPort;
+  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) throw new Error('Неверный порт MCP.');
+  return port;
+}
+
+// All app-server paths belong to Flow. Keep the user profile, chat cwd and scratch
+// files separate from the user's Codex installation and repositories.
+export function prepareCodex(home: string, options: ProfileOptions = {}) {
+  const state = join(home, 'state');
+  const codex = join(state, 'codex');
+  const profile = join(state, 'codex-profile');
+  const cwd = join(home, 'workspace', 'chat');
+  for (const path of [home, state, codex, profile, join(profile, 'tmp'), join(home, 'workspace'), cwd]) directory(path);
+  const memory = chatMemory(options.memory, options.smoke);
+  const port = gatewayPort(options);
+  syncInstructions(codex, options.smoke ? undefined : options.sources);
+  write(codex, 'config.toml', codexSettings({ ...memory, external: !memory.disableOnExternalContext }, {
+    smoke: options.smoke, port, computer: !options.smoke, managed: !options.smoke ? managedPlugin(codex) : {},
+  }));
   return { home: codex, profile, cwd };
+}
+
+// S6-14: process threads keep their Codex memory in a second CODEX_HOME, built
+// from the same instructions, skills and gateway as the chat. Its sign-in is
+// separate: Codex keys the keychain entry by the CODEX_HOME path. Memory is on,
+// including threads with external text (question 3); a process or a thread
+// turns it off. No plugins, so no computer use from here.
+export function prepareCodexRuns(home: string, options: ProfileOptions = {}) {
+  if (options.smoke) throw new Error('Память процессов недоступна в проверке связи.');
+  const state = join(home, 'state');
+  const codex = join(state, 'codex-runs');
+  for (const path of [home, state, codex]) directory(path);
+  syncInstructions(codex, options.sources);
+  const { minimumRemaining } = chatMemory(options.memory);
+  write(codex, 'config.toml', codexSettings({ enabled: true, external: true, minimumRemaining }, {
+    port: gatewayPort(options), computer: false, managed: {},
+  }));
+  return { home: codex };
+}
+
+export function processMemoryFolder(home: string) {
+  const codex = join(home, 'state', 'codex-runs');
+  for (const dir of [home, join(home, 'state'), codex]) directory(dir);
+  const path = join(codex, 'memories_v2');
+  directory(path);
+  return path;
 }
 
 export function memoryFolder(home: string, fixtureOwner?: string) {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createConfigService, memoryOwnership, prepareCodex, smokeHome } from '../src/index.js';
+import { createConfigService, memoryFolder, memoryOwnership, prepareCodex, prepareCodexRuns, processMemoryFolder, smokeHome } from '../src/index.js';
 
 let home: string;
 let sources: ReturnType<typeof createConfigService>;
@@ -69,4 +69,32 @@ it('binds the memory store to one account and declines missing or mismatched ide
   expect(memoryOwnership(home, first)).toBe(true);
   expect(memoryOwnership(home, second, true)).toBe(false);
   expect(memoryOwnership(home, first)).toBe(true);
+});
+
+it('builds the process CODEX_HOME from the same sources, with memory on and without plugins', () => {
+  writeFileSync(join(home, 'AGENTS.md'), 'Общие правила');
+  mkdirSync(join(home, 'skills/help'), { recursive: true });
+  writeFileSync(join(home, 'skills/help/SKILL.md'), '---\nname: help\ndescription: Help\n---\nShow help');
+  sources = createConfigService(home, () => {});
+  const chat = prepareCodex(home, { sources, memory: { memoryEnabled: false, memoryMinRemaining: 40 }, gatewayPort: 8123 });
+  const runs = prepareCodexRuns(home, { sources, memory: { memoryEnabled: false, memoryMinRemaining: 40 }, gatewayPort: 8123 });
+  expect(runs.home).toBe(join(home, 'state', 'codex-runs'));
+  expect(runs.home).not.toBe(chat.home);
+  const profile = parse(readFileSync(join(runs.home, 'config.toml'), 'utf8'));
+  expect(profile).toMatchObject({
+    cli_auth_credentials_store: 'keyring', sandbox_mode: 'read-only',
+    features: { memories: true, plugins: false, computer_use: false, shell_tool: false },
+    memories: { generate_memories: true, use_memories: true, disable_on_external_context: false, min_rate_limit_remaining_percent: 40 },
+    mcp_servers: { flow: { url: 'http://127.0.0.1:8123/mcp' } },
+  });
+  expect(profile).not.toHaveProperty('plugins');
+  // The chat keeps its own switch; turning chat memory off leaves processes alone and vice versa.
+  expect(parse(readFileSync(join(chat.home, 'config.toml'), 'utf8'))).toMatchObject({
+    features: { memories: false }, memories: { use_memories: false, disable_on_external_context: true },
+  });
+  expect(readFileSync(join(runs.home, 'AGENTS.md'), 'utf8')).toContain('Общие правила');
+  expect(readFileSync(join(runs.home, 'skills/flow-managed/help/SKILL.md'), 'utf8')).toContain('Show help');
+  expect(processMemoryFolder(home)).toBe(join(runs.home, 'memories_v2'));
+  expect(memoryFolder(home).startsWith(chat.home + '/')).toBe(true);
+  expect(() => prepareCodexRuns(home, { smoke: true })).toThrow();
 });

@@ -7,6 +7,7 @@ export * from './files.js';
 export * from './sensitive.js';
 export * from './host.js';
 export * from './codex-scope.js';
+export * from './codex-profiles.js';
 export * from './computer.js';
 
 export * from './execution.js';

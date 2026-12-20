@@ -123,3 +123,13 @@ it('reconciles an interrupted write only if the on-disk bytes match the recorded
   writeFileSync(file, JSON.stringify({ ...graph, name: 'Ручная правка' }));
   expect(catalog.get(id).changes[0]?.actor.by).toBe('file');
 });
+
+it('keeps a process memory switch in the draft file and its history (S6-14)', async () => {
+  const first = catalog.save({ graph, expected: null });
+  const off = catalog.save({ graph: { ...graph, memory: false }, expected: { revision: first.revision, digest: first.digest } });
+  expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ memory: false });
+  db.close();
+  await open();
+  expect(catalog.version(id, off.revision).graph.memory).toBe(false);
+  expect(catalog.version(id, first.revision).graph).not.toHaveProperty('memory');
+});

@@ -12,6 +12,7 @@ import { presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemP
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
 import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyItem } from './conversations.ts';
+import { processMemoryAccount } from './codex-profiles.ts';
 import { z } from 'zod';
 import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
@@ -369,6 +370,11 @@ export const requests = {
   'memory.codex.setForThread': { args: z.tuple([id, z.boolean()]), result: done },
   'memory.codex.reset': { args: none, result: done },
   'memory.codex.openFolder': { args: none, result: done },
+  // S6-14: Codex memory of process runs in state/codex-runs, apart from the chat.
+  'memory.processes.status': { args: none, result: z.strictObject({ account: processMemoryAccount }) },
+  'memory.processes.login': { args: none, result: done },
+  'memory.processes.logout': { args: none, result: done },
+  'memory.processes.reset': { args: none, result: done },
   'memory.list': { args: z.tuple([memoryQuery]), result: memoryPage },
   'memory.search': { args: z.tuple([memoryQuery.extend({ text: text.max(240) })]), result: memoryPage },
   'memory.update': { args: z.tuple([memorySession.extend({ input: memoryUpdate })]), result: done },

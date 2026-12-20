@@ -7,7 +7,8 @@ import {
   type WorkflowTestFailure, type WorkflowValidation,
 } from '@flow/shared';
 
-export type GraphAgent = (task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string }) => Promise<GraphAgentAnswer>;
+// `memory` is the process's switch (S6-14). Test runs pass no job and never use memory.
+export type GraphAgent = (task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string; memory?: boolean }) => Promise<GraphAgentAnswer>;
 export class TestFailure extends Error {
   constructor(readonly reason: WorkflowTestFailure) { super(reason); }
 }

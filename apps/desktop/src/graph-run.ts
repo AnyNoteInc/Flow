@@ -24,7 +24,7 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
       const atStart = bindings && (() => bindings.configuration(plan.graph, preset).presets);
       const delivery = plan.graph.nodes.some(n=>n.type==='communicate') ? communicationPlan(plan.graph,agent,atStart?.() ?? preset,communication?.redactor) : undefined;
       job = { plan,delivery, summary: localSummary((task, signal) =>
-        target(task, signal, { runId: run.id, workflowId: run.workflowId }), message, preset, atStart) };
+        target(task, signal, { runId: run.id, workflowId: run.workflowId, memory: plan.graph.memory !== false }), message, preset, atStart) };
     }
     if (!jobs.has(run.id) && previous.length !== 1) throw new Error('Lost graph context');
     const node = expectedNode(job.plan, run.version, previous.length - 1, request);

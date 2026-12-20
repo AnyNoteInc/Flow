@@ -5,6 +5,7 @@ import { rolePreset } from './preferences.js';
 import { watchCheck, watchVerdict } from './watches.js';
 import { repositorySlot } from './repositories.ts';
 import { threadScope } from './codex-scope.ts';
+import { processMemoryAccount } from './codex-profiles.ts';
 import { questionAnswer } from './conversations.js';
 import { toolLease } from './tools.js';
 import { digest, workflowLinks, workflowTestTarget, plainInstruction, referenceName } from './workflows.js';
@@ -25,6 +26,8 @@ export type ThreadMemory = z.infer<typeof threadMemory>;
 export const graphAgentTask = z.strictObject({
   binding: boundProfile.optional(),
   scope: threadScope.optional(),
+  /** Codex memory of process runs, in its own CODEX_HOME (S6-14). Only a live run of a process with memory on sets it. */
+  memory: z.literal(true).optional(),
   context: memoryPacket.optional(),
   threadId: z.uuid(), model: referenceName, prompt: plainInstruction,
   effort: rolePreset.shape.effort.optional(), instruction: rolePreset.shape.instruction.optional(),
@@ -89,6 +92,11 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('send'), focus: workflowTestTarget.optional(), tools: z.literal(true).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
   z.strictObject({ id, method: z.literal('memory'), threadId: id, enabled: z.boolean() }),
   z.strictObject({ id, method: z.literal('memoryReset') }),
+  // The second CODEX_HOME (state/codex-runs) holds process memory and its own sign-in (S6-14).
+  z.strictObject({ id, method: z.literal('runsStatus') }),
+  z.strictObject({ id, method: z.literal('runsLogin') }),
+  z.strictObject({ id, method: z.literal('runsLogout') }),
+  z.strictObject({ id, method: z.literal('runsReset') }),
   z.strictObject({ id, method: z.literal('personalNotes'), session: z.uuid() }),
   z.strictObject({ id, method: z.literal('newThread'), threadId: id }),
   z.strictObject({ id, method: z.literal('cancel'), threadId: id }),
@@ -100,6 +108,7 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('account'), id: id.optional(), session: z.uuid(), method: method.nullable(), pending: z.boolean(),
     loginError: z.enum(['credentials', 'failed']).optional(), reset: z.boolean().optional(), owner: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
   z.strictObject({ type: z.literal('loginUrl'), id, url: z.url({ protocol: /^https$/ }) }),
+  z.strictObject({ type: z.literal('runsAccount'), id, state: processMemoryAccount }),
   z.strictObject({ type: z.literal('graphAgent'), id, answer: graphAgentAnswer }),
   z.strictObject({ type: z.literal('workflow'), id, answer: workflowAnswer }),
   z.strictObject({ type: z.literal('screenAction'), ...screenKey, action: screenAction }),

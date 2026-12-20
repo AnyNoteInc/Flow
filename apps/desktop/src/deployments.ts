@@ -25,6 +25,13 @@ export interface TeamPublisher {
   current(workflowId: string): Promise<{ version: GraphRevision; status: 'active' | 'inactive' } | null>;
 }
 
+// S6-14: a process's Codex memory switch, as the audit records it when a
+// publication applies. A new process starts with memory on.
+export function memorySwitch(before: Pick<WorkflowDocument, 'memory'> | undefined, after: Pick<WorkflowDocument, 'memory'>) {
+  const on = after.memory !== false;
+  return on === (before?.memory !== false) ? undefined : on ? 'memory.process.on' as const : 'memory.process.off' as const;
+}
+
 export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'validate' | 'checked'>,
   queue: Pick<RunQueue, 'attach' | 'detach' | 'enqueue'>, notify: (item: WorkflowSummary, state: WorkflowDeployment) => void,
   grant?:(graph:WorkflowDocument)=>string, team?: () => TeamPublisher | undefined) {
@@ -156,6 +163,12 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
       await retire(client, id);
       check(client, card);
       const { previous } = card.content;
+      // S6-14: switching a process's Codex memory takes effect with its
+      // publication, and the switch is audited once, when it applies.
+      const memoryChanged = () => {
+        const action = memorySwitch(previous ? catalog.version(id, previous.revision).graph : undefined, graph.graph);
+        if (!completed && action) db.trackProcessMemory(action, id);
+      };
       const leavingTeam = graph.graph.deployment !== 'team' && !!previous &&
         catalog.version(id, previous.revision).graph.deployment === 'team';
       if (graph.graph.deployment === 'team' || leavingTeam) {
@@ -185,6 +198,7 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
         // rolled back by a later check, or the file and the server would disagree (rule 11).
         if (!completed) registry.checkpoint(card.id, 'confirmed');
         db.graphs.apply(id, card.content.version, goal.status);
+        memoryChanged();
         registry.checkpoint(card.id, 'applied');
         // Its schedule fires on the server, not on this laptop.
         db.schedules.sync(card, null);
@@ -206,6 +220,7 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
       check(client, card);
       if (!completed) registry.checkpoint(card.id, 'confirmed', installed?.id);
       db.graphs.apply(id, card.content.version, goal.status);
+      memoryChanged();
       const activated = registry.checkpoint(card.id, 'applied', installed?.id);
       db.schedules.sync(card, card.content.action === 'publish' ? firstDate(card.content.trigger, activated) : null);
       if (installed) {

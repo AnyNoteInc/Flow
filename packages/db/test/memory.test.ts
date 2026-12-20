@@ -127,3 +127,21 @@ it('preserves exact legacy usage stamps on the first re-index', async () => {
   index.rebuild([doc]);
   expect(index.usedEntries(run)[0]?.lastRun).toBe(run);
 });
+
+it('audits the process Codex profile and each process memory switch, with a closed list of actions', async () => {
+  const db = await open(migrationsFolder, 'live');
+  db.trackProcessMemory('memory.processes.login', 'codex-runs');
+  db.trackProcessMemory('memory.processes.reset', 'codex-runs');
+  db.trackProcessMemory('memory.process.off', 'payment-incident');
+  expect(() => db.trackProcessMemory('memory.processes.wipe' as never, 'codex-runs')).toThrow();
+  expect(() => db.trackProcessMemory('memory.process.on', '../codex')).toThrow();
+  db.close();
+  store = undefined;
+  const state = new Database(join(home, 'state/runtime.db'), { readonly: true });
+  expect(state.prepare("SELECT actor,action,target,fields FROM audit_log WHERE action LIKE 'memory.process%' ORDER BY id").all()).toEqual([
+    { actor: 'user', action: 'memory.processes.login', target: 'codex-runs', fields: '[]' },
+    { actor: 'user', action: 'memory.processes.reset', target: 'codex-runs', fields: '[]' },
+    { actor: 'user', action: 'memory.process.off', target: 'payment-incident', fields: '[]' },
+  ]);
+  state.close();
+});

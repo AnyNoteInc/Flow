@@ -4,8 +4,8 @@ import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, Ass
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { app, shell, utilityProcess } from 'electron';
-import { prepareCodex, memoryOwnership, trainingExcerpt, type createConfigService } from '@flow/config';
+import { app, dialog, shell, utilityProcess } from 'electron';
+import { prepareCodex, prepareCodexRuns, memoryOwnership, trainingExcerpt, type createConfigService } from '@flow/config';
 import type { OpenReplay } from '@flow/screen';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { hostMessage, hostRequest, sampleQuestion, smokePrompt, type HostMessage,
@@ -14,6 +14,7 @@ import { monitorComputer } from './computer';
 import { manageMemory, type AgentCommand } from './agent-memory';
 import type { Handlers } from './gateway';
 import { loginUrl } from './oauth';
+import { processCodexMemory } from './process-codex-memory';
 import type { Vault } from './secrets';
 
 declare const CODEX_VERSION: string;
@@ -28,13 +29,14 @@ interface Options {
   conversations?: ChatServices;
   watchSession?: () => void;
   noteMessage?: () => void;
+  audit?: (action: 'memory.processes.login' | 'memory.processes.logout' | 'memory.processes.reset') => void;
   vault: Vault;
   logs: SessionLogger;
   redactor: Redactor;
   publish: <E extends EventChannel>(channel: E, data: FlowEvents[E]) => void;
 }
 
-export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint, tools, conversations, watchSession, noteMessage }: Options) {
+export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint, tools, conversations, watchSession, noteMessage, audit }: Options) {
   const requested = process.env.FLOW_CODEX_MODE;
   const mode = QA_REPLAY ? 'replay' : !app.isPackaged && (requested === 'replay' || requested === 'smoke') ? requested : 'live';
   const smoke = mode === 'smoke';
@@ -50,7 +52,10 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   }
   function rebuild(memory: SettingsValues = effectiveMemory()) {
     if (memory.memoryEnabled && !canUseMemory(true)) throw new Error('Память другого профиля недоступна.');
-    return prepareCodex(home, { sources: config, memory, gatewayPort: endpoint?.port, smoke });
+    const profile = prepareCodex(home, { sources: config, memory, gatewayPort: endpoint?.port, smoke });
+    // The process CODEX_HOME follows the same instructions, skills and gateway (S6-14).
+    if (mode === 'live') prepareCodexRuns(home, { sources: config, memory, gatewayPort: endpoint?.port });
+    return profile;
   }
   const paths = rebuild();
   const binary = join(app.isPackaged ? process.resourcesPath : join(__dirname, '..', 'vendor'),
@@ -338,6 +343,15 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     },
     ...computer.handlers,
     ...memory.handlers,
+    ...processCodexMemory({ live: mode === 'live', invoke: command => invoke(command, 35_000),
+      online: () => !closing && !changingAuth && account.available,
+      open: url => shell.openExternal(loginUrl(url)),
+      confirm: async () => (await dialog.showMessageBox({
+        type: 'warning', message: 'Сбросить память процессов?',
+        detail: 'Codex забудет всё, что запомнил в прогонах процессов. Память чата не изменится. Отменить это действие нельзя.',
+        buttons: ['Отмена', 'Сбросить память процессов'], defaultId: 0, cancelId: 0,
+      })).response === 1,
+      audit: action => audit?.(action) }),
     ...routes.handlers,
     'auth.status': status,
     'auth.signIn': ({ method }) => changeAuth(async () => {
@@ -544,7 +558,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (!active() || !projects.allowed({ id:project,revision,workspace },proof.commit)) throw new Error('Stale reference');
     return proof;
   }
-  async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string }) {
+  async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string; memory?: boolean }) {
     // Live graph threads run in the employee's Codex; codex-host seals any
     // thread whose scope does not name one repository without the perimeter flag.
     if (mode === 'smoke' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Graph agent disabled');
@@ -553,7 +567,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     signal.addEventListener('abort', abort, { once: true });
     try {
       const reply = await invoke({ method: 'graphAgent', task }, job ? 100_000 : 20_000, undefined, job && {
-        ...job, role: task.role, profileSlot: task.binding?.slot, externalContext: task.context?.some(row => row.source.external !== 'no'),
+        workflowId: job.workflowId, runId: job.runId, role: task.role, profileSlot: task.binding?.slot, externalContext: task.context?.some(row => row.source.external !== 'no'),
       });
       signal.throwIfAborted();
       if (reply.type !== 'graphAgent' || redactor.containsSecret(reply.answer.report)) { abort(); throw new Error('Graph agent failed'); }

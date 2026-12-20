@@ -39,6 +39,26 @@ it('forces workflow memory off before exposing any text, even with an enabled ch
   await rpc.close();
 });
 
+it('turns memory on for a process thread only when its profile asks, learning from external text too', async () => {
+  for (const memory of [true, false, undefined]) {
+    const { cwd, transport, send } = fixture();
+    const rpc = new RpcClient(transport, () => {}, () => {});
+    await rpc.initialize();
+    const { threadId } = await openThread(rpc, cwd, 'workflow', undefined, { model: 'replay', developerInstructions: 'Test', memory });
+    const on = memory === true;
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'thread/start', params: expect.objectContaining({ config: expect.objectContaining({
+        'features.memories': on, 'memories.generate_memories': on, 'memories.use_memories': on,
+        'memories.disable_on_external_context': !on,
+      }) }),
+    }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'thread/memoryMode/set', params: { threadId, mode: on ? 'enabled' : 'disabled' },
+    }));
+    await rpc.close();
+  }
+});
+
 it('refuses to send text if the server cannot exclude memory', async () => {
   const { cwd, transport, send, responses } = fixture();
   const session = new CodexSession(transport, { cwd, home: cwd, version: 'test' });
@@ -90,9 +110,14 @@ it('keeps memory in the personal workspace when the same user switches to a mana
   await session.initialize();
   const userId = 'same-user';
   responses.set('account/read', { result: { account: { type: 'chatgpt', planType: 'plus' }, userId } });
-  expect((await session.account()).owner).toMatch(/^[0-9a-f]{64}$/);
+  const personal = await session.account();
+  expect(personal.owner).toMatch(/^[0-9a-f]{64}$/);
   responses.set('account/read', { result: { account: { type: 'chatgpt', planType: 'enterprise' }, userId } });
-  expect(await session.account()).toEqual({ method: 'chatgpt', pending: false, reset: true });
+  const { identity, ...managed } = await session.account();
+  expect(managed).toEqual({ method: 'chatgpt', pending: false, reset: true });
+  // The process profile compares accounts by identity: a workspace is never the personal plan.
+  expect(identity).toMatch(/^[0-9a-f]{64}$/);
+  expect(identity).not.toBe(personal.identity);
   expect(onAccount).toHaveBeenCalledOnce();
   await session.close();
 });

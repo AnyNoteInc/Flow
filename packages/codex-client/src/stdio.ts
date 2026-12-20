@@ -19,7 +19,7 @@ export function stdioTransport(options: ServerOptions): Transport {
   // Repeat on every restart. A directory could have been replaced since setup.
   const state = dirname(home);
   const root = dirname(state);
-  if (home !== join(root, 'state', 'codex') || cwd !== join(root, 'workspace', 'chat') ||
+  if (![join(root, 'state', 'codex'), join(root, 'state', 'codex-runs')].includes(home) || cwd !== join(root, 'workspace', 'chat') ||
       profile !== join(state, 'codex-profile') ||
       ![root, state, home, profile, join(profile, 'tmp'), dirname(cwd), cwd].every(path => lstatSync(path).isDirectory()) ||
       !lstatSync(join(home, 'config.toml')).isFile() || !lstatSync(binary).isFile()) {

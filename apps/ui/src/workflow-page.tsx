@@ -12,6 +12,7 @@ import { WorkflowTest } from './workflow-test'
 import { WorkflowSteps } from './workflow-steps'
 import { Versions, WorkflowRuns } from './workflow-history'
 import { workflowLink } from './routes'
+import { Switch } from './profile-settings'
 
 export function revisionOf(value: GraphRevision): GraphRevision {
   return { revision: value.revision, digest: value.digest }
@@ -147,6 +148,10 @@ export function WorkflowPage({ id, run,scope }: Props) {
           <Button variant="primary" disabled={!dirty || busy} onClick={() => void save()}><Check size={18} />Сохранить</Button>
         </div>}
       </div>
+      {editable && graph && record?.draft && external?.status !== 'changed' &&
+        <Switch label="Память Codex в прогонах" disabled={busy || helping} checked={graph.memory !== false}
+          onChange={on => { const { memory, ...rest } = graph; void memory; edit(on ? rest : { ...rest, memory: false }) }}
+          hint="Codex запоминает рабочие прогоны этого процесса в отдельном профиле процессов, не смешивая их с чатом. Тестовые прогоны идут без памяти. Изменение действует после публикации и попадает в аудит." />}
       {graph?.trigger.kind === 'schedule' && <p className="workflow-cadence">Расписание · {triggerText(graph.trigger)}</p>}
       {graph?.trigger.kind === 'message' && record?.draft && !sameRevision(record.applied, record.draft) &&
         <p className="workflow-cadence">Источник черновика · {triggerText(graph.trigger)}</p>}

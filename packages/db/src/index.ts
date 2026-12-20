@@ -167,6 +167,11 @@ export async function openStorage(home: string, options: DatabaseOptions & {
       trackSetting(action: 'settings.export' | 'settings.export.prepared', group: SettingsGroup | 'all') {
         audit.run(Date.now(), 'user', action, group, '[]');
       },
+      // S6-14: sign-in and reset of the process CODEX_HOME, and a process's memory switch.
+      trackProcessMemory(action: ProcessMemoryAction, target: string) {
+        if (!processMemoryActions.includes(action) || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(target)) throw new Error('Invalid audit');
+        audit.run(Date.now(), 'user', action, target, '[]');
+      },
       toolActions: toolActions(flow, mode),
       packages: (owner: string) => teamPackages(flow, mode, owner),
       teamCards: teamCards(flow), team: teamSettingsStore(flow),
@@ -209,6 +214,9 @@ export async function openStorage(home: string, options: DatabaseOptions & {
 }
 
 export type Storage = Awaited<ReturnType<typeof openStorage>>;
+export const processMemoryActions = ['memory.processes.login', 'memory.processes.logout', 'memory.processes.reset',
+  'memory.process.on', 'memory.process.off'] as const;
+export type ProcessMemoryAction = typeof processMemoryActions[number];
 
 export { retainedActivity, type RetainedActivity } from './activity.js';
 export { openRelayQueue, type RelayQueue, type AppendResult } from './relay.js';
