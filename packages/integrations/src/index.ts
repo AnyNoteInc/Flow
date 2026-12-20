@@ -7,6 +7,9 @@ export * from './company-api.js';
 export * from './company-http.js';
 export * from './company-poll.js';
 export * from './company-gitlab.js';
+export * from './company-jira.js';
+export * from './company-sentry.js';
+export * from './company-check.js';
 export { RetryLater } from './batches.js';
 
 export * from './comm-feed.js';

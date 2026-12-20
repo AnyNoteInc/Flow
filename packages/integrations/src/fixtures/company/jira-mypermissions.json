@@ -1,0 +1,6 @@
+{
+  "permissions": {
+    "BROWSE_PROJECTS": { "id": "10", "key": "BROWSE_PROJECTS", "name": "Browse Projects", "type": "PROJECT", "havePermission": true },
+    "ADD_COMMENTS": { "id": "15", "key": "ADD_COMMENTS", "name": "Add Comments", "type": "PROJECT", "havePermission": true }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "self": "https://tools.example.invalid/jira/rest/api/2/issue/10241/comment/20002",
+  "id": "20002",
+  "author": { "name": "ivanov", "key": "JIRAUSER10100", "displayName": "Иван Иванов" },
+  "body": "Исправление в MR !18, проверка прошла.",
+  "created": "2026-12-20T10:06:00.000+0300",
+  "updated": "2026-12-20T10:06:00.000+0300",
+  "properties": [{ "key": "flow.delivery", "value": { "key": "run-241:jira" } }]
+}

@@ -1,0 +1,1 @@
+{ "version": "0", "auth": { "scopes": ["event:read", "org:read", "project:read"] }, "user": { "id": "7", "username": "ivanov" } }

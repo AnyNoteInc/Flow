@@ -1,0 +1,11 @@
+{
+  "baseUrl": "https://tools.example.invalid/jira",
+  "version": "9.12.15",
+  "versionNumbers": [9, 12, 15],
+  "deploymentType": "Server",
+  "buildNumber": 9120015,
+  "buildDate": "2026-10-01T00:00:00.000+0300",
+  "serverTime": "2026-12-20T10:05:00.000+0300",
+  "scmInfo": "0000000000000000000000000000000000000000",
+  "serverTitle": "Jira компании"
+}

@@ -72,4 +72,11 @@ it('accepts canonical references independently of the recorded host and rejects 
     original.replace('https:', 'http:'), original.replace('issues.', 'user:pass@issues.'),
     original.replace('/12/', '/%31%32/'), original.replace('issues.', 'sk-testexample0.'),
     original.replace('/12/', '/../12/')]) expect(accepts(link)).toBe(false);
+  // A self-hosted Sentry: a port and a short path before issues/ (S6-09).
+  for (const link of ['https://sentry.example.org/organizations/acme/issues/12/', 'https://sentry.example.org:9443/organizations/acme/issues/12/',
+    'https://tools.example.org/sentry/organizations/acme/issues/12/']) expect(accepts(link), link).toBe(true);
+  for (const link of ['https://sentry.example.org/a/b/c/d/e/issues/12/', 'https://sentry.example.org:0/issues/12/',
+    'https://sentry.example.org/./issues/12/', 'https://sentry.example.org/.hidden/issues/12/', 'https://sentry.example.org//issues/12/',
+    'https://sentry.example.org/a%2Fb/issues/12/', 'https://sentry.example.org/a/issues/13/'])
+    expect(accepts(link), link).toBe(false);
 });

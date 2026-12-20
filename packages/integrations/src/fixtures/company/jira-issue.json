@@ -1,0 +1,13 @@
+{
+  "expand": "renderedFields,names,schema,operations,editmeta,changelog,versionedRepresentations",
+  "id": "10241",
+  "self": "https://tools.example.invalid/jira/rest/api/2/issue/10241",
+  "key": "PAY-241",
+  "fields": {
+    "summary": "Повторная оплата падает на пустой сумме",
+    "issuetype": { "id": "1", "name": "Bug", "subtask": false },
+    "status": { "id": "3", "name": "In Progress", "statusCategory": { "key": "indeterminate" } },
+    "priority": { "id": "2", "name": "High" },
+    "assignee": { "name": "ivanov", "key": "JIRAUSER10100", "displayName": "Иван Иванов", "emailAddress": "ivanov@example.invalid" }
+  }
+}

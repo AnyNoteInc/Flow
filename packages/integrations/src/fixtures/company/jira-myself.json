@@ -1,0 +1,1 @@
+{ "self": "https://tools.example.invalid/jira/rest/api/2/user?username=ivanov", "key": "JIRAUSER10100", "name": "ivanov", "displayName": "Иван Иванов", "active": true, "timeZone": "Europe/Moscow" }

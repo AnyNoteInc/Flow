@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import type { RoutedEvent, SourceKind } from '@flow/shared';
 import { RetryLater } from './batches.js';
 import { sourcePoller } from './events.js';
+import { normalizeIssue } from './sentry.js';
 import { ApiFailure, call, commentText, type ApiRequest, type ApiResponse } from './company-api.js';
 import { gitlabReader, jiraReader, sentryReader, type CompanyReader } from './company-poll.js';
 import jiraSearch from './fixtures/company/jira-search.json' with { type: 'json' };
@@ -240,8 +241,13 @@ it('reads recorded GitLab merge requests and notes into comments, approvals and 
 it('reads recorded Sentry issues of watched projects only and fits real short ids', async () => {
   const fake = server((request, now) => ok(now, clone(request.path.endsWith('/projects/') ? sentryProjects : sentryIssues)));
   fake.now = start + 5 * 60_000;
-  const read = sentryReader({ organization: 'acme', projects: ['billing', 'billing-api'] }, { transport: fake.transport, limits, now: () => fake.now });
+  const read = sentryReader({ organization: 'acme', projects: ['billing', 'billing-api'], origin: 'https://tools.example.org/sentry/' },
+    { transport: fake.transport, limits, now: () => fake.now });
   const page = await read('at:' + start);
+  expect(page.links).toEqual({ 4241: 'https://tools.example.org/sentry/organizations/acme/issues/4241/' });
+  expect(normalizeIssue(page.issues[0]!, page.links?.['4241']).issue?.link).toBe('https://tools.example.org/sentry/organizations/acme/issues/4241/');
+  // The answer's own permalink is ignored, and a webhook cannot set a link at all.
+  expect(normalizeIssue({ ...page.issues[0]!, permalink: 'https://evil.example.org/issues/4241/' } as never).issue?.link).toBe('https://sentry.invalid/issues/4241/');
   expect(page.issues).toEqual([expect.objectContaining({ id: '4241', shortId: 'BILLINGAPI-3F', project: { slug: 'billing-api' },
     status: 'unresolved', level: 'error', firstSeen: '2026-12-20T07:00:05.120Z' })]);
   expect(fake.requests[1]!.query.filter(([key]) => key === 'project')).toEqual([['project', '11'], ['project', '12']]);

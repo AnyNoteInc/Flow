@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   companyCursor, connectSteps, connectorCursor, defaultObservabilityLimits, defaultPollLimits, elasticsearchConnection, exchangeConnection, gitlabConnection, grafanaConnection,
-  jaegerConnection, jiraConnection, pollLimits, sentryConnection, serviceConnections, serviceOrigin, workflowDocument,
+  jaegerConnection, jiraConnection, jiraIssueSummary, pollLimits, sentryEventSummary, serviceCheck, sentryConnection, serviceConnections, serviceOrigin, workflowDocument,
 } from '../src/index.js';
 import type { GraphNode } from '../src/index.js';
 
@@ -84,6 +84,28 @@ describe('company polling (S6-06)', () => {
       expect(pollLimits.safeParse(value).success, JSON.stringify(value)).toBe(false);
     expect(jiraConnection.safeParse({ ...jira, polling: { pageSize: 100, maxPages: 20, settleSeconds: 0 } }).success).toBe(true);
     expect(sentryConnection.safeParse({ ...sentry, polling: { pageSize: 100 } }).success).toBe(false);
+  });
+});
+
+describe('Sentry and Jira of the company (S6-09)', () => {
+  it('keeps a check result with the project it stopped at', () => {
+    const base = { name: 'jira', result: 'permissions', checkedAt: '2026-12-20T07:05:00.000Z' };
+    for (const subject of ['PAY', 'payments/billing', 'billing-api']) expect(serviceCheck.safeParse({ ...base, subject }).success, subject).toBe(true);
+    for (const subject of ['', '../x', 'a b', 'x'.repeat(256)]) expect(serviceCheck.safeParse({ ...base, subject }).success, subject).toBe(false);
+    expect(serviceCheck.safeParse({ ...base, result: 'conflict' }).success).toBe(false);
+  });
+
+  it('bounds what an agent sees of a Sentry event and a Jira issue', () => {
+    const event = { issue: '4241', event: 'a'.repeat(32), at: '2026-12-20T07:00:06.000Z', platform: 'node',
+      exceptions: [{ type: 'TypeError', value: 'x', frames: [{ file: 'a.ts', function: 'f', line: 1, inApp: true }] }], tags: [{ key: 'release', value: '1' }] };
+    expect(sentryEventSummary.safeParse(event).success).toBe(true);
+    for (const change of [{ tags: [{ key: 'user', value: 'email' }] }, { exceptions: Array(6).fill(event.exceptions[0]) },
+      { exceptions: [{ ...event.exceptions[0], frames: Array(41).fill(event.exceptions[0]!.frames[0]) }] }, { request: {} }, { event: 'not-an-id' }])
+      expect(sentryEventSummary.safeParse({ ...event, ...change }).success, JSON.stringify(change).slice(0, 60)).toBe(false);
+    const issue = { key: 'PAY-241', summary: 'Оплата', status: 'In Progress', type: 'Bug' };
+    expect(jiraIssueSummary.safeParse(issue).success).toBe(true);
+    for (const change of [{ key: 'pay-241' }, { summary: '' }, { description: 'x' }])
+      expect(jiraIssueSummary.safeParse({ ...issue, ...change }).success, JSON.stringify(change)).toBe(false);
   });
 });
 

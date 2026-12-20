@@ -29,9 +29,10 @@ export const processEvent = z.strictObject({
     type: z.literal('issue.created'), externalId: z.string().regex(/^[1-9][0-9]{0,15}$/),
     shortId: z.string().regex(/^[A-Z0-9]{1,20}-[A-Z0-9]{1,12}$/),
     fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
-    // The connector enforces its own approved host. A stored reference
-    // never carries credentials, a query, a fragment or a redirect path.
-    link: z.string().max(295).regex(/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\/issues\/[1-9][0-9]{0,15}\/$/)
+    // The connector enforces its own approved host. A stored reference never carries credentials,
+    // a query, a fragment or a redirect path. A self-hosted Sentry puts a port and a path such as
+    // organizations/<org>/ before issues/ (S6-09).
+    link: z.string().max(295).regex(/^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?::[1-9][0-9]{0,4})?(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}){0,4}\/issues\/[1-9][0-9]{0,15}\/$/)
       .refine(link => !credentialLiteral(link)),
   }).refine(issue => issue.link.endsWith('/issues/' + issue.externalId + '/')).optional(),
 });

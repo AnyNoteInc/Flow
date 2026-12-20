@@ -53,7 +53,13 @@ export const sourceChange = z.strictObject({
 export const sourcePage = z.strictObject({
   source: sourceKind, next: connectorCursor, more: z.boolean(),
   issues: z.array(sentryIssue).max(100).default([]), changes: z.array(sourceChange).max(100).default([]),
-}).refine(page => page.issues.length + page.changes.length <= 100 && (page.source === 'sentry' || !page.issues.length));
+  /**
+   * Links to the issues in the company's Sentry, built by the reader from the connection's address
+   * (S6-09). A webhook or an API answer never sets a link: without one an issue keeps the sample host.
+   */
+  links: z.record(z.string().regex(/^[1-9][0-9]{0,15}$/), z.string().max(295)).optional(),
+}).refine(page => page.issues.length + page.changes.length <= 100 && (page.source === 'sentry' || !page.issues.length) &&
+  Object.keys(page.links ?? {}).every(id => page.issues.some(issue => issue.id === id)));
 export const connectorRequest = z.strictObject({
   type: z.literal('read'), id: z.uuid(), source: sourceKind, after: connectorCursor.nullable(), example: sourceExample.optional(),
 }).refine(value => !value.example || value.example.source === value.source);

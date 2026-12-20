@@ -49,7 +49,7 @@ export function sourcePoller(options: BatchOptions & {
     const page = sourcePage.parse(await options.read(source, connectorCursor.nullable().parse(after), example));
     if (page.source !== source) throw new Error('Unrelated page');
     return { next: page.next, more: page.more, events: [
-      ...page.issues.map(normalizeIssue), ...page.changes.map(item => normalizeChange(source, item)),
+      ...page.issues.map(issue => normalizeIssue(issue, page.links?.[issue.id])), ...page.changes.map(item => normalizeChange(source, item)),
     ] };
   });
 }

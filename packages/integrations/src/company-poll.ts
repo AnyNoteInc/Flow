@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  credentialLiteral, defaultPollLimits, pollLimits, projectName, sentryIssue, sourcePage, visibleField,
+  credentialLiteral, defaultPollLimits, serviceOrigin, pollLimits, projectName, sentryIssue, sourcePage, visibleField,
   type ChangePayload, type PollLimits, type PollableConnection, type SentryIssue, type SourceChange, type SourceKind, type SourcePage,
 } from '@flow/shared';
 import {
@@ -316,11 +316,13 @@ function nextCursor(link: string | undefined) {
   return undefined;
 }
 
-export function sentryReader(connection: { organization: string; projects: string[]; polling?: PollLimits }, options: ReaderOptions) {
+export function sentryReader(connection: { organization: string; projects: string[]; polling?: PollLimits; origin?: string }, options: ReaderOptions) {
   const limits = pollLimits.parse(options.limits ?? connection.polling ?? defaultPollLimits);
   const clock = options.now ?? Date.now;
   const watched = new Set(connection.projects);
   const base = `api/0/organizations/${connection.organization}/`;
+  // The link is built from the connection's address, never taken from the answer.
+  const link = connection.origin ? (id: string) => new URL(`organizations/${connection.organization}/issues/${id}/`, serviceOrigin.parse(connection.origin)).href : undefined;
   let projects: string[] | undefined;
   let skew = 0;
   const clocked = (response: ApiResponse, local: number) => { skew = serverTime(response, local) - local; return response; };
@@ -376,7 +378,8 @@ export function sentryReader(connection: { organization: string; projects: strin
     }
     const units = (issues ?? []).map(issue => ({ at: Date.parse(issue.firstSeen), id: numericId(issue.id), items: [issue] }));
     const { items, next, more } = pack({ units, complete: true, until: Math.min(to, until) }, position);
-    return sourcePage.parse({ source: 'sentry', next, more: more || to < Math.ceil(until / 1000) * 1000, issues: items });
+    return sourcePage.parse({ source: 'sentry', next, more: more || to < Math.ceil(until / 1000) * 1000, issues: items,
+      ...(link && items.length && { links: Object.fromEntries(items.map(issue => [issue.id, link(issue.id)])) }) });
   };
 }
 

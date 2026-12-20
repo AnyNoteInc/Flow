@@ -114,6 +114,27 @@ export const serviceCheck = z.strictObject({
   name: referenceName,
   result: z.enum(['ok', 'address', 'certificate', 'credentials', 'permissions', 'unreachable', 'incompatible']),
   checkedAt: z.iso.datetime({ offset: true }),
+  /** The project the check stopped at, when one of them is missing or closed to the token. */
+  subject: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_./-]{0,254}$/).optional(),
+});
+
+// What agents and inbox cards see of the company's Sentry and Jira (S6-09): a projection with
+// bounded sizes. Request bodies, cookies, user data, breadcrumbs and extra context of a Sentry
+// event never leave the connectors process.
+const line = z.string().max(500);
+export const sentryFrame = z.strictObject({
+  file: z.string().max(300), function: z.string().max(200), line: z.int().nonnegative().optional(), inApp: z.boolean(),
+});
+export const sentryEventSummary = z.strictObject({
+  issue: z.string().regex(/^[1-9][0-9]{0,15}$/), event: z.string().regex(/^[0-9a-f]{32}$/),
+  at: z.iso.datetime({ offset: true }), platform: z.string().max(40),
+  exceptions: z.array(z.strictObject({ type: z.string().max(200), value: line, frames: z.array(sentryFrame).max(40) })).max(5),
+  tags: z.array(z.strictObject({ key: z.enum(['environment', 'release', 'transaction', 'level', 'runtime', 'os', 'browser']), value: z.string().max(200) })).max(7),
+});
+export const jiraIssueSummary = z.strictObject({
+  key: z.string().regex(/^[A-Z][A-Z0-9_]{1,19}-[1-9][0-9]{0,11}$/), summary: z.string().min(1).max(255),
+  status: z.string().max(100), type: z.string().max(100), priority: z.string().max(100).optional(),
+  assignee: z.string().max(100).optional(),
 });
 
 export type ServiceConnection = z.infer<typeof serviceConnection>;
@@ -124,3 +145,5 @@ export type ObservabilityLimits = z.infer<typeof observabilityLimits>;
 export type ServiceKind = z.infer<typeof serviceKind>;
 export type ServiceCheck = z.infer<typeof serviceCheck>;
 export type PollLimits = z.infer<typeof pollLimits>;
+export type SentryEventSummary = z.infer<typeof sentryEventSummary>;
+export type JiraIssueSummary = z.infer<typeof jiraIssueSummary>;

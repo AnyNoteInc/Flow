@@ -1,0 +1,44 @@
+{
+  "id": "0f3c4a7b9d2e4f1a8b6c5d4e3f2a1b0c",
+  "eventID": "0f3c4a7b9d2e4f1a8b6c5d4e3f2a1b0c",
+  "groupID": "4241",
+  "dateCreated": "2026-12-20T07:00:06.000000Z",
+  "platform": "node",
+  "message": "",
+  "title": "TypeError: Cannot read properties of undefined (reading 'amount')",
+  "tags": [
+    { "key": "environment", "value": "production" },
+    { "key": "release", "value": "billing@4.18.2" },
+    { "key": "transaction", "value": "POST /payments/:id/retry" },
+    { "key": "user", "value": "email:client@example.invalid" },
+    { "key": "server_name", "value": "billing-7f9c" }
+  ],
+  "user": { "id": "991", "email": "client@example.invalid", "ip_address": "198.51.100.23" },
+  "entries": [
+    {
+      "type": "exception",
+      "data": {
+        "values": [
+          {
+            "type": "TypeError",
+            "value": "Cannot read properties of undefined (reading 'amount')",
+            "stacktrace": {
+              "frames": [
+                { "filename": "node:internal/process/task_queues", "function": "processTicksAndRejections", "lineNo": 95, "inApp": false },
+                { "filename": "billing/http.ts", "absPath": "/srv/billing/http.ts", "function": "handleRetry", "lineNo": 41, "inApp": true, "vars": { "token": "glpat-AAAAAAAAAAAAAAAAAAAA" } },
+                { "filename": "billing/retry.ts", "absPath": "/srv/billing/retry.ts", "function": "retryPayment", "lineNo": 17, "inApp": true, "context": [[17, "  return payment.amount * rate;"]] }
+              ]
+            }
+          },
+          {
+            "type": "AuthError",
+            "value": "upstream rejected Authorization: Bearer glpat-AAAAAAAAAAAAAAAAAAAA",
+            "stacktrace": null
+          }
+        ]
+      }
+    },
+    { "type": "breadcrumbs", "data": { "values": [{ "category": "http", "message": "POST https://bank.example.invalid/pay?card=4111111111111111" }] } },
+    { "type": "request", "data": { "method": "POST", "url": "https://billing.example.invalid/payments/241/retry", "data": { "card": "4111111111111111" }, "cookies": [["session", "secret"]] } }
+  ]
+}

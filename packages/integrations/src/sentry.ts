@@ -19,7 +19,6 @@ export function sentryClient(reader: SentryReader) {
   };
 }
 
-// TODO(S6-09): issues read from the company's Sentry link to its own address, not this one.
 function recordedIssueLink(id: string) {
   if (!/^[1-9][0-9]{0,15}$/.test(id)) throw new Error('Unsupported recorded issue');
   return 'https://sentry.invalid/issues/' + id + '/';
@@ -39,7 +38,7 @@ export function recordedIssueMatches(event: RunSummary['event'], workflowId?: st
     (!state || state === 'unresolved');
 }
 
-export function normalizeIssue(input: SentryIssue): RoutedEvent {
+export function normalizeIssue(input: SentryIssue, link?: string): RoutedEvent {
   const issue = sentryIssue.parse(input);
   if (Date.parse(issue.lastSeen) < Date.parse(issue.firstSeen)) throw new Error('Invalid issue timestamps');
   const fingerprint = createHash('sha256').update(JSON.stringify([issue.fingerprint?.length ? issue.fingerprint : [issue.title], issue.level, issue.status])).digest('hex');
@@ -52,7 +51,8 @@ export function normalizeIssue(input: SentryIssue): RoutedEvent {
     source: 'sentry', project: issue.project.slug, key: issue.id + ':' + fingerprint + ':' + window,
     time: issue.lastSeen, title: issue.title,
     issue: { type: 'issue.created', externalId: issue.id, shortId: issue.shortId,
-      fingerprint, link: recordedIssueLink(issue.id) },
+      // Issues from the company's Sentry carry their own link (S6-09); recordings keep the sample host.
+      fingerprint, link: link ?? recordedIssueLink(issue.id) },
   });
 }
 
@@ -66,6 +66,6 @@ export function createSentryPoller(options: {
   const fetch = sentryClient(options.read);
   return batches<boolean>(options, async (cursor, inject) => {
     const page = await fetch(cursor, !!inject);
-    return { next: page.next, more: page.more, events: page.issues.map(normalizeIssue) };
+    return { next: page.next, more: page.more, events: page.issues.map(issue => normalizeIssue(issue)) };
   });
 }
