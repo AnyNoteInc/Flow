@@ -1,9 +1,18 @@
 import { z } from 'zod';
+import { credentialLiteral } from './sensitive.ts';
 
 export const agentRoles = ['analyst', 'developer', 'reviewer'] as const;
 export type AgentRole = typeof agentRoles[number];
+/** Flow's own names. `fast` and `detailed` pick a recorded answer in the test profile; outside it Codex uses its default model. */
+export const modelPreset = z.enum(['default', 'fast', 'detailed']);
+/** A model as Codex names it in model/list. */
+export const codexModel = z.string().max(80).regex(/^[a-z][a-z0-9]*-[a-z0-9.-]+$/).refine(value => !credentialLiteral(value));
+export const codexModels = z.array(z.strictObject({ id: codexModel, name: z.string().min(1).max(80), isDefault: z.boolean() })).max(50);
+export type CodexModels = z.infer<typeof codexModels>;
+/** What thread/start gets for a preset or a model: nothing for a preset, so that Codex takes its own default. */
+export const requestedModel = (model?: string) => model && !modelPreset.safeParse(model).success ? model : undefined;
 export const rolePreset = z.strictObject({
-  model: z.enum(['default', 'fast', 'detailed']),
+  model: z.union([modelPreset, codexModel]),
   effort: z.enum(['low', 'medium', 'high']),
   instruction: z.enum(['standard', 'brief', 'evidence']),
 });

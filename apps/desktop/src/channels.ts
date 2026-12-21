@@ -37,6 +37,7 @@ export const requestChannels = [
   'team.overview',
   'settings.set',
   'settings.access',
+  'settings.models',
   'company.connections.list',
   'company.connections.save',
   'company.connections.remove',

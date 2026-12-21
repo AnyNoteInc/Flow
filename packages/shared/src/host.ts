@@ -1,7 +1,7 @@
 import { boundProfile } from './profiles.ts';
 import { memoryPacket, memoryText } from './memory.js';
 import { workspaceLocation } from './access.js';
-import { rolePreset } from './preferences.js';
+import { codexModels, rolePreset } from './preferences.js';
 import { watchCheck, watchVerdict } from './watches.js';
 import { repositorySlot } from './repositories.ts';
 import { threadScope } from './codex-scope.ts';
@@ -10,6 +10,7 @@ import { questionAnswer } from './conversations.js';
 import { toolLease } from './tools.js';
 import { digest, workflowLinks, workflowTestTarget, plainInstruction, referenceName } from './workflows.js';
 import { computerPlugin } from './computer.js';
+import { credentialLiteral } from './sensitive.js';
 import { z } from 'zod';
 
 // Private messages over Electron's utilityProcess port. Never exposed by preload.
@@ -31,7 +32,8 @@ export const graphAgentTask = z.strictObject({
   context: memoryPacket.optional(),
   threadId: z.uuid(), model: referenceName, prompt: plainInstruction,
   effort: rolePreset.shape.effort.optional(), instruction: rolePreset.shape.instruction.optional(),
-  role: z.enum(['analyst', 'developer', 'reviewer']), input: plainInstruction,
+  // Outside the test profile the input carries the run's events as data: longer than an instruction, links included.
+  role: z.enum(['analyst', 'developer', 'reviewer']), input: z.string().min(1).max(64_000).refine(value => !credentialLiteral(value)),
 });
 export type GraphAgentTask = z.infer<typeof graphAgentTask>;
 export const graphAgentAnswer = z.strictObject({ threadId: z.uuid(), model: referenceName, report: plainInstruction });
@@ -115,6 +117,8 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('runsLogin') }),
   z.strictObject({ id, method: z.literal('runsLogout') }),
   z.strictObject({ id, method: z.literal('runsReset') }),
+  /** The models of the signed-in account, for the role presets outside the test profile. */
+  z.strictObject({ id, method: z.literal('models') }),
   z.strictObject({ id, method: z.literal('personalNotes'), session: z.uuid() }),
   z.strictObject({ id, method: z.literal('newThread'), threadId: id }),
   z.strictObject({ id, method: z.literal('cancel'), threadId: id }),
@@ -137,6 +141,7 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('question'), id, answer: questionAnswer }),
   z.strictObject({ type: z.literal('answer'), id, links: workflowLinks.optional(), text: z.string().min(1).max(256_000) }),
   z.strictObject({ type: z.literal('computer'), id, plugin: computerPlugin }),
+  z.strictObject({ type: z.literal('models'), id, models: codexModels }),
   z.strictObject({ type: z.literal('personalNotes'), id, lines: z.array(memoryText).max(100) }),
   z.strictObject({ type: z.literal('ok'), id }),
   z.strictObject({ type: z.literal('fault'), id: id.optional(), links: workflowLinks.optional(),

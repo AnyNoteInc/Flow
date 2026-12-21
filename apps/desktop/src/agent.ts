@@ -381,6 +381,12 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       memory.resetChat();
       return account;
     }),
+    'settings.models': async () => {
+      if (mode !== 'live') return [];
+      const reply = await invoke({ method: 'models' }, 15_000);
+      if (reply.type !== 'models') throw new Error('Models unavailable');
+      return reply.models;
+    },
     'chat.state': id => { ensureThread(id); accessChanged(); return chat; },
     'chat.send': ({ threadId, requestId, text, generation: expected }) => {
       ensureThread(threadId);
@@ -585,7 +591,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     signal.addEventListener('abort', abort, { once: true });
     try {
       // A recorded test answer is quick; a live Codex gets the time of a run, test runs included (S6-17.3c).
-      const reply = await invoke({ method: 'graphAgent', task }, job || mode !== 'replay' ? 100_000 : 20_000, undefined, job && {
+      const reply = await invoke({ method: 'graphAgent', task }, mode === 'live' ? 300_000 : job ? 100_000 : 20_000, undefined, job && {
         workflowId: job.workflowId, runId: job.runId, role: task.role, profileSlot: task.binding?.slot, externalContext: task.context?.some(row => row.source.external !== 'no'),
       });
       signal.throwIfAborted();

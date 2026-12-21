@@ -272,8 +272,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       'logs.exportForSupport': session => supportArchive(home, logs, session,db),
       'settings.get': group => db.getSettings(group),
       'settings.set': async (...args) => {
-        if (!replay && (args[0] === 'data' && (args[1].workspace || args[1].runRetentionDays) || args[0] === 'watches' ||
-            (args[0] === 'codex' && args[1].presets))) throw new Error('Test profile required');
+        if (!replay && (args[0] === 'data' && (args[1].workspace || args[1].runRetentionDays) || args[0] === 'watches'))
+          throw new Error('Test profile required');
         if (args[0] === 'data' && args[1].workspace) await prepareWorkspace(home, args[1].workspace);
         if (args[0] === 'memory' && agent) await agent.saveMemory(args[1], () => db.setSettings(...args));
         else if (args[0] === 'codex' && args[1].slots !== undefined && engine && processes) {

@@ -151,7 +151,7 @@ export function WorkflowPage({ id, run,scope }: Props) {
       {editable && graph && record?.draft && external?.status !== 'changed' &&
         <Switch label="Память Codex в прогонах" disabled={busy || helping} checked={graph.memory !== false}
           onChange={on => { const { memory, ...rest } = graph; void memory; edit(on ? rest : { ...rest, memory: false }) }}
-          hint="Codex запоминает рабочие прогоны этого процесса в отдельном профиле процессов, не смешивая их с чатом. Тестовые прогоны идут без памяти. Изменение действует после публикации и попадает в аудит." />}
+          hint="Отдельно от чата, тестовые прогоны без памяти. Действует после публикации." />}
       {graph?.trigger.kind === 'schedule' && <p className="workflow-cadence">Расписание · {triggerText(graph.trigger)}</p>}
       {graph?.trigger.kind === 'message' && record?.draft && !sameRevision(record.applied, record.draft) &&
         <p className="workflow-cadence">Источник черновика · {triggerText(graph.trigger)}</p>}

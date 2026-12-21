@@ -58,6 +58,18 @@ it('lets a live developer write only to the run worktree, with the shell and wit
   } finally { await context.close(); }
 });
 
+it('leaves the choice of a model to Codex for a role without one, and cuts a long report', async () => {
+  const context = await setup(JSON.stringify({ outcome: 'fix', report: 'Правка. '.repeat(100) }));
+  try {
+    const reply = await context.call({ model: 'default' });
+    expect(reply).toMatchObject({ type: 'workflow', answer: { outcome: 'fix', model: 'default' } });
+    expect(reply.answer.report).toHaveLength(500);
+    expect(context.start()).not.toHaveProperty('model');
+    expect(context.sent.find(item => item.method === 'turn/start')!.params!.outputSchema).toMatchObject({
+      required: ['outcome', 'report'], properties: { outcome: { type: 'string', enum: ['fix'] } } });
+  } finally { await context.close(); }
+});
+
 it('gives a live reviewer the diff as data in a read-only thread and binds its verdict to it', async () => {
   const context = await setup('{"outcome":"accept","report":"Причина устранена, тест ловит ошибку."}');
   try {

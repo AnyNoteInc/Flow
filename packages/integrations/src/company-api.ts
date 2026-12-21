@@ -1,4 +1,4 @@
-import { companyCursor, credentialLiteral, plainInstruction, referenceName, sourceChange, type SourceChange } from '@flow/shared';
+import { companyCursor, plainText, referenceName, sourceChange, type SourceChange } from '@flow/shared';
 import { RetryLater } from './batches.js';
 
 // Requests to the company systems (S6-06, S6-08). A transport sends one request to a path below
@@ -99,12 +99,7 @@ export function referenceOf(value: unknown, fallback: string) {
  * replaced. Text that still looks like a secret or a command is not carried at all.
  */
 export function commentText(value: unknown) {
-  const raw = typeof value === 'string' ? value : '';
-  const text = raw.replace(/[\p{Cc}]/gu, char => char === '\n' || char === '\t' ? char : ' ')
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[ссылка]').replace(/\{\{|\$\{/g, '{ ').trim();
-  const cut = text.length > 300 ? text.slice(0, 299).trimEnd() + '…' : text;
-  return cut && !credentialLiteral(raw) && plainInstruction.max(300).safeParse(cut).success
-    ? cut : 'Текст комментария не показан. Откройте его в исходной системе.';
+  return plainText(typeof value === 'string' ? value : '', 300) ?? 'Текст комментария не показан. Откройте его в исходной системе.';
 }
 
 /** One object of a company system with its changes since the cursor, in the order of the scan. */

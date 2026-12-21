@@ -37,7 +37,7 @@ testProfiles('profiles detect conflicts, recover checked instructions and requir
       await profile.getByText('Подтверждён', { exact: true }).waitFor();
       await button('Редактировать файл').click();
       await markdown.fill(text + 'Проверить сумму.');
-      await writeFile(file, text.replace('detailed', 'unknown-model'));
+      await writeFile(file, text.replace('detailed', 'unknown model'));
       await page.getByText(/Ваш текст сохранён в форме/).waitFor();
       assert.equal(await markdown.inputValue(), text + 'Проверить сумму.');
       assert.equal(await button('Сохранить файл').isDisabled(), true);

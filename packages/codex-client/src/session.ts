@@ -1,4 +1,4 @@
-import type { ThreadMemory } from '@flow/shared';
+import { codexModel, type CodexModels, type ThreadMemory } from '@flow/shared';
 import { createHash, randomUUID } from 'node:crypto';
 import { inspectComputerUse, installComputerUse, type ComputerAction } from './computer.js';
 import { openThread, setThreadMemory, type WorkflowProfile } from './thread.js';
@@ -174,6 +174,13 @@ export class CodexSession {
     if (threadId) await setThreadMemory(this.rpc, threadId, enabled);
   }
 
+  /** The models this account may choose, without the hidden ones. */
+  async models(): Promise<CodexModels> {
+    const { data } = await this.rpc.call('model/list', {});
+    return data.filter(item => !item.hidden && codexModel.safeParse(item.id).success && item.displayName.trim()).slice(0, 50)
+      .map(item => ({ id: item.id, name: item.displayName.trim().slice(0, 80), isDefault: item.isDefault }));
+  }
+
   recordedNotes(session: string) {
     if (this.options.smoke || !this.preview || session !== this.accountEpoch) throw new CodexError('unauthorized');
     return this.preview();
@@ -267,7 +274,7 @@ export class CodexSession {
             createHash('sha256').update(readFileSync(path)).digest('hex') !== digest) throw new CodexError('unauthorized');
         return { name, type: 'skill' as const, path };
       });
-      return this.runTurn(thread, text, skills, onStarted);
+      return this.runTurn(thread, text, skills, onStarted, workflow?.profile.output);
     } finally {
       if (this.starting.get(local) === starting) this.starting.delete(local);
     }
@@ -279,7 +286,8 @@ export class CodexSession {
     void this.rpc.call('thread/unsubscribe', { threadId }, 2500).catch(() => {});
   }
 
-  private runTurn(threadId: string, text: string, skills: { type: 'skill'; path: string; name: string }[], onStarted?: () => void) {
+  private runTurn(threadId: string, text: string, skills: { type: 'skill'; path: string; name: string }[], onStarted?: () => void,
+    output?: WorkflowProfile['output']) {
     return new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
         const current = this.active.get(threadId);
@@ -306,7 +314,8 @@ export class CodexSession {
         },
       };
       this.active.set(threadId, active);
-      void this.rpc.call('turn/start', { threadId, input: [{ type: 'text', text, text_elements: [] }, ...skills] })
+      void this.rpc.call('turn/start', { threadId, input: [{ type: 'text', text, text_elements: [] }, ...skills],
+        ...(output && { outputSchema: { type: 'object', properties: output, required: Object.keys(output), additionalProperties: false } }) })
         .then(({ turn }) => {
           if (this.active.get(threadId) !== active) {
             void this.interrupt(threadId, turn.id).catch(() => {});

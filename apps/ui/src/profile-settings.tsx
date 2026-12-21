@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@flow/design-system'
 import {
-  agentRoles, defaultPresets, instructionPresets, shortcutDefaults, shortcutKeys,
-  type AgentRole, type AuthStatus, type FlowApi, type LoginItemState, type PreviewResult, type RequestArgs, type RolePreset,
+  agentRoles, defaultPresets, instructionPresets, requestedModel, shortcutDefaults, shortcutKeys,
+  type AgentRole, type AuthStatus, type CodexModels, type FlowApi, type LoginItemState, type PreviewResult, type RequestArgs, type RolePreset,
   type SettingsValues, type SystemPreview, type SystemSettings,
 } from '@flow/shared'
 import { roleNames } from './setting-groups'
@@ -99,9 +99,26 @@ const choice = {
   effort: { low: 'Низкое', medium: 'Среднее', high: 'Высокое' },
   instruction: { standard: 'Из процесса', brief: 'Краткий итог', evidence: 'С обоснованием' },
 }
+// Outside the test profile the choice is the account's own models, and a saved one stays visible when it is gone.
+function liveModels(models: CodexModels | undefined, saved: string): [string, string][] {
+  const own = (models ?? []).map(({ id, name }): [string, string] => [id, name])
+  const model = requestedModel(saved)
+  const standard = models?.find(item => item.isDefault)
+  return [['default', 'По умолчанию в Codex' + (standard ? ' · ' + standard.name : '')], ...own,
+    ...(model && !own.some(([id]) => id === model) ? [[model, model] as [string, string]] : [])]
+}
 const labels = { model: 'Модель по умолчанию', effort: 'Усилие рассуждения', instruction: 'Инструкция роли' }
 export function RoleSettings({ value, change, busy, system, account, instructions }: SettingProps & { instructions?: boolean }) {
   const [role, select] = useState<AgentRole>('analyst')
+  const live = system?.simulated === false
+  const [models, setModels] = useState<CodexModels>()
+  const signedIn = account?.available
+  useEffect(() => {
+    if (!live || !signedIn || instructions) return
+    let active = true
+    window.flow?.settings.models().then(list => { if (active) setModels(list) }, () => { if (active) setModels([]) })
+    return () => { active = false }
+  }, [live, signedIn, instructions])
   const profiles = value.presets ?? defaultPresets
   const selected = profiles[role]
   function save(key: keyof RolePreset, next: string) {
@@ -122,12 +139,14 @@ export function RoleSettings({ value, change, busy, system, account, instruction
     {(Object.keys(labels) as (keyof RolePreset)[]).filter(key => instructions ? key === 'instruction' : key !== 'instruction')
       .map(key => <label className="preference-row" key={key}>
         <span>{labels[key]}</span>
-        <select aria-label={labels[key]} disabled={busy || !system?.simulated} value={selected[key]} onChange={e => save(key, e.target.value)}>
-          {Object.entries(choice[key]).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        <select aria-label={labels[key]} disabled={busy || !system} value={live && key === 'model' ? requestedModel(selected.model) ?? 'default' : selected[key]}
+          onChange={e => save(key, e.target.value)}>
+          {(live && key === 'model' ? liveModels(models, selected.model) : Object.entries(choice[key])).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
         </select>
       </label>)}
     {instructions && <p className="preference-note">{instructionPresets[selected.instruction] || 'Берём инструкцию из шага процесса без дополнений.'}</p>}
-    <p className="preference-caption">Профиль действует для новых прогонов учебных процессов. Модель из шага имеет приоритет.
-      Встроенный PAY-241 использует фиксированные роли. Источник настроек роли — flow.db.</p>
+    {live && !instructions && models?.length === 0 && <p role="alert">Codex не вернул список моделей. Пока доступна модель по умолчанию.</p>}
+    <p className="preference-caption">{live ? 'Профиль действует для новых прогонов, в том числе «Разбора ошибок». Модель, указанная в шаге процесса, имеет приоритет. Источник настроек роли — flow.db.' :
+      'Профиль действует для новых прогонов учебных процессов. Модель из шага имеет приоритет. Встроенный PAY-241 использует фиксированные роли. Источник настроек роли — flow.db.'}</p>
   </>
 }

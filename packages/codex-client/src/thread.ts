@@ -3,8 +3,10 @@ import { isAbsolute, relative } from 'node:path';
 import type { RolePreset, ThreadMemory } from '@flow/shared';
 import { CodexError, type RpcClient } from './rpc.js';
 
+export type OutputField = { type: 'string'; enum?: string[] } | { type: 'boolean' };
 export interface WorkflowProfile {
-  model: string; developerInstructions: string; effort?: RolePreset['effort'];
+  // Without a model Codex takes its own default.
+  model?: string; developerInstructions: string; effort?: RolePreset['effort'];
   skills?: { name: string; path: string; digest: string }[];
   // A sealed thread loads instructions only from this folder (CODEX_HOME),
   // never an AGENTS.md found next to or above its working folder.
@@ -15,6 +17,8 @@ export interface WorkflowProfile {
   // S6-17.3d2: a live developer edits its worktree and a reviewer reads it, both with the shell
   // tool inside the Codex sandbox and without network. Every other process thread stays read-only and shell-less.
   access?: 'write' | 'read';
+  // The final answer of a live thread is JSON of this shape; a recorded one answers as it was recorded.
+  output?: Record<string, OutputField>;
   // S6-17.3d3: the live interface check alone gets computer use: no shell, read-only, an empty folder.
   computer?: true;
 }
@@ -44,7 +48,7 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   const enabled = kind === 'chat' ? memory?.enabled === true : kind === 'workflow' && profile?.memory === true;
   const external = kind === 'workflow' && enabled;
   const result = await rpc.call('thread/start', {
-    ...(kind === 'workflow' && profile ? { model: profile.model, developerInstructions: profile.developerInstructions } : {}),
+    ...(kind === 'workflow' && profile ? { ...(profile.model && { model: profile.model }), developerInstructions: profile.developerInstructions } : {}),
     cwd, sandbox: kind === 'workflow' && profile?.access === 'write' ? 'workspace-write' : 'read-only', approvalPolicy: 'never', ephemeral: smoke,
     config: {
       ...(kind === 'workflow' && profile?.effort ? { model_reasoning_effort: profile.effort } : {}),
@@ -64,7 +68,7 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   try {
     const write = kind === 'workflow' && profile?.access === 'write';
     // A writing thread may write only inside its worktree; every other thread reads only.
-    if (realpathSync(result.cwd) !== realpathSync(cwd) || (profile && result.model !== profile.model) ||
+    if (realpathSync(result.cwd) !== realpathSync(cwd) || (profile?.model && result.model !== profile.model) ||
         (result.sandbox.type === 'workspaceWrite') !== write ||
         (result.sandbox.type === 'workspaceWrite' && !result.sandbox.writableRoots.every(path => path === result.cwd || within(cwd, path))) ||
         (smoke && result.instructionSources.length !== 0) ||

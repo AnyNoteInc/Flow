@@ -8,7 +8,7 @@ import { profileQuery, profileRead, profileAction, profileSave, profileDirectory
 import { teamList, teamAction, material } from './packages.ts';
 import { processMemorySettings, memoryPreferences, configureMemory, memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { backupList, backupRef, standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
-import { presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
+import { codexModels, presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
 import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyItem } from './conversations.ts';
@@ -329,6 +329,8 @@ export const requests = {
   'updates.check': { args: none, result: updatesStatus },
   'settings.get': { args: z.tuple([settingsGroup]), result: settingsValues },
   'settings.set': { args: settingsArgs, result: done },
+  /** The Codex models of the signed-in account; empty in the test profile. */
+  'settings.models': { args: none, result: codexModels },
   'settings.access': { args: none, result: accessSettings },
   'settings.editAccess': { args: z.tuple([accessEdit]), result: accessSettings },
   // S6-17.1: company connections; secret values go in once and never come back.

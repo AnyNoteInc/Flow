@@ -87,9 +87,13 @@ export const protocol = {
       instructionSources: z.array(z.string()).default([]),
     }),
   },
+  'model/list': {
+    input: empty,
+    output: z.object({ data: z.array(z.object({ id, displayName: z.string(), hidden: z.boolean(), isDefault: z.boolean() })) }),
+  },
   'turn/start': {
     input: z.strictObject({
-      threadId: id,
+      threadId: id, outputSchema: z.record(z.string(), z.json()).optional(),
       input: z.tuple([z.strictObject({ type: z.literal('text'), text: id, text_elements: z.array(z.never()) })])
         .rest(z.strictObject({ type: z.literal('skill'), name: id, path: id })).refine(items => items.length <= 21),
     }),
