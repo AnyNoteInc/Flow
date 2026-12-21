@@ -452,6 +452,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       conversations: { history: db.chats, projects, repo: () => replay && db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
         ...(!replay && { kinds: ['personal', 'process', 'design', 'watch'] as const, facts: () => companyFacts(db) }),
         disconnect: () => processes?.closeSessionRuns(),
+        workspace: () => db.getSettings('data').workspace ?? 'workspace',
+        runTitle: id => { try { return db.runs.get(id).event.title; } catch { return undefined; } },
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) },
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint,
       audit: action => db.trackProcessMemory(action, 'codex-runs') });

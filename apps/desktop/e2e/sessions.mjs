@@ -127,7 +127,8 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
     const context = () => page.getByRole('button', { name: /^Контекст сессии/ });
     assert.match(await context().getAttribute('aria-label'), /тыс\. из 200 тыс\. токенов$/);
     await context().click();
-    const panel = () => page.getByRole('complementary', { name: 'Контекст сессии' });
+    const panel = () => page.getByRole('complementary', { name: 'Рабочая панель' });
+    assert.equal(await panel().getByRole('tab', { name: 'Контекст' }).getAttribute('aria-selected'), 'true');
     await panel().getByText('Не подключён').waitFor();
     await panel().getByText('Нет, только переписка').waitFor();
     await shot('sessions-context');
@@ -180,7 +181,7 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
     await panel().waitFor();
     await shot('sessions-narrow-context');
     assert.equal(await fits(), true);
-    await panel().getByRole('button', { name: 'Закрыть контекст' }).click();
+    await panel().getByRole('button', { name: 'Закрыть панель' }).click();
     await page.getByRole('button', { name: 'Показать список сессий' }).click();
     await list().getByRole('button', { name: 'Новая сессия' }).click();
     await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 0);

@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { ProjectWorkspaces } from './project-workspaces';
 import { prepareQuestionProject, readCitation, trainingExcerpt } from '@flow/config';
+import { runWorkingCopy, workingChanges, workingDiff } from '@flow/engine';
 import type { Storage } from '@flow/db';
-import { sameRevision, sampleQuestion, sessionUndoMs, type ChatRoute, type ChatRouteOption, type ChatState, type ContextUsage, type SessionModel } from '@flow/shared';
+import { sameRevision, sampleQuestion, sessionUndoMs, type ChatRoute, type ChatRouteOption, type ChatState, type ContextUsage, type SessionModel, type WorkspaceLocation } from '@flow/shared';
 import type { PastChat } from './agent-memory';
 import type { Handlers } from './gateway';
 
@@ -17,6 +18,9 @@ export interface ChatServices {
   /** Names a live chat with tools may use: connections, their projects and repositories, as JSON. */
   facts?: () => string | undefined;
   disconnect: () => void;
+  /** Where runs keep their working copies, and what a run is called; a run Flow does not know has no changes to show. */
+  workspace?: () => WorkspaceLocation;
+  runTitle?: (id: string) => string | undefined;
   dispatch: (route: Destination, id: string, current: () => string | undefined) => string | undefined;
 }
 interface ChatPorts {
@@ -257,6 +261,21 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
         throw new Error('Archived project unavailable');
       return archive;
     },
+    'chat.changes': async input => {
+      const { found, current } = await copies(input);
+      const result = [];
+      for (const { id, title, copy } of found) result.push({ id, title, ...await workingChanges(copy) });
+      if (!current()) throw new Error('Чат недоступен.');
+      return result;
+    },
+    'chat.diff': async input => {
+      const { found, current } = await copies(input);
+      const copy = found.find(item => item.id === input.copy)?.copy;
+      if (!copy) throw new Error('Рабочая копия недоступна.');
+      const diff = await workingDiff(copy, input.path);
+      if (!current()) throw new Error('Чат недоступен.');
+      return diff;
+    },
     'chat.excerpt': input => {
       const { history, user } = context(input);
       const view = input.archive ? history.archive(user, input.archive) : chat;
@@ -268,6 +287,20 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
       return view.route.project ? trainingExcerpt(view.route.project.id, input.citation) : readCitation(home, input.citation);
     },
   };
+  /** The working copies of the open session: for now the worktrees of the runs its messages link to (S7-05). */
+  async function copies(input: Pick<ChatState, 'threadId' | 'generation'>) {
+    const current = () => input.threadId === chat.threadId && input.generation === chat.generation && !!services?.workspace && !!owner();
+    if (!current()) throw new Error('Чат недоступен.');
+    const runs = [...new Set(chat.messages.flatMap(message => message.links ?? []).flatMap(link => link.kind === 'run' ? [link.runId] : []))].slice(-12);
+    const found = [];
+    for (const id of runs) {
+      const title = services!.runTitle?.(id);
+      const copy = title ? await runWorkingCopy(home, services!.workspace!(), id) : undefined;
+      if (copy) found.push({ id, title: title!.slice(0, 200), copy });
+    }
+    if (!current()) throw new Error('Чат недоступен.');
+    return { found, current };
+  }
   function claimWatch(request: string | undefined, text: string) {
     const { user, history } = context(chat);
     if (!request) throw new Error('No message identity');

@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button, ChoiceMenu } from '@flow/design-system'
 import type { ChatRoute, ChatState, CodexModels, ContextUsage, RepositoryRegistry, SessionModel } from '@flow/shared'
-import { ArrowDropDown, X } from './icons'
+import { ArrowDropDown } from './icons'
 
 const effortNames: Record<string, string> = {
   none: 'Без рассуждения', minimal: 'Минимальное', low: 'Низкое', medium: 'Среднее', high: 'Высокое', xhigh: 'Очень высокое', max: 'Максимальное',
@@ -86,17 +86,12 @@ function useProject(route: ChatRoute | undefined, generation: number) {
 }
 
 /** What the session holds: how full the context is, where it works and what it may use. */
-export function ContextPanel({ state, close }: { state: ChatState; close: () => void }) {
+export function ContextView({ state }: { state: ChatState }) {
   const { context: usage, route } = state
   const project = useProject(route, state.generation)
-  const heading = useRef<HTMLHeadingElement>(null)
-  useEffect(() => { heading.current?.focus() }, [])
   const part = usage && share(usage)
   const code = route?.kind === 'question'
-  return <aside className="context-panel" aria-label="Контекст сессии" onKeyDown={event => { if (event.key === 'Escape') close() }}>
-    <header><h2 ref={heading} tabIndex={-1}>Контекст</h2>
-      <Button variant="icon" aria-label="Закрыть контекст" title="Закрыть контекст" onClick={close}><X size={20} /></Button></header>
-    <div>
+  return <div className="context-view">
       <section aria-label="Заполнение контекста">
         {usage ? <>
           <p className="context-size"><strong>{tokens(usage.tokens)}</strong> {usage.window ? 'из ' + tokens(usage.window) + ' токенов' : 'токенов'}</p>
@@ -110,6 +105,5 @@ export function ContextPanel({ state, close }: { state: ChatState; close: () => 
         <dt>Инструменты</dt><dd>{abilities[route?.kind ?? 'personal']}</dd>
         <dt>Память</dt><dd>{state.memoryEnabled ? 'Включена для этой сессии' : state.memoryAvailable ? 'Выключена для этой сессии' : 'Недоступна в этой сессии'}</dd>
       </dl>
-    </div>
-  </aside>
+  </div>
 }

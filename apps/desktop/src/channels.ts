@@ -125,6 +125,8 @@ export const requestChannels = [
   'chat.targets',
   'chat.route',
   'chat.model',
+  'chat.changes',
+  'chat.diff',
   'chat.history',
   'chat.archive',
   'chat.open',

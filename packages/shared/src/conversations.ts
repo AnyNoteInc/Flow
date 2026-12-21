@@ -33,6 +33,20 @@ export const sessionUndoMs = 15_000;
 export const sessionModel = z.strictObject({ model: codexModel, effort: codexEffort.optional() });
 /** How much of the model's context the last answer took, as Codex reports it. */
 export const contextUsage = z.strictObject({ tokens: z.int().nonnegative(), window: z.int().positive().optional() });
+/** A file a session's working copy changed against its HEAD (S7-05). Lines are missing for a binary or large file. */
+export const changedFile = z.strictObject({
+  path: z.string().min(1).max(4096), status: z.enum(['added', 'modified', 'deleted', 'typechange']), binary: z.boolean(),
+  added: z.int().nonnegative().optional(), removed: z.int().nonnegative().optional(), large: z.literal(true).optional(),
+});
+/** A working copy the session touched: for now the worktree of a run it started. */
+export const workingCopyChanges = z.strictObject({
+  id: z.uuid(), title: z.string().min(1).max(200), files: z.array(changedFile).max(500), truncated: z.boolean(),
+});
+export const fileDiff = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('text'), text: z.string().max(262_144) }),
+  z.strictObject({ kind: z.literal('binary') }),
+  z.strictObject({ kind: z.literal('large') }),
+]);
 export const conversation = historyItem.extend({ messages: z.array(chatMessage).max(100) });
 export type ChatRoute = z.infer<typeof chatRoute>;
 export type ChatRouteOption = z.infer<typeof chatRouteOption>;
@@ -43,5 +57,8 @@ export type HistoryFilter = z.infer<typeof historyFilter>;
 export type SessionChange = z.infer<typeof sessionChange>;
 export type SessionModel = z.infer<typeof sessionModel>;
 export type ContextUsage = z.infer<typeof contextUsage>;
+export type ChangedFile = z.infer<typeof changedFile>;
+export type WorkingCopyChanges = z.infer<typeof workingCopyChanges>;
+export type FileDiff = z.infer<typeof fileDiff>;
 export type Conversation = z.infer<typeof conversation>;
 export type SourceExcerpt = z.infer<typeof sourceExcerpt>;

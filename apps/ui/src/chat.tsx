@@ -1,11 +1,12 @@
 import { useServerExamples } from './external-policies'
 import { Remember } from './memory-review'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { RouteSelect, Transcript } from './chat-routes'
 import { Briefing } from './briefing'
-import { ContextButton, ContextPanel, ModelChoice, useModels } from './chat-context'
+import { ContextButton, ModelChoice, useModels } from './chat-context'
+import { useWidth, WorkPanel, type PanelTab } from './chat-panel'
 import { PastSession, Sessions } from './chat-sessions'
-import { ArrowUp, Bot, MessageSquare, PanelOpen, Square, SquarePen } from './icons'
+import { ArrowUp, Bot, MessageSquare, PanelOpen, RightPanel, Square, SquarePen } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
 import { sampleQuestion, type ChatRoute, smokePrompt, type ChatState, type Conversation, type SessionModel } from '@flow/shared'
 import type { AccountControl } from './account'
@@ -46,8 +47,9 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
   const [sending, setSending] = useState(false)
   const [changing, setChanging] = useState(false)
   const bottom = useRef<HTMLDivElement>(null)
-  const [panel, showPanel] = useState(false)
-  const contextButton = useRef<HTMLDivElement>(null)
+  const [panel, showPanel] = useState<PanelTab>()
+  const [panelWidth, resizePanel] = useWidth()
+  const opener = useRef<HTMLElement | null>(null)
   // A choice takes a moment to be checked: the picker shows it at once and the next message waits for it.
   const [choice, setChoice] = useState<SessionModel>()
   const choosing = useRef(Promise.resolve(true))
@@ -187,8 +189,13 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
   const list = !!state.route && listed
   // A process and a recorded question run with the models of their own steps.
   const tunable = !past && (kind === 'personal' || kind === 'design' || kind === 'watch')
-  const closePanel = () => { showPanel(false); contextButton.current?.querySelector('button')?.focus() }
-  return <div className="chat-layout" data-list={list || undefined} data-panel={(panel && !past) || undefined}>
+  const openPanel = (tab: PanelTab) => {
+    opener.current = document.activeElement as HTMLElement | null
+    showPanel(value => value === tab ? undefined : tab)
+  }
+  const closePanel = () => { showPanel(undefined); opener.current?.focus() }
+  return <div className="chat-layout" data-list={list || undefined} data-panel={(!!panel && !past) || undefined}
+    style={{ '--panel-width': panelWidth + 'px' } as CSSProperties}>
     {list && <Sessions key={state.epoch} state={state} blocked={blocked} start={() => { narrow(); void updateConversation() }} hide={() => showList(false)}
       opened={enter} readOnly={next => { showPast(next); narrow() }}
       renamed={title => setState(value => value && { ...value, title })} />}
@@ -212,6 +219,8 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
               checked={state?.memoryEnabled === true} disabled={!state?.memoryAvailable || blocked}
               onChange={event => void updateConversation(event.target.checked)} />
           </label>}
+          {!past && <Button variant="icon" aria-label="Рабочая панель" title="Рабочая панель" aria-expanded={!!panel}
+            onClick={() => openPanel('changes')}><RightPanel size={20} /></Button>}
         </div>
       </header>
       {past ? <PastSession past={past} generation={state.generation} close={() => showPast(undefined)} /> : <>
@@ -263,7 +272,7 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
         <div>
           {tunable && !!models?.length && <ModelChoice choice={choice ?? state.model} models={models} disabled={sending || changing} choose={chooseModel} />}
           <small title={replay || smoke ? undefined : 'Только текст · без доступа к репозиториям'}>{replay ? 'Воспроизведение без сети' : smoke ? 'Только проверочный запрос' : 'Только текст · без доступа к репозиториям'}</small>
-          <div ref={contextButton}><ContextButton usage={state.context} open={panel} toggle={() => showPanel(value => !value)} /></div>
+          <ContextButton usage={state.context} open={panel === 'context'} toggle={() => openPanel('context')} />
           {state?.busy ? <Button type="button" onClick={() => void cancel()}>
             <Square size={14} aria-hidden />Остановить
           </Button> :
@@ -276,6 +285,6 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
         {error === 'send' && <p role="alert">{kind === 'process' ? 'Проверьте доступность выбранной версии и текст сообщения. Маршрут сохранён.' : kind === 'question' ? 'Проверьте доступ к выбранной версии проекта. Доступен только вопрос из записи.' : 'Не удалось отправить сообщение. Проверьте подключение и уберите возможные секреты.'}</p>}
       </form></>}
     </Card>
-    {panel && !past && <ContextPanel state={state} close={closePanel} />}
+    {panel && !past && <WorkPanel state={state} tab={panel} choose={showPanel} close={closePanel} width={panelWidth} resize={resizePanel} />}
   </div>
 }
