@@ -420,10 +420,14 @@ export function createHost(options: HostOptions) {
         mailReader || workflows.has(task.threadId) || (!task.exchange && (restricted || !options.verifyComputer?.())))
       throw new CodexError('unauthorized');
     const cwd = sealedFolder(task.threadId);
+    let revision: string | undefined;
     const open = (sealed: boolean) => {
+      revision = undefined;
       const client = new CodexSession(live(sealed, false), {
         cwd, home: options.home, version: options.version, turnTimeout: 300_000,
-        onAccount: () => { void client.close(); },
+        onAccount: status => {
+          if (status.reset || (revision && revision !== client.accountRevision)) void client.close();
+        },
       });
       mailReader = client;
       workflows.set(task.threadId, client);
@@ -435,7 +439,16 @@ export function createHost(options: HostOptions) {
       // session or expose a mail or calendar tool to the model for this path.
       active = open(!!task.exchange);
       const chat = await main;
-      let revision = active.accountRevision;
+      // app-server announces its initial account after "initialized", even
+      // between the first account/read request and its response. No mail or
+      // model access until the new session is pinned and checked against chat.
+      async function initialize(client: CodexSession) {
+        await client.initialize();
+        const account = await client.account();
+        if (account.method !== 'chatgpt' || !account.identity || account.reset) throw new CodexError('unauthorized');
+        revision = client.accountRevision;
+        await guard();
+      }
       async function guard() {
         if (!active || closing || main !== connection || workflows.get(task.threadId) !== active) throw new CodexError('interrupted');
         const [owner, current] = await Promise.all([chat.account(), active.account()]);
@@ -444,8 +457,7 @@ export function createHost(options: HostOptions) {
             !owner.identity || owner.identity !== current.identity) throw new CodexError('unauthorized');
         return owner.owner;
       }
-      await active.initialize();
-      await guard();
+      await initialize(active);
       let items = task.exchange;
       if (!items) {
         const view = await active.appleMailView(async () => { await guard(); });
@@ -456,9 +468,7 @@ export function createHost(options: HostOptions) {
         items = mailPreviews(task, view.text);
         if (!items.length) return { threadId: view.threadId, complete: false, items: [] };
         active = open(true);
-        revision = active.accountRevision;
-        await active.initialize();
-        await guard();
+        await initialize(active);
       }
       const summary = mailSummary(items, task.model);
       const { threadId, answer } = await active.workflow(task.threadId, cwd, JSON.stringify(summary.rows),

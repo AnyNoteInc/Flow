@@ -36,7 +36,7 @@ beforeEach(async () => {
 });
 afterEach(() => { db.close(); rmSync(home, { recursive: true, force: true }); });
 
-function fixture(scheduled = true, exchange?: ExchangeMail, graph = dailyMailGraph(exchange ? 'okno' : 'apple')) {
+function fixture(scheduled = true, exchange?: ExchangeMail, graph = dailyMailGraph(exchange ? 'okno' : 'apple'), time = () => now) {
   const account = { owner: vi.fn(() => 'a'.repeat(64)), sessionId: vi.fn(() => 'session-1') };
   const redactor = createRedactor();
   const catalog = workflowCatalog(home, db.graphs, redactor);
@@ -67,7 +67,7 @@ function fixture(scheduled = true, exchange?: ExchangeMail, graph = dailyMailGra
   const answer = { threadId: randomUUID(), complete: false, items: [letter] };
   const read = vi.fn<MailReader>().mockResolvedValue(answer);
   const withScreen = createScreenLock();
-  const mail = dailyMail({ db, catalog, account, memories, withScreen, status, read, warn, exchange, now: () => now });
+  const mail = dailyMail({ db, catalog, account, memories, withScreen, status, read, warn, exchange, now: time });
   return { service, activate, run, account, status, read, warn, mail, withScreen, answer, memories, version, signal: new AbortController().signal };
 }
 
@@ -291,6 +291,49 @@ function connector() {
   return { fingerprint: vi.fn(() => 'b'.repeat(64)),
     search: vi.fn<ExchangeMail['search']>().mockResolvedValue({ items, complete: true }), items };
 }
+
+it.each([0, 95])('runs the approved Exchange step once at 09:00 Moscow or after %i minutes asleep', async delay => {
+  const c = connector(), exchange = dailyMailGraph('okno');
+  vi.useFakeTimers({ now: due - 1000, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  try {
+    const { mail, activate, read, memories, status, signal } = fixture(false, c, exchange, Date.now);
+    activate();
+    const receipt = db.publications.latest(exchange.id)!.card;
+    const jobs: Promise<unknown>[] = [];
+    const enqueue = vi.fn<Parameters<typeof scheduleRunner>[0]['deploy']['enqueue']>((id, version, event, priority, origin) => {
+      const created = db.runs.enqueue(id, event!, priority, version, origin);
+      jobs.push(mail.forRun(created.run).apply(exchange.nodes[0]!, signal));
+      return created;
+    });
+    const clock = scheduleRunner({ db, changed: vi.fn(), failed: vi.fn(), mailReady: mail.scheduleReady,
+      deploy: { state: () => mail.ready(receipt) ? 'ready' : 'blocked', enqueue } });
+    clock.connect();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(enqueue).not.toHaveBeenCalled();
+    if (delay) clock.suspend();
+    await vi.advanceTimersByTimeAsync(1 + delay * 60_000);
+    if (delay) {
+      expect(enqueue).not.toHaveBeenCalled();
+      clock.resume();
+      await settle();
+    }
+    await Promise.all(jobs);
+    expect(enqueue.mock.calls[0]?.[2]).toMatchObject({ source: 'schedule', time: new Date(due).toISOString() });
+    expect(c.search.mock.calls[0]?.[0]).toMatchObject({ since: new Date(due - 86_400_000).toISOString(),
+      until: new Date(due + delay * 60_000).toISOString() });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(status).not.toHaveBeenCalled();
+    expect(memories.session().cards()).toMatchObject([{ status: 'pending' }]);
+    clock.disconnect();
+    clock.connect();
+    const plan = db.schedules.get(exchange.id)!;
+    expect(plan.nextAt).toBe(due + 86_400_000);
+    clock.control({ workflowId: exchange.id, activation: plan.activation, control: plan.control, enabled: false });
+    await vi.advanceTimersByTimeAsync(86_400_000);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    clock.close();
+  } finally { vi.useRealTimers(); }
+});
 
 it('searches Exchange only after reviewing a separate grant, even with no permission for Computer Use', async () => {
   db.access.change({ kind: 'application', epoch: db.access.epoch(), enabled: false },

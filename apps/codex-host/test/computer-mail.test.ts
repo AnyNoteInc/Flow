@@ -153,6 +153,7 @@ it.each([
 });
 
 type Options = {
+  exchange?: boolean; update?: 'startup' | 'bound' | 'review';
   verified?: boolean; otherAccount?: boolean; stale?: boolean; replay?: boolean;
   plugin?: object; extraReader?: object; extraAnalyst?: object; text?: string; isError?: boolean; answer?: unknown;
   review?: 'deny' | 'stale' | 'thread' | 'nonce' | 'cancel' | 'missing';
@@ -172,13 +173,16 @@ async function setup(options: Options = {}) {
   type Request = { method?: string; id: string | number; params?: Record<string, unknown> };
   const sent: (Request & { sealed: boolean })[] = [];
   let readerClosed = false;
+  let updateReader: (() => void) | undefined;
   const live = vi.fn<(sealed: boolean, memory: boolean) => Transport>(sealed => {
-    if (sealed && !readerClosed) throw new Error('Reader was still open');
+    if (sealed && !readerClosed && !options.exchange) throw new Error('Reader was still open');
+    let firstRead = true;
     const app = replayTransport(home, 'test', fixture, undefined, { index: options.otherAccount ? 1 : 0 });
     let receive!: (raw: unknown) => void;
     return {
       start(listener, closed) {
         receive = listener;
+        if (sealed) updateReader = () => receive({ method: 'account/updated', params: {} });
         app.start(raw => {
           const message = raw as { result?: { thread?: object; instructionSources?: string[] } };
           if (message.result?.thread) message.result.instructionSources = [instructions];
@@ -188,7 +192,12 @@ async function setup(options: Options = {}) {
       send(raw) {
         const request = raw as Request;
         sent.push({ ...request, sealed });
+        if (request.method === 'account/read' && firstRead) {
+          firstRead = false;
+          if (options.update === 'startup') receive({ method: 'account/updated', params: {} });
+        }
         if (request.method === 'mcpServerStatus/list') {
+          if (options.update === 'bound') receive({ method: 'account/updated', params: {} });
           const data = [disabled, ...sealed ? [] : [options.plugin ?? server], sealed ? options.extraAnalyst : options.extraReader].filter(Boolean);
           receive({ id: request.id, result: { data } });
         } else if (request.method === 'mcpServer/tool/call') {
@@ -207,6 +216,7 @@ async function setup(options: Options = {}) {
     posted.push(message);
     if (message.type !== 'checkMail' || options.review === 'missing') return;
     const { id, session, threadId, runId, nonce } = message;
+    if (options.update === 'review') updateReader?.();
     if (options.review === 'cancel') void host.handle({ method: 'cancel', id: 'cancel', threadId });
     void host.handle({ method: 'mailChecked', id, allowed: options.review !== 'deny', runId,
       session: options.review === 'stale' ? randomUUID() : session, threadId: options.review === 'thread' ? randomUUID() : threadId,
@@ -219,11 +229,28 @@ async function setup(options: Options = {}) {
   const account = posted.at(-1);
   if (account?.type !== 'account') throw new Error('Missing fixture account');
   const run = async () => {
-    await host.handle({ id: 'read', method: 'computerMail', session: options.stale ? randomUUID() : account.session, task });
+    const exchange = [{ date: letter.date, sender: letter.sender, subject: letter.subject, preview: source.preview }];
+    await host.handle({ id: 'read', method: 'computerMail', session: options.stale ? randomUUID() : account.session,
+      task: options.exchange ? { ...task, exchange } : task });
     return posted.findLast(item => 'id' in item && item.id === 'read');
   };
   return { root, sent, live, posted, run };
 }
+
+it.each([true, false])('pins the reader after the initial account announcement (Exchange %s)', async exchange => {
+  const { sent, live, run, posted } = await setup({ exchange, verified: !exchange, update: 'startup' });
+  expect(await run()).toMatchObject({ type: 'computerMail', answer: { items: [letter] } });
+  expect(live.mock.calls).toEqual(exchange ? [[true, false]] : [[false, false], [true, false]]);
+  expect(posted.filter(m => m.type === 'checkMail')).toMatchObject([{ rows: [source] }]);
+  expect(sent.filter(m => m.method === 'turn/start')).toHaveLength(1);
+});
+
+it.each([{ update: 'bound' as const }, { update: 'review' as const }, { update: 'startup' as const, otherAccount: true }])(
+  'blocks an Exchange session with a changed revision or different identity (%#)', async change => {
+    const { sent, run } = await setup({ ...change, exchange: true });
+    expect(await run()).toMatchObject({ type: 'fault' });
+    expect(sent.some(m => m.method === 'turn/start')).toBe(false);
+  });
 
 it('sends only an eligible localized preview through the host and core review', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
