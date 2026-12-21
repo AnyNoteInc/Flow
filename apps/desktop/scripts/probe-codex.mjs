@@ -52,6 +52,11 @@ try {
         assert.deepEqual(Object.keys(flow.tools ?? {}), []);
       }
       await rpc.call('thread/unsubscribe', { threadId });
+      if (kind === 'workflow') {
+        // The live developer: writes in its folder only, and finds the repository's tools by PATH (S6-17.7).
+        const developer = await openThread(rpc, paths.cwd, kind, undefined, { developerInstructions: 'Test', access: 'write' });
+        await rpc.call('thread/unsubscribe', { threadId: developer.threadId });
+      }
       console.log('Codex ' + version + ' · ' + kind + ' profile and thread policy OK');
     } finally {
       await rpc.close();

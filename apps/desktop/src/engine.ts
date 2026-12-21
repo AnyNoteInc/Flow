@@ -4,6 +4,7 @@ import { cleanLabs, ephemeralProfile, nodeExecutable, obtainComponent, platformI
   type EngineVault, type Runtime, type Sidecar, type SidecarOptions } from '@flow/engine';
 import type { EngineStatus } from '@flow/shared';
 import type { SessionLogger } from '@flow/logging';
+import { rehearsalCodex } from './codex-binary';
 import { SecretError, type Vault } from './secrets';
 
 declare const N8N_VERSION: string;
@@ -75,17 +76,18 @@ export function startEngine(options: Options) {
   }
 
   async function start() {
-    const test = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
+    const packaged = QA_REPLAY || !!rehearsalCodex;
+    const test = packaged || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
     const pinned = { version: N8N_VERSION, nodeMajor: N8N_NODE, launcher: N8N_LAUNCHER };
     let runtime: Runtime;
-    if ((QA_REPLAY || !app.isPackaged) && process.env.FLOW_TEST_ENGINE === '0' ||
-        QA_REPLAY && (!QA_ENGINE_ROOT || process.env.FLOW_TEST_ENGINE !== '1') ||
+    if ((packaged || !app.isPackaged) && process.env.FLOW_TEST_ENGINE === '0' ||
+        packaged && (!QA_ENGINE_ROOT || process.env.FLOW_TEST_ENGINE !== '1') ||
         !app.isPackaged && process.env.FLOW_CODEX_MODE === 'smoke') {
       onStatus({ ...status, state: 'unavailable', reason: 'component' });
       return;
     }
-    if (!app.isPackaged || QA_REPLAY) {
-      const packages = QA_REPLAY ? QA_ENGINE_ROOT : resolve(__dirname, '../../../packages');
+    if (!app.isPackaged || packaged) {
+      const packages = packaged ? QA_ENGINE_ROOT : resolve(__dirname, '../../../packages');
       const folder = join(packages, 'engine/.turbo/runtime');
       runtime = {
         ...pinned, node: join(folder, nodeExecutable), cli: join(folder, 'node_modules/n8n/bin/n8n'),

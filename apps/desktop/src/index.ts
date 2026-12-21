@@ -42,7 +42,9 @@ import { channelProcess, exchangeSignIn, negotiateServers, telegramSecrets } fro
 import { telegramSessions } from './telegram-sign-in';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
+import { rehearsalCodex } from './codex-binary';
 import { consumeTestProfile } from './test-profile';
+import { loginPath } from './tool-path';
 import { updates } from './updates';
 import { isUiDocument, uiUrl } from './ui-protocol';
 import { acquireProfile, finalize, protectQuit } from './lifecycle';
@@ -55,8 +57,10 @@ declare const N8N_VERSION: string;
 declare const N8N_NODE: string;
 
 let mainWindow: BrowserWindow | undefined;
-const testHome = QA_REPLAY ? consumeTestProfile(process.env.FLOW_HOME, process.env.FLOW_TEST_RUN) : undefined;
-if (QA_REPLAY && (!testHome || process.argv.includes('--store-api-key'))) process.exit(1);
+// Both test builds start only in a profile their launcher prepared: recordings, or the live wiring of a rehearsal (S6-17.7).
+const testBuild = QA_REPLAY || !!rehearsalCodex;
+const testHome = testBuild ? consumeTestProfile(process.env.FLOW_HOME, process.env.FLOW_TEST_RUN) : undefined;
+if (testBuild && (!testHome || process.argv.includes('--store-api-key'))) process.exit(1);
 delete process.env.FLOW_TEST_RUN;
 const base = testHome ?? resolve(process.env.FLOW_HOME || join(homedir(), '.flow'));
 const home = !app.isPackaged && process.env.FLOW_CODEX_MODE === 'smoke' ? smokeHome(base) : base;
@@ -66,9 +70,9 @@ if (!acquireProfile(app, home, enrollment)) {
   app.exit(0);
 } else {
   const redactor = createRedactor();
-  const bindings = QA_REPLAY ? resolve(__dirname, '../../native') : app.isPackaged ? join(process.resourcesPath, 'native') : __dirname;
+  const bindings = testBuild ? resolve(__dirname, '../../native') : app.isPackaged ? join(process.resourcesPath, 'native') : __dirname;
   const unavailable = async (): Promise<never> => { throw new Error('Хранилище недоступно в тестовой сборке.'); };
-  const vault: Vault = QA_REPLAY ? { put: unavailable, resolve: unavailable, remove: unavailable, drain: async () => {} } :
+  const vault: Vault = testBuild ? { put: unavailable, resolve: unavailable, remove: unavailable, drain: async () => {} } :
     createSystemVault(home, safeStorage, redactor, join(bindings, 'keyring.node'));
   if (enrollment) startEnrollment(vault);
   else startDesktop(vault, redactor, bindings);
@@ -120,6 +124,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   let queries: CompanyQueries | undefined;
 
   const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
+  // Nothing of a test profile leaves this computer, whichever Codex answers in it.
+  const isolated = replay || testBuild;
   // S6-04: the menu bar icon and the login item. The icon is real in the test profile too; the
   // login item changes the system only in a packaged build outside it.
   const bar = menuBar({
@@ -149,7 +155,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   };
   const system = systemPreferences(replay, kind => publish('settings.notice', kind), {
     tray: on => bar.configure(on),
-    login: loginItem({ platform: process.platform, real: app.isPackaged && !replay,
+    login: loginItem({ platform: process.platform, real: app.isPackaged && !isolated,
       set: settings => app.setLoginItemSettings(settings), get: options => app.getLoginItemSettings(options) }),
   });
   function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
@@ -229,7 +235,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     },
     onError: () => console.error('Не удалось записать или обработать журнал.'),
   });
-  if (replay) localNetwork(() => logs.log('warn', 'network.blocked', 'Заблокировано внешнее подключение'));
+  if (isolated) localNetwork(() => logs.log('warn', 'network.blocked', 'Заблокировано внешнее подключение'));
   logs.log('info', 'core.start', 'Ядро «Потока» запущено');
 
   app.setAppLogsPath(join(home, 'logs', 'processes'));
@@ -265,7 +271,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   function createHandlers(db: Storage, revokeTools: () => void): Handlers {
     return {
       ...preferences(home, db, system, { codex: CODEX_VERSION, n8n: N8N_VERSION, node: N8N_NODE }, redactor, path => shell.openPath(path)),
-      ...updates(app.getVersion(), app.isPackaged && !replay ? UPDATE_BASE_URL : '', () => db.getSettings('updates').updateChannel ?? 'pilot'),
+      ...updates(app.getVersion(), app.isPackaged && !isolated ? UPDATE_BASE_URL : '', () => db.getSettings('updates').updateChannel ?? 'pilot'),
       'engine.status': () => engine!.status(),
       'logs.list': async filter => {
         const rows=await logs.list(filter);
@@ -328,7 +334,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         contextIsolation: true,
         nodeIntegration: false,
         webviewTag: false,
-        devTools: !app.isPackaged && !QA_REPLAY,
+        devTools: !app.isPackaged && !testBuild,
       },
     });
     mainWindow = window;
@@ -356,7 +362,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   }
 
   async function initialize() {
-    isolateSession(session.defaultSession, replay ? () => {
+    // Opened from Finder or at login, the application does not see the folders of the person's build tools.
+    const toolPath = app.isPackaged && !isolated && process.platform !== 'win32' ? loginPath().catch(() => undefined) : undefined;
+    isolateSession(session.defaultSession, isolated ? () => {
       logs.log('warn', 'network.blocked', 'Заблокировано сетевое обращение из окна');
     } : undefined);
     const db = await openStorage(home, {
@@ -436,6 +444,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       }, tools, replay);
     }
     if (shutdown.exiting()) return;
+    const found = await toolPath;
+    if (found) process.env.PATH = found;
+    if (shutdown.exiting()) return;
     agent = startAgent({ home, logs, publish, redactor, vault, config,
       watchSession: () => { servers?.cancel(); processes?.watchSession(); }, noteMessage: activity?.message,
       conversations: { history: db.chats, projects, repo: () => replay && db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
@@ -476,11 +487,11 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     });
     const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null),()=>processes?.runAccess()??[]);
     // S6-17.1: the test build keeps company secrets in memory only, like the team device token.
-    const companyVault = QA_REPLAY ? memoryVault(name => name.startsWith('company.') || name.startsWith('telegram-db.'), redactor) : vault;
+    const companyVault = testBuild ? memoryVault(name => name.startsWith('company.') || name.startsWith('telegram-db.'), redactor) : vault;
     // S6-17.2: the connectors process of the company systems. The test profile reaches loopback only.
     const connectors = (serviceName: string, mode: 'company' | 'queries') => () => utilityProcess.fork(join(__dirname, 'company-connectors.cjs'), [], {
         serviceName, cwd: home, stdio: 'ignore',
-        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: mode, ...(replay && { FLOW_CONNECTOR_LOOPBACK: '1' }),
+        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: mode, ...(isolated && { FLOW_CONNECTOR_LOOPBACK: '1' }),
           ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
       });
     const polled = companySources({ db, vault: companyVault, logs, fork: connectors('Flow Company Connectors', 'company'),
@@ -494,7 +505,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     const channel = (serviceName: string, mail: boolean, env: Record<string, string> = {}) => () =>
       utilityProcess.fork(join(__dirname, 'company-channel.cjs'), [], {
         serviceName, cwd: home, stdio: 'ignore', respondToAuthRequestsFromMainProcess: mail,
-        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: 'channel', ...(replay && { FLOW_CONNECTOR_LOOPBACK: '1' }), ...env,
+        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: 'channel', ...(isolated && { FLOW_CONNECTOR_LOOPBACK: '1' }), ...env,
           ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
       });
     const channels = {
@@ -532,7 +543,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           ...(!replay && { scope: processScope(db, job.workflowId), ...(job.memory && { memory: true as const }) }) }, signal, job)) :
         agent!.graphAgent(task, signal),
       () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories, bindingsForRoles,
-      { vault: QA_REPLAY ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
+      { vault: testBuild ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
         deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, channels, observed);
     if (shutdown.exiting()) return;
     upkeep.collect();

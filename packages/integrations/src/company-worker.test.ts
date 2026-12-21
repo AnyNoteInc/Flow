@@ -124,12 +124,12 @@ it.skipIf(!openssl)('opens sockets only to the configured address, over the comp
   } finally { worker.close(); }
 });
 
-it.skipIf(!openssl)('keeps the test profile on loopback whatever a connection names', async () => {
+it.skipIf(!openssl).each(['gitlab.company.test', 'localhost.company.test', 'notlocalhost'])('keeps the test profile on loopback when a connection names %s', async host => {
   const { port, send, next, state } = pair();
   const worker = companyWorker(port, { loopback: true });
   try {
     state.authorization = 'Bearer glpat-test';
-    send({ type: 'company.config', connections: [gitlab('https://gitlab.company.test/')] });
+    send({ type: 'company.config', connections: [gitlab('https://' + host + '/')] });
     const id = randomUUID();
     send({ type: 'company.check', id, name: 'gitlab-main' });
     expect(await next(message => message === 'network.blocked')).toBe('network.blocked');

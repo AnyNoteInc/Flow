@@ -4,7 +4,8 @@ import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { updateBase } from './installer.mjs';
 
-export async function bundle(outdir, { replayOnly = false, includeReplay = false, updates = '' } = {}) {
+export async function bundle(outdir, { replayOnly = false, includeReplay = false, updates = '', rehearsalCodex = '' } = {}) {
+  if (rehearsalCodex && (replayOnly || includeReplay || updates)) throw new Error('A company rehearsal is a build of its own');
   const sample = includeReplay ? await import('./mail-rehearsal/fixture.mjs') : undefined;
   const nodePath = resolve('../../packages/engine/.turbo/runtime/', process.platform === 'win32' ? 'node.exe' : 'node');
   // The executable copied into the n8n cache is not its own trust anchor.
@@ -72,7 +73,9 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
       N8N_VERSION: JSON.stringify(n8n), N8N_NODE: JSON.stringify(node), N8N_LAUNCHER: JSON.stringify(launcher),
       N8N_BASE: JSON.stringify(components), N8N_DIGESTS: JSON.stringify(digests),
       QA_PEER_NODE: JSON.stringify(binary),
-      QA_ENGINE_ROOT: JSON.stringify(replayOnly && process.env.FLOW_QA_ENGINE === '1' ? resolve('../../packages') : ''),
+      QA_ENGINE_ROOT: JSON.stringify(rehearsalCodex || replayOnly && process.env.FLOW_QA_ENGINE === '1' ? resolve('../../packages') : ''),
+      // S6-17.7: only e2e/support/company-package.mjs names a script here; verify-release.mjs refuses it in a release.
+      QA_COMPANY: JSON.stringify(rehearsalCodex),
       UPDATE_BASE_URL: JSON.stringify(updates),
       TDLIB_VERSION: JSON.stringify(tdlib), APP_VERSION: JSON.stringify(version), QA_TRAINING: JSON.stringify(includeReplay),
     },

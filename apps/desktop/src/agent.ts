@@ -10,6 +10,7 @@ import type { OpenReplay } from '@flow/screen';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { hostMessage, hostRequest, plainText, sampleQuestion, smokePrompt, type HostMessage,
   type AuthStatus, type ChatState, type WorkflowTask, type GraphAgentTask, type ComputerCheckTask, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
+import { codexBinary } from './codex-binary';
 import { monitorComputer } from './computer';
 import { manageMemory, type AgentCommand } from './agent-memory';
 import type { Handlers } from './gateway';
@@ -58,8 +59,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     return profile;
   }
   const paths = rebuild();
-  const binary = join(app.isPackaged ? process.resourcesPath : join(__dirname, '..', 'vendor'),
-    'codex', 'bin', process.platform === 'win32' ? 'codex.exe' : 'codex');
+  const binary = codexBinary();
   const offline: AuthStatus = { available: false, online: false, method: null, mode, version: CODEX_VERSION };
   let account = offline;
   let changingAuth = false;

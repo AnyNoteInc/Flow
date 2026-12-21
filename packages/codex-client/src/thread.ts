@@ -56,6 +56,9 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
       'sandbox_workspace_write.network_access': false,
       'web_search': 'disabled', 'features.apps': false, 'features.shell_tool': kind === 'workflow' && !!profile?.access,
       'features.unified_exec': false, 'features.hooks': false,
+      // The profile starts agents' shells with an empty environment. A thread that works on code gets
+      // PATH alone, to run the repository's own tools (S6-17.7).
+      ...(kind === 'workflow' && profile?.access && process.env.PATH ? { 'shell_environment_policy.set': { PATH: process.env.PATH } } : {}),
       'features.computer_use': kind === 'workflow' && profile?.computer === true && !profile.access,
       'features.plugins': kind === 'workflow' && profile?.computer === true && !profile.access,
       'features.memories': enabled,

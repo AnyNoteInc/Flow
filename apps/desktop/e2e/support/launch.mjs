@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { pinnedElectron } from '../../scripts/installer.mjs';
 import { replayEnvironment } from '../../scripts/replay-environment.mjs';
 import { _electron as electron } from 'playwright';
 
@@ -33,6 +34,14 @@ export async function launch(home, flags) {
     if (code !== 0 || signal) console.error('Unexpected Electron exit', { code, signal });
   });
   return desktop;
+}
+
+/** The company rehearsal build (S6-17.7) in a test profile: live wiring, no recordings. */
+export async function launchCompany(home, app) {
+  const { env, chromiumSandbox } = await options(home, { engine: true });
+  delete env.FLOW_CODEX_MODE;
+  await writeFile(join(home, '.flow-test-run'), env.FLOW_TEST_RUN, { mode: 0o600 });
+  return electron.launch({ executablePath: pinnedElectron(), args: [app], chromiumSandbox, env });
 }
 
 export async function secondInstance(home, desktop) {

@@ -1,0 +1,89 @@
+#!/usr/bin/env node
+// S6-17.7: answers in place of the Codex app-server in the company rehearsal build (company-package.mjs).
+// It speaks the JSON-RPC of the pinned version and plays one developer and one reviewer; no model, no
+// account, no network. What the application asked is written next to CODEX_HOME for the test to read.
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+
+const args = process.argv.slice(2);
+const home = process.env.CODEX_HOME;
+const vendor = join(import.meta.dirname, '../../vendor/codex/bin/codex');
+const { codex: version } = JSON.parse(readFileSync(join(import.meta.dirname, '../../../../versions.json'), 'utf8'));
+const record = entry => appendFileSync(join(dirname(home), 'rehearsal.jsonl'), JSON.stringify(entry) + '\n');
+
+if (args[0] === 'sandbox') {
+  // The repository's own tests run in the sandbox of the real pinned binary when it is downloaded.
+  const real = existsSync(vendor);
+  record({ sandbox: real, command: args.slice(args.indexOf('--') + 1) });
+  const [file, ...rest] = real ? [vendor, ...args] : args.slice(args.indexOf('--') + 1);
+  process.exit(spawnSync(file, rest, { stdio: 'inherit' }).status ?? 1);
+}
+if (args[0] !== 'app-server') process.exit(2);
+
+const threads = new Map();
+const send = message => process.stdout.write(JSON.stringify(message) + '\n');
+
+/** The change a developer would make: the cause and a test that catches it. */
+function develop(cwd) {
+  const file = join(cwd, 'src/total.mjs');
+  const source = readFileSync(file, 'utf8');
+  const fixed = source.replace('sum + item.price)', 'sum + item.price, 0)');
+  if (fixed === source) throw new Error('Nothing to fix');
+  writeFileSync(file, fixed);
+  mkdirSync(join(cwd, 'test'), { recursive: true });
+  writeFileSync(join(cwd, 'test/empty.test.mjs'), [
+    "import assert from 'node:assert/strict';", "import test from 'node:test';", "import { total } from '../src/total.mjs';", '',
+    "test('an empty basket costs nothing', () => { assert.equal(total([]), 0); });", '',
+  ].join('\n'));
+  return { outcome: 'fix', report: 'Сумма пустой корзины считалась без начального значения. Добавлен ноль и тест.' };
+}
+function review(text) {
+  const complete = text.includes('sum + item.price, 0)') && text.includes('test/empty.test.mjs');
+  return complete ? { outcome: 'accept', report: 'Причина устранена, тест её ловит.' } : { outcome: 'return', report: 'Нет теста на пустую корзину.' };
+}
+function answer(thread, params) {
+  const roles = params.outputSchema?.properties?.outcome?.enum ?? [];
+  const text = params.input[0].text;
+  if (roles.includes('fix') && thread.sandbox === 'workspace-write') return develop(thread.cwd);
+  if (roles.includes('accept') && thread.sandbox === 'read-only') return review(text);
+  throw new Error('Unexpected turn');
+}
+const methods = {
+  initialize: () => ({ userAgent: 'flow/' + version + ' (rehearsal)', codexHome: home }),
+  'account/read': () => ({ account: { type: 'chatgpt', planType: 'plus' }, userId: 'rehearsal-employee' }),
+  'model/list': () => ({ data: [{ id: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', hidden: false, isDefault: true }] }),
+  'plugin/installed': () => ({ marketplaces: [] }),
+  'mcpServerStatus/list': () => ({ data: [], nextCursor: null }),
+  'skills/list': () => ({ data: [] }),
+  'thread/memoryMode/set': () => ({}),
+  'thread/memory/read': () => ({ summary: null }),
+  'thread/unsubscribe': () => ({ status: 'unsubscribed' }),
+  'turn/interrupt': () => ({}),
+  'thread/start': ({ cwd, sandbox, model }) => {
+    const id = randomUUID();
+    threads.set(id, { cwd, sandbox });
+    return { thread: { id }, model: model ?? 'gpt-6.3-astra', cwd, approvalPolicy: 'never',
+      sandbox: sandbox === 'workspace-write' ? { type: 'workspaceWrite', networkAccess: false, writableRoots: [cwd] } : { type: 'readOnly', networkAccess: false } };
+  },
+};
+createInterface({ input: process.stdin }).on('line', line => {
+  const { id, method, params = {} } = JSON.parse(line);
+  if (id === undefined) return;
+  if (method === 'turn/start') {
+    const { threadId } = params, turnId = randomUUID();
+    send({ id, result: { turn: { id: turnId, status: 'inProgress' } } });
+    let status = 'completed';
+    try {
+      const result = answer(threads.get(threadId), params);
+      record({ sandbox: threads.get(threadId).sandbox, prompt: params.input[0].text, outcome: result.outcome });
+      send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text: JSON.stringify(result) } } });
+    } catch (error) { record({ failed: String(error) }); status = 'failed'; }
+    return send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status } } });
+  }
+  const handler = methods[method];
+  if (!handler) { record({ refused: method }); return send({ id, error: { code: -32601, message: 'Unknown method' } }); }
+  send({ id, result: handler(params) });
+});

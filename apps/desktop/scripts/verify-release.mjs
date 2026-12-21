@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
-import { listPackage } from '@electron/asar';
+import { extractFile, listPackage } from '@electron/asar';
 import { FuseState, FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
 import { parse } from 'yaml';
 
@@ -51,6 +51,8 @@ export async function verifyBundle(path, arch, qa) {
   assert.equal(files.includes('dist/question-replay.json'), qa);
   assert.equal(files.includes('dist/watch-replay.json'), qa);
   assert.equal(files.includes('dist/connectors.cjs'), qa);
+  // The company rehearsal of the tests answers in place of Codex. It is never part of a package.
+  assert.ok(!extractFile(join(resources, 'app.asar'), 'dist/index.cjs').includes('company-codex'), 'Test Codex in a package');
   assert.ok(!files.some(file => /(^|\/)(node_modules|\.env|auth\.json|\.flow-dev|\.git)(\/|$)|\.(db|log|jsonl)$/.test(file)));
   const native = ['keyring.node', 'better_sqlite3.node', ...(mac ? ['tdl.node', 'libtdjson.dylib'] : [])].map(name => join(resources, 'native', name));
   if (!qa) native.push(join(resources, 'codex/bin', process.platform === 'win32' ? 'codex.exe' : 'codex'));

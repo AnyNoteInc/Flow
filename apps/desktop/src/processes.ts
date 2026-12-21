@@ -13,9 +13,10 @@ import { commandReview } from './command-review';
 import { workflowTools } from './workflow-tools';
 import type { Presets, ChatRouteOption, WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
-import { app, powerMonitor, powerSaveBlocker, shell } from 'electron';
+import { powerMonitor, powerSaveBlocker, shell } from 'electron';
 import { join } from 'node:path';
 import { companyComms, type ChannelProcesses } from './company-comms';
+import { codexBinary } from './codex-binary';
 import { companyFix } from './company-fix';
 import { companyCheck } from './company-check';
 import { checkWindow } from './check-window';
@@ -98,8 +99,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const checks = createVerification(home, db, replay, computer, playback, openReplay, account.owner);
   // S6-17.3d2: outside the test profile the fix works on a company repository; tests run in the Codex sandbox.
   const fix = live && companyFix({ home, db, redactor, gitlab: () => live.gitlab(),
-    commands: repositoryCommands({ codexHome: join(home, 'state', 'codex'),
-      codex: join(app.isPackaged ? process.resourcesPath : join(__dirname, '..', 'vendor'), 'codex', 'bin', process.platform === 'win32' ? 'codex.exe' : 'codex') }) });
+    commands: repositoryCommands({ codexHome: join(home, 'state', 'codex'), codex: codexBinary() }) });
   // S6-17.3d3: outside the test profile Computer Use checks the started application after the person approved it.
   const liveCheck = fix && account.computerCheck && companyCheck({ home, db, fix, owner: account.owner, status: computer,
     window: checkWindow, check: account.computerCheck });

@@ -50,7 +50,7 @@ it('lets a live developer write only to the run worktree, with the shell and wit
     expect(context.live).toHaveBeenCalledWith(false, false);
     const params = context.start();
     expect(params).toMatchObject({ sandbox: 'workspace-write', cwd: join(home, 'workspace', 'worktrees', context.run), model: 'gpt-test' });
-    expect(params.config).toMatchObject({ 'features.shell_tool': true, 'sandbox_workspace_write.network_access': false,
+    expect(params.config).toMatchObject({ 'features.shell_tool': true, 'shell_environment_policy.set': { PATH: process.env.PATH }, 'sandbox_workspace_write.network_access': false,
       'features.computer_use': false, 'features.plugins': false, 'web_search': 'disabled', 'features.memories': false });
     expect(String(params.developerInstructions)).toContain('Не делай коммит');
     const turn = context.sent.find(item => item.method === 'turn/start')!;
@@ -123,6 +123,7 @@ it('checks the interface with computer use in an empty folder, without shell, co
     const params = sent.find(item => item.method === 'thread/start')!.params!;
     expect(params).toMatchObject({ sandbox: 'read-only', cwd: join(home, 'workspace', 'sealed', task.threadId), model: 'gpt-test',
       config: { 'features.computer_use': true, 'features.plugins': true, 'features.shell_tool': false, 'features.memories': false } });
+    expect(params.config).not.toHaveProperty(['shell_environment_policy.set']);
     expect(existsSync(join(home, 'workspace', 'sealed', task.threadId))).toBe(false);
   } finally { await host.close(); }
 });

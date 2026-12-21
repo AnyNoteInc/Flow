@@ -59,7 +59,9 @@ export function repositoryCommands(options: { codex: string; codexHome: string; 
   };
 }
 export function sandboxed(codex: string, codexHome: string, cwd: string, program: string, args: string[], timeoutMs = 900_000, signal?: AbortSignal) {
-  return execute(codex, ['sandbox', '-P', ':workspace', '-C', cwd, '--', program, ...args], cwd,
+  // The profile gives agents' shells an empty environment, and the sandbox command follows it: without
+  // PATH no build tool is found (S6-17.7). What environment() passes is already only what tools need.
+  return execute(codex, ['sandbox', '-c', 'shell_environment_policy.inherit="all"', '-P', ':workspace', '-C', cwd, '--', program, ...args], cwd,
     { ...environment(), CODEX_HOME: codexHome }, timeoutMs, signal);
 }
 

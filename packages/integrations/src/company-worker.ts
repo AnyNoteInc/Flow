@@ -70,7 +70,8 @@ function companyNetwork(port: WorkerPort, options: Options) {
   const allowed = new Set<string>();
   const secrets = new Map<string, (value?: string) => void>();
   const blocked = () => port.postMessage('network.blocked');
-  const local = (host: string) => host === '127.0.0.1' || host === '::1' || host === 'localhost';
+  // Names under .localhost never leave the computer (RFC 6761).
+  const local = (host: string) => host === '127.0.0.1' || host === '::1' || host === 'localhost' || host.endsWith('.localhost');
   const release = options.guard === false ? () => undefined : guardNetwork((host, number) => allowed.has(host + ':' + number) && (!options.loopback || local(host)), blocked);
 
   function authorization(name: string) {
