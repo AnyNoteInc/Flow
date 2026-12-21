@@ -5,7 +5,6 @@
   white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; font: 13px/1.6 var(--font-code);
 }
 .profile-editor textarea { margin-top: 8px; display: block; resize: vertical; }
-.profile-editor select { max-width: 100%; }
 .profile-fields { display: grid; grid-template-columns: minmax(94px, 1fr) minmax(0, 2fr); gap: 8px; font-size: 14px; }
 .profile-fields dt { color: var(--secondary); }
 .profile-fields dd { margin: 0; }

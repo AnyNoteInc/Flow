@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 testProfiles('a read-only question resolves verified lines in its own revision and revokes history on access change',
   { timeout: 80_000 }, async launch => {
@@ -32,7 +33,7 @@ testProfiles('a read-only question resolves verified lines in its own revision a
       const select = () => page.getByRole('combobox', { name: 'Репозиторий', exact: true });
       const question = 'Почему возврат не проходит после удаления заказа?';
       const ask = async id => {
-        await select().selectOption(id);
+        await choose(select(), id);
         await until(page, async key => (await window.flow.chat.state('main')).route.project?.id === key, id);
         await button(question).click();
         await button('Отправить сообщение').click();
@@ -47,7 +48,7 @@ testProfiles('a read-only question resolves verified lines in its own revision a
         return result;
       };
       await page.getByRole('link', { name: 'Чат', exact: true }).click();
-      await page.getByRole('combobox', { name: 'Маршрут чата' }).selectOption('question');
+      await choose(page.getByRole('combobox', { name: 'Маршрут чата' }), 'question');
       const catalog = await ask('catalog-api');
       await button('src/RefundService.ts · строка 4').click();
       await page.locator('.chat-citation code[data-focus=true]').filter({ hasText: 'item!.price' }).waitFor();

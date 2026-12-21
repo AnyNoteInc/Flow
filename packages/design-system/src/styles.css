@@ -134,9 +134,9 @@ h2 { font: var(--title-large); }
 h3 { font: var(--title-medium); }
 a { color: var(--link); text-underline-offset: 3px; }
 a:hover { color: var(--link-hover); }
-button, input, select, textarea { font: inherit; color: inherit; }
-button, select { cursor: pointer; }
-button:disabled, input:disabled, select:disabled { cursor: default; opacity: .6; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled, input:disabled { cursor: default; opacity: .6; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 code, kbd { font-family: var(--font-code); }
 kbd {
@@ -162,7 +162,7 @@ kbd {
   letter-spacing: .1px;
 }
 .flow-button > svg { flex: none; }
-.flow-button:has(> svg:first-child) { padding-left: 16px; }
+.flow-button:not([data-variant="icon"]):has(> svg:first-child) { padding-left: 16px; }
 .flow-button:enabled:hover { background: var(--fill-hover); }
 .flow-button[data-variant="primary"] {
   background: var(--primary);
@@ -198,11 +198,87 @@ kbd {
   background: transparent;
 }
 .flow-field::placeholder, textarea::placeholder { color: var(--muted); }
-.flow-field:focus, select:focus-visible {
+.flow-field:focus {
   border-color: var(--primary);
   box-shadow: inset 0 0 0 1px var(--primary);
   outline: none;
 }
+/* Outlined select. The width follows the text unless the layout stretches it. */
+.flow-select {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 0 8px 0 16px;
+  border: 1px solid var(--border-field);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  font: var(--body-large);
+  text-align: start;
+}
+.flow-select.flow-field { min-height: 44px; }
+.flow-select:enabled:hover { border-color: var(--text); }
+.flow-select:focus-visible, .flow-select[data-popup-open] {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+  outline: none;
+}
+.flow-select > .flow-select-value {
+  flex: 1;
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.flow-select-value:empty::before { content: '\200b'; }
+.flow-select-arrow { flex: none; color: var(--secondary); }
+.flow-select[data-popup-open] .flow-select-arrow { color: var(--primary); transform: rotate(180deg); }
+.flow-select-layer { z-index: 60; outline: none; }
+.flow-select-popup {
+  min-width: var(--anchor-width);
+  max-width: min(var(--available-width), 420px);
+  border-radius: var(--radius-medium);
+  background: var(--md-sys-color-surface-container);
+  color: var(--text);
+  box-shadow: var(--shadow-level-2);
+  outline: none;
+}
+.flow-select-list {
+  max-height: min(var(--available-height), 384px);
+  padding-block: 8px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  outline: none;
+}
+.flow-select-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 12px 8px 16px;
+  font: var(--body-large);
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+.flow-select-item[data-highlighted] { background: var(--fill-hover); }
+.flow-select-item[data-selected] { background: var(--fill-selected); color: var(--md-sys-color-on-secondary-container); }
+.flow-select-item[data-selected][data-highlighted] { box-shadow: inset 0 0 0 100px var(--fill-hover); }
+.flow-select-item[data-disabled] { color: color-mix(in srgb, var(--text) 48%, transparent); cursor: default; }
+.flow-select-text { display: grid; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.flow-select-text small { font: var(--body-small); color: var(--secondary); }
+.flow-select-check { display: inline-flex; flex: none; color: var(--primary); }
+.flow-select-group + .flow-select-group, .flow-select-item + .flow-select-group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.flow-select-group-label { padding: 6px 16px; font: var(--label-medium); color: var(--secondary); }
 .flow-card {
   min-width: 0;
   padding: 24px;
@@ -282,7 +358,8 @@ kbd {
 
 @media (prefers-reduced-motion: no-preference) {
   .flow-switch::before { transition: transform 180ms var(--ease-standard); }
-  .flow-button, .flow-switch, .flow-field {
+  .flow-select-arrow { transition: transform 160ms var(--ease-standard); }
+  .flow-button, .flow-switch, .flow-field, .flow-select {
     transition: background-color 160ms var(--ease-standard), box-shadow 160ms var(--ease-standard), color 160ms;
   }
 }
@@ -291,5 +368,6 @@ kbd {
   .flow-switch:checked::before { background: Highlight; }
   .flow-switch::before { forced-color-adjust: none; }
   .flow-nav-link[aria-current] { border: 2px solid Highlight; }
-  .flow-card { border: 1px solid CanvasText; }
+  .flow-card, .flow-select-popup { border: 1px solid CanvasText; }
+  .flow-select-item[data-highlighted] { outline: 2px solid Highlight; outline-offset: -2px; }
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { testComm } from './support/comm.mjs';
 import { until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 const openMessage = (page,id) => page.evaluate(id=>{ location.hash = '#/inbox/messages?item=' + id; },id);
 const button = (page,name) => page.getByRole('button',{name,exact:true});
@@ -10,7 +11,7 @@ testComm('manual review wins in its scope and daily summary permissions survive 
   await page.evaluate(()=>{location.hash='#/inbox/messages'});
   const form = page.locator('.comm-rules');
   await form.locator('summary').click();
-  await form.getByLabel('Разбирать клиентов вручную').selectOption('telegram');
+  await choose(form.getByLabel('Разбирать клиентов вручную'), 'telegram');
   await form.getByLabel('Сводка Telegram в 18:00').check();
   await form.getByLabel('Часовой пояс').fill('Europe/Berlin');
   const initial = await page.evaluate(s=>window.flow.comms.rules(s),session);

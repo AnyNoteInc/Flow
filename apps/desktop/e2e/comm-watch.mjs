@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { testComm } from './support/comm.mjs';
 import { until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 const channels=[
   ['mattermost','Олег','Следи за ответом Олега в Mattermost','Олега'],
@@ -28,7 +29,7 @@ for (const [channel,author,prompt,who] of channels) {
       page.setDefaultTimeout(8000);
       const row=await ready(app,channel,author);
       await nav(page,'Чат');
-      await page.getByLabel('Маршрут чата').selectOption('watch');
+      await choose(page.getByLabel('Маршрут чата'), 'watch');
       await button(page,prompt).click();
       await button(page,'Отправить сообщение').click();
       await nav(page,'Открыть наблюдение');
@@ -70,7 +71,7 @@ for (const [channel,author,prompt,who] of channels) {
       const {page}=app;
       page.setDefaultTimeout(6000);
       await ready(app,channel,author);
-      await nav(page,'Чат');await page.getByLabel('Маршрут чата').selectOption('watch');
+      await nav(page,'Чат');await choose(page.getByLabel('Маршрут чата'), 'watch');
       for(const [i,text] of [prompt,'Сообщай о каждом ответе от '+who,'Больше не жди ответа от '+who].entries()){
         await button(page,text).click();
         await button(page,'Отправить сообщение').click();

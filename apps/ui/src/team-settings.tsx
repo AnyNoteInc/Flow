@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Chip } from '@flow/design-system'
+import { Button, Chip, Option, Select } from '@flow/design-system'
 import type { Material, RequestResult, TeamAction, TeamView } from '@flow/shared'
 import { useOwnerGeneration } from './owner'
 
@@ -27,10 +27,10 @@ export function useProjectFilter(generation: number) {
   const selected = projects.includes(project) ? project : undefined
   return { project: selected, control: projects.length > 0 && <label className="preference-row">
     <span>Контекст проекта<small>Для проекта нужна проверенная рабочая копия.</small></span>
-    <select aria-label="Контекст проекта" value={selected ?? ''} onChange={e => set(e.target.value)}>
-      <option value="">Общие настройки</option>
-      {projects.map(item => <option key={item} value={item}>{item}</option>)}
-    </select>
+    <Select aria-label="Контекст проекта" value={selected ?? ''} onChange={next => set(next)}>
+      <Option value="">Общие настройки</Option>
+      {projects.map(item => <Option key={item} value={item}>{item}</Option>)}
+    </Select>
   </label> }
 }
 function Catalog({ generation, project }: { generation: number; project?: string }) {

@@ -64,10 +64,6 @@
 .week-line { display: grid; grid-template-columns: 44px repeat(24,minmax(0,1fr)); align-items: center; gap: 5px; }
 .week-line > span:not(:first-child) { text-align: center; }
 .week-line .activity-cell { min-width: 0; height: 22px; border-radius: 6px; }
-.activity-breakdown select {
-  border: 1px solid var(--border-field); border-radius: var(--radius-control); padding: 8px;
-  background: var(--surface); min-height: 42px;
-}
 .activity-pills { flex-wrap: wrap; gap: 8px; }
 .activity-breakdown table { width: 100%; border-collapse: collapse; }
 .activity-breakdown th, .activity-breakdown td { padding: 12px 8px; border-bottom: 1px solid var(--border-light); text-align: right; }

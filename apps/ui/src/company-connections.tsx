@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Chip, Field } from '@flow/design-system'
+import { Button, Chip, Field, Option, Select } from '@flow/design-system'
 import { TelegramSessionPanel } from './telegram-session'
 import {
   companyConnectionSave, connectionSecretRef, connectionSecretRefs, defaultObservabilityLimits,
@@ -173,10 +173,10 @@ export function CompanyConnections() {
     {draft ? <div className="preference-note">
       <h4>{draft.expected ? 'Изменить подключение' : 'Новое подключение'}</h4>
       <fieldset className="repo-fields" disabled={busy}>
-        <label>Система<select aria-label="Система" className="flow-field" value={draft.kind} disabled={!!draft.expected}
-          onChange={event => edit({ ...empty(event.target.value as ServiceKind), name: draft.name, address: draft.address, ca: draft.ca })}>
-          {(Object.keys(kinds) as ServiceKind[]).map(kind => <option key={kind} value={kind}>{kinds[kind]}</option>)}
-        </select></label>
+        <label>Система<Select aria-label="Система" className="flow-field" value={draft.kind} disabled={!!draft.expected}
+          onChange={next => edit({ ...empty(next as ServiceKind), name: draft.name, address: draft.address, ca: draft.ca })}>
+          {(Object.keys(kinds) as ServiceKind[]).map(kind => <Option key={kind} value={kind}>{kinds[kind]}</Option>)}
+        </Select></label>
         <label>Имя<Field aria-label="Имя подключения" value={draft.name} maxLength={80} disabled={!!draft.expected}
           onChange={event => patch({ name: event.target.value })} /></label>
         {draft.kind !== 'telegram' && <label className="repo-wide">{draft.kind === 'exchange' ? 'Адрес EWS' : 'Адрес'}
@@ -191,10 +191,10 @@ export function CompanyConnections() {
           onChange={event => patch({ apiId: event.target.value })} /></label>}
         {lists[draft.kind] && <label className="repo-wide">{lists[draft.kind]}<textarea aria-label={lists[draft.kind]} className="flow-field"
           rows={3} value={draft.items} onChange={event => patch({ items: event.target.value })} /></label>}
-        {schemes[draft.kind] && <label>Вход<select aria-label="Способ входа" className="flow-field" value={draft.scheme}
-          onChange={event => patch({ scheme: event.target.value, secret: '' })}>
-          {schemes[draft.kind]!.map(([value, title]) => <option key={value} value={value}>{title}</option>)}
-        </select></label>}
+        {schemes[draft.kind] && <label>Вход<Select aria-label="Способ входа" className="flow-field" value={draft.scheme}
+          onChange={next => patch({ scheme: next, secret: '' })}>
+          {schemes[draft.kind]!.map(([value, title]) => <Option key={value} value={value}>{title}</Option>)}
+        </Select></label>}
         {(draft.scheme === 'basic' || draft.scheme === 'ntlm') && <label>Пользователь<Field aria-label="Пользователь" value={draft.user}
           maxLength={256} placeholder={draft.kind === 'exchange' ? 'DOMAIN\\user' : ''} onChange={event => patch({ user: event.target.value })} /></label>}
         {slot && <label>{secretTitles[slot]}<Field aria-label={secretTitles[slot]} type="password" autoComplete="off" value={draft.secret}

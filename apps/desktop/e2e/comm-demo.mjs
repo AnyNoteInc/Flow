@@ -3,6 +3,7 @@ import { testComm } from './support/comm.mjs';
 import { prepareMessage } from './support/comm-workflow.mjs';
 import { waiting } from './support/comm-wait.mjs';
 import { until } from './support/workflow.mjs';
+import { choose, chosen } from './support/select.mjs';
 
 // Exercise the documented path through the controls. Read the public API only
 // for assertions, so a broken button cannot pass by way of a direct IPC call.
@@ -19,7 +20,7 @@ testComm('the guided inbox example runs from a new letter, asks before sending a
     await link('Процессы').click();
     await page.locator('.engine-panel [data-state=ready]').waitFor({ timeout: 80000 });
     await page.getByText('Уточнить срок · учебный процесс', { exact: true }).click();
-    await page.locator('.message-example select').selectOption({ label: 'Почта · Стенд' });
+    await choose(page.locator('.message-example .flow-select'), { label: 'Почта · Стенд' });
     assert.equal(await page.getByLabel('Ждать ответа').isChecked(), true);
     await button('Создать «Уточнить срок»').click();
     await button('Протестировать').click();
@@ -74,11 +75,11 @@ testComm('rebinding a conversation keeps the approved channel until the new draf
     await button('Способ запуска').click();
     const form = page.locator('.trigger-form');
     const method = form.getByLabel('Способ запуска');
-    assert.equal(await method.inputValue(), 'message');
+    assert.equal(await chosen(method), 'message');
     assert.equal(await method.isDisabled(), true);
-    assert.deepEqual(await method.locator('option').allTextContents(), ['Новое сообщение']);
+    assert.equal(await method.innerText(), 'Новое сообщение');
     await assert.rejects(page.evaluate(input => window.flow.schedules.save(input), { id, version, trigger: { kind: 'manual' } }));
-    await form.getByLabel('Канал, подключение и область').selectOption({ label: 'Почта · training-mail · stand' });
+    await choose(form.getByLabel('Канал, подключение и область'), { label: 'Почта · training-mail · stand' });
     await button('Сохранить привязку').click();
     await form.waitFor({ state: 'hidden' });
     const record = await until(page, async id => {

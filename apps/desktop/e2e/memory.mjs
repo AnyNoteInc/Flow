@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import test from 'node:test';
 import { launch as launchDesktop } from './support/launch.mjs';
+import { choose } from './support/select.mjs';
 
 test('updates the isolated Codex profile, keeps memory per chat and guards reset', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-memory-'));
@@ -31,7 +32,7 @@ test('updates the isolated Codex profile, keeps memory per chat and guards reset
     assert.match(await profile(), /generate_memories = false/);
     await enabled.click();
     await page.locator('[aria-label="Память Codex"]:checked:enabled').waitFor();
-    await page.getByLabel('Запас лимита').selectOption('50');
+    await choose(page.getByLabel('Запас лимита'), '50');
     await page.getByText('Сохранено на этом устройстве').waitFor();
     const configured = await profile();
     assert.match(configured, /memories = true/);

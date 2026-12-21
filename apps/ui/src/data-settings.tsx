@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button } from '@flow/design-system'
+import { Button, Option, Select } from '@flow/design-system'
 import { standardLimits, type StorageSummary, type WatchLimits } from '@flow/shared'
 import { Switch, type SettingProps } from './profile-settings'
 import { RecoverySettings } from './recovery-settings'
@@ -8,7 +8,7 @@ import { Database, Trash2 } from './icons'
 
 function numbers(options: number[], value: number, unit = '') {
   return [...new Set([...options, value])].sort((a, b) => a - b).map(option =>
-    <option value={option} key={option}>{option}{unit}</option>)
+    <Option value={option} key={option}>{option}{unit}</Option>)
 }
 
 export function ObservationSettings({ busy, value, system, change }: SettingProps) {
@@ -18,26 +18,26 @@ export function ObservationSettings({ busy, value, system, change }: SettingProp
   return <>
     <label className="preference-row">
       <span>Интервал наблюдений<small>Опрос источников будет идти не чаще выбранного интервала.</small></span>
-      <select aria-label="Интервал наблюдений" disabled={busy} value={limits.minutes}
-        onChange={e => patch({ minutes: Number(e.target.value) })}>{numbers([1, 2, 3, 4, 5], limits.minutes, ' мин.')}</select>
+      <Select aria-label="Интервал наблюдений" disabled={busy} value={limits.minutes}
+        onChange={next => patch({ minutes: Number(next) })}>{numbers([1, 2, 3, 4, 5], limits.minutes, ' мин.')}</Select>
     </label>
     <label className="preference-row">
       <span>Лимит наблюдений<small>При снижении лимита текущие наблюдения сохранятся.</small></span>
-      <select aria-label="Лимит наблюдений" disabled={busy} value={limits.maximum}
-        onChange={e => patch({ maximum: Number(e.target.value) })}>{numbers([1, 5, 10, 25, 50, 100, 250, 500], limits.maximum)}</select>
+      <Select aria-label="Лимит наблюдений" disabled={busy} value={limits.maximum}
+        onChange={next => patch({ maximum: Number(next) })}>{numbers([1, 5, 10, 25, 50, 100, 250, 500], limits.maximum)}</Select>
     </label>
     <label className="preference-row">
       <span>Срок по умолчанию<small>Для новых наблюдений без заданной даты.</small></span>
-      <select aria-label="Срок по умолчанию" disabled={busy} value={limits.days}
-        onChange={e => patch({ days: Number(e.target.value) })}>{numbers([1, 3, 7, 14, 30, 90, 365], limits.days, ' дн.')}</select>
+      <Select aria-label="Срок по умолчанию" disabled={busy} value={limits.days}
+        onChange={next => patch({ days: Number(next) })}>{numbers([1, 3, 7, 14, 30, 90, 365], limits.days, ' дн.')}</Select>
     </label>
     <Switch label="Проверка смысла ответа" hint="Разрешить проверку в отдельном треде Codex без памяти только после точного совпадения."
       disabled={busy} checked={limits.semantic} onChange={semantic => patch({ semantic })} />
     <label className="preference-row"><span>Куда уведомлять<small>Для всплывающих уведомлений включите их в группе «Общие».</small></span>
-      <select aria-label="Куда уведомлять" disabled={busy} value={limits.location}
-        onChange={e => patch({ location: e.target.value === 'both' ? 'both' : 'inbox' })}>
-        <option value="inbox">Во «Входящие»</option><option value="both">Карточка и уведомление</option>
-      </select>
+      <Select aria-label="Куда уведомлять" disabled={busy} value={limits.location}
+        onChange={next => patch({ location: next === 'both' ? 'both' : 'inbox' })}>
+        <Option value="inbox">Во «Входящие»</Option><Option value="both">Карточка и уведомление</Option>
+      </Select>
     </label>
   </>
 }
@@ -74,16 +74,16 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
   const locked = busy || pending || !system?.simulated
   return <>
     <label className="preference-row"><span>Рабочая папка прогонов<small>Для новых рабочих копий в папке «Потока».</small></span>
-      <select disabled={locked} aria-label="Рабочая папка прогонов" value={value.workspace}
-        onChange={e => void change('data', { workspace: e.target.value === 'workspace-alt' ? 'workspace-alt' : 'workspace' })}>
-        <option value="workspace">workspace/</option><option value="workspace-alt">workspace-alt/</option>
-      </select>
+      <Select disabled={locked} aria-label="Рабочая папка прогонов" value={value.workspace}
+        onChange={next => void change('data', { workspace: next === 'workspace-alt' ? 'workspace-alt' : 'workspace' })}>
+        <Option value="workspace">workspace/</Option><Option value="workspace-alt">workspace-alt/</Option>
+      </Select>
     </label>
     <label className="preference-row"><span>Хранение истории прогонов<small>Скрываем завершённые прогоны, удаляем сводки шагов и проверенные снимки. Решения, события и статистика сохраняются.</small></span>
-      <select disabled={locked} aria-label="Хранение истории прогонов" value={value.runRetentionDays}
-        onChange={e => void change('data', { runRetentionDays: Number(e.target.value) })}>
+      <Select disabled={locked} aria-label="Хранение истории прогонов" value={value.runRetentionDays}
+        onChange={next => void change('data', { runRetentionDays: Number(next) })}>
         {numbers([1, 7, 14, 30, 60, 90, 180, 365], value.runRetentionDays ?? 30, ' дн.')}
-      </select>
+      </Select>
     </label>
     <h3>Перенос настроек</h3>
     <div className="preference-row">

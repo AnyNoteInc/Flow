@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 testProfiles('stage three forms work with the keyboard, recover from bad input and fit both themes and window sizes',
   { timeout: 125_000 }, async launch => {
@@ -39,7 +40,7 @@ testProfiles('stage three forms work with the keyboard, recover from bad input a
           const edge = main.getBoundingClientRect();
           const errors = [main, panel].filter(el => el.scrollWidth > el.clientWidth + 1)
             .map(el => [el.tagName, el.clientWidth, el.scrollWidth]);
-          for (const el of panel.querySelectorAll('button, input, select, textarea')) {
+          for (const el of panel.querySelectorAll('button, input:not([aria-hidden=true]), textarea')) {
             const { width, left, right } = el.getBoundingClientRect();
             if (!width || el.closest('.workflow-canvas')) continue;
             if (left < edge.left - 1 || right > edge.right + 1) errors.push([el.tagName, Math.round(left), Math.round(right)]);
@@ -69,7 +70,7 @@ testProfiles('stage three forms work with the keyboard, recover from bad input a
         assert.ok(await page.getByLabel('День уборки').isEnabled());
         await fits('memory settings');
         await group('Агенты и скиллы');
-        await page.getByLabel('Профиль или скилл').selectOption('profile/reviewer');
+        await choose(page.getByLabel('Профиль или скилл'), 'profile/reviewer');
         await activate(button('Создать свою копию'));
         await page.getByLabel('Текст Markdown').waitFor();
         await fits('profile editor');

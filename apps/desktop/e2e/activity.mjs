@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 test('opens a calendar decision, its run and exact session line, then restores only history after a confirmed test reset', {
   timeout: 155_000,
@@ -74,10 +75,10 @@ test('opens a calendar decision, its run and exact session line, then restores o
     assert.equal(new URL(page.url()).hash, '#/logs?session=' + decision.log.session + '&seq=' + decision.log.seq);
     await nav('Активность');
     await press('Агенты');
-    await page.getByLabel('Разбивка', { exact: true }).selectOption('agent');
+    await choose(page.getByLabel('Разбивка', { exact: true }), 'agent');
     await page.getByRole('rowheader', { name: 'Ревьюер' }).waitFor();
     for (const group of ['channel', 'repo', 'process']) {
-      await page.getByLabel('Разбивка', { exact: true }).selectOption(group);
+      await choose(page.getByLabel('Разбивка', { exact: true }), group);
       await page.locator('.activity-breakdown tbody').waitFor();
     }
     await page.setViewportSize({ width: 860, height: 600 });

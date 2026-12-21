@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { prepareSummary, until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 test('read-only references, private archives, chat-trigger admission and durable route', { timeout: 210_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-routes-'));
@@ -24,7 +25,7 @@ test('read-only references, private archives, chat-trigger admission and durable
       return window.flow.chat.history({ threadId, generation });
     });
     await open();
-    await select().selectOption('question');
+    await choose(select(), 'question');
     const question = 'Почему возврат не проходит после удаления заказа?';
     await button(question).click();
     const initial = await state();
@@ -40,7 +41,7 @@ test('read-only references, private archives, chat-trigger admission and durable
     }), initial.generation));
     const first = (await history())[0];
     assert.equal(first.title, question);
-    await select().selectOption({ value: [target.id, target.version.revision, target.version.digest].join(':') });
+    await choose(select(), [target.id, target.version.revision, target.version.digest].join(':'));
     await button('Собери сводку за ночь').waitFor();
     const { generation, route } = await state();
     assert.deepEqual(route, { kind: 'process', ...target });

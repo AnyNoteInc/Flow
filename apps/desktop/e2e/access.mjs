@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { prepareSummary, until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 test('the settings matrix applies tool, project, source and watch restrictions and keeps them on restart', {
   timeout: 110_000,
@@ -13,7 +14,7 @@ test('the settings matrix applies tool, project, source and watch restrictions a
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-controls-'));
   let app, page;
   const click = name => page.getByRole('button', { name, exact: true }).click();
-  const select = (name, option) => page.getByRole('combobox', { name, exact: true }).selectOption(option);
+  const select = (name, option) => choose(page.getByRole('combobox', { name, exact: true }), option);
   const toggle = name => page.getByRole('switch', { name, exact: true }).click();
   const controls = () => page.evaluate(() => window.flow.settings.access());
   const sample = () => page.evaluate(() => window.flow.connectors.sample({ source: 'jira', action: 'done' }));
@@ -138,8 +139,8 @@ test('reset closes the local engine, preserves files, logs and settings and neve
     const oldLogs = await readdir(join(home, 'logs/sessions'));
     await page.getByRole('link', { name: 'Настройки', exact: true }).click();
     await page.getByRole('button', { name: 'Данные и журналы' }).click();
-    await page.getByLabel('Рабочая папка прогонов').selectOption('workspace-alt');
-    await page.getByLabel('Хранение истории прогонов').selectOption('7');
+    await choose(page.getByLabel('Рабочая папка прогонов'), 'workspace-alt');
+    await choose(page.getByLabel('Хранение истории прогонов'), '7');
     await page.getByRole('button', { name: 'Создать копию' }).click();
     await page.getByText(/Копия проверена/).waitFor();
     const reset = page.getByRole('button', { name: 'Сбросить состояние', exact: true });

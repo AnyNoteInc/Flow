@@ -1,4 +1,4 @@
-import { Button, Card, Chip, Field } from '@flow/design-system'
+import { Button, Card, Chip, Field, Option, Select } from '@flow/design-system'
 import { connectSteps, jiraChannel, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
 import { ArrowUp, Bot, Clock, ShieldCheck, Trash2 } from './icons'
 import { roleNames } from './setting-groups'
@@ -88,10 +88,10 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
         </div>
         <h3>{step.name}</h3>
         {step.type === 'agent' && <>
-          <label>Роль<select className="flow-field" value={step.parameters.role} disabled={!edit || messaging}
-            onChange={event => update({ ...step, parameters: { ...step.parameters, role: event.target.value as keyof typeof roleNames } })}>
-            {Object.entries(roleNames).map(([role, name]) => <option key={role} value={role}>{name}</option>)}
-          </select></label>
+          <label>Роль<Select className="flow-field" value={step.parameters.role} disabled={!edit || messaging}
+            onChange={next => update({ ...step, parameters: { ...step.parameters, role: next as keyof typeof roleNames } })}>
+            {Object.entries(roleNames).map(([role, name]) => <Option key={role} value={role}>{name}</Option>)}
+          </Select></label>
           <label>Модель Codex<Field value={step.parameters.model} maxLength={80} readOnly={!edit}
             onChange={event => update({ ...step, parameters: { ...step.parameters, model: event.target.value } })} /></label>
           <label>Инструкция<textarea rows={4} value={step.parameters.prompt} maxLength={2000} readOnly={!edit}
@@ -103,12 +103,12 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
         </>}
         {step.type==='communicate' && graph.trigger.kind==='message' && <>
           <p>{channelNames[graph.trigger.source]} · {graph.trigger.connection} · {graph.trigger.scope}</p>
-          <label>Получатель<select className="flow-field" disabled={!edit} value={step.parameters.target}
-            onChange={e=>update({...step,parameters:e.target.value==='notice' ?
+          <label>Получатель<Select className="flow-field" disabled={!edit} value={step.parameters.target}
+            onChange={next => update({...step,parameters:next==='notice' ?
               {target:'notice',connection:'mm-notices',room:'pay-dev'} : {target:'origin'}})}>
-            <option value="origin">Исходная беседа</option>
-            <option value="notice" disabled={waiting}>Бот Mattermost · #pay-dev</option>
-          </select></label>
+            <Option value="origin">Исходная беседа</Option>
+            <Option value="notice" disabled={waiting}>Бот Mattermost · #pay-dev</Option>
+          </Select></label>
           <p>{step.parameters.target==='origin' ? 'Аналитик получит фрагмент вопроса без доступа к памяти и инструментам.' :
             'Бот попросит уточнить срок. Текст личной переписки останется в исходной беседе.'}</p>
           <p>Каждая отправка требует решения во «Входящих». Пробный прогон только проверяет шаги.</p>

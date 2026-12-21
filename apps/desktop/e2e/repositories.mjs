@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 testProfiles('repository settings are closed by default, versioned and bound to local targets', { timeout: 70_000 }, async launch => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-repos-'));
@@ -36,8 +37,8 @@ testProfiles('repository settings are closed by default, versioned and bound to 
       await row(id).getByText('Без кода и снимков').waitFor();
       await row(id).getByText(/Codex получает только текст события, без файлов, изменений и снимков экрана/).waitFor();
       await button('Изменить проект', row(id)).click();
-      await page.getByLabel('Ветка', { exact: true }).selectOption('develop');
-      if (id === ids[0]) await page.getByLabel('Рабочая копия', { exact: true }).selectOption('local');
+      await choose(page.getByLabel('Ветка', { exact: true }), 'develop');
+      if (id === ids[0]) await choose(page.getByLabel('Рабочая копия', { exact: true }), 'local');
       await button('Сохранить проект').click();
       await row(id).getByText(/develop/).waitFor();
       await button('Отключить', row(id)).click();

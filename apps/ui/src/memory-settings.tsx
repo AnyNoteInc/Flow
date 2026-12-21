@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Field } from '@flow/design-system'
+import { Button, Field, Option, Select } from '@flow/design-system'
 import type { MemoryPreferences, ProcessMemorySettings } from '@flow/shared'
 import { useOwnerGeneration } from './owner'
 
@@ -68,12 +68,12 @@ function Rules({ generation }: { generation: number }) {
     </label>
     <div className="preference-row">
       <span>По местному времени</span>
-      <select disabled={!draft.cleanup} aria-label="День уборки" value={draft.weekday} onChange={e => update({ weekday: Number(e.target.value) })}>
-        {days.map((day, i) => <option value={i + 1} key={day}>{day}</option>)}
-      </select>
-      <select disabled={!draft.cleanup} aria-label="Время уборки" value={draft.hour} onChange={e => update({ hour: Number(e.target.value) })}>
-        {hours.map(hour => <option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</option>)}
-      </select>
+      <Select disabled={!draft.cleanup} aria-label="День уборки" value={draft.weekday} onChange={next => update({ weekday: Number(next) })}>
+        {days.map((day, i) => <Option value={i + 1} key={day}>{day}</Option>)}
+      </Select>
+      <Select disabled={!draft.cleanup} aria-label="Время уборки" value={draft.hour} onChange={next => update({ hour: Number(next) })}>
+        {hours.map(hour => <Option key={hour} value={hour}>{String(hour).padStart(2, '0')}:00</Option>)}
+      </Select>
     </div>
     <div className="memory-rule-actions">
       <Button disabled={!dirty || !valid} onClick={() => void save()}>Сохранить правила</Button>

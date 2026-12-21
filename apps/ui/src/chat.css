@@ -48,7 +48,7 @@
 .chat-shell header > div, .memory-toggle { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .memory-toggle { font-size: 14px; font-weight: 500; color: var(--secondary); gap: 8px; }
 
-.chat-shell .route-choice { width: min(240px, 36vw); font-weight: 500; text-overflow: ellipsis; }
+.chat-shell .route-choice { width: min(240px, 36vw); font-weight: 500; }
 .chat-history > button { justify-content: space-between; text-align: left; white-space: normal; height: auto; padding: 12px 20px; gap: 16px; border-radius: var(--radius-medium); }
 .chat-history > button span, .chat-history > button small { overflow-wrap: anywhere; }
 .chat-history small { color: var(--muted); font-weight: 400; }
@@ -65,4 +65,4 @@
 .chat-empty:has(.chat-suggestions) { min-height: min-content; }
 .chat-content .chat-suggestions button { max-width: 100%; white-space: normal; height: auto; min-height: 44px; padding-block: 8px; }
 
-.chat-shell .project-choice { width: min(214px, 40vw); text-overflow: ellipsis; }
+.chat-shell .project-choice { width: min(214px, 40vw); }

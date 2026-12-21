@@ -6,6 +6,7 @@ import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { copyStageOne } from './support/stage-one.mjs';
 import { until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 // Limit the simulated wake-up to a single, synchronous clock sample in
 // this disposable Electron process. Do not change macOS or the renderer.
@@ -57,7 +58,7 @@ async function prepareAccount(page, migrated) {
     assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), await group.innerText());
   }
   await press('Codex и модели');
-  await page.getByRole('combobox', { name: 'Число слотов' }).selectOption('2');
+  await choose(page.getByRole('combobox', { name: 'Число слотов' }), '2');
   await until(page, async () => (await window.flow.engine.status()).slots === 2);
   await page.getByRole('link', { name: 'Чат', exact: true }).click();
   async function ask(prompt, answer) {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Card, Chip } from '@flow/design-system'
+import { Button, Card, Chip, Option, Select } from '@flow/design-system'
 import { commChannel, activityLabels, type ActivityQuery, type ActivityReport, type DayReport } from '@flow/shared'
 import { ActivityMap } from './activity-map'
 import { dateLabel, padded, today, yearStart, type Selection } from './activity-calendar'
@@ -93,9 +93,9 @@ function Breakdown({ report, group, change }: { report: ActivityReport; group: G
   const row = report.totals
   return <Card className="activity-breakdown" aria-label="Разбивка за год">
     <header><h2>Результаты</h2>
-      <select aria-label="Разбивка" value={group} onChange={event => change(event.target.value as Group)}>
-        {Object.entries(groups).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-      </select>
+      <Select aria-label="Разбивка" value={group} onChange={next => change(next as Group)}>
+        {Object.entries(groups).map(([id, name]) => <Option key={id} value={id}>{name}</Option>)}
+      </Select>
     </header>
     <div className="activity-pills">
       <Chip>MR · {row.mr}</Chip><Chip>Черновики · {row.draft}</Chip><Chip>Отправлено · {row.sent}</Chip>

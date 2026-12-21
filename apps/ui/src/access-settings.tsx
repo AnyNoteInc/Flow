@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Chip, Field } from '@flow/design-system'
+import { Button, Chip, Field, Option, Select } from '@flow/design-system'
 import {
   sourceKind, toolRole, type AccessEdit, type AccessSettings, type ComputerUseStatus, type SettingsGroup,
   type ToolPolicy, type ToolRole, type SourceKind, type SourcePreference,
@@ -23,9 +23,9 @@ function Policies({ busy, state, save }: Omit<Props, 'live'>) {
   return <>
     <h3>Доступ к инструментам</h3>
     <div className="preference-actions">
-      <select aria-label="Чьи права" value={role} onChange={e => select(e.target.value as ToolRole)}>
-        {toolRole.options.map(role => <option key={role} value={role}>{roles[role]}</option>)}
-      </select>
+      <Select aria-label="Чьи права" value={role} onChange={next => select(next as ToolRole)}>
+        {toolRole.options.map(role => <Option key={role} value={role}>{roles[role]}</Option>)}
+      </Select>
       <Field type="search" aria-label="Поиск инструмента" placeholder="Найти инструмент" value={filter}
         onChange={e => search(e.target.value)} />
     </div>
@@ -34,10 +34,10 @@ function Policies({ busy, state, save }: Omit<Props, 'live'>) {
     {rows.length ? <div className="settings-policies">
       {rows.map(item => <label key={item.name} className="preference-row">
         <span>{item.description}<small><code>{item.name}</code>{item.choices.length === 1 && ' · Ограничение роли'}</small></span>
-        <select disabled={busy || item.choices.length === 1} value={item.effective} aria-label={item.name}
-          onChange={event => save({ kind: 'tool', epoch: state.epoch, role, name: item.name, policy: event.target.value as ToolPolicy })}>
-          {item.choices.map(policy => <option key={policy} value={policy}>{policies[policy]}</option>)}
-        </select>
+        <Select disabled={busy || item.choices.length === 1} value={item.effective} aria-label={item.name}
+          onChange={next => save({ kind: 'tool', epoch: state.epoch, role, name: item.name, policy: next as ToolPolicy })}>
+          {item.choices.map(policy => <Option key={policy} value={policy}>{policies[policy]}</Option>)}
+        </Select>
       </label>)}
     </div> : <p>Нет подходящих инструментов.</p>}
   </>
@@ -63,9 +63,9 @@ function Connections({ state, busy, save, live }: Props) {
       checked={enabled} disabled={busy || !item.permitted} onChange={enabled => patch({ enabled })} />
     <label className="preference-row">
       <span>Интервал опроса<small>С учётом минимального интервала наблюдений — {item.effectiveMinutes} мин.</small></span>
-      <select aria-label={'Интервал ' + name} value={minutes} disabled={busy} onChange={event => patch({ minutes: Number(event.target.value) })}>
-        {[1, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value} мин.</option>)}
-      </select>
+      <Select aria-label={'Интервал ' + name} value={minutes} disabled={busy} onChange={next => patch({ minutes: Number(next) })}>
+        {[1, 2, 3, 4, 5].map(value => <Option key={value} value={value}>{value} мин.</Option>)}
+      </Select>
     </label>
     {!live && <Switch label="Ссылка на секрет" hint={'${secret:' + source + '} · Сохраняется только имя ссылки. Тестовый источник не читает значение.'}
       checked={useReference} disabled={busy} onChange={useReference => patch({ useReference })} />}

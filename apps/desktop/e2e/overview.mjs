@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { prepareSummary, until } from './support/workflow.mjs';
+import { choose, chosen } from './support/select.mjs';
 
 test('live overview pauses admissions, checks operator revisions and tracks two slots, decisions and cancellation', {
   timeout: 164_000,
@@ -49,7 +50,7 @@ test('live overview pauses admissions, checks operator revisions and tracks two 
     assert.deepEqual(await queue().evaluateAll(rows => rows.map(row => row.dataset.runId)), [...ids].reverse());
     const before = (await summary()).runs.find(run => run.id === ids[0]);
     await page.evaluate(id => window.flow.runs.get(id), ids[0]);
-    await tile(ids[0]).getByLabel('Приоритет').selectOption('9');
+    await choose(tile(ids[0]).getByLabel('Приоритет'), '9');
     await page.locator('.queue-lanes [aria-label="В очереди"] article:first-of-type[data-run-id="' + ids[0] + '"]').waitFor();
     await assert.rejects(page.evaluate(id => window.flow.runs.cancel(id), ids[0]));
     await assert.rejects(page.evaluate(item => window.flow.runs.control({ kind: 'cancel', runId: item.id,
@@ -60,14 +61,14 @@ test('live overview pauses admissions, checks operator revisions and tracks two 
     await tile(ids[1]).getByText('Остановить', { exact: true }).click();
     await tile(ids[1]).waitFor({ state: 'detached' });
     assert.equal((await summary()).totals.queued, 3);
-    await page.getByLabel('Фильтр по процессу').selectOption('sentry-fix');
+    await choose(page.getByLabel('Фильтр по процессу'), 'sentry-fix');
     assert.equal(await queue().count(), 0);
-    await page.getByLabel('Фильтр по процессу').selectOption('');
+    await choose(page.getByLabel('Фильтр по процессу'), '');
     await nav('Входящие');
     await nav('Обзор');
     await queue().nth(2).waitFor();
     assert.equal(await queue().count(), 3);
-    assert.equal(await tile(ids[0]).getByLabel('Приоритет').inputValue(), '9');
+    assert.equal(await chosen(tile(ids[0]).getByLabel('Приоритет')), '9');
     await page.evaluate(() => {
       const panel = document.querySelector('.queue-lanes');
       const sample = () => {

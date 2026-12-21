@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw } from './icons'
-import { Button } from '@flow/design-system'
+import { Button, Option, Select } from '@flow/design-system'
 import type { FlowApi, UpdatesStatus } from '@flow/shared'
 
 interface Props {
@@ -29,11 +29,11 @@ export function UpdateSettings({ api, save, busy }: Props) {
   return <>
     <label className="preference-row">
       <span>Канал обновлений<small>В пилотном канале новые версии появляются до проверки командой. В стабильном доступны проверенные версии.</small></span>
-      <select aria-label="Канал обновлений" disabled={busy || !info || check === 'busy'} value={info?.channel ?? 'pilot'}
-        onChange={event => save(event.target.value === 'stable' ? 'stable' : 'pilot')}>
-        <option value="pilot">Пилот</option>
-        <option value="stable">Стабильный</option>
-      </select>
+      <Select aria-label="Канал обновлений" disabled={busy || !info || check === 'busy'} value={info?.channel ?? 'pilot'}
+        onChange={next => save(next === 'stable' ? 'stable' : 'pilot')}>
+        <Option value="pilot">Пилот</Option>
+        <Option value="stable">Стабильный</Option>
+      </Select>
     </label>
     <div className="preference-row">
       <span>Поток {info?.version}

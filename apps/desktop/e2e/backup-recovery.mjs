@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
+import { chosen } from './support/select.mjs';
 
 testProfiles('recovery only after a verified close, then state reset retains Markdown but no candidate or historical usage', { timeout: 125_000 }, async launch => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-restore-'));
@@ -54,7 +55,7 @@ testProfiles('recovery only after a verified close, then state reset retains Mar
     await page.getByText(/Копия проверена/).waitFor();
     const choice = page.getByLabel('Копия настроек', { exact: true });
     await choice.waitFor();
-    assert.notEqual(await choice.inputValue(), bad);
+    assert.notEqual(await chosen(choice), bad);
     await page.evaluate(async () => {
       const { settings } = window.flow;
       await settings.set('general', { theme: 'light' });

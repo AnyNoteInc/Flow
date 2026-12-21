@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 const find = 'Найди PAY-241 через docs';
 const comment = 'Оставь учебный комментарий к PAY-241';
@@ -76,11 +77,11 @@ testProfiles('a reviewed MCP source is visible to new threads only and consent i
     await page.getByRole('button', { name: 'Права и безопасность' }).click();
     const section = page.getByRole('region', { name: 'Права внешних серверов' });
     const domain = section.getByRole('combobox', { name: 'Узел stdio/flow-search' });
-    await domain.selectOption('deny');
+    await choose(domain, 'deny');
     await section.getByText('Закрыт', { exact: true }).first().waitFor();
     await blocked();
     await page.evaluate(() => window.flow.settings.export());
-    await domain.selectOption('allow');
+    await choose(domain, 'allow');
     await section.getByText('Разрешён', { exact: true }).first().waitFor();
     await blocked();
     await start();
@@ -95,9 +96,9 @@ testProfiles('a reviewed MCP source is visible to new threads only and consent i
       return window.flow.settings.applyImport({ id, digest, generation });
     });
     assert.ok(imported.confirmed && imported.imported.includes('permissions') && !imported.refreshRequired);
-    await until(page, () => document.querySelector('select[aria-label="Узел stdio/flow-search"]')?.value === 'deny');
+    await until(page, () => document.querySelector('[aria-label="Узел stdio/flow-search"]')?.dataset.value === 'deny');
     // No call while denied. Reopening the domain must not revive the previous thread.
-    await domain.selectOption('allow');
+    await choose(domain, 'allow');
     await section.getByText('Разрешён', { exact: true }).first().waitFor();
     await blocked();
     await start();

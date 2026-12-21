@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { until } from './workflow.mjs';
+import { choose } from './select.mjs';
 
 export const button = (page,name)=>page.getByRole('button',{name,exact:true});
 export async function prepareMessage(app,channel,notice=false,update={},timeoutSeconds) {
@@ -10,7 +11,7 @@ export async function prepareMessage(app,channel,notice=false,update={},timeoutS
   const details=page.locator('.message-example');
   if (!(await details.evaluate(el=>el.open))) await details.locator('summary').click();
   const areas=await page.evaluate(()=>window.flow.comms.areas());
-  await details.locator('select').selectOption(String(areas.findIndex(area=>area.trigger.source===channel)));
+  await choose(details.locator('.flow-select'), String(areas.findIndex(area=>area.trigger.source===channel)));
   if (timeoutSeconds===undefined) await details.getByLabel('Ждать ответа').uncheck();
   else {
     await details.getByLabel('Ждать ответа').check();

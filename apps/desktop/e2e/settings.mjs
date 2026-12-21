@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch as launchDesktop } from './support/launch.mjs';
 import Database from 'better-sqlite3';
+import { choose, chosen } from './support/select.mjs';
 
 test('settings survive restart, appear immediately and are audited in a separate database', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-settings-'));
@@ -24,15 +25,15 @@ test('settings survive restart, appear immediately and are audited in a separate
     await page.getByRole('button', { name: 'Тёмная' }).click();
     await page.locator('html[data-theme=dark]').waitFor();
     await page.getByRole('searchbox').fill('срок');
-    await page.getByLabel('Срок до архивации').selectOption('14');
-    await page.getByLabel('Подробность журнала').selectOption('debug');
+    await choose(page.getByLabel('Срок до архивации'), '14');
+    await choose(page.getByLabel('Подробность журнала'), 'debug');
     await page.getByText('Сохранено на этом устройстве').waitFor();
     assert.deepEqual(await page.evaluate(() => window.flow.settings.get('data')), { logRetentionDays: 14, logLevel: 'debug', runRetentionDays: 30, workspace: 'workspace' });
     await page.getByRole('searchbox').clear();
     await page.getByRole('button', { name: 'Обновления', exact: true }).click();
     await page.getByText('Для этой сборки сервер обновлений не задан.').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Проверить обновления' }).isDisabled(), true);
-    await page.getByLabel('Канал обновлений').selectOption('stable');
+    await choose(page.getByLabel('Канал обновлений'), 'stable');
     await page.getByText('Сохранено на этом устройстве').waitFor();
     await desktop.close();
     desktop = undefined;
@@ -41,8 +42,8 @@ test('settings survive restart, appear immediately and are audited in a separate
     await page.locator('html[data-theme=dark]').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Тёмная' }).getAttribute('aria-pressed'), 'true');
     await page.getByRole('button', { name: 'Данные и журналы' }).click();
-    assert.equal(await page.getByLabel('Срок до архивации').inputValue(), '14');
-    assert.equal(await page.getByLabel('Подробность журнала').inputValue(), 'debug');
+    assert.equal(await chosen(page.getByLabel('Срок до архивации')), '14');
+    assert.equal(await chosen(page.getByLabel('Подробность журнала')), 'debug');
     const update = await page.evaluate(() => window.flow.updates.status());
     assert.equal(update.channel, 'stable');
     assert.equal(update.configured, false);

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { launch as launchDesktop, secondInstance } from './support/launch.mjs';
+import { choose } from './support/select.mjs';
 
 test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-e2e-'));
@@ -94,7 +95,7 @@ test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }
     await page.getByText('Ядро «Потока» запущено').waitFor({ timeout: 5000 });
     await page.evaluate(() => window.flow.settings.set('data', { logLevel: 'debug' }));
     await page.getByText('Настройки сохранены').waitFor({ timeout: 5000 });
-    await page.getByLabel('Уровень события').selectOption('warn');
+    await choose(page.getByLabel('Уровень события'), 'warn');
     await page.getByText('Файлы настроек изменились').waitFor({ timeout: 5000 });
     await page.getByRole('searchbox', { name: 'Поиск по журналу' }).fill('config.changed');
     await page.getByText('core · config.changed').waitFor({ timeout: 5000 });

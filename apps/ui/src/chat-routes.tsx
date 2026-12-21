@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Chip } from '@flow/design-system'
+import { Button, Chip, Option, OptionGroup, Select } from '@flow/design-system'
 import type { RepositoryRegistry, ChatRoute, ChatRouteOption, ChatMessage, Citation, Conversation, HistoryItem, RunDetail, SourceExcerpt } from '@flow/shared'
 import { WorkflowLinks } from './workflow-links'
 import { names, states } from './run-labels'
@@ -58,9 +58,8 @@ export function RouteSelect({ route, disabled, choose, generation, live = false 
   }
   const expired = choice && (!projects.some(repo => repo.item.id === choice.id && choice.revision === repo.item.revision &&
     repo.availability === 'available') || sources?.data.workspace !== choice.workspace)
-  return <><select className="flow-field route-choice" aria-label="Маршрут чата" value={current} disabled={disabled}
-    onChange={event => {
-      const value = event.target.value
+  return <><Select className="flow-field route-choice" aria-label="Маршрут чата" value={current} disabled={disabled}
+    onChange={value => {
       if (value === 'question' && sources && !sources.legacy && available) select(available.item.id)
       else if (value === 'personal' || value === 'design' || value === 'question' || value === 'watch') choose({ kind: value })
       else {
@@ -68,21 +67,21 @@ export function RouteSelect({ route, disabled, choose, generation, live = false 
         if (target) choose({ kind: 'process', id: target.id, version: target.version })
       }
     }}>
-    {Object.entries(choices).filter(([value]) => !live || liveKinds.has(value)).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+    {Object.entries(choices).filter(([value]) => !live || liveKinds.has(value)).map(([value, name]) => <Option key={value} value={value}>{name}</Option>)}
     {route.kind === 'process' && !targets?.some(t => routeId(t) === current) &&
-      <option disabled value={current}>{label(route)} · {targets ? 'Недоступен' : 'Проверяем…'}</option>}
-    {!!targets?.length && <optgroup label="Запустить процесс">{targets.map(t =>
-      <option key={routeId(t)} value={routeId(t)}>{t.name} · версия {t.version.revision}</option>)}</optgroup>}
-  </select>
-  {route.kind === 'question' && <select className="flow-field project-choice" aria-label="Репозиторий"
+      <Option disabled value={current}>{label(route)} · {targets ? 'Недоступен' : 'Проверяем…'}</Option>}
+    {!!targets?.length && <OptionGroup label="Запустить процесс">{targets.map(t =>
+      <Option key={routeId(t)} value={routeId(t)}>{t.name} · версия {t.version.revision}</Option>)}</OptionGroup>}
+  </Select>
+  {route.kind === 'question' && <Select className="flow-field project-choice" aria-label="Репозиторий"
     disabled={!sources || disabled} value={expired ? 'expired' : choice?.id ?? 'billing-api'}
-    onChange={event => select(event.target.value)}>
-    {expired && <option disabled value="expired">{choice.id} · Выберите версию</option>}
-    <option disabled={!sources?.legacy} value="billing-api">billing-api · main</option>
-    {projects.map(({ item, availability }) => <option key={item.id} value={item.id} disabled={availability !== 'available'}>
+    onChange={select}>
+    {expired && <Option disabled value="expired">{choice.id} · Выберите версию</Option>}
+    <Option disabled={!sources?.legacy} value="billing-api">billing-api · main</Option>
+    {projects.map(({ item, availability }) => <Option key={item.id} value={item.id} disabled={availability !== 'available'}>
       {item.id} · {availability === 'available' ? item.defaultBranch : availability === 'internal' ? 'Код не покидает периметр' : 'Недоступен'}
-    </option>)}
-  </select>}</>
+    </Option>)}
+  </Select>}</>
 }
 
 function CitationView({ generation, citation, archive, commit }: {

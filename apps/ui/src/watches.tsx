@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Card, Chip } from '@flow/design-system'
+import { Button, Card, Chip, Option, Select } from '@flow/design-system'
 import type { SourceExample, WatchView } from '@flow/shared'
 import { MessagesSquare,Eye, GitBranch, Activity, CheckCircle2, SquarePen, Science, Clock } from './icons'
 import { actionLabels, watchCreators, watchDate, watchLabels, watchSources, type WatchData } from './watch-data'
@@ -48,14 +48,14 @@ export function Watches({ data, selected, conversations, live = false }: { live?
   return <section className="watches">
     <header className="watch-toolbar">
       <div>
-        <select className="flow-field" aria-label="Источник наблюдения" value={source} onChange={e => setSource(e.target.value)}>
-          <option value="">Все источники</option>
-          {Object.entries(watchSources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>
-        <select className="flow-field" aria-label="Кто поставил" value={creator} onChange={e => setCreator(e.target.value)}>
-          <option value="">Все авторы</option>
-          {Object.entries(watchCreators).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>
+        <Select className="flow-field" aria-label="Источник наблюдения" value={source} onChange={next => setSource(next)}>
+          <Option value="">Все источники</Option>
+          {Object.entries(watchSources).map(([key, label]) => <Option key={key} value={key}>{label}</Option>)}
+        </Select>
+        <Select className="flow-field" aria-label="Кто поставил" value={creator} onChange={next => setCreator(next)}>
+          <Option value="">Все авторы</Option>
+          {Object.entries(watchCreators).map(([key, label]) => <Option key={key} value={key}>{label}</Option>)}
+        </Select>
         <Button variant={activeOnly ? 'tonal' : 'text'} aria-pressed={activeOnly} onClick={() => setActive(!activeOnly)}>
           Только активные · {count}</Button>
       </div>

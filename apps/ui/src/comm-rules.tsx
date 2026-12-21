@@ -1,5 +1,5 @@
 import { useId, useState } from 'react'
-import { Button } from '@flow/design-system'
+import { Button, Option, Select } from '@flow/design-system'
 import { commRules, type CommRules, type CommSchedule, type CommView } from '@flow/shared'
 import { Bot } from './icons'
 import { channelNames, commHref, type CommData } from './comm-data'
@@ -35,9 +35,9 @@ function RuleForm({ generation, schedule, live }: { generation: number, schedule
       <div>
         <p>Правила применятся к новым сообщениям. Ручной разбор имеет приоритет.</p>
         <label>{live ? 'Не отправлять в Codex' : 'Разбирать клиентов вручную'}
-          <select value={rules.review} onChange={e => patch({ review:e.target.value as CommRules['review'] })}>
-            {Object.entries(scopes).filter(([key]) => key !== 'mattermost' || !live).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
-          </select>
+          <Select value={rules.review} onChange={next => patch({ review:next as CommRules['review'] })}>
+            {Object.entries(scopes).filter(([key]) => key !== 'mattermost' || !live).map(([key,label]) => <Option key={key} value={key}>{label}</Option>)}
+          </Select>
         </label>
         <label><input type="checkbox" checked={rules.draftStatus} onChange={e => patch({ draftStatus:e.target.checked })}/>
           {live ? 'Предлагать черновики ответов' : 'Предлагать ответ о статусе'}</label>

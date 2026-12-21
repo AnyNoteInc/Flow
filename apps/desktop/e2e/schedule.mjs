@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
+import { choose } from './support/select.mjs';
 
 test('a schedule appears only after approval, pauses across restarts and disappears on deactivation', { timeout: 165_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-schedule-'));
@@ -28,7 +29,7 @@ test('a schedule appears only after approval, pauses across restarts and disappe
     await page.getByText(/Нет подходящих дат/).waitFor();
     assert.equal(await button('Сохранить привязку').isDisabled(), true);
     await page.getByLabel('Выражение cron').fill('0 9 * * 1-5');
-    await page.getByLabel('Часовой пояс').selectOption('Europe/Moscow');
+    await choose(page.getByLabel('Часовой пояс'), 'Europe/Moscow');
     await page.locator('.trigger-next span').nth(2).waitFor();
     assert.equal(await page.locator('.trigger-next span').count(), 3);
     await button('Сохранить привязку').click();

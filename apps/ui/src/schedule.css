@@ -4,7 +4,7 @@
 .schedule-page > header, .schedule-page > header > *, .schedule-create header, .schedule-page footer, .trigger-form footer, .trigger-next,
 .trigger-form .trigger-catch { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .schedule-page > header { justify-content: space-between; }
-.schedule-create header select { flex: 1 1 190px; min-width: 0; max-width: 100%; }
+.schedule-create header .flow-select { flex: 1 1 190px; }
 .schedule-page p, .schedule-page small, .trigger-form p { color: var(--secondary); font: var(--body-medium); }
 .schedule-page [role=alert], .trigger-form [role=alert] { color: var(--error); }
 .schedule-view { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(255px, 31%); align-items: start; }

@@ -1,6 +1,6 @@
 import { Remember } from './memory-review'
 import { useEffect, useState } from 'react'
-import { Button, Card, Chip, Field } from '@flow/design-system'
+import { Button, Card, Chip, Field, Option, OptionGroup, Select } from '@flow/design-system'
 import type { LogLine, LogSource, WorkflowSummary } from '@flow/shared'
 import { Activity, ArrowRight, Download, Search, Tune } from './icons'
 import { logKey, observeLog, type LogPage } from './log-feed'
@@ -20,18 +20,18 @@ function dateTime(ts: string) {
   return new Date(ts).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'medium' })
 }
 
-function JournalOptions({ entries, selected }: { entries: LogSource[]; selected: string }) {
+function journalOptions(entries: LogSource[], selected: string) {
   return <>
-    <option value="current">Текущий сеанс</option>
-    <option value="all">Все сеансы</option>
+    <Option value="current">Текущий сеанс</Option>
+    <Option value="all">Все сеансы</Option>
     {Object.entries(groups).map(([kind, title]) => {
       const items = entries.filter(item => item.kind === kind)
         .filter((item, i) => kind !== 'session' || i !== 0 || selected === 'session:' + item.id)
-      return items.length > 0 && <optgroup key={kind} label={title}>
-        {items.map(item => <option key={item.id} value={kind + ':' + item.id}>
+      return items.length > 0 && <OptionGroup key={kind} label={title}>
+        {items.map(item => <Option key={item.id} value={kind + ':' + item.id}>
           {item.archived && 'Архив · '}{kind === 'process' ? item.id : (item.updatedAt ? dateTime(item.updatedAt) + ' · ' : '') + item.id.slice(0, 8)}
-        </option>)}
-      </optgroup>
+        </Option>)}
+      </OptionGroup>
     })}
   </>
 }
@@ -141,15 +141,15 @@ export function Logs({ run, thread, finished, session, sequence }: {
       </div>
       {seq !== undefined && <Button variant="text" onClick={() => setSeq(undefined)}>Все события этого сеанса</Button>}
       <div className="log-filters">
-        {!run && <select aria-label="Журнал" value={selected} onChange={event => { choose(event.target.value); setSeq(undefined); setLimit(300) }}>
-          <JournalOptions entries={page.sources} selected={selected} />
-        </select>}
-        <select aria-label="Уровень события" value={level} onChange={event => {
-          setLevel(event.target.value as LogLine['level'] | ''); setLimit(300)
+        {!run && <Select aria-label="Журнал" value={selected} onChange={next => { choose(next); setSeq(undefined); setLimit(300) }}>
+          {journalOptions(page.sources, selected)}
+        </Select>}
+        <Select aria-label="Уровень события" value={level} onChange={next => {
+          setLevel(next as LogLine['level'] | ''); setLimit(300)
         }}>
-          <option value="">Все уровни</option>
-          {Object.entries(levels).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
-        </select>
+          <Option value="">Все уровни</Option>
+          {Object.entries(levels).map(([key, value]) => <Option key={key} value={key}>{value}</Option>)}
+        </Select>
         <label>
           <Search size={18} aria-hidden />
           <Field type="search" aria-label="Поиск по журналу" placeholder="Поиск по журналу" value={search} maxLength={512}
@@ -160,16 +160,16 @@ export function Logs({ run, thread, finished, session, sequence }: {
         </Button>
       </div>
       {expanded && <div className="log-filters">
-        <select aria-label="Источник события" value={emitter} onChange={event => { setEmitter(event.target.value); setLimit(300) }}>
-          <option value="">Все источники</option>
-          {Object.entries(emitters).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
-        </select>
-        {!run && <select aria-label="Процесс" value={workflowId} onChange={event => { setWorkflow(event.target.value); setLimit(300) }}>
-          <option value="">Все процессы</option>
-          {workflows.map(item => <option value={item.id} key={item.id}>{item.name} · {item.id}</option>)}
-          {!workflows.some(item => item.id === 'sentry-fix') && <option value="sentry-fix">Разбор ошибок</option>}
-          <option value="engine-check">Проверка движка</option>
-        </select>}
+        <Select aria-label="Источник события" value={emitter} onChange={next => { setEmitter(next); setLimit(300) }}>
+          <Option value="">Все источники</Option>
+          {Object.entries(emitters).map(([key, value]) => <Option key={key} value={key}>{value}</Option>)}
+        </Select>
+        {!run && <Select aria-label="Процесс" value={workflowId} onChange={next => { setWorkflow(next); setLimit(300) }}>
+          <Option value="">Все процессы</Option>
+          {workflows.map(item => <Option value={item.id} key={item.id}>{item.name} · {item.id}</Option>)}
+          {!workflows.some(item => item.id === 'sentry-fix') && <Option value="sentry-fix">Разбор ошибок</Option>}
+          <Option value="engine-check">Проверка движка</Option>
+        </Select>}
         <Field aria-label="Репозиторий" placeholder="Репозиторий" value={repo} maxLength={256}
           onChange={event => { setRepo(event.target.value); setLimit(300) }} />
         <Button variant="text" onClick={resetFilters}>Сбросить</Button>

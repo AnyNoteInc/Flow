@@ -5,7 +5,8 @@
 .comm-rules summary { font: var(--label-large); cursor: pointer; padding: 8px; color: var(--accent-text); }
 .comm-rules > div p { font: var(--body-small); margin-top: -6px; }
 .comm-rules details > div { padding: 8px; }
-.comm-rules select, .comm-rules input:not([type=checkbox]), .comm-later input {
+.comm-rules .flow-select { width: 100%; }
+.comm-rules input:not([type=checkbox]), .comm-later input {
   background: var(--surface); color: var(--text); font: var(--body-medium); height: 42px;
   width: 100%; min-width: 0; padding-inline: 10px; border: 1px solid var(--border); border-radius: 10px;
 }

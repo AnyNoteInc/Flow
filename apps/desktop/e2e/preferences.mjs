@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { prepareSummary, until } from './support/workflow.mjs';
+import { choose, open as openList } from './support/select.mjs';
 
 test('15 settings groups expose scoped sources, conflicts and applied preferences across restarts', { timeout: 100_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-prefs-'));
@@ -31,13 +32,15 @@ test('15 settings groups expose scoped sources, conflicts and applied preference
       assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth), label);
     }
     await button('Общие').click();
-    await setting('Язык').selectOption('system');
+    await choose(setting('Язык'), 'system');
     await page.locator('html[data-language=system]').waitFor();
-    await setting('Боковое меню').selectOption('compact');
+    await choose(setting('Боковое меню'), 'compact');
     await page.locator('.rail[data-compact=true]').waitFor();
-    assert.equal(await setting('Быстрый переход').locator('[value=I]').isDisabled(), true);
+    const taken = (await openList(setting('Быстрый переход'))).and(page.locator('[data-value=I]'));
+    assert.equal(await taken.getAttribute('aria-disabled'), 'true');
+    await page.keyboard.press('Escape');
     await assert.rejects(page.evaluate(() => window.flow.settings.set('general', { shortcuts: { jump: 'I', inbox: 'I' } })), /INVALID_REQUEST/);
-    await setting('Быстрый переход').selectOption('J');
+    await choose(setting('Быстрый переход'), 'J');
     await saved();
     await page.keyboard.press('Control+j');
     await page.getByRole('dialog', { name: 'Быстрый переход' }).waitFor();
@@ -62,12 +65,12 @@ test('15 settings groups expose scoped sources, conflicts and applied preference
     await assert.rejects(page.evaluate(() => window.flow.config.openArea('../state')), /INVALID_REQUEST/);
     await assert.rejects(page.evaluate(() => window.flow.settings.exportGroup('general', '/tmp')), /INVALID_REQUEST/);
     await button('Codex и модели').click();
-    await setting('Модель по умолчанию').selectOption('detailed');
+    await choose(setting('Модель по умолчанию'), 'detailed');
     await saved();
-    await setting('Усилие рассуждения').selectOption('high');
+    await choose(setting('Усилие рассуждения'), 'high');
     await saved();
     await page.getByRole('searchbox').fill('инструкции');
-    await setting('Инструкция роли').selectOption('brief');
+    await choose(setting('Инструкция роли'), 'brief');
     await saved();
     await page.getByText('AGENTS.md', { exact: true }).waitFor();
     await page.keyboard.press('Control+i');

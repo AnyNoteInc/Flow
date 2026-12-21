@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Chip, Field } from '@flow/design-system'
+import { Button, Chip, Field, Option, Select } from '@flow/design-system'
 import type { ProfileAction, ProfileCard, ProfileRow, RequestResult } from '@flow/shared'
 import { useOwnerGeneration } from './owner'
 import { originNames, useProjectFilter } from './team-settings'
@@ -104,12 +104,12 @@ function Browser({ generation, project }: { generation: number; project?: string
   }
   return <section className="repository-list profile-editor" aria-label="Профили и скиллы">
     <div className="preference-actions">
-      <select aria-label="Профиль или скилл" disabled={busy || !!draft} value={row ? identity(row) : ''}
-        onChange={e => { fail(''); notify(''); show(undefined); choose(e.target.value) }}>
-        {list?.rows.map(entry => <option value={identity(entry)} key={entry.path}>
+      <Select aria-label="Профиль или скилл" disabled={busy || !!draft} value={row ? identity(row) : ''}
+        onChange={next => { fail(''); notify(''); show(undefined); choose(next) }}>
+        {list?.rows.map(entry => <Option value={identity(entry)} key={entry.path}>
           {types[entry.kind]} · {entry.name} · {labels[entry.status]}
-        </option>)}
-      </select>
+        </Option>)}
+      </Select>
       {!project && !draft && <><Button disabled={busy} onClick={() => create('profile')}>Новый профиль</Button>
         <Button disabled={busy} onClick={() => create('skill')}>Новый скилл</Button></>}
     </div>

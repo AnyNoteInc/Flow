@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, realpath, readFile, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testProfiles } from './support/stage-three.mjs';
+import { choose } from './support/select.mjs';
 
 testProfiles('rejects edited templates, recovers the approved graph without a restart and preserves waiting decisions', {
   timeout: 125_000,
@@ -69,12 +70,12 @@ testProfiles('rejects edited templates, recovers the approved graph without a re
     assert.equal((await page.evaluate(() => window.flow.runs.list())).length, 1);
     await page.getByRole('link', { name: 'Настройки', exact: true }).click();
     await page.getByRole('button', { name: 'Codex и модели' }).click();
-    await page.getByRole('combobox', { name: 'Число слотов' }).selectOption('2');
+    await choose(page.getByRole('combobox', { name: 'Число слотов' }), '2');
     await page.getByText('Сохранено на этом устройстве', { exact: true }).waitFor();
     assert.equal((await page.evaluate(() => window.flow.settings.get('codex'))).slots, 2);
     assert.equal((await page.evaluate(() => window.flow.engine.status())).slots, 2);
     await assert.rejects(page.evaluate(() => window.flow.settings.set('codex', { slots: 1000000 })), /INVALID_REQUEST/);
-    await page.getByRole('combobox', { name: 'Число слотов' }).selectOption('1');
+    await choose(page.getByRole('combobox', { name: 'Число слотов' }), '1');
     await page.getByText('Сохранено на этом устройстве', { exact: true }).waitFor();
     assert.equal((await page.evaluate(() => window.flow.engine.status())).slots, 1);
 
