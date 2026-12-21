@@ -31,7 +31,9 @@ function required(name) {
   return process.env[name];
 }
 
-export async function installerConfig(stage, { qa, signed, updates, localElectron, mac, windows }) {
+const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export async function installerConfig(stage, { qa, signed, updates, localElectron, mac, windows, n8n = [] }) {
   const config = parse(await readFile('electron-builder.yml', 'utf8'));
   // Dependencies are already bundled and native bindings staged for each CPU.
   // Returning false also prevents a workspace-wide node_modules fallback.
@@ -50,11 +52,13 @@ export async function installerConfig(stage, { qa, signed, updates, localElectro
     // Playwright needs its inspector only in the separate, replay-only test package.
     config.electronFuses.enableNodeCliInspectArguments = true;
   }
-  if (signed && !updates) throw new Error('A signed release requires FLOW_UPDATES_BASE_URL');
   config.publish = updates ? [{ provider: 'generic', url: updates + 'pilot/' }] : null;
   if (mac) {
     config.mac.notarize = signed;
     config.dmg.sign = signed === true;
+    // The signer takes any binary file, an image too, for code. In the n8n tree only these files are code;
+    // the rest is covered by the seal of the app.
+    if (n8n.length) config.mac.signIgnore = ['/Contents/Resources/n8n/(?!(?:' + n8n.map(escaped).join('|') + ')$)'];
     config.mac.entitlements = resolve(config.mac.entitlements);
     config.mac.entitlementsInherit = resolve(config.mac.entitlementsInherit);
     if (signed) {

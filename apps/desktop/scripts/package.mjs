@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { installN8n, nativeFiles } from './n8n.mjs';
 import { installerConfig, pinnedElectron, prepareIcon, updateBase } from './installer.mjs';
 import { verifyBundle, checksums, verifyMacImages, verifyPublisher, verifyWindowsSignature } from './verify-release.mjs';
 
@@ -39,12 +40,16 @@ async function run(args, env = process.env) {
 }
 
 const marker = join(stage, 'prepared.json');
+const bundled = [];
 const components = qa ? '' : updateBase(process.env.FLOW_COMPONENTS_BASE_URL);
 const digests = components ? JSON.parse(process.env.FLOW_N8N_DIGESTS || '{}') : {};
-if (signed && (!components || architectures.some(arch => !/^[a-f0-9]{64}$/.test(digests[process.platform + '-' + arch])))) {
-  throw new Error('Signed releases require a pinned n8n archive for each architecture');
+// The folder with the packed n8n of every architecture. Then n8n ships inside the app: see n8n.mjs.
+const archives = mac && !qa ? process.env.FLOW_N8N_ARCHIVES || '' : '';
+if (archives && components) throw new Error('Choose one source of n8n: FLOW_N8N_ARCHIVES or FLOW_COMPONENTS_BASE_URL');
+if (signed && !archives && (!components || architectures.some(arch => !/^[a-f0-9]{64}$/.test(digests[process.platform + '-' + arch])))) {
+  throw new Error('Signed releases require n8n for each architecture: inside the app or as a pinned archive');
 }
-const settings = { version, platform: process.platform, architectures, updates, components, digests };
+const settings = { version, platform: process.platform, architectures, updates, components, digests, bundledN8n: !!archives };
 if (!prepared) {
   const [{ bundle }, { installKeyring }, { installSqlite }, { installTdlib }] = await Promise.all([
     import('./bundle.mjs'), import('./keyring.mjs'), import('./sqlite.mjs'), import('./tdlib.mjs'),
@@ -69,6 +74,7 @@ if (!prepared) {
         await run(['scripts/fetch-codex.mjs', '--arch=' + arch]);
         await cp(join('vendor', arch === process.arch ? 'codex' : 'codex-' + arch), join(resources, 'codex'), { recursive: true });
       })(),
+      archives && installN8n(archives, join(resources, 'n8n'), arch, JSON.parse(await readFile('../../versions.json', 'utf8'))),
     ]);
   }
   await prepareIcon(stage);
@@ -83,7 +89,12 @@ if (!prepared) {
     throw new Error('Prepared inputs changed before signing');
   }
 }
-const config = await installerConfig(stage, { qa, mac, windows, signed, updates, localElectron: architectures.length === 1 });
+if (archives) {
+  // The two trees differ in the names of their binaries, so the list for signing holds both.
+  const lists = await Promise.all(architectures.map(arch => nativeFiles(join(stage, 'resources', arch, 'n8n'))));
+  bundled.push(...new Set(lists.flat()));
+}
+const config = await installerConfig(stage, { n8n: bundled, qa, mac, windows, signed, updates, localElectron: architectures.length === 1 });
 const packages = [];
 config.afterPack = async context => {
   packages.push({ path: context.appOutDir, arch: Arch[context.arch] });
@@ -93,12 +104,12 @@ const outputs = await build({ targets, config, publish: 'never' });
 if (packages.length !== architectures.length) throw new Error('Not all packages were created');
 const records = [];
 for (const item of packages) {
-  const record = await verifyBundle(item.path, item.arch, qa);
+  const record = await verifyBundle(item.path, item.arch, qa, bundled.length > 0);
   records.push(record);
   if (signed) await verifyPublisher(record);
 }
 const images = signed && mac && !dir ? verifyMacImages(outputs, architectures) : [];
-await writeFile(join(stage, 'verified.json'), JSON.stringify({ packages, qa, signed, dir, images }, null, 2));
+await writeFile(join(stage, 'verified.json'), JSON.stringify({ packages, qa, signed, dir, images, bundledN8n: bundled.length > 0 }, null, 2));
 if (qa) {
   const testEnvironment = { ...process.env, FLOW_E2E_BINARY: records[0].binary };
   delete testEnvironment.FLOW_E2E_ASAR;

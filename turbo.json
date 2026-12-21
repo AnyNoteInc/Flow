@@ -66,6 +66,7 @@
         "ELECTRON_CACHE",
         "ELECTRON_BUILDER_CACHE",
         "FLOW_COMPONENTS_BASE_URL",
+        "FLOW_N8N_ARCHIVES",
         "FLOW_N8N_DIGESTS",
         "FLOW_QA_ENGINE",
         "GITHUB_REF_TYPE",

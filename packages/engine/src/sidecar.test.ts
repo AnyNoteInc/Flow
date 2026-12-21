@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { extensionFiles, validateExtensions } from './extensions.js';
 import { identity, N8nApi } from './api.js';
-import { componentLocation, nodeExecutable, obtainComponent, platformId, safeArchiveEntry } from './component.js';
+import { bundledComponent, componentLocation, nodeExecutable, obtainComponent, platformId, safeArchiveEntry } from './component.js';
 import { n8nEnvironment, startSidecar } from './sidecar.js';
 
 const version = '1.0.0';
@@ -106,6 +106,28 @@ describe('n8n boundaries', () => {
         expect((await readdir(root)).some(name => name.startsWith('runtime-'))).toBe(false);
       }
       expect(request).not.toHaveBeenCalled();
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it('uses the n8n inside the app only when it is the pinned one for this computer', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'flow-bundled-'));
+    const expected = { version, nodeMajor: version.split('.')[0]!, launcher: 'launcher' };
+    try {
+      const folder = join(root, 'n8n');
+      expect(await bundledComponent(folder, expected)).toBeUndefined();
+      await mkdir(folder);
+      await expect(bundledComponent(folder, expected)).rejects.toThrow();
+      const info = { platform: platformId, n8n: version, node: version };
+      for (const wrong of [{ platform: 'darwin-other' }, { n8n: '0.0.1' }, { node: '0.0.1' }]) {
+        await writeFile(join(folder, 'component.json'), JSON.stringify({ ...info, ...wrong }));
+        await expect(bundledComponent(folder, expected)).rejects.toThrow('Unexpected n8n component');
+      }
+      await writeFile(join(folder, 'component.json'), JSON.stringify(info));
+      expect(await bundledComponent(folder, expected)).toEqual({
+        ...expected, node: join(folder, nodeExecutable), cli: join(folder, 'node_modules/n8n/bin/n8n'), extensions: join(folder, 'extensions'),
+      });
+      await symlink(folder, join(root, 'link'), 'junction');
+      await expect(bundledComponent(join(root, 'link'), expected)).rejects.toThrow('Unexpected n8n component');
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 

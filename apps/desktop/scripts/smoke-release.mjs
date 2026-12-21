@@ -17,6 +17,11 @@ await verifyMacRuntime(app);
 try { verifyMacSignature(app); } catch (cause) {
   throw new Error('A Developer ID signature is required to launch the hardened release. Use e2e for local checks.', { cause });
 }
+// The bundled Node loads the native modules of n8n only when all of them carry the signature of this app.
+const n8n = join(app, 'Contents/Resources/n8n');
+if (await access(n8n).then(() => true, () => false)) {
+  execFileSync(join(n8n, 'node'), ['-e', "require('sqlite3'); require('isolated-vm')"], { cwd: n8n, stdio: 'inherit', timeout: 60_000 });
+}
 const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-app-test-'));
 const logs = join(home, 'logs/sessions');
 const env = { ...process.env, FLOW_HOME: home };

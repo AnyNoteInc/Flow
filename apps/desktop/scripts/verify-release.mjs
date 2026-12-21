@@ -7,6 +7,7 @@ import { basename, join, resolve } from 'node:path';
 import { extractFile, listPackage } from '@electron/asar';
 import { FuseState, FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
 import { parse } from 'yaml';
+import { nativeFiles } from './n8n.mjs';
 
 export function checkMacRuntime(entitlements, info, name) {
   assert.deepEqual(entitlements, { 'com.apple.security.cs.allow-jit': true },
@@ -35,7 +36,7 @@ export async function verifyMacRuntime(bundle) {
   }
 }
 
-export async function verifyBundle(path, arch, qa) {
+export async function verifyBundle(path, arch, qa, bundledN8n = false) {
   const mac = process.platform === 'darwin';
   const bundle = mac ? join(path, (await readdir(path)).find(name => name.endsWith('.app'))) : path;
   const binary = mac ? join(bundle, 'Contents/MacOS', (await readdir(join(bundle, 'Contents/MacOS')))[0]) :
@@ -56,6 +57,13 @@ export async function verifyBundle(path, arch, qa) {
   assert.ok(!files.some(file => /(^|\/)(node_modules|\.env|auth\.json|\.flow-dev|\.git)(\/|$)|\.(db|log|jsonl)$/.test(file)));
   const native = ['keyring.node', 'better_sqlite3.node', ...(mac ? ['tdl.node', 'libtdjson.dylib'] : [])].map(name => join(resources, 'native', name));
   if (!qa) native.push(join(resources, 'codex/bin', process.platform === 'win32' ? 'codex.exe' : 'codex'));
+  if (bundledN8n) {
+    const tree = join(resources, 'n8n'), component = JSON.parse(await readFile(join(tree, 'component.json'), 'utf8'));
+    assert.equal(component.platform, 'darwin-' + arch, 'The n8n of another processor');
+    const code = await nativeFiles(tree);
+    for (const file of ['node', 'node_modules/sqlite3/build/Release/node_sqlite3.node']) assert.ok(code.includes(file), 'Missing ' + file);
+    native.push(...code.map(file => join(tree, file)));
+  } else await assert.rejects(stat(join(resources, 'n8n')), 'Unexpected n8n in the package');
   for (const file of [binary, ...native]) {
     assert.ok((await stat(file)).isFile(), 'Missing ' + basename(file));
     if (mac) execFileSync('/usr/bin/lipo', ['-verify_arch', arch === 'x64' ? 'x86_64' : arch, file]);
@@ -110,9 +118,9 @@ export async function checksums(folder, outputs, architectures, updates) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const { packages, qa, signed, dir, images = [] } = JSON.parse(await readFile('.turbo/distributable/verified.json', 'utf8'));
+  const { packages, qa, signed, dir, images = [], bundledN8n = false } = JSON.parse(await readFile('.turbo/distributable/verified.json', 'utf8'));
   for (const item of packages) {
-    const record = await verifyBundle(item.path, item.arch, qa);
+    const record = await verifyBundle(item.path, item.arch, qa, bundledN8n);
     if (signed) await verifyPublisher(record);
   }
   if (signed && !dir && process.platform === 'darwin') verifyMacImages(images, packages.map(item => item.arch));
@@ -139,6 +147,8 @@ export async function verifyPublisher({ binary, resources }) {
   if (process.platform !== 'darwin') return;
   const app = resolve(resources, '../..');
   for (const path of await macApps(app)) verifyMacSignature(path);
+  const tree = join(resources, 'n8n');
+  if (await stat(tree).catch(() => undefined)) for (const file of await nativeFiles(tree)) verifyMacSignature(join(tree, file));
   execFileSync('/usr/bin/xcrun', ['stapler', 'validate', app], { timeout: 120_000 });
 }
 

@@ -34,7 +34,7 @@ it.skipIf(process.platform !== 'darwin' || !existsSync(codex))('finds the build 
     expect(result.output).not.toMatch(/note-of-billing|shell_environment_policy/);
     expect(readFileSync(join(own, 'note'), 'utf8')).toBe('note-of-checkout');
   } finally { await config.close(); }
-});
+}, 40_000); // It starts the real Codex binary: a busy computer takes longer than the usual 5 s.
 
 it.skipIf(process.platform === 'win32')('gives setup a temporary folder of its own and leaves nothing running behind', async () => {
   const cwd = join(folder, 'tree'), pid = join(folder, 'pid');

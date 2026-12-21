@@ -38,7 +38,7 @@ const vault = {
   },
 };
 const runtime = {
-  version: N8N_VERSION, launcher: LAUNCHER, node: process.execPath,
+  version: N8N_VERSION, launcher: LAUNCHER, node: NODE_PATH,
   cli: CLI_PATH, nodeMajor: NODE_MAJOR.split(".")[0], extensions: EXTENSION_PATH,
 };
 const phases = [];

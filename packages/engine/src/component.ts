@@ -45,6 +45,29 @@ async function verify(file: string, expected: string, signal: AbortSignal) {
   } catch { return false; }
 }
 
+type Expected = Pick<ComponentOptions, 'version' | 'nodeMajor' | 'launcher'>;
+async function runtimeIn(folder: string, { version, nodeMajor, launcher }: Expected): Promise<Runtime> {
+  const info = JSON.parse(await readFile(join(folder, 'component.json'), 'utf8'));
+  if (info.n8n !== version || info.platform !== platformId || info.node.split('.')[0] !== nodeMajor) {
+    throw new Error('Unexpected n8n component');
+  }
+  return {
+    node: join(folder, nodeExecutable), cli: join(folder, 'node_modules/n8n/bin/n8n'),
+    launcher, version, nodeMajor, extensions: join(folder, 'extensions'),
+  };
+}
+
+/** The n8n inside the app, covered by its signature. Undefined when this build ships without one. */
+export async function bundledComponent(folder: string, expected: Expected) {
+  const info = await lstat(folder).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  });
+  if (!info) return;
+  if (!info.isDirectory()) throw new Error('Unexpected n8n component');
+  return runtimeIn(folder, expected);
+}
+
 // The digest and HTTPS origin come from the app build. Cached executables are not trusted.
 export async function obtainComponent(options: ComponentOptions) {
   const { root, directoryUrl, version, nodeMajor, sha256, launcher, signal } = options;
@@ -92,15 +115,7 @@ export async function obtainComponent(options: ComponentOptions) {
     });
     signal.throwIfAborted();
     if (invalid || digest.digest('hex') !== sha256) throw new Error('Invalid component archive');
-    const info = JSON.parse(await readFile(join(folder, 'component.json'), 'utf8'));
-    if (info.n8n !== version || info.platform !== platformId || info.node.split('.')[0] !== nodeMajor) {
-      throw new Error('Unexpected n8n component');
-    }
-    const runtime: Runtime = {
-      node: join(folder, nodeExecutable), cli: join(folder, 'node_modules/n8n/bin/n8n'),
-      launcher, version, nodeMajor, extensions: join(folder, 'extensions'),
-    };
-    return { runtime, dispose };
+    return { runtime: await runtimeIn(folder, { version, nodeMajor, launcher }), dispose };
   } catch (error) {
     await dispose();
     throw error;

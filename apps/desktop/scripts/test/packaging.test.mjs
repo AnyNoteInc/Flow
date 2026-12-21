@@ -32,9 +32,17 @@ test('a release has the locked Electron settings and no automatic signing or pub
     assert.equal(config.win.target, 'nsis');
     assert.equal(config.linux.target, 'AppImage');
     assert.equal(await config.beforeBuild(), false);
-    await assert.rejects(installerConfig(stage, { qa: false, signed: true, mac: true }), /FLOW_UPDATES_BASE_URL/);
-    await assert.rejects(installerConfig(stage, { qa: false, signed: true, mac: true,
-      updates: 'https://update.example.org/flow/' }), /CSC_LINK/);
+    // The pilot has no update server: a signed build without one simply never asks for updates.
+    for (const updates of ['', 'https://update.example.org/flow/']) {
+      await assert.rejects(installerConfig(stage, { qa: false, signed: true, mac: true, updates }), /CSC_LINK/);
+    }
+    assert.equal(config.mac.signIgnore, undefined);
+    const { mac: { signIgnore: [ignored] } } = await installerConfig(stage, { qa: false, signed: false, updates: '', mac: true,
+      n8n: ['node', 'node_modules/a+b/x.node'] });
+    const inside = '/x/Поток.app/Contents/Resources/n8n/';
+    for (const [file, skip] of [['node', false], ['node_modules/a+b/x.node', false], ['node_modules/a+b/x.node.png', true],
+      ['node_modules/aab/x.node', true], ['node_modules/c/node', true]]) assert.equal(!!(inside + file).match(ignored), skip, file);
+    assert.ok(!'/x/Поток.app/Contents/Resources/native/keyring.node'.match(ignored));
     const qa = await installerConfig(stage, { qa: true, signed: false, mac: true });
     assert.notEqual(qa.appId, config.appId);
     assert.equal(qa.electronFuses.enableNodeCliInspectArguments, true);

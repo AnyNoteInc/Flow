@@ -3,7 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { build } from 'esbuild';
 
-const local = process.argv.includes('--local');
+// --bundled=<folder> checks the n8n of a built app: Contents/Resources/n8n.
+const bundled = process.argv.find(arg => arg.startsWith('--bundled='))?.slice('--bundled='.length);
+const local = !!bundled || process.argv.includes('--local');
+const folder = resolve(bundled ?? '.turbo/runtime');
 const { n8n, node } = JSON.parse(await readFile('../../versions.json', 'utf8'));
 const launcher = await readFile('runtime/launcher.cjs', 'utf8');
 const program = await build({
@@ -11,8 +14,9 @@ const program = await build({
   define: {
     N8N_VERSION: JSON.stringify(n8n), LAUNCHER: JSON.stringify(launcher),
     NODE_MAJOR: local ? JSON.stringify(node) : 'process.versions.node',
-    EXTENSION_PATH: 'undefined',
-    CLI_PATH: JSON.stringify(local ? resolve('.turbo/runtime/node_modules/n8n/bin/n8n') :
+    EXTENSION_PATH: bundled ? JSON.stringify(resolve(folder, 'extensions')) : 'undefined',
+    NODE_PATH: bundled ? JSON.stringify(resolve(folder, 'node')) : 'process.execPath',
+    CLI_PATH: JSON.stringify(local ? resolve(folder, 'node_modules/n8n/bin/n8n') :
       '/usr/local/lib/node_modules/n8n/bin/n8n'),
   },
 });

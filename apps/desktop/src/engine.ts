@@ -1,6 +1,6 @@
 import { join, resolve } from 'node:path';
 import { app } from 'electron';
-import { cleanLabs, ephemeralProfile, nodeExecutable, obtainComponent, platformId, startSidecar,
+import { bundledComponent, cleanLabs, ephemeralProfile, nodeExecutable, obtainComponent, platformId, startSidecar,
   type EngineVault, type Runtime, type Sidecar, type SidecarOptions } from '@flow/engine';
 import type { EngineStatus } from '@flow/shared';
 import type { SessionLogger } from '@flow/logging';
@@ -94,16 +94,19 @@ export function startEngine(options: Options) {
         extensions: join(packages, 'n8n-nodes-flow/dist/extensions'),
       };
     } else {
+      const bundled = await bundledComponent(join(process.resourcesPath, 'n8n'), pinned);
       const sha256 = N8N_DIGESTS[platformId];
-      if (!N8N_BASE || !sha256) {
+      if (bundled) runtime = bundled;
+      else if (!N8N_BASE || !sha256) {
         onStatus({ ...status, state: 'unavailable', reason: 'component' });
         return;
+      } else {
+        const component = await obtainComponent({
+          ...pinned, root: join(root, 'components'), directoryUrl: N8N_BASE, sha256, signal: abort.signal,
+        });
+        dispose = component.dispose;
+        runtime = component.runtime;
       }
-      const component = await obtainComponent({
-        ...pinned, root: join(root, 'components'), directoryUrl: N8N_BASE, sha256, signal: abort.signal,
-      });
-      dispose = component.dispose;
-      runtime = component.runtime;
     }
     abort.signal.throwIfAborted();
     labRuntime = runtime;

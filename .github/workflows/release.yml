@@ -25,18 +25,53 @@ env:
   TURBO_TELEMETRY_DISABLED: '1'
 
 jobs:
+  # В пилоте нет сервера компонентов, поэтому n8n кладётся в приложение. Его нативные модули
+  # собираются только на своём процессоре, отсюда отдельный раннер Intel.
+  n8n:
+    name: n8n · ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - { os: macos-15, platform: darwin-arm64 }
+          - { os: macos-15-intel, platform: darwin-x64 }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@flow/n8n-nodes-flow
+      - env:
+          PLATFORM: ${{ matrix.platform }}
+        run: pnpm --filter @flow/engine run pack:n8n --platform "$PLATFORM" --out "$GITHUB_WORKSPACE/n8n"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: n8n-${{ matrix.platform }}
+          path: n8n/
+          if-no-files-found: error
+          retention-days: 1
+
   build:
     name: Сборка · ${{ matrix.target }}
+    needs: n8n
     runs-on: ${{ matrix.os }}
     environment: ${{ (github.event_name == 'push' || inputs.signed) && 'release' || 'packaging-test' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: macos-15, target: mac }
-          - { os: windows-2025, target: win }
-          - { os: ubuntu-24.04, target: linux }
+        # TODO(open-question-9) Пилот выпускается только под macOS: подпись для Windows не выбрана.
+        # Ручной запуск без подписи по-прежнему собирает все платформы.
+        include: >-
+          ${{ fromJSON((github.event_name == 'push' || inputs.signed)
+          && '[{"os":"macos-15","target":"mac"}]'
+          || '[{"os":"macos-15","target":"mac"},{"os":"windows-2025","target":"win"},{"os":"ubuntu-24.04","target":"linux"}]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -57,8 +92,15 @@ jobs:
       - run: pnpm --filter @flow/desktop run test:packaging
       - run: pnpm --filter @flow/desktop run fetch:codex
       - run: pnpm --filter @flow/desktop run contract:codex
+      - if: matrix.target == 'mac'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: n8n-*
+          path: n8n
+          merge-multiple: true
       - name: Подготовить ресурсы без ключей подписи
         env:
+          FLOW_N8N_ARCHIVES: ${{ matrix.target == 'mac' && format('{0}/n8n', github.workspace) || '' }}
           TARGET: ${{ matrix.target }}
           FLOW_COMPONENTS_BASE_URL: ${{ vars.FLOW_COMPONENTS_BASE_URL }}
           FLOW_N8N_DIGESTS: ${{ vars.FLOW_N8N_DIGESTS }}
@@ -69,6 +111,7 @@ jobs:
           pnpm --filter @flow/desktop run package "${args[@]}"
       - name: Упаковать приложения
         env:
+          FLOW_N8N_ARCHIVES: ${{ matrix.target == 'mac' && format('{0}/n8n', github.workspace) || '' }}
           TARGET: ${{ matrix.target }}
           SIGNED: ${{ github.event_name == 'push' || inputs.signed }}
           FLOW_UPDATES_BASE_URL: ${{ vars.FLOW_UPDATES_BASE_URL }}
@@ -168,13 +211,11 @@ jobs:
           export LC_ALL=C
           version="${GITHUB_REF_NAME#v}"
           [[ -z "$(find . -mindepth 1 \( ! -type f -o -name '.*' \) -print -quit)" ]]
-          for file in Flow-"$version"-mac-{arm64,x64}.{dmg,zip} Flow-"$version"-win-x64.exe Flow-"$version"-linux-x86_64.AppImage latest{,-mac,-linux}.yml; do
+          for file in Flow-"$version"-mac-{arm64,x64}.{dmg,zip}; do
             test -s "$file"
           done
-          for list in SHA256SUMS-{mac,win,linux}.txt; do
-            awk 'NF != 2 || $2 !~ /^[A-Za-z0-9_.-]+$/ {exit 1}' "$list"
-            sha256sum --strict --check "$list"
-          done
+          awk 'NF != 2 || $2 !~ /^[A-Za-z0-9_.-]+$/ {exit 1}' SHA256SUMS-mac.txt
+          sha256sum --strict --check SHA256SUMS-mac.txt
           diff -u <(awk '{print $2}' SHA256SUMS-*.txt | sort) <(find . -maxdepth 1 -type f ! -name 'SHA256SUMS-*.txt' -printf '%f\n' | sort)
           sha256sum -- * > ../SHA256SUMS.txt
           mv ../SHA256SUMS.txt .
@@ -188,6 +229,8 @@ jobs:
 
   pilot:
     name: Выложить версию в пилотный канал
+    # Без внутреннего сервера обновлений версия остаётся в Releases, новую ставят вручную.
+    if: always() && !cancelled() && needs.publish.result == 'success' && vars.UPDATES_S3_BUCKET != ''
     needs: publish
     runs-on: [self-hosted, linux, flow-updates]
     environment: internal-updates
