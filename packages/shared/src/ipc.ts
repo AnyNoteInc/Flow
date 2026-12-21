@@ -22,6 +22,7 @@ import { commandCard, commandDecision } from './workflow-tools.ts';
 import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
 import { deploymentMode, teamApprovalContent, teamEnrollInput, teamOverview, deploymentView } from './team-core.ts';
+import { issueComment, issueCommentDecision, issueCommentRequest } from './issue-comments.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 
 const id = z.string().min(1).max(256);
@@ -367,6 +368,10 @@ export const requests = {
   'inbox.decideMail': { args: z.tuple([memorySession.extend({ input: mailDecision })]), result: done },
   'mcp.permissions': { args: z.tuple([memorySession]), result: toolMatrix },
   'mcp.setPermission': { args: z.tuple([editExternalPermission]), result: toolMatrix },
+  /** S6-17.4b: comments for the company Jira that wait for the person, and the sent ones. */
+  'inbox.comments': { args: z.tuple([memorySession]), result: z.array(issueComment).max(100) },
+  'inbox.proposeComment': { args: z.tuple([issueCommentRequest]), result: issueComment },
+  'inbox.decideComment': { args: z.tuple([issueCommentDecision]), result: issueComment },
   'inbox.tools': { args: z.tuple([memorySession]), result: z.array(toolCard).max(80) },
   'inbox.decideTool': { args: z.tuple([toolChoice]), result: done },
   'packages.list': { args: z.tuple([memorySession.extend({ project: workflowKey.optional() })]), result: teamList },
@@ -495,6 +500,7 @@ export const events = {
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': done,
   'tools.changed': done,
+  'comments.changed': done,
   'mcp.changed': done,
   'mail.changed': done,
   'activity.changed': done,

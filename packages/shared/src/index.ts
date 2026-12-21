@@ -12,6 +12,7 @@ export * from './computer.js';
 
 export * from './execution.js';
 export * from './delivery.js';
+export * from './issue-comments.js';
 
 export * from './tools.js';
 

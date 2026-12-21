@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  defaultPresets, graphAgentAnswer,
+  defaultPresets, graphAgentAnswer, jiraChannel,
   type GraphNode, type Presets, type ReplyOutcome, type RoutedEvent, type RunSummary, type ServiceConnection, type SourceKind,
 } from '@flow/shared';
 import { TestFailure, type GraphAgent } from './summary';
@@ -15,6 +15,8 @@ interface Options {
   presets?: Presets;
   atStart?: () => Presets;
   message?: string;
+  /** Puts a comment for the issue of the run into the Inbox and names the issue; undefined when the run has none (S6-17.4b). */
+  comment?: (body: string) => string | undefined;
   now?: () => number;
 }
 
@@ -36,8 +38,9 @@ function describe(event: RunSummary['event']) {
 // S6-17.3b: the steps of a published process outside the test profile. A collect step reads what
 // the company connectors process already delivered for the run's project in the last day: no
 // step opens a connection of its own. An agent gets the run's event, the collected events and
-// the previous report as data. A draft stays in the run: sending goes through «Входящие» (S6-17.5).
-export function companySummary({ agent, run, recent, connection, presets = defaultPresets, atStart, message, now = Date.now }: Options) {
+// the previous report as data. A draft stays in the run, except for the channel «jira»: it becomes a
+// comment card in the Inbox for the issue the run started from. Messages to people come with S6-17.5.
+export function companySummary({ agent, run, recent, connection, presets = defaultPresets, atStart, message, comment, now = Date.now }: Options) {
   const collected: string[] = [];
   let report: string | undefined;
   const drafts: Array<{ channel: string; body: string }> = [];
@@ -68,7 +71,10 @@ export function companySummary({ agent, run, recent, connection, presets = defau
     if (node.type === 'wait') return { summary: 'Ожидание события · ' + node.parameters.target };
     if (node.type !== 'draft' || !report) throw new TestFailure('unexpectedStep');
     const prefix = response === 'timeout' ? 'Срок ожидания истёк' : response === 'reply' ? 'Получен ответ' : '';
-    drafts.push({ channel: node.parameters.channel, body: prefix ? prefix + '\n' + report : report });
+    const body = prefix ? prefix + '\n' + report : report;
+    drafts.push({ channel: node.parameters.channel, body });
+    const issue = node.parameters.channel === jiraChannel ? comment?.(body) : undefined;
+    if (issue) return { summary: (prefix ? prefix + ' · ' : '') + 'Комментарий к ' + issue + ' ждёт решения во «Входящих»' };
     return { summary: (prefix ? prefix + ' · Черновик для #' : 'Подготовлен черновик для #') + node.parameters.channel };
   }
   function result() {

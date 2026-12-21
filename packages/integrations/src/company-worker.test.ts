@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { ApiRequest } from './company-api.js';
+import { jiraCommentDigest } from './company-jira.js';
 import { companyWorker, type WorkerPort } from './company-worker.js';
 
 const openssl = (() => { try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
@@ -131,6 +132,27 @@ it.skipIf(!openssl)('keeps the test profile on loopback whatever a connection na
     expect(await next(message => message === 'network.blocked')).toBe('network.blocked');
     expect(await next(typed('company.checked'))).toMatchObject({ id, check: { result: 'unreachable' } });
   } finally { worker.close(); }
+});
+
+it('posts an approved comment only to an issue of a project the Jira connection names, and only the approved text', async () => {
+  const { port, send, next } = pair();
+  const requests: ApiRequest[] = [];
+  const worker = companyWorker(port, { guard: false, transport: () => async request => {
+    requests.push(request);
+    return { status: 200, headers: {}, body: request.method ? { id: '9001' } : { comments: [] } };
+  } });
+  send({ type: 'company.config', connections: [{ kind: 'jira', name: 'jira', origin: 'https://jira.test/', projects: ['PAY'], auth: { scheme: 'bearer', token: '${secret:company.jira.token}' } }] });
+  const ask = async (issue: string, body: string, approved = body) => {
+    const id = randomUUID();
+    send({ type: 'company.comment', id, name: 'jira', input: { issue, body, key: 'card:1', digest: jiraCommentDigest(issue, approved) } });
+    return next(message => (message as { id?: string }).id === id);
+  };
+  await expect(ask('PAY-12', 'Готово')).resolves.toMatchObject({ type: 'company.commented', comment: '9001' });
+  expect(requests.filter(item => item.method)).toHaveLength(1);
+  await expect(ask('HR-1', 'Готово')).resolves.toMatchObject({ type: 'company.refused', reason: 'address' });
+  await expect(ask('PAY-12', 'Другой текст', 'Готово')).resolves.toMatchObject({ type: 'company.refused' });
+  expect(requests.filter(item => item.method)).toHaveLength(1);
+  worker.close();
 });
 
 it('writes an approved change only to a project the GitLab connection names', async () => {

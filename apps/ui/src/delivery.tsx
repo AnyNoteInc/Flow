@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { commHref, responseLabels, type CommData } from './comm-data'
 import { Button, Chip } from '@flow/design-system'
 import type { Delivery, MemoryProposal, RequestResult } from '@flow/shared'
@@ -38,7 +38,9 @@ export function DeliveryResult({ result, source, runId, linked }: { result: Deli
   </section>
 }
 
-export function Drafts({ memory = [], quiet, conversations }: { memory?: MemoryProposal[]; quiet?: boolean; conversations?: CommData }) {
+export function Drafts({ memory = [], quiet, conversations, action }: {
+  memory?: MemoryProposal[]; quiet?: boolean; conversations?: CommData; action?: (runId: string) => ReactNode
+}) {
   const [items, setItems] = useState<RequestResult<'inbox.drafts'>>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -68,7 +70,7 @@ export function Drafts({ memory = [], quiet, conversations }: { memory?: MemoryP
     <code>.flow/memory.md</code><p>+ {proposal.text}</p><Chip>Не отправлен</Chip>
   </article>)}{items.map(({ result, runId }) =>
     <section key={runId}><DeliveryResult result={result} source={runId} runId={runId} linked={!!conversations?.candidates?.find(c => c.runId === runId)?.conversation} />
-      {conversations && <PrepareReply runId={runId} data={conversations}/>}</section>)}</div>
+      {action ? action(runId) : conversations && <PrepareReply runId={runId} data={conversations}/>}</section>)}</div>
 }
 
 function PrepareReply({ runId, data }: { runId: string; data: CommData }) {

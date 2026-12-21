@@ -1,5 +1,5 @@
 import { Button, Card, Chip, Field } from '@flow/design-system'
-import { connectSteps, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
+import { connectSteps, jiraChannel, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
 import { ArrowUp, Bot, Clock, ShieldCheck, Trash2 } from './icons'
 import { roleNames } from './setting-groups'
 import { channelNames } from './comm-data'
@@ -118,7 +118,8 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
             <p>Канал напоминания · {channelNames[graph.trigger.source]}. Изменить его можно в разделе «Способ запуска».</p> :
             <label>Канал<Field readOnly={!edit} value={step.parameters.channel}
               onChange={event => update({ ...step, parameters: { ...step.parameters, channel: event.target.value } })} /></label>}
-          <p>Сообщение останется в черновиках. Отправка требует отдельного решения.</p>
+          <p>{step.parameters.channel === jiraChannel ? 'Если процесс запустило событие задачи Jira, во «Входящих» появится комментарий к ней. Отправка требует отдельного решения.' :
+            'Сообщение останется в черновиках. Отправка требует отдельного решения. Канал jira готовит комментарий к задаче Jira, с которой начался процесс.'}</p>
         </>}
         {step.type==='awaitReply' && <>
           <p>Следим за ответом собеседника после подтверждённой доставки. Ожидание освободит слот.</p>

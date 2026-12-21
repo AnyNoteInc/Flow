@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
+import { CommentReview, ProposeComment, useCommentCards } from './comment-review'
 import { ToolApproval, useToolCards } from './tool-review'
 import { MailReview, useMailCards } from './mail-review'
 import { MemoryReview, useMemoryCards } from './memory-review'
@@ -28,10 +29,13 @@ const runNames = {
 }
 const runLink = (runId: string) => '#/processes?run=' + encodeURIComponent(runId)
 
+// A comment Jira did not take stays with the person until it is sent or rejected.
+const undecided = ({ status }: { status: string }) => ['pending', 'applying', 'failed'].includes(status)
 export function useInbox() {
   const watches = useWatches()
   const conversations = useCorrespondence(watches.generation,watches)
   const tools = useToolCards(watches.generation)
+  const comments = useCommentCards(watches.generation)
   const mail = useMailCards(watches.generation)
   const notes = useMemoryCards(watches.generation)
   const team = useTeamCards()
@@ -68,12 +72,12 @@ export function useInbox() {
     refreshRuns()
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
   }, [watches.generation,conversations.runScope,attempt])
-  const combined = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...mail, ...conversations.cards, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const combined = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...comments, ...mail, ...conversations.cards, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const all = [...[...new Map(combined.map(item => [item.id, item])).values()], ...team]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   return {
-    conversations, watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, reload: () => { setFailed(false); setLoading(true); retry(value => value + 1) }, runs:scope===conversations.runScope?runs:[], loading, pending: all.filter(item => item.status === 'pending' || item.status === 'applying'),
-    history: all.filter(item => item.status !== 'pending' && item.status !== 'applying'),
+    conversations, watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, reload: () => { setFailed(false); setLoading(true); retry(value => value + 1) }, runs:scope===conversations.runScope?runs:[], loading, pending: all.filter(undecided),
+    history: all.filter(item => !undecided(item)),
   }
 }
 type InboxData = ReturnType<typeof useInbox>
@@ -316,9 +320,11 @@ export function Inbox({ tab, data, replay, itemId }: {
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
           tab === 'messages' ? <>
             {replay && <Conversations key={'conversations-' + data.conversations.generation} data={data.conversations} selected={itemId} />}
-            <Drafts key={'drafts-' + data.watches.generation} memory={data.memoryDrafts} quiet={replay} conversations={data.conversations} />
+            <Drafts key={'drafts-' + data.watches.generation} memory={data.memoryDrafts} quiet={replay} conversations={data.conversations}
+              action={!replay && data.watches.generation !== undefined ? runId => <ProposeComment runId={runId} generation={data.watches.generation!} /> : undefined} />
           </> : cards.length > 0 ? cards.map(item => 'comm' in item ?
-            <ConversationLink key={item.id} row={item.comm} data={data.watches}/> : 'toolRequest' in item ?
+            <ConversationLink key={item.id} row={item.comm} data={data.watches}/> : 'comment' in item ?
+            <CommentReview key={item.id + '-' + item.version} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'toolRequest' in item ?
             <ToolApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> :
             'mail' in item ?
             <MailReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :

@@ -11,6 +11,7 @@ import { companySummary } from './company-summary';
 export interface CompanyData {
   recent: (source: SourceKind, project: string, since: number) => RoutedEvent[];
   connection: (name: string) => ServiceConnection | undefined;
+  comment: (run: RunSummary, body: string) => string | undefined;
 }
 
 // Keep the precise plan with a started run even when the deployment switches.
@@ -34,7 +35,7 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
       const step: GraphAgent = (task, signal) =>
         target(task, signal, { runId: run.id, workflowId: run.workflowId, memory: plan.graph.memory !== false });
       job = { plan,delivery, summary: company
-        ? companySummary({ agent: step, run, recent: company.recent, connection: company.connection, ...(preset && { presets: preset }), ...(atStart && { atStart }), ...(message && { message }) })
+        ? companySummary({ agent: step, run, recent: company.recent, connection: company.connection, comment: body => company.comment(run, body), ...(preset && { presets: preset }), ...(atStart && { atStart }), ...(message && { message }) })
         : localSummary(step, message, preset, atStart) };
     }
     if (!jobs.has(run.id) && previous.length !== 1) throw new Error('Lost graph context');

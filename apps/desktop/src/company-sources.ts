@@ -3,7 +3,7 @@ import { RetryLater, sourcePoller } from '@flow/integrations';
 import {
   companyCheckReply, companySecretRequest, companyWorkerConfig, companyWrite, companyWritten, mergeRequest, connectionSecretRefs, connectorRequest, connectorResponse,
   pollableConnection, pollingIdentity, serviceCheck, sourceKind,
-  type CompanyCommit, type CompanyMergeRequest, type CompanyWrite, type MergeRequest, type WriteFailure,
+  type CompanyComment, type CompanyCommit, type CompanyMergeRequest, type CompanyWrite, type MergeRequest, type WriteFailure,
   type PollableConnection, type RoutedEvent, type ServiceCheck, type ServiceConnection, type SourceKind, type SourcePage,
 } from '@flow/shared';
 import type { Storage } from '@flow/db';
@@ -21,11 +21,12 @@ type Reason = Exclude<ServiceCheck['result'], 'ok'>;
 export class SourceFailure extends Error {
   constructor(readonly reason: Reason | 'offline') { super(reason); }
 }
-/** GitLab did not take an approved write (S6-17.4). */
+/** GitLab or Jira did not take an approved write (S6-17.4). */
 export class WriteRefused extends Error {
   constructor(readonly reason: WriteFailure) { super(reason); }
 }
 type Written = ReturnType<typeof companyWritten.parse>;
+type Draft<T> = T extends unknown ? Omit<T, 'id'> : never;
 interface Options {
   db: Pick<Storage, 'cursor' | 'companyConnections'>;
   vault: Pick<Vault, 'resolve'>;
@@ -188,13 +189,12 @@ export function companySources({ db, vault, logs, fork, status: initial, readTim
       try { child.postMessage(message); } catch { stop(); }
     });
   }
-  /** One approved write, repeated after a lost answer: GitLab keeps the first attempt and the repeat finds it. */
-  async function write(message: Omit<Extract<CompanyWrite, { type: 'company.commit' }>, 'id'> | Omit<Extract<CompanyWrite, { type: 'company.mergeRequest' }>, 'id'>,
-    origin: string, signal?: AbortSignal) {
+  /** One approved write, repeated after a lost answer: the system keeps the first attempt and the repeat finds it. */
+  async function write(message: Draft<CompanyWrite>, { kind, origin }: Pick<PollableConnection, 'kind' | 'origin'>, signal?: AbortSignal) {
     for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted();
       const current = connections().find(item => item.name === message.name);
-      if (closed || current?.kind !== 'gitlab' || current.origin !== origin) throw new WriteRefused('address');
+      if (closed || current?.kind !== kind || current.origin !== origin) throw new WriteRefused('address');
       const answer = await send(companyWrite.parse({ ...message, id: randomUUID() }));
       if (answer && answer.type !== 'company.refused') return answer;
       const reason = answer?.reason ?? 'unreachable';
@@ -202,15 +202,16 @@ export function companySources({ db, vault, logs, fork, status: initial, readTim
       await new Promise(resolve => setTimeout(resolve, retryMs[attempt]));
     }
   }
-  function gitlabWriter({ name, origin }: Extract<PollableConnection, { kind: 'gitlab' }>) {
+  function gitlabWriter(connection: Extract<PollableConnection, { kind: 'gitlab' }>) {
+    const { name, origin } = connection;
     return {
       async commit(input: CompanyCommit, signal?: AbortSignal): Promise<string> {
-        const answer = await write({ type: 'company.commit', name, input }, origin, signal);
+        const answer = await write({ type: 'company.commit', name, input }, connection, signal);
         if (answer.type !== 'company.committed') throw new WriteRefused('incompatible');
         return answer.sha;
       },
       async mergeRequest(input: CompanyMergeRequest, signal?: AbortSignal): Promise<MergeRequest> {
-        const answer = await write({ type: 'company.mergeRequest', name, input }, origin, signal);
+        const answer = await write({ type: 'company.mergeRequest', name, input }, connection, signal);
         if (answer.type !== 'company.opened') throw new WriteRefused('incompatible');
         // The link is built from the connection's address, not taken from the answer.
         const { iid, title } = answer.mr;
@@ -256,6 +257,15 @@ export function companySources({ db, vault, logs, fork, status: initial, readTim
     gitlab() {
       const found = connections().find((item): item is Extract<PollableConnection, { kind: 'gitlab' }> => item.kind === 'gitlab');
       return found && { connection: found, authorization: () => gitAuthorization(found, vault), ...gitlabWriter(found) };
+    },
+    /** The saved Jira connection and the approved comment (S6-17.4b). */
+    jira() {
+      const found = connections().find((item): item is Extract<PollableConnection, { kind: 'jira' }> => item.kind === 'jira');
+      return found && { connection: found, async comment(input: CompanyComment): Promise<string> {
+        const answer = await write({ type: 'company.comment', name: found.name, input }, found);
+        if (answer.type !== 'company.commented') throw new WriteRefused('incompatible');
+        return answer.comment;
+      } };
     },
     enable(source: SourceKind) {
       if (closed || enabled.has(source) || !pollers) return;

@@ -45,7 +45,7 @@ let accept: (event: RoutedEvent) => string, online: (source: SourceKind, ready: 
 let logs: ReturnType<typeof createSessionLogger>, memories: ReturnType<typeof processMemories>;
 const executions = new Map<string, { workflowId: string; status: string }>();
 const develop = vi.fn();
-const mergeRequest = vi.fn();
+const mergeRequest = vi.fn(), post = vi.fn();
 let tamper = false;
 /** What GitLab's Commits API does with an approved change: one commit on a new branch from `start`. */
 async function commit(input: CompanyCommit) {
@@ -97,6 +97,7 @@ beforeEach(async () => {
   develop.mockReset();
   edges.open.mockClear();
   tamper = false;
+  post.mockReset().mockResolvedValue('9001');
   mergeRequest.mockReset().mockImplementation(async (input: CompanyMergeRequest) =>
     ({ iid: 18, title: input.title, url: 'https://git.corp.test/shop/checkout/-/merge_requests/18' }));
   signedIn = user;
@@ -121,6 +122,7 @@ beforeEach(async () => {
   const account = { owner: () => signedIn, sessionId: () => signedIn && 'session', checkWatch: quiet, communicationQuestion: quiet };
   memories = processMemories(home, db, account, redactor, logs, vi.fn());
   const company = { start: (next: typeof accept, _validate: unknown, status: typeof online) => { accept = next; online = status; }, gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x', commit, mergeRequest }),
+    jira: () => db.companyConnections.get('jira') && { connection: jira, comment: post },
     polled: () => ['sentry'], enable: vi.fn(), disable: vi.fn(), interval: vi.fn() } as unknown as CompanySources;
   const agent = async (task: WorkflowTask) => {
     develop(task);
@@ -342,4 +344,52 @@ it('stops a watch when its connection is gone and resumes it with the connection
   accept(moved(3, 'V-rabote'));
   accept(moved(4, 'Gotovo'));
   expect(notices()).toHaveLength(1);
+});
+
+// S6-17.4b: the merge request in a comment of a Jira issue, after a decision of its own.
+type Card = { id: string; version: number; digest: string; status: string; issue: string; comment: string; reason?: string };
+const comments = () => core.handlers['inbox.comments']!({ generation: 1 }) as Card[];
+const decide = (card: Card, patch: object) => core.handlers['inbox.decideComment']!({ generation: 1, id: card.id, version: card.version, digest: card.digest, ...patch } as never);
+async function commented() {
+  db.companyConnections.save(jira, null);
+  const { id, approve } = await reviewed();
+  await approve();
+  for (const kind of ['publish', 'draft', 'cleanup'] as const) await step(id, kind);
+  return core.handlers['inbox.proposeComment']!({ generation: 1, runId: id, issue: 'PAY-12' }) as Card;
+}
+
+it('comments on a Jira issue only after the person approved the edited text', async () => {
+  const card = await commented();
+  expect(card).toMatchObject({ status: 'pending', issue: 'PAY-12', comment: expect.stringContaining('merge_requests/18') });
+  expect(() => decide(card, { decision: 'edit', issue: 'HR-1', comment: 'Готово' })).toThrow('Unavailable issue');
+  decide(card, { decision: 'edit', issue: 'PAY-13', comment: 'Исправили, проверьте.' });
+  expect(post).not.toHaveBeenCalled();
+  expect(() => decide(card, { decision: 'approve' })).toThrow('Stale comment');
+  signedIn = 'b'.repeat(64);
+  expect(comments()).toEqual([]);
+  signedIn = user;
+  decide(comments()[0]!, { decision: 'approve' });
+  await vi.waitFor(() => expect(comments()[0]!.status).toBe('approved'));
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post.mock.calls[0]![0]).toMatchObject({ issue: 'PAY-13', body: 'Исправили, проверьте.' });
+});
+
+it('keeps a comment Jira refused for another attempt with the same key, and a new key after an edit', async () => {
+  const card = await commented();
+  post.mockRejectedValue(new WriteRefused('unreachable'));
+  decide(card, { decision: 'approve' });
+  await vi.waitFor(() => expect(comments()[0]).toMatchObject({ status: 'failed', reason: 'unreachable' }));
+  decide(comments()[0]!, { decision: 'approve' });
+  await vi.waitFor(() => expect(comments()[0]!.status).toBe('failed'));
+  expect(post.mock.calls[0]![0].key).toBe(post.mock.calls[1]![0].key);
+  decide(comments()[0]!, { decision: 'edit', issue: 'PAY-12', comment: 'Другой текст' });
+  decide(comments()[0]!, { decision: 'approve' });
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+  expect(post.mock.calls[2]![0].key).not.toBe(post.mock.calls[0]![0].key);
+});
+
+it('proposes no comment without a merge request or outside the projects of the Jira connection', async () => {
+  const { id } = await reviewed();
+  expect(() => core.handlers['inbox.proposeComment']!({ generation: 1, runId: id, issue: 'PAY-12' })).toThrow('No merge request');
+  expect(comments()).toEqual([]);
 });

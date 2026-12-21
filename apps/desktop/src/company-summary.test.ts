@@ -20,11 +20,11 @@ const analyst: GraphNode = { id: 'agent', name: 'Аналитик', type: 'agent
 const draft: GraphNode = { id: 'draft', name: 'Черновик', type: 'draft', parameters: { channel: 'billing' } } as GraphNode;
 const signal = new AbortController().signal;
 
-function setup(model: string = defaultPresets.analyst.model) {
+function setup(model: string = defaultPresets.analyst.model, comment?: (body: string) => string | undefined) {
   const inputs: string[] = [];
   const agent = vi.fn<GraphAgent>(async task => { inputs.push(task.input); return { threadId: randomUUID(), model, report: 'Две ошибки в billing-api.' }; });
   const recent = vi.fn(() => [other, run.event as RoutedEvent]);
-  const summary = companySummary({ agent, run, recent, now: () => now,
+  const summary = companySummary({ agent, run, recent, now: () => now, ...(comment && { comment }),
     connection: name => name === 'sentry' ? sentry : undefined });
   return { summary, agent, recent, inputs };
 }
@@ -55,4 +55,17 @@ it('reads only a saved connection of the node source and refuses a draft before 
 it('fails the step when the agent answers with another model', async () => {
   const { summary } = setup('other-model');
   await expect(summary.apply(analyst, signal)).rejects.toMatchObject({ reason: 'agent' });
+});
+
+it('turns the draft for the channel jira into a comment card, and keeps it a draft when the run has no issue', async () => {
+  const jira = { ...draft, parameters: { channel: 'jira' } } as GraphNode;
+  const comment = vi.fn<(body: string) => string | undefined>(() => 'PAY-12');
+  const { summary } = setup(undefined, comment);
+  await summary.apply(analyst, signal);
+  expect(await summary.apply(draft, signal)).toEqual({ summary: 'Подготовлен черновик для #billing' });
+  expect(comment).not.toHaveBeenCalled();
+  expect(await summary.apply(jira, signal)).toEqual({ summary: 'Комментарий к PAY-12 ждёт решения во «Входящих»' });
+  expect(comment).toHaveBeenCalledWith('Две ошибки в billing-api.');
+  comment.mockReturnValue(undefined);
+  expect(await summary.apply(jira, signal)).toEqual({ summary: 'Подготовлен черновик для #jira' });
 });

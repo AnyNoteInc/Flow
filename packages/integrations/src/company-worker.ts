@@ -7,6 +7,7 @@ import { RetryLater } from './batches.js';
 import { ApiFailure, type ApiTransport } from './company-api.js';
 import { checkConnection } from './company-check.js';
 import { gitlabApi } from './company-gitlab.js';
+import { jiraApi } from './company-jira.js';
 import { companyHttp } from './company-http.js';
 import { companyReader, type CompanyReader } from './company-poll.js';
 import { endpointOf, guardNetwork } from './local-network.js';
@@ -35,10 +36,17 @@ function reasonOf(error: unknown): Exclude<Result, 'ok'> {
   }
 }
 
-/** S6-17.4: one approved write to the company GitLab, only into a project the connection names. */
+/** S6-17.4: one approved write to the company GitLab or Jira, only into a project the connection names. */
 async function write(message: CompanyWrite, connection: PollableConnection | undefined, transport: (connection: PollableConnection) => ApiTransport) {
-  const { id, input } = message;
+  const { id } = message;
   try {
+    if (message.type === 'company.comment') {
+      const { key, digest, ...input } = message.input;
+      if (connection?.kind !== 'jira' || !connection.projects.includes(input.issue.slice(0, input.issue.lastIndexOf('-')))) throw new ApiFailure('address');
+      const comment = await jiraApi(transport(connection)).comment({ ...input, approval: { key, digest } });
+      return companyWritten.parse({ type: 'company.commented', id, comment: comment.id });
+    }
+    const { input } = message;
     if (connection?.kind !== 'gitlab' || !connection.projects.includes(input.project)) throw new ApiFailure('address');
     const api = gitlabApi(transport(connection));
     const project = await api.project(input.project);
@@ -57,7 +65,7 @@ async function write(message: CompanyWrite, connection: PollableConnection | und
 
 // S6-17.2: the connectors process outside the test profile. It reads the company's Sentry,
 // GitLab and Jira with the readers of S6-06 through the transport of S6-08, and writes an approved
-// change to GitLab (S6-17.4). Sockets open only to
+// change to GitLab and an approved comment to Jira (S6-17.4). Sockets open only to
 // the hosts and ports of the configured connections. The Authorization value comes from the core
 // for each request and is not kept here.
 export function companyWorker(port: WorkerPort, options: Options = {}) {

@@ -38,6 +38,7 @@ import type { CompanySources } from './company-sources';
 import { sameRevision, requests, type ComputerUseStatus, type ComputerCheckTask, type ComputerCheckAnswer, type EventChannel, type FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
 import { companyDelivery } from './company-delivery';
+import { issueComments } from './issue-comments';
 import { telegramRecording } from './telegram-session';
 import type { CommSession } from './comm-triage';
 import { commService } from './comm-service';
@@ -183,6 +184,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }
   const communication = communicationRuns({db,redactor,account,queue:()=>queue,routes:()=>routing?.messages,waits:()=>watches?.waits,
     changed:()=>publish('comms.changed',null)});
+  const comments = live && issueComments({ db, account, jira: () => live.jira(), redactor, logs, changed: () => publish('comments.changed', null) });
   const graph = graphRuns(catalog, graphAgent, run => {
     const { id,event } = run;
     if (commChannel.safeParse(event.source).success && !routing?.messages?.forStep(run)) throw new Error('Missing message grant');
@@ -192,7 +194,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     if (!watches) throw new Error('Watch unavailable');
     watches.waits.register(ctx, node);
   }, id => profiles.get(id), db.access.enabled, bindings,communication,
-  live && { recent: db.routing.recent, connection: name => db.companyConnections.get(name)?.connection });
+  live && { recent: db.routing.recent, connection: name => db.companyConnections.get(name)?.connection,
+    comment: (run, body) => comments ? comments.propose(run, body) : undefined });
   const mail = replay && catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
   function permitted(run: ReturnType<typeof db.runs.get>):boolean {
@@ -497,6 +500,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       () => { comms?.abortPreviews(); revokeTools(); if (live) cancelForbidden(); reviews?.refresh(); publish('settings.accessChanged', null); publish('memory.changed', null); }),
     ...access && { 'settings.access': access.read, 'settings.editAccess': access.edit },
     ...watches?.handlers,
+    ...(comments ? comments.handlers : {}),
     ...mail?.handlers,
     ...comms?.handlers,
     // Without the connectors profile the desktop stays in Solo and shows that.
