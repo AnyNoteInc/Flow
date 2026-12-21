@@ -140,7 +140,7 @@ export const computerMailInput = z.array(z.strictObject({
 }).refine(safePreview)).min(1).max(50).refine(rows => rows.every((row, i) => row.id === String(i + 1)));
 const mailCheck = { id, ...screenKey, session: z.uuid(), nonce: z.uuid() };
 
-export const chatPurpose = z.enum(['design', 'watch', 'assistant']);
+export const chatPurpose = z.enum(['design', 'watch', 'assistant', 'mcp', 'personal']);
 export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('status') }),
   z.strictObject({ id, method: z.literal('computerCheck'), task: computerCheckTask }),
@@ -184,7 +184,8 @@ export type ChatPurpose = z.infer<typeof chatPurpose>;
 
 export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('checkMail'), ...mailCheck, owner: digest, rows: computerMailInput }),
-  z.strictObject({ type: z.literal('bindTools'), id, threadId: z.uuid(), session: z.uuid() }),
+  z.strictObject({ type: z.literal('bindTools'), id, threadId: z.uuid(), session: z.uuid(), verified: z.literal(true).optional() }),
+  z.strictObject({ type: z.literal('revokeTools'), session: z.uuid(), threadId: z.uuid().optional() }),
   z.strictObject({ type: z.literal('account'), id: id.optional(), session: z.uuid(), method: method.nullable(), pending: z.boolean(),
     loginError: z.enum(['credentials', 'failed']).optional(), reset: z.boolean().optional(), owner: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
   z.strictObject({ type: z.literal('loginUrl'), id, url: z.url({ protocol: /^https$/ }) }),

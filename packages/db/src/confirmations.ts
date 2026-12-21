@@ -9,6 +9,7 @@ const tools = remoteToolName.array().max(24);
 
 export function confirmations(db: Database.Database, mode: string, account: string, kind: SourceKind, context?: string) {
   const origin = 'trust/' + kind + '/' + fingerprint(mode + '/' + digest.parse(account) + (context ? '/' + sourceKey.parse(context) : '')) + '/';
+  const bindInventory = kind === 'mcp' && context === 'read-only';
   const key = (path: string) => origin + sourceKey.parse(path);
   function read(path: string) {
     const row = db.prepare<[string, string], RecordRow>(
@@ -16,7 +17,9 @@ export function confirmations(db: Database.Database, mode: string, account: stri
     if (!row) return;
     const revision = row.revision;
     const inventory = row.inventory ? tools.parse(JSON.parse(row.inventory)) : null;
-    const contents = fingerprint(JSON.stringify([row.digest, inventory]));
+    // A live approval binds the actual upstream IDs and parameter contracts,
+    // including punctuation and case that cannot be represented in a tool alias.
+    const contents = fingerprint(JSON.stringify(bindInventory ? [row.digest, inventory, row.saved_hash] : [row.digest, inventory]));
     const approved = row.status === 'approved' && !!db.prepare(`SELECT 1 FROM trust
       WHERE path=? AND digest=? AND source_revision=? AND inventory_digest=?`)
       .get(row.path, row.digest, revision, contents);
@@ -55,11 +58,13 @@ export function confirmations(db: Database.Database, mode: string, account: stri
       const path = key(ref.path);
       const now = Date.now();
       const status = action === 'revoke' ? 'revoked' : action === 'approve' ? 'approved' : 'pending';
-      if (saved && (kind !== 'profile' || action !== 'approve')) throw new Error('Unexpected snapshot');
-      const list = action === 'discover' ? tools.parse(inventory) : entry.inventory;
+      if (bindInventory && action === 'discover' && !saved) throw new Error('Missing inventory digest');
+      if (saved && !(kind === 'profile' && action === 'approve' || bindInventory && action === 'discover')) throw new Error('Unexpected snapshot');
+      const reset = bindInventory && action === 'inspect';
+      const list = reset ? null : action === 'discover' ? tools.parse(inventory) : entry.inventory;
       db.prepare('DELETE FROM trust WHERE path=?').run(path);
-      db.prepare('UPDATE config_index SET status=?,revision=revision+1,inventory=?,saved_hash=COALESCE(?,saved_hash) WHERE path=?')
-        .run(status, list && JSON.stringify(list), saved ? digest.parse(saved) : null, path);
+      db.prepare('UPDATE config_index SET status=?,revision=revision+1,inventory=?,saved_hash=? WHERE path=?')
+        .run(status, list && JSON.stringify(list), saved ? digest.parse(saved) : reset ? null : entry.saved ?? null, path);
       if (action === 'approve') db.prepare(`INSERT INTO trust(path,digest,approved_at,inventory_digest,source_revision)
         SELECT path,digest,?,?,revision FROM config_index WHERE path=?`).run(now, ref.digest, path);
       db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user',?,?,?)")

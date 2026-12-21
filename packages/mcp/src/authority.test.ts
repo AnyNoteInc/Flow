@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
-import { toolAlias, type GatewayFrame, type InternalTool, type ToolPolicy, type ToolSubject } from '@flow/shared';
-import { defaultPolicy, toolAuthority, type ToolAudit, type ToolCatalog } from './authority.js';
+import { internalTool, toolAlias, type GatewayFrame, type InternalTool, type ToolPolicy, type ToolSubject } from '@flow/shared';
+import { defaultPolicy, effectivePolicy, toolAuthority, type ToolAudit, type ToolCatalog } from './authority.js';
 
 const endpoint = { port: 3030, token: 'a'.repeat(64) };
 const session = randomUUID();
@@ -75,6 +75,17 @@ it('limits a running workflow to proposing a change for its own document', async
   expect(run).not.toHaveBeenCalled();
 });
 
+it('rejects every internal operation in MCP chat, even if the role allows it', async () => {
+  const subject = { ...chat(), area: 'mcp' as const };
+  for (const name of internalTool.options) expect(effectivePolicy(subject, name, 'allow')).toBe('deny');
+  const { invoke, frame, run, ask } = setup(subject);
+  expect(await invoke(frame())).toMatchObject({ tools: [] });
+  expect(await invoke(frame('workflow_publish'))).toMatchObject({ type: 'refused' });
+  expect(await invoke(frame('workflow_get'))).toMatchObject({ type: 'refused' });
+  expect(run).not.toHaveBeenCalled();
+  expect(ask).not.toHaveBeenCalled();
+});
+
 it('drops the result and revokes a pending tool if its turn has ended', async () => {
   const { invoke, release, tools, frame } = setup();
   const apply = vi.fn();
@@ -121,7 +132,7 @@ it('captures checked code and schemas, permanently drops newly sensitive aliases
   expect(() => toolAlias('docs', 'workflow_get')).toThrow();
 });
 
-it('does not add or restore a remote capability across new leases of the same conversation', async () => {
+it.each([undefined, 'mcp'] as const)('does not add or restore a remote capability across new leases of the same conversation (%s)', async area => {
   const name = toolAlias('docs', 'search');
   let enabled = false;
   const catalog = toolAuthority({ current: () => true, sensitive: () => false, isolated: () => true,
@@ -135,7 +146,7 @@ it('does not add or restore a remote capability across new leases of the same co
     release();
     return result.type === 'list' && result.tools.map(tool => tool.name);
   }
-  const a = chat(), b = chat();
+  const a = { ...chat(), area }, b = { ...chat(), area };
   expect(await turn(a)).toEqual([]);
   enabled = true;
   expect(await turn(a)).toEqual([]);
@@ -144,11 +155,11 @@ it('does not add or restore a remote capability across new leases of the same co
   catalog.refresh();
   enabled = true;
   expect(await turn(b)).toEqual([]);
-  expect(await turn(chat())).toEqual([name]);
+  expect(await turn({ ...chat(), area })).toEqual([name]);
 });
 
 it('fits two tools per approved source and counts only permitted operations against the limit', async () => {
-  const { externalLimit, gatewayAnswer, internalTool } = await import('@flow/shared');
+  const { externalLimit, gatewayAnswer } = await import('@flow/shared');
   const catalog = toolAuthority({ current: () => true, sensitive: () => false, isolated: () => true,
     operations: () => ({}), policy: () => 'deny', audit: vi.fn(), external: () =>
       Array.from({ length: 129 }, (_, index) => ({

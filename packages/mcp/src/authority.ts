@@ -51,10 +51,13 @@ export interface IssueOptions {
    * conversation therefore share the key; between turns it opens nothing.
    */
   stable?: boolean;
+  /** While app-server is starting its environment already has the lease, but no tools are available. */
+  verified?: () => boolean;
   /** The core's own record of what a call did. The model's text is never the source of a link. */
   completed?: (name: InternalTool, args: Output, result: Output) => void;
 }
 interface Grant {
+  verified?: () => boolean;
   subject: ToolSubject;
   issued: number;
   externalRead?: boolean;
@@ -71,6 +74,8 @@ export function defaultPolicy(name: InternalTool): ToolPolicy {
 }
 
 function allowedFor(subject: Pick<ToolSubject, 'area' | 'runId' | 'role'>, name: InternalTool): ToolPolicy {
+  // The read-only MCP conversation can only use its reviewed external catalog.
+  if (subject.area === 'mcp') return 'deny';
   if (name === 'memory_search' || name === 'memory_propose') return subject.runId ? 'allow' : 'deny';
   // Reads of the company's Grafana, Elasticsearch and Jaeger (S6-12): for chat and for steps of a run,
   // not for observations or the assistant that builds workflows.
@@ -155,14 +160,14 @@ export function toolAuthority(options: Options) {
     } catch { map.clear(); }
     return map;
   }
-  function issue(endpoint: McpEndpoint, raw: ToolSubject, { stable, completed }: IssueOptions = {}) {
+  function issue(endpoint: McpEndpoint, raw: ToolSubject, { stable, completed, verified }: IssueOptions = {}) {
     const subject = Object.freeze(toolSubject.parse(raw));
     for (const [key, old] of grants) {
       if (!active(old) || old.subject.threadId === subject.threadId) revoke(key);
     }
     if (!options.current(subject) || grants.size >= 80) throw new Error('No active account');
-    const chat = subject.role === 'chat' && !subject.area && subject.account;
-    const identity = JSON.stringify([subject.session, subject.account, subject.threadId]);
+    const chat = subject.role === 'chat' && subject.area !== 'watch' && subject.account;
+    const identity = JSON.stringify([subject.session, subject.account, subject.threadId, subject.area]);
     const key = (stable && keys.get(identity)) || randomBytes(32).toString('hex');
     if (stable && !keys.has(identity)) {
       if (keys.size >= 128) keys.delete(keys.keys().next().value!);
@@ -171,7 +176,7 @@ export function toolAuthority(options: Options) {
     const catalog = chat ? conversations.get(identity) : undefined;
     const external = catalog ?? (chat && conversations.size >= 128 ? new Map<string, BoundTool>() : bind(subject));
     if (chat && !catalog && conversations.size < 128) conversations.set(identity, external);
-    const grant: Grant = { subject, issued: now(), externalRead: subject.externalContext, external, tickets: new Set(), controller: new AbortController(), completed };
+    const grant: Grant = { subject, verified, issued: now(), externalRead: subject.externalContext, external, tickets: new Set(), controller: new AbortController(), completed };
     grants.set(key, grant);
     const lease = toolLease.parse({ endpoint, grantToken: key, session: subject.session, threadId: subject.threadId });
     // A late release of an earlier turn must not close the turn that now holds the same key.
@@ -188,7 +193,7 @@ export function toolAuthority(options: Options) {
       options.audit({ subject: source, name: name ?? (alias && grant?.external.has(alias) && !options.sensitive(alias) ? alias : undefined), status });
     }
     const refuse = (reason: Access = 'denied'): GatewayAnswer => { audit(reason); return { type: 'refused', ticket }; };
-    if (!grant || !subject || !active(grant) || subject.threadId !== threadId || subject.session !== session ||
+    if (!grant || !subject || !active(grant) || grant.verified?.() === false || subject.threadId !== threadId || subject.session !== session ||
         grant.tickets.has(ticket) || grant.tickets.size >= 128) return refuse();
     grant.tickets.add(ticket);
     const tools = options.operations();
@@ -212,7 +217,7 @@ export function toolAuthority(options: Options) {
     try { args = operation.parse(call.arguments); } catch { return refuse(); }
     if (name && !scoped(subject, name, args)) return refuse();
     const check = () => {
-      if (!active(grant) || (bound ? !current(bound) : !name || decision(subject, name) !== access) || grants.get(key) !== grant) throw new ToolRefusal('cancelled');
+      if (!active(grant) || grant.verified?.() === false || (bound ? !current(bound) : !name || decision(subject, name) !== access) || grants.get(key) !== grant) throw new ToolRefusal('cancelled');
     };
     try {
       audit(access === 'ask' ? 'asked' : 'allowed');

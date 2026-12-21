@@ -73,6 +73,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   let questionThread: string | undefined;
   let dispatchedQuestion: string | undefined;
+  let personalMcp = false;
   const routes = chatRoutes(home, chat, smoke ? undefined : conversations,
     () => closing || changingAuth || !account.available ? undefined : currentOwner,
     memory.startChat);
@@ -85,7 +86,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     accepted.set(thread, target);
   }
   type Scope = Pick<ToolSubject, 'role' | 'workflowId' | 'runId' | 'area' | 'externalContext' | 'profileSlot'>;
-  const contexts = new Map<string, { session: string; scope: Scope; turn: ToolTurn; access?: ReturnType<ToolAuthority['issue']> }>();
+  const contexts = new Map<string, { session: string; scope: Scope; turn: ToolTurn; access?: ReturnType<ToolAuthority['issue']>; verified?: boolean }>();
   function activeSubject(subject: ToolSubject) {
     return !!worker && !closing && !changingAuth && account.available && !smoke &&
       subject.session === hostSession && subject.account === currentOwner;
@@ -143,18 +144,33 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       if ((message.type === 'ok' || message.type === 'fault') && message.id) pending.get(message.id)?.(message);
       return;
     }
+    if (message.type === 'revokeTools') {
+      for (const [id, ctx] of contexts) {
+        if (ctx.session !== message.session || (message.threadId && message.threadId !== ctx.access?.lease.threadId)) continue;
+        ctx.verified = false;
+        ctx.access?.release();
+        contexts.delete(id);
+      }
+      if (!message.threadId && hostSession === message.session) hostSession = undefined;
+      return;
+    }
     if (message.type === 'bindTools') {
       const ctx = contexts.get(message.id);
       try {
         let lease;
-        if (ctx && !ctx.access && !smoke && endpoint && tools && message.session === ctx.session && message.session === hostSession) {
+        if (ctx && mode === 'live' && message.verified && !ctx.verified && ctx.access?.lease.threadId === message.threadId &&
+            message.session === ctx.session && message.session === hostSession) {
+          ctx.verified = true;
+          lease = ctx.access.lease;
+        } else if (ctx && !ctx.access && !message.verified && !smoke && endpoint && tools && message.session === ctx.session && message.session === hostSession) {
           const access = tools.issue(endpoint, { session: ctx.session, account: currentOwner, threadId: message.threadId, ...ctx.scope },
             // Outside the test profile the core itself notes what the calls did: the answer's links come from
             // here, never from the model. A conversation keeps its key, because its app-server reads it once.
-            mode === 'live' ? { stable: !ctx.scope.runId, completed: (name, args, result) => { noteReceipt(ctx.turn, name, args, result); } } : {});
+            mode === 'live' ? { stable: !ctx.scope.runId, verified: () => ctx.verified === true,
+              completed: (name, args, result) => { noteReceipt(ctx.turn, name, args, result); } } : {});
           ctx.access = access;
           lease = access.lease;
-          if (ctx.scope.role === 'chat' && accepted.has(message.threadId)) {
+          if (ctx.scope.role === 'chat' && !ctx.scope.area && accepted.has(message.threadId)) {
             lease = { ...lease, accepted: accepted.get(message.threadId) };
             accepted.delete(message.threadId);
           }
@@ -341,6 +357,10 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   // A live chat with tools gets the time of a run, and the names of the company's connections as data.
   const turnTime = mode === 'live' ? 300_000 : 205_000;
   function purpose(kind?: string) {
+    if (kind === 'mcp') {
+      if (mode !== 'live' || !tools || !endpoint || !conversations?.kinds?.includes(kind)) throw new Error('Инструменты MCP недоступны.');
+      return { purpose: kind } as const;
+    }
     if (mode !== 'live' || (kind !== 'design' && kind !== 'watch' && kind !== 'assistant')) return {};
     if (!tools || !endpoint) throw new Error('Инструменты «Потока» недоступны.');
     const facts = conversations?.facts?.();
@@ -438,10 +458,17 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
         return null;
       }
       if (chat.route?.kind === 'question' && chat.route.project) throw new Error('Use the selected project');
-      if (!chat.messages.length) rebuild();
+      if (!chat.messages.length) {
+        rebuild();
+        // Never add tools to an existing personal thread. A reviewed catalog
+        // may still lose permissions through the gateway on any turn.
+        personalMcp = mode === 'live' && chat.route?.kind === 'personal' && account.method === 'chatgpt' &&
+          !!currentOwner && conversations?.personalMcp?.(currentOwner) === true;
+      }
+      if (personalMcp && (!endpoint || !tools)) throw new Error('Инструменты MCP недоступны.');
       questionThread = chat.route?.kind === 'question' ? routes.question(safe) : undefined;
       const policy = memory.forChat();
-      const extra = purpose(chat.route?.kind);
+      const extra = personalMcp ? { purpose: 'personal' as const } : purpose(chat.route?.kind);
       if (chat.route?.kind === 'watch' && !routes.claimWatch(requestId, safe)) return null;
       noteMessage?.();
       chat.busy = true;
@@ -454,7 +481,8 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       const action = questionThread ?
         invoke({ method: 'question', session: hostSession, threadId: questionThread, text: safe }) :
         invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy, ...extra }, turnTime, undefined,
-          chat.route?.kind === 'design' ? { role: 'chat' } : chat.route?.kind === 'watch' ? { role: 'chat', area: 'watch' } : undefined);
+          personalMcp ? { role: 'chat', area: 'mcp' } : chat.route?.kind === 'design' ? { role: 'chat' } :
+          chat.route?.kind === 'watch' || chat.route?.kind === 'mcp' ? { role: 'chat', area: chat.route.kind } : undefined);
       void action.then(settle,
         () => settle({ type: 'fault', code: 'offline' }));
       return null;

@@ -26,6 +26,8 @@ export interface SessionOptions {
   home: string;
   version: string;
   onAccount?: (status: Account) => void;
+  /** Synchronously withdraw the old revision before starting the account refresh. */
+  onAccountChanging?: (previous: string) => void;
   onExit?: () => void;
   onCommentary?: (threadId: string, text: string) => void;
   turnTimeout?: number;
@@ -260,6 +262,13 @@ export class CodexSession {
     return this.startTurn(local, text, memory, undefined, onStarted, bind);
   }
 
+  // A personal conversation with a pre-authorized gateway keeps its normal
+  // memory policy. Check the owner before opening the thread and again before
+  // turn/start. The onStarted notification would be too late.
+  async sendPersonal(local: string, text: string, memory: ThreadMemory, guard: () => void) {
+    return this.startTurn(local, text, memory, undefined, undefined, undefined, guard);
+  }
+
   async workflow(local: string, cwd: string, text: string, profile: WorkflowProfile, bind?: (threadId: string) => Promise<void>) {
     if (this.options.smoke || this.threads.has(local)) throw new CodexError('unauthorized');
     const answer = await this.startTurn(local, text, undefined, { cwd, profile }, undefined, bind);
@@ -269,7 +278,8 @@ export class CodexSession {
   }
 
   private async startTurn(local: string, text: string, memory?: ThreadMemory,
-    workflow?: { cwd: string; profile: WorkflowProfile }, onStarted?: () => void, bind?: (threadId: string) => Promise<void>): Promise<string> {
+    workflow?: { cwd: string; profile: WorkflowProfile }, onStarted?: () => void, bind?: (threadId: string) => Promise<void>,
+    guard?: () => void): Promise<string> {
     if (this.starting.has(local) || this.active.has(this.threads.get(local) ?? '')) throw new CodexError('busy');
     const starting = new AbortController();
     const epoch = this.accountEpoch;
@@ -277,6 +287,7 @@ export class CodexSession {
     const checkCancelled = () => {
       if (starting.signal.aborted) throw new CodexError('interrupted');
       if (epoch !== this.accountEpoch) throw new CodexError('unauthorized');
+      guard?.();
     };
     try {
       const account = await this.account();
@@ -424,7 +435,9 @@ export class CodexSession {
         this.loginError = message.params.success ? undefined : message.params.error ?? 'failed';
         this.loginId = undefined;
       }
+      const previous = this.accountEpoch;
       this.accountEpoch = randomUUID();
+      this.options.onAccountChanging?.(previous);
       void this.account().then(status => { if (!status.reset) this.options.onAccount?.(status); }).catch(() => {});
       return;
     }

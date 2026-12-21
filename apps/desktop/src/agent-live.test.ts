@@ -72,10 +72,10 @@ it('knows the signed-in employee as the owner, and nobody before sign-in or afte
   expect(agent.owner()).toBeUndefined();
 });
 
-it('keeps the training routes out of the chat outside the test profile', async () => {
+it('keeps routes not offered by the profile out of the live chat', async () => {
   await agent.status();
   const { generation } = chat();
-  for (const kind of ['question', 'design', 'watch'] as const)
+  for (const kind of ['question', 'design', 'watch', 'mcp'] as const)
     await expect(agent.handlers['chat.route']!({ threadId: 'main', generation, route: { kind } })).rejects.toThrow('Unavailable route');
   expect(await agent.personalNotes(generation)).toEqual([]);
   expect(commands.some(command => command.method === 'personalNotes')).toBe(false);

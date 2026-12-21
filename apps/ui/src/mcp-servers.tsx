@@ -7,17 +7,25 @@ import './settings.css'
 
 const statuses = { unknown: 'Нужен список', pending: 'Не подтверждён', approved: 'Подтверждён', revoked: 'Доступ отозван',
   unsupported: 'Недоступен в учебном профиле', offline: 'Шлюз недоступен' }
+const localAccess: Record<string, string> = {
+  okno: 'perry tools okno mcp serve · календарь и список папок, без содержимого почты',
+  obsidian: 'mcpvault/dist/server.js · чтение заметок из хранилища Obsidian в iCloud',
+  grafana: 'mcp-grafana --disable-write · поиск дашбордов и метрик',
+}
 const origins = { user: 'Ваш файл', 'built-in': 'Встроенный', team: 'Набор команды', repo: 'Репозиторий' }
 
-function ServerPanel({ generation }: { generation: number }) {
+function ServerPanel({ generation, live = false }: { generation: number; live?: boolean }) {
   const [result, set] = useState<ServerDirectory>()
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
   const [retry, reload] = useState(0)
   const marker = useRef(0)
+  const mounted = useRef(false)
+  const [progress, show] = useState('')
   useEffect(() => {
     const api = window.flow
     if (!api) return
+    mounted.current = true
     const refresh = () => {
       const ticket = ++marker.current
       void api.mcp.list({ generation }).then(next => {
@@ -26,22 +34,51 @@ function ServerPanel({ generation }: { generation: number }) {
     }
     const stop = api.on('mcp.changed', refresh)
     refresh()
-    return () => { marker.current++; stop() }
+    return () => { mounted.current = false; marker.current++; stop() }
   }, [generation, retry])
-  async function decide({ path, digest, revision }: ServerCard, action: ServerDecision['action']) {
-    if (!window.flow || busy) return
+  async function decide(cards: ServerCard[], action: ServerDecision['action']) {
+    const api = window.flow
+    if (!api || busy) return
     wait(true)
     fail('')
-    const request = ++marker.current
-    try {
-      const value = await window.flow.mcp.review({ generation, path, digest, revision, action })
-      if (request === marker.current) set(value)
-    } catch { fail('Проверьте версию файла и доступность шлюза. Действие не подтверждено.'); reload(n => n + 1) }
-    finally { wait(false) }
+    const failures: string[] = []
+    // Bind every click to exactly what was displayed. A changed source cannot
+    // be silently substituted by a refresh halfway through a batch.
+    for (const [index, card] of cards.entries()) {
+      if (!mounted.current) break
+      const { path, digest, revision } = card
+      const request = ++marker.current
+      show(card.server.name + ' · ' + (index + 1) + ' из ' + cards.length)
+      try {
+        const value = await api.mcp.review({ generation, path, digest, revision, action })
+        if (request === marker.current) set(value)
+      } catch { failures.push(card.server.name) }
+    }
+    if (failures.length) {
+      fail('Не удалось завершить проверку для ' + failures.join(', ') + '. Проверьте подключение, авторизацию и версию файла.')
+      reload(n => n + 1)
+    }
+    show('')
+    wait(false)
   }
+  if (live && !result && error) return <p role="alert">{error}</p>
+  const group = (status: ServerCard['status']) => result?.items.filter(row => row.status === status) ?? []
+  const unknown = group('unknown')
+  const pending = group('pending')
   return <section className="repository-list" aria-label="Внешние MCP-серверы">
-    <h3>Внешние серверы</h3>
-    <p>Источник — папка <code>mcp/</code>. В учебном профиле доступны только локальные примеры.</p>
+    <h3>{live ? 'Доступ к MCP только для чтения' : 'Внешние серверы'}</h3>
+    {live ? <>
+      <p>Сначала запросите списки инструментов у выбранных серверов. Для локальных программ это запустит проверенную команду.
+        Для защищённых адресов ключ из OpenCode сохранится в Связке ключей отдельно для каждого адреса.</p>
+      <p>После подтверждения откройте новый личный чат, «Чат с MCP» без памяти или запустите обычный шаг агента в опубликованном процессе.
+        Закрытые процессы, включая сбор почты, сохраняют свои ограничения.</p>
+      {result && <p role="status">Подтверждено {group('approved').length} из {result.items.length} · Ожидают решения {pending.length}</p>}
+      <div className="preference-actions">
+        {!!unknown.length && <Button disabled={busy} onClick={() => void decide(unknown, 'discover')}>Запросить все списки ({unknown.length})</Button>}
+        {!!pending.length && <Button variant="primary" disabled={busy} onClick={() => void decide(pending, 'approve')}>Подтвердить чтение ({pending.length})</Button>}
+      </div>
+      {progress && <p role="status">Проверяем {progress}</p>}
+    </> : <p>Источник — папка <code>mcp/</code>. В учебном профиле доступны только локальные примеры.</p>}
     {error && <p role="alert">{error} <Button onClick={() => { fail(''); reload(n => n + 1) }}>Повторить</Button></p>}
     {result && !result.errors.length && !result.items.length && <p className="preference-note">Добавьте TOML-файл, чтобы сверить параметры до запуска.</p>}
     {result?.errors.map((issue, i) => <p role="alert" key={issue.path + i}>
@@ -53,7 +90,8 @@ function ServerPanel({ generation }: { generation: number }) {
       return <article className="preference-note" key={item.path + item.revision} aria-label={'Сервер ' + server.name}>
         <div className="preference-actions"><h3>{server.name}</h3><Chip>{statuses[status]}</Chip></div>
         <p>{origins[server.origin.kind]} {'key' in server.origin && server.origin.key} · <code>{item.path}</code> · Версия {item.revision}</p>
-        <p>{server.transport === 'https' ? 'Адрес' : 'Команда'} · <code>{[server.target, ...server.args].join(' ')}</code></p>
+        <p>{server.transport === 'https' || (live && server.name === 'grafana') ? 'Адрес' : 'Команда'} · <code>{[server.target, ...server.args].join(' ')}</code></p>
+        {live && server.transport === 'stdio' && <p>{localAccess[server.name]}</p>}
         {server.credentials && <p>Ссылка на секрет · <code>{server.credentials}</code></p>}
         {server.environment.map(row => <p key={row.name}><code>{row.name}</code> · <code>{row.ref}</code></p>)}
         {server.scripts.map(row => <details key={row.path}><summary>Скрипт · {row.path}</summary><code>{row.digest}</code></details>)}
@@ -65,13 +103,13 @@ function ServerPanel({ generation }: { generation: number }) {
         {!!server.workflows.length && <p>Процессы · {server.workflows.join(', ')}</p>}
         <details><summary>Отпечаток версии</summary><code>{item.digest}</code></details>
         {status === 'approved' && <p>Новые разрешения появятся в новом треде. Отзыв действует сразу.
-          Изменить доступ можно в разделе «Настройки → Права и безопасность».</p>}
+          {!live && 'Изменить доступ можно в разделе «Настройки → Права и безопасность».'}</p>}
         {status === 'unknown' && <p>Разрешите один изолированный запрос списка. После него отдельно проверьте инструменты.</p>}
         <div>
-          {status === 'approved' ? <Button disabled={busy} onClick={() => void decide(item, 'revoke')}>Отозвать доступ</Button> :
-            status === 'unknown' ? <Button variant="tonal" disabled={busy} onClick={() => void decide(item, 'discover')}>Запросить список</Button> :
+          {status === 'approved' ? <Button disabled={busy} onClick={() => void decide([item], 'revoke')}>Отозвать доступ</Button> :
+            status === 'unknown' || (live && status === 'revoked') ? <Button variant="tonal" disabled={busy} onClick={() => void decide([item], 'discover')}>Запросить список</Button> :
             (status === 'pending' || status === 'revoked') &&
-              <Button variant="primary" disabled={busy} onClick={() => void decide(item, 'approve')}>Подтвердить версию</Button>}
+              <Button variant="primary" disabled={busy} onClick={() => void decide([item], 'approve')}>Подтвердить версию</Button>}
         </div>
       </article>
     })}
@@ -126,8 +164,7 @@ function ImportPanel({ generation }: { generation: number }) {
   }, [generation, attempt])
   return <section className="repository-list" aria-label="MCP-серверы из Codex">
     <h3>MCP-серверы из Codex</h3>
-    <p className="preference-caption">Здесь показаны настройки из <code>mcp/</code>. Импорт не запускает серверы,
-      не подключается к ним и не даёт прав агентам. В пилоте внешний шлюз работает только с учебными серверами.</p>
+    <p className="preference-caption">Здесь перечислены файлы из <code>mcp/</code>. Права подтверждаются отдельно. Отключённые серверы, частные каналы Codex и установка программ через npx не поддерживаются.</p>
     {!result ? <p role="status">Загружаем настройки серверов…</p> : result === 'error' ?
       <p role="alert">Не удалось прочитать настройки серверов. <Button onClick={() => { set(undefined); retry(n => n + 1) }}>Повторить</Button></p> :
       <ImportedServers {...result} />}
@@ -137,6 +174,8 @@ function ImportPanel({ generation }: { generation: number }) {
 export function McpServers({ live }: { live: boolean }) {
   const generation = useOwnerGeneration()
   if (generation === undefined) return null
-  const Panel = live ? ImportPanel : ServerPanel
-  return <Panel key={generation} generation={generation} />
+  return <div key={generation}>
+    <ServerPanel generation={generation} live={live} />
+    {live && <details open><summary>Все настройки из Codex</summary><ImportPanel generation={generation} /></details>}
+  </div>
 }
