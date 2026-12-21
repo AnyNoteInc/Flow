@@ -33,7 +33,7 @@ function required(name) {
 
 const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-export async function installerConfig(stage, { qa, signed, updates, localElectron, mac, windows, n8n = [] }) {
+export async function installerConfig(stage, { qa, signed, updates, localElectron, mac, windows, pilot, n8n = [] }) {
   const config = parse(await readFile('electron-builder.yml', 'utf8'));
   // Dependencies are already bundled and native bindings staged for each CPU.
   // Returning false also prevents a workspace-wide node_modules fallback.
@@ -53,7 +53,16 @@ export async function installerConfig(stage, { qa, signed, updates, localElectro
     config.electronFuses.enableNodeCliInspectArguments = true;
   }
   config.publish = updates ? [{ provider: 'generic', url: updates + 'pilot/' }] : null;
+  if (pilot && (!mac || qa || signed || updates)) throw new Error('A pilot build is an unsigned macOS build without updates');
   if (mac) {
+    if (pilot) {
+      // Without a Developer ID there is no team, and macOS would refuse the app its own libraries.
+      // Only this build gives up that check. It has no updates, so it needs no ZIP.
+      config.artifactName = 'Flow-${version}-pilot-${arch}.${ext}';
+      config.mac.target = ['dmg'];
+      config.dmg.writeUpdateInfo = false;
+      config.mac.entitlements = config.mac.entitlementsInherit = 'build/entitlements.pilot.plist';
+    }
     config.mac.notarize = signed;
     config.dmg.sign = signed === true;
     // The signer takes any binary file, an image too, for code. In the n8n tree only these files are code;

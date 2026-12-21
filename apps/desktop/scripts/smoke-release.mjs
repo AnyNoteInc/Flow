@@ -10,16 +10,19 @@ import { setTimeout as wait } from 'node:timers/promises';
 
 if (process.platform !== 'darwin') throw new Error('Use a Mac to smoke test the macOS build');
 const folder = process.arch === 'arm64' ? 'mac-arm64' : 'mac';
-const app = resolve(process.argv[2] || join('release', folder, 'Поток.app'));
+// --pilot checks the unsigned pilot build. It creates items in the login keychain, so run it on a CI computer.
+const pilot = process.argv.includes('--pilot');
+const app = resolve(process.argv.slice(2).find(arg => !arg.startsWith('--')) || join('release', folder, 'Поток.app'));
 const executable = join(app, 'Contents/MacOS/Поток');
 await access(executable);
-await verifyMacRuntime(app);
-try { verifyMacSignature(app); } catch (cause) {
+await verifyMacRuntime(app, pilot);
+if (!pilot) try { verifyMacSignature(app); } catch (cause) {
   throw new Error('A Developer ID signature is required to launch the hardened release. Use e2e for local checks.', { cause });
 }
 // The bundled Node loads the native modules of n8n only when all of them carry the signature of this app.
 const n8n = join(app, 'Contents/Resources/n8n');
-if (await access(n8n).then(() => true, () => false)) {
+const engine = await access(n8n).then(() => true, () => false);
+if (engine) {
   execFileSync(join(n8n, 'node'), ['-e', "require('sqlite3'); require('isolated-vm')"], { cwd: n8n, stdio: 'inherit', timeout: 60_000 });
 }
 const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-app-test-'));
@@ -37,16 +40,17 @@ async function events() {
   return contents.split('\n').slice(0, -1).map(line => JSON.parse(line).event);
 }
 try {
-  const end = Date.now() + 45_000;
+  const end = Date.now() + (engine ? 120_000 : 45_000);
+  const expected = ['core.start', 'storage.ready', 'gateway.ready', 'window.ready', 'codex.ready', ...engine ? ['engine.ready'] : []];
   let found = [];
   while (Date.now() < end) {
     found = await events();
     if (found.includes('core.failed') || child.exitCode !== null || child.signalCode !== null) break;
-    if (found.includes('window.ready') && found.includes('gateway.ready') && found.includes('codex.ready')) break;
+    if (expected.every(event => found.includes(event))) break;
     await wait(150);
   }
   console.log('Release lifecycle:', found.join(', '));
-  for (const event of ['core.start', 'storage.ready', 'gateway.ready', 'window.ready', 'codex.ready']) {
+  for (const event of expected) {
     assert.ok(found.includes(event), 'Missing event ' + event);
   }
   for (const name of ['AGENTS.md', 'flow.db', 'state/runtime.db', 'state/codex/config.toml']) await access(join(home, name));

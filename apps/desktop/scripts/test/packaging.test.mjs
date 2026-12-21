@@ -43,6 +43,14 @@ test('a release has the locked Electron settings and no automatic signing or pub
     for (const [file, skip] of [['node', false], ['node_modules/a+b/x.node', false], ['node_modules/a+b/x.node.png', true],
       ['node_modules/aab/x.node', true], ['node_modules/c/node', true]]) assert.equal(!!(inside + file).match(ignored), skip, file);
     assert.ok(!'/x/Поток.app/Contents/Resources/native/keyring.node'.match(ignored));
+    const pilot = await installerConfig(stage, { qa: false, signed: false, updates: '', mac: true, pilot: true });
+    assert.deepEqual([pilot.mac.target, pilot.mac.identity, pilot.mac.hardenedRuntime], [['dmg'], '-', true]);
+    assert.match(pilot.artifactName, /-pilot-/);
+    assert.equal(pilot.dmg.writeUpdateInfo, false);
+    assert.match(await readFile(pilot.mac.entitlements, 'utf8'), /disable-library-validation/);
+    for (const wrong of [{ signed: true }, { updates: 'https://update.example.org/' }, { qa: true }, { mac: false }]) {
+      await assert.rejects(installerConfig(stage, { qa: false, signed: false, updates: '', mac: true, pilot: true, ...wrong }), /pilot/);
+    }
     const qa = await installerConfig(stage, { qa: true, signed: false, mac: true });
     assert.notEqual(qa.appId, config.appId);
     assert.equal(qa.electronFuses.enableNodeCliInspectArguments, true);
@@ -119,6 +127,11 @@ test('signed macOS builds require signed disk images, Hardened Runtime and only 
   for (const permission of ['disable-library-validation', 'allow-unsigned-executable-memory']) {
     assert.throws(() => checkMacRuntime({ ...jit, ['com.apple.security.cs.' + permission]: true }, flags, 'helper'));
   }
+  // Only the pilot build may load libraries of others, and it has to: it carries no team.
+  const open = { ...jit, 'com.apple.security.cs.disable-library-validation': true };
+  checkMacRuntime(open, flags, 'pilot', true);
+  assert.throws(() => checkMacRuntime(jit, flags, 'pilot', true));
+  assert.throws(() => checkMacRuntime({ ...open, 'com.apple.security.cs.allow-unsigned-executable-memory': true }, flags, 'pilot', true));
   const calls = [];
   const images = ['Flow-arm64.dmg', 'Flow-x64.dmg'];
   verifyMacImages([...images, 'Flow-arm64.zip'], ['arm64', 'x64'], file =>

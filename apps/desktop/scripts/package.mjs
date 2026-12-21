@@ -15,6 +15,7 @@ const qa = process.argv.includes('--qa');
 if (qa) process.env.FLOW_QA_ENGINE = '1';
 const dir = process.argv.includes('--dir');
 const signed = process.argv.includes('--signed');
+const pilot = process.argv.includes('--pilot');
 const mac = process.platform === 'darwin';
 const windows = process.platform === 'win32';
 const allMac = process.argv.includes('--mac-all');
@@ -49,7 +50,8 @@ if (archives && components) throw new Error('Choose one source of n8n: FLOW_N8N_
 if (signed && !archives && (!components || architectures.some(arch => !/^[a-f0-9]{64}$/.test(digests[process.platform + '-' + arch])))) {
   throw new Error('Signed releases require n8n for each architecture: inside the app or as a pinned archive');
 }
-const settings = { version, platform: process.platform, architectures, updates, components, digests, bundledN8n: !!archives };
+if (pilot && !archives) throw new Error('A pilot build ships n8n inside: set FLOW_N8N_ARCHIVES');
+const settings = { version, pilot, platform: process.platform, architectures, updates, components, digests, bundledN8n: !!archives };
 if (!prepared) {
   const [{ bundle }, { installKeyring }, { installSqlite }, { installTdlib }] = await Promise.all([
     import('./bundle.mjs'), import('./keyring.mjs'), import('./sqlite.mjs'), import('./tdlib.mjs'),
@@ -94,7 +96,7 @@ if (archives) {
   const lists = await Promise.all(architectures.map(arch => nativeFiles(join(stage, 'resources', arch, 'n8n'))));
   bundled.push(...new Set(lists.flat()));
 }
-const config = await installerConfig(stage, { n8n: bundled, qa, mac, windows, signed, updates, localElectron: architectures.length === 1 });
+const config = await installerConfig(stage, { n8n: bundled, pilot, qa, mac, windows, signed, updates, localElectron: architectures.length === 1 });
 const packages = [];
 config.afterPack = async context => {
   packages.push({ path: context.appOutDir, arch: Arch[context.arch] });
@@ -104,12 +106,12 @@ const outputs = await build({ targets, config, publish: 'never' });
 if (packages.length !== architectures.length) throw new Error('Not all packages were created');
 const records = [];
 for (const item of packages) {
-  const record = await verifyBundle(item.path, item.arch, qa, bundled.length > 0);
+  const record = await verifyBundle(item.path, item.arch, qa, bundled.length > 0, pilot);
   records.push(record);
   if (signed) await verifyPublisher(record);
 }
 const images = signed && mac && !dir ? verifyMacImages(outputs, architectures) : [];
-await writeFile(join(stage, 'verified.json'), JSON.stringify({ packages, qa, signed, dir, images, bundledN8n: bundled.length > 0 }, null, 2));
+await writeFile(join(stage, 'verified.json'), JSON.stringify({ packages, qa, signed, pilot, dir, images, bundledN8n: bundled.length > 0 }, null, 2));
 if (qa) {
   const testEnvironment = { ...process.env, FLOW_E2E_BINARY: records[0].binary };
   delete testEnvironment.FLOW_E2E_ASAR;
@@ -127,5 +129,5 @@ if (qa) {
     if (installers.length !== 1) throw new Error('Missing signed NSIS installer');
     verifyWindowsSignature(installers[0]);
   }
-  await checksums(config.directories.output, outputs, architectures, !!updates);
+  await checksums(config.directories.output, outputs, architectures, !!updates, pilot);
 }

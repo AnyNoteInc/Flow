@@ -9,8 +9,9 @@ import { FuseState, FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
 import { parse } from 'yaml';
 import { nativeFiles } from './n8n.mjs';
 
-export function checkMacRuntime(entitlements, info, name) {
-  assert.deepEqual(entitlements, { 'com.apple.security.cs.allow-jit': true },
+export function checkMacRuntime(entitlements, info, name, pilot = false) {
+  assert.deepEqual(entitlements, { 'com.apple.security.cs.allow-jit': true,
+    ...pilot && { 'com.apple.security.cs.disable-library-validation': true } },
     'Unexpected entitlements in ' + name);
   assert.match(info, /CodeDirectory [^\r\n]*flags=0x[0-9a-f]+\([^)\r\n]*\bruntime\b/i,
     'Missing Hardened Runtime in ' + name);
@@ -24,7 +25,7 @@ async function macApps(bundle) {
   return [bundle, ...helpers];
 }
 
-export async function verifyMacRuntime(bundle) {
+export async function verifyMacRuntime(bundle, pilot = false) {
   for (const path of await macApps(bundle)) {
     const display = spawnSync('/usr/bin/codesign', ['-d', '--entitlements', ':-', '--verbose=4', path],
       { timeout: 30_000, encoding: 'utf8' });
@@ -32,11 +33,11 @@ export async function verifyMacRuntime(bundle) {
     assert.equal(display.status, 0, 'Cannot inspect signature of ' + basename(path));
     const json = execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', '-'],
       { input: display.stdout, encoding: 'utf8', timeout: 30_000 });
-    checkMacRuntime(JSON.parse(json), display.stderr, basename(path));
+    checkMacRuntime(JSON.parse(json), display.stderr, basename(path), pilot);
   }
 }
 
-export async function verifyBundle(path, arch, qa, bundledN8n = false) {
+export async function verifyBundle(path, arch, qa, bundledN8n = false, pilot = false) {
   const mac = process.platform === 'darwin';
   const bundle = mac ? join(path, (await readdir(path)).find(name => name.endsWith('.app'))) : path;
   const binary = mac ? join(bundle, 'Contents/MacOS', (await readdir(join(bundle, 'Contents/MacOS')))[0]) :
@@ -78,7 +79,7 @@ export async function verifyBundle(path, arch, qa, bundledN8n = false) {
   }
   if (mac) {
     execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle], { timeout: 120_000 });
-    await verifyMacRuntime(bundle);
+    await verifyMacRuntime(bundle, pilot);
   }
   console.log('Verified application, native modules, ASAR and fuses · ' + arch);
   return { binary, resources };
@@ -90,9 +91,9 @@ async function hash(file, algorithm, format) {
   return digest.digest(format);
 }
 
-export async function checksums(folder, outputs, architectures, updates) {
+export async function checksums(folder, outputs, architectures, updates, pilot = false) {
   const target = { darwin: 'mac', win32: 'win', linux: 'linux' }[process.platform];
-  const extensions = { mac: ['dmg', 'zip'], win: ['exe'], linux: ['AppImage'] }[target];
+  const extensions = { mac: pilot ? ['dmg'] : ['dmg', 'zip'], win: ['exe'], linux: ['AppImage'] }[target];
   const meta = { mac: 'latest-mac.yml', win: 'latest.yml', linux: 'latest-linux.yml' }[target];
   const files = [...new Set(outputs.filter(item => /\.(zip|dmg|exe|AppImage|blockmap|yml)$/.test(item))
     .map(item => basename(item)))].sort();
@@ -118,9 +119,9 @@ export async function checksums(folder, outputs, architectures, updates) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
-  const { packages, qa, signed, dir, images = [], bundledN8n = false } = JSON.parse(await readFile('.turbo/distributable/verified.json', 'utf8'));
+  const { packages, qa, signed, pilot = false, dir, images = [], bundledN8n = false } = JSON.parse(await readFile('.turbo/distributable/verified.json', 'utf8'));
   for (const item of packages) {
-    const record = await verifyBundle(item.path, item.arch, qa, bundledN8n);
+    const record = await verifyBundle(item.path, item.arch, qa, bundledN8n, pilot);
     if (signed) await verifyPublisher(record);
   }
   if (signed && !dir && process.platform === 'darwin') verifyMacImages(images, packages.map(item => item.arch));

@@ -1,0 +1,58 @@
+# Пилотная сборка без подписи Apple: только macOS на Apple Silicon, черновик релиза в закрытом репозитории.
+# Подписанные версии выпускает release.yml.
+name: Pilot
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pilot
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  TURBO_TELEMETRY_DISABLED: '1'
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm turbo run build --filter=@flow/desktop... --filter=@flow/n8n-nodes-flow
+      - run: pnpm --filter @flow/desktop run test:packaging
+      - run: pnpm --filter @flow/desktop run fetch:codex
+      - run: pnpm --filter @flow/desktop run contract:codex
+      - run: pnpm --filter @flow/engine run pack:n8n --out "$RUNNER_TEMP/n8n"
+      - name: Собрать DMG
+        run: FLOW_N8N_ARCHIVES="$RUNNER_TEMP/n8n" pnpm --filter @flow/desktop run package --pilot
+      - name: Запустить приложение в новом профиле
+        run: pnpm --filter @flow/desktop run smoke:release --pilot
+      # Токен с правом записи получает только этот шаг. Артефакты Actions не используются: DMG больше их квоты.
+      - name: Создать черновик релиза
+        working-directory: apps/desktop/release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('../package.json').version")
+          shasum -a 256 -c SHA256SUMS-mac.txt
+          gh release create "pilot-v$version-$GITHUB_RUN_NUMBER" "Flow-$version-pilot-arm64.dmg" SHA256SUMS-mac.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
+            --title "Поток $version · пилот $GITHUB_RUN_NUMBER" --notes-file "$GITHUB_WORKSPACE/docs/pilot-release.md"
