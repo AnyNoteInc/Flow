@@ -11,7 +11,7 @@ import { backupList, backupRef, standardLimits, watchLimits, runRetentionDays, w
 import { codexModels, presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
-import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyItem } from './conversations.ts';
+import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyFilter, historyItem, sessionChange } from './conversations.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
 import { serviceCheck } from './services.ts';
 import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
@@ -48,6 +48,11 @@ const chatState = chatIdentity.extend({
   memoryAvailable: z.boolean(),
   messages: z.array(chatMessage).max(100),
   route: chatRoute.optional(),
+  /** The saved session this chat writes to; it appears in the list with its first message (S7-03). */
+  session: z.uuid().optional(),
+  title: historyItem.shape.title.optional(),
+  /** Grows with every change of the account: the interface drops what it showed to the previous owner. */
+  epoch: z.int().nonnegative().optional(),
   error: z.enum(['failed', 'interrupted', 'cancelUnconfirmed', 'memorySync', 'timeout', 'offline', 'unauthorized']).optional(),
 });
 const computerUseStatus = z.strictObject({
@@ -431,7 +436,11 @@ export const requests = {
   'runs.cancel': { args: z.tuple([runId]), result: done },
   'chat.targets': { args: none, result: z.array(chatRouteOption) },
   'chat.route': { args: z.tuple([chatIdentity.extend({ route: chatRoute })]), result: chatState },
-  'chat.history': { args: z.tuple([chatIdentity]), result: z.array(historyItem).max(50) },
+  'chat.history': { args: z.tuple([chatIdentity.extend(historyFilter.shape)]), result: z.array(historyItem).max(200) },
+  'chat.open': { args: z.tuple([chatIdentity.extend({ id: z.uuid() })]), result: chatState },
+  'chat.update': { args: z.tuple([chatIdentity.extend({ id: z.uuid(), change: sessionChange })]), result: historyItem },
+  'chat.remove': { args: z.tuple([chatIdentity.extend({ id: z.uuid() })]), result: z.strictObject({ until: timestamp }) },
+  'chat.restore': { args: z.tuple([chatIdentity.extend({ id: z.uuid() })]), result: historyItem },
   'chat.archive': { args: z.tuple([chatIdentity.extend({ id: z.uuid() })]), result: conversation },
   'chat.excerpt': { args: z.tuple([chatIdentity.extend({ citation, archive: z.uuid().optional(), commit: repositoryCommit.optional() })]), result: sourceExcerpt },
   'chat.send': { args: z.tuple([chatIdentity.extend({ requestId: z.uuid().optional(), text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },

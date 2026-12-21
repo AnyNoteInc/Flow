@@ -38,8 +38,16 @@ async function copyPrevious(home, stage) {
     try {
       old.setSettings('general', { language: 'ru' });
       old.permissions.set('assistant', 'workflow_archive', 'deny');
-      old.chats.store('d'.repeat(64), thread, { kind: 'personal' }, [{ role: 'user', text: 'Учебный чат другого профиля' }]);
     } finally { old.close(); }
+    // The chat goes in by hand: today's store writes columns this stage did not have.
+    const chats = new Database(join(folder, 'state/runtime.db'), { fileMustExist: true });
+    try {
+      const owner = 'd'.repeat(64), now = Date.now();
+      chats.prepare(`INSERT INTO threads(id,owner,mode,source,route,created_at,updated_at) VALUES(?,?,'replay','chat','{"kind":"personal"}',?,?)`)
+        .run(thread, owner, now, now);
+      chats.prepare("INSERT INTO messages(id,thread_id,role,content,ts) VALUES(?,?,'user',?,?)")
+        .run(randomUUID(), thread, JSON.stringify({ role: 'user', text: 'Учебный чат другого профиля' }), now);
+    } finally { chats.close(); }
     if (stage === 2) {
       const runtime = new Database(join(folder, 'state/runtime.db'), { fileMustExist: true });
       try {

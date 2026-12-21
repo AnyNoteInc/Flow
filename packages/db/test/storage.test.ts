@@ -481,6 +481,62 @@ it('separates chat history, route and request identities by owner and conversati
   expect(second.archive(owner, thread).messages).toEqual([{ role: 'user', text: 'Сводка за ночь' }]);
 });
 
+it('finds, pins, archives and deletes chat sessions together with their Codex threads', async () => {
+  const { chats } = await start();
+  const owner = 'a'.repeat(64), other = 'b'.repeat(64);
+  const [first, second, third] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  chats.store(owner, first, { kind: 'personal' }, [{ role: 'user', text: 'Где считается лимит' }, { role: 'assistant', text: 'В модуле Квоты' }]);
+  chats.store(owner, second, { kind: 'personal' }, [{ role: 'user', text: 'Возврат для заказа' }], true);
+  // The title stays with the session when its first message leaves the window.
+  chats.store(owner, first, { kind: 'personal' }, [{ role: 'assistant', text: 'В модуле Квоты' }]);
+  expect(chats.list(owner, { query: 'квоты' }).map(row => row.title)).toEqual(['Где считается лимит']);
+  expect(chats.list(other, { query: 'квоты' })).toEqual([]);
+  expect(chats.update(owner, second, { title: 'Возвраты', pinned: true })).toMatchObject({ title: 'Возвраты', pinned: true, archived: false });
+  expect(() => chats.update(other, second, { pinned: false })).toThrow();
+  chats.store(owner, first, { kind: 'personal' }, [{ role: 'user', text: 'Ещё вопрос' }]);
+  expect(chats.list(owner).map(row => row.id)).toEqual([second, first]);
+  chats.update(owner, first, { archived: true });
+  expect(chats.list(owner).map(row => row.id)).toEqual([second]);
+  expect(chats.list(owner, { archived: true }).map(row => row.id)).toEqual([first]);
+  // A new message brings an archived session back.
+  chats.store(owner, first, { kind: 'personal' }, [{ role: 'user', text: 'Ещё вопрос' }]);
+  expect(chats.list(owner, { archived: true })).toEqual([]);
+
+  chats.attach(second, 'codex-1');
+  chats.attach(second, 'codex-2');
+  expect(chats.continuation(owner, second)).toEqual({ memory: true, thread: 'codex-2' });
+  expect(chats.continuation(owner, first)).toEqual({ memory: false, thread: undefined });
+  expect(() => chats.remove(other, second)).toThrow();
+  const removed = chats.remove(owner, second);
+  expect(chats.list(owner, { query: 'возврат' })).toEqual([]);
+  expect(() => chats.archive(owner, second)).toThrow();
+  expect(() => chats.store(owner, second, { kind: 'personal' }, [{ role: 'user', text: 'Поздний ответ' }])).toThrow();
+  expect(chats.purge(removed - 1)).toBe(1);
+  expect(() => chats.restore(other, second)).toThrow();
+  expect(chats.restore(owner, second)).toMatchObject({ title: 'Возвраты', pinned: true });
+  expect(chats.purge(chats.remove(owner, second))).toBe(0);
+  expect(() => chats.restore(owner, second)).toThrow();
+  expect(chats.forgotten().sort()).toEqual(['codex-1', 'codex-2']);
+  chats.forgot('codex-1');
+  readDb('state/runtime.db', db => {
+    expect(db.prepare('SELECT count(*) FROM threads WHERE id=?').pluck().get(second)).toBe(0);
+    expect(db.prepare('SELECT count(*) FROM messages WHERE thread_id=?').pluck().get(second)).toBe(0);
+  });
+  expect((await start()).chats.forgotten()).toEqual(['codex-2']);
+
+  // A run that still reads its message keeps the session until it ends.
+  const route = { kind: 'process', id: 'digest', version: { revision: 1, digest: owner } } as const;
+  const later = await start();
+  later.chats.store(owner, third, route, [{ role: 'user', text: 'Сводка' }]);
+  const { id } = later.chats.reserve(owner, third, crypto.randomUUID(), route, 'Сводка');
+  const run = later.runs.enqueue('digest', { source: 'chat', key: 'one', project: 'billing', title: 'Сообщение из чата',
+    time: new Date().toISOString() }, 0, route.version, { id }).run;
+  const at = later.chats.remove(owner, third);
+  expect(later.chats.purge(at)).toBe(1);
+  later.runs.finish(run.id, 'cancelled');
+  expect(later.chats.purge(at)).toBe(0);
+});
+
 it('removes expired details without resurrecting a delivery, hiding active runs or removing approval receipts', async () => {
   const { runs, run, inbox, card } = await approval();
   const cutoff = Date.now() + 2000;

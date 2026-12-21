@@ -84,9 +84,10 @@ export function replayTransport(home: string, version: string, fixture: unknown,
           name: 'computer-use', pluginId: 'computer-use@openai-bundled', runtimeStatus: 'connected', tools: { test: {} },
         }] : [] });
         case 'skills/list': return respond({ data: [{ skills: [] }] });
+        case 'thread/resume':
         case 'thread/start': {
-          const id = randomUUID();
-          preferences.start(id, params);
+          const id = method === 'thread/resume' ? String(params.threadId) : randomUUID();
+          preferences.start(id, method === 'thread/resume' ? { ...params, ephemeral: false } : params);
           if (params.developerInstructions) workflows.add(id);
           const { config } = z.looseObject({ config: z.looseObject({ default_permissions: z.string().optional(),
             permissions: z.record(z.string(), z.object({ filesystem: z.record(z.string(), z.union([z.string(), z.record(z.string(), z.string())])) })).optional() }).default({}) }).parse(params);

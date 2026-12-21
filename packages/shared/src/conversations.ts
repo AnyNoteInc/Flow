@@ -19,12 +19,22 @@ export const chatMessage = z.strictObject({ role: z.enum(['user', 'assistant']),
   commit: repositoryCommit.optional(), links: workflowLinks.optional(), references: questionAnswer.shape.references.optional() });
 export const historyItem = z.strictObject({
   id: z.uuid(), route: chatRoute, updatedAt: z.iso.datetime(), title: z.string().max(140),
+  pinned: z.boolean(), archived: z.boolean(),
 });
+/** Which sessions the list shows (S7-03). The query looks at titles and messages. */
+export const historyFilter = z.strictObject({ query: z.string().trim().max(200).optional(), archived: z.boolean().optional() });
+export const sessionChange = z.strictObject({
+  title: z.string().trim().min(1).max(140).optional(), pinned: z.boolean().optional(), archived: z.boolean().optional(),
+}).refine(change => Object.values(change).some(value => value !== undefined), 'Nothing to change');
+/** How long a removed session can be brought back. After it the text and the Codex threads are deleted. */
+export const sessionUndoMs = 15_000;
 export const conversation = historyItem.extend({ messages: z.array(chatMessage).max(100) });
 export type ChatRoute = z.infer<typeof chatRoute>;
 export type ChatRouteOption = z.infer<typeof chatRouteOption>;
 export type Citation = z.infer<typeof citation>;
 export type ChatMessage = z.infer<typeof chatMessage>;
 export type HistoryItem = z.infer<typeof historyItem>;
+export type HistoryFilter = z.infer<typeof historyFilter>;
+export type SessionChange = z.infer<typeof sessionChange>;
 export type Conversation = z.infer<typeof conversation>;
 export type SourceExcerpt = z.infer<typeof sourceExcerpt>;

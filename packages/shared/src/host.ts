@@ -114,8 +114,13 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('question'), slot: repositorySlot.optional(), threadId: z.uuid(), session: z.uuid(), text: plainInstruction }),
   z.strictObject({ id, method: z.literal('send'), focus: workflowTestTarget.optional(), tools: z.literal(true).optional(),
     // S6-17.3e4: what a live chat with tools is for, and the names it may use there: connections, projects, repositories.
-    purpose: chatPurpose.optional(), facts: z.string().max(16_000).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
-  z.strictObject({ id, method: z.literal('memory'), threadId: id, enabled: z.boolean() }),
+    purpose: chatPurpose.optional(), facts: z.string().max(16_000).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional(),
+    // S7-03: the Codex thread a reopened session continues, and its last messages if that thread is gone.
+    resume: id.optional(), history: z.string().max(16_000).optional() }),
+  /** Deletes one Codex thread of a removed session (S7-03). */
+  z.strictObject({ id, method: z.literal('forget'), thread: id }),
+  /** `thread` is the Codex thread of a reopened session that the host has not loaded yet (S7-03). */
+  z.strictObject({ id, method: z.literal('memory'), threadId: id, enabled: z.boolean(), thread: id.optional() }),
   z.strictObject({ id, method: z.literal('memoryReset') }),
   // The second CODEX_HOME (state/codex-runs) holds process memory and its own sign-in (S6-14).
   z.strictObject({ id, method: z.literal('runsStatus') }),
@@ -150,6 +155,8 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('computer'), id, plugin: computerPlugin }),
   z.strictObject({ type: z.literal('models'), id, models: codexModels }),
   z.strictObject({ type: z.literal('personalNotes'), id, lines: z.array(memoryText).max(100) }),
+  /** The Codex thread behind a chat turn, so that the session can continue it later. */
+  z.strictObject({ type: z.literal('thread'), id, thread: id }),
   z.strictObject({ type: z.literal('ok'), id }),
   z.strictObject({ type: z.literal('fault'), id: id.optional(), links: workflowLinks.optional(),
     code: z.enum(['offline', 'failed', 'unauthorized', 'busy', 'interrupted', 'cancelUnconfirmed', 'timeout']) }),

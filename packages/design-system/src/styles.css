@@ -240,6 +240,31 @@ kbd {
 .flow-select-value:empty::before { content: '\200b'; }
 .flow-select-arrow { flex: none; color: var(--secondary); }
 .flow-select[data-popup-open] .flow-select-arrow { color: var(--primary); transform: rotate(180deg); }
+.flow-menu-layer { z-index: 60; outline: none; }
+.flow-menu-popup {
+  min-width: 200px;
+  padding-block: 8px;
+  border-radius: var(--radius-medium);
+  background: var(--md-sys-color-surface-container);
+  color: var(--text);
+  box-shadow: var(--shadow-level-2);
+  outline: none;
+}
+.flow-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 16px;
+  font: var(--body-large);
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+.flow-menu-item > svg { flex: none; color: var(--secondary); }
+.flow-menu-item[data-highlighted] { background: var(--fill-hover); }
+.flow-menu-item[data-disabled] { color: color-mix(in srgb, var(--text) 48%, transparent); cursor: default; }
+.flow-menu-item[data-danger], .flow-menu-item[data-danger] > svg { color: var(--error); }
 .flow-select-layer { z-index: 60; outline: none; }
 .flow-select-popup {
   min-width: var(--anchor-width);

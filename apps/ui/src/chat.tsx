@@ -1,17 +1,19 @@
 import { useServerExamples } from './external-policies'
 import { Remember } from './memory-review'
 import { useEffect, useRef, useState } from 'react'
-import { ChatHistory, RouteSelect, Transcript } from './chat-routes'
-import { ArrowUp, Bot, MessageSquare, Square, SquarePen } from './icons'
+import { RouteSelect, Transcript } from './chat-routes'
+import { Briefing } from './briefing'
+import { PastSession, Sessions } from './chat-sessions'
+import { ArrowUp, Bot, MessageSquare, PanelOpen, Square, SquarePen } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
-import { sampleQuestion, type ChatRoute, smokePrompt, type ChatState } from '@flow/shared'
+import { sampleQuestion, type ChatRoute, smokePrompt, type ChatState, type Conversation } from '@flow/shared'
 import type { AccountControl } from './account'
 import './chat.css'
 
 const errors = {
   failed: 'Ответ не получен. Проверьте подключение и повторите запрос.',
   interrupted: 'Ответ остановлен.',
-  memorySync: 'После ошибки сохранения не удалось восстановить настройку памяти этого чата. Откройте новый чат и проверьте переключатель памяти.',
+  memorySync: 'После ошибки сохранения не удалось восстановить настройку памяти этого чата. Начните новую сессию и проверьте переключатель памяти.',
   cancelUnconfirmed: 'Не удалось подтвердить остановку. Связь с этим тредом закрыта.',
   timeout: 'Время ожидания ответа истекло.',
   offline: 'Соединение с Codex прервалось.',
@@ -24,10 +26,15 @@ const liveExamples: Partial<Record<ChatRoute['kind'], string[]>> = {
   watch: ['Сообщи, когда задача перейдёт в статус «Готово»', 'Покажи мои наблюдения'],
 }
 
-export function Chat({ account }: AccountControl) {
+// The list stands beside the chat in a wide window and over it in a narrow one.
+const roomy = '(min-width: 1100px)'
+
+export function Chat({ account, pending: decisions = 0 }: AccountControl & { pending?: number }) {
   const [state, setState] = useState<ChatState>()
   const serverPrompts = useServerExamples(state?.route?.kind === 'design' && !state.messages.length ? state.generation : undefined)
-  const [history, showHistory] = useState(false)
+  const [past, showPast] = useState<Conversation>()
+  const [listed, showList] = useState(() => matchMedia(roomy).matches)
+  const composer = useRef<HTMLTextAreaElement>(null)
   const pending = useRef<{ key: string; text: string } | undefined>(undefined)
   const [draft, setDraft] = useState('')
   const generation = useRef<number | undefined>(undefined)
@@ -45,7 +52,7 @@ export function Chat({ account }: AccountControl) {
     function receive(next: ChatState) {
       serial.current++
       if (next.generation !== generation.current) {
-        showHistory(false)
+        showPast(undefined)
         pending.current = undefined
         setDraft('')
         generation.current = next.generation
@@ -84,6 +91,7 @@ export function Chat({ account }: AccountControl) {
       if (enable === undefined) {
         await api.chat.new()
         setDraft('')
+        composer.current?.focus()
       } else await api.memory.codex.setForThread('main', enable)
     } catch { if (request === serial.current) setError('change') }
     finally { setChanging(false) }
@@ -104,7 +112,7 @@ export function Chat({ account }: AccountControl) {
     finally { setChanging(false) }
   }
   async function send() {
-    if (!api || history || !draft.trim() || !state || state.busy || sending || changing) return
+    if (!api || past || !draft.trim() || !state || state.busy || sending || changing) return
     setSending(true)
     const request = ++serial.current
     setError(undefined)
@@ -139,27 +147,49 @@ export function Chat({ account }: AccountControl) {
       ['Проверка связи', design, scheduled, watchPrompt, 'Показывай суммы в рублях', 'В какой валюте показать расходы?']
   const smoke = account.mode === 'smoke'
   const replay = account.mode === 'replay'
-  return (
+  const blocked = state.busy || changing || sending
+  const narrow = () => { if (!matchMedia(roomy).matches) showList(false) }
+  function enter(next: ChatState) {
+    serial.current++
+    generation.current = next.generation
+    pending.current = undefined
+    showPast(undefined)
+    setError(undefined)
+    setDraft('')
+    setState(next)
+    narrow()
+    composer.current?.focus()
+  }
+  const list = !!state.route && listed
+  return <div className="chat-layout" data-list={list || undefined}>
+    {list && <Sessions key={state.epoch} state={state} blocked={blocked} start={() => { narrow(); void updateConversation() }} hide={() => showList(false)}
+      opened={enter} readOnly={next => { showPast(next); narrow() }}
+      renamed={title => setState(value => value && { ...value, title })} />}
     <Card className="chat-shell">
       <header>
-        <div>{state.route ? <RouteSelect key={state.generation} generation={state.generation} route={state.route} live={account.mode === 'live'} disabled={history || changing || sending || state.busy} choose={route => void choose(route)} /> : <h2>Codex</h2>}<Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : account.method === 'chatgpt' ? 'ChatGPT' : 'Ключ API'}</Chip></div>
+        <div className="chat-title">
+          {state.route && !listed && <Button variant="icon" aria-label="Показать список сессий" title="Показать список сессий"
+            onClick={() => showList(true)}><PanelOpen size={20} /></Button>}
+          {!list && <Button variant="icon" aria-label="Новая сессия" title="Новая сессия" disabled={!state.messages.length || blocked}
+            onClick={() => void updateConversation()}><SquarePen size={20} /></Button>}
+          <h2>{past?.title ?? state.title ?? 'Новая сессия'}</h2>
+        </div>
         <div>
-          {state.route && <Button onClick={() => showHistory(!history)}>{history ? 'К чату' : 'История'}</Button>}
-          {!history && kind === 'personal' && !smoke && <label className="memory-toggle" title={state?.memoryAvailable ?
-            'Изменение применяется к этому чату. Ранее загруженный контекст сохранится до начала нового чата.' :
-            'Включите память в настройках, чтобы использовать её в новых чатах.'}>
+          {state.route && <RouteSelect key={state.generation} generation={state.generation} route={state.route} live={account.mode === 'live'} disabled={!!past || blocked} choose={route => void choose(route)} />}
+          <Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : account.method === 'chatgpt' ? 'ChatGPT' : 'Ключ API'}</Chip>
+          {!past && kind === 'personal' && !smoke && <label className="memory-toggle" title={state?.memoryAvailable ?
+            'Изменение применяется к этой сессии. Уже загруженный контекст сохранится до начала новой.' :
+            'Включите память в настройках, чтобы использовать её в новых сессиях.'}>
             Память
             <input className="flow-switch" type="checkbox" role="switch" aria-label="Память этого чата"
-              checked={state?.memoryEnabled === true} disabled={!state?.memoryAvailable || changing || sending || state.busy}
+              checked={state?.memoryEnabled === true} disabled={!state?.memoryAvailable || blocked}
               onChange={event => void updateConversation(event.target.checked)} />
           </label>}
-          {!history && <Button disabled={!state?.messages.length || state.busy || changing || sending} onClick={() => void updateConversation()}>
-            <SquarePen size={16} aria-hidden />Новый чат
-          </Button>}
         </div>
       </header>
-      {history ? <ChatHistory key={state.generation} generation={state.generation} /> : <>
+      {past ? <PastSession past={past} generation={state.generation} close={() => showPast(undefined)} /> : <>
       <div className="chat-content" role="log" aria-label="Сообщения чата">
+        {!state.messages.length && state.route && <Briefing pending={decisions} />}
         {!state?.messages.length && <div className="chat-empty">
           <MessageSquare size={34} aria-hidden />
           <h2>{kind === 'watch' ? 'За чем следить?' : kind === 'question' ? 'Спросите об учебном проекте' : kind === 'process' ? 'Запустите процесс сообщением' : kind === 'design' ? 'Опишите задачу для процесса' : 'Начните разговор'}</h2>
@@ -184,8 +214,8 @@ export function Chat({ account }: AccountControl) {
             <Button key={text} variant="tonal" onClick={()=>setDraft(text)}>{text}</Button>)}</div>}
         {replay && kind === 'personal' && !state.busy && state.messages.at(-2)?.text === 'Показывай суммы в рублях' &&
           <div className="chat-next">
-            <p>{state.memoryEnabled ? 'Откройте новый чат и спросите о валюте. В записи осталось 65 % лимита.' :
-              'Память выключена. В новом чате договорённость не сохранится.'}</p>
+            <p>{state.memoryEnabled ? 'Начните новую сессию и спросите о валюте. В записи осталось 65 % лимита.' :
+              'Память выключена. В новой сессии договорённость не сохранится.'}</p>
             <Button onClick={() => setDraft('Проверь источник из записи')}>Проверить исключение внешних данных</Button>
           </div>}
         {error === 'change' && <p role="alert">Не удалось изменить настройки чата. Повторите попытку.</p>}
@@ -195,7 +225,7 @@ export function Chat({ account }: AccountControl) {
         <div ref={bottom} />
       </div>
       <form className="composer" onSubmit={event => { event.preventDefault(); void send() }}>
-        <textarea aria-label="Сообщение" placeholder="Введите сообщение…" rows={3} value={draft} maxLength={kind === 'process' ? 320 : 16000}
+        <textarea ref={composer} aria-label="Сообщение" placeholder="Введите сообщение…" rows={3} value={draft} maxLength={kind === 'process' ? 320 : 16000}
           readOnly={smoke} disabled={sending} onChange={event => setDraft(event.target.value)}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -216,5 +246,5 @@ export function Chat({ account }: AccountControl) {
         {error === 'send' && <p role="alert">{kind === 'process' ? 'Проверьте доступность выбранной версии и текст сообщения. Маршрут сохранён.' : kind === 'question' ? 'Проверьте доступ к выбранной версии проекта. Доступен только вопрос из записи.' : 'Не удалось отправить сообщение. Проверьте подключение и уберите возможные секреты.'}</p>}
       </form></>}
     </Card>
-  )
+  </div>
 }

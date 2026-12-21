@@ -60,7 +60,7 @@ function ToolPermissions({ generation }: { generation: number }) {
   return <section aria-label="Права внешних серверов" className="repository-list settings-policies">
     <h3>Внешние инструменты</h3>
     <p className="preference-caption">Настройка адреса или команды действует для всех ролей. Запрет всегда имеет приоритет.
-      Для нового доступа откройте новый чат. Комментарии требуют решения во «Входящих».</p>
+      Для нового доступа начните новую сессию. Комментарии требуют решения во «Входящих».</p>
     {domains.map(item => <label key={item.domain} className="preference-row">
       <span><code>{item.domain}</code><small>Все роли · только учебный сервер</small></span>
       <Select aria-label={'Узел ' + item.domain} value={item.domainPolicy} disabled={busy}

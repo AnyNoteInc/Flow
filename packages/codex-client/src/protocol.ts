@@ -19,6 +19,14 @@ const inventory = z.object({
     })),
   })),
 });
+const opened = z.object({
+  thread, model: id, cwd: id,
+  approvalPolicy: z.literal('never'),
+  sandbox: z.union([z.object({ type: z.literal('readOnly'), networkAccess: z.literal(false) }),
+    z.object({ type: z.literal('workspaceWrite'), networkAccess: z.literal(false), writableRoots: z.array(id).default([]) })]),
+  activePermissionProfile: z.object({ id }).nullish(),
+  instructionSources: z.array(z.string()).default([]),
+});
 export const protocol = {
   initialize: {
     input: z.object({ clientInfo: z.object({ name: id, title: id, version: id }),
@@ -80,15 +88,17 @@ export const protocol = {
       model: id.optional(), developerInstructions: id.optional(),
       ephemeral: z.boolean(), config: z.record(z.string(), z.json()),
     }),
-    output: z.object({
-      thread, model: id, cwd: id,
-      approvalPolicy: z.literal('never'),
-      sandbox: z.union([z.object({ type: z.literal('readOnly'), networkAccess: z.literal(false) }),
-        z.object({ type: z.literal('workspaceWrite'), networkAccess: z.literal(false), writableRoots: z.array(id).default([]) })]),
-      activePermissionProfile: z.object({ id }).nullish(),
-      instructionSources: z.array(z.string()).default([]),
-    }),
+    output: opened,
   },
+  // S7-03: a reopened session continues its own thread, under the same limits as a new one.
+  'thread/resume': {
+    input: z.strictObject({
+      threadId: id, excludeTurns: z.literal(true), cwd: id, sandbox: z.literal('read-only'), approvalPolicy: z.literal('never'),
+      developerInstructions: id.optional(), config: z.record(z.string(), z.json()),
+    }),
+    output: opened,
+  },
+  'thread/delete': { input: z.strictObject({ threadId: id }), output: empty },
   'model/list': {
     input: empty,
     output: z.object({ data: z.array(z.object({ id, displayName: z.string(), hidden: z.boolean(), isDefault: z.boolean() })) }),

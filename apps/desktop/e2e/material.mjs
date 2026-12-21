@@ -97,9 +97,12 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
         await page.getByRole('heading', { name: label, level: 1, exact: true }).waitFor();
         if (tab) {
           const inner = page.getByRole('navigation', { name: 'Раздел «' + label + '»' }).getByRole('link', { name: tab, exact: true });
+          // The section opens on its first tab; until then the tabs of the previous page may still be there.
+          await page.getByRole('navigation', { name: 'Раздел «' + label + '»' }).getByRole('link').first().and(page.locator('[aria-current=page]')).waitFor();
           await inner.focus();
           await page.keyboard.press('Enter');
           await inner.and(page.locator('[aria-current=page]')).waitFor();
+          assert.equal(await inner.evaluate(link => link === document.activeElement), true);
         }
         await page.locator(selector).first().waitFor();
         if (label === 'Настройки') {

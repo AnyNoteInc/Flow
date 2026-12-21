@@ -93,7 +93,7 @@ test('process memory can promote an actual personal fixture, survive its reset a
     await page.getByRole('textbox', { name: 'Сообщение', exact: true }).fill(note);
     await page.getByRole('button', { name: 'Отправить сообщение' }).click();
     await page.getByText('Буду показывать суммы в рублях.', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Новый чат', exact: true }).click();
+    await page.getByRole('button', { name: 'Новая сессия', exact: true }).click();
     await page.getByRole('link', { name: 'Память', exact: true }).click();
     await page.locator('.note-personal').getByText(note, { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Запомнить', exact: true }).click();

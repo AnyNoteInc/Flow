@@ -68,13 +68,19 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   const chat: ChatState = { threadId: 'main', generation, busy: false, messages: [], memoryEnabled: false, memoryAvailable: false };
   const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
     fixtureOwner: mode === 'replay' ? () => currentOwner ?? '' : undefined,
+    thread: () => routes.thread(), remember: () => routes.remember(),
     renewed: () => { tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   let questionThread: string | undefined;
+  // The host request of the current chat turn: only its thread belongs to the open session.
+  let chatTurn: string | undefined;
   let dispatchedQuestion: string | undefined;
   const routes = chatRoutes(home, chat, smoke ? undefined : conversations,
     () => closing || changingAuth || !account.available ? undefined : currentOwner,
-    memory.startChat);
+    { begin: memory.startChat, containsSecret: text => redactor.containsSecret(text),
+      redact: text => redactor.text(text), ready: () => !closing && !changingAuth && account.available,
+      forget: async thread => (await invoke({ method: 'forget', thread }, 15_000)).type === 'ok',
+      failed: () => logs.log('warn', 'session.forget', 'Codex пока не удалил тред удалённой сессии', { source: 'codex-host' }) });
   memory.resetChat();
   const pending = new Map<string, Pending>();
   const accepted = new Map<string, WorkflowTestTarget>();
@@ -124,7 +130,9 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (!account.online && value.online) {
       logs.log('info', 'codex.ready', 'Соединение с сервером Codex установлено', { source: 'codex-host' });
     }
+    const ready = !account.available && value.available;
     account = value;
+    if (ready) routes.sweep();
     if (changed || reset) watchSession?.();
     publish('auth.changed', account);
   }
@@ -160,6 +168,10 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
         }
         worker?.postMessage(hostRequest.parse({ id: message.id, method: 'grantTools', threadId: message.threadId, lease }));
       } catch { pending.get(message.id)?.({ type: 'fault', code: 'unauthorized' }); }
+      return;
+    }
+    if (message.type === 'thread') {
+      if (chatTurn === message.id) routes.attach(message.thread);
       return;
     }
     if (message.type === 'screenResumed') {
@@ -215,12 +227,13 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     });
   }
 
-  async function invoke(command: AgentCommand, timeoutMs = 35_000, onResume?: () => void, scope?: Scope): Promise<HostMessage> {
+  async function invoke(command: AgentCommand, timeoutMs = 35_000, onResume?: () => void, scope?: Scope, begun?: (id: string) => void): Promise<HostMessage> {
     if (closing && command.method !== 'shutdown') return { type: 'fault', code: 'offline' };
     if (!closing) spawnHost();
     const child = worker;
     if (!child) return { type: 'fault', code: 'offline' };
     const id = randomUUID();
+    begun?.(id);
     const canBind = !!scope && !smoke && !!tools && !!endpoint && !!hostSession &&
       (command.method === 'send' || command.method === 'graphAgent');
     const raw = hostRequest.parse({ ...command, id, ...(canBind ? { tools: true, session: hostSession } : {}) });
@@ -268,6 +281,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
         chat.messages.push({ role: 'assistant', text: 'Запрос не завершён. Уже сохранённые результаты доступны по ссылкам.', links: reply.links });
       }
       chat.error = reply.type === 'fault' && reply.code !== 'busy' ? reply.code : 'failed';
+      if (chat.error === 'cancelUnconfirmed' || chat.error === 'timeout') routes.detach();
       logs.log('warn', 'turn.failed', 'Запрос Codex прерван', { source: 'codex-host', data: { reason: chat.error } });
     }
     chat.messages = chat.messages.slice(-100);
@@ -423,15 +437,19 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       noteMessage?.();
       chat.busy = true;
       delete chat.error;
+      const past = mode === 'live' ? routes.past : () => { const { resume } = routes.past(); return { resume }; };
       chat.messages = [...chat.messages.slice(-98), { role: 'user', text: safe }];
+      // The session is saved with the question already, so that a crash leaves it in the list with its thread.
+      try { if (!questionThread) routes.record(); }
+      catch (error) { chat.busy = false; chat.messages = chat.messages.slice(0, -1); throw error; }
       publish('chat.changed', chat);
       logs.log('info', 'turn.start', 'Сообщение передано Codex', { source: 'codex-host' });
       const started = generation;
       const settle = (reply: HostMessage) => { if (generation === started) finish(reply); };
       const action = questionThread ?
         invoke({ method: 'question', session: hostSession, threadId: questionThread, text: safe }) :
-        invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy, ...extra }, turnTime, undefined,
-          chat.route?.kind === 'design' ? { role: 'chat' } : chat.route?.kind === 'watch' ? { role: 'chat', area: 'watch' } : undefined);
+        invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy, ...extra, ...past() }, turnTime, undefined,
+          chat.route?.kind === 'design' ? { role: 'chat' } : chat.route?.kind === 'watch' ? { role: 'chat', area: 'watch' } : undefined, request => { chatTurn = request; });
       void action.then(settle,
         () => settle({ type: 'fault', code: 'offline' }));
       return null;
@@ -468,6 +486,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     ++generation;
     computer.close();
     clearTimeout(scheduled);
+    routes.close();
     disconnect();
     playback = undefined;
     const child = worker;
@@ -645,5 +664,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       },
     };
   };
+  // Text removed before the last exit goes now, without waiting for a sign-in.
+  routes.sweep();
   return { handlers, owner, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, computerCheck, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

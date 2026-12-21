@@ -141,7 +141,7 @@ export function Settings({ values, error, retry, account, initial, start, channe
           {section.id === 'memory' && (
             <>
               {account?.mode === 'replay' && <p className="memory-example">Договорённость в записи действует до перезапуска. Для проверки открывается отдельная тестовая папка.
-                В личном чате выберите «Показывай суммы в рублях». Затем откройте новый чат и спросите о валюте.
+                В личном чате выберите «Показывай суммы в рублях». Затем начните новую сессию и спросите о валюте.
                 В примере осталось 65 % лимита. <a href="#/overview">Перейти в чат</a></p>}
               {!available && !smoke && <p className="memory-warning">{account?.memoryAccess === 'differentAccount'
                 ? 'Память этого профиля принадлежит другому аккаунту. Войдите через исходный аккаунт ChatGPT.'

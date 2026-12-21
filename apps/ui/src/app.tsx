@@ -103,11 +103,12 @@ export function App() {
       <main ref={content}>
         <Notice />
         <DeploymentBanner />
-        <div className="page" key={route.id}>
+        <div className="page" key={(route.parent ?? route).id}>
           {!(route.id === 'processes' && workflow && !test) &&
             <h1>{(route.parent ?? route).label}</h1>}
           {!workflow && !params.has('run') && <SectionTabs route={route} />}
-          <SectionBoundary>
+          {/* A new tab gets new content, while the tabs themselves stay and keep the keyboard focus. */}
+          <SectionBoundary key={route.id}>
           {(route === inbox || route === messages || route === inboxHistory) &&
             <Inbox key={route === messages ? 'messages' : params.get('item') ?? 'all'} itemId={params.get('item') ?? undefined} tab={route === messages ? 'messages' : route === inboxHistory ? 'history' : 'pending'}
               data={decisions} replay={account.account?.mode === 'replay'} />}
@@ -115,7 +116,7 @@ export function App() {
           {route.id === 'watches' && <Suspense fallback={<p>Открываем наблюдения…</p>}>
             <Watches live={account.account?.mode === 'live'} conversations={decisions.conversations} key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
           </Suspense>}
-          {route.id === 'overview' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} /></Suspense>}
+          {route.id === 'overview' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} pending={decisions.pending.length} /></Suspense>}
           {route.id === 'processes/runs' && <Suspense fallback={<p>Открываем прогоны…</p>}>
             <Overview key={runScope} pending={decisions.pending.length} available={working} />
             <Processes history conversations={decisions.conversations} replay={account.account?.mode === 'replay'} live={account.account?.mode === 'live'} />

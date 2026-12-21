@@ -118,10 +118,12 @@ it('migrates the stage three profile without adopting unowned threads', async ()
   }
   await start(prior);
   const chat = randomUUID();
-  db.chats.store(owner,chat,{ kind: 'personal' },[{ role: 'user', text: 'Личное' }]);
   db.setSettings('codex',{ slots: 4 });
   const old = file();
   old.prepare('INSERT INTO threads(id,source,created_at) VALUES (?,?,0)').run(randomUUID(),'mail');
+  // The store of that time wrote no titles.
+  old.prepare("INSERT INTO threads(id,owner,mode,source,route,created_at,updated_at) VALUES(?,?,'replay','chat',?,0,0)").run(chat, owner, '{"kind":"personal"}');
+  old.prepare("INSERT INTO messages(id,thread_id,role,content,ts) VALUES(?,?,'user',?,0)").run(randomUUID(), chat, JSON.stringify({ role: 'user', text: 'Личное' }));
   old.close();
   const current = await start();
   expect(db.chats.archive(owner,chat).messages[0]?.text).toBe('Личное');

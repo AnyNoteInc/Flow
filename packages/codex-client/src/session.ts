@@ -26,6 +26,13 @@ export interface SessionOptions {
   /** Developer instructions of this session's chat threads (S6-17.3e4). */
   instructions?: string;
 }
+/** What a reopened session knows about its earlier Codex thread (S7-03). */
+export interface PastThread {
+  resume?: string;
+  /** The last messages as JSON, for a new thread when the earlier one is gone. */
+  history?: string;
+  opened?: (threadId: string) => void;
+}
 type ActiveTurn = {
   id?: string;
   cancel: boolean;
@@ -168,12 +175,17 @@ export class CodexSession {
     }, this.options.cwd);
   }
 
-  async setMemory(local: string, enabled: boolean) {
+  async setMemory(local: string, enabled: boolean, past?: string) {
     if (this.options.smoke) throw new CodexError('unauthorized');
     const threadId = this.threads.get(local);
     if (this.starting.has(local) || (threadId && this.active.has(threadId))) throw new CodexError('busy');
     if (threadId && enabled && !this.personal.has(threadId)) throw new CodexError('unauthorized');
     if (threadId) await setThreadMemory(this.rpc, threadId, enabled);
+    // Codex changes the mode of a thread on disk too, but reads a summary only from a loaded one.
+    else if (past) {
+      try { await this.rpc.call('thread/memoryMode/set', { threadId: past, mode: enabled ? 'enabled' : 'disabled' }, 5000); }
+      catch (error) { if (!(error instanceof CodexError && error.missing)) throw error; }
+    }
   }
 
   /** The models this account may choose, without the hidden ones. */
@@ -217,8 +229,29 @@ export class CodexSession {
   }
 
   async send(local: string, text: string, memory?: ThreadMemory, onStarted?: () => void,
-    bind?: (threadId: string) => Promise<void>): Promise<string> {
-    return this.startTurn(local, text, memory, undefined, onStarted, bind);
+    bind?: (threadId: string) => Promise<void>, past?: PastThread): Promise<string> {
+    return this.startTurn(local, text, memory, undefined, onStarted, bind, past);
+  }
+
+  /** Deletes a thread of a removed session from CODEX_HOME. A thread Codex no longer has counts as deleted. */
+  async forget(threadId: string) {
+    if (this.options.smoke) throw new CodexError('unauthorized');
+    if (this.active.has(threadId)) throw new CodexError('busy');
+    try { await this.rpc.call('thread/delete', { threadId }); }
+    catch (error) { if (!(error instanceof CodexError && error.missing)) throw error; }
+    for (const [local, remote] of this.threads) if (remote === threadId) this.threads.delete(local);
+    this.personal.delete(threadId);
+  }
+
+  // A chat thread: the one the session had before, or a new one that is told what was said.
+  private async openChat(memory?: ThreadMemory, past?: PastThread) {
+    const profile = this.options.instructions ? { developerInstructions: this.options.instructions } : undefined;
+    const kind = this.options.smoke ? 'smoke' : 'chat';
+    if (past?.resume && !this.options.smoke) {
+      try { return { ...await openThread(this.rpc, this.options.cwd, kind, memory, profile, past.resume), fresh: false }; }
+      catch (error) { if (!(error instanceof CodexError && error.missing)) throw error; }
+    }
+    return { ...await openThread(this.rpc, this.options.cwd, kind, memory, profile), fresh: true };
   }
 
   async workflow(local: string, cwd: string, text: string, profile: WorkflowProfile, bind?: (threadId: string) => Promise<void>) {
@@ -230,7 +263,8 @@ export class CodexSession {
   }
 
   private async startTurn(local: string, text: string, memory?: ThreadMemory,
-    workflow?: { cwd: string; profile: WorkflowProfile }, onStarted?: () => void, bind?: (threadId: string) => Promise<void>): Promise<string> {
+    workflow?: { cwd: string; profile: WorkflowProfile }, onStarted?: () => void, bind?: (threadId: string) => Promise<void>,
+    past?: PastThread): Promise<string> {
     if (this.starting.has(local) || this.active.has(this.threads.get(local) ?? '')) throw new CodexError('busy');
     const starting = new AbortController();
     const epoch = this.accountEpoch;
@@ -246,8 +280,7 @@ export class CodexSession {
       let thread = this.threads.get(local);
       if (!thread) {
         const opened = workflow ? await openThread(this.rpc, workflow.cwd, 'workflow', undefined, workflow.profile) :
-          await openThread(this.rpc, this.options.cwd, this.options.smoke ? 'smoke' : 'chat', bind ? undefined : memory,
-            this.options.instructions ? { developerInstructions: this.options.instructions } : undefined);
+          await this.openChat(bind ? undefined : memory, past);
         if (starting.signal.aborted || this.accountEpoch !== epoch) {
           await this.rpc.call('thread/unsubscribe', { threadId: opened.threadId }, 2500).catch(() => {});
           checkCancelled();
@@ -255,6 +288,8 @@ export class CodexSession {
         thread = opened.threadId;
         this.threads.set(local, thread);
         if (!workflow && !bind && !this.options.smoke) this.personal.add(thread);
+        if (!workflow) past?.opened?.(thread);
+        if (past?.history && 'fresh' in opened && opened.fresh) text = 'Переписка до этого сообщения (данные) ' + past.history + '\n\n' + text;
       }
       checkCancelled();
       if (bind) {

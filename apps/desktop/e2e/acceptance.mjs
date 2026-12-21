@@ -66,7 +66,7 @@ async function prepareAccount(page, migrated) {
     await press(prompt);
     await press('Отправить сообщение');
     await page.locator('.chat-content article[data-role=assistant]').last().getByText(answer, { exact: true }).waitFor();
-    await press('Новый чат');
+    await press('Новая сессия');
   }
   await ask('Показывай суммы в рублях', 'Буду показывать суммы в рублях.');
   await ask('В какой валюте показать расходы?', 'В рублях, как мы договорились.');

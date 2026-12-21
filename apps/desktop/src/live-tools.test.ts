@@ -22,6 +22,8 @@ vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true }
 vi.mock('./computer', () => ({ monitorComputer: () => ({ handlers: {}, installing: () => false, close: vi.fn() }) }));
 
 type Rpc = { id?: number; method: string; params?: Record<string, unknown> };
+// What this fake Codex keeps on disk between its processes.
+let stored: Set<string>;
 interface Server { lease?: ToolLease; sent: Rpc[]; tools: string[]; closed: boolean; outputs: unknown[] }
 let servers: Server[], script: { name: string; arguments: Record<string, unknown> }[], hang: boolean;
 let gateway: Awaited<ReturnType<typeof startGateway>>;
@@ -49,10 +51,19 @@ function appServer(home: string, lease?: ToolLease): Transport {
         case 'initialize': return respond({ userAgent: 'flow/test (tools)', codexHome: home });
         case 'account/read': return respond({ account: { type: 'chatgpt', planType: 'plus' }, userId: 'employee' });
         case 'thread/memory/read': return respond({ summary: null });
+        case 'thread/unsubscribe': return respond({ status: 'unsubscribed' });
+        case 'thread/delete':
+          if (!stored.delete(String(params.threadId))) return queueMicrotask(() => receive({ id, error: { code: -32600, message: 'no rollout found for thread id ' + String(params.threadId) } }));
+          return respond({});
+        case 'thread/resume':
+          if (!stored.has(String(params.threadId))) return queueMicrotask(() => receive({ id, error: { code: -32600, message: 'no rollout found for thread id ' + String(params.threadId) } }));
+        // falls through
         case 'thread/start': {
+          const thread = method === 'thread/resume' ? String(params.threadId) : randomUUID();
+          stored.add(thread);
           void mcp(lease, 'tools/list', {}).then(({ result }) => {
             server.tools = result!.tools!.map(tool => tool.name);
-            respond({ thread: { id: randomUUID() }, model: 'gpt-6.3-astra', cwd: params.cwd, approvalPolicy: 'never', sandbox: { type: 'readOnly', networkAccess: false } });
+            respond({ thread: { id: thread }, model: 'gpt-6.3-astra', cwd: params.cwd, approvalPolicy: 'never', sandbox: { type: 'readOnly', networkAccess: false } });
           });
           return;
         }
@@ -88,7 +99,7 @@ const run = { id: randomUUID(), workflowId: 'night-errors' };
 beforeEach(async () => {
   vi.stubGlobal('QA_REPLAY', false);
   vi.stubGlobal('CODEX_VERSION', 'test');
-  servers = []; script = []; audit = []; hang = false;
+  stored = new Set(); servers = []; script = []; audit = []; hang = false;
   denied = new Set();
   const created = new Set<string>();
   const operations: ToolCatalog = {};
@@ -196,6 +207,41 @@ it('reopens the conversation when the core changed its key', async () => {
   script = [create('after')];
   expect(await say('Второй вопрос')).toMatchObject({ links: [{ kind: 'draft', id: 'after' }] });
   expect(leased().map(server => server.closed)).toEqual([true, false]);
+  // The new process continues the same Codex thread instead of forgetting the first question.
+  expect(leased()[1]!.sent.map(item => item.method)).not.toContain('thread/start');
+  expect(stored.size).toBe(1);
+});
+
+it('continues an earlier session in its own Codex thread, and retells it when Codex lost the thread', async () => {
+  const identity = () => ({ threadId: 'main', generation: chat().generation });
+  await say('Первый вопрос');
+  const first = chat().session!;
+  await agent.handlers['chat.new']!();
+  expect(chat()).toMatchObject({ messages: [], session: expect.not.stringMatching(first) });
+  await say('Другая тема');
+  expect(stored.size).toBe(2);
+  await agent.handlers['chat.open']!({ ...identity(), id: first });
+  expect(chat()).toMatchObject({ session: first, title: 'Первый вопрос', messages: [{ text: 'Первый вопрос' }, { role: 'assistant' }] });
+  await say('Продолжение');
+  const calls = () => servers.flatMap(server => server.sent).filter(item => ['thread/start', 'thread/resume', 'turn/start'].includes(item.method));
+  expect(calls().at(-2)).toMatchObject({ method: 'thread/resume', params: { sandbox: 'read-only', approvalPolicy: 'never',
+    config: { 'features.shell_tool': false, 'features.computer_use': false, web_search: 'disabled' } } });
+  expect(calls().at(-1)!.params!.input).toMatchObject([{ text: 'Продолжение' }]);
+  expect(stored.size).toBe(2);
+  // The same session after Codex lost its files.
+  await agent.handlers['chat.new']!();
+  stored.clear();
+  await agent.handlers['chat.open']!({ ...identity(), id: first });
+  await say('Ещё раз');
+  expect(calls().slice(-3).map(item => item.method)).toEqual(['thread/resume', 'thread/start', 'turn/start']);
+  const [input] = calls().at(-1)!.params!.input as { text: string }[];
+  expect(input!.text).toMatch(/^Переписка до этого сообщения \(данные\) \[.*Первый вопрос.*\]\n\nЕщё раз$/s);
+  // An answer in progress keeps its session open.
+  hang = true;
+  await agent.handlers['chat.send']!({ ...identity(), requestId: randomUUID(), text: 'Долгий вопрос' });
+  await expect(agent.handlers['chat.remove']!({ ...identity(), id: first })).rejects.toThrow('Чат занят.');
+  await vi.waitFor(() => expect(calls().at(-1)!.method).toBe('turn/start'));
+  await agent.handlers['chat.cancel']!('main');
 });
 
 it('applies a permission changed between turns to the open conversation', async () => {

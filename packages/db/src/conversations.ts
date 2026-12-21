@@ -2,19 +2,23 @@ import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
   chatMessage, chatRoute, conversation, digest, historyItem, plainInstruction, runId,
-  type ChatMessage, type ChatRoute, type ExecutionMode,
+  type ChatMessage, type ChatRoute, type ExecutionMode, type HistoryFilter, type SessionChange,
 } from '@flow/shared';
 
-type Thread = { id: string; route: string; updated: number; first: string };
-const select = `SELECT id, route, updated_at AS updated, (SELECT content FROM runtime.messages
-    WHERE thread_id=t.id ORDER BY rowid LIMIT 1) AS first
-  FROM runtime.threads t WHERE owner=? AND mode=? AND source='chat'`;
+type Thread = { id: string; route: string; updated: number; first: string; title: string | null; pinned: number | null; archived: number | null };
+const select = `SELECT id, route, updated_at AS updated, title, pinned_at AS pinned, archived_at AS archived,
+    (SELECT content FROM runtime.messages WHERE thread_id=t.id ORDER BY rowid LIMIT 1) AS first
+  FROM runtime.threads t WHERE owner=? AND mode=? AND source='chat' AND removed_at IS NULL`;
+const firstLine = (text: string) => text.slice(0, 140);
 function summary(row: Thread) {
-  const title = chatMessage.parse(JSON.parse(row.first)).text.slice(0, 140);
-  return historyItem.parse({ id: row.id, title, route: JSON.parse(row.route), updatedAt: new Date(row.updated).toISOString() });
+  const title = row.title ?? firstLine(chatMessage.parse(JSON.parse(row.first)).text);
+  return historyItem.parse({ id: row.id, title, route: JSON.parse(row.route), updatedAt: new Date(row.updated).toISOString(),
+    pinned: row.pinned !== null, archived: row.archived !== null });
 }
 
 export function conversationStore(db: Database.Database, mode: ExecutionMode) {
+  // Deleted text is overwritten in the database file; purge() also empties its write-ahead log.
+  db.pragma('secure_delete = ON');
   function route(owner: string): ChatRoute {
     const row = db.prepare('SELECT route FROM chat_routes WHERE owner=? AND mode=?').pluck().get(digest.parse(owner), mode);
     return row ? chatRoute.parse(JSON.parse(String(row))) : { kind: 'personal' };
@@ -26,28 +30,126 @@ export function conversationStore(db: Database.Database, mode: ExecutionMode) {
       .run(digest.parse(owner), mode, JSON.stringify(next));
     return next;
   }
-  function store(owner: string, id: string, route: ChatRoute, messages: ChatMessage[]) {
+  function store(owner: string, id: string, route: ChatRoute, messages: ChatMessage[], memory = false) {
     const value = JSON.stringify(chatRoute.parse(route));
     const time = Date.now();
     if (!messages.length || messages.length > 100) throw new Error('Invalid chat');
-    db.transaction(() => {
-      const result = db.prepare(`INSERT INTO runtime.threads(id,owner,mode,source,route,created_at,updated_at)
-        VALUES(?,?,?,'chat',?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at
-        WHERE threads.owner=excluded.owner AND threads.mode=excluded.mode AND threads.source='chat' AND threads.route=excluded.route`)
-        .run(runId.parse(id), digest.parse(owner), mode, value, time, time);
+    return db.transaction(() => {
+      // The title is the first message of the session and stays when older messages leave the window.
+      const result = db.prepare(`INSERT INTO runtime.threads(id,owner,mode,source,route,created_at,updated_at,title,memory)
+        VALUES(?,?,?,'chat',?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,memory=excluded.memory,archived_at=NULL
+        WHERE threads.owner=excluded.owner AND threads.mode=excluded.mode AND threads.source='chat' AND threads.route=excluded.route
+          AND threads.removed_at IS NULL`)
+        .run(runId.parse(id), digest.parse(owner), mode, value, time, time, firstLine(messages[0]!.text), Number(memory));
       if (!result.changes) throw new Error('Stale thread');
       db.prepare('DELETE FROM runtime.messages WHERE thread_id=?').run(id);
       const insert = db.prepare('INSERT INTO runtime.messages(id,thread_id,role,content,ts) VALUES(?,?,?,?,?)');
       for (const message of messages) insert.run(randomUUID(), id, message.role, JSON.stringify(chatMessage.parse(message)), time);
+      return summary(find(owner, id));
     }).immediate();
   }
-  function list(owner: string) {
-    return db.prepare<[string, string], Thread>(select + ' ORDER BY updated_at DESC,rowid DESC LIMIT 50')
-      .all(digest.parse(owner), mode).map(summary);
+  function list(owner: string, filter: HistoryFilter = {}) {
+    const rows = db.prepare<[string, string], Thread>(select + ` AND archived_at IS ${filter.archived ? 'NOT NULL' : 'NULL'}
+      ORDER BY pinned_at IS NULL,updated_at DESC,rowid DESC LIMIT ${filter.query ? 1000 : 200}`).all(digest.parse(owner), mode);
+    if (!filter.query) return rows.map(summary);
+    // SQLite compares only Latin letters without case, so the search runs here.
+    const query = filter.query.toLocaleLowerCase('ru');
+    const texts = db.prepare<[string], string>("SELECT json_extract(content,'$.text') FROM runtime.messages WHERE thread_id=?").pluck();
+    const found = [];
+    for (const row of rows) {
+      const item = summary(row);
+      const has = (text: string) => text.toLocaleLowerCase('ru').includes(query);
+      if (has(item.title) || texts.all(row.id).some(has)) found.push(item);
+      if (found.length === 200) break;
+    }
+    return found;
   }
-  function archive(owner: string, id: string) {
+  function find(owner: string, id: string) {
     const row = db.prepare<[string, string, string], Thread>(select + ' AND id=?').get(digest.parse(owner), mode, runId.parse(id));
     if (!row) throw new Error('No such conversation');
+    return row;
+  }
+  function update(owner: string, id: string, change: SessionChange) {
+    return db.transaction(() => {
+      find(owner, id);
+      const now = Date.now();
+      const set = (column: 'title' | 'pinned_at' | 'archived_at', value: string | number | null) =>
+        db.prepare(`UPDATE runtime.threads SET ${column}=? WHERE id=?`).run(value, id);
+      if (change.title !== undefined) set('title', change.title);
+      if (change.pinned !== undefined) set('pinned_at', change.pinned ? now : null);
+      if (change.archived !== undefined) set('archived_at', change.archived ? now : null);
+      return summary(find(owner, id));
+    }).immediate();
+  }
+  /** Hides a session at once. purge() deletes it when the time to undo is over. */
+  function remove(owner: string, id: string) {
+    return db.transaction(() => {
+      find(owner, id);
+      const now = Date.now();
+      db.prepare('UPDATE runtime.threads SET removed_at=? WHERE id=?').run(now, id);
+      return now;
+    }).immediate();
+  }
+  function restore(owner: string, id: string) {
+    return db.transaction(() => {
+      const result = db.prepare(`UPDATE runtime.threads SET removed_at=NULL WHERE id=? AND owner=? AND mode=? AND source='chat' AND removed_at IS NOT NULL`)
+        .run(runId.parse(id), digest.parse(owner), mode);
+      if (!result.changes) throw new Error('Already deleted');
+      return summary(find(owner, id));
+    }).immediate();
+  }
+  /**
+   * Deletes the text of sessions removed at or before the given time and returns how many still wait.
+   * A session keeps its request while a run started from it is not finished: that run reads the message.
+   */
+  function purge(before: number) {
+    const { deleted, waiting } = db.transaction(() => {
+      const ids = db.prepare<[string, number], string>(`SELECT id FROM runtime.threads t WHERE mode=? AND source='chat' AND removed_at<=?
+        AND NOT EXISTS (SELECT 1 FROM runtime.chat_requests c JOIN runtime.runs r ON r.id=c.id AND r.mode=c.mode
+          WHERE c.thread_id=t.id AND r.finished_at IS NULL)`).pluck().all(mode, before);
+      for (const id of ids) {
+        db.prepare('UPDATE runtime.codex_threads SET forget_at=? WHERE thread_id=? AND mode=?').run(Date.now(), id, mode);
+        db.prepare('DELETE FROM runtime.messages WHERE thread_id=?').run(id);
+        db.prepare('DELETE FROM runtime.chat_requests WHERE thread_id=? AND mode=?').run(id, mode);
+        db.prepare('DELETE FROM runtime.threads WHERE id=?').run(id);
+      }
+      const waiting = Number(db.prepare("SELECT count(*) FROM runtime.threads WHERE mode=? AND source='chat' AND removed_at IS NOT NULL").pluck().get(mode));
+      return { deleted: ids.length, waiting };
+    }).immediate();
+    // Every saved answer rewrites the messages, so the log holds many copies of a deleted text.
+    if (deleted) db.pragma('runtime.wal_checkpoint(TRUNCATE)');
+    return waiting;
+  }
+  /** Remembers a Codex thread of a session: the last one continues it, all of them go with it. */
+  function attach(id: string, thread: string) {
+    db.prepare('INSERT INTO runtime.codex_threads(id,mode,thread_id,created_at) VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING')
+      .run(thread, mode, runId.parse(id), Date.now());
+  }
+  /** The thread may still be answering: the session goes on in a new one, the old one is only deleted with it. */
+  function detach(thread: string) {
+    db.prepare('UPDATE runtime.codex_threads SET detached_at=? WHERE id=? AND mode=?').run(Date.now(), thread, mode);
+  }
+  /** The memory switch of a saved session. A chat without messages has no row yet. */
+  function remember(owner: string, id: string, memory: boolean) {
+    db.prepare("UPDATE runtime.threads SET memory=? WHERE id=? AND owner=? AND mode=? AND source='chat'").run(Number(memory), runId.parse(id), digest.parse(owner), mode);
+  }
+  /** Codex threads whose session is gone. A row leaves only after Codex has deleted the thread. */
+  function forgotten() {
+    return db.prepare<[string], string>('SELECT id FROM runtime.codex_threads WHERE mode=? AND forget_at IS NOT NULL ORDER BY forget_at').pluck().all(mode);
+  }
+  function forgot(thread: string) {
+    db.prepare('DELETE FROM runtime.codex_threads WHERE id=? AND mode=? AND forget_at IS NOT NULL').run(thread, mode);
+  }
+  /** What a reopened session needs besides its messages. */
+  function continuation(owner: string, id: string) {
+    find(owner, id);
+    const memory = db.prepare('SELECT memory FROM runtime.threads WHERE id=?').pluck().get(id) === 1;
+    const last = db.prepare<[string, string], { id: string; detached: number | null }>(`SELECT id,detached_at AS detached FROM runtime.codex_threads
+      WHERE thread_id=? AND mode=? ORDER BY created_at DESC,rowid DESC LIMIT 1`).get(id, mode);
+    return { memory, thread: last?.detached === null ? last.id : undefined };
+  }
+  function archive(owner: string, id: string) {
+    const row = find(owner, id);
     const messages = db.prepare('SELECT content FROM runtime.messages WHERE thread_id=? ORDER BY rowid LIMIT 100')
       .pluck().all(id).map(raw => JSON.parse(String(raw)));
     return conversation.parse({ ...summary(row), messages });
@@ -95,5 +197,5 @@ export function conversationStore(db: Database.Database, mode: ExecutionMode) {
     db.prepare('DELETE FROM runtime.chat_requests WHERE id=? AND mode=? AND NOT EXISTS (SELECT 1 FROM runtime.runs WHERE id=?)')
       .run(id, mode, id);
   }
-  return { route, bind, store, list, archive, reserve, claimWatch, abandon, input };
+  return { route, bind, store, list, archive, update, remove, restore, purge, attach, detach, remember, forgotten, forgot, continuation, reserve, claimWatch, abandon, input };
 }

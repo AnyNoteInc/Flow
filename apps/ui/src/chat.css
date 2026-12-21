@@ -8,7 +8,7 @@
 .codex-account [role=alert], .chat-shell [role=alert] { color: var(--error); font-size: 14px; }
 .chat-shell {
   min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 0;
-  height: max(430px, calc(100dvh - 92px));
+  height: 100%;
 }
 .chat-shell header { justify-content: space-between; border-bottom: 1px solid var(--border-light); padding: 16px 24px; }
 .chat-content { overflow-y: auto; padding: 18px 24px; display: flex; flex-direction: column; gap: 18px; }
@@ -30,10 +30,6 @@
 .composer > div { justify-content: space-between; margin-top: 4px; }
 .composer p { margin-top: 12px; }
 @media (max-height: 740px) {
-  main:has(.chat-shell) .toolbar { padding-block: 10px; }
-  .page:has(.chat-shell) { gap: 14px; padding-block: 14px; }
-  .page:has(.chat-shell) h1 { font-size: 26px; }
-  .chat-shell { height: max(340px, calc(100dvh - 72px)); }
   .chat-shell header { padding: 8px 16px; }
   .chat-content { padding: 10px 16px; gap: 8px; }
   .chat-empty { gap: 10px; min-height: auto; }
@@ -49,9 +45,6 @@
 .memory-toggle { font-size: 14px; font-weight: 500; color: var(--secondary); gap: 8px; }
 
 .chat-shell .route-choice { width: min(240px, 36vw); font-weight: 500; }
-.chat-history > button { justify-content: space-between; text-align: left; white-space: normal; height: auto; padding: 12px 20px; gap: 16px; border-radius: var(--radius-medium); }
-.chat-history > button span, .chat-history > button small { overflow-wrap: anywhere; }
-.chat-history small { color: var(--muted); font-weight: 400; }
 .chat-citation, .chat-run { margin-top: 12px; font-size: 14px; }
 .chat-citation pre { padding: 12px; margin: 8px 0; background: var(--fill); border-radius: var(--radius-medium); overflow: auto; }
 .chat-citation code { display: block; font: 13px/1.75 ui-monospace, monospace; }
@@ -66,3 +59,61 @@
 .chat-content .chat-suggestions button { max-width: 100%; white-space: normal; height: auto; min-height: 44px; padding-block: 8px; }
 
 .chat-shell .project-choice { width: min(214px, 40vw); }
+
+/* The overview fills the window: the list of sessions and the chat scroll on their own. */
+.page:has(.chat-layout) { max-width: none; height: 100%; grid-template-rows: minmax(0, 1fr); padding: 12px 16px 12px 4px; }
+.page:has(.chat-layout) > h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.chat-layout { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); gap: 12px; min-height: 0; }
+.chat-layout[data-list] { grid-template-columns: 272px minmax(0, 1fr); }
+.sessions {
+  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  border-radius: var(--radius-card); background: var(--surface);
+}
+.sessions header { display: flex; align-items: center; padding: 6px 8px; }
+.sessions h2 { flex: 1; padding-left: 4px; font: var(--title-medium); }
+.session-search {
+  display: flex; align-items: center; gap: 10px; flex: none; height: 44px; margin: 0 12px 4px; padding-inline: 14px;
+  border: 1px solid transparent; border-radius: 22px; background: var(--fill); color: var(--secondary);
+}
+.session-search:focus-within { border-color: var(--accent); }
+.session-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font: var(--body-medium); }
+.session-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 8px 8px; scrollbar-width: thin; }
+.session-list > p { padding: 16px 8px; color: var(--muted); font: var(--body-medium); }
+.session-list h3 { padding: 12px 8px 4px; color: var(--secondary); font: var(--label-medium); }
+.session-list ul { list-style: none; margin: 0; padding: 0; }
+.session-list li { display: flex; align-items: center; border-radius: 12px; }
+.session-list li:hover { background: var(--fill-hover); }
+.session-list li[data-current] { background: var(--fill-selected); }
+.session-open {
+  display: grid; flex: 1; min-width: 0; gap: 2px; padding: 8px 4px 8px 10px; border: 0; border-radius: 12px;
+  background: transparent; color: var(--text); text-align: left; font: var(--body-medium); cursor: pointer;
+}
+.session-open:disabled { cursor: default; opacity: .6; }
+.session-open > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-open small { color: var(--secondary); font: var(--body-small); }
+.session-list li .flow-button { flex: none; }
+.session-rename { display: grid; flex: 1; gap: 8px; padding: 8px; }
+.session-rename > div { display: flex; justify-content: flex-end; gap: 8px; }
+.session-notice { padding: 8px 16px; color: var(--error); font: var(--body-small); }
+.session-undo {
+  display: flex; align-items: center; justify-content: space-between; flex: none; min-height: 48px; margin: 8px; padding: 0 4px 0 16px;
+  border-radius: 8px; background: var(--text); color: var(--surface); font: var(--body-medium);
+}
+.session-undo button { min-height: 44px; padding-inline: 12px; border: 0; background: transparent; color: inherit; font: var(--label-large); text-decoration: underline; cursor: pointer; }
+.session-archive { flex: none; margin: 4px 8px 8px; }
+.chat-shell .chat-title { flex: 1 1 200px; flex-wrap: nowrap; gap: 0; min-width: 0; }
+.chat-title h2 { min-width: 0; overflow: hidden; padding-left: 8px; font: var(--title-medium); text-overflow: ellipsis; white-space: nowrap; }
+.chat-shell > header { padding: 6px 16px 6px 8px; }
+.past-session > div { color: var(--muted); font: var(--body-medium); }
+.briefing { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; width: min(100%, 860px); margin-inline: auto; }
+.briefing section { display: grid; align-content: start; gap: 8px; padding: 12px 16px; border-radius: 12px; background: var(--fill); }
+.briefing section[data-waiting] { background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); }
+.briefing h3 { color: var(--secondary); font: var(--label-medium); }
+.briefing a, .briefing p { display: grid; overflow-wrap: anywhere; color: inherit; font: var(--body-medium); text-decoration: none; }
+.briefing a:hover { text-decoration: underline; }
+.briefing p, .briefing small { color: var(--secondary); }
+.briefing small { font: var(--body-small); }
+@media (max-width: 1099px) {
+  .chat-layout[data-list] { grid-template-columns: minmax(0, 1fr); }
+  .chat-layout .sessions { position: absolute; z-index: 5; inset: 0 auto 0 0; width: min(300px, 100%); box-shadow: var(--shadow-level-2); }
+}

@@ -62,6 +62,14 @@ import MenuSvg from '@material-symbols/svg-400/rounded/menu.svg?raw'
 import ScienceSvg from '@material-symbols/svg-400/rounded/science.svg?raw'
 import AccountSvg from '@material-symbols/svg-400/rounded/account_circle.svg?raw'
 import HubSvg from '@material-symbols/svg-400/rounded/hub.svg?raw'
+import PinSvg from '@material-symbols/svg-400/rounded/keep.svg?raw'
+import PinOffSvg from '@material-symbols/svg-400/rounded/keep_off.svg?raw'
+import PencilSvg from '@material-symbols/svg-400/rounded/edit.svg?raw'
+import ArchiveSvg from '@material-symbols/svg-400/rounded/archive.svg?raw'
+import UnarchiveSvg from '@material-symbols/svg-400/rounded/unarchive.svg?raw'
+import MoreVerticalSvg from '@material-symbols/svg-400/rounded/more_vert.svg?raw'
+import PanelCloseSvg from '@material-symbols/svg-400/rounded/left_panel_close.svg?raw'
+import PanelOpenSvg from '@material-symbols/svg-400/rounded/left_panel_open.svg?raw'
 
 type SymbolProps = ComponentProps<'svg'> & { size?: number; filled?: boolean }
 
@@ -130,4 +138,12 @@ export const Menu = symbol(MenuSvg)
 export const Science = symbol(ScienceSvg)
 export const Account = symbol(AccountSvg)
 export const Hub = symbol(HubSvg)
+export const Pin = symbol(PinSvg)
+export const PinOff = symbol(PinOffSvg)
+export const Pencil = symbol(PencilSvg)
+export const Archive = symbol(ArchiveSvg)
+export const Unarchive = symbol(UnarchiveSvg)
+export const MoreVertical = symbol(MoreVerticalSvg)
+export const PanelClose = symbol(PanelCloseSvg)
+export const PanelOpen = symbol(PanelOpenSvg)
 export { CheckCircle2 as CircleCheck, CircleAlert as AlertCircle }

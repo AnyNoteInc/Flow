@@ -54,7 +54,7 @@ test('watch a Jira transition through chat and edit the same watch in the Materi
     await click('Снять');
     await page.getByText('Наблюдение снято.').waitFor();
     await nav('Обзор');
-    await click('Новый чат');
+    await click('Новая сессия');
     await ask();
     await click('Отправить сообщение');
     await page.getByRole('link', { name: 'Открыть наблюдение' }).waitFor();

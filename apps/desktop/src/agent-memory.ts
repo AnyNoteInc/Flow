@@ -6,6 +6,8 @@ import type { Handlers } from './gateway';
 type WithoutId<T> = T extends { id: string } ? Omit<T, 'id'> : never;
 export type AgentCommand = WithoutId<HostRequest>;
 
+export type PastChat = { messages: ChatState['messages']; memory: boolean };
+
 interface Options {
   home: string;
   smoke: boolean;
@@ -19,16 +21,21 @@ interface Options {
   renewed?: () => void;
   fixtureOwner?: () => string;
   generation: () => number;
+  /** The Codex thread of the open session, and a way to keep its memory choice. */
+  thread?: () => string | undefined;
+  remember?: () => void;
 }
 
-export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish, online, generation, busy, renewed, fixtureOwner }: Options) {
+export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish, online, generation, busy, renewed, fixtureOwner, thread, remember }: Options) {
   let changing = false;
   const personal = () => !chat.route || chat.route.kind === 'personal';
-  function resetChat() {
-    chat.messages = [];
+  function resetChat(past?: PastChat) {
+    chat.messages = past?.messages ?? [];
     chat.busy = false;
     delete chat.error;
-    chat.memoryEnabled = chat.memoryAvailable = personal() && chatMemory(read(), smoke).enabled;
+    chat.memoryAvailable = personal() && chatMemory(read(), smoke).enabled;
+    // A reopened session keeps the memory choice it was left with.
+    chat.memoryEnabled = chat.memoryAvailable && past?.memory !== false;
     publish();
   }
 
@@ -57,7 +64,7 @@ export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish
       let disabled = false;
       try {
         if (!enabled && chat.memoryEnabled && chat.messages.length) {
-          await apply({ method: 'memory', threadId, enabled: false });
+          await apply({ method: 'memory', threadId, enabled: false, thread: thread?.() });
           disabled = true;
         }
         if (!current()) throw new Error('Аккаунт изменился.');
@@ -68,7 +75,7 @@ export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish
           try { rebuild(previous); }
           finally {
             if (disabled && current()) {
-              try { await apply({ method: 'memory', threadId, enabled: true }); }
+              try { await apply({ method: 'memory', threadId, enabled: true, thread: thread?.() }); }
               catch {
                 if (current()) {
                   chat.memoryEnabled = false;
@@ -85,18 +92,20 @@ export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish
 
       chat.memoryAvailable = enabled;
       if (!chat.messages.length || !enabled) chat.memoryEnabled = enabled;
+      remember?.();
       publish();
     });
   }
 
-  function startChat(beforeReset?: () => void) {
+  /** Starts a new chat, or continues the one `reopen` returns. */
+  function startChat(beforeReset?: () => void, reopen?: () => PastChat) {
     return exclusive(async () => {
       const epoch = generation();
       if (chat.messages.length) await apply({ method: 'newThread', threadId: chat.threadId });
       if (epoch !== generation()) throw new Error('Аккаунт изменился.');
       beforeReset?.();
       renewed?.();
-      resetChat();
+      resetChat(reopen?.());
     });
   }
   const handlers: Handlers = {
@@ -110,9 +119,10 @@ export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish
     'memory.codex.setForThread': (threadId, enabled) => exclusive(async () => {
       if (threadId !== chat.threadId || !chat.memoryAvailable || !online()) throw new Error('Память отключена.');
       const epoch = generation();
-      if (chat.messages.length) await apply({ method: 'memory', threadId, enabled });
+      if (chat.messages.length) await apply({ method: 'memory', threadId, enabled, thread: thread?.() });
       if (epoch !== generation() || !online()) throw new Error('Аккаунт изменился.');
       chat.memoryEnabled = enabled;
+      remember?.();
       publish();
     }),
     'memory.codex.reset': () => exclusive(async () => {

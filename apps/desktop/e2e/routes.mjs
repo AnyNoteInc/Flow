@@ -65,10 +65,14 @@ test('read-only references, private archives, chat-trigger admission and durable
     await button('Остановить прогон').click();
     await page.locator('.chat-run [data-run=cancelled]').waitFor();
     assert.deepEqual((await state()).route, route);
-    await button('История').click();
-    await page.locator('.chat-history button').filter({ hasText: question }).click();
+    // An earlier session opens in place, with its references, and the later one is still there.
+    const sessions = page.getByRole('region', { name: 'Сессии' });
+    await sessions.getByRole('button', { name: new RegExp('^' + question.slice(0, 30)) }).click();
     await button('src/CancelService.ts · строка 4').waitFor();
-    await button('К чату').click();
+    assert.deepEqual((await state()).route, { kind: 'question' });
+    await sessions.getByRole('button', { name: /^Тестовая сводка за ночь/ }).click();
+    await page.locator('.chat-run [data-run=cancelled]').waitFor();
+    msg.generation = (await state()).generation;
     // Losing the session revokes admissions even if the same owner returns immediately.
     const interrupted = await page.evaluate(async input => {
       const api = window.flow;

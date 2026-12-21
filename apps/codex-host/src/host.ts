@@ -522,6 +522,10 @@ export function createHost(options: HostOptions) {
     leaseThreads.clear();
     return Promise.all([...toolChats.keys()].map(dropToolChat));
   }
+  // S7-03: a reopened session continues its Codex thread, and the core learns which one it was.
+  function past(id: string, request: Extract<HostRequest, { method: 'send' }>) {
+    return { resume: request.resume, history: request.history, opened: (thread: string) => send({ type: 'thread', id, thread }) };
+  }
   async function toolTurn(id: string, request: Extract<HostRequest, { method: 'send' }>) {
     const local = request.threadId;
     if (!options.live || !request.purpose || toolChats.get(local)?.busy) throw new CodexError(toolChats.has(local) ? 'busy' : 'unauthorized');
@@ -550,7 +554,8 @@ export function createHost(options: HostOptions) {
       chat.busy = true;
       chat.used = Date.now();
       const target = request.focus ?? grant.accepted;
-      return await chat.client.send(local, (target ? 'Текущий процесс (данные) ' + JSON.stringify(target) + '\n\n' : '') + request.text);
+      return await chat.client.send(local, (target ? 'Текущий процесс (данные) ' + JSON.stringify(target) + '\n\n' : '') + request.text,
+        undefined, undefined, undefined, past(id, request));
     } catch (error) {
       // A failed start leaves nothing to continue; a failed turn keeps the conversation.
       if (chat?.stopped) throw new CodexError('interrupted');
@@ -739,7 +744,7 @@ export function createHost(options: HostOptions) {
               turn.target = request.focus ?? grant.accepted ?? targets.get(thread);
               turns.set(thread, turn);
             } : undefined;
-            const text = await client.send(request.threadId, request.text, request.memory, undefined, bind);
+            const text = await client.send(request.threadId, request.text, request.memory, undefined, bind, past(id, request));
             if (request.session !== client.accountRevision) throw new CodexError('unauthorized');
             const message = turn.observation ? 'Запрос на изменение наблюдения ждёт вашего решения во «Входящих».' : turn.started ? 'Передал запрос в очередь. Состояние доступно в прогоне.' : turn.proposal ? 'Отправил предложение правки во «Входящие». Проверить граф можно после вашего решения.' : text;
             return send({ id, type: 'answer', text: message, ...(turn.links.length && { links: turn.links }) });
@@ -759,7 +764,7 @@ export function createHost(options: HostOptions) {
           }
         }
         case 'memory':
-          await client.setMemory(request.threadId, request.enabled);
+          await client.setMemory(request.threadId, request.enabled, request.thread);
           return send({ id, type: 'ok' });
         case 'models':
           if (!options.live || options.workflowFixture || options.smoke) throw new CodexError('unauthorized');
@@ -774,6 +779,9 @@ export function createHost(options: HostOptions) {
           await dropToolChat(request.threadId);
           leaseThreads.delete(request.threadId);
           await client.release(request.threadId);
+          return send({ id, type: 'ok' });
+        case 'forget':
+          await client.forget(request.thread);
           return send({ id, type: 'ok' });
         case 'cancel':
           if (!await client.cancel(request.threadId)) throw new CodexError('cancelUnconfirmed');
