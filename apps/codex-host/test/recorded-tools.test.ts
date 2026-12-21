@@ -6,7 +6,7 @@ import { createHost } from '../src/host.js';
 import chat from './fixtures/chat.json' with { type: 'json' };
 
 const gateway = vi.hoisted(() => vi.fn<(call: McpCall) => Promise<unknown>>());
-vi.mock('@flow/mcp', () => ({ callGateway: (_lease: unknown, call: McpCall) => gateway(call) }));
+vi.mock('@flow/mcp', async load => ({ ...await load<object>(), callGateway: (_lease: unknown, call: McpCall) => gateway(call) }));
 async function connect() {
   const folder = process.cwd();
   const replies = new Map<string, HostMessage>();

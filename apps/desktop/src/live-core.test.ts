@@ -9,12 +9,15 @@ import { openStorage, type Storage } from '@flow/db';
 import type { N8nApi } from '@flow/engine';
 import { normalizeChange, normalizeIssue } from '@flow/integrations';
 import { createRedactor, createSessionLogger } from '@flow/logging';
-import { reviewPayload, type CompanyCommit, type CompanyMergeRequest, type RoutedEvent, type ServiceConnection, type SourceKind, type StepKind, type WorkflowTask } from '@flow/shared';
+import { companySummaryGraph, reviewPayload, type AccessSettings, type CompanyCommit, type CompanyMergeRequest, type RoutedEvent, type ServiceConnection, type SourceKind, type StepKind, type WorkflowTask } from '@flow/shared';
+import { localProject } from './access';
+import { authorizedStep } from './agent-scope';
 import { authorizeCompanyDelivery } from './company-delivery';
 import type * as CompanyFixModule from './company-fix';
 import { WriteRefused, type CompanySources } from './company-sources';
 import { processMemories } from './process-memory';
 import { createProcesses } from './processes';
+import { companyFacts } from './repositories';
 
 // S6-17.3e1: the core assembled as outside the test profile. Only the edges are replaced: Electron, n8n,
 // the Codex threads, the GitLab address (a local bare repository) and the repository's own commands.
@@ -392,4 +395,76 @@ it('proposes no comment without a merge request or outside the projects of the J
   const { id } = await reviewed();
   expect(() => core.handlers['inbox.proposeComment']!({ generation: 1, runId: id, issue: 'PAY-12' })).toThrow('No merge request');
   expect(comments()).toEqual([]);
+});
+
+// S6-17.3e4: the gateway's tools on the real catalog, watches and notes outside the test profile.
+const call = async (name: keyof typeof core.tools, args: object, subject: object, decision: 'allow' | 'ask' = 'allow') =>
+  await core.tools[name]!.run(core.tools[name]!.parse(args as Record<string, unknown>), { decision, signal: new AbortController().signal, check: () => {},
+    subject: { session: 'session', account: user, threadId: randomUUID(), ...subject } } as never);
+const chatting = { role: 'chat' };
+
+it('offers the process, run, note and observation tools outside the test profile', async () => {
+  expect(Object.keys(core.tools)).toEqual(expect.arrayContaining(['workflow_list', 'workflow_create', 'workflow_test', 'workflow_publish',
+    'node_search', 'execution_list', 'workflow_run', 'memory_search', 'memory_propose', 'watch_create', 'watch_list']));
+  const graph = companySummaryGraph('night-errors', 'sentry', 'checkout');
+  expect(await call('workflow_create', { graph }, chatting)).toMatchObject({ id: 'night-errors', revision: 1 });
+  expect(await call('workflow_validate', { graph }, chatting)).toMatchObject({ limited: true });
+  expect(JSON.stringify(await call('workflow_list', {}, chatting))).toContain('night-errors');
+  const access = core.handlers['settings.access']!() as AccessSettings;
+  expect(access.tools.find(item => item.role === 'chat' && item.name === 'workflow_create')).toMatchObject({ effective: 'allow' });
+});
+
+it('lets an agent watch only what a saved connection reads', async () => {
+  watching();
+  const watch = { source: 'jira', project: 'pay', target: 'PAY-12', repeat: false, condition: { event: 'issue.status', value: 'Gotovo' }, action: { kind: 'notify' }, onExpiry: 'notify' };
+  const observer = { role: 'chat', area: 'watch' };
+  await expect(call('watch_create', { ...watch, project: 'hr', target: 'HR-1' }, observer)).rejects.toThrow('Unavailable object');
+  expect(await call('watch_create', watch, observer)).toMatchObject({ target: 'PAY-12', status: 'waiting', creator: 'agent' });
+  accept(moved(3, 'Gotovo'));
+  expect(notices().map(card => card.hit.target)).toEqual(['PAY-12']);
+});
+
+it('gives a running step its notes, without code when its thread is sealed', async () => {
+  const graph = companySummaryGraph('digest', 'sentry', 'checkout');
+  const { revision, digest } = await call('workflow_create', { graph }, chatting) as { revision: number; digest: string };
+  db.graphs.apply('digest', { revision, digest }, 'active');
+  const scope = { kind: 'agent', key: 'analyst' } as const, { library } = memories.session();
+  library.change(scope, library.snapshot(scope).revision, 'm-total', { id: 'm-total', scope, category: 'lesson', by: 'user',
+    text: 'Сумма без начального значения падает: `items.reduce(add)`', source: { kind: 'file', id: 'total', internal: false, external: 'unknown' },
+    pinned: true, expiresAt: null, confirmedAt: '2026-12-01T00:00:00.000Z', confirmedBy: 'user' });
+  const { run } = db.runs.enqueue('digest', { source: 'manual', project: 'checkout', title: 'Проверка', time: new Date().toISOString(), key: randomUUID() }, 0, { revision, digest });
+  const subject = { role: 'analyst', workflowId: 'digest', runId: run.id };
+  await expect(call('memory_search', { query: 'сумма' }, subject)).rejects.toThrow();
+  db.runs.claim(2, ['digest']);
+  db.runs.begin(run.id, 'agent', 'analyst');
+  const found = JSON.stringify(await call('memory_search', { query: 'сумма' }, subject));
+  expect(found).toContain('Сумма без начального значения');
+  expect(found).not.toContain('reduce');
+  repository();
+  const { revision: stored, ...item } = db.repos.list()[0]!;
+  db.repos.save({ ...item, workflows: ['digest'] }, stored, db.access.epoch());
+  expect(JSON.stringify(await call('memory_search', { query: 'сумма' }, subject))).toContain('reduce');
+  await expect(call('memory_search', { query: 'сумма' }, { ...subject, role: 'reviewer' })).rejects.toThrow();
+});
+
+it('stops the tools of a step once its source is switched off', async () => {
+  const graph = companySummaryGraph('digest', 'sentry', 'checkout');
+  const { revision, digest } = await call('workflow_create', { graph }, chatting) as { revision: number; digest: string };
+  db.graphs.apply('digest', { revision, digest }, 'active');
+  const { run } = db.runs.enqueue('digest', { source: 'manual', project: 'checkout', title: 'Проверка', time: new Date().toISOString(), key: randomUUID() }, 0, { revision, digest });
+  db.runs.claim(2, ['digest']);
+  db.runs.begin(run.id, 'agent', 'analyst');
+  const subject = { session: 'session', account: user, threadId: randomUUID(), role: 'analyst' as const, workflowId: 'digest', runId: run.id };
+  expect(authorizedStep(home, db, subject).run.id).toBe(run.id);
+  db.access.change({ kind: 'domain', source: 'sentry', enabled: false, epoch: db.access.epoch() }, localProject);
+  expect(() => authorizedStep(home, db, subject)).toThrow();
+});
+
+it('tells a live chat the names of connections and open repositories, never addresses or perimeter code', () => {
+  repository();
+  expect(JSON.parse(companyFacts(db))).toEqual({ connections: [{ name: 'gitlab', kind: 'gitlab', projects: ['shop/checkout'] },
+    { name: 'sentry', kind: 'sentry', projects: ['checkout'] }], repositories: ['checkout'] });
+  repository({ perimeter: true });
+  expect(companyFacts(db)).toContain('"repositories":[]');
+  expect(companyFacts(db)).not.toMatch(/https|secret/);
 });

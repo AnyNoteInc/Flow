@@ -54,10 +54,11 @@ const host = createHost({
     !verifiedComputerPlugin(home),
   verifyPrepared: name => settings.FLOW_CODEX_MODE === 'replay' ||
     (settings.FLOW_CODEX_MODE === 'live' && verifiedComputerCatalog(home) === name),
-  // Process threads outside tests: the employee's own Codex, without gateway
-  // tools until S6-17 binds them. A sealed thread never loads plugins. A thread
+  // Process threads outside tests: the employee's own Codex. Gateway tools only with
+  // a lease from the core (S6-17.3e4). A sealed thread never loads plugins. A thread
   // with process memory runs in the second CODEX_HOME, which has no plugins (S6-14).
-  live: settings.FLOW_CODEX_MODE === 'live' ? (sealed, memory) => stdioTransport({ home: memory ? runsHome : home, cwd,
+  live: settings.FLOW_CODEX_MODE === 'live' ? (sealed, memory, lease) => stdioTransport({ home: memory ? runsHome : home, cwd,
+    ...(lease && { gatewayToken: settings.FLOW_GATEWAY_TOKEN, lease }),
     binary: settings.FLOW_CODEX_BINARY, profile: settings.HOME, credentials: 'keyring',
     disablePlugins: memory || sealed || !![installedCache(home), marketplaceRoot(home)].some(path => lstatSync(path, { throwIfNoEntry: false })) &&
       !verifiedComputerPlugin(home) }) : undefined,

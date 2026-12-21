@@ -477,11 +477,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }
   configureSources();
   commands?.recover();
-  const inspect = replay && catalog ? graphInspection(home, runtime) : undefined;
+  const inspect = catalog ? graphInspection(home, runtime) : undefined;
   const tools = catalog && tests && inspect && commands ?
     { ...memoryTools(home, db, memories), ...watches?.tools, ...workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }),
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
-        builtinReady: () => !shuttingDown && !!sentry && template.summary().state === 'active' }) } : {};
+        builtinReady: () => !shuttingDown && (replay ? !!sentry : builtin) && template.summary().state === 'active' }) } : {};
   function accessUpdated(sourcesChanged: boolean) {
     comms?.revoke(); comms?.resume(); revokeTools(); lessons.revoke(); cleanup.revoke();
     if (sourcesChanged) {

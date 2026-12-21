@@ -15,7 +15,8 @@ const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-profile-'));
 let gateway;
 let config;
 try {
-  gateway = await startGateway(() => { throw new Error('Unexpected MCP tool request'); });
+  // Codex lists the tools when a thread opens. Without a lease the gateway notes a refusal and shows none.
+  gateway = await startGateway(() => {});
   await mkdir(join(home, 'skills/example'), { recursive: true });
   await writeFile(join(home, 'skills/example/SKILL.md'), '---\nname: example\ndescription: Example\n---\nSynthetic test');
   config = createConfigService(home, () => {});

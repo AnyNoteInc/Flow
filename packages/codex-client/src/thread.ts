@@ -48,6 +48,7 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   const enabled = kind === 'chat' ? memory?.enabled === true : kind === 'workflow' && profile?.memory === true;
   const external = kind === 'workflow' && enabled;
   const result = await rpc.call('thread/start', {
+    ...(kind === 'chat' && profile ? { developerInstructions: profile.developerInstructions } : {}),
     ...(kind === 'workflow' && profile ? { ...(profile.model && { model: profile.model }), developerInstructions: profile.developerInstructions } : {}),
     cwd, sandbox: kind === 'workflow' && profile?.access === 'write' ? 'workspace-write' : 'read-only', approvalPolicy: 'never', ephemeral: smoke,
     config: {

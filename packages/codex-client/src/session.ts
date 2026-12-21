@@ -23,6 +23,8 @@ export interface SessionOptions {
   turnTimeout?: number;
   cancelTimeout?: number;
   smoke?: boolean;
+  /** Developer instructions of this session's chat threads (S6-17.3e4). */
+  instructions?: string;
 }
 type ActiveTurn = {
   id?: string;
@@ -244,7 +246,8 @@ export class CodexSession {
       let thread = this.threads.get(local);
       if (!thread) {
         const opened = workflow ? await openThread(this.rpc, workflow.cwd, 'workflow', undefined, workflow.profile) :
-          await openThread(this.rpc, this.options.cwd, this.options.smoke ? 'smoke' : 'chat', bind ? undefined : memory);
+          await openThread(this.rpc, this.options.cwd, this.options.smoke ? 'smoke' : 'chat', bind ? undefined : memory,
+            this.options.instructions ? { developerInstructions: this.options.instructions } : undefined);
         if (starting.signal.aborted || this.accountEpoch !== epoch) {
           await this.rpc.call('thread/unsubscribe', { threadId: opened.threadId }, 2500).catch(() => {});
           checkCancelled();

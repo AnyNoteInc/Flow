@@ -6,7 +6,7 @@ import { names, states } from './run-labels'
 
 const choices = { personal: 'Личный чат', design: 'Создание процесса', question: 'Вопросы по коду', watch: 'Наблюдения' } as const
 // Outside the test profile the chat has the routes the core offers there (S6-17.3e).
-const liveKinds = new Set<string>(['personal'])
+const liveKinds = new Set<string>(['personal', 'design', 'watch'])
 function routeId(route: ChatRoute) {
   return route.kind === 'process' ? [route.id, route.version.revision, route.version.digest].join(':') : route.kind
 }

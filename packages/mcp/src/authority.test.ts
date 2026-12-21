@@ -163,3 +163,40 @@ it('fits two tools per approved source and counts only permitted operations agai
   const builtin = internalTool.options.map(name => ({ name, description: 'Builtin', inputSchema: { type: 'object' } }));
   expect(gatewayAnswer.safeParse({ ...result, tools: [...builtin, ...result.tools] }).success).toBe(true);
 });
+
+// S6-17.3e4: a live app-server reads its key once, so the turns of one conversation share it.
+it('keeps the key of a stable conversation, opens it only for a turn and changes it with a new chat', async () => {
+  const { authority, invoke, run } = setup();
+  const subject = chat();
+  const completed = vi.fn();
+  const call = (grantToken: string): GatewayFrame => ({ ticket: randomUUID(), grantToken, session, threadId: subject.threadId, call: { name: 'workflow_get', arguments: { id: 'a' } } });
+  const first = authority.issue(endpoint, subject, { stable: true, completed });
+  expect((await invoke(call(first.lease.grantToken))).type).toBe('output');
+  expect(completed).toHaveBeenCalledWith('workflow_get', { id: 'a' }, { body: 'local' });
+  first.release();
+  expect((await invoke(call(first.lease.grantToken))).type).toBe('refused');
+  const second = authority.issue(endpoint, subject, { stable: true });
+  expect(second.lease.grantToken).toBe(first.lease.grantToken);
+  // The previous turn ends late: the running one keeps its access.
+  first.release();
+  expect((await invoke(call(second.lease.grantToken))).type).toBe('output');
+  expect(authority.issue(endpoint, { ...subject, threadId: randomUUID() }, { stable: true }).lease.grantToken).not.toBe(first.lease.grantToken);
+  second.release();
+  authority.resetChats();
+  expect(authority.issue(endpoint, subject, { stable: true }).lease.grantToken).not.toBe(first.lease.grantToken);
+  expect(run).toHaveBeenCalledTimes(2);
+});
+
+it('does not hand the result of an earlier turn to the next one with the same key', async () => {
+  const { authority, invoke, tools } = setup();
+  const subject = chat(), late = vi.fn();
+  let finish!: () => void;
+  tools.workflow_get!.run = async () => { await new Promise<void>(done => { finish = done; }); return { ok: true }; };
+  const first = authority.issue(endpoint, subject, { stable: true, completed: late });
+  const pending = invoke({ ticket: randomUUID(), grantToken: first.lease.grantToken, session, threadId: subject.threadId, call: { name: 'workflow_get', arguments: {} } });
+  const second = authority.issue(endpoint, subject, { stable: true, completed: late });
+  finish();
+  expect((await pending).type).toBe('refused');
+  expect(late).not.toHaveBeenCalled();
+  second.release();
+});

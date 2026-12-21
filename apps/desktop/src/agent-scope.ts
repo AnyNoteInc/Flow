@@ -7,7 +7,6 @@ import { localProject, runPermitted } from './access';
 // No caller-supplied project, role override or version. Only the core's
 // current run and executing graph step can grant access.
 export function authorizedStep(home: string, db: Storage, subject: ToolSubject) {
-  if (db.runs.mode !== 'replay') throw new ToolRefusal('denied');
   if (!subject.runId || !subject.workflowId || !subject.account) throw new ToolRefusal('denied');
   const run = db.runs.get(subject.runId);
   if (run.status !== 'running' || !run.version || run.workflowId !== subject.workflowId) throw new ToolRefusal('denied');
@@ -18,6 +17,12 @@ export function authorizedStep(home: string, db: Storage, subject: ToolSubject) 
   if (step?.kind !== 'agent' || step.status !== 'running' || !graph.nodes.some(node => node.id === step.nodeId &&
       node.type === 'agent' && node.parameters.role === subject.role)) throw new ToolRefusal('denied');
   if (run.event.source === 'chat') db.chats.input(run.id, subject.account);
+  // Outside the test profile a graph step has no repository of its own: `processScope` seals its
+  // thread, and `runPermitted` below keeps checking the systems it reads.
+  if (db.runs.mode !== 'replay') {
+    if (!runPermitted(db, run)) throw new ToolRefusal('denied');
+    return { graph, run, step };
+  }
   if (graph.project === localProject.id) {
     if (!db.access.repo(graph.project)) throw new ToolRefusal('denied');
   } else {

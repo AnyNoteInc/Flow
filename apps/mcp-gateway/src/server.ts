@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -56,10 +56,12 @@ export async function startGateway(denied: () => void, forward?: (frame: Gateway
     const body: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     const mcp = new Server({ name: 'flow', version: '0.1.0' }, { capabilities: { tools: {} } });
     async function ask(call?: McpCall) {
-      const keys = ['x-flow-lease', 'x-flow-session', 'x-flow-thread', 'x-flow-ticket'] as const;
-      if (!forward || keys.some(key => req.headersDistinct[key]?.length !== 1)) return;
+      const keys = ['x-flow-lease', 'x-flow-session', 'x-flow-thread'] as const;
+      // Codex sends the same headers with every request (S6-17.3e4), so the gateway numbers its calls itself.
+      const tickets = req.headersDistinct['x-flow-ticket'] ?? [randomUUID()];
+      if (!forward || tickets.length !== 1 || keys.some(key => req.headersDistinct[key]?.length !== 1)) return;
       const frame = gatewayFrame.safeParse({ grantToken: req.headers['x-flow-lease'], threadId: req.headers['x-flow-thread'],
-        session: req.headers['x-flow-session'], ticket: req.headers['x-flow-ticket'], call });
+        session: req.headers['x-flow-session'], ticket: tickets[0], call });
       if (!frame.success) return;
       try {
         const reply = gatewayAnswer.parse(await forward(frame.data));

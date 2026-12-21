@@ -1,5 +1,5 @@
 import { chatRoutes, type ChatServices } from './conversations';
-import type { ToolAuthority } from '@flow/mcp';
+import { noteReceipt, type ToolAuthority, type ToolTurn } from '@flow/mcp';
 import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { app, dialog, shell, utilityProcess } from 'electron';
 import { prepareCodex, prepareCodexRuns, memoryOwnership, trainingExcerpt, type createConfigService } from '@flow/config';
 import type { OpenReplay } from '@flow/screen';
 import type { Redactor, SessionLogger } from '@flow/logging';
-import { hostMessage, hostRequest, sampleQuestion, smokePrompt, type HostMessage,
+import { hostMessage, hostRequest, plainText, sampleQuestion, smokePrompt, type HostMessage,
   type AuthStatus, type ChatState, type WorkflowTask, type GraphAgentTask, type ComputerCheckTask, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
 import { monitorComputer } from './computer';
 import { manageMemory, type AgentCommand } from './agent-memory';
@@ -79,14 +79,14 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   const pending = new Map<string, Pending>();
   const accepted = new Map<string, WorkflowTestTarget>();
   function acceptedDraft(thread: string, target: WorkflowTestTarget) {
-    if (closing || !hostSession || mode !== 'replay') return;
+    if (closing || !hostSession || smoke) return;
     if (accepted.size >= 100) accepted.clear();
     accepted.set(thread, target);
   }
   type Scope = Pick<ToolSubject, 'role' | 'workflowId' | 'runId' | 'area' | 'externalContext' | 'profileSlot'>;
-  const contexts = new Map<string, { session: string; scope: Scope; access?: ReturnType<ToolAuthority['issue']> }>();
+  const contexts = new Map<string, { session: string; scope: Scope; turn: ToolTurn; access?: ReturnType<ToolAuthority['issue']> }>();
   function activeSubject(subject: ToolSubject) {
-    return !!worker && !closing && !changingAuth && account.available && mode === 'replay' &&
+    return !!worker && !closing && !changingAuth && account.available && !smoke &&
       subject.session === hostSession && subject.account === currentOwner;
   }
   const resumes = new Map<string, () => void>();
@@ -146,8 +146,11 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       const ctx = contexts.get(message.id);
       try {
         let lease;
-        if (ctx && !ctx.access && mode === 'replay' && endpoint && tools && message.session === ctx.session && message.session === hostSession) {
-          const access = tools.issue(endpoint, { session: ctx.session, account: currentOwner, threadId: message.threadId, ...ctx.scope });
+        if (ctx && !ctx.access && !smoke && endpoint && tools && message.session === ctx.session && message.session === hostSession) {
+          const access = tools.issue(endpoint, { session: ctx.session, account: currentOwner, threadId: message.threadId, ...ctx.scope },
+            // Outside the test profile the core itself notes what the calls did: the answer's links come from
+            // here, never from the model. A conversation keeps its key, because its app-server reads it once.
+            mode === 'live' ? { stable: !ctx.scope.runId, completed: (name, args, result) => { noteReceipt(ctx.turn, name, args, result); } } : {});
           ctx.access = access;
           lease = access.lease;
           if (ctx.scope.role === 'chat' && accepted.has(message.threadId)) {
@@ -218,10 +221,11 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     const child = worker;
     if (!child) return { type: 'fault', code: 'offline' };
     const id = randomUUID();
-    const canBind = !!scope && mode === 'replay' && !!tools && !!endpoint && !!hostSession &&
+    const canBind = !!scope && !smoke && !!tools && !!endpoint && !!hostSession &&
       (command.method === 'send' || command.method === 'graphAgent');
     const raw = hostRequest.parse({ ...command, id, ...(canBind ? { tools: true, session: hostSession } : {}) });
-    if (canBind) contexts.set(id, { scope, session: hostSession! });
+    const turn: ToolTurn = { links: [] };
+    if (canBind) contexts.set(id, { scope, session: hostSession!, turn });
     return new Promise(resolve => {
       const timer = setTimeout(() => settle({ type: 'fault', code: 'timeout' }), timeoutMs);
       function settle(reply: HostMessage) {
@@ -230,7 +234,9 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
         pending.delete(id);
         resumes.delete(id);
         clearTimeout(timer);
-        resolve(reply);
+        // One link per thing, the latest twelve: a live turn may call many tools.
+        const links = mode === 'live' ? turn.links.filter((link, i) => !turn.links.slice(0, i).some(prior => JSON.stringify(prior) === JSON.stringify(link))).slice(-12) : [];
+        resolve(links.length && (reply.type === 'answer' || reply.type === 'fault') ? { ...reply, links } : reply);
       }
       if (onResume) resumes.set(id, onResume);
       pending.set(id, settle);
@@ -309,6 +315,14 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     memory.resetChat();
   }
 
+  // A live chat with tools gets the time of a run, and the names of the company's connections as data.
+  const turnTime = mode === 'live' ? 300_000 : 205_000;
+  function purpose(kind?: string) {
+    if (mode !== 'live' || (kind !== 'design' && kind !== 'watch' && kind !== 'assistant')) return {};
+    if (!tools || !endpoint) throw new Error('Инструменты «Потока» недоступны.');
+    const facts = conversations?.facts?.();
+    return { purpose: kind, ...(facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) } as const;
+  }
   const handlers: Handlers = {
     'repos.ask': input => {
       ensureThread(input.threadId);
@@ -404,6 +418,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       if (!chat.messages.length) rebuild();
       questionThread = chat.route?.kind === 'question' ? routes.question(safe) : undefined;
       const policy = memory.forChat();
+      const extra = purpose(chat.route?.kind);
       if (chat.route?.kind === 'watch' && !routes.claimWatch(requestId, safe)) return null;
       noteMessage?.();
       chat.busy = true;
@@ -415,7 +430,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       const settle = (reply: HostMessage) => { if (generation === started) finish(reply); };
       const action = questionThread ?
         invoke({ method: 'question', session: hostSession, threadId: questionThread, text: safe }) :
-        invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy }, 205_000, undefined,
+        invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy, ...extra }, turnTime, undefined,
           chat.route?.kind === 'design' ? { role: 'chat' } : chat.route?.kind === 'watch' ? { role: 'chat', area: 'watch' } : undefined);
       void action.then(settle,
         () => settle({ type: 'fault', code: 'offline' }));
@@ -490,7 +505,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   }
   const helping = new Set<string>();
   async function assist({ id, version, text, generation: expected }: AssistantRequest): Promise<AssistantReply> {
-    if (expected !== generation || mode !== 'replay' || !hostSession || !tools || !endpoint || closing || changingAuth || !account.available ||
+    if (expected !== generation || smoke || !hostSession || !tools || !endpoint || closing || changingAuth || !account.available ||
         helping.has(id) || helping.size >= 4 || redactor.containsSecret(text)) throw new Error('Assistant unavailable');
     const threadId = 'assistant-' + id;
     const session = hostSession;
@@ -498,14 +513,17 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     try {
       const result = await invoke({
         method: 'send', session, threadId, text, focus: { id, version },
-        memory: { enabled: false, disableOnExternalContext: true, minimumRemaining: 0 },
-      }, 205_000, undefined, { role: 'assistant', workflowId: id });
+        memory: { enabled: false, disableOnExternalContext: true, minimumRemaining: 0 }, ...purpose('assistant'),
+      }, turnTime, undefined, { role: 'assistant', workflowId: id });
       if (generation !== expected || session !== hostSession) throw new Error('Account changed');
       if (result.type === 'fault' && result.links?.length) return {
         text: 'Запрос прерван после сохранения черновика. Продолжите проверку и согласование на схеме.', links: result.links,
       };
       if (result.type !== 'answer' || redactor.containsSecret(result.text)) throw new Error('Failed');
-      return { text: result.text, links: result.links ?? [] };
+      // A live answer is free text; the panel shows a plain one without links.
+      const reply = mode === 'live' ? plainText(result.text, 2000) : result.text;
+      if (!reply) throw new Error('Failed');
+      return { text: reply, links: result.links ?? [] };
     } finally { helping.delete(id); }
   }
   function owner(expected?: number) {

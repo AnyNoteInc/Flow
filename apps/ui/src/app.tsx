@@ -121,7 +121,7 @@ export function App() {
             <WorkflowReportPage key={hash} id={workflow} test={test} revision={Number(params.get('revision'))} />
           </Suspense>}
           {route.id === 'processes' && workflow && !test && <Suspense fallback={<p>Открываем схему…</p>}>{workflow === 'mail-digest' && params.get('template') === '1' ? <MailPage key={runScope} run={params.get('run')} /> :
-            <WorkflowPage scope={runScope} key={workflow + ':' + params.get('run') + (params.has('run')?runScope:'')} id={workflow} run={params.get('run')} />}</Suspense>}
+            <WorkflowPage scope={runScope} key={workflow + ':' + params.get('run') + (params.has('run')?runScope:'')} id={workflow} run={params.get('run')} live={account.account?.mode === 'live'} />}</Suspense>}
           {route.id === 'processes' && !workflow && <Suspense fallback={<p>Открываем процессы…</p>}>
             <Processes conversations={decisions.conversations} key={runScope} selected={params.get('run') ?? undefined} log={params.get('tab') === 'log'}
               step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} live={account.account?.mode === 'live'} />

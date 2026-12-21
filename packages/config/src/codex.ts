@@ -143,8 +143,10 @@ function codexSettings(memory: Memory, options: { smoke?: boolean; port?: number
     sandbox_mode: 'read-only',
     project_doc_max_bytes: 0,
     web_search: 'disabled',
-    shell_environment_policy: { inherit: 'none', exclude: ['FLOW_GATEWAY_TOKEN'] },
+    shell_environment_policy: { inherit: 'none', exclude: ['FLOW_GATEWAY_TOKEN', 'FLOW_LEASE', 'FLOW_LEASE_THREAD', 'FLOW_LEASE_SESSION'] },
     features: {
+      // S6-17.3e4: built-in tools that reach files, other threads or models past the gateway.
+      view_image: false, multi_agent: false, goals: false, model_catalog_lookup: false,
       shell_tool: false, unified_exec: false, shell_snapshot: false, hooks: false,
       external_agent_memory_import: false, apps: false, memories: memory.enabled,
       plugins: options.computer, computer_use: options.computer,
@@ -158,6 +160,11 @@ function codexSettings(memory: Memory, options: { smoke?: boolean; port?: number
     ...(options.port ? { mcp_servers: { flow: {
       url: 'http://127.0.0.1:' + options.port + '/mcp',
       bearer_token_env_var: 'FLOW_GATEWAY_TOKEN', startup_timeout_sec: 5,
+      // Codex refuses every MCP call under approval_policy "never" unless the server is approved here.
+      // The gateway decides: it checks the role, the policy and the lease of the thread on each call.
+      default_tools_approval_mode: 'approve',
+      // The lease of one process of app-server (S6-17.3e4). Without the variables Codex sends no headers, and the gateway shows no tools.
+      env_http_headers: { 'x-flow-lease': 'FLOW_LEASE', 'x-flow-thread': 'FLOW_LEASE_THREAD', 'x-flow-session': 'FLOW_LEASE_SESSION' },
     } } } : {}),
     analytics: { enabled: false },
   });

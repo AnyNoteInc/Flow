@@ -86,7 +86,7 @@ it.each([
   const context = await setup();
   try {
     expect(await context.run(scope)).toMatchObject({ type: 'graphAgent', answer: { report: 'Причина найдена' } });
-    expect(context.live).toHaveBeenCalledWith(true, false);
+    expect(context.live).toHaveBeenCalledWith(true, false, undefined);
     const start = context.sent.find(item => item.method === 'thread/start')!;
     const folder = String(start.params!.cwd);
     expect(folder.startsWith(join(context.home, 'workspace', 'sealed') + '/')).toBe(true);
@@ -107,7 +107,7 @@ it('a thread for a repository without the flag works in its checkout with the fu
   try {
     expect(await context.run({ code: true, repository: 'catalog-api', location: 'workspace/repos/catalog-api' }))
       .toMatchObject({ type: 'graphAgent' });
-    expect(context.live).toHaveBeenCalledWith(false, false);
+    expect(context.live).toHaveBeenCalledWith(false, false, undefined);
     const start = context.sent.find(item => item.method === 'thread/start')!;
     expect(start.params!.cwd).toBe(context.repo);
     const text = traffic(context.sent);

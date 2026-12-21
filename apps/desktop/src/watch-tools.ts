@@ -13,7 +13,10 @@ function snapshot(item: WatchView) {
 }
 
 export function observationTools(engine: Watcher, current: () => string | undefined, db: Storage, changed: () => void,
-  available:(owner:string,item:WatchInput)=>boolean=()=>false) {
+  available:(owner:string,item:WatchInput)=>boolean=()=>false,
+  // Outside the test profile a watch on an object no connection reads would wait in vain, so it is refused.
+  connected = false) {
+  const reachable = (owner:string,item:WatchInput) => !connected || commChannel.safeParse(item.source).success || available(owner,item);
   const readable = (owner:string,item:WatchInput) => !commChannel.safeParse(item.source).success || available(owner,item);
   function resolve(owner:string,channel:CommChannel,scope:string) {
     if (db.runs.mode!=='replay') throw new Error('Unavailable area');
@@ -71,6 +74,7 @@ export function observationTools(engine: Watcher, current: () => string | undefi
       if (db.runs.mode!=='replay' || runId) throw new Error('Missing message context');
       args=watchInput.parse({...input,target:resolve(owner,channel.data,input.target)});
     } else args=input;
+    if (!reachable(owner,args)) throw new Error('Unavailable object');
     if (!readable(owner,args) || commChannel.safeParse(args.source).success && runId &&
         db.comms(owner).stepFor(runId)?.id!==args.target) throw new Error('Missing access');
     if (ctx.decision === 'ask' || commChannel.safeParse(args.source).success && args.condition.meaning || args.action.kind !== 'notify' || args.onExpiry !== 'notify')
@@ -98,6 +102,7 @@ export function observationTools(engine: Watcher, current: () => string | undefi
     if (runId && db.runs.find(runId)?.status !== 'running') return false;
     if (!readable(owner,operation.op==='create'?operation.input:operation.previous)) return false;
     if (operation.op === 'create') {
+      if (!reachable(owner,operation.input)) return false;
       if (operation.input.expiresAt && Date.parse(operation.input.expiresAt) <= Date.now()) return false;
       engine.create(owner, operation.input, { creator: 'agent', threadId, runId }, requestId);
     } else {

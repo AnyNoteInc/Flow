@@ -18,7 +18,7 @@
     "fetch:codex": "node scripts/fetch-codex.mjs",
     "contract:codex": "node scripts/fetch-codex.mjs --contract",
     "set-api-key": "electron . --store-api-key",
-    "probe:codex": "node scripts/probe-codex.mjs",
+    "probe:codex": "node scripts/probe-codex.mjs && node scripts/probe-tools.mjs",
     "package": "node scripts/package.mjs",
     "package:dir": "node scripts/package.mjs --dir",
     "e2e:dev": "pnpm run qa:prepare && node --test --test-concurrency=1 \"e2e/*.mjs\"",

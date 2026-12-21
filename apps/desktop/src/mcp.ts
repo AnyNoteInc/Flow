@@ -4,10 +4,12 @@ import { upstreamClient, type ToolAuthority } from '@flow/mcp';
 import { gatewayDelivery, gatewayMessage, type McpEndpoint } from '@flow/shared';
 import type { Redactor, SessionLogger } from '@flow/logging';
 
-export async function startMcp(home: string, logs: SessionLogger, redactor: Redactor, lost: () => void, tools?: ToolAuthority) {
+export async function startMcp(home: string, logs: SessionLogger, redactor: Redactor, lost: () => void, tools?: ToolAuthority,
+  // The recorded MCP servers of the training scenarios exist only in the test profile.
+  training = false) {
   const worker = utilityProcess.fork(join(__dirname, 'mcp-gateway.cjs'), [], {
     serviceName: 'Flow MCP', cwd: home, stdio: 'ignore',
-    env: { FLOW_MCP_TRAINING: tools ? '1' : '0', HOME: home, USERPROFILE: home, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+    env: { FLOW_MCP_TRAINING: training ? '1' : '0', HOME: home, USERPROFILE: home, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
   });
   const upstream = upstreamClient(frame => {
     if (!online || stopping || !tools) throw new Error('Unavailable');

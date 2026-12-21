@@ -25,9 +25,11 @@ it('uses only verified skills and removes a managed copy as soon as it starts re
   const copy = join(paths.home, 'skills/flow-managed/help/SKILL.md');
   const profile = parse(readFileSync(join(paths.home, 'config.toml'), 'utf8'));
   expect(profile).toMatchObject({
-    features: { memories: true, shell_tool: false },
+    features: { memories: true, shell_tool: false, view_image: false, multi_agent: false, goals: false },
     memories: { disable_on_external_context: true, min_rate_limit_remaining_percent: 30 },
-    mcp_servers: { flow: { url: 'http://127.0.0.1:8123/mcp', bearer_token_env_var: 'FLOW_GATEWAY_TOKEN' } },
+    mcp_servers: { flow: { url: 'http://127.0.0.1:8123/mcp', bearer_token_env_var: 'FLOW_GATEWAY_TOKEN',
+      default_tools_approval_mode: 'approve', env_http_headers: { 'x-flow-lease': 'FLOW_LEASE' } } },
+    shell_environment_policy: { inherit: 'none', exclude: expect.arrayContaining(['FLOW_LEASE']) },
   });
   expect(readFileSync(copy, 'utf8')).toContain('Show help');
   expect(readFileSync(copy, 'utf8')).not.toContain('command');

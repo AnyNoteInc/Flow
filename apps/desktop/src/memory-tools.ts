@@ -1,4 +1,5 @@
-import { memoryToolInputs, type IndexedMemory } from '@flow/shared';
+import { memoryToolInputs, withoutCode, type IndexedMemory } from '@flow/shared';
+import { processScope } from './repositories';
 import type { Storage } from '@flow/db';
 import { visibleToTask } from '@flow/memory';
 import { ToolRefusal, type ToolContext } from '@flow/mcp';
@@ -32,9 +33,11 @@ export function memoryTools(home: string, db: Storage, memory: ProcessMemories) 
     const budget = flow.index.settings().budget;
     const items: { id: string; kind: IndexedMemory['entry']['scope']['kind']; fragment: string }[] = [];
     const used: { id: string; revision: string }[] = [];
+    // A thread that may not see code (S6-13) gets its notes without code too, as in its starting context.
+    const sealed = db.runs.mode !== 'replay' && !processScope(db, run.workflowId).code;
     for (const { entry, revision } of flow.library.list(query).items) {
       if (!visibleToTask(entry, task) || (kind && kind !== entry.scope.kind)) continue;
-      const row = { id: entry.id, kind: entry.scope.kind, fragment: excerpt(entry.text, query) };
+      const row = { id: entry.id, kind: entry.scope.kind, fragment: excerpt(sealed ? withoutCode(entry.text) : entry.text, query) };
       if (JSON.stringify([...items, row]).length > budget) continue;
       if (entry.source.external === 'yes') ctx.markExternal?.();
       items.push(row);

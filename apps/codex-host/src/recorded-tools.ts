@@ -1,11 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
-import { callGateway, records } from '@flow/mcp';
-import {
-  graphRevision, watchRef, workflowChatLink, workflowTestReport, workflowTestTarget, type McpCall,
-  type ToolLease, type WorkflowChatLink, type WorkflowTestTarget,
-} from '@flow/shared';
+import { callGateway, noteReceipt, records, type ToolTurn } from '@flow/mcp';
+import { watchRef, type McpCall, type ToolLease } from '@flow/shared';
 
-export type RecordedTurn = { links: WorkflowChatLink[]; proposal?: boolean; observation?: boolean; started?: boolean; target?: WorkflowTestTarget };
+export type RecordedTurn = ToolTurn;
 
 // Bind only declared slots in a verified recording to receipts from the same
 // thread. User text and model output are never evaluated as instructions here.
@@ -58,44 +55,13 @@ export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: Mcp
       if (!expected || !isDeepStrictEqual(expected, result)) throw new Error('Unexpected training response');
       continue;
     }
-    if (result.cardId && call.name.startsWith('watch_')) {
-      turn.links.push(workflowChatLink.parse({ kind: 'decision', cardId: result.cardId }));
-      turn.observation = true;
-      return;
-    }
-    if (call.name === 'watch_list') {
+    if (!result.cardId && call.name === 'watch_list') {
       const items = Array.isArray(result.items) ? result.items : [];
       const matches = items.filter(item => item.creator === 'agent' && item.status === 'waiting');
       if (matches.length === 1 && result.count === items.length)
         watch = watchRef.parse({ id: matches[0].id, revision: matches[0].revision });
-    } else if (call.name==='watch_get') {
-      if (!watch || result.id!==watch.id || result.revision!==watch.revision) throw new Error('Changed watch');
-    } else if (['watch_create','watch_update','watch_cancel'].includes(call.name)) {
-      if (result.error) throw new Error('Observation unavailable');
-      turn.links.push(workflowChatLink.parse({ kind: 'watch', watchId: result.id }));
-    } else if (result.cardId) {
-      turn.links.push(workflowChatLink.parse({ kind: 'decision', cardId: result.cardId }));
-      if (call.name === 'workflow_run') return;
-      if (!['workflow_publish', 'workflow_archive', 'workflow_unpublish'].includes(call.name)) {
-        turn.proposal = true;
-        return;
-      }
-    } else if (['workflow_create', 'workflow_update', 'workflow_restore', 'workflow_triggers'].includes(call.name)) {
-      const version = graphRevision.parse({ revision: result.revision, digest: result.digest });
-      const target = workflowTestTarget.parse({ id: result.id, version });
-      if (target.id !== (call.name === 'workflow_create' ? (args.graph as { id: string }).id : args.id)) {
-        throw new Error('Unrelated workflow receipt');
-      }
-      turn.target = target;
-      const prior = turn.links.findIndex(item => item.kind === 'draft' && item.id === target.id);
-      if (prior === -1) turn.links.push({ kind: 'draft', ...target });
-      else turn.links[prior] = { kind: 'draft', ...target };
-    } else if (call.name === 'workflow_run') {
-      turn.links.push(workflowChatLink.parse({ kind: 'run', ...turn.target, runId: result.runId }));
-      turn.started = true;
-    } else if (call.name === 'workflow_test') {
-      const { id, version, testId } = workflowTestReport.parse(result.report);
-      turn.links.push({ kind: 'test', id, version, testId });
-    }
+    } else if (!result.cardId && call.name === 'watch_get') {
+      if (!watch || result.id !== watch.id || result.revision !== watch.revision) throw new Error('Changed watch');
+    } else if (noteReceipt(turn, call.name, args, result)) return;
   }
 }

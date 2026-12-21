@@ -10,6 +10,8 @@ export interface ServerOptions {
   cwd: string;
   profile: string;
   gatewayToken?: string;
+  // S6-17.3e4: the core's permission for this one process of tools. The profile maps these variables to gateway headers.
+  lease?: { grantToken: string; threadId: string; session: string };
   disablePlugins?: boolean;
   credentials?: 'keyring' | 'ephemeral';
 }
@@ -37,6 +39,11 @@ export function stdioTransport(options: ServerOptions): Transport {
     TMPDIR: join(profile, 'tmp'), TMP: join(profile, 'tmp'), TEMP: join(profile, 'tmp'),
   };
   if (options.gatewayToken) env.FLOW_GATEWAY_TOKEN = options.gatewayToken;
+  if (options.lease && options.gatewayToken) {
+    env.FLOW_LEASE = options.lease.grantToken;
+    env.FLOW_LEASE_THREAD = options.lease.threadId;
+    env.FLOW_LEASE_SESSION = options.lease.session;
+  }
   for (const key of ['PATH', 'SystemRoot', 'WINDIR', 'LANG', 'LC_ALL', 'HTTPS_PROXY', 'HTTP_PROXY',
     'NO_PROXY', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'NODE_EXTRA_CA_CERTS']) {
     if (process.env[key]) env[key] = process.env[key];

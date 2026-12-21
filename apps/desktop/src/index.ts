@@ -29,7 +29,7 @@ import { audiences, openStorage, type Storage } from '@flow/db';
 import { events, ipcFailure, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
 import { createProcesses } from './processes';
-import { processScope } from './repositories';
+import { companyFacts, processScope } from './repositories';
 import { startEngine } from './engine';
 import { startMcp } from './mcp';
 import { startAgent } from './agent';
@@ -400,7 +400,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     activity = activityService(db, logs, () => publish('activity.changed', null),
       ()=>audiences(db.runs.mode,grants()));
     await activity.start();
-    const tools = replay ? toolAuthority({
+    const tools = toolAuthority({
+      // A live Codex works longer than a recorded one (S6-17.3e4).
+      ...(!replay && { lifetime: 310_000 }),
       policy: (role, name) => db.permissions.policy(role, name) ?? defaultPolicy(name),
       sensitive: value => redactor.containsSecret(value),
       current(subject) {
@@ -423,17 +425,17 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         }[status], { source: 'mcp-gateway', thread: subject?.threadId, run: subject?.runId,
           data: { tool: name ?? 'gateway', role: subject?.role ?? null, workflowId: subject?.workflowId ?? null } });
       },
-    }) : undefined;
+    });
     if (app.isPackaged || process.env.FLOW_CODEX_MODE !== 'smoke') {
       gateway = await startMcp(home, logs, redactor, () => {
         try { agent?.gatewayLost(); } catch { logs.log('error', 'profile.failed', 'Не удалось отключить шлюз'); }
-      }, tools);
+      }, tools, replay);
     }
     if (shutdown.exiting()) return;
     agent = startAgent({ home, logs, publish, redactor, vault, config,
       watchSession: () => { servers?.cancel(); processes?.watchSession(); }, noteMessage: activity?.message,
       conversations: { history: db.chats, projects, repo: () => replay && db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
-        ...(!replay && { kinds: ['personal', 'process'] as const }),
+        ...(!replay && { kinds: ['personal', 'process', 'design', 'watch'] as const, facts: () => companyFacts(db) }),
         disconnect: () => processes?.closeSessionRuns(),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) },
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint,

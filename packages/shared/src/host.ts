@@ -90,6 +90,7 @@ export const computerCheckTask = z.strictObject({
 export type ComputerCheckTask = z.infer<typeof computerCheckTask>;
 export const computerCheckAnswer = z.strictObject({ threadId: z.uuid(), passed: z.boolean(), report: z.string().min(1).max(240) });
 export type ComputerCheckAnswer = z.infer<typeof computerCheckAnswer>;
+export const chatPurpose = z.enum(['design', 'watch', 'assistant']);
 export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('status') }),
   z.strictObject({ id, method: z.literal('computerCheck'), task: computerCheckTask }),
@@ -109,7 +110,9 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('grantTools'), threadId: z.uuid(), lease: toolLease.optional() }),
   z.strictObject({ id, method: z.literal('watchCheck'), threadId: z.uuid(), session: z.uuid(), input: watchCheck }),
   z.strictObject({ id, method: z.literal('question'), slot: repositorySlot.optional(), threadId: z.uuid(), session: z.uuid(), text: plainInstruction }),
-  z.strictObject({ id, method: z.literal('send'), focus: workflowTestTarget.optional(), tools: z.literal(true).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
+  z.strictObject({ id, method: z.literal('send'), focus: workflowTestTarget.optional(), tools: z.literal(true).optional(),
+    // S6-17.3e4: what a live chat with tools is for, and the names it may use there: connections, projects, repositories.
+    purpose: chatPurpose.optional(), facts: z.string().max(16_000).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
   z.strictObject({ id, method: z.literal('memory'), threadId: id, enabled: z.boolean() }),
   z.strictObject({ id, method: z.literal('memoryReset') }),
   // The second CODEX_HOME (state/codex-runs) holds process memory and its own sign-in (S6-14).
@@ -124,6 +127,8 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('cancel'), threadId: id }),
   z.strictObject({ id, method: z.literal('shutdown') }),
 ]);
+
+export type ChatPurpose = z.infer<typeof chatPurpose>;
 
 export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('bindTools'), id, threadId: z.uuid(), session: z.uuid() }),

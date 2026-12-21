@@ -42,6 +42,17 @@ interface Options {
   sensitive: (value: string) => boolean;
   current: (subject: ToolSubject) => boolean;
   now?: () => number;
+  /** How long one turn may use its lease. */
+  lifetime?: number;
+}
+export interface IssueOptions {
+  /**
+   * A live app-server reads the key once, when its process starts (S6-17.3e4). The turns of one
+   * conversation therefore share the key; between turns it opens nothing.
+   */
+  stable?: boolean;
+  /** The core's own record of what a call did. The model's text is never the source of a link. */
+  completed?: (name: InternalTool, args: Output, result: Output) => void;
 }
 interface Grant {
   subject: ToolSubject;
@@ -50,6 +61,7 @@ interface Grant {
   controller: AbortController;
   tickets: Set<string>;
   external: Map<string, BoundTool>;
+  completed?: IssueOptions['completed'];
 }
 
 export const decisions = new Set<InternalTool>(['memory_propose', 'workflow_publish', 'workflow_unpublish', 'workflow_archive']);
@@ -97,9 +109,12 @@ export function toolAuthority(options: Options) {
   // A lease lasts one turn. The maximum externally visible catalog belongs
   // to the conversation and may only lose capabilities between turns.
   const conversations = new Map<string, Grant['external']>();
+  const keys = new Map<string, string>();
+  const lifetime = options.lifetime ?? 205_000;
   function resetChats() {
     for (const catalog of conversations.values()) for (const tool of catalog.values()) tool.controller.abort();
     conversations.clear();
+    keys.clear();
   }
   function revoke(key: string) {
     const grant = grants.get(key);
@@ -107,7 +122,7 @@ export function toolAuthority(options: Options) {
     grant?.controller.abort();
   }
   function active(grant: Grant) {
-    return !grant.controller.signal.aborted && now() >= grant.issued && now() - grant.issued < 205_000 &&
+    return !grant.controller.signal.aborted && now() >= grant.issued && now() - grant.issued < lifetime &&
       options.current(grant.subject);
   }
   function decision(subject: ToolSubject, name: InternalTool) {
@@ -140,22 +155,27 @@ export function toolAuthority(options: Options) {
     } catch { map.clear(); }
     return map;
   }
-  function issue(endpoint: McpEndpoint, raw: ToolSubject) {
+  function issue(endpoint: McpEndpoint, raw: ToolSubject, { stable, completed }: IssueOptions = {}) {
     const subject = Object.freeze(toolSubject.parse(raw));
     for (const [key, old] of grants) {
       if (!active(old) || old.subject.threadId === subject.threadId) revoke(key);
     }
     if (!options.current(subject) || grants.size >= 80) throw new Error('No active account');
-    const key = randomBytes(32).toString('hex');
     const chat = subject.role === 'chat' && !subject.area && subject.account;
     const identity = JSON.stringify([subject.session, subject.account, subject.threadId]);
+    const key = (stable && keys.get(identity)) || randomBytes(32).toString('hex');
+    if (stable && !keys.has(identity)) {
+      if (keys.size >= 128) keys.delete(keys.keys().next().value!);
+      keys.set(identity, key);
+    }
     const catalog = chat ? conversations.get(identity) : undefined;
     const external = catalog ?? (chat && conversations.size >= 128 ? new Map<string, BoundTool>() : bind(subject));
     if (chat && !catalog && conversations.size < 128) conversations.set(identity, external);
-    const grant: Grant = { subject, issued: now(), externalRead: subject.externalContext, external, tickets: new Set(), controller: new AbortController() };
+    const grant: Grant = { subject, issued: now(), externalRead: subject.externalContext, external, tickets: new Set(), controller: new AbortController(), completed };
     grants.set(key, grant);
     const lease = toolLease.parse({ endpoint, grantToken: key, session: subject.session, threadId: subject.threadId });
-    return { lease, release: () => revoke(key) };
+    // A late release of an earlier turn must not close the turn that now holds the same key.
+    return { lease, release: () => { if (grants.get(key) === grant) revoke(key); else grant.controller.abort(); } };
   }
   async function respond(raw: GatewayFrame): Promise<GatewayAnswer> {
     const { ticket, grantToken: key, threadId, session, call } = gatewayFrame.parse(raw);
@@ -204,6 +224,7 @@ export function toolAuthority(options: Options) {
       check();
       if (!safe(result, options.sensitive)) return refuse();
       audit('completed');
+      if (name) try { grant.completed?.(name, args, result); } catch { /* A receipt never changes the outcome of the call. */ }
       return { type: 'output', ticket, data: result };
     } catch (error) { return refuse(error instanceof ToolRefusal ? error.reason : 'failed'); }
   }

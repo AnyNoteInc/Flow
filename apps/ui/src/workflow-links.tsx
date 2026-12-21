@@ -36,12 +36,12 @@ export function WorkflowReportPage({ id, test, revision }: { id: string; test: s
   </>
 }
 
-export function WorkflowAssistant({ draft, busy, setBusy, refreshed, canRun }: {
-  draft: VersionedWorkflow; canRun: boolean; busy: boolean; setBusy: (value: boolean) => void; refreshed: () => void
+export function WorkflowAssistant({ draft, busy, setBusy, refreshed, canRun, live = false }: {
+  draft: VersionedWorkflow; live?: boolean; canRun: boolean; busy: boolean; setBusy: (value: boolean) => void; refreshed: () => void
 }) {
   const conversation = draft.graph.nodes.some(node => node.type === 'communicate')
   const [expanded, toggle] = useState(false)
-  const [text, setText] = useState('Добавь проверку сводки')
+  const [text, setText] = useState(live ? '' : 'Добавь проверку сводки')
   const [reply, setReply] = useState<AssistantReply>()
   const [error, setError] = useState(false)
   const [generation, setGeneration] = useState<number>()
@@ -56,14 +56,14 @@ export function WorkflowAssistant({ draft, busy, setBusy, refreshed, canRun }: {
       current = value
       serial.current++
       setGeneration(current)
-      setText('Добавь проверку сводки')
+      setText(live ? '' : 'Добавь проверку сводки')
       setReply(undefined)
       setError(false)
     }
     const stop = api.on('chat.changed', info => { received = true; update(info.generation) })
     void api.chat.state('main').then(info => { if (!received) update(info.generation) }, () => { if (!received) setError(true) })
     return () => { received = true; serial.current++; stop() }
-  }, [])
+  }, [live])
   async function request(message = text) {
     if (busy || generation === undefined || !message.trim() || !window.flow) return
     const ticket = serial.current
@@ -84,12 +84,12 @@ export function WorkflowAssistant({ draft, busy, setBusy, refreshed, canRun }: {
       <Bot size={20} />Помощник схемы</Button>
     {expanded && <Card>
       <h3>{conversation ? 'Проверка схемы ответа' : 'Изменить с Codex'}</h3>
-      <p>Тестовая запись · Только этот процесс · Память выключена</p>
+      <p>{live ? 'Правки попадают в черновик' : 'Тестовая запись'} · Только этот процесс · Память выключена</p>
       {conversation ?
         <Button variant="primary" disabled={busy || generation === undefined}
           onClick={() => void request('Проверь схему ответа на сообщение')}>Проверить черновик с Codex</Button> :
         <form onSubmit={event => { event.preventDefault(); void request() }}>
-          <input className="flow-field" aria-label="Правка схемы" value={text} onChange={event => setText(event.target.value)}
+          <input className="flow-field" aria-label="Правка схемы" placeholder={live ? 'Что изменить в процессе?' : undefined} value={text} onChange={event => setText(event.target.value)}
             maxLength={2000} disabled={busy} />
           <Button type="submit" variant="primary" disabled={generation === undefined || busy || !text.trim()}>Предложить правку</Button>
         </form>}

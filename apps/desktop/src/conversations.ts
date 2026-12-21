@@ -13,6 +13,8 @@ export interface ChatServices {
   repo: () => boolean;
   /** The routes a profile offers. Without this every route is available. */
   kinds?: readonly ChatRoute['kind'][];
+  /** Names a live chat with tools may use: connections, their projects and repositories, as JSON. */
+  facts?: () => string | undefined;
   disconnect: () => void;
   dispatch: (route: Destination, id: string, current: () => string | undefined) => string | undefined;
 }

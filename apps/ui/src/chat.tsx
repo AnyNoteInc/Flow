@@ -18,6 +18,12 @@ const errors = {
   unauthorized: 'Чтобы продолжить, войдите в Codex.',
 }
 
+// Outside the test profile there are no recordings: the prompts only show how to ask (S6-17.3e4).
+const liveExamples: Partial<Record<ChatRoute['kind'], string[]>> = {
+  design: ['По будням в 09:00 собирай новые ошибки Sentry и готовь сводку', 'Какие процессы у нас есть и что они делают?'],
+  watch: ['Сообщи, когда задача перейдёт в статус «Готово»', 'Покажи мои наблюдения'],
+}
+
 export function Chat({ account }: AccountControl) {
   const [state, setState] = useState<ChatState>()
   const serverPrompts = useServerExamples(state?.route?.kind === 'design' && !state.messages.length ? state.generation : undefined)
@@ -157,10 +163,10 @@ export function Chat({ account }: AccountControl) {
         {!state?.messages.length && <div className="chat-empty">
           <MessageSquare size={34} aria-hidden />
           <h2>{kind === 'watch' ? 'За чем следить?' : kind === 'question' ? 'Спросите об учебном проекте' : kind === 'process' ? 'Запустите процесс сообщением' : kind === 'design' ? 'Опишите задачу для процесса' : 'Начните разговор'}</h2>
-          <p>{kind === 'watch' ? 'Уведомление придёт во «Входящие». Срок по умолчанию — 14 дней.' : kind === 'question' ? 'Только чтение. Ответ из записи содержит ссылки на файлы и строки.' : kind === 'process' ? 'Каждое сообщение запустит выбранную версию. Отправки требуют решения во «Входящих».' : replay ? 'Выберите запрос из записи. Проверка и согласование процесса пройдут на этом компьютере.' :
+          <p>{kind === 'watch' ? 'Уведомление придёт во «Входящие». Срок по умолчанию — 14 дней.' : kind === 'question' ? 'Только чтение. Ответ из записи содержит ссылки на файлы и строки.' : kind === 'process' ? 'Каждое сообщение запустит выбранную версию. Отправки требуют решения во «Входящих».' : replay ? 'Выберите запрос из записи. Проверка и согласование процесса пройдут на этом компьютере.' : kind === 'design' ? 'Codex подготовит черновик по вашим подключениям. Процесс начнёт работать только после вашего решения во «Входящих».' :
             'Для проверки используйте тестовые данные без кода, снимков экрана и секретов.'}</p>
           <div className="chat-suggestions">
-            {(replay ? examples : [smokePrompt]).map(prompt =>
+            {(replay ? examples : liveExamples[kind] ?? [smokePrompt]).map(prompt =>
               <Button key={prompt} disabled={changing} onClick={() => prompt === watchPrompt && kind !== 'watch' ? void choose({ kind: 'watch' }, prompt) : (prompt === design || prompt === scheduled) && kind !== 'design' ? void choose({ kind: 'design' }, prompt) : setDraft(prompt)}>
                 {prompt === scheduled ? 'Сводка по будням в 09:00' : prompt}
               </Button>)}

@@ -103,7 +103,7 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
   }
   const decide = watchDecisions(db, catalog, deploy, account.owner, start,visible,fresh);
   const changed = () => publish('watches.changed', {});
-  const { tools, apply } = observationTools(engine, account.owner, db, changed,permitted);
+  const { tools, apply } = observationTools(engine, account.owner, db, changed,permitted, !!company);
   const handlers: Handlers = {
     'inbox.watchRequests': ({ generation }) => {
       const owner=user(generation);

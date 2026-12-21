@@ -78,6 +78,18 @@ export function processScope(db: Storage, workflowId: string): ThreadScope {
     ...item, enabled: item.enabled && validTarget(item, targets), location: localLocation(item, workspace),
   })));
 }
+/**
+ * S6-17.3e4: what a live chat with tools may name — the saved connections with their projects, and the
+ * repositories. No addresses, no tokens and nothing about a repository whose code stays in the perimeter.
+ */
+export function companyFacts(db: Storage) {
+  const targets = repositoryTargets(db);
+  return JSON.stringify({
+    connections: db.companyConnections.list().map(({ connection }) => ({ name: connection.name, kind: connection.kind,
+      ...('projects' in connection && { projects: connection.projects.slice(0, 100) }) })).slice(0, 20),
+    repositories: db.repos.list().filter(item => repoAvailability(item, targets) === 'available').map(item => item.id).slice(0, 100),
+  });
+}
 export function repositoryHandlers(db: Storage, owner: (generation: number) => string | undefined,
   redactor: Redactor, workflows: () => string[], changed: () => void): Handlers {
   function list({ generation }: { generation: number }) {
