@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import { isDailyMail, sameRevision, workflowDocument, type EditorResult, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
+import { dailyMailGraph, isDailyMail, isExchangeMail, sameRevision, workflowDocument, type EditorResult, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
   type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
 import { ArrowRight, Check } from './icons'
 import { Deployment, PublicationRequest } from './publication'
@@ -59,6 +59,7 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
   const selected = graph?.nodes.find(node => node.id === picked)?.id ??
     graph?.nodes.find(node => node.type === 'agent')?.id ?? template?.find(node => node.id === picked)?.id ?? template?.[0]?.id ?? ''
   const mail = graph && isDailyMail(graph)
+  const exchange = mail && isExchangeMail(graph)
   const testable = !!record && !record.damagedDraft && record.applied?.status !== 'archived'
   const editable = testable && !mail
   useEffect(() => {
@@ -105,17 +106,17 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
     setMessage('')
     refresh(value => value + 1)
   }
-  async function save(revision?: number) {
+  async function save(change?: number | WorkflowDocument) {
     const api = window.flow
     if (!api || !record || busy) return
     const expected = record.draft ? revisionOf(record.draft) : null
     setMessage('')
     setBusy(true)
     try {
-      if (revision !== undefined) {
-        await api.workflows.restore({ id, revision, expected, damagedDraft: record.damagedDraft })
+      if (typeof change === 'number') {
+        await api.workflows.restore({ id, revision: change, expected, damagedDraft: record.damagedDraft })
       } else {
-        const parsed = workflowDocument.safeParse(graph)
+        const parsed = workflowDocument.safeParse(change ?? graph)
         if (!parsed.success) {
           setMessage('Проверьте поля. Нужны имя модели и инструкция без ссылок, ключей или выражений.')
           return
@@ -131,6 +132,7 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
     <div className="workflow-context">
       <a className="workflow-back" href="#/processes"><ArrowRight size={18} />Все процессы</a>
       {editable && graph && <Chip role="status">{dirty ? 'Есть несохранённые изменения' : 'Черновик сохранён'}</Chip>}
+      {mail && record?.draft && !sameRevision(record.draft, record.applied) && <Chip role="status">Черновик сохранён</Chip>}
       {detail && <a href={workflowLink(id)}>К текущей схеме</a>}
     </div>
     {failed && <p role="alert">Не удалось открыть эту версию. <Button onClick={() => refresh(n => n + 1)}>Повторить</Button></p>}
@@ -141,6 +143,10 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
             {version && ' · Версия ' + version.revision}
             {detail && ' · Прогон от ' + new Date(detail.createdAt).toLocaleString('ru-RU')}</p>
         </div>
+        {mail && live && testable && !record.conflict && <Button variant="tonal" disabled={busy || record.deployment === 'applying'}
+          onClick={() => void save(dailyMailGraph(exchange ? 'apple' : 'okno'))}>
+          {exchange ? 'Перейти на Apple Mail' : 'Перейти на Exchange через okno'}
+        </Button>}
         {editable && graph && <div className="workflow-actions">
           {record?.draft && !record.conflict && <Button aria-expanded={trigger} disabled={busy || dirty || helping}
             onClick={() => showTrigger(!trigger)}>Способ запуска</Button>}
@@ -155,11 +161,15 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
           onChange={on => { const { memory, ...rest } = graph; void memory; edit(on ? rest : { ...rest, memory: false }) }}
           hint="Отдельно от чата, тестовые прогоны без памяти. Действует после публикации." />}
       {graph?.trigger.kind === 'schedule' && <p className="workflow-cadence">Расписание · {triggerText(graph.trigger)}</p>}
-      {mail && <p>В Apple Mail выберите «Входящие» в разделе Exchange. Общая папка в «Избранном» не подходит.
-        При запуске по расписанию и вручную Computer Use проверит видимый список. Модель получит темы и видимые фрагменты
-        до 50 писем за сутки, распознанных как прочитанные. Дату и отправителя добавит «Поток». После сна учтём пропущенное время.
-        Письма вне списка в сводку не попадут. Процесс не открывает и не меняет письма. Подтвердите сохранение сводок
+      {mail && <p>{exchange
+        ? <>Поиск okno проверит уже прочитанные письма в папке «Входящие» Exchange. Apple Mail можно закрыть.</>
+        : <>В Apple Mail выберите «Входящие» в разделе Exchange. Общая папка в «Избранном» не подходит.
+          Computer Use проверит только видимые строки с отметкой о прочтении.</>}
+        {' '}Модель получит темы и фрагменты до 50 прочитанных писем за сутки. Дату и отправителя добавит «Поток».
+        После сна учтём пропущенное время. Процесс не открывает и не меняет письма. Подтвердите сохранение сводок
         во <a href="#/inbox">«Входящих»</a>, чтобы найти их в <a href="#/memory?tab=processes">памяти процессов</a>.</p>}
+      {mail && live && testable && !record.conflict && <p>Смена источника создаёт черновик. Для перехода протестируйте его
+        и подтвердите публикацию во <a href="#/inbox">«Входящих»</a>.</p>}
       {graph?.trigger.kind === 'message' && record?.draft && !sameRevision(record.applied, record.draft) &&
         <p className="workflow-cadence">Источник черновика · {triggerText(graph.trigger)}</p>}
       {template && detail && <p>Для этого прогона версия шаблона не записана. Показана текущая схема.

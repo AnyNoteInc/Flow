@@ -11,7 +11,7 @@ function week(date: string) {
 
 const normalize = (text: string) => text.normalize().toLowerCase().replace(/\s+/gu, ' ');
 
-export function proposeMailNotes(memories: ProcessMemories, runId: string, items: ComputerMailAnswer['items']): number {
+export function proposeMailNotes(memories: ProcessMemories, runId: string, items: ComputerMailAnswer['items'], exchange = false): number {
   const messages = computerMailReport.shape.items.parse(items);
   const source = { kind: 'run', id: runKey.parse(runId), external: 'yes', internal: false } as const;
   if (!messages.length) return 0;
@@ -24,7 +24,7 @@ export function proposeMailNotes(memories: ProcessMemories, runId: string, items
     const outcome = session.propose({
       scope: { kind: 'workflow', key: dailyMailId + '-' + week(date) }, source, by: 'mail-reviewer', category: 'fact',
       text: `${date} МСК · ${sender} · ${subject} — ${summary}`,
-    }, 'Прочитанное письмо из Apple Mail. Проверьте сводку перед сохранением в память.', identity);
+    }, 'Прочитанное письмо из ' + (exchange ? 'Exchange через okno' : 'Apple Mail') + '. Проверьте сводку перед сохранением в память.', identity);
     if (outcome === 'pending') count++;
   }
   return count;

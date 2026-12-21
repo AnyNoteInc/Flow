@@ -1,10 +1,11 @@
 import { expect, it } from 'vitest';
-import { dailyMailGraph, editableWorkflowId, graphRevision, incomingEvent, isDailyMail, requests, runStep, runSummary, nodeRequest, summaryGraph, workflowDocument } from '../src/index.js';
+import { dailyMailGraph, editableWorkflowId, graphRevision, incomingEvent, isDailyMail, isExchangeMail, requests, runStep, runSummary, nodeRequest, summaryGraph, workflowDocument } from '../src/index.js';
 
 const graph = () => summaryGraph('billing-digest', 'billing-api', 'billing');
 
-it('reserves the Apple Mail capability for the exact local graph with read-only instructions', () => {
-  const mail = dailyMailGraph();
+it.each(['apple', 'okno'] as const)('reserves %s for its exact local graph with read-only instructions', source => {
+  const mail = dailyMailGraph(source);
+  expect(isExchangeMail(mail)).toBe(source === 'okno');
   const node = mail.nodes[0]!;
   expect(isDailyMail(JSON.parse(JSON.stringify(mail)))).toBe(true);
   expect(mail).toMatchObject({ schemaVersion: 1, id: 'daily-mail', memory: false, project: 'mail',

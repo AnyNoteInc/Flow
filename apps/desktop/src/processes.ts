@@ -20,6 +20,7 @@ import { codexBinary } from './codex-binary';
 import { companyFix } from './company-fix';
 import { companyCheck } from './company-check';
 import { dailyMail, type MailReader } from './daily-mail';
+import { exchangeMail } from './exchange-mail';
 import { checkWindow } from './check-window';
 import { repositoryCommands } from './repo-commands';
 import type { Runtime } from '@flow/engine';
@@ -177,8 +178,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     decision: run => db.inbox.latest(run.id),
   });
   const catalog = replay || live ? workflowCatalog(home, db.graphs, redactor) : undefined;
+  const exchange = live && process.platform === 'darwin' ? exchangeMail(home, redactor.containsSecret) : undefined;
   const digest = live && catalog && account.computerMail && dailyMail({
-    db, catalog, account, memories, withScreen, status: computer, read: account.computerMail,
+    db, catalog, account, memories, withScreen, status: computer, read: account.computerMail, exchange,
     warn: (run, message) => logs.log('warn', 'mail.unavailable', message, context(run)),
   });
   const sessions = sessionRuns();
@@ -357,7 +359,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     logs.log('info', 'publication.' + item.status, 'Обновлено согласование процесса', {
       data: { workflowId: item.content.workflowId, itemId: item.id, revision: item.content.version.revision, action: item.content.action },
     });
-  },graph=>messageGrant(db,account,graph,area), account.owner);
+  },graph=>messageGrant(db,account,graph,area), account.owner, exchange?.fingerprint);
   function publications() {
     if (!reviews || shuttingDown) throw new Error('Approvals unavailable');
     return reviews;

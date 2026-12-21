@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, Chip, Field } from '@flow/design-system'
-import { communicationGraph, companySummaryGraph, dailyMailGraph, dailyMailId, type MessageArea, type MessageTrigger,summaryGraph, type WorkflowSummary } from '@flow/shared'
+import { communicationGraph, companySummaryGraph, dailyMailGraph, dailyMailId, isExchangeMail, type MessageArea, type MessageTrigger,summaryGraph, type WorkflowSummary } from '@flow/shared'
 import { ArrowRight, Science, Spline } from './icons'
 import { MailTemplate } from './mail-review'
 import { Rules } from './rules'
@@ -14,6 +14,7 @@ export function WorkflowShelf({ live = false }: { live?: boolean }) {
   const [areas,setAreas] = useState<MessageArea[]>([])
   const [channel,choose] = useState(0)
   const [items, setItems] = useState<WorkflowSummary[]>([])
+  const [mailSource, setMailSource] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
   const [rules, toggleRules] = useState(() => window.location.hash.includes('rules=1'))
@@ -26,8 +27,13 @@ export function WorkflowShelf({ live = false }: { live?: boolean }) {
     void api.comms.areas().then(setAreas,()=>setAreas([]))
     const update = () => {
       const ticket = ++sequence
-      api.workflows.list().then(value => {
-        if (ticket === sequence) { setItems(value); setFailed(false) }
+      api.workflows.list().then(async value => {
+        const mail = value.some(item => item.id === dailyMailId) ? await api.workflows.get(dailyMailId).catch(() => undefined) : undefined
+        if (ticket !== sequence) return
+        const source = mail?.applied?.status === 'active' ? mail.published : mail?.draft ?? mail?.published
+        setMailSource(source ? isExchangeMail(source.graph) ? 'Exchange через okno' : 'Apple Mail' : 'Exchange')
+        setItems(value)
+        setFailed(false)
       }, () => { if (ticket === sequence) setFailed(true) })
     }
     const stop = api.on('workflows.changed', update)
@@ -98,7 +104,7 @@ export function WorkflowShelf({ live = false }: { live?: boolean }) {
         <a href={workflowLink(item.id)} aria-label={'Открыть схему «' + item.name + '»' +
           (items.some(other => other.id !== item.id && other.name === item.name) ? ' · ' + item.id : '')}>
           <span className="workflow-symbol"><Spline size={24} /></span>
-          <span><strong>{item.name}</strong><small>{item.id === dailyMailId ? 'Apple Mail · 09:00 МСК' :
+          <span><strong>{item.name}</strong><small>{item.id === dailyMailId ? mailSource + ' · 09:00 МСК' :
             item.id === 'sentry-fix' ? live ? 'Встроенный процесс' : 'PAY-241 · Шаблон' : item.id}</small></span>
           <Chip>{item.state === 'invalid' ? 'Проверить файл' :
             item.state === 'unavailable' ? 'Недоступен' : item.state === 'loading' ? 'Загрузка…' :

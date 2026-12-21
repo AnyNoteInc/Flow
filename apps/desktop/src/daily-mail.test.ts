@@ -8,6 +8,7 @@ import { createScreenLock } from '@flow/screen';
 import { dailyMailGraph, defaultPresets, type ComputerUseStatus } from '@flow/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { dailyMail, mailWindow, type MailReader } from './daily-mail';
+import type { ExchangeMail } from './exchange-mail';
 import { processMemories } from './process-memory';
 import { publicationService, revisionOf } from './publication';
 import { scheduleRunner } from './schedules';
@@ -35,7 +36,7 @@ beforeEach(async () => {
 });
 afterEach(() => { db.close(); rmSync(home, { recursive: true, force: true }); });
 
-function fixture(scheduled = true) {
+function fixture(scheduled = true, exchange?: ExchangeMail, graph = dailyMailGraph(exchange ? 'okno' : 'apple')) {
   const account = { owner: vi.fn(() => 'a'.repeat(64)), sessionId: vi.fn(() => 'session-1') };
   const redactor = createRedactor();
   const catalog = workflowCatalog(home, db.graphs, redactor);
@@ -48,7 +49,7 @@ function fixture(scheduled = true) {
     fixture: dailyMailFixture, profiles: testedProfiles(graph, presets) });
   const service = publicationService(catalog, {
     checked: () => db.graphs.tested(id, version), validate: () => ({ ok: true, fixture: dailyMailFixture }),
-  }, db, vi.fn(), undefined, account.owner);
+  }, db, vi.fn(), undefined, account.owner, exchange?.fingerprint);
   const request = db.publications.get(service.request({ id, version, action: 'publish' }).id);
   function activate() {
     const card = service.decide({ id: request.id, version: request.version, digest: request.digest, decision: 'approve' });
@@ -66,7 +67,7 @@ function fixture(scheduled = true) {
   const answer = { threadId: randomUUID(), complete: false, items: [letter] };
   const read = vi.fn<MailReader>().mockResolvedValue(answer);
   const withScreen = createScreenLock();
-  const mail = dailyMail({ db, catalog, account, memories, withScreen, status, read, warn, now: () => now });
+  const mail = dailyMail({ db, catalog, account, memories, withScreen, status, read, warn, exchange, now: () => now });
   return { service, activate, run, account, status, read, warn, mail, withScreen, answer, memories, version, signal: new AbortController().signal };
 }
 
@@ -282,4 +283,72 @@ it('uses the approved model and keeps mail contents in a pending memory card onl
   } }]);
   await expect(step.apply(node, signal)).rejects.toThrow('Unexpected mail step');
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+function connector() {
+  const { date, sender, subject } = letter;
+  const items = [{ date, sender, subject, preview: 'Нужна сверка отчёта до пятницы.' }];
+  return { fingerprint: vi.fn(() => 'b'.repeat(64)),
+    search: vi.fn<ExchangeMail['search']>().mockResolvedValue({ items, complete: true }), items };
+}
+
+it('searches Exchange only after reviewing a separate grant, even with no permission for Computer Use', async () => {
+  db.access.change({ kind: 'application', epoch: db.access.epoch(), enabled: false },
+    { id: 'example', branch: 'main', remote: 'https://example.invalid' });
+  const c = connector();
+  const { activate, mail, run, status, read, signal, memories } = fixture(true, c);
+  expect(mail.permitted(run)).toBe(false);
+  activate();
+  const card = db.publications.latest(graph.id)!.card;
+  expect(card.content.connections).toEqual(['okno']);
+  expect(card.content.changes.join(' ')).toMatch(/search_mail.*до 50 писем/);
+  expect(await mail.scheduleReady()).toBe(true);
+  expect(c.search).not.toHaveBeenCalled();
+  const result = await mail.forRun(run).apply(dailyMailGraph('okno').nodes[0]!, signal);
+  expect(result.summary).toBe('Прочитанных писем за период — 1. Новых сводок во «Входящих» — 1.');
+  expect(JSON.stringify(result)).not.toContain(letter.subject);
+  expect(c.search).toHaveBeenCalledTimes(1);
+  expect(read.mock.calls[0]![0]).toMatchObject({ exchange: c.items, ...mailWindow(run, now) });
+  expect(status).not.toHaveBeenCalled();
+  expect(memories.session().cards()).toMatchObject([{ status: 'pending', reason: expect.stringContaining('okno') }]);
+});
+
+it('does not silently switch a published Apple Mail workflow to Exchange', async () => {
+  const c = connector();
+  const { activate, mail, run, status, signal } = fixture(true, c, dailyMailGraph());
+  activate();
+  status.mockResolvedValue({ ...ready, reason: 'serverDisabled', mcpReady: false });
+  expect(await mail.scheduleReady()).toBe(false);
+  await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Mail unavailable');
+  expect(c.search).not.toHaveBeenCalled();
+});
+
+it('invalidates an Exchange publication on source changes and checks again after the search', async () => {
+  const c = connector();
+  const { activate, mail, run, read, signal } = fixture(true, c);
+  activate();
+  c.search.mockImplementationOnce(async (_window, _signal, authorized) => {
+    expect(authorized()).toBe(true);
+    c.fingerprint.mockReturnValue('c'.repeat(64));
+    expect(authorized()).toBe(false);
+    return { items: c.items, complete: true };
+  });
+  await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Mail access revoked');
+  expect(await mail.scheduleReady()).toBe(false);
+  expect(mail.permitted(run)).toBe(false);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it.each(['empty', 'partial', 'error', 'changed'] as const)('handles Exchange %s without creating a memory entry', async mode => {
+  const c = connector();
+  const { activate, mail, run, read, signal, memories, answer } = fixture(true, c);
+  activate();
+  if (mode === 'error') c.search.mockRejectedValueOnce(new Error('private'));
+  else if (mode === 'changed') read.mockResolvedValueOnce({ ...answer, items: [{ ...letter, sender: 'Другой' }] });
+  else c.search.mockResolvedValueOnce({ items: [], complete: mode === 'empty' });
+  const result = mail.forRun(run).apply(node, signal);
+  if (mode === 'empty') await expect(result).resolves.toMatchObject({ summary: expect.stringContaining('за период — 0') });
+  else await expect(result).rejects.toThrow(/Exchange/);
+  if (mode !== 'changed') expect(read).not.toHaveBeenCalled();
+  expect(memories.session().cards()).toEqual([]);
 });

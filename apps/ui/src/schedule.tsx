@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
-import { dailyMailId, type ComputerUseStatus, type ScheduleView, type VersionedWorkflow, type WorkflowSummary } from '@flow/shared'
+import { dailyMailId, isExchangeMail, sameRevision, type ComputerUseStatus, type ScheduleView, type VersionedWorkflow, type WorkflowSummary } from '@flow/shared'
 import { CalendarDays, Clock } from './icons'
 import { defaultSchedule, showTime, TriggerForm } from './schedule-form'
 import { workflowLink } from './routes'
@@ -33,6 +33,7 @@ function Timeline({ plan, now, week }: { plan: ScheduleView; now: Date; week: bo
 export function Schedule() {
   const [week, setWeek] = useState(false)
   const [plans, setPlans] = useState<ScheduleView[]>([])
+  const [mailSource, setMailSource] = useState<'okno' | 'apple'>()
   const [computer, setComputer] = useState<ComputerUseStatus>()
   const [items, setItems] = useState<WorkflowSummary[]>([])
   const [selected, choose] = useState('')
@@ -46,24 +47,29 @@ export function Schedule() {
   const api = window.flow
   const current = plans.find(p => p.workflowId === selected) ?? plans[0]
   const mail = current?.workflowId === dailyMailId
+  const apple = mail && mailSource === 'apple'
   const waiting = mail && current.enabled && current.available && current.nextAt !== null && current.nextAt <= now.getTime()
-  const unavailable = mail && computer && (computer.reason !== 'ready' || computer.platform !== 'darwin' || computer.simulated)
+  const unavailable = apple && computer && (computer.reason !== 'ready' || computer.platform !== 'darwin' || computer.simulated)
   const id = items.find(w => w.id === target)?.id ?? items[0]?.id ?? ''
   useEffect(() => {
-    if (!mail || !api) return
+    if (!apple || !api) return
     let initial = true
     const stop = api.on('computerUse.changed', state => { initial = false; setComputer(state) })
     api.computerUse.status().then(state => { if (initial) setComputer(state) },
       () => { if (initial) setComputer(undefined) })
     return () => { initial = false; stop() }
-  }, [api, mail])
+  }, [api, apple])
   useEffect(() => {
     if (!api) return
     let serial = 0
     const update = () => {
       const ticket = ++serial
-      Promise.all([api.schedules.list(), api.workflows.list()]).then(([schedules, summaries]) => {
+      Promise.all([api.schedules.list(), api.workflows.list()]).then(async ([schedules, summaries]) => {
+        // An unpublished draft may target a different mailbox connector.
+        const plan = schedules.find(row => row.workflowId === dailyMailId)
+        const version = plan && await api.workflows.version({ id: dailyMailId, revision: plan.version.revision }).catch(() => undefined)
         if (ticket !== serial) return
+        setMailSource(version && sameRevision(plan?.version, version) ? isExchangeMail(version.graph) ? 'okno' : 'apple' : undefined)
         setPlans(schedules)
         setItems(summaries.filter(item => item.id !== 'sentry-fix' && item.id !== dailyMailId && item.state !== 'invalid'))
         fail(false)
@@ -137,7 +143,10 @@ export function Schedule() {
           'Для сбора нужен доступный Computer Use на Mac.'} <a href="#/connections">Проверить подключение</a></p>}
         {waiting && current.nextAt !== null && <p>Сбор за {showTime(new Date(current.nextAt).toISOString(), current.trigger.timeZone)} ещё не начался.
           После восстановления доступа «Поток» выполнит его один раз.</p>}
-        {mail && <p>В Apple Mail выберите «Входящие» в разделе Exchange. Общая папка в «Избранном» не подходит.
+        {mail && !mailSource && <p role="status">Не удалось проверить источник почты для этой версии.</p>}
+        {mail && mailSource === 'okno' && <p>Exchange через okno · «Входящие». При каждом запуске Codex получит темы и фрагменты
+          до 50 уже прочитанных писем за сутки. Apple Mail можно закрыть.</p>}
+        {apple && <p>В Apple Mail выберите «Входящие» в разделе Exchange. Общая папка в «Избранном» не подходит.
           При запуске вручную и по расписанию Codex получит заголовки и фрагменты прочитанных писем из видимого списка.</p>}
         {current.next.length > 0 && <section><h3>Ближайшие запуски</h3>
           {current.next.slice(0, 3).map(date => <p key={date}>{showTime(date, current.trigger.timeZone)}</p>)}</section>}

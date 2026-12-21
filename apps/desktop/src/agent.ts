@@ -2,6 +2,7 @@ import { chatRoutes, type ChatServices } from './conversations';
 import { noteReceipt, type ToolAuthority, type ToolTurn } from '@flow/mcp';
 import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply, ComputerMailTask } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, dialog, shell, utilityProcess } from 'electron';
@@ -254,6 +255,8 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
         try {
           allowed = !checked && !!mail && mode === 'live' && worker === child && command.method === 'computerMail' &&
             command.task.runId === runId && command.task.threadId === threadId && session === command.session &&
+            (!command.task.exchange || isDeepStrictEqual(rows, command.task.exchange.map(({ subject, preview }, i) =>
+              ({ id: String(i + 1), subject, preview })))) &&
             session === hostSession && reply.owner === mail.user && owner(epoch) === mail.user && account.method === 'chatgpt' &&
             !mail.signal.aborted && mail.authorized() && !redactor.containsSecret(JSON.stringify(rows));
           checked = true;

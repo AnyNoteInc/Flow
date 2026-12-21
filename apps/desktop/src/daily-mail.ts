@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type { Storage } from '@flow/db';
 import type { createScreenLock } from '@flow/screen';
 import {
-  computerMailAnswer, dailyMailId, defaultPresets, isDailyMail, sameRevision,
+  computerMailAnswer, dailyMailId, defaultPresets, isDailyMail, isExchangeMail, sameRevision,
   type ComputerMailAnswer, type ComputerMailTask, type ComputerUseStatus, type GraphNode, type PublicationCard, type RunSummary,
 } from '@flow/shared';
 import type { CommSession } from './comm-triage';
 import { proposeMailNotes } from './daily-mail-notes';
+import type { ExchangeMail } from './exchange-mail';
 import type { ProcessMemories } from './process-memory';
 import { dailyMailOwner } from './publication';
 import type { WorkflowCatalog } from './workflow-catalog';
@@ -20,6 +21,7 @@ interface Options {
   withScreen: ReturnType<typeof createScreenLock>;
   status: () => Promise<ComputerUseStatus>;
   read: MailReader;
+  exchange?: ExchangeMail;
   warn: (run: string, message: string) => void;
   now?: () => number;
 }
@@ -48,13 +50,15 @@ export function mailWindow(run: RunSummary, now: number) {
 
 // The approved publication is the grant to read this one mailbox. A browser
 // permission, a draft, a role binding or an agent's prompt cannot grant it.
-export function dailyMail({ db, catalog, account, memories, withScreen, status, read, warn, now = Date.now }: Options) {
+export function dailyMail({ db, catalog, account, memories, withScreen, status, read, exchange, warn, now = Date.now }: Options) {
   // n8n may restore its schedule before ChatGPT has reported the account.
   // Leave overdue slots untouched until the approving owner can actually use them.
   function ready({ content }: PublicationCard) {
-    const owner = dailyMailOwner(account.owner());
+    const okno = content.connections.includes('okno');
+    const source = okno ? exchange?.fingerprint() : 'com.apple.mail';
+    const owner = source && dailyMailOwner(account.owner(), source);
     const model = content.report?.profiles?.find(profile => profile.id === 'mail-summary')?.model;
-    return db.runs.mode === 'live' && !!owner && !!account.sessionId() && db.access.application() &&
+    return db.runs.mode === 'live' && !!owner && !!account.sessionId() && (okno || db.access.application()) &&
       content.workflowId === dailyMailId && content.action === 'publish' && content.commGrant === owner &&
       !!model && model === (db.getSettings('codex').presets ?? defaultPresets).analyst.model;
   }
@@ -63,6 +67,8 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
   async function scheduleReady() {
     const owner = account.owner(), session = account.sessionId();
     if (!owner || !session) return false;
+    const current = db.publications.latest(dailyMailId);
+    if (current?.card.content.connections.includes('okno')) return current.stage === 'applied' && ready(current.card);
     const state = await status();
     return owner === account.owner() && session === account.sessionId() && canRead(state);
   }
@@ -81,7 +87,8 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
           run.event.key !== 'schedule.' + id + '.' + Date.parse(run.event.time)) return;
     } else if (run.event.source !== 'manual') return;
     const model = content.report?.profiles?.find(profile => profile.id === 'mail-summary')?.model;
-    return model ? { id, model } : undefined;
+    const okno = isExchangeMail(record.published.graph);
+    return model && okno === content.connections.includes('okno') ? { id, model, okno } : undefined;
   }
   function permitted(run: RunSummary) {
     try { return !!grant(run); } catch { return false; }
@@ -90,7 +97,7 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
     const activation = grant(run);
     const session = account.sessionId();
     if (!activation || !session) throw new Error('Mail publication required');
-    const { id, model } = activation;
+    const { id, model, okno } = activation;
     let done = false;
     function authorized() {
       try {
@@ -102,33 +109,57 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
       signal.throwIfAborted();
       if (!authorized()) throw new Error('Mail access revoked');
     }
-    async function apply(node: GraphNode, signal: AbortSignal) {
-      if (done || node.type !== 'agent' || node.id !== 'mail-summary') throw new Error('Unexpected mail step');
-      return withScreen(signal, async () => {
-        check(signal);
+    async function collect(signal: AbortSignal): Promise<ComputerMailAnswer> {
+      check(signal);
+      if (!okno) {
         const state = await status();
         check(signal);
         if (!canRead(state)) {
           warn(run.id, unavailable(state));
           throw new Error('Mail unavailable');
         }
-        // Verify the destination before reading the Mail list.
-        memories.session();
-        const task = { runId: run.id, threadId: randomUUID(), model, ...mailWindow(run, now()) };
+      }
+      memories.session();
+      const task = { runId: run.id, threadId: randomUUID(), model, ...mailWindow(run, now()) };
+      if (!okno) {
         const answer = computerMailAnswer.parse(await read(task, signal, authorized));
-        check(signal);
         if (!answer.complete && !answer.items.length) {
           warn(run.id, 'Не удалось распознать прочитанные письма за период. В Apple Mail выберите «Входящие» в разделе Exchange. ' +
             'Для сводки нужны видимые строки с датой, временем и фрагментом письма. Общая папка в «Избранном» не подходит.');
           throw new Error('Mail not read');
         }
-        const count = proposeMailNotes(memories, run.id, answer.items);
-        done = true;
-        // Only counts reach the run history, logs and n8n. Text is confined to the owner's candidates.
-        const summary = (answer.complete ? '' : 'Обработана часть писем. ') +
-          'Прочитанных писем за период — ' + answer.items.length + '. Новых сводок во «Входящих» — ' + count + '.';
-        return { model, threadId: answer.threadId, summary };
+        return answer;
+      }
+      if (!exchange) throw new Error('Exchange unavailable');
+      const batch = await exchange.search(task, signal, authorized).catch(() => {
+        warn(run.id, 'Не удалось прочитать «Входящие» Exchange. Проверьте подключение okno и доступ к сети.');
+        throw new Error('Exchange unavailable');
       });
+      check(signal);
+      if (!batch.items.length) {
+        if (!batch.complete) {
+          warn(run.id, 'Поиск Exchange не вернул безопасных фрагментов для сводки. Часть писем пропущена.');
+          throw new Error('Incomplete Exchange result');
+        }
+        return { threadId: task.threadId, complete: true, items: [] };
+      }
+      const answer = computerMailAnswer.parse(await read({ ...task, exchange: batch.items }, signal, authorized));
+      if (answer.items.length !== batch.items.length || answer.items.some(({ date, sender, subject }, i) => {
+        const row = batch.items[i]!;
+        return date !== row.date || sender !== row.sender || subject !== row.subject;
+      })) throw new Error('Unexpected Exchange result');
+      return { ...answer, complete: batch.complete };
+    }
+    async function apply(node: GraphNode, signal: AbortSignal) {
+      if (done || node.type !== 'agent' || node.id !== 'mail-summary') throw new Error('Unexpected mail step');
+      const answer = await (okno ? collect(signal) : withScreen(signal, () => collect(signal)));
+      check(signal);
+      const count = proposeMailNotes(memories, run.id, answer.items, okno);
+      done = true;
+      // Only counts reach the run history, logs and n8n. Text is confined to the owner's candidates.
+      const summary = (answer.complete ? '' : 'Обработана часть писем. ') +
+        'Прочитанных писем за период — ' + answer.items.length + '. Новых сводок во «Входящих» — ' + count + '.';
+      return { model, threadId: answer.threadId, summary };
     }
     function result() {
       if (!done) throw new Error('Missing mail result');

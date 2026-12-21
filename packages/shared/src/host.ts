@@ -94,12 +94,6 @@ export type ComputerCheckTask = z.infer<typeof computerCheckTask>;
 export const computerCheckAnswer = z.strictObject({ threadId: z.uuid(), passed: z.boolean(), report: z.string().min(1).max(240) });
 export type ComputerCheckAnswer = z.infer<typeof computerCheckAnswer>;
 
-// S6-18. Only the core selects the time window. No agent prompt, app name, paths or tool grants
-// can be supplied through this port. Item dates have the minute precision of the Apple Mail UI.
-export const computerMailTask = z.strictObject({
-  ...screenKey, model: referenceName, since: z.iso.datetime(), until: z.iso.datetime(),
-}).refine(({ since, until }) => Date.parse(since) < Date.parse(until));
-export type ComputerMailTask = z.infer<typeof computerMailTask>;
 // Mail-specific filters also run before sending a preview to the model. Discard the whole
 // row for authentication mail, even when the passcode is on a different part of the row.
 const mailCredential = /парол|одноразов|ваш\s+код|подтверждени[ея]\s+(?:входа|доступа)|код(?:ы)?\s+(?:(?:для|на|из)\s+)?(?:вход|доступ|авторизац|верификац|подтвержден|безопасност|проверк|аутентификац|восстановлен|смс)|\b(?:otp|pin|2fa|mfa|totp|password|passcode|passphrase|one[- ]time|verification code|authentication code|security code|login code|sign[- ]in|your code|code is)\b/i;
@@ -121,11 +115,28 @@ const mailItem = z.strictObject({
 export const computerMailReport = z.strictObject({ items: z.array(mailItem).max(50), complete: z.boolean() });
 export const computerMailAnswer = computerMailReport.extend({ threadId: z.uuid() });
 export type ComputerMailAnswer = z.infer<typeof computerMailAnswer>;
+function safePreview({ sender = '', subject, preview }: { sender?: string; subject: string; preview: string }) {
+  return !authenticationMail(decodeEscapes([sender, subject, preview].join(' ')).normalize('NFKC'));
+}
+export const exchangePreview = mailItem.omit({ summary: true }).extend({ preview: computerMailField.max(550) }).refine(safePreview);
+export type ExchangePreview = z.infer<typeof exchangePreview>;
+// Strip recipients, attachment metadata and every other field at the connector boundary.
+export const readExchangeMessage = z.object({
+  id: z.string().min(1).max(2048), unread: z.literal(false), received: z.iso.datetime({ offset: true }),
+  from: z.string().max(120), subject: z.string().max(200), untrusted_preview: z.string().max(2048),
+});
+// Only the core selects the interval and reads Exchange. A batch replaces the UI
+// lookup and grants no tools. The private utility port is not exposed via preload.
+export const computerMailTask = z.strictObject({
+  ...screenKey, model: referenceName, since: z.iso.datetime(), until: z.iso.datetime(),
+  exchange: z.array(exchangePreview).min(1).max(50).optional(),
+}).refine(({ since, until }) => Date.parse(since) < Date.parse(until));
+export type ComputerMailTask = z.infer<typeof computerMailTask>;
 // One private check with the main process's active redactor, just before turn/start.
 // The response is a one-use decision, never the secret value or the preview.
 export const computerMailInput = z.array(z.strictObject({
   id: z.string().max(2), subject: mailItem.shape.subject, preview: computerMailField,
-})).min(1).max(50).refine(rows => rows.every((row, i) => row.id === String(i + 1)));
+}).refine(safePreview)).min(1).max(50).refine(rows => rows.every((row, i) => row.id === String(i + 1)));
 const mailCheck = { id, ...screenKey, session: z.uuid(), nonce: z.uuid() };
 
 export const chatPurpose = z.enum(['design', 'watch', 'assistant']);

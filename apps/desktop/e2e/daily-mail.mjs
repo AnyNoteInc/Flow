@@ -68,6 +68,19 @@ test('Apple Mail rehearsal uses n8n without opening Mail and schedules only afte
       await button('Пауза').click();
       await button('Возобновить').waitFor();
       assert.equal((await schedules())[0].enabled, false);
+      // Changing the source saves only a new draft. The plan still uses the
+      // reviewed Apple Mail revision and cannot inherit approval for okno.
+      await link('Открыть схему · Версия ' + plan.version.revision).click();
+      await button('Перейти на Exchange через okno').click();
+      await button('Перейти на Apple Mail').waitFor();
+      await button('Протестировать').waitFor();
+      assert.deepEqual(graphFiles(home).read(graph.id).graph, dailyMailGraph('okno'));
+      assert.deepEqual(graphFiles(home).read(graph.id, false).graph, graph);
+      assert.equal(await button('На согласование').count(), 0);
+      await link('Расписание').click();
+      await page.getByText(/В Apple Mail выберите/).waitFor();
+      assert.deepEqual((await schedules())[0].version, plan.version);
+      assert.equal((await schedules())[0].enabled, false);
       assert.deepEqual(errors, []);
       const recorded = await readFile(join(home, 'state/rehearsal.jsonl'), 'utf8').catch(error => {
         if (error.code !== 'ENOENT') throw error;

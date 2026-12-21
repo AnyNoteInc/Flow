@@ -417,7 +417,8 @@ export function createHost(options: HostOptions) {
     const main = connection;
     const live = options.live;
     if (!main || !live || options.workflowFixture || closing || options.smoke || changingAuth || changingPlugin ||
-        restricted || mailReader || workflows.has(task.threadId) || !options.verifyComputer?.()) throw new CodexError('unauthorized');
+        mailReader || workflows.has(task.threadId) || (!task.exchange && (restricted || !options.verifyComputer?.())))
+      throw new CodexError('unauthorized');
     const cwd = sealedFolder(task.threadId);
     const open = (sealed: boolean) => {
       const client = new CodexSession(live(sealed, false), {
@@ -430,7 +431,9 @@ export function createHost(options: HostOptions) {
     };
     let active: CodexSession | undefined;
     try {
-      active = open(false);
+      // Exchange previews came through the private core port. Never open a UI
+      // session or expose a mail or calendar tool to the model for this path.
+      active = open(!!task.exchange);
       const chat = await main;
       let revision = active.accountRevision;
       async function guard() {
@@ -443,18 +446,21 @@ export function createHost(options: HostOptions) {
       }
       await active.initialize();
       await guard();
-      const view = await active.appleMailView(async () => { await guard(); });
-      await guard();
-      await active.close();
-      if (closing || workflows.get(task.threadId) !== active || main !== connection || session !== chat.accountRevision)
-        throw new CodexError('interrupted');
-      const items = mailPreviews(task, view.text);
-      if (!items.length) return { threadId: view.threadId, complete: false, items: [] };
+      let items = task.exchange;
+      if (!items) {
+        const view = await active.appleMailView(async () => { await guard(); });
+        await guard();
+        await active.close();
+        if (closing || workflows.get(task.threadId) !== active || main !== connection || session !== chat.accountRevision)
+          throw new CodexError('interrupted');
+        items = mailPreviews(task, view.text);
+        if (!items.length) return { threadId: view.threadId, complete: false, items: [] };
+        active = open(true);
+        revision = active.accountRevision;
+        await active.initialize();
+        await guard();
+      }
       const summary = mailSummary(items, task.model);
-      active = open(true);
-      revision = active.accountRevision;
-      await active.initialize();
-      await guard();
       const { threadId, answer } = await active.workflow(task.threadId, cwd, JSON.stringify(summary.rows),
         { ...summary.profile, instructionRoot: options.home }, async thread => {
           await active!.assertNoTools(thread);
