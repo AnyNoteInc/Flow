@@ -10,6 +10,12 @@ const reasons: Record<ChannelFailure, string> = {
   address: 'По адресу подключения отвечает не эта система.', certificate: 'macOS не доверяет сертификату сервера.',
   credentials: 'Сервер не принял имя или пароль. Проверьте подключение.', permissions: 'Недостаточно прав на почтовый ящик.',
   unreachable: 'Сервер недоступен. «Поток» повторит попытку сам.', incompatible: 'Сервер ответил в неизвестном формате.',
+  signin: 'Войдите в Telegram: «Подключения компании» → «Вход и чаты».', account: 'В Telegram вошли под другой учётной записью. Подключите канал заново.',
+  keychain: 'Хранилище ключей macOS недоступно.',
+}
+const messenger: Partial<Record<ChannelFailure, string>> = {
+  credentials: 'Проверьте api_id и api_hash в «Подключениях компании».', unreachable: 'Telegram недоступен. «Поток» повторит попытку сам.',
+  incompatible: 'Telegram сейчас недоступен в этой сборке или ответил в неизвестном формате.',
 }
 export function ChannelControl({ account, generation, compact = false, live = false }: {
   account: CommAccount; generation: number; compact?: boolean; live?: boolean
@@ -61,7 +67,7 @@ export function ChannelControl({ account, generation, compact = false, live = fa
         </Button>}
         <Button variant="text" onClick={() => apply('toggle')}>Отключить</Button>
       </>}
-      {(issue || failed) && <span role="alert">{reason ? reasons[reason] : issue === 'storage' ?
+      {(issue || failed) && <span role="alert">{reason ? channel === 'telegram' && messenger[reason] || reasons[reason] : issue === 'storage' ?
         'Сессия недоступна. Проверьте учебное хранилище. После сброса отключите Telegram и подключите его заново.' :
         'Не удалось получить сообщения. Повторите попытку.'}</span>}
     </div>
@@ -75,7 +81,7 @@ export function ChannelSettings({data}: {data?: CommData}) {
     <p>{data.live ? 'Включённый канал читают «Поток» и Codex: сообщение и последние реплики беседы уходят в Codex для разбора и черновика. ' +
       'Старые сообщения не загружаются. Для каждого ответа нужно решение во «Входящих».' :
       'Все сообщения вымышлены. Подключение открывает доступ к указанным беседам. Для каждого ответа нужно решение во «Входящих».'}</p>
-    {data.live && !data.failed && !data.accounts.length && <p>Почта появится здесь, когда вы сохраните подключение Exchange в <a href="#/settings?group=connectors">«Подключениях компании»</a>.</p>}
+    {data.live && !data.failed && !data.accounts.length && <p>Почта и Telegram появятся здесь, когда вы сохраните подключение Exchange или Telegram в <a href="#/settings?group=connectors">«Подключениях компании»</a>.</p>}
     {data.failed ? <Button onClick={data.reload}>Повторить загрузку</Button> :
       <div>{data.accounts.map(account => <ChannelControl live={data.live} key={data.generation + account.connection}
         account={account} generation={data.generation!}/>)}</div>}

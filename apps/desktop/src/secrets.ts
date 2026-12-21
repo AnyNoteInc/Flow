@@ -138,7 +138,8 @@ export function memoryVault(names: readonly string[] | ((name: string) => boolea
       if (typeof input !== 'string' || !secretRef.safeParse(input).success) return unavailable();
       const name = input.slice(9, -1);
       const value = values.get(name);
-      if (!permitted.has(name) || value === undefined) return unavailable();
+      if (!permitted.has(name)) return unavailable();
+      if (value === undefined) throw new SecretError('missing');
       return value;
     },
     async remove(name: string) { return values.delete(name); },

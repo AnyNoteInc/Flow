@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Chip, Field } from '@flow/design-system'
+import { TelegramSessionPanel } from './telegram-session'
 import {
   companyConnectionSave, connectionSecretRef, connectionSecretRefs, defaultObservabilityLimits,
   type CompanyConnectionProblem, type CompanyConnectionView, type ConnectionSecretSlot, type ServiceCheck, type ServiceConnection, type ServiceKind,
@@ -97,6 +98,7 @@ function address(c: ServiceConnection) {
 export function CompanyConnections() {
   const [items, setItems] = useState<CompanyConnectionView[]>()
   const [draft, edit] = useState<Draft>()
+  const [session, openSession] = useState<string>()
   const [removing, setRemoving] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -143,7 +145,9 @@ export function CompanyConnections() {
     setBusy(true); setMessage('')
     try {
       const result = await api!.company.connections.remove({ name: view.connection.name, expected: view.revision })
-      setMessage(result.ok ? 'Подключение удалено вместе с секретами.' : result.problem === 'stale' ? problems.stale :
+      setMessage(result.ok ? result.session ?
+        'Подключение удалено, но Telegram не подтвердил выход. Завершите сессию «Поток» в Telegram: «Настройки» → «Устройства».' :
+        'Подключение удалено вместе с секретами.' : result.problem === 'stale' ? problems.stale :
         'Подключение удалено, но хранилище ключей не удалило его секрет. Удалите запись «company.' + view.connection.name + '» в «Связке ключей».')
     } catch { setMessage('Не удалось удалить подключение.') }
     finally { setRemoving(undefined); setBusy(false); refresh(value => value + 1) }
@@ -193,6 +197,8 @@ export function CompanyConnections() {
       </fieldset>
       {draft.kind === 'exchange' && <p>Сертификат сервера проверяет macOS. Центр сертификации компании должен быть в «Связке ключей», как для Outlook.
         Почта начнёт читаться после включения канала ниже.</p>}
+      {draft.kind === 'telegram' && <p>api_id и api_hash выдаёт my.telegram.org в разделе API development tools. После сохранения откройте
+        «Вход и чаты»: «Поток» войдёт как ещё одно ваше устройство.</p>}
       {draft.scheme === 'negotiate' && <p>Вход по билету Kerberos этого Mac. Пароль не хранится.</p>}
       {draft.expected !== null && <p>После смены адреса или сертификата секрет нужно ввести заново.</p>}
       <div className="preference-actions">
@@ -210,11 +216,16 @@ export function CompanyConnections() {
           if (state === 'pending') return <p role="status">Проверяем подключение…</p>
           return <p role="status" data-result={state.result}>{checkTitles[state.result]}{state.subject ? ' · ' + state.subject : ''}</p>
         })()}
-        {removing === view.connection.name ? <div className="preference-actions">
-          <span>Удалить подключение и его секрет?</span>
+        {view.connection.kind === 'telegram' && session === view.connection.name ? <TelegramSessionPanel
+          view={{ ...view, connection: view.connection }} close={() => openSession(undefined)}
+          saved={text => { openSession(undefined); setMessage(text); refresh(value => value + 1) }} /> :
+        removing === view.connection.name ? <div className="preference-actions">
+          <span>{view.connection.kind === 'telegram' ? 'Выйти из Telegram и удалить подключение с секретами?' : 'Удалить подключение и его секрет?'}</span>
           <Button variant="primary" disabled={busy} onClick={() => void remove(view)}>Удалить</Button>
           <Button disabled={busy} onClick={() => setRemoving(undefined)}>Отмена</Button>
         </div> : <div className="preference-actions">
+          {view.connection.kind === 'telegram' && <Button variant="tonal" disabled={busy}
+            onClick={() => { setMessage(''); openSession(view.connection.name) }}>Вход и чаты</Button>}
           {checkable.has(view.connection.kind) && <Button variant="tonal" disabled={busy || checks[view.connection.name] === 'pending'}
             onClick={() => void check(view.connection.name)}>Проверить подключение</Button>}
           <Button variant="tonal" disabled={busy} onClick={() => { setMessage(''); edit(draftOf(view)) }}>Изменить</Button>

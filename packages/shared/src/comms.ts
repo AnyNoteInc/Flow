@@ -123,7 +123,9 @@ export type CommAccess = z.infer<typeof commAccess>;
 export const commProfile = z.strictObject({ channel: commChannel, purpose: z.enum(['personal','notices']) })
   .refine(item => item.purpose === 'personal' || item.channel === 'mattermost');
 export type CommProfile = z.infer<typeof commProfile>;
-export const channelFailure = z.enum(['address', 'certificate', 'credentials', 'permissions', 'unreachable', 'incompatible']);
+// `signin` and `account`: Telegram waits for a sign-in in the settings, or another account signed in.
+export const channelFailure = z.enum(['address', 'certificate', 'credentials', 'permissions', 'unreachable', 'incompatible',
+  'signin', 'account', 'keychain']);
 export type ChannelFailure = z.infer<typeof channelFailure>;
 export const commAccount = commAccess.safeExtend({
   purpose: commProfile.shape.purpose, scope: z.array(label).min(1).max(12), lastSync: stamp.optional(),

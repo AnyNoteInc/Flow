@@ -38,9 +38,12 @@ export function trainingTdlib() {
   let clock = trainingStart;
   let wrongCodes = 0;
   const opened: TdOptions[] = [];
+  /** Requests by name, to see what a pass really asked for. */
+  const asked: string[] = [];
   const clients = new Set<{ emit: (update: TdObject) => void }>();
   /** Hold back the result of sendMessage as if the network dropped after the request left. */
   let dropNextSend = false;
+  let offline = false;
 
   function post(chat: number, sender: number, body: string | TdObject, outgoing = false, reply?: number): Message {
     const message: Message = {
@@ -82,6 +85,9 @@ export function trainingTdlib() {
       on(event, listener) { if (event === 'update') listeners.push(listener as (update: TdObject) => void); },
       async invoke(request) {
         if (closed) throw error(500, 'Request aborted');
+        asked.push(request._);
+        // Like TDLib without a network: a request for history waits for it.
+        if (offline && request._ === 'getChatHistory') return new Promise(() => undefined);
         switch (request._) {
           case 'setAuthenticationPhoneNumber':
             need('authorizationStateWaitPhoneNumber');
@@ -114,7 +120,7 @@ export function trainingTdlib() {
           case 'getChat': {
             const chat = chats.get(Number(request.chat_id));
             if (!chat) throw error(400, 'Chat not found');
-            return structuredClone(chat);
+            return structuredClone({ ...chat, last_message: history.get(Number(request.chat_id))!.at(-1) ?? null });
           }
           case 'getChatHistory': {
             need('authorizationStateReady');
@@ -156,7 +162,7 @@ export function trainingTdlib() {
     return client;
   };
   return {
-    factory, opened,
+    factory, opened, asked,
     /** Someone writes in a chat. */
     write: (chat: number, sender: number, body: string | TdObject) => post(chat, sender, body),
     edit(chat: number, id: number, value: string) {
@@ -170,6 +176,13 @@ export function trainingTdlib() {
     },
     sent: (chat: number) => history.get(chat)!.filter(message => message.is_outgoing),
     dropNextSend() { dropNextSend = true; },
+    /** The network comes and goes; TDLib tells its clients. */
+    network(online: boolean) {
+      offline = !online;
+      for (const client of clients) client.emit({ _: 'updateConnectionState', state: { _: online ? 'connectionStateReady' : 'connectionStateWaitingForNetwork' } });
+    },
+    /** The person answers from the Telegram app on another device. */
+    reply: (chat: number, body: string, to?: number) => post(chat, training.me.id, body, true, to),
   };
 }
 export type TrainingTdlib = ReturnType<typeof trainingTdlib>;

@@ -269,7 +269,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
         try {
           const post = commPost.parse(raw);
           if (post.target.channel !== key.channel || post.target.connection !== key.connection) throw new Error('Another channel');
-          const id = db.transaction(() => put(post, false, now, routes))();
+          const id = db.transaction(() => put(post, false, now, routes) ?? answered(post, now))();
           if (id) touched.add(id);
         } catch { skipped++; }
       }
@@ -278,6 +278,18 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
         .run(current(key).source, page.next, now);
       return { touched: [...touched], skipped };
     }).immediate();
+  }
+  /** The person answered from the messenger itself: the conversation no longer waits for a reply here. */
+  function answered(post: CommPost, now: number) {
+    if (!post.self || post.operation || post.kind === 'deleted') return;
+    const row = db.prepare<[string,string,string],Thread>(select + ' AND comm_key=? AND comm_state IS NOT NULL').get(owner, mode, keyFor(post));
+    if (!row) return;
+    const item = read(row);
+    if (item.at > post.at || !['analyzing','draft','manual','review','later','failed'].includes(item.status)) return;
+    // The reply «Поток» sent comes back from the channel too: its own record already says how it went.
+    if (item.posts.some(known => known.self && known.externalId === post.externalId && known.operation)) return;
+    set(row, { status: 'info', analysis: { group: 'info', urgent: false, reason: 'Вы ответили в самом мессенджере.' } }, now);
+    return row.id;
   }
   /** Another account or server behind the same name: its messages start over, the old ones are gone. */
   function forget(key: Key) {

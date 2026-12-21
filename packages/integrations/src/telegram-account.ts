@@ -47,7 +47,7 @@ function folder(path: string) {
   if (!lstatSync(path).isDirectory()) throw new Error('Unexpected Telegram folder');
 }
 
-function failure(error: unknown) {
+export function telegramFailure(error: unknown) {
   const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
   const text = typeof message === 'string' ? message : '';
   const wait = /retry after (\d{1,6})/i.exec(text)?.[1] ?? /^FLOOD_WAIT_(\d{1,6})$/.exec(text)?.[1];
@@ -59,9 +59,13 @@ function label(value: string, fallback: string, max = 180) {
   return text && !text.includes('://') && commText.safeParse(text).success ? text : fallback;
 }
 
-export interface TelegramPage { next: TelegramCursor; baseline: boolean; posts: CommPost[] }
+export interface TelegramPage { next: TelegramCursor; baseline: boolean; posts: CommPost[]; more: boolean }
+/** Telegram did not answer in time, or this Mac is offline. */
+export class TelegramOffline extends Error { constructor() { super('Telegram is out of reach'); } }
 export interface TelegramAccount {
   login(): TelegramLogin;
+  /** The id of the signed-in account. */
+  account(): string | undefined;
   onLogin(listener: (login: TelegramLogin) => void): void;
   submit(answer: TelegramAnswer): Promise<TelegramLogin>;
   /** Chats to choose from in the settings. */
@@ -78,9 +82,9 @@ export interface TelegramAccount {
 
 export async function openTelegram(input: {
   connection: TelegramConnection; home: string; keychain: Keychain; factory: TdFactory; version: string; now?: () => number;
-  sendTimeoutMs?: number;
+  sendTimeoutMs?: number; answerTimeoutMs?: number; pageLimit?: number;
 }): Promise<TelegramAccount> {
-  const { connection, home, keychain, factory, now = Date.now, sendTimeoutMs = 30000 } = input;
+  const { connection, home, keychain, factory, now = Date.now, sendTimeoutMs = 30000, answerTimeoutMs = 30000, pageLimit = 500 } = input;
   const root = telegramFolder(home, connection.name);
   const keyName = databaseKeyName(connection.name);
   const apiHash = await keychain.read(secretOf(connection.apiHash));
@@ -108,10 +112,20 @@ export async function openTelegram(input: {
   const early = new Map<number, TdObject>();
   const known = new Map<string, CommPost>();
   const people = new Map<number, string>();
-  const titles = new Map<number, string>();
+  const rooms = new Map<number, { title: string; private: boolean }>();
   const chosen = new Set(connection.chats);
   let closed = false;
+  let listed = false;
+  /** TDLib's word on its connection; it says nothing before the first one. */
+  let online: string | undefined;
 
+  /** A request whose answer needs the network waits for it as long as TDLib lets it. «Поток» does not. */
+  function ask(request: TdObject): Promise<TdObject> {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new TelegramOffline()), answerTimeoutMs);
+      client.invoke(request).then(resolve, reject).finally(() => clearTimeout(timer));
+    });
+  }
   function set(next: TelegramLogin) {
     login = telegramLogin.parse(next);
     for (const listener of loginListeners) listener(login);
@@ -153,6 +167,8 @@ export async function openTelegram(input: {
       set({ step: 'unsupported', reason: 'other' });
     } else if (update._ === 'updateAuthorizationState') {
       void authorized(update.authorization_state as TdObject).catch(() => set({ step: 'unsupported', reason: 'other' }));
+    } else if (update._ === 'updateConnectionState') {
+      online = String((update.state as TdObject | undefined)?._ ?? '');
     } else if (update._ === 'updateMessageSendSucceeded' || update._ === 'updateMessageSendFailed') {
       const id = Number(update.old_message_id);
       const waiting = sending.get(id);
@@ -174,7 +190,7 @@ export async function openTelegram(input: {
   });
   function remember(post: CommPost) {
     const parsed = commPost.parse(post);
-    if (parsed.target.channel !== 'telegram') return;
+    if (parsed.target.channel !== 'telegram' || parsed.self) return;
     known.set(parsed.target.chat + ':' + parsed.externalId, parsed);
     if (known.size > 5000) known.delete(known.keys().next().value!);
     if (post.revision > 1) for (const listener of changeListeners) listener({ post: parsed });
@@ -189,12 +205,30 @@ export async function openTelegram(input: {
       { kind: 'manual', text: 'Нужна ручная проверка. Текст сообщения не показан, откройте его в Telegram.' };
   }
   async function person(id: number) {
-    if (!people.has(id)) people.set(id, name(await client.invoke({ _: 'getUser', user_id: id }).catch(() => undefined)));
+    if (!people.has(id)) people.set(id, name(await ask({ _: 'getUser', user_id: id }).catch(() => undefined)));
     return people.get(id)!;
   }
-  async function title(id: number) {
-    if (!titles.has(id)) titles.set(id, String((await client.invoke({ _: 'getChat', chat_id: id })).title ?? ''));
-    return titles.get(id)!;
+  /** TDLib answers `getChat` from its database, but only for a chat it has already listed. */
+  async function room(id: number): Promise<{ last?: number } | undefined> {
+    let chat: TdObject;
+    try { chat = await ask({ _: 'getChat', chat_id: id }); }
+    catch (error) {
+      if (error instanceof TelegramOffline) throw error;
+      if (!listed) { await loadChats(); return room(id); }
+      if (telegramFailure(error).code !== 400 && telegramFailure(error).code !== 404) throw error;
+      // The account left this chat: the others are still read.
+      return undefined;
+    }
+    rooms.set(id, { title: String(chat.title ?? ''), private: (chat.type as TdObject | undefined)?._ === 'chatTypePrivate' });
+    const last = Number((chat.last_message as TdObject | undefined)?.id);
+    return Number.isSafeInteger(last) ? { last } : {};
+  }
+  async function loadChats() {
+    listed = true;
+    for (let i = 0; i < 10; i++) {
+      try { await ask({ _: 'loadChats', chat_list: { _: 'chatListMain' }, limit: 100 }); }
+      catch (error) { if (telegramFailure(error).code === 404) break; listed = false; throw error; }
+    }
   }
   async function toPost(message: TdObject): Promise<CommPost | undefined> {
     const sender = message.sender_id as { _?: string; user_id?: number } | undefined;
@@ -202,19 +236,26 @@ export async function openTelegram(input: {
     const chat = Number(message.chat_id), id = String(message.id), self = message.is_outgoing === true;
     const body = content(message.content as TdObject);
     if (!body || !/^[1-9][0-9]{0,18}$/.test(id)) return;
+    const place = rooms.get(chat);
+    // The person's own message continues the conversation it answers: the private chat, or in a group
+    // the one with the author of the message it replies to. Other words of theirs in a group are not kept.
+    const answered = (message.reply_to as { message_id?: number } | undefined)?.message_id;
+    const other = !self ? String(sender.user_id) : place?.private ? String(chat) : peerOf(known.get(chat + ':' + answered));
+    if (!other) return;
     const author = label(await person(sender.user_id!), 'Собеседник');
     const parsed = commPost.safeParse({
-      target: { channel: 'telegram', connection: connection.name, chat: String(chat), peer: String(sender.user_id), replyTo: id },
+      target: { channel: 'telegram', connection: connection.name, chat: String(chat), peer: other, replyTo: id },
       externalId: id, revision: 1, at: Number(message.date) * 1000, author, actor: 'tg-' + sender.user_id,
-      subject: label(await title(chat), 'Telegram'), self, ...body,
+      subject: label(place?.title ?? '', 'Telegram'), self, ...body,
     });
     return parsed.success ? parsed.data : undefined;
   }
+  const peerOf = (post?: CommPost) => post?.target.channel === 'telegram' ? post.target.peer : undefined;
   async function newest(chat: number, after: bigint, pages = 10) {
     const found = new Map<string, TdObject>();
     let from = 0;
     for (let page = 0; page < pages; page++) {
-      const answer = await client.invoke({ _: 'getChatHistory', chat_id: chat, from_message_id: from, offset: 0, limit: 50, only_local: false });
+      const answer = await ask({ _: 'getChatHistory', chat_id: chat, from_message_id: from, offset: 0, limit: 50, only_local: false });
       const messages = ((answer.messages as TdObject[] | undefined) ?? []).filter(message => BigInt(Number(message.id)) > after);
       const fresh = messages.filter(message => !found.has(String(message.id)));
       for (const message of fresh) found.set(String(message.id), message);
@@ -239,6 +280,7 @@ export async function openTelegram(input: {
 
   const account: TelegramAccount = {
     login: () => login,
+    account: () => login.step === 'ready' && me ? String(me) : undefined,
     onLogin(listener) { loginListeners.push(listener); },
     async submit(raw) {
       const answer = telegramAnswer.parse(raw);
@@ -252,7 +294,7 @@ export async function openTelegram(input: {
         else await client.invoke({ _: 'checkAuthenticationPassword', password: answer.password });
         return login;
       } catch (error) {
-        const { code, text, wait } = failure(error);
+        const { code, text, wait } = telegramFailure(error);
         const reason = code === 429 || wait ? 'flood' : /PHONE_NUMBER/.test(text) ? 'phone' : /PHONE_CODE_EXPIRED/.test(text) ? 'expired' :
           /PHONE_CODE|CODE_INVALID/.test(text) ? 'code' : /PASSWORD/.test(text) ? 'password' : 'failed';
         if (login.step === step) set({ ...login, error: reason, ...(wait && { retryAt: now() + wait * 1000 }) } as TelegramLogin);
@@ -261,18 +303,15 @@ export async function openTelegram(input: {
     },
     async chats() {
       ready();
-      for (let i = 0; i < 10; i++) {
-        try { await client.invoke({ _: 'loadChats', chat_list: { _: 'chatListMain' }, limit: 100 }); }
-        catch (error) { if (failure(error).code === 404) break; throw error; }
-      }
-      const { chat_ids: ids } = await client.invoke({ _: 'getChats', chat_list: { _: 'chatListMain' }, limit: 200 }) as { chat_ids?: number[] };
+      await loadChats();
+      const { chat_ids: ids } = await ask({ _: 'getChats', chat_list: { _: 'chatListMain' }, limit: 200 }) as { chat_ids?: number[] };
       const list: TelegramChat[] = [];
       for (const id of ids ?? []) {
-        const chat = await client.invoke({ _: 'getChat', chat_id: id });
+        const chat = await ask({ _: 'getChat', chat_id: id });
         const type = chat.type as { _?: string; user_id?: number; is_channel?: boolean } | undefined;
         let kind: TelegramChat['kind'] | undefined;
         if (type?._ === 'chatTypePrivate' && type.user_id !== me) {
-          const user = await client.invoke({ _: 'getUser', user_id: type.user_id });
+          const user = await ask({ _: 'getUser', user_id: type.user_id });
           kind = (user.type as { _?: string } | undefined)?._ === 'userTypeBot' ? undefined : 'private';
         } else if (type?._ === 'chatTypeBasicGroup' || (type?._ === 'chatTypeSupergroup' && !type.is_channel)) kind = 'group';
         const item = kind && telegramChat.safeParse({ id: String(id), title: label(String(chat.title ?? ''), 'Без названия'), kind });
@@ -285,15 +324,23 @@ export async function openTelegram(input: {
       const cursor: TelegramCursor = {};
       const previous = telegramCursor.safeParse(saved).success ? saved! : {};
       const posts: CommPost[] = [];
-      let baseline = true;
+      let baseline = true, more = false;
+      // Without a connection TDLib answers from its database: that would look like «no new messages».
+      for (let wait = 0; online && online !== 'connectionStateReady' && wait < answerTimeoutMs; wait += 100) await new Promise(resolve => setTimeout(resolve, 100));
+      if (online && online !== 'connectionStateReady' && online !== 'connectionStateUpdating') throw new TelegramOffline();
       for (const chat of connection.chats) {
         const last = previous[chat];
+        if (last !== undefined) { baseline = false; cursor[chat] = last; }
+        // A long absence is read in several pages: a chat left for the next one keeps its position.
+        if (posts.length >= pageLimit && last !== undefined) { more = true; continue; }
+        const known = await room(Number(chat));
+        if (!known) continue;
         if (last === undefined) {
           const latest = await newest(Number(chat), 0n, 1);
           cursor[chat] = String(Math.max(0, ...latest.map(message => Number(message.id))));
           continue;
         }
-        baseline = false;
+        if (known.last !== undefined && known.last <= Number(last)) continue;
         const messages = await newest(Number(chat), BigInt(last));
         cursor[chat] = String(Math.max(Number(last), ...messages.map(message => Number(message.id))));
         for (const message of messages) {
@@ -301,7 +348,7 @@ export async function openTelegram(input: {
           if (post) { remember(post); posts.push(post); }
         }
       }
-      return { next: telegramCursor.parse(cursor), baseline: baseline && connection.chats.length > 0, posts };
+      return { next: telegramCursor.parse(cursor), baseline: baseline && connection.chats.length > 0, posts, more };
     },
     onChange(listener) { changeListeners.push(listener); },
     async send(input, deliver) {
@@ -321,7 +368,7 @@ export async function openTelegram(input: {
           if (intent.digest !== job.digest || login.step !== 'ready') return 'unknown';
           // The first attempt may have gone out: find it among our own replies since it was made.
           const since = Number(intent.at) - 60000;
-          const answer = await client.invoke({ _: 'getChatHistory', chat_id: Number(target.chat), from_message_id: 0, offset: 0, limit: 50, only_local: false });
+          const answer = await ask({ _: 'getChatHistory', chat_id: Number(target.chat), from_message_id: 0, offset: 0, limit: 50, only_local: false });
           const match = ((answer.messages as TdObject[] | undefined) ?? []).find(message => message.is_outgoing === true &&
             Number(message.date) * 1000 >= since && (message.reply_to as { message_id?: number } | undefined)?.message_id === Number(target.replyTo) &&
             content(message.content as TdObject)?.text === job.text);
@@ -345,7 +392,7 @@ export async function openTelegram(input: {
       } catch (error) {
         // TDLib refused before sending: nothing went out, the intent is withdrawn.
         rmSync(journal(job.operation, 'intent'), { force: true });
-        const { wait } = failure(error);
+        const { wait } = telegramFailure(error);
         return wait ? { retryAt: now() + wait * 1000 } : 'failed';
       }
       const update = early.get(temporary) ?? await new Promise<TdObject | undefined>(resolve => {
@@ -358,7 +405,7 @@ export async function openTelegram(input: {
       const message = update.message as TdObject;
       if (update._ === 'updateMessageSendFailed') {
         rmSync(journal(job.operation, 'intent'), { force: true });
-        const { wait } = failure(update.error);
+        const { wait } = telegramFailure(update.error);
         return wait ? { retryAt: now() + wait * 1000 } : 'failed';
       }
       const id = String(message.id), at = Number(message.date) * 1000;
@@ -383,7 +430,8 @@ export async function openTelegram(input: {
       if (closed) return;
       closed = true;
       for (const resolve of sending.values()) resolve({ _: 'closed' });
-      await client.close();
+      // TDLib closes its database; a client whose session already ended has nothing to close.
+      await Promise.race([client.close().catch(() => undefined), new Promise(resolve => { setTimeout(resolve, 10_000).unref(); })]);
     },
   };
   return account;

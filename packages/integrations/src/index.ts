@@ -30,6 +30,7 @@ export * from './comm-replies.js';
 export * from './relay-client.js';
 export * from './team-client.js';
 export * from './telegram-account.js';
+export * from './telegram-channel.js';
 export * from './tdlib-native.js';
 export * from './tdlib-training.js';
 export * from './company-observability.js';

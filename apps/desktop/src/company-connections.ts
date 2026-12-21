@@ -16,6 +16,8 @@ interface Options {
   vault: Pick<Vault, 'put' | 'remove'>;
   /** Readers, transports and tools reload connections after a change. */
   changed: (before?: ServiceConnection, after?: ServiceConnection) => void;
+  /** Ends a session kept outside the document, while its secrets are still there. */
+  leave?: (connection: ServiceConnection) => Promise<{ remote: boolean }>;
 }
 
 const slots = (connection: ServiceConnection) => Object.keys(connectionSecretRefs(connection)) as ConnectionSecretSlot[];
@@ -24,7 +26,7 @@ const slots = (connection: ServiceConnection) => Object.keys(connectionSecretRef
 // goes to the OS keychain under the name the core gives it and never comes back. A connection
 // whose address or CA changes must get every secret again, so an edit cannot send a stored
 // token to another server.
-export function companyConnections({ store, vault, changed }: Options) {
+export function companyConnections({ store, vault, changed, leave }: Options) {
   let previous: Promise<unknown> = Promise.resolve();
   function serial<T>(action: () => Promise<T>): Promise<T> {
     const result = previous.then(action);
@@ -66,11 +68,12 @@ export function companyConnections({ store, vault, changed }: Options) {
     // The document goes first: from here on nothing uses the connection.
     store.remove(name, expected);
     changed(current.connection, undefined);
+    const ended = await leave?.(current.connection).catch(() => ({ remote: false }));
     let left = false;
     for (const slot of slots(current.connection)) {
       await vault.remove(connectionSecretName(name, slot)).catch(() => { left = true; });
     }
-    return left ? { ok: false as const, problem: 'keychain' as const } : { ok: true as const };
+    return left ? { ok: false as const, problem: 'keychain' as const } : { ok: true as const, ...(ended && !ended.remote && { session: 'left' as const }) };
   });
 
   const handlers: Handlers = {

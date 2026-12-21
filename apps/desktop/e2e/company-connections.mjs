@@ -145,3 +145,70 @@ testProfiles('company connections are checked through the connectors process, on
     await rm(certificates, { recursive: true, force: true });
   }
 }, [0]);
+
+// S6-17.5b: Telegram's sign-in goes from the settings through its own packaged process to the
+// training TDLib. The session lives in the profile, its key only in the keychain of the core.
+testProfiles('the settings sign in to Telegram, pick chats and leave without a trace', { timeout: 90_000 }, async launch => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-company-'));
+  const phone = '+9996612345', password = 'учебный пароль', apiHash = '0123456789abcdef0123456789abcdef';
+  let desktop;
+  try {
+    desktop = await launch(home);
+    const page = await desktop.firstWindow();
+    page.setDefaultTimeout(20_000);
+    await page.getByRole('link', { name: 'Настройки', exact: true }).click();
+    await page.getByRole('button', { name: 'Подключения', exact: true }).click();
+    const panel = page.getByRole('region', { name: 'Подключения компании' });
+    await panel.getByRole('button', { name: 'Добавить подключение' }).click();
+    await panel.getByLabel('Система').selectOption('telegram');
+    await panel.getByLabel('Имя подключения').fill('telegram');
+    await panel.getByLabel('api_id').fill('123456');
+    await panel.getByLabel('api_hash').fill(apiHash);
+    await panel.getByRole('button', { name: 'Сохранить подключение' }).click();
+    const card = panel.getByRole('article', { name: 'telegram' });
+    await card.getByRole('button', { name: 'Вход и чаты' }).click();
+    const next = card.getByRole('button', { name: 'Продолжить' });
+    await card.getByLabel('Номер телефона').fill('+7 999 000-00-00');
+    await next.click();
+    await card.getByText('Telegram не знает такого номера.').waitFor();
+    await card.getByLabel('Номер телефона').fill(phone);
+    await next.click();
+    await card.getByLabel('Код').fill('11111');
+    await next.click();
+    await card.getByText('Неверный код.').waitFor();
+    await card.getByLabel('Код').fill('22222');
+    await next.click();
+    await card.getByText('Подсказка: как в учебнике').waitFor();
+    await card.getByLabel('Пароль двухэтапной проверки').fill(password);
+    await next.click();
+    await card.getByText(/Вы вошли как Анна Учебная/).waitFor();
+    // Channels, bots and Saved Messages are not offered.
+    assert.deepEqual(await card.locator('.telegram-chats label > span').allTextContents(), ['Мария', 'Релиз 2.4']);
+    await card.getByRole('checkbox', { name: /Мария/ }).check();
+    await card.getByRole('button', { name: 'Сохранить чаты' }).click();
+    await panel.getByText(/Чаты сохранены/).waitFor();
+    const [saved] = await page.evaluate(() => window.flow.company.connections.list());
+    assert.deepEqual(saved.connection.chats, ['5101']);
+    // The new process of the changed connection opens the same session.
+    await card.getByRole('button', { name: 'Вход и чаты' }).click();
+    await card.getByText(/Вы вошли как Анна Учебная/).waitFor();
+    assert.equal(await card.getByRole('checkbox', { name: /Мария/ }).isChecked(), true);
+    const session = join(home, 'state/telegram');
+    assert.ok((await files(session)).length > 0);
+    // Chromium's lock files are links to nowhere while the app runs.
+    for (const file of (await files(home)).filter(path => !/\/Singleton\w+$/.test(path))) {
+      const content = await readFile(file);
+      for (const secret of [phone, password, apiHash]) assert.ok(!content.includes(secret), file);
+    }
+    await card.getByRole('button', { name: 'Выйти из Telegram' }).click();
+    await card.getByRole('button', { name: 'Выйти', exact: true }).click();
+    await panel.getByText(/Вы вышли из Telegram/).waitFor();
+    assert.deepEqual(await files(session), []);
+    await card.getByRole('button', { name: 'Удалить' }).click();
+    await card.getByRole('button', { name: 'Удалить' }).click();
+    await panel.getByText('Подключение удалено вместе с секретами.').waitFor();
+  } finally {
+    await desktop?.close();
+    await rm(home, { recursive: true, force: true });
+  }
+}, [0]);

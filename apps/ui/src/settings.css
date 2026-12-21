@@ -117,6 +117,12 @@
 .repo-fields { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); padding: 0; border: 0; }
 .repo-fields label { display: grid; gap: 6px; min-width: 0; font: var(--label-large); }
 .repo-fields .flow-field { width: 100%; min-width: 0; }
+.telegram-step { display: grid; gap: 12px; }
+.telegram-chats { display: grid; gap: 4px; min-width: 0; max-height: 320px; padding: 0; margin: 12px 0; border: 0; overflow-y: auto; }
+.telegram-chats legend { padding: 0; font: var(--label-large); }
+.telegram-chats label { display: flex; align-items: center; gap: 12px; min-height: 40px; font: var(--body-medium); }
+.telegram-chats label span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.telegram-chats small { color: var(--secondary); }
 .repo-wide { grid-column: 1 / -1; }
 .repository-list article { border: 1px solid var(--border-light); }
 .repository-list .preference-note { min-width: 0; }

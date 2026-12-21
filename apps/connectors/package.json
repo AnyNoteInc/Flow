@@ -18,7 +18,8 @@
   "dependencies": {
     "@flow/integrations": "workspace:*",
     "@flow/shared": "workspace:*",
-    "@flow/logging": "workspace:*"
+    "@flow/logging": "workspace:*",
+    "tdl": "8.1.0"
   },
   "devDependencies": {
     "@flow/tsconfig": "workspace:*",

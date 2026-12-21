@@ -37,7 +37,8 @@ import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { companyConnections } from './company-connections';
 import { authorizeCompanyDelivery } from './company-delivery';
 import { companySources } from './company-sources';
-import { channelProcess, exchangeSignIn, negotiateServers } from './channel-process';
+import { channelProcess, exchangeSignIn, negotiateServers, telegramSecrets } from './channel-process';
+import { telegramSessions } from './telegram-sign-in';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
 import { consumeTestProfile } from './test-profile';
@@ -473,7 +474,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     });
     const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null),()=>processes?.runAccess()??[]);
     // S6-17.1: the test build keeps company secrets in memory only, like the team device token.
-    const companyVault = QA_REPLAY ? memoryVault(name => name.startsWith('company.'), redactor) : vault;
+    const companyVault = QA_REPLAY ? memoryVault(name => name.startsWith('company.') || name.startsWith('telegram-db.'), redactor) : vault;
     // S6-17.2: the connectors process of the company systems. The test profile reaches loopback only.
     const polled = companySources({ db, vault: companyVault, logs,
       fork: () => utilityProcess.fork(join(__dirname, 'company-connectors.cjs'), [], {
@@ -485,11 +486,23 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     company = polled;
     // S6-17.5: mail and messengers run in a process of their own, outside the test profile. In it the
     // process serves «Проверить подключение» only, and reaches loopback only.
-    const channels = { exchange: channelProcess({ fork: () => utilityProcess.fork(join(__dirname, 'company-channel.cjs'), [], {
-      serviceName: 'Flow Company Mail', cwd: home, stdio: 'ignore', respondToAuthRequestsFromMainProcess: true,
-      env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: 'channel', ...(replay && { FLOW_CONNECTOR_LOOPBACK: '1' }),
-        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
-    }) }) };
+    const channel = (serviceName: string, mail: boolean, env: Record<string, string> = {}) => () =>
+      utilityProcess.fork(join(__dirname, 'company-channel.cjs'), [], {
+        serviceName, cwd: home, stdio: 'ignore', respondToAuthRequestsFromMainProcess: mail,
+        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: 'channel', ...(replay && { FLOW_CONNECTOR_LOOPBACK: '1' }), ...env,
+          ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+      });
+    const channels = {
+      exchange: channelProcess({ fork: channel('Flow Company Mail', true) }),
+      // TDLib is native code from this application's own bundle (S6-17.5b), never from FLOW_HOME.
+      telegram: channelProcess({ fork: channel('Flow Telegram', false, { FLOW_CONNECTOR_HOME: home, FLOW_TDLIB: bindings }),
+        secrets: telegramSecrets(companyVault) }),
+    };
+    const telegram = telegramSessions({ home, channel: channels.telegram, vault: companyVault,
+      connection: name => db.companyConnections.get(name)?.connection,
+      changed: (connection, state) => processes?.sessionChanged(connection, state) });
+    await telegram.sweep(db.companyConnections.list().flatMap(({ connection }) => connection.kind === 'telegram' ? [connection.name] : []))
+      .catch(() => logs.log('warn', 'telegram.sweep.failed', 'Не удалось удалить сессию Telegram без подключения', { source: 'connectors' }));
     const signIn = exchangeSignIn({ channel: channels.exchange, vault: companyVault });
     app.on('login', (event, contents, details, info, callback) => {
       event.preventDefault();
@@ -577,11 +590,12 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       changed: (before, after) => {
         polled.changed(before, after); processes?.configureSources();
         ticketServers(); processes?.connectionChanged(before, after);
-      } });
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers,
+      },
+      leave: connection => connection.kind === 'telegram' ? telegram.leave(connection) : Promise.resolve({ remote: true }) });
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...telegram.handlers,
       'company.connections.check': (name: string) => {
         const connection = db.companyConnections.get(name)?.connection;
-        return connection?.kind === 'exchange' ? channels.exchange.check(connection) : polled.check(name);
+        return connection?.kind === 'exchange' || connection?.kind === 'telegram' ? channels[connection.kind].check(connection) : polled.check(name);
       }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     // Monotonic timers stop while a laptop sleeps: check hourly and run once
     // per calendar day instead of after 24 hours of uptime.

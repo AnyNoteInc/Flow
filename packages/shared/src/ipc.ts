@@ -15,6 +15,7 @@ import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conve
 import { processMemoryAccount } from './codex-profiles.ts';
 import { serviceCheck } from './services.ts';
 import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
+import { telegramChatList, telegramLeft, telegramSession, telegramSubmit } from './company-comms.ts';
 import { z } from 'zod';
 import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
@@ -340,6 +341,11 @@ export const requests = {
   'company.connections.remove': { args: z.tuple([companyConnectionRemove]), result: companyConnectionRemoveResult },
   // S6-17.2: through the connectors process, to the connection's own address.
   'company.connections.check': { args: z.tuple([referenceName]), result: serviceCheck },
+  // S6-17.5b: signing in to Telegram. The phone, the code and the password go to TDLib and never come back.
+  'company.telegram.session': { args: z.tuple([referenceName]), result: telegramSession },
+  'company.telegram.answer': { args: z.tuple([telegramSubmit]), result: telegramSession },
+  'company.telegram.chats': { args: z.tuple([referenceName]), result: telegramChatList },
+  'company.telegram.logOut': { args: z.tuple([referenceName]), result: telegramLeft },
   'settings.storage': { args: none, result: storageSummary },
   'settings.backup': { args: none, result: backupFile },
   'settings.backups': { args: z.tuple([memorySession]), result: backupList },

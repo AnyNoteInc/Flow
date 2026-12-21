@@ -29,18 +29,20 @@ interface Options {
   pollMs?: number;
   /** When to look for a reply whose delivery is not confirmed: Exchange files it a moment after sending. */
   lookupMs?: readonly number[];
+  /** How long to gather new messages of a messenger before reading them. */
+  gatherMs?: number;
 }
-const channels = { exchange: 'mail' } as const satisfies Record<ChannelConnection['kind'], CommChannel>;
+const channels = { exchange: 'mail', telegram: 'telegram' } as const satisfies Record<ChannelConnection['kind'], CommChannel>;
 const hidden = 'Нужна ручная проверка. В сообщении есть данные, похожие на секрет. Откройте его в исходной программе.';
 
 /**
- * «Связь» outside the test profile (S6-17.5). Mail comes from the saved company connection through
- * its own process; the person turns a channel on, Codex sorts and drafts, and a reply leaves only
+ * «Связь» outside the test profile (S6-17.5). Mail and Telegram come from the saved company connections,
+ * each through its own process; the person turns a channel on, Codex sorts and drafts, and a reply leaves only
  * after an approval in the Inbox. Delivery is asynchronous: the durable outbox of S4 decides what
  * may be sent, and a lost answer is looked for, never sent again.
  */
 export function companyComms({ db, auth, redactor, logs, jobs, processes, changed, statusChanged, reschedule, accessChanged, messages, workflow,
-  pollMs = 60_000, lookupMs = [3000, 15_000, 60_000] }: Options) {
+  pollMs = 60_000, lookupMs = [3000, 15_000, 60_000], gatherMs = 1500 }: Options) {
   let closed = false;
   let sleeping = false;
   let epoch = 0;
@@ -56,11 +58,13 @@ export function companyComms({ db, auth, redactor, logs, jobs, processes, change
   }
   const linkOf = (connection: ChannelConnection) => ({ channel: channels[connection.kind], connection: connection.name });
   const byChannel = (channel: CommChannel) => connections().find(item => channels[item.kind] === channel);
-  /** The saved connection a conversation belongs to: the same name, and the same mailbox. */
+  /** The saved connection a conversation belongs to: the same name, and the same mailbox or a chosen chat. */
   function connectionOf(target: CommTarget) {
     const connection = byChannel(target.channel);
     if (connection?.name !== target.connection) return;
-    return target.channel !== 'mail' || target.mailbox === connection.mailbox ? connection : undefined;
+    // A chat the person no longer chose is closed like a disabled channel.
+    if (connection.kind === 'telegram') return target.channel === 'telegram' && connection.chats.includes(target.chat) ? connection : undefined;
+    return target.channel === 'mail' && target.mailbox === connection.mailbox ? connection : undefined;
   }
   const active = () => !closed && !sleeping && !!auth.owner() && !!auth.sessionId() && db.runs.mode === 'live';
   function user(generation: number) {
@@ -107,7 +111,11 @@ export function companyComms({ db, auth, redactor, logs, jobs, processes, change
         accessChanged?.(); changed();
         throw new Error('Another account');
       }
-      const { next, more, posts } = await processes[connection.kind].read(connection, stored && stored.slice(tag.length));
+      const { next, more, posts } = await processes[connection.kind].read(connection, stored && stored.slice(tag.length)).catch((error: unknown) => {
+        // Another person's Telegram behind the same connection: access was given to the previous one.
+        if (error instanceof ChannelError && error.reason === 'account' && current()) { detach(store, link); accessChanged?.(); changed(); }
+        throw error;
+      });
       if (!current()) throw new Error('Expired access');
       const ready = posts.map(clean).filter(post => connectionOf(post.target) && !privateFields(redactor, post));
       const { touched, skipped } = store.append(link, { after: stored, next: tag + next, posts: ready }, Date.now(), messages?.select);
@@ -154,6 +162,35 @@ export function companyComms({ db, auth, redactor, logs, jobs, processes, change
     timer.unref();
     timers.set(channel, timer);
   }
+
+  /** An edit or a deletion of a message already read. The position stays where it is. */
+  function revise(connection: ChannelConnection, post: CommPost) {
+    const channel = channels[connection.kind], owner = auth.owner(), saved = byChannel(channel);
+    if (!connected(channel) || !owner || JSON.stringify(saved) !== JSON.stringify(connection) || !connectionOf(post.target)) return;
+    const store = db.comms(owner), link = linkOf(connection), stored = store.position(link);
+    const ready = clean(post);
+    if (!stored?.startsWith(identityOf(connection)) || privateFields(redactor, ready)) return;
+    const { touched } = store.append(link, { after: stored, next: stored, posts: [ready] }, Date.now(), messages?.select);
+    if (touched.length) { changed(); triage.kick(); reschedule?.(); }
+  }
+  /** Something new in a chosen chat: read it in a moment, together with what comes right after it. */
+  const gathering = new Map<CommChannel, NodeJS.Timeout>();
+  for (const process of Object.values(processes)) process.listen({
+    changed(connection) {
+      const channel = channels[connection.kind];
+      if (closed || gathering.has(channel) || !connected(channel)) return;
+      const timer = setTimeout(() => {
+        gathering.delete(channel);
+        // A pass that is already running may have passed this chat: read once more after it.
+        void (reading.get(channel)?.work ?? Promise.resolve()).catch(() => undefined).then(() => { if (connected(channel)) sync(channel).catch(() => undefined); });
+      }, gatherMs);
+      timer.unref();
+      gathering.set(channel, timer);
+    },
+    revised(connection, post) {
+      try { revise(connection, post); } catch { logs.log('warn', 'message.rejected', 'Сообщения не прошли проверку и пропущены', { source: 'connectors', data: { channel: channels[connection.kind], count: 1 } }); }
+    },
+  });
 
   // ---- Delivery ------------------------------------------------------------------------------
   const pause = (ms: number) => new Promise<void>(resolve => {
@@ -215,6 +252,8 @@ export function companyComms({ db, auth, redactor, logs, jobs, processes, change
     failures.clear();
     for (const timer of timers.values()) clearTimeout(timer);
     timers.clear();
+    for (const timer of gathering.values()) clearTimeout(timer);
+    gathering.clear();
     abortPreviews();
     triage.pause();
   }
@@ -244,6 +283,15 @@ export function companyComms({ db, auth, redactor, logs, jobs, processes, change
     const owner = auth.owner();
     // Access was given to that mailbox, not to whatever takes its name.
     if (previous && owner && identityOf(previous) !== (after && identityOf(after as ChannelConnection))) detach(db.comms(owner), linkOf(previous));
+    accessChanged?.();
+    resume();
+    changed();
+  }
+  /** The account of a messenger signed in, or left: its conversations are not kept for the next one. */
+  function sessionChanged(connection: ChannelConnection, state: 'ready' | 'left') {
+    const owner = auth.owner();
+    revoke();
+    if (state === 'left' && owner) detach(db.comms(owner), linkOf(connection));
     accessChanged?.();
     resume();
     changed();
@@ -321,7 +369,7 @@ export function companyComms({ db, auth, redactor, logs, jobs, processes, change
       return null;
     },
   };
-  return { handlers, grants, revoke, resume, connected, abortPreviews, tick, kick: triage.kick, connectionChanged,
+  return { handlers, grants, revoke, resume, connected, abortPreviews, tick, kick: triage.kick, connectionChanged, sessionChanged,
     suspend() { sleeping = true; revoke(); },
     wake() { sleeping = false; resume(); },
     async close() {
@@ -333,11 +381,13 @@ export function companyComms({ db, auth, redactor, logs, jobs, processes, change
     } };
 }
 function scopeOf(connection: ChannelConnection) {
+  if (connection.kind === 'telegram') return [connection.chats.length ? 'Выбрано чатов: ' + connection.chats.length : 'Чаты ещё не выбраны'];
   return ['Входящие ' + connection.mailbox];
 }
 /** Whose messages these are: another mailbox or server is another history. The stored position starts with it. */
 function identityOf(connection: ChannelConnection) {
-  const identity = [connection.kind, connection.name, connection.ews, connection.mailbox];
+  // The account of Telegram is named in the position itself: only TDLib knows it.
+  const identity = [connection.kind, connection.name, ...(connection.kind === 'exchange' ? [connection.ews, connection.mailbox] : [])];
   return createHash('sha256').update(JSON.stringify(identity)).digest('hex').slice(0, 16) + ' ';
 }
 export type CompanyComms = ReturnType<typeof companyComms>;

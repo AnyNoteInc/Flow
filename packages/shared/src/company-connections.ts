@@ -90,7 +90,8 @@ export const companyConnectionSaveResult = z.discriminatedUnion('ok', [
 ]);
 export const companyConnectionRemove = z.strictObject({ name: referenceName, expected: z.int().positive() });
 export const companyConnectionRemoveResult = z.discriminatedUnion('ok', [
-  z.strictObject({ ok: z.literal(true) }),
+  /** `session: 'left'`: Telegram did not confirm the end of its session, so it is still listed on the person's devices. */
+  z.strictObject({ ok: z.literal(true), session: z.literal('left').optional() }),
   z.strictObject({ ok: z.literal(false), problem: z.enum(['stale', 'keychain']) }),
 ]);
 

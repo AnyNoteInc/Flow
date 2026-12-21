@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { exchangeLogin, type LoginChallenge } from '@flow/integrations';
+import { databaseKeyName, exchangeLogin, type LoginChallenge } from '@flow/integrations';
 import {
-  channelConnection, channelReply, channelRequest, serviceCheck, type ChannelConnection, type ChannelFailure, type ChannelPage,
-  type ChannelReply, type ChannelRequest, type CommDispatch, type CommOutcome, type ServiceCheck, type ServiceConnection,
+  channelConnection, channelEvent, channelReply, channelRequest, connectionSecretRefs, serviceCheck, type ChannelConnection, type ChannelEvent,
+  type ChannelFailure, type ChannelPage, type ChannelReply, type ChannelRequest, type CommDispatch, type CommOutcome, type CommPost, type ServiceCheck,
+  type ServiceConnection, type TelegramAnswer, type TelegramChat, type TelegramConnection, type TelegramLogin,
 } from '@flow/shared';
-import type { Vault } from './secrets';
+import { SecretError, type Vault } from './secrets';
 
 export interface ChannelChild {
   pid?: number;
@@ -23,9 +24,13 @@ type Draft<T> = T extends { id: string } ? Omit<T, 'id'> : never;
  * first request, and again when the connection's document changes. A reply whose answer was lost is
  * «unknown»: the caller looks for it instead of sending it again.
  */
-export function channelProcess({ fork, timeoutMs = 120_000, sendTimeoutMs = 300_000 }: {
+export function channelProcess({ fork, timeoutMs = 120_000, sendTimeoutMs = 300_000, secrets }: {
   fork: () => ChannelChild; timeoutMs?: number; sendTimeoutMs?: number;
+  /** Answers the process's request for a secret of its own connection. */
+  secrets?: ReturnType<typeof telegramSecrets>;
 }) {
+  type Listener = { changed(connection: ChannelConnection): void; revised(connection: ChannelConnection, post: CommPost): void };
+  const listeners: Listener[] = [];
   let child: ChannelChild | undefined;
   let document = '';
   let closed = false;
@@ -43,6 +48,8 @@ export function channelProcess({ fork, timeoutMs = 120_000, sendTimeoutMs = 300_
     const started = fork();
     started.on('message', raw => {
       if (child !== started || closed) return;
+      const event = channelEvent.safeParse(raw);
+      if (event.success) return heard(started, connection, event.data);
       const reply = channelReply.safeParse(raw);
       const accept = reply.success ? pending.get(reply.data.id) : undefined;
       if (accept) accept(reply.data); else stop();
@@ -52,6 +59,14 @@ export function channelProcess({ fork, timeoutMs = 120_000, sendTimeoutMs = 300_
     document = next;
     started.postMessage(channelRequest.parse({ type: 'channel.config', connection }));
     return started;
+  }
+  function heard(from: ChannelChild, connection: ChannelConnection, event: ChannelEvent) {
+    if (event.type === 'channel.changed') { for (const listener of listeners) listener.changed(connection); return; }
+    if (event.type === 'channel.revised') { for (const listener of listeners) listener.revised(connection, event.post); return; }
+    const { id } = event;
+    void (secrets?.(connection, event) ?? Promise.reject(new Error('No keychain'))).then(
+      value => ({ type: 'channel.secret', id, ok: true, ...(value !== undefined && { value }) }), () => ({ type: 'channel.secret', id, ok: false }))
+      .then(answer => { if (child === from) from.postMessage(channelRequest.parse(answer)); }).catch(() => { if (child === from) stop(); });
   }
   function ask(connection: ChannelConnection, body: Draft<ChannelRequest>, limit = timeoutMs) {
     if (closed) return Promise.resolve(undefined);
@@ -72,7 +87,7 @@ export function channelProcess({ fork, timeoutMs = 120_000, sendTimeoutMs = 300_
     async read(connection: ChannelConnection, after: string | null): Promise<ChannelPage> {
       const reply = await ask(connection, { type: 'channel.read', after });
       if (reply?.type === 'channel.page') return reply.page;
-      throw reply?.type === 'channel.failed' ? new ChannelError(reply.reason, reply.retryAfterSeconds) : new ChannelError();
+      throw refusal(reply);
     },
     async send(connection: ChannelConnection, job: CommDispatch, deliver: boolean): Promise<CommOutcome> {
       const reply = await ask(connection, { type: 'channel.send', job, deliver }, sendTimeoutMs);
@@ -83,6 +98,24 @@ export function channelProcess({ fork, timeoutMs = 120_000, sendTimeoutMs = 300_
       return reply?.type === 'channel.checked' && reply.check.name === connection.name ? reply.check :
         serviceCheck.parse({ name: connection.name, result: 'unreachable', checkedAt: new Date().toISOString() });
     },
+    /** Telegram's sign-in: the current step, or the next one after an answer. */
+    async login(connection: TelegramConnection, answer?: TelegramAnswer): Promise<TelegramLogin> {
+      const reply = await ask(connection, { type: 'channel.login', ...(answer && { answer }) });
+      if (reply?.type === 'channel.login') return reply.login;
+      throw refusal(reply);
+    },
+    async chats(connection: TelegramConnection): Promise<TelegramChat[]> {
+      const reply = await ask(connection, { type: 'channel.chats' });
+      if (reply?.type === 'channel.chats') return reply.chats;
+      throw refusal(reply);
+    },
+    async leave(connection: TelegramConnection): Promise<{ remote: boolean }> {
+      const reply = await ask(connection, { type: 'channel.leave' });
+      if (reply?.type === 'channel.left') return { remote: reply.remote };
+      throw refusal(reply);
+    },
+    /** What the process says between requests: new messages, edits and deletions. */
+    listen(listener: Listener) { listeners.push(listener); },
     pid: () => child?.pid,
     /** The connection the running process was started for. */
     connection: () => child ? channelConnection.parse(JSON.parse(document)) : undefined,
@@ -91,6 +124,30 @@ export function channelProcess({ fork, timeoutMs = 120_000, sendTimeoutMs = 300_
   };
 }
 export type ChannelProcess = ReturnType<typeof channelProcess>;
+const refusal = (reply?: ChannelReply) => reply?.type === 'channel.failed' ? new ChannelError(reply.reason, reply.retryAfterSeconds) : new ChannelError();
+
+/**
+ * S6-17.5b: the two secrets the Telegram process may ask for: the api_hash of its connection, to
+ * read, and the key of its session database, which it makes itself. Any other name is refused.
+ */
+export function telegramSecrets(vault: Pick<Vault, 'put' | 'remove' | 'resolve'>) {
+  return async (connection: ChannelConnection, { action, name, value }: Extract<ChannelEvent, { type: 'channel.secret' }>) => {
+    if (connection.kind !== 'telegram') throw new Error('Unexpected secret');
+    const key = name === databaseKeyName(connection.name);
+    if (!key && (action !== 'read' || '${secret:' + name + '}' !== connectionSecretRefs(connection).apiHash)) throw new Error('Unexpected secret');
+    if (action === 'write') { await vault.put(name, value!); return; }
+    if (action === 'remove') { await vault.remove(name); return; }
+    try {
+      const found = await vault.resolve('${secret:' + name + '}', new Set([name]));
+      if (typeof found !== 'string') throw new Error('Unexpected secret');
+      return found;
+    } catch (error) {
+      // Only «there is none» may start a new session: a locked keychain must not cost the person the old one.
+      if (error instanceof SecretError && error.message === 'missing') return undefined;
+      throw error;
+    }
+  };
+}
 
 /** Who asks for a password: Electron's `app#login` for a request of a utility process. */
 export interface LoginRequest { url: string; pid: number; firstAuthAttempt: boolean }

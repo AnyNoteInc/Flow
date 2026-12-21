@@ -1,5 +1,9 @@
 // Explicit preload allowlist. The contract check compares both lists with @flow/shared.
 export const requestChannels = [
+  'company.telegram.session',
+  'company.telegram.answer',
+  'company.telegram.chats',
+  'company.telegram.logOut',
   'comms.history',
   'inbox.continueWatch',
   'comms.sampleReply',

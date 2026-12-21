@@ -1,6 +1,6 @@
 import { localDispatch } from '@flow/integrations';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
-import { withTrigger, commChannel, deploymentView, pollableConnection, sourceKind, type ServiceConnection, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
+import { withTrigger, commChannel, deploymentView, pollableConnection, sourceKind, type ChannelConnection, type ServiceConnection, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
 import { sessionRuns } from './session-runs';
 import { watchService, type WatchAccount } from './watch-service';
 import { workflowEditor } from './editor';
@@ -784,6 +784,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }, 0, { id: runId, canStart }).run.id);
     },
     resize: queue.resize,
+    /** Someone signed in to a messenger or left it (S6-17.5b). */
+    sessionChanged(connection: ChannelConnection, state: 'ready' | 'left') {
+      if (!shuttingDown) companyChannels?.sessionChanged(connection, state);
+    },
     connectionChanged(before?: ServiceConnection, after?: ServiceConnection) {
       if (!shuttingDown) companyChannels?.connectionChanged(before, after);
     },

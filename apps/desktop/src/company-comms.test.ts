@@ -39,7 +39,7 @@ function fork(): ChannelChild {
 function start(lookupMs = [5, 5]) {
   const agent = vi.fn(async (task: GraphAgentTask) => { tasks.push(task); return { threadId: task.threadId, model: task.model, report: JSON.stringify(answer) }; });
   service = companyComms({ db, redactor, logs: { log } as never, auth: { owner: () => owner, sessionId: () => owner && 'session' },
-    jobs: { agent, reserve: () => () => undefined }, processes: { exchange: channelProcess({ fork }) }, changed: vi.fn(), pollMs: 3_600_000, lookupMs });
+    jobs: { agent, reserve: () => () => undefined }, processes: { exchange: channelProcess({ fork }), telegram: channelProcess({ fork }) }, changed: vi.fn(), pollMs: 3_600_000, lookupMs });
 }
 const call = <T>(channel: string, input: object = {}) => (service.handlers as Record<string, (value: object) => T>)[channel]!({ generation: 1, ...input });
 const accounts = () => call<CommAccount[]>('comms.accounts');

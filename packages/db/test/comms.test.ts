@@ -750,6 +750,19 @@ it('stores a live page with its position and reads back its own reply once',asyn
   expect(store.get(id!).status).toBe('sent');
 });
 
+it('stops asking after the person answered in the messenger, but not for an older message of theirs',async()=>{
+  const store=await start();
+  store.configure({...store.access(key),enabled:true,allowReply:true});
+  const {touched:[id]}=store.append(key,{after:null,next:'a',posts:[post]});
+  store.analyzed(store.get(id!),{group:'draft',urgent:false,reason:'Есть вопрос',draft:'Отвечу'});
+  const own=(externalId:string,at:number):CommPost=>({...post,externalId,at,author:'Анна',actor:'anna',text:'Уже ответила',self:true});
+  expect(store.append(key,{after:'a',next:'b',posts:[own('70',post.at-1)]}).touched).toEqual([]);
+  expect(store.get(id!).status).toBe('draft');
+  expect(store.append(key,{after:'b',next:'c',posts:[own('78',post.at+1)]}).touched).toEqual([id]);
+  expect(store.get(id!)).toMatchObject({status:'info',analysis:{group:'info'}});
+  expect(store.get(id!).draft).toBeUndefined();
+});
+
 it('forgets a live channel of another account but keeps what was sent',async()=>{
   const store=await start();
   store.configure({...store.access(key),enabled:true,allowReply:true});

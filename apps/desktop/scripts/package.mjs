@@ -46,8 +46,8 @@ if (signed && (!components || architectures.some(arch => !/^[a-f0-9]{64}$/.test(
 }
 const settings = { version, platform: process.platform, architectures, updates, components, digests };
 if (!prepared) {
-  const [{ bundle }, { installKeyring }, { installSqlite }] = await Promise.all([
-    import('./bundle.mjs'), import('./keyring.mjs'), import('./sqlite.mjs'),
+  const [{ bundle }, { installKeyring }, { installSqlite }, { installTdlib }] = await Promise.all([
+    import('./bundle.mjs'), import('./keyring.mjs'), import('./sqlite.mjs'), import('./tdlib.mjs'),
   ]);
   if (architectures.length === 1) pinnedElectron();
   await rm(stage, { force: true, recursive: true });
@@ -62,6 +62,7 @@ if (!prepared) {
     await mkdir(native, { recursive: true });
     await Promise.all([
       installKeyring(join(native, 'keyring.node'), arch),
+      installTdlib(native, arch),
       installSqlite(!qa, join(native, 'better_sqlite3.node'), arch),
       (async () => {
         if (qa) return;
