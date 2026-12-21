@@ -40,9 +40,11 @@ test('a run reaches its card with the window closed, and quitting stops every ch
 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-menubar-'));
   let desktop;
+  // The card counts once its run waits for it: the Inbox shows it only then.
   const pending = () => {
     const runtime = new Database(join(home, 'state/runtime.db'), { readonly: true, fileMustExist: true });
-    try { return runtime.prepare("SELECT count(*) FROM inbox_items WHERE status='pending'").pluck().get(); } finally { runtime.close(); }
+    try { return runtime.prepare(`SELECT count(*) FROM inbox_items i JOIN runs r ON r.id=i.run_id
+      WHERE i.status='pending' AND r.status='waiting'`).pluck().get(); } finally { runtime.close(); }
   };
   try {
     desktop = await launch(home, { engine: true, sentry: true });
