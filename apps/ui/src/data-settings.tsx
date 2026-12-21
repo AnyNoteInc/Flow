@@ -14,7 +14,7 @@ function numbers(options: number[], value: number, unit = '') {
 export function ObservationSettings({ busy, value, system, change }: SettingProps) {
   const limits = value.watchLimits ?? standardLimits
   const patch = (update: Partial<WatchLimits>) => void change('watches', { watchLimits: { ...limits, ...update } })
-  if (!system?.simulated) return <p>Для настройки нужен тестовый профиль.</p>
+  if (!system) return null
   return <>
     <label className="preference-row">
       <span>Интервал наблюдений<small>Опрос источников будет идти не чаще выбранного интервала.</small></span>

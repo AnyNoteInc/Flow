@@ -152,7 +152,7 @@ it('waits for the named merge request or issue of the run project outside the te
   };
   register('mr', { source: 'gitlab', target: 'mr-58' });
   register('issue', { source: 'jira', target: 'PAY-12' });
-  expect(engine.list(owner).filter(item => item.project === 'payments' && item.status === 'waiting').map(item => [item.source, item.target, item.condition.event]))
-    .toEqual(expect.arrayContaining([['gitlab', 'mr-58', 'mr.comment'], ['jira', 'PAY-12', 'issue.comment']]));
+  expect(engine.list(owner).filter(item => item.status === 'waiting').map(item => [item.source, item.project, item.target, item.condition.event]))
+    .toEqual(expect.arrayContaining([['gitlab', 'payments', 'mr-58', 'mr.comment'], ['jira', 'pay', 'PAY-12', 'issue.comment']]));
   expect(() => register('sentry', { source: 'sentry', target: '5521' })).toThrow('Inactive wait');
 });

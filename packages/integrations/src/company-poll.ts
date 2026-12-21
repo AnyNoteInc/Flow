@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import {
-  credentialLiteral, defaultPollLimits, serviceOrigin, pollLimits, projectName, sentryIssue, sourcePage, visibleField,
+  credentialLiteral, defaultPollLimits, gitlabBranchObject, gitlabProjectName, referenceOf, serviceOrigin, pollLimits, projectName, sentryIssue, sourcePage, visibleField,
   type ChangePayload, type PollLimits, type PollableConnection, type SentryIssue, type SourceChange, type SourceKind, type SourcePage,
 } from '@flow/shared';
 import {
-  ApiFailure, call, change, commentText, isAfter, numericId, pack, readPosition, referenceOf, serverTime, timestamp, writePosition,
+  ApiFailure, call, change, commentText, isAfter, numericId, pack, readPosition, serverTime, timestamp, writePosition,
   type ApiResponse, type ApiTransport, type Position, type Scan, type Unit,
 } from './company-api.js';
 import { gitlabPipelineStatus } from './company-gitlab.js';
@@ -155,11 +155,6 @@ const gitlabPipeline = z.looseObject({
   id: z.int().positive(), ref: z.string(), status: z.string(), created_at: z.string(), updated_at: z.string(), user: gitlabUser,
 });
 type GitlabPipeline = z.infer<typeof gitlabPipeline>;
-export function gitlabProjectName(path: string) {
-  const slug = path.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z0-9]+|-+$/g, '');
-  return projectName.parse(slug.length > 64 ? slug.slice(-64).replace(/^[^a-z0-9]+/, '') : slug);
-}
-
 export function gitlabReader(connection: { projects: string[]; polling?: PollLimits }, options: ReaderOptions): CompanyReader {
   const limits = pollLimits.parse(options.limits ?? connection.polling ?? defaultPollLimits);
   const clock = options.now ?? Date.now;
@@ -194,8 +189,9 @@ export function gitlabReader(connection: { projects: string[]; polling?: PollLim
       if (notes.length < 100 || !oldest || timestamp(oldest.created_at) < since) break;
     }
     if (mr.state === 'merged' && mr.merged_at) {
+      // Approvals carry the id of their note, and a watch ignores an older revision: the merge comes after them all.
       const at = timestamp(mr.merged_at);
-      if (at >= since && at <= updated) add('merged', mr.id, at, referenceOf(mr.merged_by?.username, 'user'), { kind: 'mr.review', status: 'merged' });
+      if (at >= since && at <= updated) add('merged', at, at, referenceOf(mr.merged_by?.username, 'user'), { kind: 'mr.review', status: 'merged' });
     }
     return [...result.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || a.revision - b.revision);
   }
@@ -215,7 +211,7 @@ export function gitlabReader(connection: { projects: string[]; polling?: PollLim
     const request = /^refs\/merge-requests\/([1-9][0-9]{0,9})\/(?:head|merge|train)$/.exec(pipeline.ref)?.[1];
     // A running pipeline keeps updating; its start is the moment that stays the same.
     const at = timestamp(status === 'running' ? pipeline.created_at : pipeline.updated_at);
-    return change({ project: gitlabProjectName(path), object: request ? 'mr-' + request : referenceOf('branch-' + pipeline.ref, 'branch'),
+    return change({ project: gitlabProjectName(path), object: request ? 'mr-' + request : gitlabBranchObject(pipeline.ref),
       actor: referenceOf(pipeline.user?.username, 'gitlab'), revision: pipeline.id, at: iso(at), payload: { kind: 'pipeline.status', status } });
   }
   const later = (a: Position, b: Position) => isAfter(a.at, a.id, b);

@@ -1,6 +1,6 @@
 import { localDispatch } from '@flow/integrations';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
-import { withTrigger, commChannel, deploymentView, sourceKind, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
+import { withTrigger, commChannel, deploymentView, pollableConnection, sourceKind, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
 import { sessionRuns } from './session-runs';
 import { watchService, type WatchAccount } from './watch-service';
 import { workflowEditor } from './editor';
@@ -442,8 +442,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
     { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
     () => publish('comms.status',null), () => schedules?.tick(),routing?.messages, () => { checkMessageRuns(); watches?.engine.permissions(); reviews?.refresh(); },communication);
-  watches = replay && catalog && deploy ? watchService(db,account,publish,logs,redactor,catalog,deploy,sessions.start,queue,
-    channel=>!shuttingDown && !!comms?.connected(channel)) : undefined;
+  watches = (replay || live) && catalog && deploy ? watchService(db,account,publish,logs,redactor,catalog,deploy,sessions.start,queue,
+    channel=>!shuttingDown && !!comms?.connected(channel), live && (() => db.companyConnections.list().flatMap(({ connection }) => {
+      const item = pollableConnection.safeParse(connection);
+      return item.success ? [item.data] : [];
+    }))) : undefined;
   if (comms) {
     commMaintenance = comms.tick;
     powerMonitor.on('suspend', comms.suspend);

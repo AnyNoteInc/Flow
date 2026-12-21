@@ -9,7 +9,7 @@ import { powerMonitor } from 'electron';
 import { createWatcher, type WatchOptions } from '@flow/watch';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
-import { commChannel,sourceKind,standardLimits,type CommChannel,type WatchHit } from '@flow/shared';
+import { commChannel,companyWatchable,sourceKind,standardLimits,type PollableConnection,type CommChannel,type WatchHit } from '@flow/shared';
 import type { EventChannel, FlowEvents, WatchInput } from '@flow/shared';
 import type { Handlers } from './gateway';
 
@@ -19,9 +19,8 @@ export interface WatchAccount {
 }
 type Publish = <E extends EventChannel>(channel: E, payload: FlowEvents[E]) => void;
 
-// TODO(open-question-5, open-question-7): replace the local object catalogue
-// with per-connection access checks before enabling any real source.
-function available(item: WatchInput) {
+// The recorded objects of the test profile. Outside it a watch follows what a saved connection reads (S6-17.3e3).
+function recorded(item: WatchInput) {
   if (item.project !== 'billing') return false;
   switch (item.source) {
     case 'jira': return item.target === (item.condition.event === 'jql.added' ? 'billing-open' : 'PAY-241');
@@ -31,7 +30,9 @@ function available(item: WatchInput) {
 }
 
 export function watchService(db: Storage, account: WatchAccount, publish: Publish, logs: SessionLogger, redactor: Redactor,
-  catalog: WorkflowCatalog, deploy: WorkflowDeployments, start: SessionStart, queue: RunQueue,connected:(channel:CommChannel)=>boolean) {
+  catalog: WorkflowCatalog, deploy: WorkflowDeployments, start: SessionStart, queue: RunQueue,connected:(channel:CommChannel)=>boolean,
+  company?: () => PollableConnection[]) {
+  const available = (item: WatchInput) => company ? companyWatchable(company(), item) : recorded(item);
   function user(generation: number) {
     const owner = account.owner(generation);
     if (!owner) throw new Error('Session changed');
@@ -167,6 +168,8 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
         if (message?.id!==current.id || message.digest!==current.digest || message.version!==current.version ||
             !permitted(owner,input)) throw new Error('Conversation changed');
       } else if (message) throw new Error('Not a message');
+      // A watch that nothing can ever trigger is refused outside the test profile instead of waiting in vain.
+      if (company && !commChannel.safeParse(input.source).success && !permitted(owner,input)) throw new Error('Unavailable object');
       if (runId) linked(runId, input);
       return engine.create(owner, input, { creator: 'user', runId });
     },

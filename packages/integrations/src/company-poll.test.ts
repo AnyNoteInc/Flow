@@ -207,7 +207,7 @@ it('reads a recorded Jira search into status, assignee, field and comment change
   expect(page.changes.map(item => [item.revision, item.actor, item.payload])).toEqual([
     [30001, 'petrova', { kind: 'issue.status', status: 'In-Progress' }],
     [30001, 'petrova', { kind: 'issue.assignee', assignee: 'ivanov' }],
-    [30002, 'petrova', { kind: 'issue.status', status: 'status-10001' }],
+    [30002, 'petrova', { kind: 'issue.status', status: 'Na-proverke' }],
     [30003, 'petrova', { kind: 'issue.field', field: 'priority', value: 'High' }],
     [20001, 'ivanov', { kind: 'issue.comment', id: 'comment-20001', text: 'Посмотрите лог: [ссылка]' }],
   ]);
@@ -226,7 +226,7 @@ it('reads recorded GitLab merge requests and notes into comments, approvals and 
   expect(page.changes.map(item => [item.project, item.object, item.revision, item.payload.kind, item.actor])).toEqual([
     ['payments-billing', 'mr-17', 9002, 'mr.comment', 'ivanov'],
     ['payments-billing', 'mr-17', 9003, 'mr.review', 'petrova'],
-    ['payments-billing', 'mr-17', 5017, 'mr.review', 'petrova'],
+    ['payments-billing', 'mr-17', Date.parse(gitlabMrs[0]!.merged_at), 'mr.review', 'petrova'],
     ['payments-billing', 'mr-18', 77012, 'pipeline.status', 'gitlab'],
   ]);
   expect(page.changes.map(item => 'status' in item.payload ? item.payload.status : item.payload.kind))

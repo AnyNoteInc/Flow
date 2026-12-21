@@ -7,9 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createConfigService } from '@flow/config';
 import { openStorage, type Storage } from '@flow/db';
 import type { N8nApi } from '@flow/engine';
-import { normalizeIssue } from '@flow/integrations';
+import { normalizeChange, normalizeIssue } from '@flow/integrations';
 import { createRedactor, createSessionLogger } from '@flow/logging';
-import { reviewPayload, type RoutedEvent, type ServiceConnection, type StepKind, type WorkflowTask } from '@flow/shared';
+import { reviewPayload, type RoutedEvent, type ServiceConnection, type SourceKind, type StepKind, type WorkflowTask } from '@flow/shared';
 import type * as CompanyFixModule from './company-fix';
 import type { CompanySources } from './company-sources';
 import { processMemories } from './process-memory';
@@ -40,7 +40,7 @@ const user = 'a'.repeat(64);
 const quiet = async (): Promise<never> => { throw new Error('Not expected'); };
 
 let home: string, folder: string, db: Storage, core: Awaited<ReturnType<typeof createProcesses>>;
-let accept: (event: RoutedEvent) => string, signedIn: string | undefined, config: ReturnType<typeof createConfigService>;
+let accept: (event: RoutedEvent) => string, online: (source: SourceKind, ready: boolean) => void, signedIn: string | undefined, config: ReturnType<typeof createConfigService>;
 let logs: ReturnType<typeof createSessionLogger>, memories: ReturnType<typeof processMemories>;
 const executions = new Map<string, { workflowId: string; status: string }>();
 const develop = vi.fn();
@@ -98,7 +98,7 @@ beforeEach(async () => {
   logs = createSessionLogger(home, { redactor });
   const account = { owner: () => signedIn, sessionId: () => signedIn && 'session', checkWatch: quiet, communicationQuestion: quiet };
   memories = processMemories(home, db, account, redactor, logs, vi.fn());
-  const company = { start: (next: typeof accept) => { accept = next; }, gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x' }),
+  const company = { start: (next: typeof accept, _validate: unknown, status: typeof online) => { accept = next; online = status; }, gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x' }),
     polled: () => ['sentry'], enable: vi.fn(), disable: vi.fn(), interval: vi.fn() } as unknown as CompanySources;
   const agent = async (task: WorkflowTask) => {
     develop(task);
@@ -190,4 +190,57 @@ it('gives a process step its notes when the event project shares its name with a
   const work = vi.fn(async () => ({ threadId: randomUUID() }));
   await memories.execute(run.id, 'analyst', work);
   expect(work).toHaveBeenCalledWith();
+});
+
+// S6-17.3e3: watches over the objects of the saved connections.
+const jira = { kind: 'jira', name: 'jira', origin: 'https://jira.corp.test/', projects: ['PAY'],
+  auth: { scheme: 'bearer', token: '${secret:company.jira.token}' } } as Extract<ServiceConnection, { kind: 'jira' }>;
+const input = (patch: object = {}) => ({ generation: 1, input: { source: 'jira', project: 'pay', target: 'PAY-12', repeat: false,
+  condition: { event: 'issue.status', value: 'Gotovo' }, action: { kind: 'notify' }, onExpiry: 'notify', ...patch } }) as never;
+const moved = (revision: number, status: string) => normalizeChange('jira', { project: 'pay', object: 'PAY-12', actor: 'petrova', revision,
+  at: new Date(Date.parse('2026-12-20T09:00:00Z') + revision).toISOString(), payload: { kind: 'issue.status', status } });
+function watching() {
+  db.companyConnections.save(jira, null);
+  db.cursor('jira').save(null, 'at:1797757200000');
+  online('jira', true);
+}
+const notices = () => core.handlers['inbox.watches']!({ generation: 1 }) as { hit: { target: string; summary: string } }[];
+
+it('tells the person in the Inbox when a watched company issue reaches a status', () => {
+  watching();
+  core.handlers['watches.create']!(input());
+  accept(moved(1, 'V-rabote'));
+  expect(notices()).toEqual([]);
+  accept(moved(2, 'Gotovo'));
+  expect(notices().map(card => card.hit)).toEqual([expect.objectContaining({ target: 'PAY-12', summary: 'Статус задачи · Gotovo' })]);
+  signedIn = 'b'.repeat(64);
+  expect(notices()).toEqual([]);
+});
+
+it.each([
+  ['a project outside the connection', { project: 'hr', target: 'HR-1' }],
+  ['a system without a connection for watches', { source: 'sentry', project: 'checkout', target: '7', condition: { event: 'issue.regression' } }],
+  ['a query result nobody reads', { target: 'pay-open', condition: { event: 'jql.added' } }],
+])('refuses to wait for %s', (_name, patch) => {
+  watching();
+  expect(() => core.handlers['watches.create']!(input(patch))).toThrow('Unavailable object');
+  expect(core.handlers['watches.list']!({ generation: 1 })).toEqual([]);
+});
+
+it('stops a watch when its connection is gone and resumes it with the connection', () => {
+  watching();
+  core.handlers['watches.create']!(input());
+  const saved = db.companyConnections.get('jira')!;
+  db.companyConnections.remove('jira', saved.revision);
+  core.configureSources();
+  const state = () => (core.handlers['watches.list']!({ generation: 1 }) as { error: string | null }[])[0]!.error;
+  expect(state()).toBe('denied');
+  accept(moved(2, 'Gotovo'));
+  expect(notices()).toEqual([]);
+  db.companyConnections.save(jira, null);
+  core.configureSources();
+  expect(state()).toBeNull();
+  accept(moved(3, 'V-rabote'));
+  accept(moved(4, 'Gotovo'));
+  expect(notices()).toHaveLength(1);
 });

@@ -223,3 +223,17 @@ it('rechecks access before committing the result of a delayed semantic check', a
   comment(2);
   expect(check).toHaveBeenCalledOnce();
 });
+
+// GitLab names a pipeline with one id from start to finish, so its later status is not an old event (S6-17.3e3).
+it('sees a running pipeline fail under the same revision, once, and ignores an older pipeline', () => {
+  db.cursor('gitlab').save(null, 'sample:241');
+  const pipeline = (revision: number, state: string) => send(revision, { source: 'gitlab', eventType: 'pipeline.status', externalId: 'mr-17', state,
+    key: state + '-' + revision, fingerprint: (state === 'failed' ? '2' : '3').repeat(64) });
+  pipeline(100, 'running');
+  const watch = watches.create(first, { ...base, source: 'gitlab', target: 'mr-17', repeat: true, condition: { event: 'pipeline.status', value: 'failed' } }, user);
+  pipeline(99, 'failed');
+  expect(watches.hits(first)).toEqual([]);
+  const id = pipeline(100, 'failed');
+  watches.observe(id);
+  expect(watches.hits(first).map(hit => [hit.watchId, hit.eventId])).toEqual([[watch.id, id]]);
+});

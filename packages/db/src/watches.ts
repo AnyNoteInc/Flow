@@ -209,7 +209,8 @@ export function watchStore(db: Database.Database, mode: ExecutionMode, notify: (
             item.condition.field !== event.change?.field || (row.position ?? 0) >= raw.position) continue;
         if (row.position === null) { seed(item, now, false); continue; }
         const revision = event.change?.revision ?? 0;
-        if (revision && revision <= (row.revision ?? 0)) continue;
+        // A pipeline keeps its id while its status changes; anything else repeated is the same event.
+        if (revision && (revision < (row.revision ?? 0) || revision === row.revision && fingerprint(event) === row.fingerprint)) continue;
         const comment = event.change?.commentId;
         if (comment && db.prepare(`SELECT 1 FROM runtime.events WHERE mode=? AND origin_id IS NULL
           AND source=? AND external_id=? AND event_type=? AND json_extract(payload,'$.project')=?

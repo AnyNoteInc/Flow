@@ -533,7 +533,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     const abort = () => { void invoke({ method: 'cancel', threadId }, 4000).catch(() => {}); };
     signal.addEventListener('abort', abort, { once: true });
     try {
-      const reply = await invoke({ method: 'watchCheck', input, threadId, session }, 20_000);
+      const reply = await invoke({ method: 'watchCheck', input, threadId, session }, mode === 'live' ? 100_000 : 20_000);
       signal.throwIfAborted();
       if (session !== hostSession || owner() !== user || reply.type !== 'watchVerdict') {
         abort();

@@ -109,7 +109,7 @@ export function App() {
               data={decisions} replay={account.account?.mode === 'replay'} />}
           {route.id === 'schedule' && <Suspense fallback={<p>Открываем расписание…</p>}><Schedule /></Suspense>}
           {route.id === 'watches' && <Suspense fallback={<p>Открываем наблюдения…</p>}>
-            <Watches conversations={decisions.conversations} key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
+            <Watches live={account.account?.mode === 'live'} conversations={decisions.conversations} key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
           </Suspense>}
           {route.id === 'overview' && <Suspense fallback={<p>Открываем обзор…</p>}>
             <Overview key={runScope} pending={decisions.pending.length} available={working} />

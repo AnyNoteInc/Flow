@@ -1,11 +1,11 @@
 import sax from 'sax';
 import { createHash } from 'node:crypto';
 import {
-  commDispatch, commPost, commReceipt, commText, commThreadRef, ewsCursor, serviceCheck,
+  commDispatch, commPost, commReceipt, commText, commThreadRef, ewsCursor, referenceOf, serviceCheck,
   type CommDispatch, type CommOutcome, type CommPost, type ExchangeConnection, type ServiceCheck,
 } from '@flow/shared';
 import { RetryLater } from './batches.js';
-import { ApiFailure, referenceOf } from './company-api.js';
+import { ApiFailure } from './company-api.js';
 import { replyBody } from './local-mail.js';
 
 // Exchange Server of the company over EWS (S6-10, decisions.md#s6-10). A transport posts one SOAP

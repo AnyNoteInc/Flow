@@ -4,11 +4,12 @@ import type { SourceExample, WatchView } from '@flow/shared'
 import { MessagesSquare,Eye, GitBranch, Activity, CheckCircle2, SquarePen, Science, Clock } from './icons'
 import { actionLabels, watchCreators, watchDate, watchLabels, watchSources, type WatchData } from './watch-data'
 import {commHref,type CommData} from './comm-data'
+import { conditionLabel, useWatchConnections } from './company-watch-fields'
 import { WatchForm, scenarioFor } from './watch-form'
 import './watches.css'
 
 const labels = {mail:MessagesSquare,mattermost:MessagesSquare,telegram:MessagesSquare,jira: CheckCircle2, gitlab: GitBranch, sentry: Activity }
-export function Watches({ data, selected,conversations }: { data: WatchData;conversations:CommData; selected: string | null }) {
+export function Watches({ data, selected, conversations, live = false }: { live?: boolean; data: WatchData;conversations:CommData; selected: string | null }) {
   const [form, edit] = useState<WatchView | 'new'>()
   const [source, setSource] = useState('')
   const [creator, setCreator] = useState('')
@@ -18,6 +19,8 @@ export function Watches({ data, selected,conversations }: { data: WatchData;conv
   const [result, show] = useState('')
   const focus = useRef<HTMLElement>(null)
   const { items, generation, cards } = data
+  const connections = useWatchConnections(live)
+  const connected = !live || !!connections?.length
   const ready = !data.loading
   useEffect(() => { if (ready && selected) focus.current?.scrollIntoView({ block: 'nearest' }) }, [ready, selected])
   const visible = items.filter(item => (!source || item.source === source) && (!creator || item.creator === creator) &&
@@ -41,7 +44,7 @@ export function Watches({ data, selected,conversations }: { data: WatchData;conv
   }
   if (data.failed) return <Card><p role="alert">Не удалось загрузить наблюдения.</p><Button onClick={data.retry}>Повторить</Button></Card>
   if (!ready) return <p role="status">Загружаем наблюдения…</p>
-  if (generation === undefined) return <Card>Наблюдения доступны в тестовом профиле. <a href="#/connections">Подключения</a></Card>
+  if (generation === undefined) return <Card>{live ? 'Войдите в Codex, чтобы наблюдать за задачами и MR.' : 'Наблюдения доступны в тестовом профиле.'} <a href="#/connections">Подключения</a></Card>
   return <section className="watches">
     <header className="watch-toolbar">
       <div>
@@ -56,9 +59,10 @@ export function Watches({ data, selected,conversations }: { data: WatchData;conv
         <Button variant={activeOnly ? 'tonal' : 'text'} aria-pressed={activeOnly} onClick={() => setActive(!activeOnly)}>
           Только активные · {count}</Button>
       </div>
-      <Button variant="primary" onClick={() => { edit('new'); fail(false); show('') }}><Eye size={19} />Новое наблюдение</Button>
+      <Button variant="primary" disabled={!connected} onClick={() => { edit('new'); fail(false); show('') }}><Eye size={19} />Новое наблюдение</Button>
     </header>
-    {form && <WatchForm generation={generation} message={form!=='new'?conversations.rows.find(r=>r.id===form.target):undefined} item={form === 'new' ? undefined : form} finish={saved => {
+    {live && connections?.length === 0 && <p>Чтобы следить за задачами и MR, добавьте подключение Jira или GitLab. <a href="#/settings?group=connections">Подключения</a></p>}
+    {form && <WatchForm connections={live ? connections ?? [] : undefined} generation={generation} message={form!=='new'?conversations.rows.find(r=>r.id===form.target):undefined} item={form === 'new' ? undefined : form} finish={saved => {
       if (saved) {
         setSource(''); setCreator(''); setActive(false)
         show(form === 'new' ? 'Наблюдение создано.' : 'Изменения сохранены.')
@@ -73,13 +77,13 @@ export function Watches({ data, selected,conversations }: { data: WatchData;conv
       <h2>{items.length ? 'Ничего не найдено' : 'Не пропустите ответ'}</h2>
       <p>{items.length ? 'Попробуйте изменить фильтры.' : 'Узнайте, когда закроют задачу, ответят в обсуждении или повторится ошибка. Результат появится во «Входящих».'}</p>
       {items.length ? <Button onClick={() => { setSource(''); setCreator(''); setActive(false) }}>Сбросить фильтры</Button> :
-        <Button variant="tonal" onClick={() => edit('new')}>Следить за PAY-241</Button>}
+        <Button variant="tonal" disabled={!connected} onClick={() => edit('new')}>{live ? 'Новое наблюдение' : 'Следить за PAY-241'}</Button>}
     </Card>}
     <div className="watch-list">
       {visible.map(item => {
         const Icon = labels[item.source]
         const active = item.status === 'waiting'
-        const scenario = scenarioFor(item)
+        const scenario = live ? undefined : scenarioFor(item)
         const message=conversations.rows.find(row=>row.id===item.target)
         const title=message?.subject??(item.project==='messages'?'Недоступная беседа':item.target)
         const notice = cards.find(card => card.hit.watchId === item.id)
@@ -91,7 +95,7 @@ export function Watches({ data, selected,conversations }: { data: WatchData;conv
               <span>{watchSources[item.source]} · {message?.author??(item.project==='messages'?'Переписка':item.project)}</span><span>Автор · {watchCreators[item.creator]}</span>
               <Chip data-watch={active ? item.error ?? 'waiting' : item.status}>{watchLabels[active ? item.error ?? 'waiting' : item.status]}</Chip>
             </header>
-            <h2>{title} <span>·</span> {scenario?.label ?? (item.condition.event==='mattermost.mention'?'Упоминание':'Новый ответ')}</h2>
+            <h2>{title} <span>·</span> {scenario?.label ?? (item.condition.event==='mattermost.mention'?'Упоминание':live && !message ? conditionLabel(item.condition) : 'Новый ответ')}</h2>
             {item.condition.author && <p>Автор ответа · {item.condition.author}</p>}
             {item.condition.contains && <p>В тексте «{item.condition.contains}»</p>}
             {item.condition.meaning && <p>Проверка Codex · {item.condition.meaning}</p>}
@@ -112,7 +116,7 @@ export function Watches({ data, selected,conversations }: { data: WatchData;conv
             </footer>
           </div>
           {active && <div className="watch-actions">
-            {item.creator !== 'process' && <Button variant="text" disabled={busy || !scenario && !message} onClick={() => {
+            {item.creator !== 'process' && <Button variant="text" disabled={busy || !message && !(live ? connected : scenario)} onClick={() => {
               edit(item); fail(false); show('')
             }}><SquarePen size={17} />Изменить</Button>}
             <Button disabled={busy} onClick={() => void act(item)}>{item.creator === 'process' ? 'Снять и остановить прогон' : 'Снять'}</Button>
@@ -120,6 +124,6 @@ export function Watches({ data, selected,conversations }: { data: WatchData;conv
         </article>
       })}
     </div>
-    <p className="watch-hint"><Science size={18} />События взяты из локальных записей. Подключения к рабочим сервисам нет.</p>
+    {!live && <p className="watch-hint"><Science size={18} />События взяты из локальных записей. Подключения к рабочим сервисам нет.</p>}
   </section>
 }

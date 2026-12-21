@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -28,7 +28,7 @@ const catalog = [
   { id: 'gpt-6.2-sol', displayName: 'GPT-6.2-Sol', hidden: false, isDefault: false },
   { id: 'gpt-review', displayName: 'Internal', hidden: true, isDefault: false },
 ];
-let sent: Rpc[], says: string;
+let sent: Rpc[], says: string, matches: boolean;
 function strictCodex(home: string): Transport {
   let receive: (message: unknown) => void;
   const models = new Map<string, string>();
@@ -54,7 +54,8 @@ function strictCodex(home: string): Transport {
           const threadId = String(params.threadId), turnId = randomUUID();
           const known = catalog.some(item => item.id === models.get(threadId));
           respond({ turn: { id: turnId, status: 'inProgress' } });
-          const text = params.outputSchema ? JSON.stringify({ report: says }) : says;
+          const fields = Object.keys((params.outputSchema as { properties?: object } | undefined)?.properties ?? {});
+          const text = fields.length ? JSON.stringify(Object.fromEntries(fields.map(name => [name, name === 'match' ? matches : says]))) : says;
           setTimeout(() => {
             if (known) receive({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text } } });
             receive({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: known ? 'completed' : 'failed' } } });
@@ -75,6 +76,7 @@ beforeEach(async () => {
   vi.stubGlobal('CODEX_VERSION', 'test');
   sent = [];
   says = 'Готово.';
+  matches = true;
   home = realpathSync(mkdtempSync(join(tmpdir(), 'flow-live-codex-')));
   mkdirSync(join(home, 'app', 'codex', 'bin'), { recursive: true });
   for (const name of ['codex', 'codex.exe']) writeFileSync(join(home, 'app', 'codex', 'bin', name), '');
@@ -145,6 +147,25 @@ it('lists the models of the account for the role settings, without the hidden on
   expect(await agent.handlers['settings.models']!()).toEqual([
     { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', isDefault: true }, { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol', isDefault: false },
   ]);
+});
+
+// S6-17.3e3: the meaning of a comment, decided in a sealed thread of its own.
+it.each([true, false])('asks a sealed thread whether a comment means what the person waits for (%s)', async match => {
+  matches = match;
+  says = 'Срок назван: пятница. ' + link;
+  const verdict = await agent.checkWatch(agent.owner()!, { meaning: 'Назван срок', text: 'Починим в пятницу\n```ts\nconst total = 1\n```' }, new AbortController().signal);
+  expect(verdict).toEqual({ match, summary: 'Срок назван: пятница. [ссылка]' });
+  expect(started()).toMatchObject({ sandbox: 'read-only', config: { 'features.shell_tool': false, 'features.memories': false, 'features.plugins': false } });
+  expect(String(started().cwd)).toContain(join('workspace', 'sealed'));
+  const turn = JSON.stringify(sent.find(item => item.method === 'turn/start')!.params);
+  expect(turn).toContain('Починим в пятницу');
+  expect(turn).not.toContain('const total');
+  expect(readdirSync(join(home, 'workspace', 'sealed'))).toEqual([]);
+});
+
+it('does not check a watch of another account', async () => {
+  await expect(agent.checkWatch('f'.repeat(64), { meaning: 'Назван срок', text: 'Завтра' }, new AbortController().signal)).rejects.toThrow();
+  expect(sent.some(item => item.method === 'turn/start')).toBe(false);
 });
 
 function summaryPreset(model: string) {

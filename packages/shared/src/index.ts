@@ -57,5 +57,6 @@ export * from './team.js';
 export * from './names.js';
 export * from './services.js';
 export * from './company-connections.js';
+export * from './company-watches.js';
 export * from './observability.js';
 export * from './turbo-cache.js';

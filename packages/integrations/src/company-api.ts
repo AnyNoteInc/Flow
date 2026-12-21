@@ -1,4 +1,4 @@
-import { companyCursor, plainText, referenceName, sourceChange, type SourceChange } from '@flow/shared';
+import { companyCursor, plainText, sourceChange, type SourceChange } from '@flow/shared';
 import { RetryLater } from './batches.js';
 
 // Requests to the company systems (S6-06, S6-08). A transport sends one request to a path below
@@ -85,15 +85,6 @@ export function timestamp(value: unknown) {
   return at;
 }
 
-/** A name for rules and watches: the system's own when it fits, else a stable ASCII form. */
-export function referenceOf(value: unknown, fallback: string) {
-  const text = typeof value === 'string' ? value.trim() : '';
-  if (referenceName.safeParse(text).success) return text;
-  const ascii = text.replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^[^A-Za-z0-9]+|-+$/g, '').slice(0, 80);
-  if (referenceName.safeParse(ascii).success) return ascii;
-  const spare = fallback.slice(0, 80).replace(/[^A-Za-z0-9]+$/, '');
-  return referenceName.safeParse(spare).success ? spare : 'unknown';
-}
 /**
  * Comment text as an event may carry it: up to 300 characters, links and template markers
  * replaced. Text that still looks like a secret or a command is not carried at all.
