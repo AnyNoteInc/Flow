@@ -2,8 +2,9 @@ import { z } from 'zod';
 import {
   credentialLiteral, dashboardItem, dashboardPanel, logEntry, metricSeries, traceSpan, traceSummary,
   type DashboardItem, type DashboardPanel, type ElasticsearchConnection, type GrafanaConnection, type JaegerConnection, type LogEntry,
-  type MetricSeries, type ObservabilityToolInput, type TraceSpan, type TraceSummary,
+  observabilityToolInputs, type MetricSeries, type ObservabilityConnection, type ObservabilityFailure, type ObservabilityTool, type ObservabilityToolInput, type TraceSpan, type TraceSummary,
 } from '@flow/shared';
+import { RetryLater } from './batches.js';
 import { ApiFailure, call, type ApiRequest, type ApiTransport } from './company-api.js';
 
 // Grafana, Elasticsearch and Jaeger of the company (S6-12, decisions.md#s6-12). Read only, twice
@@ -17,6 +18,7 @@ const reads: Record<Kind, Array<[method: 'GET' | 'POST', path: RegExp, query: re
     ['GET', /^api\/search$/, ['type', 'query', 'limit']],
     ['GET', /^api\/dashboards\/uid\/[A-Za-z0-9_-]{1,40}$/, []],
     ['GET', /^api\/datasources\/uid\/[A-Za-z0-9_-]{1,40}$/, []],
+    ['GET', /^api\/frontend\/settings$/, []],
     ['POST', /^api\/ds\/query$/, []],
   ],
   elasticsearch: [['POST', indexPath, ['ignore_unavailable', 'allow_no_indices', 'timeout']]],
@@ -71,6 +73,23 @@ const frameBody = z.looseObject({
   data: z.looseObject({ values: z.array(z.array(z.union([z.number(), z.null()]))) }),
 });
 
+/**
+ * What kind of data source this is. A token with the Viewer role may not read the data source
+ * itself (403), but sees its type in the settings Grafana gives every signed-in user (S6-17.6).
+ */
+export async function sourceType(api: ApiTransport, uid: string): Promise<unknown> {
+  try {
+    const source = await call(api, { path: 'api/datasources/uid/' + uid, query: [] });
+    return (source.body as { type?: unknown } | undefined)?.type;
+  } catch (error) {
+    if (!(error instanceof ApiFailure) || error.kind !== 'permissions') throw error;
+    const settings = await call(api, { path: 'api/frontend/settings', query: [] });
+    const known = z.looseObject({ datasources: z.record(z.string(), z.looseObject({ uid: z.string().optional(), type: z.string().optional() })) }).safeParse(settings.body);
+    if (!known.success) throw error;
+    return Object.values(known.data.datasources).find(item => item.uid === uid)?.type;
+  }
+}
+
 export function grafanaApi(connection: Pick<GrafanaConnection, 'datasources' | 'limits'>, transport: ApiTransport) {
   const api = readOnly('grafana', transport);
   const { limits } = connection;
@@ -107,8 +126,7 @@ export function grafanaApi(connection: Pick<GrafanaConnection, 'datasources' | '
     if (!connection.datasources.includes(input.datasource)) throw new ApiFailure('permissions');
     const { from, to } = window(input, limits.maxRangeHours);
     // Only Prometheus: a query to an SQL data source could change data if Grafana's user may.
-    const source = await call(api, { path: 'api/datasources/uid/' + input.datasource, query: [] });
-    if ((source.body as { type?: unknown } | undefined)?.type !== 'prometheus') throw new ApiFailure('permissions');
+    if (await sourceType(api, input.datasource) !== 'prometheus') throw new ApiFailure('permissions');
     const points = Math.min(limits.maxResults, 1000);
     const step = Math.max(input.step ?? 60, Math.ceil((to - from) / 1000 / points));
     const response = await call(api, { path: 'api/ds/query', query: [], method: 'POST', body: {
@@ -272,4 +290,25 @@ export function jaegerApi(connection: Pick<JaegerConnection, 'services' | 'limit
     return { traceId: normalizeTraceId(found.traceID), services: services.map(name => clean(name, 100)), spans, truncated: found.spans.length > spans.length };
   }
   return { search, get };
+}
+
+// ---- One call of a tool ---------------------------------------------------------------------------
+const systems = { metrics_dashboards: 'grafana', metrics_query: 'grafana', logs_search: 'elasticsearch', traces_search: 'jaeger', trace_get: 'jaeger' } as const;
+export type ObservabilityResult = { ok: true; data: Record<string, unknown> } | { ok: false; failure: ObservabilityFailure };
+/** Reads for one tool. A failure comes back as a short reason the agent can act on: a wider range, another index, a connection to check. */
+export async function readObservability(connection: ObservabilityConnection | undefined, transport: ApiTransport, tool: ObservabilityTool, raw: unknown): Promise<ObservabilityResult> {
+  const read = (): Promise<Record<string, unknown>> => {
+    const args = <T extends ObservabilityTool>(name: T) => observabilityToolInputs[name].parse(raw) as ObservabilityToolInput<T>;
+    if (connection?.kind === 'grafana') return tool === 'metrics_query' ? grafanaApi(connection, transport).query(args('metrics_query')) :
+      grafanaApi(connection, transport).dashboards(args('metrics_dashboards'));
+    if (connection?.kind === 'elasticsearch') return elasticsearchApi(connection, transport).search(args('logs_search'));
+    const jaeger = jaegerApi(connection as JaegerConnection, transport);
+    return tool === 'trace_get' ? jaeger.get(args('trace_get')) : jaeger.search(args('traces_search'));
+  };
+  if (connection?.kind !== systems[tool]) return { ok: false, failure: { error: 'connection' } };
+  try { return { ok: true, data: await read() }; } catch (error) {
+    if (error instanceof RetryLater) return { ok: false, failure: { error: 'unavailable', retryAfterSeconds: Math.min(3600, Math.max(1, Math.ceil(error.seconds))) } };
+    if (error instanceof RangeRefused) return { ok: false, failure: { error: 'range' } };
+    return { ok: false, failure: { error: error instanceof ApiFailure ? error.kind : 'incompatible' } };
+  }
 }

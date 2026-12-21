@@ -86,7 +86,9 @@ export function companyFacts(db: Storage) {
   const targets = repositoryTargets(db);
   return JSON.stringify({
     connections: db.companyConnections.list().map(({ connection }) => ({ name: connection.name, kind: connection.kind,
-      ...('projects' in connection && { projects: connection.projects.slice(0, 100) }) })).slice(0, 20),
+      ...('projects' in connection && { projects: connection.projects.slice(0, 100) }),
+      ...('datasources' in connection && { datasources: connection.datasources }), ...('indices' in connection && { indices: connection.indices }),
+      ...('services' in connection && { services: connection.services }) })).slice(0, 20),
     repositories: db.repos.list().filter(item => repoAvailability(item, targets) === 'available').map(item => item.id).slice(0, 100),
   });
 }

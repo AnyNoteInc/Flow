@@ -50,7 +50,7 @@ flowchart LR
 | `codex-host` | [utilityProcess](https://www.electronjs.org/docs/latest/api/utility-process) | Запуск и перезапуск `codex app-server`, треды и слоты, ответы на запросы одобрения, проверка готовности computer use | Сбой Codex не задевает ядро |
 | `codex app-server` | Дочерний процесс `codex-host` | Агентный цикл Codex, вход через ChatGPT, плагин Computer Use (MCP-сервер `computer-use`) | Единственный агентный движок «Потока» |
 | `mcp-gateway` | utilityProcess | Один MCP-сервер для Codex: проксирует MCP-серверы компании, проверяет права, пишет журнал, поднимает внутренние серверы памяти, процессов (flow-workflows) и наблюдений (flow-watch) | Все инструменты проходят через одну точку контроля |
-| `connectors` | utilityProcess | Mattermost, Telegram, почта, опрос Sentry, Jira и GitLab. В пилоте почта и Telegram — отдельные процессы, по одному на подключение (S6-17.5) | Долгие соединения живут отдельно от интерфейса |
+| `connectors` | utilityProcess | Mattermost, Telegram, почта, опрос Sentry, Jira и GitLab. В пилоте почта и Telegram — отдельные процессы, по одному на подключение (S6-17.5), запросы агентов к Grafana, Elasticsearch и Jaeger — ещё один процесс (S6-17.6) | Долгие соединения живут отдельно от интерфейса |
 | n8n | Отдельный Node-процесс (sidecar) | Исполнение графов процессов, готовые узлы интеграций | Версия и лицензия n8n отделены от нашего кода |
 | «Экран агента» | Окно трансляции (`desktopCapturer`, только просмотр) | Показывает окно, в котором Codex работает через computer use; кнопка «Перехватить управление» | Человек видит, что делает агент, и может вмешаться |
 

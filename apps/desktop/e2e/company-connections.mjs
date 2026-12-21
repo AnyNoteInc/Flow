@@ -85,6 +85,8 @@ async function companyGitLab(folder) {
     seen.push({ url: request.url, authorization: request.headers.authorization });
     response.writeHead(200, { 'content-type': 'application/json', date: new Date().toUTCString() });
     response.end(JSON.stringify(request.url === '/gitlab/api/v4/version' ? { version: '17.5.0' } :
+      request.url === '/gitlab/api/health' ? { database: 'ok', version: '11.4.0' } :
+      request.url === '/gitlab/api/datasources/uid/prom-main' ? { uid: 'prom-main', type: 'prometheus' } :
       request.url?.startsWith('/gitlab/api/v4/projects/') ? { id: 7, path_with_namespace: 'payments/billing-api', default_branch: 'main',
         archived: false, permissions: { project_access: { access_level: 30 } } } : []));
   });
@@ -122,6 +124,13 @@ testProfiles('company connections are checked through the connectors process, on
     const sentry = panel.getByRole('article', { name: 'sentry' });
     await sentry.getByRole('button', { name: 'Проверить подключение' }).click();
     await sentry.getByText('Сервер недоступен', { exact: true }).waitFor();
+    // S6-17.6: Grafana is asked through the process that answers agents.
+    const before = gitlab.seen.length;
+    assert.deepEqual((await save({ expected: null, secrets: { token: 'glsa_e2eGrafana3' }, connection: { kind: 'grafana', name: 'metrics', origin: gitlab.origin,
+      ca: gitlab.ca, datasources: ['prom-main'], token: '${secret:company.metrics.token}',
+      limits: { timeoutSeconds: 20, maxResults: 200, maxRangeHours: 24, maxBytes: 1048576 } } })).ok, true);
+    assert.equal((await page.evaluate(() => window.flow.company.connections.check('metrics'))).result, 'ok');
+    assert.ok(gitlab.seen.slice(before).length >= 3 && gitlab.seen.slice(before).every(item => item.authorization === 'Bearer glsa_e2eGrafana3'));
     // S6-17.5: Exchange is asked through its own process and Chromium, which trusts only the macOS store:
     // the authority made for this run is not in it, so no request and no password goes out.
     const requests = gitlab.seen.length;

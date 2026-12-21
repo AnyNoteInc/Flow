@@ -35,8 +35,15 @@ const checkTitles: Record<ServiceCheck['result'], string> = {
   credentials: 'Токен или пароль не приняты', permissions: 'Недостаточно прав', unreachable: 'Сервер недоступен',
   incompatible: 'Неподдерживаемая версия или ответ',
 }
-// Checked through the processes that use them (S6-17.2, S6-17.5); the others in later steps.
-const checkable = new Set<ServiceKind>(['sentry', 'gitlab', 'jira', 'exchange'])
+// What a named data source, index or service lacks (S6-17.6).
+const missing: Partial<Record<ServiceKind, string>> = {
+  grafana: 'Нет доступа к источнику', elasticsearch: 'Нет доступа к индексу или он пуст', jaeger: 'Jaeger не знает сервис',
+}
+const checkText = (kind: ServiceKind, { result, subject }: ServiceCheck) =>
+  kind === 'grafana' && result === 'incompatible' && subject ? 'Источник не Prometheus' :
+    (result === 'permissions' && subject && missing[kind]) || checkTitles[result]
+// Checked through the processes that use them (S6-17.2, S6-17.5, S6-17.6). Telegram has its own panel.
+const checkable = new Set<ServiceKind>(['sentry', 'gitlab', 'jira', 'exchange', 'grafana', 'elasticsearch', 'jaeger'])
 
 type Draft = {
   expected: number | null; original?: ServiceConnection; kind: ServiceKind; name: string; address: string; ca: string
@@ -214,7 +221,7 @@ export function CompanyConnections() {
           const state = checks[view.connection.name]
           if (!state) return null
           if (state === 'pending') return <p role="status">Проверяем подключение…</p>
-          return <p role="status" data-result={state.result}>{checkTitles[state.result]}{state.subject ? ' · ' + state.subject : ''}</p>
+          return <p role="status" data-result={state.result}>{checkText(view.connection.kind, state)}{state.subject ? ' · ' + state.subject : ''}</p>
         })()}
         {view.connection.kind === 'telegram' && session === view.connection.name ? <TelegramSessionPanel
           view={{ ...view, connection: view.connection }} close={() => openSession(undefined)}

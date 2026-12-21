@@ -56,6 +56,7 @@ import type { MailFixture } from './mailbox';
 import { weeklyMemoryCleanup } from './memory-cleanup';
 import { runLessons } from './run-lessons';
 import { memoryTools } from './memory-tools';
+import { observabilityTools, type ObservabilitySource } from './observability-tools';
 import type { RoleBindings } from './role-bindings';
 import type { ProcessMemories } from './process-memory';
 
@@ -70,7 +71,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   acceptedDraft: (thread: string, target: WorkflowTestTarget) => void,
   account: WatchAccount & CommSession & { computerCheck?: (task: ComputerCheckTask, signal: AbortSignal) => Promise<ComputerCheckAnswer> }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
   teamOptions?: { vault: Pick<Vault, 'put' | 'resolve' | 'remove'>; version: string; deviceName: string },
-  company?: CompanySources, channels?: ChannelProcesses) {
+  company?: CompanySources, channels?: ChannelProcesses, observability?: ObservabilitySource) {
   const replay = db.runs.mode === 'replay';
   // S6-17.3a: outside the test profile, events come from the company connectors process.
   const live = replay ? undefined : company;
@@ -488,7 +489,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   commands?.recover();
   const inspect = catalog ? graphInspection(home, runtime) : undefined;
   const tools = catalog && tests && inspect && commands ?
-    { ...memoryTools(home, db, memories), ...watches?.tools, ...workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }),
+    { ...memoryTools(home, db, memories), ...watches?.tools,
+      // S6-17.6: Grafana, Elasticsearch and Jaeger of the saved connections.
+      ...(live && observability && observabilityTools(observability)), ...workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }),
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && (replay ? !!sentry : builtin) && template.summary().state === 'active' }) } : {};
   function accessUpdated(sourcesChanged: boolean) {

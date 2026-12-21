@@ -26,7 +26,7 @@ import { localNetwork } from '@flow/integrations';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { authorizeReplayDelivery } from '@flow/integrations';
 import { audiences, openStorage, type Storage } from '@flow/db';
-import { events, ipcFailure, type EventChannel, type FlowEvents } from '@flow/shared';
+import { events, ipcFailure, observabilityConnection, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
 import { createProcesses } from './processes';
 import { companyFacts, processScope } from './repositories';
@@ -36,6 +36,7 @@ import { startAgent } from './agent';
 import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { companyConnections } from './company-connections';
 import { authorizeCompanyDelivery } from './company-delivery';
+import { companyQueries, type CompanyQueries } from './company-queries';
 import { companySources } from './company-sources';
 import { channelProcess, exchangeSignIn, negotiateServers, telegramSecrets } from './channel-process';
 import { telegramSessions } from './telegram-sign-in';
@@ -116,6 +117,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   let activity: ReturnType<typeof activityService> | undefined;
   let pendingBackup: Promise<void> | undefined;
   let company: ReturnType<typeof companySources> | undefined;
+  let queries: CompanyQueries | undefined;
 
   const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
   // S6-04: the menu bar icon and the login item. The icon is real in the test profile too; the
@@ -245,7 +247,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     servers?.close();
     await upkeep?.drain();
     await finalize([
-      [() => config.close(), () => pendingBackup, () => company?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
+      [() => config.close(), () => pendingBackup, () => company?.close(), () => queries?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
       [() => projects?.close(), () => vault.drain(), () => gateway?.close()],
       [() => activity?.close()],
       [() => logs.log('info', 'core.stop', 'Сеанс завершён')],
@@ -476,14 +478,17 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     // S6-17.1: the test build keeps company secrets in memory only, like the team device token.
     const companyVault = QA_REPLAY ? memoryVault(name => name.startsWith('company.') || name.startsWith('telegram-db.'), redactor) : vault;
     // S6-17.2: the connectors process of the company systems. The test profile reaches loopback only.
-    const polled = companySources({ db, vault: companyVault, logs,
-      fork: () => utilityProcess.fork(join(__dirname, 'company-connectors.cjs'), [], {
-        serviceName: 'Flow Company Connectors', cwd: home, stdio: 'ignore',
-        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: 'company', ...(replay && { FLOW_CONNECTOR_LOOPBACK: '1' }),
+    const connectors = (serviceName: string, mode: 'company' | 'queries') => () => utilityProcess.fork(join(__dirname, 'company-connectors.cjs'), [], {
+        serviceName, cwd: home, stdio: 'ignore',
+        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: mode, ...(replay && { FLOW_CONNECTOR_LOOPBACK: '1' }),
           ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
-      }),
+      });
+    const polled = companySources({ db, vault: companyVault, logs, fork: connectors('Flow Company Connectors', 'company'),
       status: (id, online) => publish('connector.status', { id, status: online ? 'online' : 'offline' }) });
     company = polled;
+    // S6-17.6: Grafana, Elasticsearch and Jaeger for agents, in a process of its own.
+    queries = companyQueries({ db, vault: companyVault, logs, fork: connectors('Flow Company Queries', 'queries') });
+    const observed = queries;
     // S6-17.5: mail and messengers run in a process of their own, outside the test profile. In it the
     // process serves «Проверить подключение» only, and reaches loopback only.
     const channel = (serviceName: string, mail: boolean, env: Record<string, string> = {}) => () =>
@@ -511,6 +516,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     const ticketServers = () => session.defaultSession.allowNTLMCredentialsForDomains(negotiateServers(db.companyConnections.list().map(view => view.connection)));
     ticketServers();
     powerMonitor.on('suspend', polled.suspend);
+    powerMonitor.on('suspend', observed.stop);
     powerMonitor.on('resume', polled.resume);
     processes = await createProcesses(db, logs, publish, redactor, home,
       (task, signal) => {
@@ -527,7 +533,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         agent!.graphAgent(task, signal),
       () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories, bindingsForRoles,
       { vault: QA_REPLAY ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
-        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, channels);
+        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, channels, observed);
     if (shutdown.exiting()) return;
     upkeep.collect();
     engine = startEngine({
@@ -588,14 +594,15 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     } });
     const connections = companyConnections({ store: db.companyConnections, vault: companyVault,
       changed: (before, after) => {
-        polled.changed(before, after); processes?.configureSources();
+        polled.changed(before, after); observed.changed(before, after); processes?.configureSources();
         ticketServers(); processes?.connectionChanged(before, after);
       },
       leave: connection => connection.kind === 'telegram' ? telegram.leave(connection) : Promise.resolve({ remote: true }) });
     const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...telegram.handlers,
       'company.connections.check': (name: string) => {
         const connection = db.companyConnections.get(name)?.connection;
-        return connection?.kind === 'exchange' || connection?.kind === 'telegram' ? channels[connection.kind].check(connection) : polled.check(name);
+        return connection?.kind === 'exchange' || connection?.kind === 'telegram' ? channels[connection.kind].check(connection) :
+          observabilityConnection.safeParse(connection).success ? observed.check(name) : polled.check(name);
       }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     // Monotonic timers stop while a laptop sleeps: check hourly and run once
     // per calendar day instead of after 24 hours of uptime.

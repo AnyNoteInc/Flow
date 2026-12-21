@@ -1,7 +1,5 @@
-import {
-  observabilityToolInputs, type ElasticsearchConnection, type GrafanaConnection, type JaegerConnection, type ObservabilityConnection,
-} from '@flow/shared';
-import { ApiFailure, elasticsearchApi, grafanaApi, jaegerApi, RangeRefused, RetryLater, type ApiTransport } from '@flow/integrations';
+import { observabilityToolInputs, observabilityToolOutputs, type ObservabilityConnection, type ObservabilityTool } from '@flow/shared';
+import type { ObservabilityResult } from '@flow/integrations';
 import type { ToolContext } from '@flow/mcp';
 import { toolCatalog } from './tool-catalog';
 
@@ -11,38 +9,35 @@ import { toolCatalog } from './tool-catalog';
 // as a short reason the agent can act on: a wider range, another index, a connection to check.
 export interface ObservabilitySource {
   connections(): ObservabilityConnection[];
-  /** HTTPS to the connection's origin with its token, timeout and size limit (companyHttp). */
-  transport(connection: ObservabilityConnection): ApiTransport;
+  /** One read, in the process that may reach the connection's address (company-queries.ts). */
+  read(connection: ObservabilityConnection, tool: ObservabilityTool, input: object, signal: AbortSignal): Promise<ObservabilityResult>;
 }
-type Kind = ObservabilityConnection['kind'];
-type Of<K extends Kind> = Extract<ObservabilityConnection, { kind: K }>;
+/** What the agent may name in this connection: it asks with an unknown name when it does not know one. */
+function described(connection: ObservabilityConnection) {
+  const { name } = connection;
+  switch (connection.kind) {
+    case 'grafana': return { name, datasources: connection.datasources };
+    case 'elasticsearch': return { name, indices: connection.indices };
+    case 'jaeger': return { name, services: connection.services.length ? connection.services : 'любые' };
+  }
+}
 
 export function observabilityTools(source: ObservabilitySource) {
   const { tools, add } = toolCatalog(observabilityToolInputs);
-  async function use<K extends Kind>(ctx: ToolContext, name: string, kind: K, read: (connection: Of<K>, transport: ApiTransport) => Promise<object>) {
+  async function use(ctx: ToolContext, kind: ObservabilityConnection['kind'], tool: ObservabilityTool, args: { connection: string }) {
     ctx.check();
-    const connection = source.connections().find((item): item is Of<K> => item.name === name && item.kind === kind);
-    if (!connection) return { error: 'connection' };
-    try {
-      const result = await read(connection, source.transport(connection));
-      ctx.check();
-      return { connection: name, ...result };
-    } catch (error) {
-      if (error instanceof RetryLater) return { error: 'unavailable', retryAfterSeconds: error.seconds };
-      if (error instanceof RangeRefused) return { error: 'range' };
-      if (error instanceof ApiFailure) return { error: error.kind };
-      throw error;
-    }
+    const known = source.connections().filter(item => item.kind === kind);
+    const connection = known.find(item => item.name === args.connection);
+    if (!connection) return { error: 'connection', available: known.map(described) };
+    const result = await source.read(connection, tool, args, ctx.signal);
+    ctx.check();
+    if (!result.ok) return { ...result.failure, ...(result.failure.error === 'permissions' && { available: [described(connection)] }) };
+    return { connection: connection.name, ...observabilityToolOutputs[tool].parse(result.data) };
   }
-  add('metrics_dashboards', 'Дашборды Grafana компании или панели одного дашборда с их запросами', (args, ctx) =>
-    use(ctx, args.connection, 'grafana', (connection: GrafanaConnection, transport) => grafanaApi(connection, transport).dashboards(args)));
-  add('metrics_query', 'Запрос PromQL к источнику Prometheus в Grafana за интервал: ряды, пик и медиана', (args, ctx) =>
-    use(ctx, args.connection, 'grafana', (connection: GrafanaConnection, transport) => grafanaApi(connection, transport).query(args)));
-  add('logs_search', 'Поиск по логам в Elasticsearch за интервал, запрос в синтаксисе Lucene, новые сверху', (args, ctx) =>
-    use(ctx, args.connection, 'elasticsearch', (connection: ElasticsearchConnection, transport) => elasticsearchApi(connection, transport).search(args)));
-  add('traces_search', 'Поиск трасс Jaeger по сервису за интервал, можно только с ошибками', (args, ctx) =>
-    use(ctx, args.connection, 'jaeger', (connection: JaegerConnection, transport) => jaegerApi(connection, transport).search(args)));
-  add('trace_get', 'Трасса Jaeger по id: спаны, ошибки и их события', (args, ctx) =>
-    use(ctx, args.connection, 'jaeger', (connection: JaegerConnection, transport) => jaegerApi(connection, transport).get(args)));
+  add('metrics_dashboards', 'Дашборды Grafana компании или панели одного дашборда с их запросами', (args, ctx) => use(ctx, 'grafana', 'metrics_dashboards', args));
+  add('metrics_query', 'Запрос PromQL к источнику Prometheus в Grafana за интервал: ряды, пик и медиана', (args, ctx) => use(ctx, 'grafana', 'metrics_query', args));
+  add('logs_search', 'Поиск по логам в Elasticsearch за интервал, запрос в синтаксисе Lucene, новые сверху', (args, ctx) => use(ctx, 'elasticsearch', 'logs_search', args));
+  add('traces_search', 'Поиск трасс Jaeger по сервису за интервал, можно только с ошибками', (args, ctx) => use(ctx, 'jaeger', 'traces_search', args));
+  add('trace_get', 'Трасса Jaeger по id: спаны, ошибки и их события', (args, ctx) => use(ctx, 'jaeger', 'trace_get', args));
   return tools;
 }

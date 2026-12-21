@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { recordedObservability } from '@flow/integrations';
+import { readObservability, recordedObservability } from '@flow/integrations';
 import { defaultPolicy, toolAuthority, type ToolAudit } from '@flow/mcp';
 import { credentialLiteral, defaultObservabilityLimits, observabilityTool, type InternalTool, type ObservabilityConnection,
   type ToolPolicy, type ToolSubject } from '@flow/shared';
@@ -21,7 +21,7 @@ function gateway(subject: ToolSubject, policies = new Map<InternalTool, ToolPoli
   const recorded = recordedObservability();
   const audit: ToolAudit[] = [];
   const authority = toolAuthority({
-    operations: () => observabilityTools({ connections: () => connections, transport: () => recorded.transport }),
+    operations: () => observabilityTools({ connections: () => connections, read: (connection, tool, input) => readObservability(connection, recorded.transport, tool, input) }),
     policy: (_, name) => policies.get(name) ?? defaultPolicy(name), current: () => true,
     audit: item => audit.push(item), sensitive: credentialLiteral,
   });
@@ -75,11 +75,11 @@ describe('observability through the MCP gateway (S6-12)', () => {
   it('answers with a reason the agent can act on, and refuses what is outside the connection', async () => {
     const { call, sent } = gateway(step());
     expect(data(await call('logs_search', { connection: 'logs', index: 'audit*', query: 'x', from: '2026-12-18T06:00:00Z', to: '2026-12-18T07:00:00Z' })))
-      .toEqual({ error: 'permissions' });
+      .toEqual({ error: 'permissions', available: [{ name: 'logs', indices: ['logs-checkout*', 'logs-payments*'] }] });
     expect(data(await call('logs_search', { connection: 'logs', query: 'x', from: '2026-12-10T00:00:00Z', to: '2026-12-18T07:00:00Z' })))
       .toEqual({ error: 'range' });
     expect(data(await call('metrics_query', { connection: 'logs', datasource: 'prom-main', expr: 'up', from: '2026-12-18T06:00:00Z', to: '2026-12-18T07:00:00Z' })))
-      .toEqual({ error: 'connection' });
+      .toEqual({ error: 'connection', available: [{ name: 'grafana', datasources: ['prom-main'] }] });
     // Arguments outside the schema never reach a client.
     expect((await call('logs_search', { connection: 'logs', query: 'x', from: '2026-12-18T06:00:00Z', to: '2026-12-18T07:00:00Z', body: { script: 'ctx._source' } })).type).toBe('refused');
     expect((await call('logs_delete', { connection: 'logs' })).type).toBe('refused');

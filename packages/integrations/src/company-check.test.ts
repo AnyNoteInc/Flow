@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PollableConnection } from '@flow/shared';
+import { defaultObservabilityLimits, type ObservabilityConnection, type PollableConnection } from '@flow/shared';
 import { ApiFailure, type ApiRequest, type ApiResponse } from './company-api.js';
 import { checkConnection } from './company-check.js';
 import jiraServerInfo from './fixtures/company/jira-server-info.json' with { type: 'json' };
@@ -38,7 +38,7 @@ const jiraOk = [at('rest/api/2/serverInfo', json(200, jiraServerInfo)), at('rest
 const sentryOk = [at('api/0/', json(200, sentryRoot)), at('api/0/organizations/acme/', json(200, sentryOrganization)),
   at('api/0/organizations/acme/projects/', json(200, sentryProjects)), at('api/0/organizations/acme/issues/', json(200, sentryIssues))];
 const gitlabOk = [at('api/v4/version', json(200, gitlabVersion)), at('api/v4/projects/payments%2Fbilling', json(200, gitlabProject))];
-const check = async (connection: PollableConnection, ...routes: Route[]) => {
+const check = async (connection: PollableConnection | ObservabilityConnection, ...routes: Route[]) => {
   const { result, subject, name, checkedAt } = await checkConnection(connection, answer(...routes), now);
   expect({ name, checkedAt }).toEqual({ name: connection.name, checkedAt: '2026-12-20T07:05:00.000Z' });
   return subject ? [result, subject] : [result];
@@ -88,5 +88,41 @@ describe('connection check (S6-09)', () => {
     expect(await check(gitlab, at('api/v4/projects/payments%2Fbilling', json(200, reporter)), ...gitlabOk)).toEqual(['permissions', 'payments/billing']);
     expect(await check(gitlab, at('api/v4/projects/payments%2Fbilling', json(404, { message: '404 Project Not Found' })), ...gitlabOk))
       .toEqual(['permissions', 'payments/billing']);
+  });
+});
+
+describe('connections agents read (S6-17.6)', () => {
+  const limits = defaultObservabilityLimits;
+  const grafana: ObservabilityConnection = { kind: 'grafana', name: 'grafana', origin: 'https://grafana.example.invalid/', datasources: ['prom-main'], token: '${secret:g}', limits };
+  const logs: ObservabilityConnection = { kind: 'elasticsearch', name: 'logs', origin: 'https://logs.example.invalid/', indices: ['logs-checkout-*', 'logs-pay*'], limits,
+    auth: { scheme: 'apiKey', key: '${secret:l}' } };
+  const traces: ObservabilityConnection = { kind: 'jaeger', name: 'traces', origin: 'https://jaeger.example.invalid/', services: ['checkout'], limits };
+  const health = at('api/health', json(200, { database: 'ok', version: '11.4.0', commit: 'abc' })), search = at('api/search', json(200, []));
+  const source = (type: string) => at('api/datasources/uid/prom-main', json(200, { uid: 'prom-main', type }));
+  const found = (total: number) => json(200, { took: 1, _shards: { total }, hits: { total: { value: 0 }, hits: [] } });
+  const services = (data: string[]) => at('api/services', json(200, { data, total: data.length }));
+
+  it('passes when every data source, index and service is open', async () => {
+    expect(await check(grafana, health, search, source('prometheus'))).toEqual(['ok']);
+    expect(await check(logs, at('logs-checkout-%2A/_search', found(3)), at('logs-pay%2A/_search', found(1)))).toEqual(['ok']);
+    expect(await check(traces, services(['checkout', 'payments']))).toEqual(['ok']);
+    expect(await check({ ...traces, services: [] }, services([]))).toEqual(['ok']);
+  });
+  it('accepts a Grafana token of the Viewer role', async () => {
+    const closed = at('api/datasources/uid/prom-main', json(403, { message: 'Permissions needed: datasources:read' }));
+    const settings = (type: string) => at('api/frontend/settings', json(200, { datasources: { Prometheus: { uid: 'prom-main', type } } }));
+    expect(await check(grafana, health, search, closed, settings('prometheus'))).toEqual(['ok']);
+    expect(await check(grafana, health, search, closed, settings('postgres'))).toEqual(['incompatible', 'prom-main']);
+  });
+  it('names what to fix', async () => {
+    for (const [connection, path] of [[grafana, 'api/health'], [logs, 'logs-checkout-%2A/_search'], [traces, 'api/services']] as const) {
+      expect(await check(connection, at(path, portal)), connection.kind).toEqual(['address']);
+      expect(await check(connection, at(path, json(200, { status: 'up' }))), connection.kind).toEqual(['address']);
+    }
+    expect(await check(grafana, health, at('api/search', json(401, { message: 'Invalid API key' })))).toEqual(['credentials']);
+    expect(await check(grafana, health, search, source('postgres'))).toEqual(['incompatible', 'prom-main']);
+    expect(await check(logs, at('logs-checkout-%2A/_search', found(3)), at('logs-pay%2A/_search', json(403, { error: {} })))).toEqual(['permissions', 'logs-pay']);
+    expect(await check(logs, at('logs-checkout-%2A/_search', found(0)))).toEqual(['permissions', 'logs-checkout']);
+    expect(await check(traces, services(['payments']))).toEqual(['permissions', 'checkout']);
   });
 });

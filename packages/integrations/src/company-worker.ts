@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
-  companyCheckReply, companyWorkerRequest, companyWritten, connectorRequest, connectorResponse,
-  type CompanyWrite, type PollableConnection, type ServiceCheck, type SourceKind, type WriteFailure,
+  companyAnswer, companyCheckReply, companyQueryRequest, companyWorkerRequest, companyWritten, connectorRequest, connectorResponse,
+  type CompanyWrite, type ObservabilityConnection, type PollableConnection, type ServiceCheck, type SourceKind, type WriteFailure,
 } from '@flow/shared';
 import { RetryLater } from './batches.js';
 import { ApiFailure, type ApiTransport } from './company-api.js';
@@ -9,6 +9,7 @@ import { checkConnection } from './company-check.js';
 import { gitlabApi } from './company-gitlab.js';
 import { jiraApi } from './company-jira.js';
 import { companyHttp } from './company-http.js';
+import { readObservability } from './company-observability.js';
 import { companyReader, type CompanyReader } from './company-poll.js';
 import { endpointOf, guardNetwork } from './local-network.js';
 
@@ -16,9 +17,10 @@ export interface WorkerPort {
   postMessage(message: unknown): void;
   on(event: 'message', receive: (event: { data: unknown }) => void): void;
 }
+type Connected = PollableConnection | ObservabilityConnection;
 interface Options {
   /** Tests give their own transport; the process uses companyHttp to each connection's address. */
-  transport?: (connection: PollableConnection, authorization: () => Promise<string>) => ApiTransport;
+  transport?: (connection: Connected, authorization: () => Promise<string>) => ApiTransport;
   /** Tests run without the socket guard: it is process-wide. */
   guard?: boolean;
   /** The test profile reaches loopback servers only, whatever a connection names. */
@@ -63,14 +65,8 @@ async function write(message: CompanyWrite, connection: PollableConnection | und
   }
 }
 
-// S6-17.2: the connectors process outside the test profile. It reads the company's Sentry,
-// GitLab and Jira with the readers of S6-06 through the transport of S6-08, and writes an approved
-// change to GitLab and an approved comment to Jira (S6-17.4). Sockets open only to
-// the hosts and ports of the configured connections. The Authorization value comes from the core
-// for each request and is not kept here.
-export function companyWorker(port: WorkerPort, options: Options = {}) {
-  let connections: PollableConnection[] = [];
-  let readers = new Map<SourceKind, CompanyReader>();
+/** What every process of company systems shares: its only addresses, and the token asked for on each request. */
+function companyNetwork(port: WorkerPort, options: Options) {
   const allowed = new Set<string>();
   const secrets = new Map<string, (value?: string) => void>();
   const blocked = () => port.postMessage('network.blocked');
@@ -90,18 +86,38 @@ export function companyWorker(port: WorkerPort, options: Options = {}) {
       port.postMessage({ type: 'company.secret', id, name });
     });
   }
-  function transportOf(connection: PollableConnection) {
-    const ask = authorization(connection.name);
-    return options.transport ? options.transport(connection, ask) :
-      companyHttp({ origin: connection.origin, ...(connection.ca && { ca: connection.ca }), authorization: ask });
-  }
+  return {
+    release,
+    secret({ id, authorization: value }: { id: string; authorization?: string }) { secrets.get(id)?.(value); },
+    transportOf(connection: Connected): ApiTransport {
+      const ask = authorization(connection.name);
+      if (options.transport) return options.transport(connection, ask);
+      const { origin, ca } = connection, limits = 'limits' in connection ? connection.limits : undefined;
+      return companyHttp({ origin, ...(ca && { ca }), ...(!(connection.kind === 'jaeger' && !connection.token) && { authorization: ask }),
+        ...(limits && { timeoutMs: limits.timeoutSeconds * 1000, maxBytes: limits.maxBytes }) });
+    },
+    allow(next: readonly Connected[]) {
+      allowed.clear();
+      for (const connection of next) {
+        const { host, port: number } = endpointOf(connection.origin);
+        allowed.add(host + ':' + number);
+      }
+    },
+  };
+}
+
+// S6-17.2: the connectors process outside the test profile. It reads the company's Sentry,
+// GitLab and Jira with the readers of S6-06 through the transport of S6-08, and writes an approved
+// change to GitLab and an approved comment to Jira (S6-17.4). Sockets open only to
+// the hosts and ports of the configured connections. The Authorization value comes from the core
+// for each request and is not kept here.
+export function companyWorker(port: WorkerPort, options: Options = {}) {
+  let connections: PollableConnection[] = [];
+  let readers = new Map<SourceKind, CompanyReader>();
+  const network = companyNetwork(port, options), { transportOf } = network;
   function configure(next: PollableConnection[]) {
     connections = next;
-    allowed.clear();
-    for (const connection of next) {
-      const { host, port: number } = endpointOf(connection.origin);
-      allowed.add(host + ':' + number);
-    }
+    network.allow(next);
     readers = new Map(next.map(connection => [connection.kind, companyReader(connection, { transport: transportOf(connection) })]));
   }
 
@@ -110,7 +126,7 @@ export function companyWorker(port: WorkerPort, options: Options = {}) {
     if (parsed.success) {
       const message = parsed.data;
       if (message.type === 'company.config') return configure(message.connections);
-      if (message.type === 'company.secret') return secrets.get(message.id)?.(message.authorization);
+      if (message.type === 'company.secret') return network.secret(message);
       const connection = connections.find(item => item.name === message.name);
       if (message.type !== 'company.check') return void write(message, connection, transportOf).then(reply => port.postMessage(reply));
       const checked = connection ? checkConnection(connection, transportOf(connection)) : Promise.resolve(undefined);
@@ -129,5 +145,26 @@ export function companyWorker(port: WorkerPort, options: Options = {}) {
         : { type: 'error', id, reason: reasonOf(error) })),
     );
   });
-  return { close: () => { release(); } };
+  return { close: network.release };
+}
+
+/** S6-17.6: Grafana, Elasticsearch and Jaeger for agents. Only reads, apart from polling and approved writes. */
+export function companyQueryWorker(port: WorkerPort, options: Options = {}) {
+  let connections: ObservabilityConnection[] = [];
+  const network = companyNetwork(port, options);
+  port.on('message', ({ data }) => {
+    const parsed = companyQueryRequest.safeParse(data);
+    if (!parsed.success) return;
+    const message = parsed.data;
+    if (message.type === 'company.config') { connections = message.connections; return network.allow(connections); }
+    if (message.type === 'company.secret') return network.secret(message);
+    const connection = connections.find(item => item.name === message.name);
+    if (!connection) return;
+    const transport = network.transportOf(connection), { id } = message;
+    if (message.type === 'company.check') return void checkConnection(connection, transport)
+      .then(check => port.postMessage(companyCheckReply.parse({ type: 'company.checked', id, check })));
+    void readObservability(connection, transport, message.tool, message.input)
+      .then(result => port.postMessage(companyAnswer.parse({ type: 'company.answer', id, result })));
+  });
+  return { close: network.release };
 }

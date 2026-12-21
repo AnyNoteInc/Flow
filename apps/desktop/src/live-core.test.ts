@@ -7,9 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createConfigService } from '@flow/config';
 import { openStorage, type Storage } from '@flow/db';
 import type { N8nApi } from '@flow/engine';
-import { normalizeChange, normalizeIssue } from '@flow/integrations';
+import { normalizeChange, normalizeIssue, readObservability, recordedObservability } from '@flow/integrations';
 import { createRedactor, createSessionLogger } from '@flow/logging';
-import { companySummaryGraph, reviewPayload, type AccessSettings, type CompanyCommit, type CompanyMergeRequest, type RoutedEvent, type ServiceConnection, type SourceKind, type StepKind, type WorkflowTask } from '@flow/shared';
+import { companySummaryGraph, defaultObservabilityLimits, reviewPayload, type AccessSettings, type CompanyCommit, type CompanyMergeRequest, type RoutedEvent, type ServiceConnection, type SourceKind, type StepKind, type WorkflowTask } from '@flow/shared';
 import { localProject } from './access';
 import { authorizedStep } from './agent-scope';
 import { authorizeCompanyDelivery } from './company-delivery';
@@ -137,7 +137,9 @@ beforeEach(async () => {
     return { ...answer, outcome: 'fix' as const, report: 'Сумма начиналась без нуля.' };
   };
   core = await createProcesses(db, logs, vi.fn(), redactor, home, agent, quiet, quiet as never, quiet, () => undefined, vi.fn(), quiet, vi.fn(),
-    account as never, vi.fn(), memories, undefined, undefined, company);
+    account as never, vi.fn(), memories, undefined, undefined, company, undefined,
+    { connections: () => db.companyConnections.list().flatMap(({ connection }) => connection.kind === 'jaeger' ? [connection] : []),
+      read: async (connection, tool, input) => readObservability(connection, recordedObservability().transport, tool, input) });
   await core.engine.onReady(api as unknown as N8nApi);
 });
 afterEach(async () => {
@@ -422,6 +424,18 @@ it('lets an agent watch only what a saved connection reads', async () => {
   expect(await call('watch_create', watch, observer)).toMatchObject({ target: 'PAY-12', status: 'waiting', creator: 'agent' });
   accept(moved(3, 'Gotovo'));
   expect(notices().map(card => card.hit.target)).toEqual(['PAY-12']);
+});
+
+it('lets a chat read a company trace, and tells it the services of the connection', async () => {
+  const traceId = '4bf92f3577b34da6a3ce929d0e0e4736';
+  expect(await call('trace_get', { connection: 'traces', traceId }, chatting)).toEqual({ error: 'connection', available: [] });
+  db.companyConnections.save({ kind: 'jaeger', name: 'traces', origin: 'https://jaeger.corp.test/', services: ['checkout'], limits: defaultObservabilityLimits }, null);
+  expect(await call('trace_get', { connection: 'traces', traceId }, chatting)).toMatchObject({ connection: 'traces', traceId });
+  expect(companyFacts(db)).toContain('{"name":"traces","kind":"jaeger","services":["checkout"]}');
+  const { tools } = core.handlers['settings.access']!() as AccessSettings;
+  const effective = (role: string, name: string) => tools.find(item => item.role === role && item.name === name)!.effective;
+  expect(effective('chat', 'trace_get')).toBe('allow');
+  expect(effective('assistant', 'trace_get')).toBe('deny');
 });
 
 it('gives a running step its notes, without code when its thread is sealed', async () => {

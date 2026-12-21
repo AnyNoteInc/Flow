@@ -1,7 +1,8 @@
 import { visibleField } from './execution.ts';
 import { sourceKind, plainInstruction, projectName, referenceName } from './workflows.ts';
 import { z } from 'zod';
-import { pollableConnection, serviceCheck } from './services.ts';
+import { observabilityFailure, observabilityTool } from './observability.ts';
+import { observabilityConnection, pollableConnection, serviceCheck } from './services.ts';
 import { companyComment } from './issue-comments.ts';
 import { companyCommit, companyMergeRequest, gitRevision, mergeRequest } from './delivery.ts';
 
@@ -83,7 +84,7 @@ export const companyWorkerConfig = z.strictObject({
 export const companySecretRequest = z.strictObject({ type: z.literal('company.secret'), id: z.uuid(), name: referenceName });
 export const companySecretReply = z.strictObject({
   type: z.literal('company.secret'), id: z.uuid(),
-  authorization: z.string().regex(/^(?:Bearer|Basic) [A-Za-z0-9._~+/=-]{1,8192}$/).optional(),
+  authorization: z.string().regex(/^(?:Bearer|Basic|ApiKey) [A-Za-z0-9._~+/=-]{1,8192}$/).optional(),
 });
 export const companyCheckRequest = z.strictObject({ type: z.literal('company.check'), id: z.uuid(), name: referenceName });
 export const companyCheckReply = z.strictObject({ type: z.literal('company.checked'), id: z.uuid(), check: serviceCheck });
@@ -104,6 +105,16 @@ export const companyWritten = z.discriminatedUnion('type', [
 export type CompanyWrite = z.infer<typeof companyWrite>;
 export type WriteFailure = z.infer<typeof writeFailure>;
 export const companyWorkerRequest = z.discriminatedUnion('type', [companyWorkerConfig, companySecretReply, companyCheckRequest, ...companyWrite.options]);
+// S6-17.6: a process of its own reads Grafana, Elasticsearch and Jaeger for agents. It gets a tool's
+// checked arguments, builds the request itself and returns the bounded projection, never a raw answer.
+export const companyQueryConfig = z.strictObject({ type: z.literal('company.config'), connections: z.array(observabilityConnection).max(64) });
+export const companyQuery = z.strictObject({ type: z.literal('company.query'), id: z.uuid(), name: referenceName, tool: observabilityTool,
+  input: z.record(z.string(), z.unknown()) });
+export const companyAnswer = z.strictObject({ type: z.literal('company.answer'), id: z.uuid(),
+  result: z.discriminatedUnion('ok', [z.strictObject({ ok: z.literal(true), data: z.record(z.string(), z.unknown()) }),
+    z.strictObject({ ok: z.literal(false), failure: observabilityFailure })]) });
+export const companyQueryRequest = z.discriminatedUnion('type', [companyQueryConfig, companySecretReply, companyCheckRequest, companyQuery]);
+export type CompanyAnswer = z.infer<typeof companyAnswer>;
 export type CompanyWorkerConfig = z.infer<typeof companyWorkerConfig>;
 export type CompanySecretRequest = z.infer<typeof companySecretRequest>;
 export type CompanyCheckReply = z.infer<typeof companyCheckReply>;

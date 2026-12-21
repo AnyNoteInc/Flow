@@ -4,7 +4,7 @@ import {
   companyCheckReply, companySecretRequest, companyWorkerConfig, companyWrite, companyWritten, mergeRequest, connectionSecretRefs, connectorRequest, connectorResponse,
   pollableConnection, pollingIdentity, serviceCheck, sourceKind,
   type CompanyComment, type CompanyCommit, type CompanyMergeRequest, type CompanyWrite, type MergeRequest, type WriteFailure,
-  type PollableConnection, type RoutedEvent, type ServiceCheck, type ServiceConnection, type SourceKind, type SourcePage,
+  type ObservabilityConnection, type PollableConnection, type RoutedEvent, type ServiceCheck, type ServiceConnection, type SourceKind, type SourcePage,
 } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { SessionLogger } from '@flow/logging';
@@ -41,20 +41,20 @@ type Pending = { source: SourceKind; connection: PollableConnection; accept: (pa
 
 const kinds = new Set<string>(sourceKind.options);
 /** The Authorization value for one request; the token is read from the keychain each time. */
-export async function authorizationOf(connection: PollableConnection, vault: Pick<Vault, 'resolve'>) {
+export async function authorizationOf(connection: PollableConnection | ObservabilityConnection, vault: Pick<Vault, 'resolve'>) {
   const read = async (ref: string) => {
     const value = await vault.resolve(ref, new Set([ref.slice(9, -1)]));
     if (typeof value !== 'string' || !value || /\p{Cc}/u.test(value)) throw new Error('Invalid credential');
     return value;
   };
-  if (connection.kind === 'jira' && connection.auth.scheme === 'basic') {
+  if ('auth' in connection && connection.auth.scheme === 'basic') {
     if (connection.auth.user.includes(':')) throw new Error('Invalid user');
     return 'Basic ' + Buffer.from(connection.auth.user + ':' + await read(connection.auth.password), 'utf8').toString('base64');
   }
   const [ref] = Object.values(connectionSecretRefs(connection));
   const token = await read(ref!);
   if (!/^[A-Za-z0-9._~+/=-]{1,4096}$/.test(token)) throw new Error('Invalid token');
-  return 'Bearer ' + token;
+  return (connection.kind === 'elasticsearch' ? 'ApiKey ' : 'Bearer ') + token;
 }
 
 /** Git over HTTPS to the company GitLab (S6-17.3d1): the token as the password of a Basic header. */

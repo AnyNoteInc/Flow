@@ -1,8 +1,9 @@
 import { z } from 'zod';
-import { serviceCheck, type PollableConnection, type ServiceCheck } from '@flow/shared';
+import { serviceCheck, type ObservabilityConnection, type PollableConnection, type ServiceCheck } from '@flow/shared';
 import { RetryLater } from './batches.js';
 import { ApiFailure, call, type ApiRequest, type ApiTransport } from './company-api.js';
 import { gitlabApi } from './company-gitlab.js';
+import { sourceType } from './company-observability.js';
 
 // «Проверить подключение» (S6-09). Each check first makes sure the address answers as the system
 // it claims to be, then that the token is accepted, then that every listed project is open to it.
@@ -68,13 +69,45 @@ async function gitlab(connection: Extract<PollableConnection, { kind: 'gitlab' }
   for (const path of connection.projects) await project(path, () => api.project(path));
 }
 
-export async function checkConnection(connection: PollableConnection, transport: ApiTransport, now = Date.now()): Promise<ServiceCheck> {
+type Of<K extends ObservabilityConnection['kind']> = Extract<ObservabilityConnection, { kind: K }>;
+// S6-17.6: what the agents' tools need, and nothing more: every data source, index and service the connection names.
+async function grafana(connection: Of<'grafana'>, transport: ApiTransport) {
+  await identify(transport, { path: 'api/health', query: [] }, body => isObject(body) && 'database' in body);
+  await call(transport, { path: 'api/search', query: [['type', 'dash-db'], ['limit', '1']] });
+  for (const uid of connection.datasources) {
+    if (await project(uid, () => sourceType(transport, uid)) !== 'prometheus') throw new Stop('incompatible', uid);
+  }
+}
+async function elasticsearch(connection: Of<'elasticsearch'>, transport: ApiTransport) {
+  // A key that may only read its indices cannot ask for the cluster's name: an empty search answers for both.
+  for (const pattern of connection.indices) {
+    const subject = pattern.replace(/[._*-]+$/, '');
+    const response = await identify(transport, { path: pattern.replaceAll('*', '%2A') + '/_search', method: 'POST',
+      query: [['ignore_unavailable', 'true'], ['allow_no_indices', 'true']], body: { size: 0 } }, body => isObject(body) && 'hits' in body && '_shards' in body)
+      .catch(error => { throw error instanceof Stop && error.result === 'permissions' ? new Stop('permissions', subject) : error; });
+    // A pattern that matches nothing is a typo more often than an empty log.
+    const shards = z.looseObject({ _shards: z.looseObject({ total: z.number() }) }).safeParse(response.body);
+    if (!shards.success || !shards.data._shards.total) throw new Stop('permissions', subject);
+  }
+}
+async function jaeger(connection: Of<'jaeger'>, transport: ApiTransport) {
+  const response = await identify(transport, { path: 'api/services', query: [] }, body => isObject(body) && 'data' in body);
+  const known = z.looseObject({ data: z.array(z.string()).nullable() }).safeParse(response.body);
+  if (!known.success) throw new Stop('incompatible');
+  const missing = connection.services.find(service => !known.data.data?.includes(service));
+  if (missing) throw new Stop('permissions', missing.replaceAll(':', '-'));
+}
+
+export async function checkConnection(connection: PollableConnection | ObservabilityConnection, transport: ApiTransport, now = Date.now()): Promise<ServiceCheck> {
   const done = (result: Result, subject?: string) =>
     serviceCheck.parse({ name: connection.name, result, checkedAt: new Date(now).toISOString(), ...(subject && { subject }) });
   try {
     if (connection.kind === 'jira') await jira(connection, transport);
     else if (connection.kind === 'sentry') await sentry(connection, transport);
-    else await gitlab(connection, transport);
+    else if (connection.kind === 'gitlab') await gitlab(connection, transport);
+    else if (connection.kind === 'grafana') await grafana(connection, transport);
+    else if (connection.kind === 'elasticsearch') await elasticsearch(connection, transport);
+    else await jaeger(connection, transport);
     return done('ok');
   } catch (error) {
     if (error instanceof Stop) return done(error.result, error.subject);

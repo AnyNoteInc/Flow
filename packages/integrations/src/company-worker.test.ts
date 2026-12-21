@@ -6,13 +6,15 @@ import { createServer, type Server } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import { defaultObservabilityLimits, observabilityToolOutputs } from '@flow/shared';
 import type { ApiRequest } from './company-api.js';
 import { jiraCommentDigest } from './company-jira.js';
-import { companyWorker, type WorkerPort } from './company-worker.js';
+import { companyQueryWorker, companyWorker, type WorkerPort } from './company-worker.js';
+import { recordedObservability } from './observability-recording.js';
 
 const openssl = (() => { try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 let dir = '', ca = '', origin = '';
-let server: Server;
+let server: Server, holdMs = 0;
 const seen: Array<{ url?: string; authorization?: string }> = [];
 
 beforeAll(async () => {
@@ -26,6 +28,7 @@ beforeAll(async () => {
   ca = readFileSync(join(dir, 'ca.pem'), 'utf8');
   server = createServer({ key: readFileSync(join(dir, 'server.key')), cert: readFileSync(join(dir, 'server.pem')) }, (request, response) => {
     seen.push({ url: request.url, authorization: request.headers.authorization });
+    if (holdMs) return void setTimeout(() => response.destroy(), holdMs).unref();
     response.writeHead(200, { 'content-type': 'application/json', date: new Date(Date.UTC(2026, 11, 20, 9)).toUTCString() });
     response.end(request.url?.startsWith('/gitlab/api/v4/version') ? '{"version":"17.5.0"}' :
       request.url?.startsWith('/gitlab/api/v4/projects/') ? '{"id":7,"path_with_namespace":"payments/billing-api","default_branch":"main","archived":false,"permissions":{"project_access":{"access_level":30}}}' : '[]');
@@ -183,4 +186,51 @@ it('writes an approved change only to a project the GitLab connection names', as
   await expect(ask('company.mergeRequest', merge, 'other')).resolves.toMatchObject({ type: 'company.refused', reason: 'address' });
   expect(requests).toEqual([]);
   worker.close();
+});
+
+it('answers a question to Jaeger, Grafana or Elasticsearch with the projection of its tool and nothing else', async () => {
+  const { port, send, next, outbox } = pair();
+  const recorded = recordedObservability();
+  const worker = companyQueryWorker(port, { guard: false, transport: () => recorded.transport });
+  const limits = defaultObservabilityLimits;
+  send({ type: 'company.config', connections: [{ kind: 'jaeger', name: 'traces', origin: 'https://jaeger.company.test/', services: [], limits }] });
+  const query = (tool: string, input: object, name = 'traces') => { const id = randomUUID(); send({ type: 'company.query', id, name, tool, input }); return id; };
+  const id = query('trace_get', { connection: 'traces', traceId: '4bf92f3577b34da6a3ce929d0e0e4736' });
+  const answer = await next(typed('company.answer'));
+  expect(answer).toMatchObject({ id, result: { ok: true } });
+  observabilityToolOutputs.trace_get.parse((answer.result as { data: unknown }).data);
+  query('logs_search', { connection: 'traces', query: 'x', from: '2026-12-18T06:00:00Z', to: '2026-12-18T07:00:00Z' });
+  expect(await next(typed('company.answer'))).toMatchObject({ result: { ok: false, failure: { error: 'connection' } } });
+  query('trace_get', { connection: 'traces', traceId: '../../api/admin' });
+  expect(await next(typed('company.answer'))).toMatchObject({ result: { ok: false, failure: { error: 'incompatible' } } });
+  // Neither an unknown connection nor a write of the other process is served here.
+  query('trace_get', { connection: 'other', traceId: '4bf92f3577b34da6' }, 'other');
+  send({ type: 'company.comment', id: randomUUID(), name: 'traces', input: {} });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  expect(outbox).toEqual([]);
+  expect(recorded.sent).toHaveLength(1);
+  worker.close();
+});
+
+it.skipIf(!openssl)('sends no token to Jaeger without one, and keeps to the time and size of the connection', async () => {
+  const { port, send, next, answered } = pair();
+  const worker = companyQueryWorker(port);
+  const connect = (limits: object) => send({ type: 'company.config', connections: [{ kind: 'jaeger', name: 'traces', origin, ca, services: [],
+    limits: { ...defaultObservabilityLimits, ...limits } }] });
+  const ask = async () => {
+    send({ type: 'company.query', id: randomUUID(), name: 'traces', tool: 'trace_get', input: { connection: 'traces', traceId: 'a'.repeat(16) } });
+    return ((await next(typed('company.answer'))).result as { failure: object }).failure;
+  };
+  try {
+    seen.length = 0;
+    connect({});
+    expect(await ask()).toEqual({ error: 'incompatible' });
+    expect(seen).toEqual([{ url: '/gitlab/api/traces/' + 'a'.repeat(16), authorization: undefined }]);
+    expect(answered).toEqual([]);
+    connect({ timeoutSeconds: 1 });
+    holdMs = 3000;
+    const started = Date.now();
+    expect(await ask()).toEqual({ error: 'unreachable' });
+    expect(Date.now() - started).toBeLessThan(2500);
+  } finally { holdMs = 0; worker.close(); }
 });

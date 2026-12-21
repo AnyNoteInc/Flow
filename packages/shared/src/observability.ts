@@ -55,6 +55,19 @@ export const traceSpan = z.strictObject({
   spanId: z.string().regex(/^[0-9a-f]{16}$/), parentId: z.string().regex(/^[0-9a-f]{16}$/).optional(), service: text(100), operation: text(200),
   startedAt: stamp, durationMs: z.number().min(0), error: z.boolean(), tags: z.record(text(60), text(300)), events: z.array(text(500)).max(5),
 });
+export const observabilityToolOutputs = {
+  metrics_dashboards: z.union([z.strictObject({ items: z.array(dashboardItem).max(50) }), z.strictObject({ panels: z.array(dashboardPanel).max(50) })]),
+  metrics_query: z.strictObject({ series: z.array(metricSeries).max(20), truncated: z.boolean() }),
+  logs_search: z.strictObject({ total: z.int().min(0), items: z.array(logEntry).max(100), truncated: z.boolean() }),
+  traces_search: z.strictObject({ items: z.array(traceSummary).max(20) }),
+  trace_get: z.strictObject({ traceId, services: z.array(text(100)).max(1000), spans: z.array(traceSpan).max(200), truncated: z.boolean() }),
+};
+/** Why a read failed, short enough for the agent to act on. */
+export const observabilityFailure = z.strictObject({
+  error: z.enum(['connection', 'range', 'credentials', 'permissions', 'address', 'certificate', 'unreachable', 'unavailable', 'incompatible', 'conflict']),
+  retryAfterSeconds: z.int().min(1).max(3600).optional(),
+});
+export type ObservabilityFailure = z.infer<typeof observabilityFailure>;
 export type DashboardItem = z.infer<typeof dashboardItem>;
 export type DashboardPanel = z.infer<typeof dashboardPanel>;
 export type MetricSeries = z.infer<typeof metricSeries>;
