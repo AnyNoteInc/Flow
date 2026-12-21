@@ -57,17 +57,22 @@ jobs:
       - run: pnpm --filter @flow/engine run test:n8n
 
   desktop:
-    name: Приложение · ${{ matrix.os }}
+    name: Приложение · ${{ matrix.os }} · ${{ matrix.shard }}
     needs: checks
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
       FLOW_QA_ENGINE: '1'
+      FLOW_E2E_SHARD: ${{ matrix.shard }}
     strategy:
       fail-fast: false
       matrix:
         # Репозиторий закрытый, минуты macOS и Windows дороже обычных. Полный набор платформ — ручным запуском.
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["macos-15","windows-2025","ubuntu-24.04"]' || '["ubuntu-24.04"]') }}
+        os: [ubuntu-24.04]
+        shard: [1/3, 2/3, 3/3]
+        include: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && '[{"os":"macos-15","shard":"1/1"},{"os":"windows-2025","shard":"1/1"}]' || '[]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
@@ -83,10 +88,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build --filter=@flow/desktop...
       - run: pnpm --filter @flow/engine run fetch:n8n
-      - run: pnpm --filter @flow/desktop run test:nodes
+      - if: startsWith(matrix.shard, '1/')
+        run: pnpm --filter @flow/desktop run test:nodes
       - if: runner.os == 'macOS'
         run: pnpm --filter @flow/desktop run test:updates
       - if: runner.os != 'Linux'
         run: pnpm --filter @flow/desktop run e2e
+      # Ubuntu 24.04 закрывает обычным процессам пространства имён, на которых держится песочница Chromium.
+      # Тесты запускаются с песочницей, поэтому ограничение снимается на раннере, а не песочница в тестах.
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - if: runner.os == 'Linux'
         run: xvfb-run -a pnpm --filter @flow/desktop run e2e

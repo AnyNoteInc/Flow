@@ -122,7 +122,10 @@ if (qa) {
     testEnvironment.FLOW_E2E_ASAR = join(records[0].resources, 'app.asar');
     console.log('macOS QA · testing the verified replay ASAR in development Electron');
   }
-  await run(['--test', '--test-concurrency=1', 'e2e/*.mjs'], testEnvironment);
+  // CI splits the suite between computers: FLOW_E2E_SHARD=2/3 runs the second third of the files.
+  const shard = process.env.FLOW_E2E_SHARD;
+  if (shard && !/^[1-9]\/[1-9]$/.test(shard)) throw new Error('Invalid FLOW_E2E_SHARD');
+  await run(['--test', '--test-concurrency=1', ...shard ? ['--test-shard=' + shard] : [], 'e2e/*.mjs'], testEnvironment);
 } else if (!dir) {
   if (signed && windows) {
     const installers = outputs.filter(file => file.endsWith('.exe'));
