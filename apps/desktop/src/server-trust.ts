@@ -19,6 +19,8 @@ export interface Discovery {
 function declaration(input: ServerSource, integrity?: string) {
   const { name, value, origin } = input;
   const { flow } = value;
+  if ([flow?.token, ...('command' in value ? Object.values(value.env ?? {}) : [])].some(ref => ref?.startsWith('${secret:mcp.')))
+    throw new Error('Bound credential not supported');
   const options = {
     name, origin, requested: value.enabled_tools ?? null, disabled: value.disabled_tools ?? [],
     ask: flow?.ask ?? [], roles: flow?.agents ?? [], projects: origin.kind === 'repo' ? [origin.key] : flow?.projects ?? [], workflows: flow?.workflows ?? [],
@@ -78,7 +80,7 @@ export function serverTrust(home: string, db: Storage, owner: (generation?: numb
           ? row.origin.kind === 'repo' && row.origin.key === source.origin.key : row.origin.kind !== 'repo')).length !== 1) throw new Error('Duplicate server');
         const server = declaration(source, integrity);
         if (strings(server).some(value => redactor.containsSecret(secretRef.safeParse(value).success ? value.slice(9, -1) : value))) throw new Error('Unsafe fields');
-        const usable = demoEndpoint(server) &&
+        const usable = source.value.enabled !== false && !source.value.flow?.desktop_only && !source.value.flow?.header && demoEndpoint(server) &&
           [...(server.requested ?? []), ...server.disabled, ...server.ask].every(supportedTool);
         if (!usable) {
           // Never echo unknown argv, environment contents or addresses to a web view.

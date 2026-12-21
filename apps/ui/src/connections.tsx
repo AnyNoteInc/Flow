@@ -166,7 +166,7 @@ export function Connections({ channels,...props }: AccountControl & { channels?:
       <Computer {...props} />
     </div>
     {(props.account?.mode === 'replay' || props.account?.mode === 'live') && <ChannelSettings data={channels}/>}
-    <McpServers />
+    {props.account && <McpServers live={props.account.mode === 'live'} />}
     <details className="preference-note" onToggle={event => show(event.currentTarget.open)}>
       <summary>Наборы команды</summary>
       {open && <TeamSettings />}

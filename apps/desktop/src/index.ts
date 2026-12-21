@@ -3,6 +3,7 @@ import { activityService } from './activity';
 import { settingsTransfer } from './settings-transfer';
 import { externalTools, type ExternalTools } from './tool-access';
 import { serverPeer, trainingSecrets } from './server-peer';
+import { importedServers } from './imported-servers';
 import { serverTrust, type ServerTrust } from './server-trust';
 import { projectWorkspaces, type ProjectWorkspaces } from './project-workspaces';
 import { prepareWorkspace } from '@flow/engine';
@@ -217,6 +218,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     try { servers?.refresh(); } catch { logs.log('warn', 'mcp.refresh.failed', 'Не удалось обновить список серверов'); }
     processes?.configChanged();
     publish('config.changed', report);
+    if (!replay) publish('mcp.changed', null);
     logs.log(report.errors.length ? 'warn' : 'info', 'config.changed', 'Файлы настроек изменились', {
       data: { loaded: report.loaded.length, pending: report.pending.length, errors: report.errors.length },
     });
@@ -610,6 +612,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
       leave: connection => connection.kind === 'telegram' ? telegram.leave(connection) : Promise.resolve({ remote: true }) });
     const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...telegram.handlers,
+      ...(!replay && { 'mcp.imports': importedServers(home, agent.owner, redactor.containsSecret) }),
       'company.connections.check': (name: string) => {
         const connection = db.companyConnections.get(name)?.connection;
         return connection?.kind === 'exchange' || connection?.kind === 'telegram' ? channels[connection.kind].check(connection) :

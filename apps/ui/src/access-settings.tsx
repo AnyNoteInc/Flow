@@ -128,7 +128,7 @@ export function AccessPanel({ api, group, system }: SettingProps & { group: Sett
   switch (group) {
     case 'computerUse': return <Computer api={api} {...props} />
     case 'connectors': return <Connections {...props} />
-    case 'mcp': return <>{!live && <McpServers />}<Policies {...props} /></>
+    case 'mcp': return <><McpServers live={live} /><Policies {...props} /></>
     case 'permissions': return <>
       {!live && <ExternalPolicies />}
       <h3>Разрешённые источники</h3>

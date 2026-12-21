@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import type { ServerCard, ServerDecision, ServerDirectory } from '@flow/shared'
+import type { FlowApi, ServerCard, ServerDecision, ServerDirectory, ServerImports } from '@flow/shared'
 import { useOwnerGeneration } from './owner'
 import { serverRoles } from './setting-groups'
+import './settings.css'
 
 const statuses = { unknown: 'Нужен список', pending: 'Не подтверждён', approved: 'Подтверждён', revoked: 'Доступ отозван',
   unsupported: 'Недоступен в учебном профиле', offline: 'Шлюз недоступен' }
@@ -77,7 +78,65 @@ function ServerPanel({ generation }: { generation: number }) {
   </section>
 }
 
-export function McpServers() {
+type ImportSource = {
+  on(event: 'mcp.changed', refresh: () => void): () => void
+  mcp: Pick<FlowApi['mcp'], 'imports'>
+}
+
+export function observeImports(api: ImportSource, generation: number, publish: (result: ServerImports | 'error') => void) {
+  let latest = 0
+  function refresh() {
+    const request = ++latest
+    void api.mcp.imports({ generation }).then(
+      result => { if (request === latest) publish(result) },
+      () => { if (request === latest) publish('error') },
+    )
+  }
+  const stop = api.on('mcp.changed', refresh)
+  refresh()
+  return () => { latest++; stop() }
+}
+
+export function ImportedServers({ items, errors }: ServerImports) {
+  const enabled = items.filter(item => item.enabled)
+  const locked = enabled.filter(item => item.kind !== 'desktop' && item.secretRequired)
+  return <>
+    {items.length > 0 && <p role="status">Всего {items.length} · Включено в файлах {enabled.length} · Нужен секрет для {locked.length}</p>}
+    {errors.map((issue, i) => <p role="alert" key={issue.path + i}>
+      <code>{issue.path}</code> · строка {issue.line}. {issue.message}
+    </p>)}
+    {!items.length && !errors.length && <p className="preference-note">Нет импортированных серверов.</p>}
+    {items.length > 0 && <div className="settings-policies" role="list" aria-label="Серверы из Codex">
+      {items.map(item => <div key={item.path + ':' + item.name} className="preference-row" role="listitem">
+        <span title={item.path}>{item.name}
+          <small>{item.enabled ? 'Включён в файле' : 'Выключен в файле'} · <code>{item.target}</code></small>
+        </span>
+        <div><Chip>{!item.enabled ? 'Выключен' : item.kind === 'desktop' ? 'Только в приложении Codex' :
+          item.secretRequired ? 'Нужен секрет' : 'Настройки загружены'}</Chip></div>
+      </div>)}
+    </div>}
+  </>
+}
+
+function ImportPanel({ generation }: { generation: number }) {
+  const [result, set] = useState<ServerImports | 'error'>()
+  const [attempt, retry] = useState(0)
+  useEffect(() => {
+    if (window.flow) return observeImports(window.flow, generation, set)
+  }, [generation, attempt])
+  return <section className="repository-list" aria-label="MCP-серверы из Codex">
+    <h3>MCP-серверы из Codex</h3>
+    <p className="preference-caption">Здесь показаны настройки из <code>mcp/</code>. Импорт не запускает серверы,
+      не подключается к ним и не даёт прав агентам. В пилоте внешний шлюз работает только с учебными серверами.</p>
+    {!result ? <p role="status">Загружаем настройки серверов…</p> : result === 'error' ?
+      <p role="alert">Не удалось прочитать настройки серверов. <Button onClick={() => { set(undefined); retry(n => n + 1) }}>Повторить</Button></p> :
+      <ImportedServers {...result} />}
+  </section>
+}
+
+export function McpServers({ live }: { live: boolean }) {
   const generation = useOwnerGeneration()
-  return generation !== undefined ? <ServerPanel key={generation} generation={generation} /> : null
+  if (generation === undefined) return null
+  const Panel = live ? ImportPanel : ServerPanel
+  return <Panel key={generation} generation={generation} />
 }
