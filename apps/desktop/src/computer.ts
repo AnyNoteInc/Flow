@@ -49,6 +49,12 @@ export function monitorComputer(options: Options) {
     const next = inspect(options.account(), plugin);
     if (!closed && !isDeepStrictEqual(next, last)) {
       last = next;
+      if (!next.simulated && plugin) {
+        const { reason, mcpReady, accessibility, screenRecording } = next;
+        options.logs.log('info', 'computer.status', 'Состояние Computer Use изменилось', {
+          source: 'codex-host', data: { reason, mcpReady, accessibility, screenRecording },
+        });
+      }
       options.publish(next);
     }
     return next;

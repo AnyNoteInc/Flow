@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
 import {
-  sameRevision, type PublicationCard, type PublishInput, type WorkflowActor, type WorkflowRecord, type WorkflowTestReport,
+  dailyMailId, sameRevision, type PublicationCard, type PublishInput, type WorkflowActor, type WorkflowRecord, type WorkflowTestReport,
 } from '@flow/shared'
 import { Check, Inbox as InboxIcon } from './icons'
 import { workflowLink } from './routes'
@@ -44,7 +44,9 @@ export function PublicationRequest({ record, report, dirty }: {
       <InboxIcon size={18} />На согласование</Button>}
     {applied?.status === 'active' && <Button disabled={busy} onClick={() => void request('unpublish')}>Запросить снятие</Button>}
     {published && <Button variant="text" disabled={busy} onClick={() => void request('archive')}>Запросить архивацию</Button>}
-    {error && <p role="alert">Карточка не создана. Проверьте текущую версию и отчёт.</p>}
+    {error && <p role="alert">Карточка не создана. Проверьте текущую версию и отчёт.
+      {record.id === dailyMailId && <> Проверьте также <a href="#/connections">вход в ChatGPT</a> и
+        <a href="#/settings?group=computerUse"> разрешение на Computer Use</a>.</>}</p>}
   </section>
 }
 
@@ -88,7 +90,10 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
       </details>)}
     </div>
     {content.report && <TestReport value={content.report} fromMessage={content.trigger.kind === 'message'} />}
-    <p className="decision-hint">Только локальные тестовые данные. Права доступа не изменятся. Внешних отправок нет.</p>
+    <p className="decision-hint">{content.workflowId === dailyMailId
+      ? content.action === 'publish' ? 'Проверка использовала вымышленное письмо. После публикации Codex получит данные из видимых строк списка в Apple Mail.'
+        : 'Новые запуски прекратятся. Уже сохранённые сводки останутся в памяти процессов.'
+      : 'Только локальные тестовые данные. Права доступа не изменятся. Внешних отправок нет.'}</p>
     {error && <p role="alert">Не удалось сохранить решение. Обновите «Входящие».</p>}
     <footer>
       {pending && <>

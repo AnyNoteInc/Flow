@@ -32,7 +32,8 @@ export async function openBridge(perform: (request: NodeRequest, transport?: Abo
     res.once('close', () => { if (!res.writableFinished) transport.abort(); });
     if (res.destroyed) return;
     res.setHeader('content-type', 'application/json');
-    const pulse = request.kind === 'verify' ? setInterval(() => {
+    const screen = request.kind === 'verify' || (request.kind === 'agent' && request.nodeId === 'mail-summary' && !request.preview);
+    const pulse = screen ? setInterval(() => {
       if (!res.destroyed && !res.writableNeedDrain) res.write(' ');
     }, 25_000) : undefined;
     try {

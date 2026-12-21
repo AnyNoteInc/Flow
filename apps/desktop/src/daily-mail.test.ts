@@ -1,0 +1,285 @@
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { openStorage, type Storage } from '@flow/db';
+import { createRedactor } from '@flow/logging';
+import { createScreenLock } from '@flow/screen';
+import { dailyMailGraph, defaultPresets, type ComputerUseStatus } from '@flow/shared';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { dailyMail, mailWindow, type MailReader } from './daily-mail';
+import { processMemories } from './process-memory';
+import { publicationService, revisionOf } from './publication';
+import { scheduleRunner } from './schedules';
+import { dailyMailFixture } from './substitute';
+import { testedProfiles } from './summary';
+import { workflowCatalog } from './workflow-catalog';
+
+const graph = dailyMailGraph();
+const node = graph.nodes[0]!;
+const due = Date.parse('2026-12-20T06:00:00Z');
+const now = Date.parse('2026-12-21T07:15:39Z');
+const letter = { date: '2026-12-20 13:15', sender: 'Вера Летова', subject: 'Сверка PAY-123', summary: 'До пятницы проверить расчёты.' };
+const ready: ComputerUseStatus = {
+  platform: 'darwin', platformSupported: true, pluginInstalled: true, pluginEnabled: true, mcpReady: true,
+  screenRecording: true, accessibility: true, canInstall: false, simulated: false, reason: 'ready',
+};
+let home: string;
+let db: Storage;
+beforeEach(async () => {
+  home = mkdtempSync(join(tmpdir(), 'flow-daily-mail-run-'));
+  for (const dir of ['state', 'backups', 'workflows', 'memory/repos', 'memory/workflows', 'memory/agents'])
+    mkdirSync(join(home, dir), { recursive: true });
+  // Only the grant check needs live mode. No app-server, mail client, or external connector is started.
+  db = await openStorage(home, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
+});
+afterEach(() => { db.close(); rmSync(home, { recursive: true, force: true }); });
+
+function fixture(scheduled = true) {
+  const account = { owner: vi.fn(() => 'a'.repeat(64)), sessionId: vi.fn(() => 'session-1') };
+  const redactor = createRedactor();
+  const catalog = workflowCatalog(home, db.graphs, redactor);
+  const id = graph.id;
+  const version = revisionOf(catalog.save({ graph, expected: null }));
+  const presets = { ...defaultPresets, analyst: { ...defaultPresets.analyst, model: 'test-approved' } };
+  db.setSettings('codex', { presets });
+  db.graphs.recordTest({ id, version, testId: randomUUID(), ok: true, sent: 0, events: 1, channel: 'mail',
+    finishedAt: new Date().toISOString(), executionId: '1', steps: [node.id], summary: 'Учебная сводка',
+    fixture: dailyMailFixture, profiles: testedProfiles(graph, presets) });
+  const service = publicationService(catalog, {
+    checked: () => db.graphs.tested(id, version), validate: () => ({ ok: true, fixture: dailyMailFixture }),
+  }, db, vi.fn(), undefined, account.owner);
+  const request = db.publications.get(service.request({ id, version, action: 'publish' }).id);
+  function activate() {
+    const card = service.decide({ id: request.id, version: request.version, digest: request.digest, decision: 'approve' });
+    expect(card.status).toBe('approved');
+    catalog.files.write(graph, false, null);
+    db.graphs.apply(id, version, 'active');
+    db.publications.checkpoint(card.id, 'applied');
+    db.schedules.sync(card, due);
+  }
+  const { run } = db.runs.enqueue(id, { source: 'schedule', project: graph.project, title: graph.name,
+    key: scheduled ? 'schedule.' + request.id + '.' + due : 'unrelated', time: new Date(due).toISOString() }, 0, version);
+  const memories = processMemories(home, db, account, redactor, { query: vi.fn() }, vi.fn());
+  const warn = vi.fn();
+  const status = vi.fn(async () => ready);
+  const answer = { threadId: randomUUID(), complete: false, items: [letter] };
+  const read = vi.fn<MailReader>().mockResolvedValue(answer);
+  const withScreen = createScreenLock();
+  const mail = dailyMail({ db, catalog, account, memories, withScreen, status, read, warn, now: () => now });
+  return { service, activate, run, account, status, read, warn, mail, withScreen, answer, memories, version, signal: new AbortController().signal };
+}
+
+it('uses the missed slot after sleep, but never expands a manual request or accepts a future slot', () => {
+  const { run } = fixture();
+  const until = '2026-12-21T07:15:00.000Z';
+  expect(mailWindow(run, now)).toEqual({ since: '2026-12-19T06:00:00.000Z', until });
+  expect(mailWindow({ ...run, event: { ...run.event, source: 'manual' } }, now)).toEqual({ since: '2026-12-20T07:15:00.000Z', until });
+  expect(() => mailWindow(run, due - 1)).toThrow('Invalid mail deadline');
+});
+
+it('requires an active publication, original owner, matching version and an enabled schedule for scheduled events', () => {
+  const { activate, mail, run, account, version, read } = fixture();
+  expect(() => mail.forRun(run)).toThrow('Mail publication required');
+  activate();
+  expect(mail.permitted(run)).toBe(true);
+  expect(mail.permitted({ ...run, version: { ...version, revision: version.revision + 1 } })).toBe(false);
+  expect(mail.permitted({ ...run, event: { ...run.event, source: 'sentry' } })).toBe(false);
+  expect(mail.permitted({ ...run, event: { ...run.event, key: 'schedule.forged' } })).toBe(false);
+  account.owner.mockReturnValueOnce('b'.repeat(64));
+  expect(mail.permitted(run)).toBe(false);
+  const { workflowId, activation, control } = db.schedules.get(graph.id)!;
+  db.schedules.control({ workflowId, activation, control, enabled: false }, null);
+  expect(mail.permitted(run)).toBe(false);
+  const manual = { ...run, event: { ...run.event, source: 'manual' as const } };
+  expect(mail.permitted(manual)).toBe(true);
+  db.graphs.apply(graph.id, version, 'inactive');
+  expect(mail.permitted(manual)).toBe(false);
+  expect(read).not.toHaveBeenCalled();
+});
+
+function scheduledFixture(alreadyDelivered = false) {
+  const context = fixture(alreadyDelivered);
+  const { activate, mail } = context;
+  activate();
+  const receipt = db.publications.latest(graph.id)!.card;
+  const enqueue = vi.fn<Parameters<typeof scheduleRunner>[0]['deploy']['enqueue']>((id, version, event, priority, origin) =>
+    db.runs.enqueue(id, event!, priority, version, origin));
+  const clock = scheduleRunner({ db, changed: vi.fn(), failed: vi.fn(), now: () => now, mailReady: mail.scheduleReady,
+    deploy: { state: () => mail.ready(receipt) ? 'ready' : 'blocked', enqueue } });
+  return { ...context, clock, enqueue };
+}
+const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+
+it('retains the overdue slot until the approving ChatGPT session is ready', async () => {
+  const { clock, account, enqueue, status } = scheduledFixture();
+  try {
+    account.sessionId.mockReturnValue('');
+    clock.connect();
+    expect(db.schedules.get(graph.id)?.nextAt).toBe(due);
+    account.sessionId.mockReturnValue('session-2');
+    account.owner.mockReturnValue('b'.repeat(64));
+    clock.tick();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(status).not.toHaveBeenCalled();
+    expect(db.schedules.get(graph.id)?.nextAt).toBe(due);
+    account.owner.mockReturnValue('a'.repeat(64));
+    clock.tick();
+    clock.tick();
+    await settle();
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(db.schedules.get(graph.id)!.nextAt).toBeGreaterThan(now);
+  } finally { clock.close(); }
+});
+
+it('waits for Computer Use without consuming a deadline and delivers the original event once', async () => {
+  const { clock, enqueue, status, read } = scheduledFixture();
+  status.mockResolvedValueOnce({ ...ready, reason: 'serverDisabled', mcpReady: false })
+    .mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ ...ready, reason: 'server', mcpReady: false })
+    .mockResolvedValueOnce({ ...ready, reason: 'permissions', accessibility: false });
+  try {
+    clock.connect();
+    for (let i = 1; i <= 4; i++) {
+      clock.tick();
+      await settle();
+      expect(status).toHaveBeenCalledTimes(i);
+      expect(enqueue).not.toHaveBeenCalled();
+      expect(db.schedules.get(graph.id)?.nextAt).toBe(due);
+      clock.tick();
+    }
+    await settle();
+    clock.tick();
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue.mock.calls[0]![2]).toMatchObject({ source: 'schedule', time: new Date(due).toISOString() });
+    expect(db.schedules.get(graph.id)!.nextAt).toBeGreaterThan(now);
+    expect(read).not.toHaveBeenCalled();
+  } finally { clock.close(); }
+});
+
+it.each(['pause', 'session', 'owner', 'sleep', 'disconnect', 'close'])('ignores a late Computer Use check after %s', async change => {
+  const { clock, enqueue, status, account, read } = scheduledFixture();
+  let finish!: (state: ComputerUseStatus) => void;
+  status.mockReturnValueOnce(new Promise<ComputerUseStatus>(resolve => { finish = resolve; }));
+  try {
+    clock.connect();
+    expect(status).toHaveBeenCalledOnce();
+    const { activation, control } = db.schedules.get(graph.id)!;
+    if (change === 'pause') clock.control({ workflowId: graph.id, activation, control, enabled: false });
+    if (change === 'session') account.sessionId.mockReturnValue('session-2');
+    if (change === 'owner') account.owner.mockReturnValue('b'.repeat(64));
+    if (change === 'sleep') clock.suspend();
+    if (change === 'disconnect') clock.disconnect();
+    if (change === 'close') clock.close();
+    finish(ready);
+    await settle();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(db.schedules.get(graph.id)?.nextAt).toBe(change === 'pause' ? null : due);
+  } finally { clock.close(); }
+});
+
+it('advances an already delivered deadline without probing or reading again', () => {
+  const { clock, enqueue, status, read } = scheduledFixture(true);
+  try {
+    clock.connect();
+    expect(db.schedules.get(graph.id)!.nextAt).toBeGreaterThan(now);
+    expect(status).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+  } finally { clock.close(); }
+});
+
+it('rechecks the session after acquiring the shared screen lock', async () => {
+  const { activate, mail, run, account, status, read, withScreen, signal } = fixture();
+  activate();
+  const step = mail.forRun(run);
+  const busy = withScreen(signal, async () => { account.sessionId.mockReturnValue('session-2'); });
+  const result = step.apply(node, signal);
+  await busy;
+  await expect(result).rejects.toThrow('Mail access revoked');
+  expect(status).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('rechecks application permissions after awaiting Computer Use status', async () => {
+  const { activate, mail, run, status, signal, read } = fixture();
+  activate();
+  status.mockImplementationOnce(async () => {
+    db.access.change({ kind: 'application', epoch: db.access.epoch(), enabled: false },
+      { id: 'example', branch: 'main', remote: 'https://example.invalid' });
+    return ready;
+  });
+  await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Mail access revoked');
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('discards the returned summary if access was withdrawn while reading', async () => {
+  const { activate, mail, run, read, memories, signal, answer, version } = fixture();
+  activate();
+  read.mockImplementationOnce(async (_task, _signal, authorized) => {
+    expect(authorized()).toBe(true);
+    db.graphs.apply(graph.id, version, 'inactive');
+    expect(authorized()).toBe(false);
+    return answer;
+  });
+  await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Mail access revoked');
+  expect(memories.session().cards()).toEqual([]);
+});
+
+it.each<Partial<ComputerUseStatus>>([
+  { reason: 'server', mcpReady: false }, { reason: 'serverDisabled', mcpReady: false }, { reason: 'permissions', accessibility: false },
+  { simulated: true }, { platform: 'win32' },
+])('does not request a mailbox when Computer Use is unavailable or simulated (%j)', async state => {
+  const { activate, mail, run, read, status, warn, signal } = fixture();
+  activate();
+  status.mockResolvedValueOnce({ ...ready, ...state });
+  await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Mail unavailable');
+  expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('Computer Use'));
+  if (state.reason === 'server') expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('сервер MCP'));
+  if (state.reason === 'serverDisabled') expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('выключен'));
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('blocks execution if the selected model differs from the publication', async () => {
+  const { service, activate, mail, run, read, signal, version } = fixture();
+  activate();
+  const step = mail.forRun(run);
+  db.setSettings('codex', { presets: defaultPresets });
+  expect(mail.permitted(run)).toBe(false);
+  await expect(step.apply(node, signal)).rejects.toThrow('Mail access revoked');
+  expect(read).not.toHaveBeenCalled();
+  const id = graph.id;
+  const previous = db.graphs.tested(id, version)!;
+  db.graphs.recordTest({ ...previous, testId: randomUUID(), profiles: testedProfiles(graph, defaultPresets) });
+  expect(service.request({ id, version, action: 'publish' }).id).toBeTruthy();
+});
+
+it('does not present an unreadable mailbox as an empty inbox', async () => {
+  const { activate, mail, run, read, signal, answer, warn, memories } = fixture();
+  activate();
+  read.mockResolvedValueOnce({ ...answer, items: [] });
+  const step = mail.forRun(run);
+  await expect(step.apply(node, signal)).rejects.toThrow('Mail not read');
+  expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('В Apple Mail выберите «Входящие» в разделе Exchange'));
+  expect(() => step.result()).toThrow('Missing mail result');
+  expect(memories.session().cards()).toEqual([]);
+});
+
+it('uses the approved model and keeps mail contents in a pending memory card only', async () => {
+  const { activate, mail, run, read, warn, signal, answer, memories } = fixture();
+  activate();
+  const step = mail.forRun(run);
+  expect(() => step.result()).toThrow('Missing mail result');
+  const report = await step.apply(node, signal);
+  expect(read.mock.calls[0]![0]).toMatchObject({ runId: run.id, model: 'test-approved', ...mailWindow(run, now) });
+  expect(report).toEqual({ threadId: answer.threadId, model: 'test-approved',
+    summary: 'Обработана часть писем. Прочитанных писем за период — 1. Новых сводок во «Входящих» — 1.' });
+  expect(warn).not.toHaveBeenCalled();
+  expect(step.result()).toEqual({ sent: 0 });
+  expect(memories.session().cards()).toMatchObject([{ status: 'pending', proposal: {
+    source: { kind: 'run', id: run.id }, text: expect.stringContaining(letter.summary),
+  } }]);
+  await expect(step.apply(node, signal)).rejects.toThrow('Unexpected mail step');
+  expect(read).toHaveBeenCalledTimes(1);
+});

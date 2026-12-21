@@ -5,7 +5,7 @@ import {
 } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
-  sameRevision, teamProtocolVersion, teamPublicationResult, type AppliedVersion, type GraphRevision, type ProcessEvent, type PublicationCard,
+  dailyMailId, sameRevision, teamProtocolVersion, teamPublicationResult, type AppliedVersion, type GraphRevision, type ProcessEvent, type PublicationCard,
   type TeamPublication, type TeamPublicationResult, type WorkflowDocument, type WorkflowDeployment, type WorkflowSummary,
 } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
@@ -34,7 +34,8 @@ export function memorySwitch(before: Pick<WorkflowDocument, 'memory'> | undefine
 
 export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'validate' | 'checked'>,
   queue: Pick<RunQueue, 'attach' | 'detach' | 'enqueue'>, notify: (item: WorkflowSummary, state: WorkflowDeployment) => void,
-  grant?:(graph:WorkflowDocument)=>string, team?: () => TeamPublisher | undefined) {
+  grant?:(graph:WorkflowDocument)=>string, team?: () => TeamPublisher | undefined,
+  mailReady?: (card: PublicationCard) => boolean) {
   const registry = db.publications;
   const uncertain = new Map<string, InstalledWorkflow>();
   const connections = new Map<string, InstalledWorkflow>();
@@ -226,6 +227,7 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
       if (installed) {
         installed.canStart = () => {
           try {
+            if (id === dailyMailId && !mailReady?.(card)) return false;
             const current = check(client, card);
             return current.completed && current.indexed && current.desired && current.goal.status === 'active';
           } catch { return false; }
@@ -268,6 +270,10 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
         latest?.stage !== 'applied' || latest.card.content.action !== 'publish' ||
         !sameRevision(latest.card.content.version, version)) throw new Error('Workflow unavailable');
     const graph = record.published.graph;
+    // Only the scheduler can supply an event for Apple Mail. A person starting
+    // the published version directly supplies no input. Reject tools and rules.
+    if (id === dailyMailId && input && (input.source !== 'schedule' || !origin?.canStart || origin.retryOf ||
+        input.key !== 'schedule.' + latest.card.id + '.' + Date.parse(input.time))) throw new Error('Unexpected mail trigger');
     if (graph.trigger.kind === 'message' && (!origin?.sourceEventId || !origin.canStart ||
         input?.source !== graph.trigger.source || input.externalId !== origin.sourceEventId)) throw new Error('Source event required');
     if (input && input.project !== graph.project) throw new Error('Wrong scope');

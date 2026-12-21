@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Card, Chip, Field } from '@flow/design-system'
-import { communicationGraph, companySummaryGraph, type MessageArea, type MessageTrigger,summaryGraph, type WorkflowSummary } from '@flow/shared'
+import { communicationGraph, companySummaryGraph, dailyMailGraph, dailyMailId, type MessageArea, type MessageTrigger,summaryGraph, type WorkflowSummary } from '@flow/shared'
 import { ArrowRight, Science, Spline } from './icons'
 import { MailTemplate } from './mail-review'
 import { Rules } from './rules'
@@ -35,11 +35,16 @@ export function WorkflowShelf({ live = false }: { live?: boolean }) {
     return () => { ++sequence; stop() }
   }, [attempt])
 
-  async function create(area?:MessageTrigger) {
+  async function create(area?: MessageTrigger | 'apple-mail') {
     if (!window.flow) return
     setCreating(true)
     try {
       const ids = new Set((await window.flow.workflows.list()).map(row => row.id))
+      if (area === 'apple-mail') {
+        if (!ids.has(dailyMailId)) await window.flow.workflows.saveDraft({ graph: dailyMailGraph(), expected: null })
+        window.location.hash = workflowLink(dailyMailId)
+        return
+      }
       const base = area ? 'request-date-'+area.source : 'morning-digest'
       let id = base
       for (let index = 2; ids.has(id); index++) id = base + '-' + index
@@ -58,6 +63,8 @@ export function WorkflowShelf({ live = false }: { live?: boolean }) {
       <div><h2>Мои процессы</h2><p>Настройте шаги и проверьте результат перед запуском.</p></div>
       <div className="workflow-actions">
         <Button aria-expanded={rules} onClick={() => toggleRules(!rules)}>Правила событий</Button>
+        {live && navigator.platform.startsWith('Mac') && !items.some(item => item.id === dailyMailId) &&
+          <Button variant="tonal" disabled={creating} onClick={() => void create('apple-mail')}>Добавить сводку почты</Button>}
         <Button variant="primary" onClick={() => void create()} disabled={creating}>
         <Science size={20} />{creating ? 'Создаём…' : 'Создать сводку'}</Button>
       </div>
@@ -84,14 +91,15 @@ export function WorkflowShelf({ live = false }: { live?: boolean }) {
       {waiting && <p>После доставки ждём ответа в исходной беседе. Если срок истечёт, предложим напоминание. Оно останется черновиком до вашего решения.</p>}
     </details>}
     {missing && <p role="alert">Добавьте подключение Sentry с проектом в <a href="#/settings?group=connectors">Настройках</a>, чтобы создать сводку.</p>}
-    {rules && <Rules workflows={items} live={live} />}
+    {rules && <Rules workflows={items.filter(item => item.id !== dailyMailId)} live={live} />}
     {failed && <p role="alert">Не удалось обновить каталог. <Button onClick={() => setAttempt(a => a + 1)}>Повторить</Button></p>}
     <div className="workflow-cards">
       {items.map(item => <Card key={item.id}>
         <a href={workflowLink(item.id)} aria-label={'Открыть схему «' + item.name + '»' +
           (items.some(other => other.id !== item.id && other.name === item.name) ? ' · ' + item.id : '')}>
           <span className="workflow-symbol"><Spline size={24} /></span>
-          <span><strong>{item.name}</strong><small>{item.id === 'sentry-fix' ? live ? 'Встроенный процесс' : 'PAY-241 · Шаблон' : item.id}</small></span>
+          <span><strong>{item.name}</strong><small>{item.id === dailyMailId ? 'Apple Mail · 09:00 МСК' :
+            item.id === 'sentry-fix' ? live ? 'Встроенный процесс' : 'PAY-241 · Шаблон' : item.id}</small></span>
           <Chip>{item.state === 'invalid' ? 'Проверить файл' :
             item.state === 'unavailable' ? 'Недоступен' : item.state === 'loading' ? 'Загрузка…' :
             item.draft ? item.state === 'active' ? 'Активен · Правки' : 'Черновик' :

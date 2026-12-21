@@ -3,6 +3,7 @@ import { codeEnvironment, codeFiles, codeProfile, threadSkills, questionProject,
 import { instructionPresets, questionAnswer, sampleQuestion, watchVerdict } from '@flow/shared';
 import { playTools, type RecordedTurn } from './recorded-tools.js';
 import { createScreenReplay } from './screen.js';
+import { mailPreviews, mailSummary } from './computer-mail.js';
 import { chatInstructions } from './tool-chat.js';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -10,7 +11,7 @@ import { z } from 'zod';
 import { createRedactor } from '@flow/logging';
 import { CodexError, CodexSession, memoryLabel, replayTransport, type Account, type RecordedCalls, type Transport } from '@flow/codex-client';
 import { plainText, requestedModel, withoutCode, type ProcessMemoryAccount, type WatchCheck, type ThreadScope } from '@flow/shared';
-import { computerCheckAnswer, type ComputerCheckTask } from '@flow/shared';
+import { computerCheckAnswer, type ComputerCheckTask, type ComputerMailTask } from '@flow/shared';
 import { reviewPayload, hostMessage, hostRequest, smokePrompt, workflowAnswer, graphAgentAnswer, type GraphAgentTask, type ToolLease, type WorkflowTestTarget, type ComputerPluginName, type HostMessage, type HostRequest, type WorkflowTask } from '@flow/shared';
 
 export interface HostOptions {
@@ -63,6 +64,9 @@ function visible(status: Account) {
 export function createHost(options: HostOptions) {
   let connection: Promise<CodexSession> | undefined;
   const workflows = new Map<string, CodexSession>();
+  let mailReader: CodexSession | undefined;
+  type MailDecision = Extract<HostRequest, { method: 'mailChecked' }>;
+  let mailCheck: ((decision?: MailDecision) => void) | undefined;
   let closing = false;
   let retry: NodeJS.Timeout | undefined;
   let failures = 0;
@@ -119,11 +123,14 @@ export function createHost(options: HostOptions) {
         turnTimeout: options.workflowFixture ? 190_000 : undefined,
         smoke: options.smoke, cwd: options.cwd, home: options.home, version: options.version,
         onAccount: status => {
+          if (connection === pending) { mailCheck?.(); void mailReader?.close(); }
           if (status.reset) dropToolChats();
           if (!closing && connection === pending) send({ type: 'account', ...visible(status), session: session.accountRevision });
         },
         onExit() {
           if (closing || connection !== pending) return;
+          mailCheck?.();
+          void mailReader?.close();
           connection = undefined;
           void pending.then(client => client.close()).catch(() => {});
           send({ type: 'fault', code: 'offline' });
@@ -382,6 +389,89 @@ export function createHost(options: HostOptions) {
     }
   }
 
+  // Only the main process knows the values in the vault. Approval is bound to the exact
+  // pending job and a fresh nonce, and applies to one immutable turn input.
+  function checkMailInput(id: string, task: ComputerMailTask, session: string, owner: string,
+    rows: ReturnType<typeof mailSummary>['rows']) {
+    if (mailCheck || closing) throw new CodexError('unauthorized');
+    const { runId, threadId } = task;
+    const nonce = randomUUID();
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => finish(), 5000);
+      function finish(reply?: MailDecision) {
+        clearTimeout(timer);
+        mailCheck = undefined;
+        if (!closing && reply?.allowed && reply.id === id && reply.nonce === nonce && reply.session === session &&
+            reply.threadId === threadId && reply.runId === runId) resolve();
+        else reject(new CodexError('unauthorized'));
+      }
+      mailCheck = finish;
+      try { send({ type: 'checkMail', id, nonce, session, threadId, runId, owner, rows }); }
+      catch { finish(); }
+    });
+  }
+
+  // S6-18. The first app-server receives one fixed Apple Mail state request and no model turn.
+  // Shut it down before asking a separate, plugin-free session to summarize sanitized previews.
+  async function computerMail(id: string, task: ComputerMailTask, session: string) {
+    const main = connection;
+    const live = options.live;
+    if (!main || !live || options.workflowFixture || closing || options.smoke || changingAuth || changingPlugin ||
+        restricted || mailReader || workflows.has(task.threadId) || !options.verifyComputer?.()) throw new CodexError('unauthorized');
+    const cwd = sealedFolder(task.threadId);
+    const open = (sealed: boolean) => {
+      const client = new CodexSession(live(sealed, false), {
+        cwd, home: options.home, version: options.version, turnTimeout: 300_000,
+        onAccount: () => { void client.close(); },
+      });
+      mailReader = client;
+      workflows.set(task.threadId, client);
+      return client;
+    };
+    let active: CodexSession | undefined;
+    try {
+      active = open(false);
+      const chat = await main;
+      let revision = active.accountRevision;
+      async function guard() {
+        if (!active || closing || main !== connection || workflows.get(task.threadId) !== active) throw new CodexError('interrupted');
+        const [owner, current] = await Promise.all([chat.account(), active.account()]);
+        if (closing || main !== connection || session !== chat.accountRevision || revision !== active.accountRevision ||
+            workflows.get(task.threadId) !== active || !owner.owner || owner.method !== 'chatgpt' ||
+            !owner.identity || owner.identity !== current.identity) throw new CodexError('unauthorized');
+        return owner.owner;
+      }
+      await active.initialize();
+      await guard();
+      const view = await active.appleMailView(async () => { await guard(); });
+      await guard();
+      await active.close();
+      if (closing || workflows.get(task.threadId) !== active || main !== connection || session !== chat.accountRevision)
+        throw new CodexError('interrupted');
+      const items = mailPreviews(task, view.text);
+      if (!items.length) return { threadId: view.threadId, complete: false, items: [] };
+      const summary = mailSummary(items, task.model);
+      active = open(true);
+      revision = active.accountRevision;
+      await active.initialize();
+      await guard();
+      const { threadId, answer } = await active.workflow(task.threadId, cwd, JSON.stringify(summary.rows),
+        { ...summary.profile, instructionRoot: options.home }, async thread => {
+          await active!.assertNoTools(thread);
+          const owner = await guard();
+          await checkMailInput(id, task, session, owner, summary.rows);
+          if (closing || main !== connection || session !== chat.accountRevision || revision !== active?.accountRevision ||
+              workflows.get(task.threadId) !== active) throw new CodexError('interrupted');
+        });
+      await guard();
+      return summary.result(threadId, answer);
+    } finally {
+      if (active && workflows.get(task.threadId) === active) workflows.delete(task.threadId);
+      try { await active?.close(); }
+      finally { mailReader = undefined; rmSync(cwd, { recursive: true, force: true }); }
+    }
+  }
+
   // S6-17.3e3: does a comment from a company system mean what the person waits for. A sealed thread: an empty
   // folder, no tools, no memory, and code in the comment is left out because its repository is unknown here.
   async function liveWatchCheck(thread: string, input: WatchCheck) {
@@ -564,6 +654,7 @@ export function createHost(options: HostOptions) {
 
   async function close() {
     closing = true;
+    mailCheck?.();
     await dropToolChats();
     for (const complete of bindings.values()) complete();
     grants.clear();
@@ -585,6 +676,10 @@ export function createHost(options: HostOptions) {
     const { id } = request;
     let releaseAuth: (() => void) | undefined;
     try {
+      if (request.method === 'mailChecked') {
+        mailCheck?.(request);
+        return;
+      }
       if (request.method === 'grantTools') {
         const lease = request.lease;
         bindings.get(id)?.(lease?.threadId === request.threadId ? lease : undefined);
@@ -618,12 +713,14 @@ export function createHost(options: HostOptions) {
         }
       }
       if (request.method === 'computerCheck') return send({ id, type: 'computerCheck', answer: await computerCheck(request.task) });
+      if (request.method === 'computerMail') return send({ id, type: 'computerMail', answer: await computerMail(id, request.task, request.session) });
       if (request.method === 'workflow') {
         const answer = await workflow(request.task);
         return send({ id, type: 'workflow', answer });
       }
       if (request.method === 'cancel' && workflows.has(request.threadId)) {
         const active = workflows.get(request.threadId)!;
+        if (active === mailReader) mailCheck?.();
         workflows.delete(request.threadId);
         await active.close();
         return send({ id, type: 'ok' });
@@ -652,6 +749,7 @@ export function createHost(options: HostOptions) {
         await changingAuth;
       }
       if (request.method === 'computerInstall' || request.method === 'computerReload') {
+        if (mailReader) throw new CodexError('busy');
         return send({ id, type: 'computer', plugin: await changePlugin(request.method) });
       }
       if (changingPlugin) throw new CodexError('busy');
@@ -659,6 +757,7 @@ export function createHost(options: HostOptions) {
       // the mutation lock until the underlying account RPC actually ends.
       if (request.method === 'login' || request.method === 'logout') {
         changingAuth = new Promise<void>(done => { releaseAuth = done; });
+        if (mailReader) { mailCheck?.(); await mailReader.close(); }
       }
       const client = await connect();
       switch (request.method) {

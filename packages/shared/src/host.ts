@@ -10,7 +10,8 @@ import { questionAnswer } from './conversations.js';
 import { toolLease } from './tools.js';
 import { digest, workflowLinks, workflowTestTarget, plainInstruction, referenceName } from './workflows.js';
 import { computerPlugin } from './computer.js';
-import { credentialLiteral } from './sensitive.js';
+import { credentialLiteral, decodeEscapes } from './sensitive.js';
+import { withoutCode } from './codex-scope.js';
 import { z } from 'zod';
 
 // Private messages over Electron's utilityProcess port. Never exposed by preload.
@@ -92,10 +93,47 @@ export const computerCheckTask = z.strictObject({
 export type ComputerCheckTask = z.infer<typeof computerCheckTask>;
 export const computerCheckAnswer = z.strictObject({ threadId: z.uuid(), passed: z.boolean(), report: z.string().min(1).max(240) });
 export type ComputerCheckAnswer = z.infer<typeof computerCheckAnswer>;
+
+// S6-18. Only the core selects the time window. No agent prompt, app name, paths or tool grants
+// can be supplied through this port. Item dates have the minute precision of the Apple Mail UI.
+export const computerMailTask = z.strictObject({
+  ...screenKey, model: referenceName, since: z.iso.datetime(), until: z.iso.datetime(),
+}).refine(({ since, until }) => Date.parse(since) < Date.parse(until));
+export type ComputerMailTask = z.infer<typeof computerMailTask>;
+// Mail-specific filters also run before sending a preview to the model. Discard the whole
+// row for authentication mail, even when the passcode is on a different part of the row.
+const mailCredential = /парол|одноразов|ваш\s+код|подтверждени[ея]\s+(?:входа|доступа)|код(?:ы)?\s+(?:(?:для|на|из)\s+)?(?:вход|доступ|авторизац|верификац|подтвержден|безопасност|проверк|аутентификац|восстановлен|смс)|\b(?:otp|pin|2fa|mfa|totp|password|passcode|passphrase|one[- ]time|verification code|authentication code|security code|login code|sign[- ]in|your code|code is)\b/i;
+function authenticationMail(text: string) {
+  if (mailCredential.test(text) || /(?:код|пин|code)\s*[:=—-]\s*[a-z\d]{4,}/i.test(text)) return true;
+  return /(?:код|пин|подтверд|войдите|не\s+(?:сообщайте|передавайте|называйте)|никому|\bcode\b|verify|confirm|log[- ]?in|never share|do not share)/i.test(text) &&
+    /\d(?:[ -]?\d){3,}/.test(text);
+}
+export const computerMailField = memoryText.refine(value => {
+  const text = decodeEscapes(value).normalize('NFKC');
+  return memoryText.safeParse(text).success && plainInstruction.safeParse(text).success && withoutCode(text) === text &&
+    !authenticationMail(text) && !/^\d{4,8}$|`|\b(?:www\.|mailto:|file:|data:|javascript:)|\]\(/i.test(text);
+});
+const mailItem = z.strictObject({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2} (?:[01]\d|2[0-3]):[0-5]\d$/)
+    .refine(value => z.iso.date().safeParse(value.slice(0, 10)).success),
+  sender: computerMailField.max(120), subject: computerMailField.max(200), summary: computerMailField.max(550),
+});
+export const computerMailReport = z.strictObject({ items: z.array(mailItem).max(50), complete: z.boolean() });
+export const computerMailAnswer = computerMailReport.extend({ threadId: z.uuid() });
+export type ComputerMailAnswer = z.infer<typeof computerMailAnswer>;
+// One private check with the main process's active redactor, just before turn/start.
+// The response is a one-use decision, never the secret value or the preview.
+export const computerMailInput = z.array(z.strictObject({
+  id: z.string().max(2), subject: mailItem.shape.subject, preview: computerMailField,
+})).min(1).max(50).refine(rows => rows.every((row, i) => row.id === String(i + 1)));
+const mailCheck = { id, ...screenKey, session: z.uuid(), nonce: z.uuid() };
+
 export const chatPurpose = z.enum(['design', 'watch', 'assistant']);
 export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('status') }),
   z.strictObject({ id, method: z.literal('computerCheck'), task: computerCheckTask }),
+  z.strictObject({ id, method: z.literal('computerMail'), session: z.uuid(), task: computerMailTask }),
+  z.strictObject({ method: z.literal('mailChecked'), ...mailCheck, allowed: z.boolean() }),
   z.strictObject({ id, method: z.literal('graphAgent'), task: graphAgentTask,
     tools: z.literal(true).optional(), session: z.uuid().optional() }),
   z.strictObject({ id, method: z.literal('workflow'), task: workflowTask }),
@@ -133,6 +171,7 @@ export const hostRequest = z.discriminatedUnion('method', [
 export type ChatPurpose = z.infer<typeof chatPurpose>;
 
 export const hostMessage = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('checkMail'), ...mailCheck, owner: digest, rows: computerMailInput }),
   z.strictObject({ type: z.literal('bindTools'), id, threadId: z.uuid(), session: z.uuid() }),
   z.strictObject({ type: z.literal('account'), id: id.optional(), session: z.uuid(), method: method.nullable(), pending: z.boolean(),
     loginError: z.enum(['credentials', 'failed']).optional(), reset: z.boolean().optional(), owner: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
@@ -140,6 +179,7 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('runsAccount'), id, state: processMemoryAccount }),
   z.strictObject({ type: z.literal('graphAgent'), id, answer: graphAgentAnswer }),
   z.strictObject({ type: z.literal('computerCheck'), id, answer: computerCheckAnswer }),
+  z.strictObject({ type: z.literal('computerMail'), id, answer: computerMailAnswer }),
   z.strictObject({ type: z.literal('workflow'), id, answer: workflowAnswer }),
   z.strictObject({ type: z.literal('screenAction'), ...screenKey, action: screenAction }),
   z.strictObject({ type: z.literal('screenResumed'), id, ...screenKey }),

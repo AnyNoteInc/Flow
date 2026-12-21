@@ -49,7 +49,9 @@ export async function step(ctx: IExecuteFunctions, allowed: NodeRequest['kind'][
   const nodeId = graphStep.safeParse(kind).success ? ctx.getNode().id : undefined;
   const response = kind === 'compose' ? ctx.getInputData()[0]?.json.response : undefined;
   const request = nodeRequest.parse({ nodeId, runId: inputId(ctx), kind, executionId: ctx.getExecutionId(), resumeUrl, preview, response });
-  const signals = request.kind === 'verify' ? [] : [AbortSignal.timeout(120_000)];
+  // The mail reader may wait for the screen lock and then spend up to ten minutes in Codex.
+  const mail = request.kind === 'agent' && request.nodeId === 'mail-summary' && !request.preview;
+  const signals = request.kind === 'verify' ? [] : [AbortSignal.timeout(mail ? 1_500_000 : 120_000)];
   const cancel = ctx.getExecutionCancelSignal();
   if (cancel) signals.push(cancel);
   try {

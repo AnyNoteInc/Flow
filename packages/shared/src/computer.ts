@@ -10,6 +10,7 @@ export const computerPlugin = z.strictObject({
   enabled: z.boolean(),
   blocked: z.boolean(),
   mcpReady: z.boolean(),
+  serverDisabled: z.literal(true).optional(),
 });
 export type ComputerPlugin = z.infer<typeof computerPlugin>;
 

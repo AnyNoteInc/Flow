@@ -1,6 +1,6 @@
 import { chatRoutes, type ChatServices } from './conversations';
 import { noteReceipt, type ToolAuthority, type ToolTurn } from '@flow/mcp';
-import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply } from '@flow/shared';
+import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply, ComputerMailTask } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -215,7 +215,8 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     });
   }
 
-  async function invoke(command: AgentCommand, timeoutMs = 35_000, onResume?: () => void, scope?: Scope): Promise<HostMessage> {
+  async function invoke(command: AgentCommand, timeoutMs = 35_000, onResume?: () => void, scope?: Scope,
+    mail?: { user: string; signal: AbortSignal; authorized: () => boolean }): Promise<HostMessage> {
     if (closing && command.method !== 'shutdown') return { type: 'fault', code: 'offline' };
     if (!closing) spawnHost();
     const child = worker;
@@ -239,7 +240,26 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
         resolve(links.length && (reply.type === 'answer' || reply.type === 'fault') ? { ...reply, links } : reply);
       }
       if (onResume) resumes.set(id, onResume);
-      pending.set(id, settle);
+      // The private port is the only place where the candidate model input meets the
+      // active vault redactor. Reply only once, without returning any of the checked text.
+      const epoch = generation;
+      let checked = false, allowed = false;
+      pending.set(id, reply => {
+        if (reply.type !== 'checkMail') {
+          if (reply.type === 'computerMail' && reply.answer.items.length && !allowed)
+            return settle({ type: 'fault', code: 'unauthorized' });
+          return settle(reply);
+        }
+        const { session, runId, threadId, nonce, rows } = reply;
+        try {
+          allowed = !checked && !!mail && mode === 'live' && worker === child && command.method === 'computerMail' &&
+            command.task.runId === runId && command.task.threadId === threadId && session === command.session &&
+            session === hostSession && reply.owner === mail.user && owner(epoch) === mail.user && account.method === 'chatgpt' &&
+            !mail.signal.aborted && mail.authorized() && !redactor.containsSecret(JSON.stringify(rows));
+          checked = true;
+          child.postMessage(hostRequest.parse({ method: 'mailChecked', id, nonce, session, threadId, runId, allowed }));
+        } catch { settle({ type: 'fault', code: 'unauthorized' }); }
+      });
       try { child.postMessage(raw); } catch { settle({ type: 'fault', code: 'offline' }); }
     });
   }
@@ -600,6 +620,25 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       return reply.answer;
     } finally { signal.removeEventListener('abort', abort); }
   }
+  /** S6-18. No chat, gateway or arbitrary text can be used to request the private mail turn. */
+  async function computerMail(task: ComputerMailTask, signal: AbortSignal, authorized: () => boolean) {
+    const user = owner(), session = hostSession;
+    if (mode !== 'live' || process.platform !== 'darwin' || !user || !session || account.method !== 'chatgpt' ||
+        redactor.containsSecret(JSON.stringify(task))) throw new Error('Mail unavailable');
+    signal.throwIfAborted();
+    const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000).catch(() => {}); };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      const reply = await invoke({ method: 'computerMail', task, session }, 660_000, undefined, undefined, { user, signal, authorized });
+      signal.throwIfAborted();
+      if (user !== owner() || session !== hostSession || reply.type !== 'computerMail' ||
+          redactor.containsSecret(JSON.stringify(reply.answer))) {
+        abort();
+        throw new Error('Mail check failed');
+      }
+      return reply.answer;
+    } finally { signal.removeEventListener('abort', abort); }
+  }
   async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string; memory?: boolean }) {
     // Live graph threads run in the employee's Codex; codex-host seals any
     // thread whose scope does not name one repository without the perimeter flag.
@@ -645,5 +684,5 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       },
     };
   };
-  return { handlers, owner, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, computerCheck, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, computerCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

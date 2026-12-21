@@ -62,7 +62,7 @@ const computerUseStatus = z.strictObject({
   canInstall: z.boolean(),
   simulated: z.boolean(),
   reason: z.enum(['offline', 'signedOut', 'apiKey', 'provider', 'unsupported', 'smoke', 'catalog',
-    'missing', 'disabled', 'blocked', 'server', 'permissions', 'unknown', 'ready']),
+    'missing', 'disabled', 'blocked', 'server', 'serverDisabled', 'permissions', 'unknown', 'ready']),
 });
 export type ComputerUseStatus = z.infer<typeof computerUseStatus>;
 

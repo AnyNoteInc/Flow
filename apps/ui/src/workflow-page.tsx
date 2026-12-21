@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import { sameRevision, workflowDocument, type EditorResult, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
+import { isDailyMail, sameRevision, workflowDocument, type EditorResult, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
   type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
 import { ArrowRight, Check } from './icons'
 import { Deployment, PublicationRequest } from './publication'
@@ -58,7 +58,9 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
   const dirty = !!edited && JSON.stringify(edited) !== JSON.stringify(version?.graph)
   const selected = graph?.nodes.find(node => node.id === picked)?.id ??
     graph?.nodes.find(node => node.type === 'agent')?.id ?? template?.find(node => node.id === picked)?.id ?? template?.[0]?.id ?? ''
-  const editable = !!record && !record.damagedDraft && record.applied?.status !== 'archived'
+  const mail = graph && isDailyMail(graph)
+  const testable = !!record && !record.damagedDraft && record.applied?.status !== 'archived'
+  const editable = testable && !mail
   useEffect(() => {
     const api = window.flow
     if (!api) return
@@ -153,6 +155,11 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
           onChange={on => { const { memory, ...rest } = graph; void memory; edit(on ? rest : { ...rest, memory: false }) }}
           hint="Отдельно от чата, тестовые прогоны без памяти. Действует после публикации." />}
       {graph?.trigger.kind === 'schedule' && <p className="workflow-cadence">Расписание · {triggerText(graph.trigger)}</p>}
+      {mail && <p>В Apple Mail выберите «Входящие» в разделе Exchange. Общая папка в «Избранном» не подходит.
+        При запуске по расписанию и вручную Computer Use проверит видимый список. Модель получит темы и видимые фрагменты
+        до 50 писем за сутки, распознанных как прочитанные. Дату и отправителя добавит «Поток». После сна учтём пропущенное время.
+        Письма вне списка в сводку не попадут. Процесс не открывает и не меняет письма. Подтвердите сохранение сводок
+        во <a href="#/inbox">«Входящих»</a>, чтобы найти их в <a href="#/memory?tab=processes">памяти процессов</a>.</p>}
       {graph?.trigger.kind === 'message' && record?.draft && !sameRevision(record.applied, record.draft) &&
         <p className="workflow-cadence">Источник черновика · {triggerText(graph.trigger)}</p>}
       {template && detail && <p>Для этого прогона версия шаблона не записана. Показана текущая схема.
@@ -186,7 +193,7 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
           canRun={record.draft.graph.trigger.kind !== 'message' && record.deployment === 'ready' && sameRevision(record.applied, record.draft)}
           setBusy={setHelping} refreshed={() => { reloadTest(n => n + 1); refresh(n => n + 1) }} />}
       </div>
-      {record?.draft && editable && !helping && !busy && graph && record.deployment !== 'applying' && <WorkflowTest key={record.draft.revision + '-' + testRefresh} draft={record.draft} graph={graph}
+      {record?.draft && testable && !helping && !busy && graph && record.deployment !== 'applying' && <WorkflowTest key={record.draft.revision + '-' + testRefresh} draft={record.draft} graph={graph}
         dirty={dirty} changed={tested} />}
       {record && !helping && !busy && <PublicationRequest record={record} report={report} dirty={dirty} />}
       {tab === 'graph' && (graph || template ? <WorkflowSteps {...{ graph, template, run: detail, selected, pick }}

@@ -8815,6 +8815,7 @@
             "disabled",
             "blocked",
             "server",
+            "serverDisabled",
             "permissions",
             "unknown",
             "ready"
