@@ -172,6 +172,25 @@ it('blocks invalid headers and already cancelled requests before opening a socke
   expect(mocks.request).not.toHaveBeenCalled();
 });
 
+it('sends an OAuth bearer only to the exact Context7 resource, including the handshake', async () => {
+  const url = 'https://mcp.context7.com/mcp/oauth';
+  const credential = { context7: 'example-token' };
+  for (const other of [endpoint, url + '/', url.replace('/oauth', ''), url.replace('mcp.', 'other.')]) {
+    await expect(mcpHttps(other, credential, call, controller.signal, () => {})).rejects.toThrow();
+  }
+  for (const invalid of [undefined, 'plain-key', { context7: 'bad\nheader' }]) {
+    await expect(mcpHttps(url, invalid, call, controller.signal, () => {})).rejects.toThrow();
+  }
+  expect(mocks.request).not.toHaveBeenCalled();
+  peer({ result: init }, { status: 202 }, { result: { content: [{ type: 'text', text: credential.context7 }] } });
+  await expect(mcpHttps(url, credential, call, controller.signal, () => {})).rejects.toThrow(/^MCP unavailable$/);
+  expect(mocks.request).toHaveBeenCalledTimes(3);
+  for (const [, options] of mocks.request.mock.calls) {
+    expect(options.headers.authorization).toBe('Bearer example-token');
+    expect(options.headers).not.toHaveProperty('x-litellm-api-key');
+  }
+});
+
 it('stops before the next page when access has been revoked', async () => {
   const { frames } = peer({ result: init }, { status: 202 }, { result: { tools: [tool], nextCursor: '2' } }, { result: { tools: [] } });
   await expect(discover(() => { if (frames.length === 3) throw new Error('revoked'); })).rejects.toThrow('revoked');

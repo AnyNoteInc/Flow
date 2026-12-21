@@ -27,6 +27,7 @@ export const serverSnapshot = z.strictObject({
 });
 export const serverCard = sourceRef.extend({
   server: serverSnapshot, tools: names,
+  oauth: z.literal('context7').optional(),
   status: z.enum(['unknown', 'pending', 'approved', 'revoked', 'unsupported', 'offline']),
 });
 export const serverDirectory = z.strictObject({
@@ -47,6 +48,10 @@ export const serverImports = z.strictObject({
 });
 export type ServerImports = z.infer<typeof serverImports>;
 export const serverDecision = sourceRef.extend({ generation: z.int().nonnegative(), action: z.enum(['discover', 'approve', 'revoke']) });
+export const serverAuthentication = sourceRef.extend({
+  generation: z.int().nonnegative(), path: z.literal('mcp/context7.toml'), action: z.enum(['signIn', 'signOut']),
+});
+export type ServerAuthentication = z.infer<typeof serverAuthentication>;
 export type SourceOrigin = z.infer<typeof sourceOrigin>;
 export type SourceRef = z.infer<typeof sourceRef>;
 export type SourceIssue = z.infer<typeof sourceIssue>;

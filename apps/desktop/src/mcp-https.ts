@@ -18,7 +18,7 @@ local.addAddress('::1', 'ipv6');
 local.addSubnet('fe80::', 10, 'ipv6');
 const blocked = (address: string) => local.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4');
 // Filter the addresses actually used for the connection, including IPv4-mapped IPv6.
-const guardedLookup: LookupFunction = (name, options, done) => lookup(name, options, (error, addresses, family) => {
+export const guardedLookup: LookupFunction = (name, options, done) => lookup(name, options, (error, addresses, family) => {
   if (error || (typeof addresses === 'string' ? blocked(addresses) : addresses.some(a => blocked(a.address))))
     return done(unavailable(), '');
   done(null, addresses, family);
@@ -93,9 +93,14 @@ async function receive(response: IncomingMessage, id: number, budget: { left: nu
 
 // One reviewed endpoint, one short-lived MCP session, one inventory or one
 // authorized call. No credential, HTTP response or server diagnostic in errors.
-export async function mcpHttps(url: string, headerValue: string | undefined,
+export type McpCredential = string | { context7: string };
+export async function mcpHttps(url: string, credential: McpCredential | undefined,
   action: { name: string; arguments: Data } | undefined, signal: AbortSignal, check: () => void): Promise<unknown> {
   const target = endpoint(url);
+  const oauth = typeof credential === 'object';
+  if (oauth !== (url === 'https://mcp.context7.com/mcp/oauth')) throw unavailable();
+  if (oauth && (typeof credential.context7 !== 'string' || !/^[!-~]{1,4096}$/.test(credential.context7))) throw unavailable();
+  const headerValue = oauth ? 'Bearer ' + credential.context7 : credential;
   if (headerValue !== undefined && !/^(?:Bearer )?[!-~]{1,4096}$/.test(headerValue)) throw unavailable();
   // Keep the reviewed operation immutable during the asynchronous handshake.
   const operation = action && structuredClone({ name: action.name, arguments: action.arguments });
@@ -116,7 +121,7 @@ export async function mcpHttps(url: string, headerValue: string | undefined,
     if (body.length > 128 * 1024) throw unavailable();
     const headers = {
       accept: 'application/json, text/event-stream', 'content-type': 'application/json', 'content-length': body.length,
-      'user-agent': 'Flow', ...(headerValue && { 'x-litellm-api-key': headerValue }),
+      'user-agent': 'Flow', ...(headerValue && { [oauth ? 'authorization' : 'x-litellm-api-key']: headerValue }),
       ...(method !== 'initialize' && { 'mcp-protocol-version': protocol }), ...(session && { 'mcp-session-id': session }),
     };
     guard();

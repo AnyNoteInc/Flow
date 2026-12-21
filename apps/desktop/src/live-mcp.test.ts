@@ -10,6 +10,7 @@ import { callGateway, toolAuthority } from '@flow/mcp';
 import { startGateway } from '@flow/mcp-gateway/server';
 import { summaryGraph, toolAlias, type ServerCard, type ServerDecision, type ToolSubject } from '@flow/shared';
 import { liveMcp } from './live-mcp';
+import { context7Access, context7Login, context7Resource } from './context7-oauth';
 import { mcpHeader } from './mcp-headers';
 import { mcpHttps } from './mcp-https';
 import { memoryVault } from './secrets';
@@ -19,6 +20,9 @@ import { workflowCatalog } from './workflow-catalog';
 // state, turn permissions and the loopback MCP server use their live wiring.
 vi.mock('./mcp-https', () => ({ mcpHttps: vi.fn() }));
 vi.mock('./mcp-headers', () => ({ mcpHeader: vi.fn() }));
+vi.mock('./context7-oauth', () => ({
+  context7Login: vi.fn(), context7Access: vi.fn(), context7Resource: 'https://mcp.context7.com/mcp/oauth',
+}));
 const remote = vi.mocked(mcpHttps);
 const url = 'https://mcp.context7.com/mcp';
 const declaration = '[mcp_servers.context7]\nurl="' + url + '"\n';
@@ -49,7 +53,7 @@ beforeEach(async () => {
   db = await openStorage(home, { migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations'), mode: 'live' });
   owner = account;
   const redactor = createRedactor();
-  provider = liveMcp({ db, home, redactor, vault: memoryVault([], redactor),
+  provider = liveMcp({ db, home, redactor, open: vi.fn(), vault: memoryVault(name => name.startsWith('live-mcp.'), redactor),
     owner: id => id === undefined || id === generation ? owner : undefined,
     online: () => true, changed: () => authority.refresh() });
   authority = toolAuthority({ operations: () => ({}), external: provider.operations, isolated: () => true,
@@ -89,6 +93,97 @@ async function review({ path, revision, digest }: ServerCard, action: ServerDeci
 const card = () => provider.scan(account).items[0]!;
 const approve = async () => review(await review(card(), 'discover'), 'approve');
 const calls = () => remote.mock.calls.flatMap(([, , request]) => request ? [request] : []);
+
+function authenticate(action: 'signIn' | 'signOut', { digest, revision } = card()) {
+  return provider.handlers['mcp.authenticate']!({ path: 'mcp/context7.toml', generation, digest, revision, action });
+}
+
+it('requires a separate review after Context7 login and forgets access on sign-out', async () => {
+  await expect(async () => authenticate('signIn')).rejects.toThrow();
+  writeFileSync(file, declaration.replace(url, context7Resource));
+  const initial = card();
+  expect(initial.oauth).toBe('context7');
+  await expect(review(initial, 'discover')).rejects.toThrow();
+  expect(remote).not.toHaveBeenCalled();
+  vi.mocked(context7Login).mockResolvedValueOnce('saved-session');
+  vi.mocked(context7Access).mockImplementation(async record => record === 'saved-session' ?
+    { bearer: 'first-bearer', updated: 'rotated-session' } : { bearer: 'next-bearer' });
+  remote.mockImplementation(async (target, _, request) => {
+    expect(target).toBe(context7Resource);
+    return request ? result : inventory;
+  });
+  const directory = await authenticate('signIn');
+  expect(JSON.stringify(directory)).not.toContain('saved-session');
+  expect(await connect().catalog()).toEqual({ tools: [] });
+  await expect(async () => authenticate('signOut', initial)).rejects.toThrow();
+  await approve();
+  const chat = connect();
+  expect(await chat.call()).toMatchObject({ untrustedText: 'Example library' });
+  expect(remote.mock.calls.map(([, credential]) => credential)).toEqual([
+    { context7: 'first-bearer' }, { context7: 'next-bearer' }, { context7: 'next-bearer' },
+  ]);
+  owner = 'a'.repeat(64);
+  await expect(review(provider.scan(owner).items[0]!, 'discover')).rejects.toThrow();
+  owner = account;
+  await authenticate('signOut');
+  await expect(chat.call()).rejects.toThrow();
+  expect(card()).toMatchObject({ status: 'unknown', tools: [] });
+  await expect(review(card(), 'discover')).rejects.toThrow();
+  expect(remote).toHaveBeenCalledTimes(3);
+});
+
+it('cannot store a returned browser session after the source changed', async () => {
+  writeFileSync(file, declaration.replace(url, context7Resource));
+  vi.mocked(context7Login).mockImplementationOnce(async () => {
+    writeFileSync(file, declaration);
+    return 'late-session';
+  });
+  await expect(async () => authenticate('signIn')).rejects.toThrow();
+  writeFileSync(file, declaration.replace(url, context7Resource));
+  await expect(review(card(), 'discover')).rejects.toThrow();
+  expect(remote).not.toHaveBeenCalled();
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+it('allows immediate revocation while the browser is waiting and rejects the late login', async () => {
+  writeFileSync(file, declaration.replace(url, context7Resource));
+  vi.mocked(context7Login).mockResolvedValueOnce('session');
+  vi.mocked(context7Access).mockResolvedValueOnce({ bearer: 'test-bearer' });
+  remote.mockResolvedValueOnce(inventory);
+  await authenticate('signIn');
+  const approved = await approve();
+  const pending = deferred<string>();
+  vi.mocked(context7Login).mockReturnValueOnce(pending.promise);
+  const login = authenticate('signIn');
+  expect((await review(approved, 'revoke')).status).toBe('revoked');
+  pending.resolve('too-late');
+  await expect(login).rejects.toThrow();
+  expect(card().status).toBe('revoked');
+});
+
+it('serializes refresh with logout and does not restore the old session', async () => {
+  writeFileSync(file, declaration.replace(url, context7Resource));
+  vi.mocked(context7Login).mockResolvedValueOnce('session');
+  vi.mocked(context7Access).mockResolvedValueOnce({ bearer: 'test-bearer' });
+  remote.mockResolvedValue(inventory);
+  await authenticate('signIn');
+  await approve();
+  const started = deferred<void>();
+  const refresh = deferred<{ bearer: string; updated: string }>();
+  vi.mocked(context7Access).mockImplementationOnce(() => { started.resolve(); return refresh.promise; });
+  const read = connect().call();
+  await Promise.race([started.promise, read]);
+  const logout = authenticate('signOut');
+  refresh.resolve({ bearer: 'renewed', updated: 'rotated' });
+  await Promise.all([logout, expect(read).rejects.toThrow()]);
+  await expect(review(card(), 'discover')).rejects.toThrow();
+  expect(calls()).toEqual([]);
+});
 
 it('resolves a protected header once per read, even with inventory verification, and never reuses it on another read', async () => {
   const target = 'https://proxy.example.invalid/mcp/april';

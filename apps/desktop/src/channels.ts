@@ -172,6 +172,7 @@ export const requestChannels = [
   'mcp.imports',
   'mcp.list',
   'mcp.review',
+  'mcp.authenticate',
   'agents.list',
 ] as const;
 

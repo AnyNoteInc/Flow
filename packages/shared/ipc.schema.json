@@ -6661,6 +6661,62 @@
           ],
           "additionalProperties": false
         },
+        "mcp.authenticate": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "const": "mcp/context7.toml"
+                    },
+                    "revision": {
+                      "$ref": "#/$defs/__schema171"
+                    },
+                    "digest": {
+                      "$ref": "#/$defs/__schema106"
+                    },
+                    "generation": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "signIn",
+                        "signOut"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "revision",
+                    "digest",
+                    "generation",
+                    "action"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "$ref": "#/$defs/__schema460"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "agents.list": {
           "type": "object",
           "properties": {
@@ -8292,6 +8348,7 @@
         "mcp.imports",
         "mcp.list",
         "mcp.review",
+        "mcp.authenticate",
         "agents.list",
         "team.status",
         "team.enroll",
@@ -17190,6 +17247,10 @@
         },
         "tools": {
           "$ref": "#/$defs/__schema465"
+        },
+        "oauth": {
+          "type": "string",
+          "const": "context7"
         },
         "status": {
           "type": "string",

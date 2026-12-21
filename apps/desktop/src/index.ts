@@ -466,6 +466,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       audit: action => db.trackProcessMemory(action, 'codex-runs') });
     if (!isolated) imports = liveMcp({
       home, db, redactor, vault, owner: agent.owner,
+      open: url => shell.openExternal(url),
       online: () => !shutdown.exiting() && !!gateway?.available(),
       changed() {
         tools?.refresh();

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { serverImports, type ServerImports } from '@flow/shared'
-import { ImportedServers, observeImports } from './mcp-servers'
+import { Context7Actions, ImportedServers, observeImports } from './mcp-servers'
 
 const standard = {
   name: 'local', path: 'mcp/local.toml', transport: 'stdio', target: 'example',
@@ -16,6 +16,37 @@ const sample = serverImports.parse({
     { ...standard, name: 'desktop', path: 'mcp/desktop.toml', kind: 'desktop' },
     { ...remote, name: 'paused', path: 'mcp/paused.toml', enabled: false }],
   errors: [{ path: 'mcp/broken.toml', line: 3, message: 'Ожидалось <значение>', retained: false }],
+})
+
+const oauth = {
+  path: 'mcp/context7.toml', oauth: 'context7', revision: 3, digest: 'c'.repeat(64), status: 'unknown',
+} as const
+
+it('offers a browser sign-in only on the live Context7 OAuth card and never requests a key', () => {
+  const props = { live: true, card: oauth, busy: false, onAction: vi.fn() }
+  const html = renderToStaticMarkup(<Context7Actions {...props} />)
+  expect(html).toContain('Войти в Context7')
+  expect(html).toContain('Выйти из Context7')
+  expect(html).toContain('в браузере')
+  expect(html).not.toMatch(/<input|<a |<textarea|>Выйти</)
+  expect(renderToStaticMarkup(<Context7Actions {...props} live={false} />)).toBe('')
+  expect(renderToStaticMarkup(<Context7Actions {...props} card={{ ...oauth, path: 'mcp/other.toml' }} />)).toBe('')
+  expect(renderToStaticMarkup(<Context7Actions {...props} card={{ ...oauth, oauth: undefined }} />)).toBe('')
+})
+
+it('disables both actions while waiting and shows feedback only for the matching server revision', () => {
+  const props = { live: true, card: oauth, busy: true, onAction: vi.fn(), notice: {
+    digest: oauth.digest, revision: oauth.revision, message: 'Ждём входа',
+  } }
+  const html = renderToStaticMarkup(<Context7Actions {...props} />)
+  expect(html.match(/<button[^>]*disabled/g)).toHaveLength(2)
+  expect(html).toContain('role="status">Ждём входа')
+  expect(renderToStaticMarkup(<Context7Actions {...props} card={{ ...oauth, revision: 4 }} />)).not.toContain('Ждём входа')
+  expect(renderToStaticMarkup(<Context7Actions {...props} card={{ ...oauth, digest: 'a'.repeat(64) }} />)).not.toContain('Ждём входа')
+  const offline = renderToStaticMarkup(<Context7Actions {...props} busy={false} card={{ ...oauth, revision: 4, status: 'offline' }}
+    notice={{ error: 'Не удалось войти' }} />)
+  expect(offline.match(/<button[^>]*disabled/g)).toHaveLength(2)
+  expect(offline).toContain('role="alert">Не удалось войти')
 })
 
 it('shows imported settings without offering to connect, start or approve a server', () => {

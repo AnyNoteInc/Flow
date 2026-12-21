@@ -1,7 +1,7 @@
 import { commRequests,commRef } from './comms.ts';
 import { portableCollections, transferName, importPreview, importChoice, importReport } from './transfer.ts';
 import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool-access.ts';
-import { serverDecision, serverDirectory, serverImports } from './trust.ts';
+import { serverAuthentication, serverDecision, serverDirectory, serverImports } from './trust.ts';
 import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
 import { mailCard, mailDecision, mailState } from './mail.ts';
 import { profileQuery, profileRead, profileAction, profileSave, profileDirectory, profileCard, profileRow } from './profiles.ts';
@@ -479,6 +479,7 @@ export const requests = {
   'mcp.imports': { args: z.tuple([memorySession]), result: serverImports },
   'mcp.list': { args: z.tuple([memorySession]), result: serverDirectory },
   'mcp.review': { args: z.tuple([serverDecision]), result: serverDirectory },
+  'mcp.authenticate': { args: z.tuple([serverAuthentication]), result: serverDirectory },
   'agents.list': { args: none, result: z.array(namedItem) },
   // Team mode (S5-09). The invite code goes to the core once; the device token never comes back.
   'team.status': { args: none, result: deploymentView },
