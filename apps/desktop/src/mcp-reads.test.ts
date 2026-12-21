@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import type { ServerSource } from '@flow/config';
+import { createRedactor } from '@flow/logging';
 import { liveInventory, readArguments, readResult } from './mcp-reads';
 
 const entry: ServerSource = { name: 'jira', path: 'mcp/jira.toml', origin: { kind: 'user' }, fingerprint: 'b'.repeat(64),
@@ -35,6 +36,25 @@ it('removes fenced code and JSON-escaped diffs before returning text to a thread
   expect(value.untrustedText).not.toMatch(/secretSource|ignoredImage/);
   expect(() => readResult({ content: [{ type: 'text', text: 'example' }] }, () => true)).toThrow();
 });
+
+const cookieAdvice = 'Защита cookies: Устанавливайте флаги HttpOnly и Secure.';
+function readPage(body: string) {
+  const text = JSON.stringify({ id: '123', title: 'Памятка', body });
+  return readResult({ content: [{ type: 'text', text }] }, createRedactor().containsSecret);
+}
+
+it('keeps a full Confluence page with cookie guidance from the first line to the last', () => {
+  const body = ['# Начало', cookieAdvice, 'Учебный пример. '.repeat(1000), 'Конец страницы'].join('\n');
+  const result = readPage(body);
+  expect(result.truncated).toBe(false);
+  expect(JSON.parse(result.untrustedText).body).toBe(body);
+  expect(createRedactor().containsSecret(JSON.stringify(result))).toBe(false);
+});
+
+it.each(['Cookie: sid=example', 'Set-Cookie: sid=example; Secure', 'cookies: sid=example', 'password=example'])(
+  'still rejects a Confluence page with %s next to cookie guidance', field => {
+    expect(() => readPage(cookieAdvice + ' ' + field)).toThrow();
+  });
 
 it('keeps the original wire command of a proxy-prefixed read', () => {
   const list = liveInventory(entry, ['jira-get_issue', 'jira-list_versions', 'jira-search', 'jira-add_comment']
