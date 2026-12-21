@@ -54,7 +54,7 @@ export type ExternalDescription = z.infer<typeof externalDescription>;
 // At most 64 reviewed sources with two supported operations each.
 export const externalLimit = 128;
 // Only these categories may cross the gateway. Never forward upstream diagnostics.
-export const externalReadFailure = z.enum(['authorization', 'quota', 'notIndexed']);
+export const externalReadFailure = z.enum(['authorization', 'credentialStore', 'quota', 'notIndexed']);
 export type ExternalReadFailure = z.infer<typeof externalReadFailure>;
 export const gatewayAnswer = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('list'), ticket: z.uuid(), tools: z.array(z.union([toolDescription, externalDescription])).max(externalLimit + internalTool.options.length) }),

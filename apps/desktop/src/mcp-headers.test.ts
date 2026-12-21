@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { headerSecret, type ServerSource } from '@flow/config';
 import { createRedactor } from '@flow/logging';
 import { memoryVault } from './secrets';
@@ -25,7 +25,7 @@ afterEach(() => rmSync(root, { force: true, recursive: true }));
 it('resolves a reviewed destination only through the vault and isolates different owners', async () => {
   const redactor = createRedactor();
   const vault = memoryVault(key => key.startsWith('live-mcp.'), redactor);
-  const get = (user: string, discover = false) => mcpHeader(source, user, vault, discover, () => {}, root);
+  const get = (user: string, discover = false) => mcpHeader(source, user, vault, discover, () => {}, new AbortController().signal, root);
   const file = join(root, 'secrets/perry-mcp.key');
   writeFileSync(file, 'fixture-one', { mode: 0o600 });
   await expect(get('one', true)).resolves.toBe('fixture-one');
@@ -35,6 +35,27 @@ it('resolves a reviewed destination only through the vault and isolates differen
   rmSync(file);
   await expect(get('one')).resolves.toBe('fixture-one');
   expect(redactor.containsSecret('fixture-one')).toBe(true);
+});
+
+it.each(['timeout', 'revoked'])('never forwards a late OS response after %s', async reason => {
+  const vault = memoryVault(() => true, createRedactor());
+  let release!: (value: string) => void;
+  const prompt = new Promise<string>(resolve => { release = resolve; });
+  const resolve = vi.spyOn(vault, 'resolve').mockReturnValueOnce(prompt);
+  const turn = new AbortController();
+  const send = vi.fn();
+  vi.useFakeTimers();
+  try {
+    const pending = mcpHeader(source, 'one', vault, false, () => {}, turn.signal).then(send);
+    const failure = expect(pending).rejects.toMatchObject({ reason: reason === 'timeout' ? 'credentialStore' : 'cancelled' });
+    if (reason === 'timeout') await vi.advanceTimersByTimeAsync(20_000);
+    else turn.abort();
+    await failure;
+    expect(resolve.mock.calls[0]![2]?.aborted).toBe(true);
+    release('late-response');
+    await vi.runAllTimersAsync();
+    expect(send).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
 });
 
 it.each([{ enabled: false }, { disabled: true }, { url: url + '/new' }])('refuses changed or disabled sources %j', extra => {

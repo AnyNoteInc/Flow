@@ -2,7 +2,8 @@ import { constants, fstatSync, openSync, closeSync, readFileSync, realpathSync }
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { headerSecret, sourceDigest, type ServerSource } from '@flow/config';
-import type { Vault } from './secrets';
+import { ExternalReadError, ToolRefusal } from '@flow/mcp';
+import { SecretError, type Vault } from './secrets';
 
 function privateText(path: string) {
   if (realpathSync(path) !== path) throw new Error('Untrusted credential source');
@@ -42,7 +43,29 @@ export function importHeader(source: ServerSource, root = join(homedir(), '.conf
   return valueOnly;
 }
 
-export async function mcpHeader(source: ServerSource, user: string, vault: Vault, discover: boolean, check: () => void, root?: string) {
+// A native keychain dialog can outlive the gateway request. Bound the caller's
+// wait while keeping the underlying operation in its vault queue until settled.
+export async function withCredentialDeadline<T>(signal: AbortSignal, acquire: (stop: AbortSignal) => Promise<T>) {
+  const deadline = new AbortController();
+  const stop = AbortSignal.any([signal, deadline.signal]);
+  const timer = setTimeout(() => deadline.abort(), 20_000);
+  let cancel!: () => void;
+  const cancelled = new Promise<never>((_, reject) => { cancel = () => reject(stop.reason); });
+  try {
+    stop.throwIfAborted();
+    stop.addEventListener('abort', cancel, { once: true });
+    return await Promise.race([acquire(stop), cancelled]);
+  } catch (error) {
+    if (signal.aborted) throw new ToolRefusal('cancelled');
+    if (deadline.signal.aborted || error instanceof SecretError) throw new ExternalReadError('credentialStore');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    stop.removeEventListener('abort', cancel);
+  }
+}
+
+export async function mcpHeader(source: ServerSource, user: string, vault: Vault, discover: boolean, check: () => void, signal: AbortSignal, root?: string) {
   const { value, name } = source;
   const flow = value.flow;
   if (!('url' in value) || !flow?.header_scheme || !flow.header ||
@@ -58,7 +81,7 @@ export async function mcpHeader(source: ServerSource, user: string, vault: Vault
     if (await vault.put(key, clear) !== ref) throw new Error('MCP credential unavailable');
     check();
   }
-  const raw = await vault.resolve(ref, new Set([key]));
+  const raw = await withCredentialDeadline(signal, stop => vault.resolve(ref, new Set([key]), stop));
   check();
   if (typeof raw !== 'string' || !/^[\x21-\x7e]{1,4096}$/.test(raw)) throw new Error('MCP credential unavailable');
   return (flow.header_scheme === 'raw' ? '' : 'Bearer ') + raw;
