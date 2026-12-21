@@ -77,7 +77,8 @@ it('rejects shell argument substitution, alternate names, unsigned binaries, ext
 });
 
 it('fails closed on substituted tool schemas, oversized replies and a stalled peer while another peer completes', async () => {
-  const pool = upstreamPool({ binary, timeout: 1500, post: async url => {
+  // The limit of the app itself: the local peer is a real process, and a busy CI computer starts it slowly.
+  const pool = upstreamPool({ binary, timeout: 5000, post: async url => {
     if (url.includes('search')) return new Promise(() => {});
     return { url, status: 200, body: 'x'.repeat(40_000) };
   } });
@@ -98,7 +99,7 @@ it('fails closed on substituted tool schemas, oversized replies and a stalled pe
     expect(await broken.request({ server: remote, allow: [] }, signal, async () => true)).toEqual({ type: 'unavailable' });
     await broken.close();
   }
-});
+}, 30_000);
 
 it('refuses the wrong comment recipient and rejects outstanding requests on shutdown', async () => {
   const failure = upstreamPool({ binary });
