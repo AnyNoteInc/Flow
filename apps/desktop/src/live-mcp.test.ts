@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { headerSecret } from '@flow/config';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { callGateway, toolAuthority } from '@flow/mcp';
+import { callGateway, ExternalReadError, toolAuthority } from '@flow/mcp';
 import { startGateway } from '@flow/mcp-gateway/server';
 import { summaryGraph, toolAlias, type ServerCard, type ServerDecision, type ToolSubject } from '@flow/shared';
 import { liveMcp } from './live-mcp';
@@ -183,6 +183,49 @@ it('serializes refresh with logout and does not restore the old session', async 
   await Promise.all([logout, expect(read).rejects.toThrow()]);
   await expect(review(card(), 'discover')).rejects.toThrow();
   expect(calls()).toEqual([]);
+});
+
+it('retries GitLab reads after a gateway credential update without granting write operations', async () => {
+  const target = 'https://proxy.example.invalid/gitlab/mcp';
+  writeFileSync(join(home, 'mcp/gitlab.toml'), [
+    '[mcp_servers.gitlab]', 'url="' + target + '"', '[mcp_servers.gitlab.flow]',
+    'header="x-litellm-api-key"', 'header_scheme="raw"', 'token="' + headerSecret('gitlab', target, 'raw') + '"',
+  ].join('\n'));
+  rmSync(file);
+  vi.mocked(mcpHeader).mockResolvedValue('gateway-credential');
+  const name = toolAlias('gitlab', 'list_merge_requests');
+  const input = { limit: 1, state: 'all', scope: 'created_by_me' };
+  const properties = { limit: { type: 'integer' }, state: { type: 'string' }, scope: { type: 'string' } };
+  let authorized = false;
+  const response = JSON.stringify({ returned: 1, items: [{ iid: 42, state: 'merged' }] });
+  remote.mockImplementation(async (endpoint, key, call) => {
+    expect([endpoint, key]).toEqual([target, 'gateway-credential']);
+    if (!call) return [
+      { name: 'gitlab-list_merge_requests', inputSchema: { properties } },
+      { name: 'gitlab-create_merge_request', inputSchema: {} },
+    ];
+    expect(call).toEqual({ name: 'gitlab-list_merge_requests', arguments: input });
+    if (!authorized) throw new ExternalReadError('authorization');
+    return { content: [{ type: 'text', text: response }] };
+  });
+  expect((await approve()).tools).toEqual(['list_merge_requests']);
+  await expect(connect().call(name, input)).rejects.toThrow();
+  authorized = true;
+  const chat = connect();
+  expect(await chat.call(name, input)).toMatchObject({ untrustedText: response, truncated: false });
+  await expect(chat.call(toolAlias('gitlab', 'create_merge_request'), {})).rejects.toThrow();
+  const graph = summaryGraph('check-gitlab', 'billing-api', 'billing');
+  const { revision, digest } = workflowCatalog(home, db.graphs, createRedactor()).save({ graph, expected: null });
+  db.graphs.apply(graph.id, { revision, digest }, 'active');
+  const { run } = db.runs.enqueue(graph.id, { source: 'manual', time: new Date().toISOString(),
+    title: 'Проверка', key: randomUUID(), project: graph.project }, 0, { revision, digest });
+  db.runs.claim(1, [graph.id]);
+  const step = db.runs.begin(run.id, 'agent', 'analyst');
+  const workflow = connect({ area: undefined, workflowId: graph.id, runId: run.id, role: 'analyst' });
+  expect(await workflow.call(name, input)).toMatchObject({ untrustedText: response, truncated: false });
+  db.runs.complete(step.id);
+  await expect(workflow.call(name, input)).rejects.toThrow();
+  expect(calls()).toHaveLength(3);
 });
 
 it('resolves a protected header once per read, even with inventory verification, and never reuses it on another read', async () => {
