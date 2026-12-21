@@ -17,6 +17,10 @@ export interface WorkflowProfile {
   // S6-17.3d2: a live developer edits its worktree and a reviewer reads it, both with the shell
   // tool inside the Codex sandbox and without network. Every other process thread stays read-only and shell-less.
   access?: 'write' | 'read';
+  // S6-15: what that thread may read and write, by path (code-access.ts). Without it the built-in modes read the whole disk.
+  files?: { profile: string; rules: Record<string, string | Record<string, string>>; environment?: Record<string, string> };
+  // The clone a run's worktree belongs to: Codex decides about trust by it (S6-15).
+  repository?: string;
   // The final answer of a live thread is JSON of this shape; a recorded one answers as it was recorded.
   output?: Record<string, OutputField>;
   // S6-17.3d3: the live interface check alone gets computer use: no shell, read-only, an empty folder.
@@ -47,18 +51,25 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   const smoke = kind === 'smoke';
   const enabled = kind === 'chat' ? memory?.enabled === true : kind === 'workflow' && profile?.memory === true;
   const external = kind === 'workflow' && enabled;
+  const files = kind === 'workflow' && profile?.access ? profile.files : undefined;
   const result = await rpc.call('thread/start', {
     ...(kind === 'chat' && profile ? { developerInstructions: profile.developerInstructions } : {}),
     ...(kind === 'workflow' && profile ? { ...(profile.model && { model: profile.model }), developerInstructions: profile.developerInstructions } : {}),
-    cwd, sandbox: kind === 'workflow' && profile?.access === 'write' ? 'workspace-write' : 'read-only', approvalPolicy: 'never', ephemeral: smoke,
+    cwd, ...(!files && { sandbox: kind === 'workflow' && profile?.access === 'write' ? 'workspace-write' as const : 'read-only' as const }),
+    approvalPolicy: 'never', ephemeral: smoke,
     config: {
+      ...(files && { default_permissions: files.profile, permissions: { [files.profile]: { filesystem: files.rules } } }),
+      // A repository may carry .codex/config.toml with programs to start as MCP servers. Codex reads it only
+      // in a trusted project, and it trusts by itself every folder it may write to (S6-15).
+      ...(kind === 'workflow' ? { projects: Object.fromEntries([cwd, realpathSync(cwd), ...profile?.repository ? [profile.repository, realpathSync(profile.repository)] : []]
+        .map(path => [path, { trust_level: 'untrusted' }])) } : {}),
       ...(kind === 'workflow' && profile?.effort ? { model_reasoning_effort: profile.effort } : {}),
       'sandbox_workspace_write.network_access': false,
       'web_search': 'disabled', 'features.apps': false, 'features.shell_tool': kind === 'workflow' && !!profile?.access,
       'features.unified_exec': false, 'features.hooks': false,
       // The profile starts agents' shells with an empty environment. A thread that works on code gets
       // PATH alone, to run the repository's own tools (S6-17.7).
-      ...(kind === 'workflow' && profile?.access && process.env.PATH ? { 'shell_environment_policy.set': { PATH: process.env.PATH } } : {}),
+      ...(kind === 'workflow' && profile?.access && process.env.PATH ? { 'shell_environment_policy.set': { PATH: process.env.PATH, ...files?.environment } } : {}),
       'features.computer_use': kind === 'workflow' && profile?.computer === true && !profile.access,
       'features.plugins': kind === 'workflow' && profile?.computer === true && !profile.access,
       'features.memories': enabled,
@@ -71,10 +82,11 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   const threadId = result.thread.id;
   try {
     const write = kind === 'workflow' && profile?.access === 'write';
-    // A writing thread may write only inside its worktree; every other thread reads only.
+    // A writing thread may write only inside its worktree and the folder its profile names; every other thread reads only.
+    const extra = Object.entries(files?.rules ?? {}).flatMap(([path, access]) => access === 'write' ? [path] : []);
     if (realpathSync(result.cwd) !== realpathSync(cwd) || (profile?.model && result.model !== profile.model) ||
-        (result.sandbox.type === 'workspaceWrite') !== write ||
-        (result.sandbox.type === 'workspaceWrite' && !result.sandbox.writableRoots.every(path => path === result.cwd || within(cwd, path))) ||
+        (result.sandbox.type === 'workspaceWrite') !== write || (files && result.activePermissionProfile?.id !== files.profile) ||
+        (result.sandbox.type === 'workspaceWrite' && !result.sandbox.writableRoots.every(path => path === result.cwd || extra.includes(path) || within(cwd, path))) ||
         (smoke && result.instructionSources.length !== 0) ||
         (profile?.instructionRoot && !result.instructionSources.every(path => within(profile.instructionRoot!, path))))
       throw new CodexError('failed');

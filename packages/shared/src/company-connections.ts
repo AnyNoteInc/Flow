@@ -83,6 +83,8 @@ export const companyConnectionProblem = z.enum([
   'limit',
   // The OS keychain refused or is unavailable.
   'keychain',
+  // The new address is saved, but the keychain refused its secret.
+  'secretLost',
 ]);
 export const companyConnectionSaveResult = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true), item: companyConnectionView }),

@@ -8,6 +8,7 @@ import {
 } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { SessionLogger } from '@flow/logging';
+import { secretFor } from './company-connections';
 import type { Vault } from './secrets';
 
 export interface CompanyWorker {
@@ -43,7 +44,7 @@ const kinds = new Set<string>(sourceKind.options);
 /** The Authorization value for one request; the token is read from the keychain each time. */
 export async function authorizationOf(connection: PollableConnection | ObservabilityConnection, vault: Pick<Vault, 'resolve'>) {
   const read = async (ref: string) => {
-    const value = await vault.resolve(ref, new Set([ref.slice(9, -1)]));
+    const value = await secretFor(connection, () => vault.resolve(ref, new Set([ref.slice(9, -1)])));
     if (typeof value !== 'string' || !value || /\p{Cc}/u.test(value)) throw new Error('Invalid credential');
     return value;
   };
@@ -189,16 +190,23 @@ export function companySources({ db, vault, logs, fork, status: initial, readTim
       try { child.postMessage(message); } catch { stop(); }
     });
   }
-  /** One approved write, repeated after a lost answer: the system keeps the first attempt and the repeat finds it. */
+  /**
+   * One approved write, repeated after a lost answer: the system keeps the first attempt and the repeat finds it.
+   * Jira cannot tell a repeated comment from a new one, so its repeats only look for the first (S6-15).
+   */
   async function write(message: Draft<CompanyWrite>, { kind, origin }: Pick<PollableConnection, 'kind' | 'origin'>, signal?: AbortSignal) {
+    let confirm = false;
     for (let attempt = 0; ; attempt++) {
       signal?.throwIfAborted();
       const current = connections().find(item => item.name === message.name);
       if (closed || current?.kind !== kind || current.origin !== origin) throw new WriteRefused('address');
-      const answer = await send(companyWrite.parse({ ...message, id: randomUUID() }));
+      const answer = await send(companyWrite.parse({ ...message, id: randomUUID(),
+        ...(confirm && { input: { ...message.input, confirm: true } }) }));
       if (answer && answer.type !== 'company.refused') return answer;
-      const reason = answer?.reason ?? 'unreachable';
-      if (reason !== 'unreachable' || attempt >= retryMs.length) throw new WriteRefused(reason);
+      const comment = message.type === 'company.comment';
+      const reason = answer?.reason ?? (comment ? 'unconfirmed' : 'unreachable');
+      confirm ||= comment && reason === 'unconfirmed';
+      if (!['unreachable', 'unconfirmed'].includes(reason) || attempt >= retryMs.length) throw new WriteRefused(confirm ? 'unconfirmed' : reason);
       await new Promise(resolve => setTimeout(resolve, retryMs[attempt]));
     }
   }
@@ -256,7 +264,14 @@ export function companySources({ db, vault, logs, fork, status: initial, readTim
     /** The saved GitLab connection, its header for git read from the keychain per call (S6-17.3d2), and the approved writes (S6-17.4). */
     gitlab() {
       const found = connections().find((item): item is Extract<PollableConnection, { kind: 'gitlab' }> => item.kind === 'gitlab');
-      return found && { connection: found, authorization: () => gitAuthorization(found, vault), ...gitlabWriter(found) };
+      return found && { connection: found, async authorization() {
+        // A run keeps this object for minutes: the saved connection may have another address by now (S6-15).
+        const same = () => JSON.stringify(connections().find(item => item.name === found.name)) === JSON.stringify(found);
+        if (!same()) throw new WriteRefused('address');
+        const value = await gitAuthorization(found, vault);
+        if (!same()) throw new WriteRefused('address');
+        return value;
+      }, ...gitlabWriter(found) };
     },
     /** The saved Jira connection and the approved comment (S6-17.4b). */
     jira() {

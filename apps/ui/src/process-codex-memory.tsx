@@ -5,13 +5,14 @@ import type { ProcessMemoryAccount } from '@flow/shared'
 
 const titles: Record<ProcessMemoryAccount, string> = {
   ready: 'Вход выполнен', signedOut: 'Нужен вход', pending: 'Ждём вход в браузере',
-  otherAccount: 'Другой аккаунт', unavailable: 'Недоступна',
+  otherAccount: 'Другой аккаунт', otherMemory: 'Чужая память', unavailable: 'Недоступна',
 }
 const hints: Record<ProcessMemoryAccount, string> = {
   ready: 'Прогоны процессов с включённой памятью используют и пополняют её.',
   signedOut: 'Codex хранит вход отдельно для каждого профиля. Войдите тем же аккаунтом ChatGPT, что и в чате. До входа прогоны работают без памяти.',
   pending: 'Завершите вход на открывшейся странице ChatGPT.',
   otherAccount: 'Профиль процессов вошёл под другим аккаунтом, поэтому прогоны работают без памяти. Выйдите и войдите тем же аккаунтом, что и в чате.',
+  otherMemory: 'Эту память накопили прогоны под другим аккаунтом, поэтому сейчас они работают без памяти. Сбросьте память процессов, чтобы начать свою.',
   unavailable: 'Доступна после входа через ChatGPT в рабочем режиме. Тестовый профиль работает без памяти процессов.',
 }
 
@@ -53,7 +54,7 @@ export function ProcessCodexMemory() {
     <div className="memory-actions">
       {current === 'signedOut' &&
         <Button disabled={busy} onClick={() => void act('login')}><ExternalLink size={17} aria-hidden />Войти для процессов</Button>}
-      {(current === 'ready' || current === 'pending' || current === 'otherAccount') &&
+      {(current === 'ready' || current === 'pending' || current === 'otherAccount' || current === 'otherMemory') &&
         <Button disabled={busy} onClick={() => void act('logout')}><X size={17} aria-hidden />
           {current === 'pending' ? 'Отменить вход' : 'Выйти из профиля процессов'}</Button>}
       <Button disabled={busy || current === 'unavailable'} onClick={() => void act('reset')}>

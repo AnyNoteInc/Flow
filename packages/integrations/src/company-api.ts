@@ -15,7 +15,7 @@ export type ApiTransport = (request: ApiRequest) => Promise<ApiResponse>;
 
 /** What went wrong, in the terms of «Настройки → Подключения». */
 export type ApiFailureKind = 'credentials' | 'permissions' | 'address' | 'certificate' | 'unreachable' | 'unavailable' |
-  'incompatible' | 'conflict';
+  'incompatible' | 'conflict' | 'unconfirmed';
 export class ApiFailure extends Error {
   constructor(readonly kind: ApiFailureKind, readonly status?: number) { super('Company API failed: ' + kind); }
 }

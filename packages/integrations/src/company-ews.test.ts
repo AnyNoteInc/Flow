@@ -183,6 +183,16 @@ describe('sending a reply', () => {
     const cut = exchange(['FindItem', xml('find-empty')], ['FindItem', xml('find-draft')], ['GetItem', xml('get-draft')],
       ['SendItem', new ApiFailure('unreachable')]);
     await expect(exchangeReply(connection, cut.transport, job, true)).resolves.toBe('unknown');
+    const steps: Parameters<typeof exchange> = [['FindItem', xml('find-empty')], ['FindItem', xml('find-draft')], ['GetItem', xml('get-draft')]];
+    // A pause asked for by a gateway, or while the sent letter is looked up, must not read as "not sent".
+    const paused = exchange(...steps, ['SendItem', xml('server-busy', 500)]);
+    await expect(exchangeReply(connection, paused.transport, job, true)).resolves.toBe('unknown');
+    const later = exchange(...steps, ['SendItem', xml('send-item')], ['FindItem', xml('server-busy', 500)]);
+    await expect(exchangeReply(connection, later.transport, job, true)).resolves.toBe('unknown');
+    // Exchange itself refused this very request: the letter is still a draft.
+    const refusal = xml('send-conflict');
+    const early = exchange(...steps, ['SendItem', { ...refusal, body: refusal.body.replace('ErrorIrresolvableConflict', 'ErrorServerBusy') }]);
+    await expect(exchangeReply(connection, early.transport, job, true, 1_000)).resolves.toHaveProperty('retryAt');
   });
 
   it('refuses replies it cannot address exactly, before any request', async () => {

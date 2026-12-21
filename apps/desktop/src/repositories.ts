@@ -3,7 +3,7 @@ import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import {
   workflowScope, type ThreadScope,
-  repositoryRegistry, repositoryTarget, knownRunner, workflowKey, type WorkspaceLocation, type RepositoryConfig, type RepositoryRecord, type RepositorySave, type RepositoryTarget,
+  repositoryRegistry, repositoryTarget, knownRunner, ownRunner, workflowKey, type WorkspaceLocation, type RepositoryConfig, type RepositoryRecord, type RepositorySave, type RepositoryTarget,
   type ServiceConnection,
 } from '@flow/shared';
 import type { Handlers } from './gateway';
@@ -47,8 +47,8 @@ export function companyTargets(connections: ServiceConnection[]): RepositoryTarg
 function companyTarget(item: RepositoryConfig, target: RepositoryTarget) {
   const { company } = target;
   // The computer use check needs both how to start the application and where it answers, or neither (S6-17.3d3).
-  return !!company && item.source === 'clone' && knownRunner(item.setup) && knownRunner(item.test) &&
-    knownRunner(item.launch ?? '') && !item.launch === !item.address && !item.links.mattermostChannel && (!item.links.sentryProject || company.sentryProject.includes(item.links.sentryProject)) &&
+  return !!company && item.source === 'clone' && ownRunner(item.setup) && knownRunner(item.test) &&
+    ownRunner(item.launch ?? '') && !item.launch === !item.address && !item.links.mattermostChannel && (!item.links.sentryProject || company.sentryProject.includes(item.links.sentryProject)) &&
     (!item.links.jiraProject || company.jiraProject.includes(item.links.jiraProject));
 }
 export function validTarget(item: RepositoryConfig, targets: readonly RepositoryTarget[] = examples) {

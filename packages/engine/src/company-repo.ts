@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { deliveryBranch, fileActions, gitRevision, repositoryBranch, repositoryRecord, runId, workspaceLocation, type FileAction, type RepositoryRecord, type WorkspaceLocation } from '@flow/shared';
@@ -24,6 +24,18 @@ export class CompanyRepoError extends Error {
 }
 
 const maxDiff = 262_144;
+/** The checkout an approved launch runs from, next to the run's worktree. */
+const checkSuffix = '-check';
+/** Where the run's agent and tests keep temporary files: nothing outside the sandbox reads it. */
+const tempSuffix = '-tmp';
+/** Files that cannot be read as text anyway. Any other binary change is refused: the person could not check it. */
+const assets = /\.(?:png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|pdf|mp3|mp4|webm|ogg|wav)$/i;
+/**
+ * S6-15: attributes of the clone itself outrank every .gitattributes in a worktree. Without this an agent
+ * could store a file in another encoding, so that the diff shows something else than what is checked out,
+ * or call text binary.
+ */
+const attributes = '* !working-tree-encoding !ident !diff !filter\n';
 const maxFile = 6 * 1024 * 1024;
 const present = async (path: string) => !!await lstat(path).catch(() => undefined);
 async function folder(path: string) {
@@ -38,7 +50,7 @@ async function folder(path: string) {
  * credential helpers or redirects. The token goes to git through the environment as a header
  * scoped to the GitLab origin: it never lands in .git/config, the remote URL or the arguments.
  */
-function gitFor(options: CompanyRepoOptions, ca?: string) {
+function gitFor(options: CompanyRepoOptions, { quiet, ca, tree }: { quiet: string; ca?: string; tree?: { dir: string; path: string } }) {
   const { item, transport } = options;
   const remote = new URL(transport ? 'file://' + transport.file : item.remote);
   const scope = transport ? undefined : remote.origin + '/';
@@ -48,7 +60,11 @@ function gitFor(options: CompanyRepoOptions, ca?: string) {
     if (network && ca) config.push(['http.sslCAInfo', ca]);
     const empty = process.platform === 'win32' ? 'NUL' : '/dev/null';
     const env: NodeJS.ProcessEnv = {
-      HOME: cwd, XDG_CONFIG_HOME: cwd, GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
+      // S6-15: nothing an agent can write may configure git. An empty folder stands for the home, so files
+      // named git/ignore or git/attributes in a worktree hide nothing from the diff. The worktree's own
+      // git folder is named outright, so a replaced .git file in it is never read.
+      HOME: quiet, XDG_CONFIG_HOME: quiet, GIT_ATTR_NOSYSTEM: '1', ...(tree && { GIT_DIR: tree.dir, GIT_WORK_TREE: tree.path }),
+      GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
       GIT_ASKPASS: '', SSH_ASKPASS: '', GIT_ALLOW_PROTOCOL: transport ? 'file' : 'https', GIT_TEMPLATE_DIR: '', LC_ALL: 'C',
       GIT_AUTHOR_NAME: 'Поток', GIT_AUTHOR_EMAIL: 'flow-agent@noreply.invalid',
       GIT_COMMITTER_NAME: 'Поток', GIT_COMMITTER_EMAIL: 'flow-agent@noreply.invalid',
@@ -59,7 +75,7 @@ function gitFor(options: CompanyRepoOptions, ca?: string) {
     };
     try {
       const { stdout } = await run('git', ['-c', 'core.hooksPath=' + empty, '-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false', '-c', 'core.quotePath=false',
-        '-c', 'submodule.recurse=false', ...args], { cwd, env, timeout: options.timeoutMs ?? 300_000, encoding: 'buffer', maxBuffer, windowsHide: true });
+        '-c', 'core.excludesFile=' + empty, '-c', 'core.attributesFile=' + empty, '-c', 'submodule.recurse=false', ...args], { cwd, env, timeout: options.timeoutMs ?? 300_000, encoding: 'buffer', maxBuffer, windowsHide: true });
       return stdout.toString(encoding);
     } catch { throw new CompanyRepoError('git'); }
   }
@@ -85,14 +101,17 @@ async function paths(options: CompanyRepoOptions) {
   const trees = await folder(join(root, 'worktrees'));
   const ca = options.ca ? join(await folder(join(root, 'ca')), item.id + '.pem') : undefined;
   if (ca) await writeFile(ca, options.ca!, { mode: 0o600 });
-  return { item, repos, trees, repo: join(repos, item.id), ca };
+  // Always empty: git reads its user settings from here. Runs share it, so it is never deleted.
+  const quiet = await folder(join(root, 'git-home'));
+  for (const name of await readdir(quiet)) await rm(join(quiet, name), { recursive: true, force: true });
+  return { item, repos, trees, repo: join(repos, item.id), ca, quiet };
 }
 
 /** Clone the default branch once, then fetch it before every run. */
 export function companyCheckout(options: CompanyRepoOptions) {
   return serial(options.item.id, async () => {
-    const { item, repos, repo, ca } = await paths(options);
-    const git = gitFor(options, ca);
+    const { item, repos, repo, ca, quiet } = await paths(options);
+    const git = gitFor(options, { ca, quiet });
     const branch = repositoryBranch.parse(item.defaultBranch);
     const url = options.transport ? 'file://' + options.transport.file : item.remote;
     if (!await present(repo)) {
@@ -107,6 +126,8 @@ export function companyCheckout(options: CompanyRepoOptions) {
         throw new CompanyRepoError('occupied');
       await git(repo, ['fetch', '--quiet', '--no-tags', '--', url, '+refs/heads/' + branch + ':refs/remotes/origin/' + branch], true);
     }
+    await folder(join(repo, '.git', 'info'));
+    await writeFile(join(repo, '.git', 'info', 'attributes'), attributes);
     const commit = (await git(repo, ['rev-parse', 'refs/remotes/origin/' + branch])).trim();
     if (!/^[0-9a-f]{40}$/.test(commit)) throw new CompanyRepoError('git');
     return { repo, commit };
@@ -117,13 +138,22 @@ export function companyCheckout(options: CompanyRepoOptions) {
 export async function companyWorktree(options: CompanyRepoOptions & { run: string }) {
   const id = runId.parse(options.run);
   const { repo, commit: base } = await companyCheckout(options);
-  const { trees, ca } = await paths(options);
-  const git = gitFor(options, ca);
-  const path = join(trees, id);
+  const { trees, ca, quiet } = await paths(options);
+  const path = join(trees, id), copy = join(trees, id + checkSuffix), temp = join(trees, id + tempSuffix);
   const branch = 'flow/fix-' + id;
+  const plain = gitFor(options, { ca, quiet });
+  const at = (place: string, name: string) => gitFor(options, { ca, quiet, tree: { path: place, dir: join(repo, '.git', 'worktrees', name) } });
+  const own = at(path, id);
+  const git = Object.assign((cwd: string, args: string[], network = false) => (cwd === path ? own : plain)(cwd, args, network), { blob: own.blob });
   if (await present(path)) throw new CompanyRepoError('occupied');
   await serial(options.item.id, () => git(repo, ['worktree', 'add', '-q', '-b', branch, path, base]));
+  await rm(temp, { recursive: true, force: true });
+  await folder(temp);
   let closed = false;
+  /** Folders that git holds as a commit of another repository. */
+  const nested = async () => (await git(path, ['ls-files', '--stage', '-z'])).split('\0')
+    .filter(line => line.startsWith('160000 ')).map(line => line.slice(line.indexOf('\t') + 1));
+  const known = await nested();
   async function check() {
     if (closed) throw new CompanyRepoError('closed');
     if (await realpath(path) !== path || (await git(path, ['symbolic-ref', '--short', 'HEAD'])).trim() !== branch)
@@ -132,24 +162,37 @@ export async function companyWorktree(options: CompanyRepoOptions & { run: strin
   /** Every change in the worktree against the base commit, new files included. */
   async function diff() {
     await check();
-    await git(path, ['add', '--all']);
+    // S6-15: git runs `status` inside a repository nested in the worktree, with that repository's own
+    // settings, and those may name a program. The submodules of the base are left alone, and a new nested
+    // repository is refused before git looks at it a second time.
+    const foreign = async () => { if ((await nested()).some(name => !known.includes(name))) throw new CompanyRepoError('files'); };
+    await foreign();
+    await git(path, ['add', '--all', '--', '.', ...known.map(name => ':(exclude,literal)' + name)]);
+    await foreign();
     const text = await git(path, ['diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', '--binary', base, '--']);
     if (text.length > maxDiff) throw new CompanyRepoError('diff');
     return text;
   }
   /**
    * The staged change as the files of GitLab's Commits API (S6-17.4). Links, submodules and names git
-   * has to quote cannot travel this way, so such a change is refused before anyone reviews it.
+   * has to quote cannot travel this way, so such a change is refused before anyone reviews it. A process
+   * the tests left behind may still write here, so what is read is the very state that was compared with
+   * the approved change: it is staged once, out of the agent's reach (S6-15).
    */
-  async function actions(): Promise<FileAction[]> {
-    await diff();
+  async function actions(approved?: string): Promise<FileAction[]> {
+    const staged = await diff();
+    if (approved !== undefined && staged !== approved) throw new CompanyRepoError('diff');
+    // A binary patch is unreadable for the reviewer and the person: one zero byte would hide a line of code.
+    const counted = (await git(path, ['diff', '--cached', '--numstat', '--no-renames', '--no-ext-diff', '-z', base, '--'])).split('\0');
+    const unread = new Set(counted.filter(line => line.startsWith('-\t-\t')).map(line => line.slice(4)));
     const row = /^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ ([0-9a-f]+) ([AMDT])$/;
     const fields = (await git(path, ['diff', '--cached', '--raw', '--no-renames', '--no-abbrev', '--no-ext-diff', '-z', base, '--'])).split('\0');
     const list: FileAction[] = [];
     for (let index = 0; index + 1 < fields.length; index += 2) {
       const [, before, after, blob, status] = row.exec(fields[index]!) ?? [], name = fields[index + 1]!;
-      const plain = (mode?: string) => mode === '100644' || mode === '100755';
-      if (!status || (status !== 'A' && !plain(before)) || (status !== 'D' && !plain(after))) throw new CompanyRepoError('files');
+      const regular = (mode?: string) => mode === '100644' || mode === '100755';
+      if (!status || (status !== 'A' && !regular(before)) || (status !== 'D' && !regular(after))) throw new CompanyRepoError('files');
+      if (unread.has(name) && status !== 'D' && !assets.test(name)) throw new CompanyRepoError('files');
       if (status === 'D') { list.push({ action: 'delete', file_path: name }); continue; }
       list.push({ action: status === 'A' ? 'create' : 'update', file_path: name, content: await git.blob(path, blob!), encoding: 'base64' });
       if (after !== (status === 'A' ? '100644' : before)) list.push({ action: 'chmod', file_path: name, execute_filemode: after === '100755' });
@@ -159,7 +202,7 @@ export async function companyWorktree(options: CompanyRepoOptions & { run: strin
     return checked.data;
   }
   return {
-    path, branch, base,
+    path, branch, base, temp,
     diff, actions,
     /**
      * What GitLab made of the approved files: the commit of the branch must stand on the run's base and
@@ -182,11 +225,29 @@ export async function companyWorktree(options: CompanyRepoOptions & { run: strin
     async verifyDiff(expected: string) {
       if (!expected || await diff() !== expected) throw new CompanyRepoError('diff');
     },
+    /**
+     * S6-15: the approved files in a new checkout, for the launch the person allowed. What the agent or a
+     * test left in the worktree outside the diff, such as a changed node_modules, is not in it.
+     */
+    async approved(expected: string) {
+      if (!expected || await diff() !== expected) throw new CompanyRepoError('diff');
+      const tree = (await git(path, ['write-tree'])).trim();
+      await serial(options.item.id, async () => {
+        await rm(copy, { recursive: true, force: true });
+        await git(repo, ['worktree', 'prune']);
+        await git(repo, ['worktree', 'add', '-q', '--no-checkout', '--detach', copy, base]);
+        const clean = at(copy, id + checkSuffix);
+        await clean(copy, ['read-tree', '--reset', '-u', tree]);
+        if ((await clean(copy, ['write-tree'])).trim() !== tree) throw new CompanyRepoError('diff');
+      });
+      return copy;
+    },
     async close() {
       if (closed) return;
       closed = true;
       await serial(options.item.id, async () => {
         await git(repo, ['worktree', 'remove', '--force', path]).catch(() => rm(path, { recursive: true, force: true }));
+        for (const folder of [copy, temp]) await rm(folder, { recursive: true, force: true });
         await git(repo, ['worktree', 'prune']).catch(() => {});
         await git(repo, ['branch', '-D', branch]).catch(() => {});
       });
@@ -198,10 +259,11 @@ export type CompanyWorktree = Awaited<ReturnType<typeof companyWorktree>>;
 /** Remove the worktree and branch a crashed run left behind (S6-17.3d2). */
 export async function removeRunWorktree(options: Omit<CompanyRepoOptions, 'authorization'> & { run: string }) {
   const id = runId.parse(options.run);
-  const { repo, trees } = await paths({ ...options, ca: undefined, authorization: async () => '' });
-  const git = gitFor({ ...options, authorization: async () => '' });
+  const { repo, trees, quiet } = await paths({ ...options, ca: undefined, authorization: async () => '' });
+  const git = gitFor({ ...options, authorization: async () => '' }, { quiet });
   const path = join(trees, id);
   await serial(options.item.id, async () => {
+    for (const suffix of [checkSuffix, tempSuffix]) await rm(path + suffix, { recursive: true, force: true });
     if (await present(repo)) {
       await git(repo, ['worktree', 'remove', '--force', path]).catch(() => {});
       await git(repo, ['worktree', 'prune']).catch(() => {});

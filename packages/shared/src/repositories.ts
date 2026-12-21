@@ -21,6 +21,19 @@ export const repositoryRunners = ['pnpm', 'npm', 'yarn', 'npx', 'make', 'go', 'c
 export function knownRunner(value: string) {
   return value === '' || (repositoryRunners as readonly string[]).includes(value.split(' ')[0]!);
 }
+/**
+ * S6-15: setup and launch run with the person's rights and without a sandbox. A command that downloads a
+ * package and starts it at once would bring code that is not in the repository, so it is allowed only for
+ * tests, which run in the sandbox without network.
+ */
+export function ownRunner(value: string) {
+  const [program, ...args] = value.split(' ');
+  const run = args.findIndex(item => ['run', 'run-script', 'test', 'start'].includes(item));
+  const before = args.slice(0, run < 0 ? undefined : run);
+  const downloads: Record<string, string[]> = { npm: ['exec', 'x', 'create', 'init', 'innit'], pnpm: ['dlx', 'create'], yarn: ['dlx', 'create'], uv: ['tool', 'x'] };
+  return knownRunner(value) && program !== 'npx' && !before.some(item => downloads[program!]?.includes(item)) &&
+    !(program === 'go' && args.some(item => item.includes('@')));
+}
 const unique = (items: string[]) => new Set(items).size === items.length;
 export const repositoryLinks = z.strictObject({
   sentryProject: referenceName.optional(), jiraProject: referenceName.optional(), mattermostChannel: referenceName.optional(),

@@ -5,6 +5,7 @@ import {
   type ChannelFailure, type ChannelPage, type ChannelReply, type ChannelRequest, type CommDispatch, type CommOutcome, type CommPost, type ServiceCheck,
   type ServiceConnection, type TelegramAnswer, type TelegramChat, type TelegramConnection, type TelegramLogin,
 } from '@flow/shared';
+import { secretFor } from './company-connections';
 import { SecretError, type Vault } from './secrets';
 
 export interface ChannelChild {
@@ -138,7 +139,7 @@ export function telegramSecrets(vault: Pick<Vault, 'put' | 'remove' | 'resolve'>
     if (action === 'write') { await vault.put(name, value!); return; }
     if (action === 'remove') { await vault.remove(name); return; }
     try {
-      const found = await vault.resolve('${secret:' + name + '}', new Set([name]));
+      const found = await secretFor(connection, () => vault.resolve('${secret:' + name + '}', new Set([name])));
       if (typeof found !== 'string') throw new Error('Unexpected secret');
       return found;
     } catch (error) {
@@ -162,7 +163,7 @@ export function exchangeSignIn({ channel, vault }: { channel: Pick<ChannelProces
     if (contents || !connection || connection.kind !== 'exchange' || request.pid !== channel.pid() || !request.firstAuthAttempt) return;
     const answer = exchangeLogin(connection, { ...challenge, url: request.url });
     if (!answer) return;
-    const password = await vault.resolve(answer.password, new Set([answer.password.slice(9, -1)])).catch(() => undefined);
+    const password = await secretFor(connection, () => vault.resolve(answer.password, new Set([answer.password.slice(9, -1)]))).catch(() => undefined);
     return typeof password === 'string' && password ? { user: answer.user, password } : undefined;
   };
 }

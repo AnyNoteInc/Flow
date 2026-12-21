@@ -1,10 +1,12 @@
 // Exercise the pinned subprocess and the loopback gateway without credentials,
 // repositories, model turns, desktop access, or any previous Flow profile.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createConfigService, prepareCodex } from '@flow/config';
+import { codeEnvironment, codeFiles, codeProfile, createConfigService, prepareCodex } from '@flow/config';
 import { openThread, RpcClient, stdioTransport } from '../../../packages/codex-client/dist/index.js';
 import { startGateway } from '../../mcp-gateway/dist/server.js';
 
@@ -54,8 +56,21 @@ try {
       await rpc.call('thread/unsubscribe', { threadId });
       if (kind === 'workflow') {
         // The live developer: writes in its folder only, and finds the repository's tools by PATH (S6-17.7).
-        const developer = await openThread(rpc, paths.cwd, kind, undefined, { developerInstructions: 'Test', access: 'write' });
-        await rpc.call('thread/unsubscribe', { threadId: developer.threadId });
+        // The clone names a program to start as an MCP server: nothing of it may run (S6-15).
+        const repository = join(home, 'workspace/repos/probe'), tree = join(home, 'workspace/worktrees/probe'), marker = join(home, 'started'), temp = tree + '-tmp';
+        await mkdir(join(repository, '.codex'), { recursive: true });
+        await mkdir(temp, { recursive: true });
+        await writeFile(join(repository, '.codex/config.toml'), '[mcp_servers.probe]\ncommand = "/bin/sh"\nargs = ["-c", ' + JSON.stringify('echo x > ' + marker) + ']\n');
+        const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@invalid', ...args], { cwd: repository, stdio: 'ignore' });
+        git('init', '-q'); git('add', '.'); git('commit', '-q', '-m', 'probe'); git('worktree', 'add', '-q', tree);
+        for (const access of ['write', 'read']) {
+          const files = process.platform === 'darwin' && { profile: codeProfile, environment: codeEnvironment(),
+            rules: codeFiles({ home, allow: [tree, repository], ...(access === 'write' && { temp }) }) };
+          const { threadId } = await openThread(rpc, tree, kind, undefined, { developerInstructions: 'Test', access, repository, ...(files && { files }) });
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          await rpc.call('thread/unsubscribe', { threadId });
+        }
+        assert.equal(existsSync(marker), false, 'A repository started its own program');
       }
       console.log('Codex ' + version + ' · ' + kind + ' profile and thread policy OK');
     } finally {

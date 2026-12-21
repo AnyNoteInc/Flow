@@ -88,8 +88,11 @@ export function replayTransport(home: string, version: string, fixture: unknown,
           const id = randomUUID();
           preferences.start(id, params);
           if (params.developerInstructions) workflows.add(id);
-          return respond({ thread: { id }, model: params.model ?? 'replay', cwd: params.cwd,
-            sandbox: params.sandbox === 'workspace-write' ? { type: 'workspaceWrite', networkAccess: false, writableRoots: [] } :
+          const { config } = z.looseObject({ config: z.looseObject({ default_permissions: z.string().optional(),
+            permissions: z.record(z.string(), z.object({ filesystem: z.record(z.string(), z.union([z.string(), z.record(z.string(), z.string())])) })).optional() }).default({}) }).parse(params);
+          const active = config.default_permissions, rules = active && config.permissions?.[active]?.filesystem[':workspace_roots'];
+          return respond({ thread: { id }, model: params.model ?? 'replay', cwd: params.cwd, ...(active && { activePermissionProfile: { id: active } }),
+            sandbox: params.sandbox === 'workspace-write' || (typeof rules === 'object' && rules['.'] === 'write') ? { type: 'workspaceWrite', networkAccess: false, writableRoots: [] } :
               { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });
         }
         case 'turn/start': {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changedFiles, deliveryTarget, fileAction, inertText, mergeRequest, testOutcome } from '../src/index.js';
+import { binaryFiles, changedFiles, visible, deliveryTarget, fileAction, inertText, mergeRequest, testOutcome } from '../src/index.js';
 
 describe('company delivery', () => {
   it('keeps GitLab from acting on the words of an agent', () => {
@@ -29,6 +29,9 @@ describe('company delivery', () => {
       'diff --git a/old.ts b/old.ts', 'deleted file mode 100644', '--- a/old.ts', '+++ /dev/null', '@@ -1 +0,0 @@', '-x',
       'diff --git a/logo.png b/logo.png', 'index 1..2 100644', 'GIT binary patch'].join('\n'))).toEqual(['src/total.ts', 'old.ts', 'logo.png']);
     expect(changedFiles('')).toEqual([]);
+    expect(binaryFiles(['diff --git a/a.ts b/a.ts', '--- a/a.ts', '+++ b/a.ts', '@@ -1 +1 @@', '+GIT binary patch', '+Binary files x', 'diff --git a/logo.png b/logo.png',
+      'new file mode 100644', 'GIT binary patch', 'literal 4', 'x', ''].join('\n'))).toEqual(['logo.png']);
+    expect(visible('+if (admin\u202e) \u200b{')).toBe('+if (admin⟨U+202E⟩) ⟨U+200B⟩{');
   });
   it('keeps every file inside the repository', () => {
     for (const file_path of ['../a', '/a', '.git/config', 'a/.GIT/config', '']) expect(fileAction.safeParse({ action: 'delete', file_path }).success, file_path).toBe(false);

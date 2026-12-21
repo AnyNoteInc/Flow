@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Chip, Field } from '@flow/design-system'
-import { agentRoles, knownRunner, repositoryConfig, repositoryRunners, sealedNotice, type RepositoryConfig, type RepositoryRegistry, type RepositoryTarget } from '@flow/shared'
+import { agentRoles, knownRunner, ownRunner, repositoryConfig, repositoryRunners, sealedNotice, type RepositoryConfig, type RepositoryRegistry, type RepositoryTarget } from '@flow/shared'
 import { Switch } from './profile-settings'
 import { roleNames } from './setting-groups'
 import { useOwnerGeneration } from './owner'
@@ -43,6 +43,9 @@ function Registry({ generation }: { generation: number }) {
     const company = registry?.targets.find(t => t.id === change.item.id)?.company
     if (company && value.success && [value.data.setup, value.data.test, value.data.launch ?? ''].some(item => !knownRunner(item))) {
       warn('Команда должна начинаться с программы сборки: ' + repositoryRunners.join(', ') + '.'); return
+    }
+    if (company && value.success && [value.data.setup, value.data.launch ?? ''].some(item => !ownRunner(item))) {
+      warn('Подготовка и запуск идут без песочницы, поэтому команды, которые скачивают и сразу запускают пакет, здесь не подходят: npx, npm exec, pnpm dlx. Добавьте пакет в зависимости проекта.'); return
     }
     if (company && value.success && !value.data.launch !== !value.data.address) {
       warn('Для проверки в браузере укажите и команду запуска, и адрес.'); return

@@ -5,17 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { companyPackage } from './support/company-package.mjs';
+import { connectCompany, project, source, systems, tokens } from './support/company-profile.mjs';
 import { companyServer } from './support/company-server.mjs';
 import { launchCompany } from './support/launch.mjs';
 import { until } from './support/workflow.mjs';
 
-const project = 'shop/checkout';
-const tokens = { sentry: 'sntrys_e2eRehearsal4Tq8', gitlab: 'glpat-e2eRehearsal9Wm2' };
-const source = `export const total = items => items.reduce((sum, item) => sum + item.price);\n`;
-const files = {
-  'package.json': JSON.stringify({ name: 'checkout', private: true, type: 'module', scripts: { test: 'node --test' } }, null, 2) + '\n',
-  'src/total.mjs': source,
-};
 async function stored(folder) {
   const entries = await readdir(folder, { withFileTypes: true });
   return (await Promise.all(entries.map(entry => entry.isDirectory() ? stored(join(folder, entry.name)) :
@@ -29,7 +23,7 @@ test('a new Sentry error becomes a merge request in the company GitLab only afte
   { timeout: 300_000, skip: process.platform !== 'darwin' && 'The pilot platform is macOS' }, async () => {
     const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-rehearsal-'));
     const [app, company] = await Promise.all([companyPackage(),
-      companyServer({ files, project, sentryProject: 'checkout', organization: 'acme', tokens })]);
+      companyServer(systems)]);
     let desktop;
     try {
       desktop = await launchCompany(home, app);
@@ -37,35 +31,7 @@ test('a new Sentry error becomes a merge request in the company GitLab only afte
       page.setDefaultTimeout(30_000);
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
-      await until(page, async () => (await window.flow.engine.status()).state === 'ready', undefined, 90_000);
-
-      // Connections: the address, the authority and the projects; the token goes to the vault.
-      const polling = { pageSize: 50, maxPages: 5, settleSeconds: 0 };
-      for (const connection of [
-        { kind: 'sentry', name: 'sentry', origin: company.origins.sentry, ca: company.ca, organization: 'acme', projects: ['checkout'], token: '${secret:company.sentry.token}', polling },
-        { kind: 'gitlab', name: 'gitlab', origin: company.origins.gitlab, ca: company.ca, projects: [project], token: '${secret:company.gitlab.token}', polling },
-      ]) {
-        const saved = await page.evaluate(input => window.flow.company.connections.save(input), { expected: null, secrets: { token: tokens[connection.kind] }, connection });
-        assert.equal(saved.ok, true);
-        const check = await page.evaluate(name => window.flow.company.connections.check(name), connection.name);
-        assert.equal(check.result, 'ok', connection.name);
-      }
-      // The repository, the rule and the access: what the person sets up once.
-      const { generation } = await until(page, async () => { const { generation, route } = await window.flow.chat.state('main'); return route && { generation }; });
-      await page.evaluate(async generation => {
-        const { epoch, targets } = await window.flow.repos.list({ generation });
-        const { id, remote } = targets[0];
-        await window.flow.repos.add({ generation, epoch, expected: null, item: { id, remote, source: 'clone', perimeter: false, enabled: true, defaultBranch: 'main',
-          setup: '', test: 'npm test', links: { sentryProject: 'checkout' }, agents: ['developer', 'reviewer'], workflows: ['sentry-fix'] } });
-        await window.flow.rules.save({ id: 'company-errors', revision: 0, source: 'sentry', project: 'checkout', eventType: 'issue.created', state: 'unresolved',
-          workflowId: 'sentry-fix', priority: 5, windowMinutes: 60, inbox: 'direct', enabled: true });
-        for (const source of ['gitlab', 'sentry']) {
-          const { epoch } = await window.flow.settings.access();
-          await window.flow.settings.editAccess({ kind: 'domain', epoch, source, enabled: true });
-        }
-      }, generation);
-      // The first poll only learns the server's clock. An error after it is new.
-      await until(page, async () => (await window.flow.settings.access()).connections.find(item => item.source === 'sentry').online);
+      await connectCompany(page, company);
       const issue = company.fail('TypeError: Reduce of empty array with no initial value');
 
       const card = page.getByRole('article', { name: /Reduce of empty array/ });
@@ -106,9 +72,17 @@ test('a new Sentry error becomes a merge request in the company GitLab only afte
       desktop = undefined;
 
       // Codex saw the error and the change; the tests ran in its sandbox.
-      const codex = (await readFile(join(home, 'state/rehearsal.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+      const said = (await readFile(join(home, 'state/rehearsal.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+      const codex = said.filter(item => !item.thread);
       assert.deepEqual(codex.map(item => item.outcome ?? item.command?.join(' ') ?? item), ['fix', 'npm test', 'accept']);
       assert.ok(codex[0].prompt.includes(issue.shortId));
+      // S6-15: threads with code cannot read what the app stores, and nothing the repository names is started.
+      const clone = join(home, 'workspace/repos', project.split('/').at(-1)), threads = said.filter(item => item.closed);
+      assert.deepEqual(threads.map(item => item.thread), ['workspace-write', 'read-only']);
+      for (const { closed, trust } of threads) {
+        assert.ok(closed.includes(join(home, 'state')) && closed.includes(join(home, 'flow.db')) && !closed.some(path => clone.startsWith(path)));
+        assert.equal(trust[clone]?.trust_level, 'untrusted');
+      }
       if (!codex[1].sandbox) console.log('Pinned Codex is not downloaded: the repository tests ran without its sandbox');
       // Neither token is written anywhere, in clear or as git sends it.
       const secrets = [...Object.values(tokens), Buffer.from('oauth2:' + tokens.gitlab).toString('base64')].map(value => Buffer.from(value));

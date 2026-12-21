@@ -20,6 +20,20 @@ interface Options {
   leave?: (connection: ServiceConnection) => Promise<{ remote: boolean }>;
 }
 
+// S6-15: a secret and its address are stored in two places, one after the other. While a connection is
+// being replaced, and for anyone who began reading before that, they may not belong together, so the secret
+// is not given out. An odd count means that a replacement is going on.
+const replacements = new Map<string, number>();
+const step = (name: string) => replacements.set(name, (replacements.get(name) ?? 0) + 1);
+/** Reads a secret of a connection for a request to the address of `connection`, and only while it is that connection's. */
+export async function secretFor<T>(connection: Pick<ServiceConnection, 'name'>, read: () => Promise<T>): Promise<T> {
+  const before = replacements.get(connection.name) ?? 0;
+  if (before % 2) throw new Error('Connection is being replaced');
+  const value = await read();
+  if ((replacements.get(connection.name) ?? 0) !== before) throw new Error('Connection was replaced');
+  return value;
+}
+
 const slots = (connection: ServiceConnection) => Object.keys(connectionSecretRefs(connection)) as ConnectionSecretSlot[];
 
 // S6-17.1: the core owns company connections. A secret value comes once from the editor,
@@ -47,20 +61,43 @@ export function companyConnections({ store, vault, changed, leave }: Options) {
     const needed = slots(connection);
     if (needed.some(slot => secrets[slot] === undefined && !kept.includes(slot)))
       return { ok: false as const, problem: 'secretRequired' as const };
-    try {
+    step(connection.name);
+    try { return await replace(current, connection, expected, secrets, needed); } finally { step(connection.name); }
+  });
+  async function replace(current: CompanyConnectionView | undefined, connection: ServiceConnection, expected: number | null,
+    secrets: CompanyConnectionSave['secrets'], needed: ConnectionSecretSlot[]) {
+    // Whatever stops the application in between, a secret never stays with an address it was not entered for:
+    // a new address first loses the old secrets, then gets saved, then gets its own (S6-15).
+    const moved = !!current && connectionEndpoint(current.connection) !== connectionEndpoint(connection);
+    const put = async () => {
       for (const slot of needed) {
         const value = secrets[slot];
         if (value !== undefined) await vault.put(connectionSecretName(connection.name, slot), value);
       }
-    } catch { return { ok: false as const, problem: 'keychain' as const }; }
-    const item = store.save(connection, expected);
+    };
+    const drop = async (list: ConnectionSecretSlot[]) => { for (const slot of list) await vault.remove(connectionSecretName(connection.name, slot)); };
+    let item: CompanyConnectionView;
+    if (moved) {
+      try { await drop(slots(current.connection)); } catch { return { ok: false as const, problem: 'keychain' as const }; }
+      item = store.save(connection, expected);
+      try { await put(); } catch {
+        changed(current.connection, item.connection);
+        return { ok: false as const, problem: 'secretLost' as const };
+      }
+    } else {
+      try { await put(); } catch { return { ok: false as const, problem: 'keychain' as const }; }
+      try { item = store.save(connection, expected); } catch (error) {
+        if (!current) await drop(needed).catch(() => undefined);
+        throw error;
+      }
+    }
     // A slot the connection no longer uses, such as a password after switching to Negotiate.
     for (const slot of current ? slots(current.connection).filter(slot => !needed.includes(slot)) : []) {
       await vault.remove(connectionSecretName(connection.name, slot)).catch(() => undefined);
     }
     changed(current?.connection, item.connection);
     return { ok: true as const, item };
-  });
+  }
 
   const remove = ({ name, expected }: CompanyConnectionRemove) => serial(async () => {
     const current = store.get(name);

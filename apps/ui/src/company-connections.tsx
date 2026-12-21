@@ -28,6 +28,7 @@ const problems: Record<CompanyConnectionProblem, string> = {
   kindTaken: 'Подключение этой системы уже есть. Sentry, GitLab, Jira, Exchange и Telegram подключаются по одному разу.',
   limit: 'Можно сохранить не больше 64 подключений.',
   keychain: 'Хранилище ключей macOS недоступно. Подключение не сохранено.',
+  secretLost: 'Адрес сохранён, но хранилище ключей macOS не приняло секрет. Откройте подключение заново и введите секрет.',
 }
 
 const checkTitles: Record<ServiceCheck['result'], string> = {

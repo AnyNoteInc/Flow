@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { replayTransport, type Transport } from '@flow/codex-client';
@@ -16,13 +16,39 @@ const scope = { code: true, repository: 'checkout', location: 'workspace/repos/c
 let home: string;
 afterEach(async () => { if (home) await rm(home, { recursive: true, force: true }); });
 
+// S6-15: on macOS a permission profile takes the place of a sandbox mode, so the thread also reads only its own code.
+const profiled = process.platform === 'darwin';
+const mode = (access: 'read' | 'write') => profiled ? { config: { default_permissions: 'flow-code',
+  permissions: { 'flow-code': { filesystem: { ':root': 'read', ':workspace_roots': { '.': access } } } } } } :
+  { sandbox: access === 'write' ? 'workspace-write' : 'read-only', config: {} };
+
+it.skipIf(!profiled)('closes the databases, keys and other repositories of the app to a thread that works on code', async () => {
+  const context = await setup('{"outcome":"fix","report":"Готово."}');
+  try {
+    await mkdir(join(home, 'workspace', 'repos', 'billing'));
+    await writeFile(join(home, 'state', 'runtime.db'), '');
+    await context.call({});
+    const params = context.start();
+    expect(params).not.toHaveProperty('sandbox');
+    const { filesystem } = (params.config as { permissions: Record<string, { filesystem: Record<string, unknown> }> }).permissions['flow-code']!;
+    for (const path of ['state', 'workspace/chat', 'workspace/repos/billing']) expect(filesystem[join(home, path)]).toBe('deny');
+    for (const path of ['workspace', 'workspace/repos', 'workspace/repos/checkout', 'workspace/worktrees/' + context.run])
+      expect(filesystem).not.toHaveProperty([join(home, path)]);
+    expect(filesystem[join(homedir(), '.ssh')] ?? 'deny').toBe('deny');
+    // Shared temporary folders are read by programs outside the sandbox, so the agent gets its own.
+    const temp = join(home, 'workspace', 'worktrees', context.run + '-tmp');
+    expect(Object.entries(filesystem).filter(([, access]) => access === 'write')).toEqual([[temp, 'write']]);
+    expect(params.config).toMatchObject({ 'shell_environment_policy.set': { TMPDIR: temp } });
+  } finally { await context.close(); }
+});
+
 async function setup(answer: string) {
   home = await mkdtemp(join(await realpath(tmpdir()), 'flow-live-workflow-'));
   const run = randomUUID();
   const codex = join(home, 'state', 'codex');
   await mkdir(join(home, 'workspace', 'chat'), { recursive: true });
   await mkdir(join(home, 'workspace', 'repos', 'checkout'), { recursive: true });
-  await mkdir(join(home, 'workspace', 'worktrees', run), { recursive: true });
+  for (const suffix of ['', '-tmp']) await mkdir(join(home, 'workspace', 'worktrees', run + suffix), { recursive: true });
   await mkdir(codex, { recursive: true });
   const sent: { method: string; params?: Record<string, unknown> }[] = [];
   const live = vi.fn<(sealed: boolean, memory: boolean) => Transport>(() => {
@@ -49,9 +75,12 @@ it('lets a live developer write only to the run worktree, with the shell and wit
       report: 'Итог считается до скидки, добавлен тест.' } });
     expect(context.live).toHaveBeenCalledWith(false, false);
     const params = context.start();
-    expect(params).toMatchObject({ sandbox: 'workspace-write', cwd: join(home, 'workspace', 'worktrees', context.run), model: 'gpt-test' });
-    expect(params.config).toMatchObject({ 'features.shell_tool': true, 'shell_environment_policy.set': { PATH: process.env.PATH }, 'sandbox_workspace_write.network_access': false,
+    expect(params).toMatchObject({ ...mode('write'), cwd: join(home, 'workspace', 'worktrees', context.run), model: 'gpt-test' });
+    expect(params.config).toMatchObject({ 'features.shell_tool': true, 'shell_environment_policy.set': expect.objectContaining({ PATH: process.env.PATH }), 'sandbox_workspace_write.network_access': false,
       'features.computer_use': false, 'features.plugins': false, 'web_search': 'disabled', 'features.memories': false });
+    const repo = join(home, 'workspace', 'repos', 'checkout');
+    // A program that the repository names in .codex/config.toml is never started.
+    expect(params.config).toMatchObject({ projects: { [params.cwd as string]: { trust_level: 'untrusted' }, [repo]: { trust_level: 'untrusted' } } });
     expect(String(params.developerInstructions)).toContain('Не делай коммит');
     const turn = context.sent.find(item => item.method === 'turn/start')!;
     expect(JSON.stringify(turn.params)).toContain('CHECKOUT-7');
@@ -77,7 +106,7 @@ it('gives a live reviewer the diff as data in a read-only thread and binds its v
     const reply = await context.call({ role: 'reviewer', evidence });
     expect(reply).toMatchObject({ type: 'workflow', answer: { outcome: 'accept',
       reviewed: createHash('sha256').update(reviewPayload(context.run, 1, evidence)).digest('hex') } });
-    expect(context.start()).toMatchObject({ sandbox: 'read-only', config: { 'features.shell_tool': true } });
+    expect(context.start()).toMatchObject({ ...mode('read'), config: { ...mode('read').config, 'features.shell_tool': true } });
   } finally { await context.close(); }
 });
 

@@ -29,6 +29,7 @@ const reasons: Record<CommentFailure, string> = {
   credentials: 'Jira не приняла вход. Обновите токен или пароль в подключении.',
   permissions: 'В Jira не хватает прав, чтобы комментировать эту задачу.',
   unreachable: 'Jira не ответила.' + maybe,
+  unconfirmed: 'Jira не подтвердила, что приняла комментарий.' + maybe,
   interrupted: '«Поток» закрылся во время отправки.' + maybe,
   incompatible: 'Jira ответила не так, как ожидалось.',
   conflict: 'Jira отклонила комментарий. Попробуйте ещё раз.',

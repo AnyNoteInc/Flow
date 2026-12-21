@@ -5,7 +5,7 @@ import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
-// S6-17.7: Sentry and GitLab of a made-up company on loopback, over HTTPS with the company's own
+// S6-17.7, S6-16: Sentry, GitLab and Jira of a made-up company on loopback, over HTTPS with the company's own
 // certificate authority. Answers follow the recordings in packages/integrations/src/fixtures/company,
 // which were written from the systems' documentation. Git is served by git's own http-backend.
 const recorded = resolve(import.meta.dirname, '../../../../packages/integrations/src/fixtures/company');
@@ -23,7 +23,7 @@ function certificates(folder, names) {
 
 export async function companyServer({ files, project, sentryProject, organization, tokens }) {
   const folder = await mkdtemp(join(await realpath(tmpdir()), 'flow-server-'));
-  await writeFile(join(folder, 'san.ext'), 'subjectAltName=DNS:sentry.localhost,DNS:gitlab.localhost\n');
+  await writeFile(join(folder, 'san.ext'), 'subjectAltName=DNS:sentry.localhost,DNS:gitlab.localhost,DNS:jira.localhost\n');
   certificates(folder, ['gitlab.localhost']);
   const origin = join(folder, 'git', project + '.git');
   await mkdir(dirname(origin), { recursive: true });
@@ -39,9 +39,10 @@ export async function companyServer({ files, project, sentryProject, organizatio
   git(author, 'commit', '-q', '-m', 'Base');
   git(author, 'push', '-q', 'origin', 'HEAD:main');
 
-  const [sentryRoot, sentryOrganization, sentryIssue, gitlabProject, gitlabBranch, gitlabCommit, gitlabRequest] = await Promise.all([
-    'sentry-api-root', 'sentry-organization', 'sentry-issues', 'gitlab-project', 'gitlab-branch', 'gitlab-commit', 'gitlab-merge-request'].map(sample));
-  const seen = [], issues = [], mergeRequests = [];
+  const [sentryRoot, sentryOrganization, sentryIssue, gitlabProject, gitlabBranch, gitlabCommit, gitlabRequest, jiraInfo, jiraUser, jiraRights, jiraComment] = await Promise.all([
+    'sentry-api-root', 'sentry-organization', 'sentry-issues', 'gitlab-project', 'gitlab-branch', 'gitlab-commit', 'gitlab-merge-request',
+    'jira-server-info', 'jira-myself', 'jira-mypermissions', 'jira-comment'].map(sample));
+  const seen = [], issues = [], mergeRequests = [], comments = [];
   let port = 0, writing = Promise.resolve();
   const place = name => `https://${name}.localhost:${port}/`;
   const branchOf = name => { try { return git(origin, 'rev-parse', '--verify', '-q', 'refs/heads/' + name).trim(); } catch { return undefined; } };
@@ -99,6 +100,21 @@ export async function companyServer({ files, project, sentryProject, organizatio
     if (path === base + '/pipelines') return [200, []];
     return [404, { message: '404 Not Found' }];
   }
+  /** Comments are kept with the hidden property by which the application finds its own. */
+  function jira(method, path, body) {
+    const base = '/rest/api/2/', [, key] = /^\/rest\/api\/2\/issue\/([A-Z]+-\d+)\/comment$/.exec(path) ?? [];
+    if (path === base + 'serverInfo') return [200, jiraInfo];
+    if (path === base + 'myself') return [200, jiraUser];
+    if (path === base + 'mypermissions') return [200, jiraRights];
+    if (path === base + 'search') return [200, { startAt: 0, maxResults: 50, total: 0, issues: [] }];
+    if (key && method === 'GET') return [200, { comments: comments.filter(item => item.issue === key) }];
+    if (key && method === 'POST') {
+      const made = { ...jiraComment, id: String(20002 + comments.length), body: body.body, properties: body.properties, issue: key };
+      comments.push(made);
+      return [201, made];
+    }
+    return [404, { errorMessages: ['Not found'], errors: {} }];
+  }
   /** Reading only: the token of a run never pushes with git. */
   function clone(request, response, url) {
     if (!(url.pathname.endsWith('/info/refs') && url.searchParams.get('service') === 'git-upload-pack') && !url.pathname.endsWith('/git-upload-pack')) {
@@ -126,16 +142,17 @@ export async function companyServer({ files, project, sentryProject, organizatio
   }
   async function answer(request, response) {
     const url = new URL(request.url, 'https://' + request.headers.host), system = url.hostname.split('.')[0];
-    const authorization = request.headers.authorization, api = url.pathname.startsWith('/api/');
+    const authorization = request.headers.authorization, api = url.pathname.startsWith('/api/') || system === 'jira';
     seen.push({ system, method: request.method, path: url.pathname, authorization });
     const reply = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); };
-    const expected = system === 'sentry' ? 'Bearer ' + tokens.sentry : api ? 'Bearer ' + tokens.gitlab :
+    const expected = system !== 'gitlab' ? 'Bearer ' + tokens[system] : api ? 'Bearer ' + tokens.gitlab :
       'Basic ' + Buffer.from('oauth2:' + tokens.gitlab).toString('base64');
     if (authorization !== expected) return reply(401, { message: '401 Unauthorized' });
     if (!api) return system === 'gitlab' ? clone(request, response, url) : reply(404, {});
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : undefined;
+    if (system === 'jira') return reply(...jira(request.method, url.pathname, body));
     if (system === 'sentry') return reply(...sentry(request.method, url.pathname, url.searchParams));
     const next = writing.then(() => gitlab(request.method, url.pathname, url.searchParams, body));
     writing = next.catch(() => {});
@@ -151,7 +168,7 @@ export async function companyServer({ files, project, sentryProject, organizatio
   port = servers[0].address().port;
   await listen(servers[1], port, '::1');
   return {
-    ca: await readFile(join(folder, 'ca.pem'), 'utf8'), origins: { sentry: place('sentry'), gitlab: place('gitlab') }, seen, mergeRequests, branchOf,
+    ca: await readFile(join(folder, 'ca.pem'), 'utf8'), origins: { sentry: place('sentry'), gitlab: place('gitlab'), jira: place('jira') }, seen, mergeRequests, comments, branchOf,
     writes: () => seen.filter(item => item.method !== 'GET' && !item.path.endsWith('/git-upload-pack')),
     show: (branch, path) => git(origin, 'show', branch + ':' + path),
     log: branch => git(origin, 'log', '--format=%s', branch).trim().split('\n'),

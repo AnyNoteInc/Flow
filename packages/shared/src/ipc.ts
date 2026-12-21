@@ -261,7 +261,8 @@ export const approvalContent = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ kind: z.literal('computer'), threadId: runId, action: text.max(320),
     // S6-17.3d3: outside the test profile the approval also starts the repository's application, without a sandbox.
-    launch: z.strictObject({ command: text.max(160), address: text.max(200), diff: text.max(32768) }).optional() }),
+    // Its files are the approved ones in a new checkout, where the setup command runs first (S6-15).
+    launch: z.strictObject({ setup: text.max(160).optional(), command: text.max(160), address: text.max(200), diff: text.max(32768) }).optional() }),
 ]);
 export const inboxSnapshot = z.strictObject({
   id: runId, runId, title: processEvent.shape.title, createdAt: timestamp, version: z.int().positive(),

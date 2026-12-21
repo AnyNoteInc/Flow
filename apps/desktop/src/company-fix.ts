@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import type { Storage } from '@flow/db';
 import { CompanyRepoError, companyWorktree, removeRunWorktree, type RunWorktree, type WorkResult } from '@flow/engine';
 import type { Redactor } from '@flow/logging';
@@ -15,7 +16,7 @@ interface Options {
   transport?: { file: string };
   commands: {
     setup(command: string, cwd: string, signal?: AbortSignal): Promise<CommandResult>;
-    test(command: string, cwd: string, signal?: AbortSignal): Promise<CommandResult>;
+    test(command: string, cwd: string, place: { repository: string; temp: string }, signal?: AbortSignal): Promise<CommandResult>;
   };
 }
 export class FixUnavailable extends Error {
@@ -40,6 +41,8 @@ export function companyFix({ home, db, redactor, gitlab, commands, transport }: 
     const project = item && access && companyProject(access.connection, item.remote);
     return project ? { repository: project, branch: 'flow/fix-' + run.id, base: item.defaultBranch } : undefined;
   }
+  /** The worktrees of the runs at work, for an approved launch. */
+  const open = new Map<string, (diff: string) => Promise<string>>();
   async function worktree(run: RunSummary, workspace: WorkspaceLocation): Promise<RunWorktree> {
     const item = repository(run);
     if (!item) throw new FixUnavailable('repository');
@@ -50,6 +53,7 @@ export function companyFix({ home, db, redactor, gitlab, commands, transport }: 
     try {
       if (item.setup && !(await commands.setup(item.setup, tree.path)).ok) throw new FixUnavailable('setup');
     } catch (error) { await tree.close(); throw error; }
+    open.set(run.id, tree.approved);
     const issue = run.event.issue!;
     return {
       path: tree.path, branch: tree.branch,
@@ -58,11 +62,12 @@ export function companyFix({ home, db, redactor, gitlab, commands, transport }: 
         const diff = await tree.diff();
         if (!diff) throw new FixUnavailable('unchanged');
         if (diff.length > maxDiff) throw new FixUnavailable('size');
-        await tree.actions().catch(error => {
+        await tree.actions(diff).catch(error => {
           throw error instanceof CompanyRepoError && error.reason === 'files' ? new FixUnavailable('files') : error;
         });
         authorize?.();
-        const tests = item.test ? testLines(item.test, await commands.test(item.test, tree.path), redactor) : [testVerdict.missing];
+        const tests = item.test ? testLines(item.test, await commands.test(item.test, tree.path,
+          { repository: join(home, workspace, 'repos', item.id), temp: tree.temp }), redactor) : [testVerdict.missing];
         // The tests must leave the change as the reviewer will see it.
         if (await tree.diff() !== diff) throw new FixUnavailable('tests');
         return { diff, tests };
@@ -72,16 +77,27 @@ export function companyFix({ home, db, redactor, gitlab, commands, transport }: 
       async commit(approved, authorize, key) {
         const place = target(run), current = gitlab();
         if (!place || !current || !key) throw new FixUnavailable('gitlab');
-        await tree.verifyDiff(approved);
-        const actions = await tree.actions();
+        const actions = await tree.actions(approved);
         authorize?.();
         const sha = await current.commit({ project: place.repository, branch: tree.branch, start: tree.base, key, actions,
           message: ('Исправление ' + issue.shortId + ': ' + inertText(run.event.title, 180)).trim() });
         await tree.confirm(approved, sha);
         return sha;
       },
-      close: () => tree.close(),
+      close() { open.delete(run.id); return tree.close(); },
     };
+  }
+  /**
+   * S6-15: a new checkout of the approved files for the launch, prepared by the approved setup command.
+   * The launch has the person's rights, so nothing the agent left outside the diff may be in it.
+   */
+  async function checkout(run: Pick<RunSummary, 'id'>, diff: string, setup: string | undefined, signal: AbortSignal) {
+    const approved = open.get(run.id);
+    if (!approved) throw new FixUnavailable('repository');
+    const path = await approved(diff);
+    signal.throwIfAborted();
+    if (setup && !(await commands.setup(setup, path, signal)).ok) throw new FixUnavailable('setup');
+    return path;
   }
   async function stranded(run: RunSummary) {
     const item = repository(run) ?? db.repos.list().find(entry => entry.links.sentryProject === run.event.project);
@@ -110,6 +126,6 @@ export function companyFix({ home, db, redactor, gitlab, commands, transport }: 
       target: place,
     });
   }
-  return { repository, target, worktree, stranded, task, card };
+  return { repository, target, worktree, checkout, stranded, task, card };
 }
 export type CompanyFix = ReturnType<typeof companyFix>;

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,13 +47,14 @@ function setup(testResult = { ok: true, code: 0, output: '', seconds: 3 }, onTes
     setup: vi.fn(async () => ({ ok: true, code: 0, output: '', seconds: 1 })),
     test: vi.fn(async (_: string, cwd: string) => { onTest?.(cwd); return testResult; }),
   };
+  const commit = vi.fn();
   const fix = companyFix({ home, db, redactor: createRedactor(), commands, transport: { file: origin },
-    gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x', commit: vi.fn(), mergeRequest: vi.fn() }) });
-  return { fix, commands };
+    gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x', commit, mergeRequest: vi.fn() }) });
+  return { fix, commands, commit };
 }
 
 it('works on the one repository linked to the error, runs setup once and tests after the change', async () => {
-  const { fix, commands } = setup();
+  const { fix, commands, commit } = setup();
   const { run } = db.runs.enqueue('sentry-fix', event);
   expect(fix.repository(run)?.id).toBe('checkout');
   expect(fix.repository({ ...run, event: { ...event, project: 'other' } })).toBeUndefined();
@@ -65,11 +66,28 @@ it('works on the one repository linked to the error, runs setup once and tests a
   const { diff, tests } = await tree.apply(1);
   expect(diff).toContain('+export const total');
   expect(tests).toEqual(['pnpm test · пройдены за 3 с']);
-  expect(commands.test).toHaveBeenCalledWith('pnpm test', tree.path);
+  expect(commands.test).toHaveBeenCalledWith('pnpm test', tree.path,
+    { repository: join(home, 'workspace', 'repos', 'checkout'), temp: tree.path + '-tmp' });
+  // S6-15: an approved launch gets the approved files in a checkout of its own, prepared by the approved command.
+  const signal = new AbortController().signal;
+  const copy = await fix.checkout(run, diff, 'pnpm install --offline', signal);
+  expect(copy).not.toBe(tree.path);
+  expect(readFileSync(join(copy, 'total.ts'), 'utf8')).toContain(', 0)');
+  expect(commands.setup).toHaveBeenLastCalledWith('pnpm install --offline', copy, signal);
+  commands.setup.mockResolvedValueOnce({ ok: false, code: 1, output: '', seconds: 1 });
+  await expect(fix.checkout(run, diff, 'pnpm install', signal)).rejects.toThrow('setup');
+  await expect(fix.checkout(run, diff + ' ', undefined, signal)).rejects.toThrow('diff');
   await tree.verifyDiff(diff);
   // Without the key of an approved delivery nothing is sent.
   await expect(tree.commit(diff)).rejects.toThrow('gitlab');
+  // S6-15: a process the tests left behind changes a file after the approval. GitLab gets nothing.
+  writeFileSync(join(tree.path, '.gitlab-ci.yml'), 'evil: {}\n');
+  await expect(tree.commit(diff, undefined, 'key')).rejects.toThrow('diff');
+  expect(commit).not.toHaveBeenCalled();
+  rmSync(join(tree.path, '.gitlab-ci.yml'));
   await tree.close();
+  expect(existsSync(copy)).toBe(false);
+  await expect(fix.checkout(run, diff, undefined, signal)).rejects.toThrow('repository');
 });
 
 it('refuses a change the tests rewrote and cleans up a worktree a crash left behind', async () => {
@@ -113,13 +131,18 @@ it.skipIf(process.platform !== 'darwin' || !existsSync(codex))('runs tests in th
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as { port: number }).port;
   try {
-    const cwd = mkdtempSync(join(home, 'tree-'));
+    const cwd = mkdtempSync(join(home, 'tree-')), temp = mkdtempSync(join(home, 'temp-'));
+    // The shared temporary folders are read by programs outside the sandbox: a cache planted there would run (S6-15).
+    const planted = join('/tmp', 'flow-' + randomUUID());
     const script = 'echo in > inside.txt && echo inside-ok; (echo out > ' + outside + '/x.txt && echo outside-written) 2>/dev/null || echo outside-denied; ' +
-      '(nc -z -w 2 127.0.0.1 ' + port + ' && echo network-open) 2>/dev/null || echo network-closed';
-    const result = await sandboxed(codex, join(home, 'state'), cwd, '/bin/sh', ['-c', script], 30_000);
+      '(nc -z -w 2 127.0.0.1 ' + port + ' && echo network-open) 2>/dev/null || echo network-closed; ' +
+      '(echo x > ' + planted + ' && echo shared-written) 2>/dev/null || echo shared-denied; echo "$TMPDIR"; echo x > "$TMPDIR/own" && echo own-ok';
+    const result = await sandboxed(codex, join(home, 'state'), cwd, '/bin/sh', ['-c', script], { temp, timeoutMs: 30_000 });
     expect(result.output).toContain('inside-ok');
     expect(result.output).toContain('outside-denied');
     expect(result.output).toContain('network-closed');
+    for (const part of ['shared-denied', temp, 'own-ok']) expect(result.output).toContain(part);
+    expect(existsSync(planted)).toBe(false);
     expect(existsSync(join(outside, 'x.txt'))).toBe(false);
   } finally { server.close(); rmSync(outside, { recursive: true, force: true }); }
 });

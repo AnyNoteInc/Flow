@@ -28,6 +28,7 @@ it('offers the projects of the company GitLab connection with links from the oth
   expect(validTarget(item, examples)).toBe(false);
   for (const change of [{ test: 'bash test.sh' }, { setup: 'curl example' }, { source: 'local' as const },
     { links: { sentryProject: 'other' } }, { links: { mattermostChannel: 'dev' } }, { remote: 'https://git.corp.example:8443/shop/other.git' },
+    { setup: 'npx create-app' }, { setup: 'npm --yes exec tool' }, { launch: 'pnpm dlx serve', address: 'http://127.0.0.1:3000/' },
     { launch: 'pnpm dev' }, { address: 'http://127.0.0.1:3000/' }, { launch: 'bash run.sh', address: 'http://127.0.0.1:3000/' }])
     expect(validTarget({ ...item, ...change }, targets)).toBe(false);
   expect(validTarget({ ...item, launch: 'pnpm dev', address: 'http://localhost:3000/' }, targets)).toBe(true);

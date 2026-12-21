@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -117,6 +117,25 @@ it('resets and signs out each profile separately; signing out of the app signs o
     await context.call({ method: 'logout' });
     expect(calls(context.chatHome, 'account/logout')).toBe(1);
     expect(calls(context.runsHome, 'account/logout')).toBe(2);
+  } finally { await context.close(); }
+});
+
+// S6-15: another person signs in on the same Mac, in both places.
+it('does not show the memory of one account to another until it is reset', async () => {
+  const context = await setup();
+  try {
+    expect(await context.call({ method: 'runsStatus' })).toMatchObject({ state: 'ready' });
+    const mark = join(context.runsHome, 'memory-owner');
+    const own = await readFile(mark, 'utf8');
+    expect(own).toMatch(/^[a-f0-9]{64}$/);
+    await writeFile(mark, 'f'.repeat(64));
+    expect(await context.call({ method: 'runsStatus' })).toMatchObject({ state: 'otherMemory' });
+    expect(await context.thread(true)).toMatchObject({ type: 'graphAgent' });
+    expect(context.starts(context.runsHome)).toEqual([]);
+    expect(context.starts(context.chatHome)[0]!.params!.config).toMatchObject({ 'memories.use_memories': false });
+    expect(await context.call({ method: 'runsReset' })).toMatchObject({ type: 'ok' });
+    expect(await context.call({ method: 'runsStatus' })).toMatchObject({ state: 'ready' });
+    expect(await readFile(mark, 'utf8')).toBe(own);
   } finally { await context.close(); }
 });
 

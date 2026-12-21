@@ -1,7 +1,11 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdir, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { codeEnvironment, codeFiles, codeProfileArguments } from '@flow/config';
 import type { Redactor } from '@flow/logging';
-import { knownRunner, testVerdict } from '@flow/shared';
+import { knownRunner, ownRunner, testVerdict } from '@flow/shared';
 
 export interface CommandResult { ok: boolean; code: number | null; output: string; seconds: number }
 const tail = 16_384;
@@ -11,6 +15,21 @@ export function commandWords(command: string) {
   const [program, ...args] = command.split(' ');
   if (!command || !program || !knownRunner(command)) throw new Error('Unknown build tool');
   return { program, args };
+}
+/** The same for what runs with the person's rights and no sandbox: setup and launch (S6-15). */
+export function ownCommand(command: string) {
+  if (!ownRunner(command)) throw new Error('Unknown build tool');
+  return commandWords(command);
+}
+
+/**
+ * S6-15: a temporary folder for commands that run without a sandbox. Build tools keep compiled code in the
+ * shared one, where another program could replace it; no agent can write to this one.
+ */
+export async function privateTemp(home: string) {
+  const path = join(home, 'state', 'temp', randomUUID().slice(0, 8));
+  await mkdir(path, { recursive: true, mode: 0o700 });
+  return { path, remove: () => rm(path, { recursive: true, force: true, maxRetries: 3 }) };
 }
 
 // Only what build tools need: no tokens, cookies or proxies of the app's own environment.
@@ -35,6 +54,8 @@ function execute(file: string, args: string[], cwd: string, env: NodeJS.ProcessE
       signal?.removeEventListener('abort', stop);
       resolve({ ok: code === 0 && !signal?.aborted, code, output, seconds: Math.round((Date.now() - started) / 1000) });
     };
+    // What a command leaves in the background would go on writing after it was judged (S6-15).
+    child.on('exit', stop);
     child.on('error', () => done(null));
     child.on('close', done);
   });
@@ -43,26 +64,34 @@ function execute(file: string, args: string[], cwd: string, env: NodeJS.ProcessE
 /**
  * S6-17.3d2: the commands of a company repository. Setup runs once, on the fetched branch before the
  * developer changes anything, with the network a package manager needs. Tests run after every change
- * of the agent inside the Codex sandbox: writes only in the worktree and temporary folders, no network.
+ * of the agent inside the Codex sandbox: writes only in the worktree and the run's temporary folder, no network,
+ * and nothing personal to read (code-access.ts).
  */
 export function repositoryCommands(options: { codex: string; codexHome: string; timeoutMs?: number }) {
   const limit = options.timeoutMs ?? 900_000;
   return {
-    setup(command: string, cwd: string, signal?: AbortSignal) {
-      const { program, args } = commandWords(command);
-      return execute(program, args, cwd, environment(), limit, signal);
+    async setup(command: string, cwd: string, signal?: AbortSignal) {
+      const { program, args } = ownCommand(command);
+      const temp = await privateTemp(dirname(dirname(options.codexHome)));
+      try { return await execute(program, args, cwd, { ...environment(), TMPDIR: temp.path }, limit, signal); }
+      finally { await temp.remove(); }
     },
-    test(command: string, cwd: string, signal?: AbortSignal) {
+    /** `repository` is the clone the worktree belongs to: git in the tests reads it. `temp` is the run's own temporary folder. */
+    test(command: string, cwd: string, { repository, temp }: { repository: string; temp: string }, signal?: AbortSignal) {
       const { program, args } = commandWords(command);
-      return sandboxed(options.codex, options.codexHome, cwd, program, args, limit, signal);
+      return sandboxed(options.codex, options.codexHome, cwd, program, args, { allow: [repository], temp, timeoutMs: limit, signal });
     },
   };
 }
-export function sandboxed(codex: string, codexHome: string, cwd: string, program: string, args: string[], timeoutMs = 900_000, signal?: AbortSignal) {
+export function sandboxed(codex: string, codexHome: string, cwd: string, program: string, args: string[],
+  { allow = [], temp, timeoutMs = 900_000, signal }: { allow?: string[]; temp: string; timeoutMs?: number; signal?: AbortSignal }) {
   // The profile gives agents' shells an empty environment, and the sandbox command follows it: without
   // PATH no build tool is found (S6-17.7). What environment() passes is already only what tools need.
-  return execute(codex, ['sandbox', '-c', 'shell_environment_policy.inherit="all"', '-P', ':workspace', '-C', cwd, '--', program, ...args], cwd,
-    { ...environment(), CODEX_HOME: codexHome }, timeoutMs, signal);
+  const env = environment();
+  const profile = process.platform === 'darwin' ?
+    codeProfileArguments(codeFiles({ home: dirname(dirname(codexHome)), allow: [cwd, ...allow], temp, path: env.PATH })) : ['-P', ':workspace'];
+  return execute(codex, ['sandbox', '-c', 'shell_environment_policy.inherit="all"', ...profile, '-C', cwd, '--', program, ...args], cwd,
+    { ...env, ...codeEnvironment(temp), CODEX_HOME: codexHome }, timeoutMs, signal);
 }
 
 /** The test result as evidence for the reviewer and the Inbox: a verdict and the last lines of output. */

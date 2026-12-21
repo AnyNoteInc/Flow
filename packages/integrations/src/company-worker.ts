@@ -60,7 +60,7 @@ async function write(message: CompanyWrite, connection: PollableConnection | und
     return companyWritten.parse({ type: 'company.opened', id, mr });
   } catch (error) {
     const reason: WriteFailure = error instanceof RetryLater ? 'unreachable' :
-      error instanceof ApiFailure && error.kind === 'conflict' ? 'conflict' : reasonOf(error);
+      error instanceof ApiFailure && (error.kind === 'conflict' || error.kind === 'unconfirmed') ? error.kind : reasonOf(error);
     return companyWritten.parse({ type: 'company.refused', id, reason });
   }
 }

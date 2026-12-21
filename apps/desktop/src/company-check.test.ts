@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { readScreenshot } from '@flow/screen';
 import { repositoryRecord, type ComputerUseStatus } from '@flow/shared';
-import { companyCheck } from './company-check';
+import { companyCheck, launchApplication } from './company-check';
+import { FixUnavailable } from './company-fix';
 
 const event = { source: 'sentry' as const, eventType: 'issue.created', key: 'sentry:7', project: 'checkout', title: 'TypeError: total is undefined',
   time: new Date().toISOString(), level: 'error' as const, issue: { type: 'issue.created' as const, externalId: '7', shortId: 'CHECKOUT-7',
@@ -26,14 +27,16 @@ function png(shade: number) {
   return bytes;
 }
 
-let home: string, db: Storage, server: Server, address: string;
+let home: string, db: Storage, server: Server, address: string, port: number;
 beforeEach(async () => {
   home = realpathSync(mkdtempSync(join(tmpdir(), 'flow-company-check-')));
   for (const folder of ['state', 'state/runs', 'backups']) mkdirSync(join(home, folder));
   db = await openStorage(home, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
   server = createServer((_, response) => response.end('ok'));
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
-  address = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/';
+  port = (server.address() as { port: number }).port;
+  address = 'http://127.0.0.1:' + port + '/';
+  await new Promise(resolve => server.close(resolve));
 });
 afterEach(async () => {
   db.close();
@@ -41,28 +44,37 @@ afterEach(async () => {
   rmSync(home, { recursive: true, force: true });
 });
 
-function setup(options: { launch?: string; status?: ComputerUseStatus; frames?: Buffer[]; passed?: boolean; address?: string } = {}) {
+function setup(options: { launch?: string; setup?: string; checkout?: () => Promise<string>; silent?: boolean; status?: ComputerUseStatus; frames?: Buffer[]; passed?: boolean; address?: string } = {}) {
   const item = repositoryRecord.parse({ revision: 1, id: 'checkout', remote: 'https://git.corp.example/shop/checkout.git', source: 'clone', perimeter: false,
-    enabled: true, defaultBranch: 'main', setup: '', test: 'pnpm test', links: { sentryProject: 'checkout' },
+    enabled: true, defaultBranch: 'main', setup: options.setup ?? '', test: 'pnpm test', links: { sentryProject: 'checkout' },
     agents: ['developer', 'reviewer'], workflows: ['sentry-fix'],
     ...options.launch !== '' && { launch: options.launch ?? 'pnpm dev', address: options.address ?? address } });
   const frames = [...options.frames ?? [png(1), png(2)]];
-  const app = { stop: vi.fn() };
+  const app = { stop: vi.fn(async () => {}) };
   const window = { snapshot: vi.fn(async () => frames.shift()!), close: vi.fn() };
-  const launch = vi.fn(() => app);
+  // The application answers on its address only after it was started.
+  const launch = vi.fn(() => { if (!options.silent) server.listen(port, '127.0.0.1'); return app; });
+  const checkout = vi.fn(options.checkout ?? (async () => copy));
   const opened = vi.fn(async () => window);
   const check = vi.fn(async (task: { threadId: string }) => ({ threadId: task.threadId, passed: options.passed ?? true,
     report: 'Итог корзины показывает 0 ₽, ошибки нет.' }));
   const status = vi.fn(async () => options.status ?? ready);
-  const subject = companyCheck({ home, db, fix: { repository: () => item }, owner: () => 'a'.repeat(64), status,
+  const subject = companyCheck({ home, db, fix: { repository: () => item, checkout }, owner: () => 'a'.repeat(64), status,
     window: opened, check, launch, readyTimeoutMs: 1500 });
-  return { subject, app, window, launch, opened, check, status };
+  return { subject, app, window, launch, opened, check, status, checkout };
+}
+const copy = '/checkouts/run-check';
+/** An approved card, as the person saw it. */
+function approved(launch: object = {}) {
+  vi.spyOn(db.inbox, 'get').mockReturnValue({ content: { kind: 'computer', threadId: 'thread', action: 'Запустить?',
+    launch: { command: 'pnpm dev', address, diff: work.diff, ...launch } } } as never);
+  return vi.spyOn(db.inbox, 'granted').mockReturnValue(true);
 }
 const runOf = () => db.runs.enqueue('sentry-fix', event).run;
 const grant = (card: string) => ({ thread: 'thread', card, digest: 'd'.repeat(64) });
 
 it('asks in the Inbox with the launch command, the address and the diff before anything starts', async () => {
-  const { subject, launch } = setup();
+  const { subject, launch } = setup({ setup: 'pnpm install' });
   const run = runOf();
   db.runs.claim(1, ['sentry-fix']);
   db.runs.begin(run.id, 'permission');
@@ -70,7 +82,7 @@ it('asks in the Inbox with the launch command, the address and the diff before a
   expect(asked).toMatchObject({ card: expect.any(String), thread: expect.any(String), digest: expect.stringMatching(/^[a-f0-9]{64}$/) });
   const card = db.inbox.get(asked!.card);
   expect(card.content).toMatchObject({ kind: 'computer', threadId: asked!.thread,
-    launch: { command: 'pnpm dev', address, diff: work.diff } });
+    launch: { setup: 'pnpm install', command: 'pnpm dev', address, diff: work.diff } });
   expect(card.content.kind === 'computer' && card.content.action).toContain('без песочницы');
   expect(launch).not.toHaveBeenCalled();
 });
@@ -90,6 +102,7 @@ it('does not ask without a launch command, without computer use or when the pers
 it('starts nothing when the person declined', async () => {
   const { subject, launch, opened } = setup();
   const run = runOf();
+  approved();
   vi.spyOn(db.inbox, 'granted').mockReturnValue(false);
   const guard = vi.fn(async () => {});
   const result = await subject.verify!(run, 1, grant('card'), new AbortController().signal, 'workspace', guard);
@@ -99,14 +112,17 @@ it('starts nothing when the person declined', async () => {
   expect(guard).not.toHaveBeenCalled();
 });
 
-it('starts the approved application in the run worktree, checks it and keeps both screenshots', async () => {
-  const { subject, launch, opened, check, app, window } = setup();
+it('starts the approved application in a checkout of the approved files, checks it and keeps both screenshots', async () => {
+  // The saved commands changed after the person saw the card: what they approved is what runs.
+  const { subject, launch, opened, check, app, window, checkout } = setup({ launch: 'npm start', setup: 'npm ci', address: 'http://127.0.0.1:9/' });
   const run = runOf();
-  const granted = vi.spyOn(db.inbox, 'granted').mockReturnValue(true);
+  const granted = approved({ setup: 'pnpm install' });
   const guard = vi.fn(async () => {});
   const result = await subject.verify!(run, 2, grant('card'), new AbortController().signal, 'workspace', guard);
   expect(granted).toHaveBeenCalledWith(run.id, 'card', 'thread', 'd'.repeat(64));
-  expect(launch).toHaveBeenCalledWith('pnpm dev', join(home, 'workspace', 'worktrees', run.id));
+  expect(launch).toHaveBeenCalledWith('pnpm dev', copy, expect.stringMatching(/\/state\/temp\/[a-f0-9]{8}$/));
+  expect(readdirSync(join(home, 'state', 'temp'))).toEqual([]);
+  expect(checkout).toHaveBeenCalledWith(run, work.diff, 'pnpm install', expect.any(AbortSignal));
   expect(opened).toHaveBeenCalledWith(address, expect.any(AbortSignal));
   expect(check).toHaveBeenCalledWith(expect.objectContaining({ runId: run.id, threadId: 'thread', address, model: expect.any(String),
     issue: { shortId: 'CHECKOUT-7', title: event.title } }), expect.any(AbortSignal));
@@ -120,10 +136,11 @@ it('starts the approved application in the run worktree, checks it and keeps bot
 });
 
 it('reports a failed check and skips a check that did not change the window', async () => {
-  vi.spyOn(db.inbox, 'granted').mockReturnValue(true);
+  approved();
   const signal = new AbortController().signal;
   const failed = await setup({ passed: false }).subject.verify!(runOf(), 1, grant('card'), signal, 'workspace', async () => {});
   expect(failed.mode).toBe('failed');
+  await new Promise(resolve => server.close(resolve));
   const still = setup({ frames: [png(3), png(3)] });
   const same = await still.subject.verify!(runOf(), 1, grant('card'), signal, 'workspace', async () => {});
   expect(same).toMatchObject({ mode: 'skipped', screenshots: [] });
@@ -132,13 +149,36 @@ it('reports a failed check and skips a check that did not change the window', as
 });
 
 it('stops the application when it never answers on its address', async () => {
-  vi.spyOn(db.inbox, 'granted').mockReturnValue(true);
-  const silent = await new Promise<Server>(resolve => { const s = createServer(); s.listen(0, '127.0.0.1', () => resolve(s)); });
-  const port = (silent.address() as { port: number }).port;
-  await new Promise(resolve => silent.close(resolve));
-  const { subject, app, opened } = setup({ address: 'http://127.0.0.1:' + port + '/' });
+  approved();
+  const { subject, app, opened } = setup({ silent: true });
   await expect(subject.verify!(runOf(), 1, grant('card'), new AbortController().signal, 'workspace', async () => {}))
     .rejects.toThrow('did not answer');
   expect(opened).not.toHaveBeenCalled();
   expect(app.stop).toHaveBeenCalledOnce();
 });
+
+it('starts nothing next to another program on the same address or after a failed setup', async () => {
+  approved();
+  const signal = new AbortController().signal;
+  const unprepared = setup({ checkout: async () => { throw new FixUnavailable('setup'); } });
+  expect(await unprepared.subject.verify!(runOf(), 1, grant('card'), signal, 'workspace', async () => {}))
+    .toMatchObject({ mode: 'skipped', message: expect.stringContaining('подготовки') });
+  const changed = setup({ checkout: async () => { throw new Error('diff'); } });
+  await expect(changed.subject.verify!(runOf(), 1, grant('card'), signal, 'workspace', async () => {})).rejects.toThrow('diff');
+  await new Promise<void>(resolve => server.listen(port, '127.0.0.1', resolve));
+  const taken = setup();
+  expect(await taken.subject.verify!(runOf(), 1, grant('card'), signal, 'workspace', async () => {}))
+    .toMatchObject({ mode: 'skipped', message: expect.stringContaining('другая программа') });
+  expect(taken.checkout).not.toHaveBeenCalled();
+  for (const { launch } of [unprepared, changed, taken]) expect(launch).not.toHaveBeenCalled();
+});
+
+it.skipIf(process.platform === 'win32')('ends an application that ignores the request to stop', async () => {
+  const pid = join(home, 'pid');
+  writeFileSync(join(home, 'Makefile'), "dev:\n\t@trap '' TERM; echo $$$$ > pid; while :; do sleep 0.1; done\n");
+  const app = launchApplication('make dev', home, home);
+  const child = await vi.waitFor(() => { const value = Number(readFileSync(pid, 'utf8')); if (!value) throw new Error('Not started'); return value; }, 5000);
+  await app.stop();
+  await vi.waitFor(() => expect(() => process.kill(child, 0)).toThrow(), 2000);
+  expect(() => launchApplication('npx serve', home, home)).toThrow('Unknown build tool');
+}, 15_000);

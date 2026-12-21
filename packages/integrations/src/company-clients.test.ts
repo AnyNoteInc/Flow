@@ -47,13 +47,18 @@ it('comments in Jira only with the approved text, once, also after a lost answer
   expect(server.writes).toEqual([]);
 
   server.loseNext();
-  await expect(api.comment({ issue: 'PAY-241', body: text, approval })).rejects.toMatchObject({ kind: 'unreachable' });
+  // The answer was lost: Jira may still be working on it, so the next step only looks.
+  await expect(api.comment({ issue: 'PAY-241', body: text, approval })).rejects.toMatchObject({ kind: 'unconfirmed' });
+  await expect(api.comment({ issue: 'PAY-241', body: text, approval, confirm: true })).resolves.toEqual({ id: '20002', created: false });
   await expect(api.comment({ issue: 'PAY-241', body: text, approval })).resolves.toEqual({ id: '20002', created: false });
   expect(server.comments).toHaveLength(1);
   expect(server.writes[0]).toMatchObject({ method: 'POST', body: { body: text, properties: [{ key: 'flow.delivery', value: { key: 'run-241:jira' } }] } });
 
   const second = { key: 'run-241:jira-2', digest: jiraCommentDigest('PAY-241', 'Закрываем.') };
   await expect(api.comment({ issue: 'PAY-241', body: 'Закрываем.', approval: second })).resolves.toMatchObject({ created: true });
+  expect(server.comments).toHaveLength(2);
+  const third = { key: 'run-241:jira-3', digest: jiraCommentDigest('PAY-241', 'Ещё одно.') };
+  await expect(api.comment({ issue: 'PAY-241', body: 'Ещё одно.', approval: third, confirm: true })).rejects.toMatchObject({ kind: 'unconfirmed' });
   expect(server.comments).toHaveLength(2);
 });
 

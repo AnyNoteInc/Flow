@@ -9,7 +9,7 @@ import { FollowIssue, ObservationCard, ObservationProposal } from './watch-inbox
 import { CommandReview } from './command-review'
 import { Publication } from './publication'
 import { TeamReview, useTeamCards } from './team-review'
-import { changedFiles, testOutcome, type CommandCard, type PublicationCard, type InboxDecision, type InboxItem, type RunSummary, type Verification } from '@flow/shared'
+import { binaryFiles, changedFiles, visible, testOutcome, type CommandCard, type PublicationCard, type InboxDecision, type InboxItem, type RunSummary, type Verification } from '@flow/shared'
 import { Activity, ArrowRight, Check, CheckCircle2, CircleAlert, Clock, GitBranch, Inbox as InboxIcon, Logs,
   Monitor, SquarePen } from './icons'
 import { ConfigPanel } from './config'
@@ -88,6 +88,7 @@ function Changes({ diff }: { diff: string }) {
   const selected = all.filter(line => /^[+-]/.test(line) && !/^(---|\+\+\+)/.test(line))
   const lines = expanded ? all : selected.slice(0, 6)
   const files = changedFiles(diff)
+  const binary = binaryFiles(diff)
   return <section className="patch" aria-label="Изменения в коде">
     <header>
       <span><GitBranch size={18} />{files[0] ?? 'Изменения'}{files.length > 1 && ' и ещё ' + (files.length - 1)}</span>
@@ -97,8 +98,9 @@ function Changes({ diff }: { diff: string }) {
     </header>
     <pre tabIndex={0} aria-label="Дифф"><code>{lines.map((line, index) =>
       <span key={index} data-change={line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : undefined}>
-        {line}{'\n'}
+        {visible(line)}{'\n'}
       </span>)}</code></pre>
+    {binary.length > 0 && <p className="decision-hint">Двоичные файлы, их содержимое здесь не видно: {binary.join(', ')}</p>}
   </section>
 }
 
@@ -237,10 +239,11 @@ function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: Wat
       <p>{content.action}</p>
       {content.launch && <>
         <dl className="decision-launch">
+          {content.launch.setup && <><dt>Команда подготовки</dt><dd><code>{content.launch.setup}</code></dd></>}
           <dt>Команда запуска</dt><dd><code>{content.launch.command}</code></dd>
           <dt>Адрес</dt><dd><code>{content.launch.address}</code></dd>
         </dl>
-        <p className="decision-hint">Приложение запустится в рабочей копии прогона с вашими правами, без песочницы.
+        <p className="decision-hint">Приложение запустится из чистой копии проекта с этими изменениями, с вашими правами и без песочницы.
           Проверьте изменения перед разрешением.</p>
         <Changes diff={content.launch.diff} />
       </>}

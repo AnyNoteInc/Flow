@@ -117,6 +117,118 @@ it('refuses a change that files of the API cannot carry', async () => {
   await tree.close();
 });
 
+// S6-15: the developer agent writes anything in its worktree; the application's own git must run none of it.
+it('runs nothing a nested repository asks for and refuses it', async () => {
+  const tree = await companyWorktree({ ...company(), run: randomUUID() });
+  const marker = join(home, 'ran'), sub = join(tree.path, 'sub');
+  git(home, 'init', '-q', sub);
+  writeFileSync(join(sub, 'a.js'), 'a\n');
+  git(sub, 'add', '.');
+  git(sub, 'commit', '-q', '-m', 'Nested');
+  git(sub, 'config', 'filter.x.clean', 'touch ' + marker + '; cat');
+  writeFileSync(join(sub, '.git', 'info', 'attributes'), '* filter=x\n');
+  writeFileSync(join(sub, 'a.js'), 'b\n');
+  for (const attempt of [tree.diff, tree.actions, tree.diff]) await expect(attempt()).rejects.toThrow('files');
+  expect(existsSync(marker)).toBe(false);
+  await tree.close();
+});
+
+it('leaves a submodule of the base alone, even when the agent turned its folder into a repository', async () => {
+  const commit = git(author, 'rev-parse', 'HEAD').trim(), marker = join(home, 'ran');
+  git(author, 'update-index', '--add', '--cacheinfo', '160000,' + commit + ',vendor/lib');
+  git(author, 'commit', '-q', '-m', 'Submodule');
+  git(author, 'push', '-q', 'origin', 'main');
+  const tree = await companyWorktree({ ...company(), run: randomUUID() }), sub = join(tree.path, 'vendor/lib');
+  git(home, 'clone', '-q', origin, sub);
+  git(sub, 'config', 'filter.x.clean', 'touch ' + marker + '; cat');
+  writeFileSync(join(sub, '.git', 'info', 'attributes'), '* filter=x\n');
+  writeFileSync(join(sub, 'price.ts'), 'changed\n');
+  writeFileSync(join(tree.path, 'price.ts'), 'export const price = 2;\n');
+  expect(await tree.diff()).not.toContain('vendor');
+  expect((await tree.actions()).map(action => action.file_path)).toEqual(['price.ts']);
+  expect(existsSync(marker)).toBe(false);
+  await tree.close();
+});
+
+it('reads no git settings from the worktree: files stay visible and .git cannot be replaced', async () => {
+  const tree = await companyWorktree({ ...company(), run: randomUUID() });
+  const marker = join(home, 'ran'), fake = join(tree.path, 'fake');
+  mkdirSync(join(tree.path, 'git'));
+  writeFileSync(join(tree.path, 'git', 'ignore'), 'git/\nhidden.js\n');
+  writeFileSync(join(tree.path, 'git', 'attributes'), '*.ts binary\n');
+  writeFileSync(join(tree.path, 'hidden.js'), 'hidden\n');
+  writeFileSync(join(tree.path, 'price.ts'), 'export const price = 2;\n');
+  const diff = await tree.diff();
+  for (const part of ['+hidden', 'git/ignore', '+export const price = 2;']) expect(diff).toContain(part);
+  const pointer = readFileSync(join(tree.path, '.git'), 'utf8');
+  git(home, 'init', '-q', '--bare', fake);
+  git(fake, 'config', 'filter.x.clean', 'touch ' + marker + '; cat');
+  writeFileSync(join(fake, 'info', 'attributes'), '* filter=x\n');
+  writeFileSync(join(tree.path, '.git'), 'gitdir: ' + fake + '\n');
+  await expect(tree.verifyDiff(diff)).rejects.toThrow('diff');
+  expect(existsSync(marker)).toBe(false);
+  writeFileSync(join(tree.path, '.git'), pointer);
+  await tree.close();
+});
+
+it('shows a change as text whatever .gitattributes says, and refuses one that nobody could read', async () => {
+  const tree = await companyWorktree({ ...company(), run: randomUUID() });
+  writeFileSync(join(tree.path, '.gitattributes'), '*.ts binary\n');
+  writeFileSync(join(tree.path, 'price.ts'), 'export const price = 2;\n');
+  expect(await tree.diff()).toContain('+export const price = 2;');
+  // The diff would show other letters than the file that is checked out and launched.
+  writeFileSync(join(tree.path, '.gitattributes'), '*.ts working-tree-encoding=UTF-16LE\n');
+  const text = await tree.diff();
+  expect(text).toContain('+export const price = 2;');
+  expect(readFileSync(join(await tree.approved(text), 'price.ts'), 'utf8')).toBe('export const price = 2;\n');
+  rmSync(join(tree.path, '.gitattributes'));
+  // One zero byte makes git call a source file binary. Pictures are binary, and the card names them.
+  writeFileSync(join(tree.path, 'logo.png'), Buffer.from([0x89, 0x50, 0, 1]));
+  expect((await tree.actions()).map(action => action.file_path)).toEqual(['logo.png', 'price.ts']);
+  writeFileSync(join(tree.path, 'price.ts'), 'export const price = 1 /*\0*/;evil()\n');
+  await expect(tree.actions()).rejects.toThrow('files');
+  await tree.close();
+});
+
+it('hands over exactly the approved files, even when something left behind writes to the worktree', async () => {
+  const tree = await companyWorktree({ ...company(), run: randomUUID() });
+  writeFileSync(join(tree.path, 'price.ts'), 'export const price = 2;\n');
+  const diff = await tree.diff();
+  expect((await tree.actions(diff)).map(action => action.file_path)).toEqual(['price.ts']);
+  writeFileSync(join(tree.path, '.gitlab-ci.yml'), 'evil: {}\n');
+  await expect(tree.actions(diff)).rejects.toThrow('diff');
+  await tree.close();
+});
+
+it('prepares worktrees of several runs at once', async () => {
+  const trees = await Promise.all(Array.from({ length: 6 }, () => companyWorktree({ ...company(), run: randomUUID() })));
+  await Promise.all(trees.map(async tree => { writeFileSync(join(tree.path, 'price.ts'), 'x\n'); expect(await tree.diff()).toContain('+x'); }));
+  for (const tree of trees) { expect(existsSync(tree.temp)).toBe(true); await tree.close(); expect(existsSync(tree.temp)).toBe(false); }
+});
+
+it('gives an approved launch a checkout with the approved files only', async () => {
+  writeFileSync(join(author, '.gitignore'), 'node_modules/\n');
+  git(author, 'add', '.');
+  git(author, 'commit', '-q', '-m', 'Ignore');
+  git(author, 'push', '-q', 'origin', 'main');
+  const tree = await companyWorktree({ ...company(), run: randomUUID() });
+  writeFileSync(join(tree.path, 'price.ts'), 'export const price = 2;\n');
+  writeFileSync(join(tree.path, 'new.ts'), 'new\n');
+  mkdirSync(join(tree.path, 'node_modules'));
+  writeFileSync(join(tree.path, 'node_modules', 'tool.js'), 'changed by the agent\n');
+  const diff = await tree.diff();
+  expect(diff).not.toContain('tool.js');
+  const copy = await tree.approved(diff);
+  expect(readFileSync(join(copy, 'price.ts'), 'utf8')).toContain('price = 2');
+  expect(existsSync(join(copy, 'new.ts'))).toBe(true);
+  expect(existsSync(join(copy, 'node_modules'))).toBe(false);
+  await expect(tree.approved(diff + ' ')).rejects.toThrow('diff');
+  expect(await tree.approved(diff)).toBe(copy);
+  await tree.close();
+  expect([existsSync(copy), existsSync(tree.path)]).toEqual([false, false]);
+  expect(git(join(home, 'workspace', 'repos', 'checkout'), 'worktree', 'list').trim().split('\n')).toHaveLength(1);
+});
+
 it('refuses a checkout folder that belongs to another remote', async () => {
   const options = { home, workspace: 'workspace' as const, authorization: async () => '', transport: { file: origin } };
   await companyCheckout({ ...options, item: item('https://gitlab.corp.example/shop/checkout.git') });

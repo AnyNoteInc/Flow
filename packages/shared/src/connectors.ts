@@ -95,7 +95,7 @@ export const companyWrite = z.discriminatedUnion('type', [
   z.strictObject({ ...write, type: z.literal('company.mergeRequest'), input: companyMergeRequest }),
   z.strictObject({ ...write, type: z.literal('company.comment'), input: companyComment }),
 ]);
-export const writeFailure = z.enum(['address', 'certificate', 'credentials', 'permissions', 'unreachable', 'incompatible', 'conflict']);
+export const writeFailure = z.enum(['address', 'certificate', 'credentials', 'permissions', 'unreachable', 'incompatible', 'conflict', 'unconfirmed']);
 export const companyWritten = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('company.committed'), id: z.uuid(), sha: gitRevision }),
   z.strictObject({ type: z.literal('company.opened'), id: z.uuid(), mr: mergeRequest }),

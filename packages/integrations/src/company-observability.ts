@@ -309,6 +309,6 @@ export async function readObservability(connection: ObservabilityConnection | un
   try { return { ok: true, data: await read() }; } catch (error) {
     if (error instanceof RetryLater) return { ok: false, failure: { error: 'unavailable', retryAfterSeconds: Math.min(3600, Math.max(1, Math.ceil(error.seconds))) } };
     if (error instanceof RangeRefused) return { ok: false, failure: { error: 'range' } };
-    return { ok: false, failure: { error: error instanceof ApiFailure ? error.kind : 'incompatible' } };
+    return { ok: false, failure: { error: error instanceof ApiFailure && error.kind !== 'unconfirmed' ? error.kind : 'incompatible' } };
   }
 }

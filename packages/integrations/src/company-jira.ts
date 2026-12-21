@@ -40,8 +40,12 @@ export function jiraApi(transport: ApiTransport) {
       ...(body.fields.assignee && { assignee: body.fields.assignee.displayName?.slice(0, 100) ?? body.fields.assignee.name?.slice(0, 100) }),
     });
   }
-  /** Posts the approved comment once. */
-  async function comment(input: { issue: string; body: string; approval: JiraApproval }) {
+  /**
+   * Posts the approved comment once. Jira has no unique key for a comment: while a slow server still works
+   * on the first request, a second one would post a twin. So after a lost answer the caller repeats with
+   * `confirm`, which only looks for the comment (S6-15).
+   */
+  async function comment(input: { issue: string; body: string; approval: JiraApproval; confirm?: boolean }) {
     const key = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{0,159}$/).parse(input.approval.key);
     if (!input.body.trim() || input.body.length > 32_000) throw new Error('Invalid comment');
     if (input.approval.digest !== jiraCommentDigest(input.issue, input.body)) throw new Error('Comment differs from the approved text');
@@ -50,9 +54,14 @@ export function jiraApi(transport: ApiTransport) {
     const previous = existing.comments.find(item => item.properties?.some(entry =>
       entry.key === property && (entry.value as { key?: unknown } | null)?.key === key));
     if (previous) return { id: previous.id, created: false };
+    if (input.confirm) throw new ApiFailure('unconfirmed');
     const response = await call(transport, { method: 'POST', path, query: [],
-      body: { body: input.body, properties: [{ key: property, value: { key } }] } });
-    return { id: parse(z.looseObject({ id: z.string() }), response.body).id, created: true };
+      body: { body: input.body, properties: [{ key: property, value: { key } }] } }).catch(error => {
+      throw error instanceof ApiFailure && !['unreachable', 'unavailable'].includes(error.kind) ? error : new ApiFailure('unconfirmed');
+    });
+    const made = z.looseObject({ id: z.string() }).safeParse(response.body);
+    if (!made.success) throw new ApiFailure('unconfirmed');
+    return { id: made.data.id, created: true };
   }
   return { issue, comment };
 }

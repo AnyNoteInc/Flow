@@ -1,12 +1,12 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import { ipcFailure, type RequestChannel } from '@flow/shared';
-import { companyConnections } from './company-connections';
+import { companyConnections, secretFor } from './company-connections';
 import { dispatch } from './gateway';
 import { memoryVault } from './secrets';
 import { uiUrl } from './ui-protocol';
@@ -18,7 +18,7 @@ const gitlab = {
   kind: 'gitlab', name: 'gitlab-main', origin: 'https://gitlab.company.test/', projects: ['payments/billing-api'],
   token: '${secret:company.gitlab-main.token}',
 };
-let db: Storage, home: string, keychain: Map<string, string>, failing: boolean, changes: string[];
+let db: Storage, home: string, keychain: Map<string, string>, failing: boolean, refusing = false, changes: string[];
 let service: ReturnType<typeof companyConnections>;
 const call = (channel: RequestChannel, ...args: unknown[]) => dispatch(caller, sender, service.handlers, channel, args);
 
@@ -30,7 +30,7 @@ beforeEach(async () => {
   service = companyConnections({
     store: db.companyConnections, changed: (before, after) => changes.push((after ?? before)!.name),
     vault: {
-      async put(name, value) { if (failing) throw new Error('keychain'); keychain.set(name, value); return '${secret:' + name + '}'; },
+      async put(name, value) { if (failing || refusing) throw new Error('keychain'); keychain.set(name, value); return '${secret:' + name + '}'; },
       async remove(name) { if (failing) throw new Error('keychain'); return keychain.delete(name); },
     },
   });
@@ -148,3 +148,35 @@ it('keeps one connection per polled or signed-in system, and any number of obser
   }
 });
 
+// S6-15: the new token is in the keychain a moment before the new address is in the database.
+it('gives no secret of a connection while it is being replaced, nor to a reader who began before', async () => {
+  await call('company.connections.save', { connection: gitlab, expected: null, secrets: { token } });
+  const read = async () => keychain.get('company.gitlab-main.token')!;
+  await expect(secretFor({ name: 'gitlab-main' }, read)).resolves.toBe(token);
+  let release = () => {};
+  const early = secretFor({ name: 'gitlab-main' }, () => new Promise<string>(resolve => { release = () => { void read().then(resolve); }; }));
+  const saving = call('company.connections.save', { connection: { ...gitlab, origin: 'https://other.company.test/' }, expected: 1, secrets: { token: 'glpat-new' } });
+  await Promise.resolve();
+  const during = secretFor({ name: 'gitlab-main' }, read);
+  await expect(Promise.all([during, saving])).rejects.toThrow('being replaced');
+  await saving;
+  release();
+  await expect(early).rejects.toThrow('was replaced');
+  await expect(secretFor({ name: 'gitlab-main' }, read)).resolves.toBe('glpat-new');
+  // Another address, and the keychain or the database fails half way: no secret is left for the wrong address.
+  const moved = { connection: { ...gitlab, origin: 'https://third.company.test/' }, expected: 2, secrets: { token: 'glpat-third' } };
+  const save = vi.spyOn(db.companyConnections, 'save').mockImplementationOnce(() => { throw new Error('disk full'); });
+  await call('company.connections.save', moved);
+  save.mockRestore();
+  expect(keychain.size).toBe(0);
+  expect(db.companyConnections.get('gitlab-main')!.connection).toMatchObject({ origin: 'https://other.company.test/' });
+  refusing = true;
+  expect(await call('company.connections.save', moved)).toMatchObject({ ok: true, value: { ok: false, problem: 'secretLost' } });
+  refusing = false;
+  expect(keychain.size).toBe(0);
+  expect(await call('company.connections.save', { ...moved, expected: 3 })).toMatchObject({ value: { ok: true } });
+  // A failed save does not block the connection.
+  failing = true;
+  await call('company.connections.save', { connection: { ...gitlab, origin: 'https://third.company.test/' }, expected: 4, secrets: { token: 'x' } });
+  await expect(secretFor({ name: 'gitlab-main' }, read)).resolves.toBe('glpat-third');
+});

@@ -180,3 +180,32 @@ it('stops an approved write on a refusal, after three lost answers, and when the
   expect(lost.sent).toHaveLength(3);
   await lost.service.close();
 });
+
+// S6-15: Jira has no key for a comment, so a second request while the first is still at work would post a twin.
+it('repeats a Jira comment only to look for it once its answer was lost', async () => {
+  save(gitlab);
+  db.companyConnections.save({ kind: 'jira', name: 'jira', origin: 'https://jira.company.test/', projects: ['PAY'],
+    auth: { scheme: 'bearer', token: '${secret:company.jira.token}' } }, null);
+  const input = { issue: 'PAY-1', body: 'Готово.', key: 'card:1', digest: 'a'.repeat(64) };
+  const confirms = (sent: object[]) => sent.map(item => (item as { input: { confirm?: true } }).input.confirm ?? false);
+  const found = writer([{ type: 'company.refused', reason: 'unreachable' }, undefined, { type: 'company.commented', comment: '9001' }]);
+  await expect(found.service.jira()!.comment(input)).resolves.toBe('9001');
+  expect(confirms(found.sent)).toEqual([false, false, true]);
+  await found.service.close();
+  const lost = writer([{ type: 'company.refused', reason: 'unconfirmed' }, { type: 'company.refused', reason: 'credentials' }]);
+  await expect(lost.service.jira()!.comment(input)).rejects.toMatchObject({ reason: 'unconfirmed' });
+  expect(confirms(lost.sent)).toEqual([false, true]);
+  await lost.service.close();
+});
+
+it('never gives git a token for an address the connection no longer has', async () => {
+  save(gitlab);
+  let during = () => {};
+  const service = companySources({ db, vault: { resolve: async () => { during(); return 'new-token'; } }, logs, fork: vi.fn(), status: vi.fn() });
+  const access = service.gitlab()!;
+  await expect(access.authorization()).resolves.toMatch(/^Basic /);
+  during = () => { save({ ...gitlab, origin: 'https://other.company.test/' }, 1); during = () => {}; };
+  await expect(access.authorization()).rejects.toMatchObject({ reason: 'address' });
+  await expect(access.authorization()).rejects.toMatchObject({ reason: 'address' });
+  await service.close();
+});

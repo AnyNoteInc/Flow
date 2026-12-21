@@ -538,7 +538,8 @@
                         "nameTaken",
                         "kindTaken",
                         "limit",
-                        "keychain"
+                        "keychain",
+                        "secretLost"
                       ]
                     }
                   },
@@ -3068,6 +3069,7 @@
                     "pending",
                     "ready",
                     "otherAccount",
+                    "otherMemory",
                     "unavailable"
                   ]
                 }
@@ -11592,6 +11594,7 @@
             "unreachable",
             "incompatible",
             "conflict",
+            "unconfirmed",
             "interrupted"
           ]
         },
@@ -14555,6 +14558,10 @@
                 "launch": {
                   "type": "object",
                   "properties": {
+                    "setup": {
+                      "maxLength": 160,
+                      "$ref": "#/$defs/__schema111"
+                    },
                     "command": {
                       "maxLength": 160,
                       "$ref": "#/$defs/__schema111"

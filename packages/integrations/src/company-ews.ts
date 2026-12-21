@@ -352,7 +352,7 @@ export async function exchangeReply(connection: Pick<ExchangeConnection, 'name' 
     const parsed = commReceipt.safeParse({ operation: job.operation, digest: job.digest, target, message, at });
     return parsed.success ? parsed.data : 'unknown';
   };
-  let sending = false;
+  let sending = false, accepted = false;
   try {
     const sent = await find('sentitems');
     if (sent) return receipt(sent);
@@ -388,14 +388,19 @@ export async function exchangeReply(connection: Pick<ExchangeConnection, 'name' 
     const sentAnswer = await exchange(transport, '<m:SendItem SaveItemToFolder="true"><m:ItemIds>' +
       `<t:ItemId Id="${xmlText(id)}" ChangeKey="${xmlText(changeKey)}"/></m:ItemIds>` +
       `<m:SavedItemFolderId>${folderId('sentitems', connection.mailbox)}</m:SavedItemFolderId></m:SendItem>`);
-    ok(responses(sentAnswer.soap, 'SendItem')[0]!);
+    const [answered] = responses(sentAnswer.soap, 'SendItem');
+    // Only Exchange's own "busy" to this very request means that the letter stayed a draft.
+    if (codeOf(answered!) === 'ErrorServerBusy') sending = false;
+    ok(answered!);
+    accepted = true;
     // Exchange files the letter in Sent Items a moment later; until then the outcome is unknown,
     // and the next check finds it there by the mark.
     const filed = await find('sentitems');
     return filed ? receipt(filed) : 'unknown';
   } catch (error) {
-    if (error instanceof RetryLater) return pause(error.seconds, now);
-    if (sending) return error instanceof ApiFailure && error.kind === 'conflict' ? 'failed' : 'unknown';
+    // S6-15: a pause after the letter may have gone out must not read as "not sent": a second approval would send it again.
+    if (error instanceof RetryLater && !sending) return pause(error.seconds, now);
+    if (sending) return !accepted && error instanceof ApiFailure && error.kind === 'conflict' ? 'failed' : 'unknown';
     if (error instanceof ApiFailure && (error.kind === 'unreachable' || error.kind === 'unavailable')) return pause(60, now);
     return deliver ? 'failed' : 'unknown';
   }

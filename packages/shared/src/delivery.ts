@@ -98,3 +98,11 @@ export function changedFiles(diff: string) {
   }
   return files;
 }
+/** Changed files whose content a diff cannot show. */
+export function binaryFiles(diff: string) {
+  return diff.split(/^(?=diff --git )/m).filter(block => /^(?:GIT binary patch|Binary files )/m.test(block.split(/^@@ /m)[0]!)).flatMap(changedFiles);
+}
+/** S6-15: characters that reorder or hide text would let code look different from what it does. */
+export function visible(line: string) {
+  return line.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, char => '⟨U+' + char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0') + '⟩');
+}

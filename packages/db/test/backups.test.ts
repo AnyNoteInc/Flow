@@ -196,3 +196,17 @@ it('keeps a messaging revocation made after a backup, including its higher decis
   expect(db.comms(owner).access(profile)).toEqual(revoked);
   expect(() => db.comms(owner).configure(enabled)).toThrow('Stale permissions');
 });
+
+// S6-15: the keychain keeps the current token, so an old address must not come back with a backup.
+it('keeps the current company addresses when an older copy is restored', async () => {
+  const gitlab = { kind: 'gitlab', name: 'gitlab', origin: 'https://old.company.test/', projects: ['shop/checkout'], token: '${secret:company.gitlab.token}' } as const;
+  db.companyConnections.save({ ...gitlab, projects: [...gitlab.projects] }, null);
+  const chosen = entry(await db.snapshot('manual'));
+  db.companyConnections.save({ ...gitlab, projects: [...gitlab.projects], origin: 'https://new.company.test/' }, 1);
+  const current = db.companyConnections.list();
+  const restore = db.prepareRestore(chosen, await db.snapshot('before-restore'));
+  db.close();
+  restore();
+  db = await open();
+  expect(db.companyConnections.list()).toEqual(current);
+});

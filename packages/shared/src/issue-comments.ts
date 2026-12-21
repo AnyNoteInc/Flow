@@ -7,7 +7,7 @@ import { referenceName } from './workflows.ts';
 export const jiraIssueKey = z.string().regex(/^[A-Z][A-Z0-9_]{1,19}-[1-9][0-9]{0,11}$/);
 export const commentBody = z.string().trim().min(1).max(4000);
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
-export const commentFailure = z.enum(['address', 'certificate', 'credentials', 'permissions', 'unreachable', 'incompatible', 'conflict', 'interrupted']);
+export const commentFailure = z.enum(['address', 'certificate', 'credentials', 'permissions', 'unreachable', 'incompatible', 'conflict', 'unconfirmed', 'interrupted']);
 export const issueComment = z.strictObject({
   id: z.uuid(), runId: z.uuid(), origin: z.enum(['process', 'user']), issue: jiraIssueKey, comment: commentBody,
   status: z.enum(['pending', 'applying', 'approved', 'rejected', 'failed']), reason: commentFailure.optional(),
@@ -24,6 +24,8 @@ export const issueCommentRequest = memorySession.extend({ runId: z.uuid(), issue
 /** The write of the connectors process. */
 export const companyComment = z.strictObject({
   issue: jiraIssueKey, body: commentBody, key: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{0,159}$/), digest,
+  /** Look for a comment whose answer was lost, without posting (S6-15). */
+  confirm: z.literal(true).optional(),
 });
 /** The channel of a draft step that answers in the Jira issue the run started from. */
 export const jiraChannel = referenceName.parse('jira');

@@ -266,3 +266,27 @@ it('replays an agreement only after closing a personal thread and honours owner,
     expect(await ask('check')).toBe('saved');
   } finally { await session.close(); }
 });
+
+// S6-15: without the permission profile a thread that works on code could read the whole disk.
+it('opens a thread with code only under the permission profile it asked for', async () => {
+  const { cwd, transport } = fixture();
+  let applied = true;
+  const rpc = new RpcClient({
+    start(receive, closed) {
+      transport.start(message => {
+        const { result } = message as { result?: { activePermissionProfile?: unknown } };
+        if (!applied && result?.activePermissionProfile) result.activePermissionProfile = null;
+        receive(message);
+      }, closed);
+    },
+    send: message => transport.send(message), close: () => transport.close(),
+  }, () => {}, () => {});
+  const open = () => openThread(rpc, cwd, 'workflow', undefined, { developerInstructions: 'Test', access: 'write',
+    files: { profile: 'flow-code', rules: { ':root': 'read', ':workspace_roots': { '.': 'write' } } } });
+  try {
+    await rpc.initialize();
+    await expect(open()).resolves.toHaveProperty('threadId');
+    applied = false;
+    await expect(open()).rejects.toMatchObject({ code: 'failed' });
+  } finally { await rpc.close(); }
+});

@@ -62,10 +62,15 @@ const methods = {
   'thread/memory/read': () => ({ summary: null }),
   'thread/unsubscribe': () => ({ status: 'unsubscribed' }),
   'turn/interrupt': () => ({}),
-  'thread/start': ({ cwd, sandbox, model }) => {
+  'thread/start': ({ cwd, sandbox: mode, model, config }) => {
+    // S6-15: a thread that works on code names a permission profile in place of a sandbox mode.
+    const active = config.default_permissions, files = active && config.permissions[active].filesystem;
+    const sandbox = files ? files[':workspace_roots']['.'] === 'write' ? 'workspace-write' : 'read-only' : mode;
+    record({ thread: sandbox, closed: files && Object.entries(files).filter(([, access]) => access === 'deny').map(([path]) => path), trust: config.projects });
     const id = randomUUID();
     threads.set(id, { cwd, sandbox });
     return { thread: { id }, model: model ?? 'gpt-6.3-astra', cwd, approvalPolicy: 'never',
+      ...(active && { activePermissionProfile: { id: active, extends: null } }),
       sandbox: sandbox === 'workspace-write' ? { type: 'workspaceWrite', networkAccess: false, writableRoots: [cwd] } : { type: 'readOnly', networkAccess: false } };
   },
 };

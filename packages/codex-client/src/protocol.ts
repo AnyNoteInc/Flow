@@ -75,7 +75,8 @@ export const protocol = {
   'thread/start': {
     input: z.strictObject({
       // S6-17.3d2: only a live developer thread writes, to its worktree and without network.
-      cwd: id, sandbox: z.enum(['read-only', 'workspace-write']), approvalPolicy: z.literal('never'),
+      // S6-15: or the permission profile of its configuration, which also limits what the thread reads.
+      cwd: id, sandbox: z.enum(['read-only', 'workspace-write']).optional(), approvalPolicy: z.literal('never'),
       model: id.optional(), developerInstructions: id.optional(),
       ephemeral: z.boolean(), config: z.record(z.string(), z.json()),
     }),
@@ -84,6 +85,7 @@ export const protocol = {
       approvalPolicy: z.literal('never'),
       sandbox: z.union([z.object({ type: z.literal('readOnly'), networkAccess: z.literal(false) }),
         z.object({ type: z.literal('workspaceWrite'), networkAccess: z.literal(false), writableRoots: z.array(id).default([]) })]),
+      activePermissionProfile: z.object({ id }).nullish(),
       instructionSources: z.array(z.string()).default([]),
     }),
   },
