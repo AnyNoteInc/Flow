@@ -3,12 +3,14 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { headerSecret } from '@flow/config';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import { callGateway, toolAuthority } from '@flow/mcp';
 import { startGateway } from '@flow/mcp-gateway/server';
 import { summaryGraph, toolAlias, type ServerCard, type ServerDecision, type ToolSubject } from '@flow/shared';
 import { liveMcp } from './live-mcp';
+import { mcpHeader } from './mcp-headers';
 import { mcpHttps } from './mcp-https';
 import { memoryVault } from './secrets';
 import { workflowCatalog } from './workflow-catalog';
@@ -16,6 +18,7 @@ import { workflowCatalog } from './workflow-catalog';
 // Only the upstream transport is simulated. Discovery, decisions, workflow
 // state, turn permissions and the loopback MCP server use their live wiring.
 vi.mock('./mcp-https', () => ({ mcpHttps: vi.fn() }));
+vi.mock('./mcp-headers', () => ({ mcpHeader: vi.fn() }));
 const remote = vi.mocked(mcpHttps);
 const url = 'https://mcp.context7.com/mcp';
 const declaration = '[mcp_servers.context7]\nurl="' + url + '"\n';
@@ -86,6 +89,24 @@ async function review({ path, revision, digest }: ServerCard, action: ServerDeci
 const card = () => provider.scan(account).items[0]!;
 const approve = async () => review(await review(card(), 'discover'), 'approve');
 const calls = () => remote.mock.calls.flatMap(([, , request]) => request ? [request] : []);
+
+it('resolves a protected header once per read, even with inventory verification, and never reuses it on another read', async () => {
+  const target = 'https://proxy.example.invalid/mcp/april';
+  writeFileSync(join(home, 'mcp/April.toml'), [
+    '[mcp_servers.April]', 'url="' + target + '"', '[mcp_servers.April.flow]',
+    'header="x-litellm-api-key"', 'header_scheme="raw"', 'token="' + headerSecret('April', target, 'raw') + '"',
+  ].join('\n'));
+  rmSync(file);
+  const resolve = vi.mocked(mcpHeader).mockResolvedValueOnce('discovery').mockResolvedValueOnce('first').mockResolvedValueOnce('second');
+  remote.mockImplementation(async (_, __, call) => call ? result : [{ name: 'list_namespaces', inputSchema: {} }]);
+  await approve();
+  const chat = connect();
+  for (let i = 0; i < 2; i++) {
+    expect(await chat.call(toolAlias('april', 'list_namespaces'), {})).toMatchObject({ untrustedText: 'Example library' });
+  }
+  expect(resolve).toHaveBeenCalledTimes(3);
+  expect(remote.mock.calls.map(([, header]) => header)).toEqual(['discovery', 'first', 'first', 'second', 'second']);
+});
 
 it('discovers separately from approval, exposes only allowed reads in a new chat and revokes an open turn', async () => {
   const initial = (await provider.handlers['mcp.list']!({ generation })).items[0]!;

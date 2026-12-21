@@ -3,10 +3,11 @@ import type { IncomingMessage } from 'node:http';
 import { request } from 'node:https';
 import { BlockList, isIP, type LookupFunction } from 'node:net';
 import * as tls from 'node:tls';
+import { ExternalReadError } from '@flow/mcp';
 
 type Data = Record<string, unknown>;
 const object = (value: unknown): value is Data => !!value && typeof value === 'object' && !Array.isArray(value);
-const unavailable = () => new Error('MCP unavailable');
+const unavailable = (status?: number) => new Error(status && status >= 300 ? 'MCP HTTP ' + status : 'MCP unavailable');
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const local = new BlockList();
 local.addSubnet('127.0.0.0', 8);
@@ -32,9 +33,26 @@ function endpoint(value: string) {
   return url;
 }
 
+// Only inspect explicit failures. A successful document can itself describe
+// errors. Never send text, links or error data from a remote peer to the agent.
+function failure(message: unknown) {
+  if (typeof message === 'string') {
+    const text = message.slice(0, 4096);
+    if (/\binvalid_token\b|\b401\b.{0,64}\bunauthorized\b/i.test(text)) return new ExternalReadError('authorization');
+    if (/\bquota (?:has been )?exceeded\b/i.test(text)) return new ExternalReadError('quota');
+    if (/\bnot indexed\b/i.test(text) && /\bfigma[- ]mcp\b/i.test(text)) return new ExternalReadError('notIndexed');
+  }
+  return unavailable();
+}
+
 function result(text: string, id: number, stream = false) {
   const message: unknown = JSON.parse(text);
-  if (!object(message) || message.jsonrpc !== '2.0' || 'error' in message) throw unavailable();
+  if (!object(message) || message.jsonrpc !== '2.0') throw unavailable();
+  if ('error' in message) {
+    if (message.id !== id || 'method' in message || 'result' in message || !object(message.error) ||
+        !Number.isInteger(message.error.code)) throw unavailable();
+    throw failure(message.error.message);
+  }
   if (stream && !('id' in message) && typeof message.method === 'string' && !('result' in message)) return;
   if (message.id !== id || 'method' in message || !object(message.result)) throw unavailable();
   return message.result;
@@ -111,6 +129,7 @@ export async function mcpHttps(url: string, headerValue: string | undefined,
         req.end(body);
       });
       const status = response.statusCode ?? 0;
+      if (status === 401 || status === 403) throw new ExternalReadError('authorization');
       if (status < 200 || status >= 300) throw unavailable();
       const token = response.headers['mcp-session-id'];
       if (token !== undefined) {
@@ -129,10 +148,12 @@ export async function mcpHttps(url: string, headerValue: string | undefined,
         }
       }
       return value;
-    } catch {
-      const status = response?.statusCode;
-      if (status && status >= 300) throw new Error('MCP HTTP ' + status);
-      throw unavailable();
+    } catch (error) {
+      if (error instanceof ExternalReadError) {
+        guard();
+        throw error;
+      }
+      throw unavailable(response?.statusCode);
     } finally { response?.destroy(); }
   }
 
@@ -144,6 +165,10 @@ export async function mcpHttps(url: string, headerValue: string | undefined,
   if (operation) {
     const reply = await post('tools/call', operation);
     guard();
+    if (reply.isError === true && Array.isArray(reply.content)) {
+      const first = reply.content[0];
+      if (object(first) && first.type === 'text') throw failure(first.text);
+    }
     if (reply.isError !== undefined && reply.isError !== false) throw unavailable();
     return reply;
   }

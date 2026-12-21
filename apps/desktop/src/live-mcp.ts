@@ -39,8 +39,11 @@ function peer(source: ServerSource, vault: Vault, user: string): Peer | undefine
     if (url !== 'https://mcp.context7.com/mcp' || flow?.header || flow?.token) return;
   } else if (['grafana', 'obsidian', 'okno'].includes(name) || !flow?.header || !flow.header_scheme ||
       flow.token !== headerSecret(name, url, flow.header_scheme)) return;
+  // connect() constructs a fresh peer per operation. Resolve the OS credential
+  // once for its inventory and call, never across turns, owners or operations.
+  let header: string | undefined;
   return { digest: source.fingerprint, async request(action, signal, check, importKey) {
-    const header = flow?.header ? await mcpHeader(source, user, vault, !!importKey, check) : undefined;
+    if (flow?.header && header === undefined) header = await mcpHeader(source, user, vault, !!importKey, check);
     check();
     return mcpHttps(url, header, action, signal, check);
   } };

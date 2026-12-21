@@ -107,7 +107,7 @@ it.each(['http://example.test/', 'https://a:b@example.test', 'https://@example.t
 
 it('blocks loopback addresses from the actual DNS lookup even with multiple records', async () => {
   peer({ status: 403 });
-  await expect(discover()).rejects.toThrow('MCP HTTP 403');
+  await expect(discover()).rejects.toMatchObject({ reason: 'authorization' });
   const done = vi.fn();
   mocks.lookup.mockImplementation((_host, _options, callback) => callback(null, [{ address: '192.0.2.1' }, { address: '127.0.0.1' }]));
   mocks.request.mock.calls[0]![1].lookup('tools.example.test', { all: true }, done);
@@ -120,6 +120,45 @@ it('does not follow a redirect or expose upstream errors, session ids or credent
   expect(mocks.request).toHaveBeenCalledTimes(1);
   peer();
   await expect(execute()).rejects.toThrow(/^MCP unavailable$/);
+});
+
+it.each([
+  ['authorization', '401 Unauthorized (invalid_token)'],
+  ['quota', 'Monthly quota exceeded.'],
+  ['notIndexed', 'Design is not indexed. Open the file with the figma-mcp plugin.'],
+])('maps explicit MCP failures to %s without propagating upstream text', async (reason, message) => {
+  const text = message + ' private detail';
+  for (const response of [
+    { result: { isError: true, content: [{ type: 'text', text }] } },
+    { raw: JSON.stringify({ jsonrpc: '2.0', id: 2, error: { code: -32000, message: text } }) },
+  ]) {
+    peer({ result: init }, { status: 202 }, response);
+    await expect(execute()).rejects.toMatchObject({ reason, message: 'External read failed' });
+  }
+  const result = { content: [{ type: 'text', text }] };
+  peer({ result: init }, { status: 202 }, { result });
+  await expect(execute()).resolves.toEqual(result);
+});
+
+it('discloses no reason for malformed, uncorrelated or unrecognized failures', async () => {
+  for (const response of [
+    { result: { isError: true, content: [{ type: 'text', text: 'Not indexed by the database' }] } },
+    { result: { isError: 1, content: [{ type: 'text', text: 'invalid_token' }] } },
+    { raw: JSON.stringify({ jsonrpc: '2.0', id: 3, error: { code: -32000, message: 'invalid_token' } }) },
+    { raw: JSON.stringify({ jsonrpc: '2.0', id: 2, result: {}, error: { code: -32000, message: 'invalid_token' } }) },
+  ]) {
+    peer({ result: init }, { status: 202 }, response);
+    await expect(execute()).rejects.toThrow(/^MCP unavailable$/);
+  }
+});
+
+it('rechecks access before reporting a rejected HTTP credential', async () => {
+  peer({ status: 401 });
+  await expect(execute()).rejects.toMatchObject({ reason: 'authorization' });
+  const { frames } = peer({ status: 401 });
+  await expect(mcpHttps(endpoint, undefined, call, controller.signal, () => {
+    if (frames.length) throw new Error('revoked');
+  })).rejects.toThrow('revoked');
 });
 
 it.each(['fixture', 'id-one'])('rejects reflected authentication material in successful results %#', async text => {

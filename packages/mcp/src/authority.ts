@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
-  externalDescription, externalLimit, externalToolName, type ExternalDescription, gatewayFrame, internalTool, observabilityTool, toolLease, toolSubject,
+  externalDescription, externalLimit, externalReadFailure, externalToolName, type ExternalDescription, type ExternalReadFailure,
+  gatewayFrame, internalTool, observabilityTool, toolLease, toolSubject,
   type GatewayAnswer, type GatewayFrame, type InternalTool, type McpCall, type McpEndpoint,
   type ToolDescription, type ToolPolicy, type ToolSubject,
 } from '@flow/shared';
@@ -9,6 +10,9 @@ type Output = Record<string, unknown>;
 type Access = 'allowed' | 'asked' | 'denied' | 'failed' | 'completed' | 'cancelled';
 export class ToolRefusal extends Error {
   constructor(readonly reason: 'denied' | 'cancelled') { super('Tool not executed'); }
+}
+export class ExternalReadError extends Error {
+  constructor(readonly reason: ExternalReadFailure) { super('External read failed'); }
 }
 export interface ToolContext {
   subject: ToolSubject;
@@ -231,7 +235,18 @@ export function toolAuthority(options: Options) {
       audit('completed');
       if (name) try { grant.completed?.(name, args, result); } catch { /* A receipt never changes the outcome of the call. */ }
       return { type: 'output', ticket, data: result };
-    } catch (error) { return refuse(error instanceof ToolRefusal ? error.reason : 'failed'); }
+    } catch (error) {
+      if (bound && error instanceof ExternalReadError) {
+        // Even a failure can reveal information about a source after its grant was revoked.
+        try { check(); } catch { return refuse('cancelled'); }
+        const reason = externalReadFailure.safeParse(error.reason);
+        if (reason.success) {
+          audit('failed');
+          return { type: 'refused', ticket, reason: reason.data };
+        }
+      }
+      return refuse(error instanceof ToolRefusal ? error.reason : 'failed');
+    }
   }
   function refresh() {
     const catalogs = new Set([...conversations.values(), ...Array.from(grants.values(), grant => grant.external)]);
