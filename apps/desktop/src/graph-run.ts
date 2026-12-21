@@ -6,12 +6,15 @@ import type { RoleBindings } from './role-bindings';
 import type { WorkflowCatalog } from './workflow-catalog';
 import { expectedNode, localSummary, type GraphAgent } from './summary';
 import { companySummary } from './company-summary';
+import type { MessageAreas } from './message-routing';
 
 /** S6-17.3b: outside the test profile, steps read company events and saved connections. */
 export interface CompanyData {
   recent: (source: SourceKind, project: string, since: number) => RoutedEvent[];
   connection: (name: string) => ServiceConnection | undefined;
   comment: (run: RunSummary, body: string) => string | undefined;
+  /** Where messages may start a process (S6-17.5c). */
+  area: MessageAreas;
 }
 
 // Keep the precise plan with a started run even when the deployment switches.
@@ -31,7 +34,7 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
       const target = bindings?.forGraph(agent, plan.graph) ?? agent;
       const preset = profiles(run.id);
       const atStart = bindings && (() => bindings.configuration(plan.graph, preset).presets);
-      const delivery = plan.graph.nodes.some(n=>n.type==='communicate') ? communicationPlan(plan.graph,agent,atStart?.() ?? preset,communication?.redactor) : undefined;
+      const delivery = plan.graph.nodes.some(n=>n.type==='communicate') ? communicationPlan(plan.graph,agent,atStart?.() ?? preset,communication?.redactor,company?.area) : undefined;
       const step: GraphAgent = (task, signal) =>
         target(task, signal, { runId: run.id, workflowId: run.workflowId, memory: plan.graph.memory !== false });
       job = { plan,delivery, summary: company

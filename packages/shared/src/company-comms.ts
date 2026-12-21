@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { channelFailure, commDispatch, commPause, commPost, commReceipt, telegramAnswer, telegramChat, telegramLogin } from './comms.ts';
+import { channelFailure, commDispatch, commPause, commPost, commReceipt, type CommPost, type MessageArea, telegramAnswer, telegramChat, telegramLogin } from './comms.ts';
 import { secretName } from './files.ts';
-import { exchangeConnection, serviceCheck, telegramConnection } from './services.ts';
-import { referenceName } from './workflows.ts';
+import { exchangeConnection, serviceCheck, telegramConnection, type ServiceConnection } from './services.ts';
+import { messageTrigger, referenceName, type MessageTrigger } from './workflows.ts';
 
 // S6-17.5: the process of one mail or messenger connection outside the test profile. The core sends
 // it the connection's document without secrets, asks for pages after a position and hands over
@@ -57,3 +57,23 @@ export const telegramChatList = z.discriminatedUnion('ok', [z.strictObject({ ok:
 export const telegramLeft = z.strictObject({ remote: z.boolean() });
 export type TelegramSession = z.infer<typeof telegramSession>;
 export type TelegramChatList = z.infer<typeof telegramChatList>;
+
+/**
+ * S6-17.5c: where a process may take messages from: the whole Inbox of the saved mailbox, or one
+ * chosen Telegram chat. The scope names the chat by its id, so a renamed chat stays the same one.
+ */
+export function companyAreas(connections: readonly ServiceConnection[]): MessageArea[] {
+  const area = (source: MessageTrigger['source'], connection: string, scope: string, title: string) =>
+    ({ trigger: messageTrigger.parse({ kind: 'message', source, connection, scope }), title });
+  return connections.flatMap(item => item.kind === 'exchange' ? [area('mail', item.name, 'inbox', 'Входящие ' + item.mailbox)] :
+    item.kind === 'telegram' ? item.chats.map(chat => area('telegram', item.name, 'chat' + chat, item.titles?.[chat] ?? 'Чат ' + chat)) : []);
+}
+export function companyArea(connections: readonly ServiceConnection[], trigger: MessageTrigger, post?: CommPost) {
+  const connection = connections.find(item => item.name === trigger.connection);
+  if (!connection || !companyAreas([connection]).some(({ trigger: known }) => known.source === trigger.source && known.scope === trigger.scope)) return false;
+  if (!post) return true;
+  const { target } = post;
+  if (target.channel !== trigger.source || target.connection !== trigger.connection) return false;
+  return target.channel === 'mail' ? connection.kind === 'exchange' && target.mailbox === connection.mailbox :
+    target.channel === 'telegram' && 'chat' + target.chat === trigger.scope;
+}

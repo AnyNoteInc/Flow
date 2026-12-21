@@ -12,6 +12,7 @@ import { testedProfiles, expectedNode, localSummary, summaryFixture, TestFailure
 import type { RoleBindings } from './role-bindings';
 import { companySummary } from './company-summary';
 import { substituteData, substituteValidation } from './substitute';
+import type { MessageAreas } from './message-routing';
 import type { WorkflowCatalog } from './workflow-catalog';
 
 interface Options {
@@ -29,7 +30,7 @@ interface Options {
   /** S6-17.3c: outside the test profile a test runs on data built from the process (substitute.ts). */
   company?: Company;
 }
-interface Company { connection: (name: string) => ServiceConnection | undefined }
+interface Company { connection: (name: string) => ServiceConnection | undefined; area?: MessageAreas }
 
 /** The live executor on substitute data, reporting in the shape of a test report. */
 function substituteSummary(document: VersionedWorkflow, agent: GraphAgent, company: Company, presets?: Presets) {
@@ -50,7 +51,7 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
   let engine: { api: Pick<N8nApi, 'request'>; id: string } | undefined;
   let running = false;
   let failure: TestFailure | undefined;
-  const delivery = document.graph.nodes.some(node=>node.type==='communicate') ? communicationPlan(document.graph,agent,presets,redactor) : undefined;
+  const delivery = document.graph.nodes.some(node=>node.type==='communicate') ? communicationPlan(document.graph,agent,presets,redactor,company && (company.area ?? (() => false))) : undefined;
   const summary = company ? substituteSummary(document, agent, company, presets) : localSummary(agent, undefined, presets);
   // A team approval waits for a person on the server. The test on recorded data has no
   // team inbox: the lab graph leaves the approval out and the plan records it as passed.
@@ -102,7 +103,7 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
 
 export function workflowTests(options: Options) {
   const { history, catalog } = options;
-  const fixtures = options.company ? substituteValidation(options.company.connection) : summaryFixture(options.transcript);
+  const fixtures = options.company ? substituteValidation(options.company.connection, options.company.area) : summaryFixture(options.transcript);
   let pending: { id: string; controller: AbortController; result: Promise<WorkflowTestResult> } | undefined;
   let closed = false;
   function validate(graph: WorkflowDocument): WorkflowValidation {

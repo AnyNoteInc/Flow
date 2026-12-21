@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Field } from '@flow/design-system'
-import { scheduleTrigger, type MessageTrigger, type ScheduleTrigger, type VersionedWorkflow, type WorkflowTrigger } from '@flow/shared'
+import { scheduleTrigger, type MessageArea, type ScheduleTrigger, type VersionedWorkflow, type WorkflowTrigger } from '@flow/shared'
 import { channelNames } from './comm-data'
 import { schedulePresets } from './trigger-text'
 
@@ -15,14 +15,14 @@ export function TriggerForm({ draft, initial, saved, cancel }: {
   draft: VersionedWorkflow; initial: WorkflowTrigger; saved: (result: VersionedWorkflow) => void; cancel: () => void
 }) {
   const conversationOnly = draft.graph.nodes.some(node => node.type === 'communicate')
-  const [areas, setAreas] = useState<MessageTrigger[]>([])
+  const [areas, setAreas] = useState<MessageArea[]>([])
   useEffect(() => {
     let current = true
     void window.flow?.comms.areas().then(items=>{ if (current) setAreas(items) },()=>{})
     return ()=>{ current=false }
   },[])
   const [trigger, edit] = useState<WorkflowTrigger>(conversationOnly ? draft.graph.trigger : initial)
-  const areaIndex = trigger.kind === 'message' ? areas.findIndex(area =>
+  const areaIndex = trigger.kind === 'message' ? areas.findIndex(({ trigger: area }) =>
     area.source === trigger.source && area.connection === trigger.connection && area.scope === trigger.scope) : -1
   const [calculated, setPreview] = useState<{ source: ScheduleTrigger; dates: string[] }>()
   const preview = calculated?.source === trigger ? calculated.dates : undefined
@@ -54,7 +54,7 @@ export function TriggerForm({ draft, initial, saved, cancel }: {
     <label>Способ запуска<select className="flow-field" disabled={busy || conversationOnly} value={trigger.kind} onChange={e => {
       fail(false)
       switch (e.target.value) {
-        case 'message': if (areas[0]) edit(areas[0]); break
+        case 'message': if (areas[0]) edit(areas[0].trigger); break
         case 'schedule': edit(defaultSchedule); break
         case 'manual': edit({ kind: 'manual' }); break
         case 'chat': edit({ kind: 'chat' }); break
@@ -71,10 +71,10 @@ export function TriggerForm({ draft, initial, saved, cancel }: {
       <label>Канал, подключение и область<select className="flow-field" disabled={busy || !areas.length}
         value={areaIndex} onChange={e => {
           const area = areas[Number(e.target.value)]
-          if (area) { fail(false); edit(area) }
+          if (area) { fail(false); edit(area.trigger) }
         }}>
         {areaIndex < 0 && <option value={-1} disabled>Выберите доступный канал</option>}
-        {areas.map((area, i) => <option key={i} value={i}>{channelNames[area.source]} · {area.connection} · {area.scope}</option>)}
+        {areas.map((area, i) => <option key={i} value={i}>{channelNames[area.trigger.source]} · {area.trigger.connection} · {area.title ?? area.trigger.scope}</option>)}
       </select></label>
       {draft.graph.nodes.some(node => node.type === 'awaitReply') &&
         <p>Вопрос и напоминание всегда относятся к одной беседе. Запуск по расписанию недоступен.</p>}

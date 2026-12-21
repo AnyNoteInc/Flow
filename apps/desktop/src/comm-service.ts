@@ -242,7 +242,7 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       messages?.flush(); workflow?.reconcile(); changed();
       return null;
     },
-    'comms.areas': () => subscriptions.map(s=>sampleArea(s.channel).trigger),
+    'comms.areas': () => subscriptions.map(s=>({trigger:sampleArea(s.channel).trigger})),
     'comms.rewrite': input => preview(input,(item,_,signal) => rewriteAnswer(db,item,input.style,jobs.agent,redactor,signal)),
     'comms.verifyCode': input => preview(input,(item,current,signal) => {
       const project = codeProject(db,item);

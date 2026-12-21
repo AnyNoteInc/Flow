@@ -116,7 +116,9 @@ export const jaegerConnection = z.strictObject({
 export const telegramConnection = z.strictObject({
   kind: z.literal('telegram'), name: referenceName, apiId: z.int().min(1).max(2147483647), apiHash: secretRef,
   chats: z.array(z.string().regex(/^-?[1-9][0-9]{0,18}$/)).max(100).refine(unique, 'Duplicate entry'),
-});
+  /** What the chosen chats were called when they were picked: for the person only. */
+  titles: z.record(z.string().regex(/^-?[1-9][0-9]{0,18}$/), z.string().min(1).max(180)).optional(),
+}).refine(value => Object.keys(value.titles ?? {}).every(id => value.chats.includes(id)), 'Unknown chat');
 
 export const pollableConnection = z.discriminatedUnion('kind', [sentryConnection, gitlabConnection, jiraConnection]);
 export const observabilityConnection = z.discriminatedUnion('kind', [grafanaConnection, elasticsearchConnection, jaegerConnection]);

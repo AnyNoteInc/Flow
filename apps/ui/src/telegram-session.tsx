@@ -86,7 +86,9 @@ export function TelegramSessionPanel({ view, saved, close }: {
       'Сессия удалена с этого Mac, но Telegram не подтвердил выход. Завершите её в Telegram: «Настройки» → «Устройства».')
   })
   const save = () => run(async () => {
-    const result = await window.flow!.company.connections.save({ connection: { ...view.connection, chats: chosen }, expected: view.revision, secrets: {} })
+    const names = { ...view.connection.titles, ...Object.fromEntries(chats?.map(chat => [chat.id, chat.title]) ?? []) }
+    const titles = Object.fromEntries(chosen.flatMap(id => names[id] ? [[id, names[id]]] : []))
+    const result = await window.flow!.company.connections.save({ connection: { ...view.connection, chats: chosen, titles }, expected: view.revision, secrets: {} })
     if (!active.current) return
     if (result.ok) saved(chosen.length ? 'Чаты сохранены. Включите канал Telegram ниже, чтобы «Поток» начал их читать.' : 'Чаты сохранены. «Поток» не читает ни одного.')
     else setMessage('Подключение изменили, пока открыто это окно. Откройте его заново.')

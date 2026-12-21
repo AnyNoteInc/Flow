@@ -3,30 +3,33 @@ import { isDeepStrictEqual } from 'node:util';
 import type { MessageNotice, Storage } from '@flow/db';
 import { noticeBot,recordedNoticeTarget,recordedArea } from '@flow/integrations';
 import { incomingEvent, messageBinding, sameRevision, type CommChannel, type CommPost, type MessageBinding,
-  type RunSummary, type WorkflowTestReport, type WorkflowDocument } from '@flow/shared';
+  type MessageTrigger, type RunSummary, type WorkflowTestReport, type WorkflowDocument } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
 import type { WorkflowDeployments } from './deployments';
 import { sessionRuns } from './session-runs';
 import type { CommSession } from './comm-triage';
 
+/** Whether a process may start from this source, and whether a message belongs to it. Recorded areas in the test profile, company ones outside it (S6-17.5c). */
+export type MessageAreas = (trigger:MessageTrigger,post?:CommPost)=>boolean;
 type Deploy = Pick<WorkflowDeployments,'enqueue'|'state'>;
 type Context = { db:Storage; sessions?:ReturnType<typeof sessionRuns>; account:CommSession; catalog:WorkflowCatalog; deploy:Deploy;
-  connected:(channel:CommChannel)=>boolean; checked?:(report:WorkflowTestReport)=>boolean; observe?:(event:MessageNotice,owner:string)=>void };
+  connected:(channel:CommChannel)=>boolean; checked?:(report:WorkflowTestReport)=>boolean; observe?:(event:MessageNotice,owner:string)=>void; area?:MessageAreas };
 
-export function messageGrant(db:Storage,account:CommSession,graph:WorkflowDocument) {
+export function messageGrant(db:Storage,account:CommSession,graph:WorkflowDocument,area?:MessageAreas) {
   const owner = account.owner(), {trigger} = graph;
   if (trigger.kind !== 'message' || !owner || !account.sessionId() ||
-      db.runs.mode !== 'replay' || !recordedArea(trigger)) throw new Error('Missing subscription');
+      !(db.runs.mode === 'replay' ? recordedArea(trigger) : area?.(trigger))) throw new Error('Missing subscription');
   const access = db.comms(owner).access({channel:trigger.source,connection:trigger.connection});
   if (!access.enabled) throw new Error('Missing message access');
   const step = graph.nodes.find(n=>n.type==='communicate');
   const recipient = step?.parameters.target==='notice' ? db.comms(owner).access(noticeBot) : access;
   if (step && (!recipient.enabled || !recipient.allowReply ||
-      step.parameters.target==='notice' && !recordedNoticeTarget(step.parameters))) throw new Error('Missing response access');
+      step.parameters.target==='notice' && (db.runs.mode !== 'replay' || !recordedNoticeTarget(step.parameters)))) throw new Error('Missing response access');
   return createHash('sha256').update(JSON.stringify([owner,db.runs.mode,access,trigger,...step?[recipient]:[]])).digest('hex');
 }
 
-export function messageRouting({db,account,catalog,deploy,connected,checked,observe,sessions=sessionRuns()}:Context) {
+export function messageRouting({db,account,catalog,deploy,connected,checked,observe,area,sessions=sessionRuns()}:Context) {
+  const covers:MessageAreas = (trigger,post)=>db.runs.mode === 'replay' ? recordedArea(trigger,post) : !!area?.(trigger,post);
   function active(workflowId:string,post:CommPost) {
     try {
       const approval = db.publications.latest(workflowId);
@@ -34,13 +37,13 @@ export function messageRouting({db,account,catalog,deploy,connected,checked,obse
       const {content,id} = approval.card;
       const {trigger,project,version,rights,commGrant} = content;
       if (content.action !== 'publish' || trigger.kind !== 'message' || trigger.source !== post.target.channel ||
-          trigger.connection !== post.target.connection || !recordedArea(trigger,post)) return;
+          trigger.connection !== post.target.connection || !covers(trigger,post)) return;
       const {applied,published,conflict} = catalog.get(workflowId);
       if (conflict || !published || applied?.status !== 'active' || !sameRevision(version,applied) ||
           !sameRevision(version,published) || !isDeepStrictEqual(trigger,published.graph.trigger) ||
           published.graph.nodes.some(n=>n.type==='communicate') && checked && (!content.report || !checked(content.report)) ||
           published.graph.project !== project || rights !== db.publications.rights(workflowId) ||
-          commGrant !== messageGrant(db,account,published.graph)) return;
+          commGrant !== messageGrant(db,account,published.graph,area)) return;
       return messageBinding.parse({kind:'message',workflowId,version,project,trigger,activation:id,grant:commGrant,rights});
     } catch { return; }
   }

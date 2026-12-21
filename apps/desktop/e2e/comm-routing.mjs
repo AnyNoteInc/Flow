@@ -6,7 +6,7 @@ testComm('a published inbox trigger starts n8n once in the absence of Sentry and
   {timeout:125000},async({open})=>{
     const { page,configure,refresh,list }=await open();
     await configure();
-    const trigger=await page.evaluate(async()=>(await window.flow.comms.areas()).find(s=>s.source==='mattermost'));
+    const trigger=await page.evaluate(async()=>(await window.flow.comms.areas()).find(s=>s.trigger.source==='mattermost').trigger);
     const {id}=await prepareSummary(page,{id:'incoming-payments',trigger,schemaVersion:2});
     assert.deepEqual((await list()).rows,[]);
     await refresh();await refresh();

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   workflowDocument, type ProcessEvent, type RoutedEvent, type ServiceConnection, type SourceKind, type WorkflowDocument, type WorkflowValidation,
 } from '@flow/shared';
+import type { MessageAreas } from './message-routing';
 import { companyWait } from './reply-wait';
 import { firstDate } from './schedules';
 
@@ -44,18 +45,20 @@ export function substituteData(graph: WorkflowDocument, now: () => number = Date
 
 /**
  * Which processes a test run outside the test profile can check. Every collect step names a saved
- * company connection of its own system; a wait names a GitLab MR or a Jira issue. Messages and
- * their replies arrive with Exchange and Telegram in S6-17.5.
+ * company connection of its own system; a wait names a GitLab MR or a Jira issue. A process started
+ * by a message answers in the same conversation (S6-17.5c): there is no channel for notices.
  */
-export function substituteValidation(connection: (name: string) => ServiceConnection | undefined) {
+export function substituteValidation(connection: (name: string) => ServiceConnection | undefined, area?: MessageAreas) {
   function validate(value: WorkflowDocument): WorkflowValidation {
     const parsed = workflowDocument.safeParse(value);
     if (!parsed.success) return { ok: false, reason: 'forbidden' };
     const { nodes, trigger } = parsed.data;
     try { firstDate(trigger); } catch { return { ok: false, reason: 'forbidden' }; }
-    // TODO(S6-17.5): message triggers, communicate and awaitReply steps on company channels.
-    if (trigger.kind === 'message' || nodes.some(node => node.type === 'communicate' || node.type === 'awaitReply'))
-      return { ok: false, reason: 'missingFixture' };
+    if (trigger.kind === 'message') {
+      const outgoing = nodes.find(node => node.type === 'communicate');
+      if (!outgoing || !area?.(trigger)) return { ok: false, reason: 'missingFixture' };
+      return outgoing.parameters.target === 'origin' ? { ok: true, fixture: substituteFixture } : { ok: false, reason: 'forbidden' };
+    }
     for (const node of nodes) {
       if (node.type === 'collect' && connection(node.parameters.connection)?.kind !== node.parameters.source)
         return { ok: false, reason: 'missingFixture' };

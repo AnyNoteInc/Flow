@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Redactor } from '@flow/logging';
-import { commAnalysis, commPreview, commText, graphAgentAnswer, graphAgentTask, type CommAnalysis, type CommDetail, type CommRules, type CommStyle } from '@flow/shared';
+import { commAnalysis, commPreview, commText, graphAgentAnswer, graphAgentTask, type CommAnalysis, type CommDetail, type CommPost, type CommRules, type CommStyle } from '@flow/shared';
 import { noExternalLink } from './comm-answers';
 import type { GraphAgent } from './summary';
 
@@ -14,7 +14,7 @@ export function liveRule(item: CommDetail, rules: CommRules): CommAnalysis | und
     return { group: 'manual', urgent: false, reason: 'По вашему правилу сообщения этого канала вы разбираете сами.' };
 }
 /** A draft may repeat an address from the conversation, and may not bring one of its own. */
-export function ownWords(text: string, item: CommDetail) {
+export function ownWords(text: string, item: { posts: readonly Pick<CommPost, 'text'>[] }) {
   const bare = (word: string) => word.replace(/^[«"'(]+|[.,;:!?»"')]+$/gu, '');
   const known = new Set(item.posts.flatMap(post => post.text.split(/\s+/u).map(bare)));
   return noExternalLink(text.split(/\s+/u).filter(word => !known.has(bare(word))).join(' '));

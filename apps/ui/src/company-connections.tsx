@@ -86,7 +86,7 @@ function build(d: Draft) {
     elasticsearch: () => ({ kind: 'elasticsearch', ...common, indices: items, limits, auth: auth('key') }),
     jaeger: () => ({ kind: 'jaeger', ...common, services: items, limits, ...ref && { token: ref } }),
     telegram: () => ({ kind: 'telegram', name, apiId: Number(d.apiId), apiHash: ref,
-      chats: kept?.kind === 'telegram' ? kept.chats : [] }),
+      chats: kept?.kind === 'telegram' ? kept.chats : [], ...kept?.kind === 'telegram' && kept.titles && { titles: kept.titles } }),
   }[d.kind]()
   return companyConnectionSave.safeParse({ connection, expected: d.expected, secrets: slot && d.secret ? { [slot]: d.secret } : {} })
 }

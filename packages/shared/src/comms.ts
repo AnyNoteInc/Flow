@@ -124,6 +124,8 @@ export const commProfile = z.strictObject({ channel: commChannel, purpose: z.enu
   .refine(item => item.purpose === 'personal' || item.channel === 'mattermost');
 export type CommProfile = z.infer<typeof commProfile>;
 // `signin` and `account`: Telegram waits for a sign-in in the settings, or another account signed in.
+export const messageArea = z.strictObject({ trigger: messageTrigger, title: z.string().min(1).max(300).optional() });
+export type MessageArea = z.infer<typeof messageArea>;
 export const channelFailure = z.enum(['address', 'certificate', 'credentials', 'permissions', 'unreachable', 'incompatible',
   'signin', 'account', 'keychain']);
 export type ChannelFailure = z.infer<typeof channelFailure>;
@@ -180,7 +182,7 @@ export const commRequests = {
   'inbox.continueWatch': { args:z.tuple([z.strictObject({...identity,notice:commRef})]),result:id },
   'comms.sampleReply': { args: z.tuple([z.strictObject({...identity,...commRef.shape})]), result: z.null() },
   'inbox.replyToWatch': { args:z.tuple([z.strictObject({...identity,notice:commRef,item:commRef})]),result:id },
-  'comms.areas': { args: z.tuple([]), result: z.array(messageTrigger).max(100) },
+  'comms.areas': { args: z.tuple([]), result: z.array(messageArea).max(101) },
   'comms.rules': { args: z.tuple([z.strictObject(identity)]), result: commSchedule },
   'comms.setRules': { args: z.tuple([z.strictObject({ ...identity, rules: commRules })]), result: z.null() },
   'comms.rewrite': { args: z.tuple([z.strictObject({ ...identity, ...commRef.shape, style: commStyle })]), result: commPreview },

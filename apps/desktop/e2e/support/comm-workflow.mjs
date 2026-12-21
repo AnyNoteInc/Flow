@@ -10,7 +10,7 @@ export async function prepareMessage(app,channel,notice=false,update={},timeoutS
   const details=page.locator('.message-example');
   if (!(await details.evaluate(el=>el.open))) await details.locator('summary').click();
   const areas=await page.evaluate(()=>window.flow.comms.areas());
-  await details.locator('select').selectOption(String(areas.findIndex(area=>area.source===channel)));
+  await details.locator('select').selectOption(String(areas.findIndex(area=>area.trigger.source===channel)));
   if (timeoutSeconds===undefined) await details.getByLabel('Ждать ответа').uncheck();
   else {
     await details.getByLabel('Ждать ответа').check();

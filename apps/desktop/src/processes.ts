@@ -1,12 +1,12 @@
 import { localDispatch } from '@flow/integrations';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
-import { withTrigger, commChannel, deploymentView, pollableConnection, sourceKind, type ChannelConnection, type ServiceConnection, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
+import { withTrigger, commChannel, companyArea, deploymentView, pollableConnection, sourceKind, type ChannelConnection, type ServiceConnection, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
 import { sessionRuns } from './session-runs';
 import { watchService, type WatchAccount } from './watch-service';
 import { workflowEditor } from './editor';
 import { firstDate, nextDates, scheduleRunner } from './schedules';
 import { communicationRuns } from './comm-workflow';
-import { messageRouting, messageGrant } from './message-routing';
+import { messageRouting, messageGrant, type MessageAreas } from './message-routing';
 import { eventRouting } from './routing';
 import { executionTools } from './execution-tools';
 import { commandReview } from './command-review';
@@ -78,6 +78,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     const found = db.companyConnections.list().find(item => item.connection.kind === 'sentry')?.connection;
     return found?.kind === 'sentry' ? found : undefined;
   }
+  // S6-17.5c: the mailbox and the chosen chats of the saved connections.
+  const area: MessageAreas | undefined = live && ((trigger, post) => companyArea(db.companyConnections.list().map(view => view.connection), trigger, post));
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
   let sentry: { sample: () => Promise<string> } | undefined;
@@ -197,7 +199,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     watches.waits.register(ctx, node);
   }, id => profiles.get(id), db.access.enabled, bindings,communication,
   live && { recent: db.routing.recent, connection: name => db.companyConnections.get(name)?.connection,
-    comment: (run, body) => comments ? comments.propose(run, body) : undefined });
+    comment: (run, body) => comments ? comments.propose(run, body) : undefined, area: area! });
   const mail = replay && catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
   function permitted(run: ReturnType<typeof db.runs.get>):boolean {
@@ -306,7 +308,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   });
   const editor = catalog && workflowEditor(home, runtime, catalog, redactor);
   const tests = catalog && workflowTests({ home, redactor, catalog, history: db.graphs, runtime, presets, bindings, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT,
-    ...(live && { company: { connection: (name: string) => db.companyConnections.get(name)?.connection } }) });
+    ...(live && { company: { connection: (name: string) => db.companyConnections.get(name)?.connection, area } }) });
   let team = undefined as TeamMode | undefined;
   const deploy = catalog && tests && workflowDeployments(db, catalog, tests, queue, (item, stage) => {
     publish('workflows.changed', item);
@@ -314,7 +316,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       ready: 'Версия процесса запущена', inactive: 'Новые запуски отключены', failed: 'Не удалось применить решение',
       blocked: 'Нужно новое согласование', applying: 'Применяем решение', offline: 'Движок отключён',
     }[stage], { data: { workflowId: item.id } });
-  },graph=>messageGrant(db,account,graph),
+  },graph=>messageGrant(db,account,graph,area),
   // The team publisher exists only in team mode with an enrolled device (S5-09).
   () => team?.publisher());
   const cleanup = weeklyMemoryCleanup({
@@ -346,7 +348,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     logs.log('info', 'publication.' + item.status, 'Обновлено согласование процесса', {
       data: { workflowId: item.content.workflowId, itemId: item.id, revision: item.content.version.revision, action: item.content.action },
     });
-  },graph=>messageGrant(db,account,graph));
+  },graph=>messageGrant(db,account,graph,area));
   function publications() {
     if (!reviews || shuttingDown) throw new Error('Approvals unavailable');
     return reviews;
@@ -394,7 +396,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }
   const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved, acceptedDraft);
   const routing = commands && deploy && catalog && eventRouting({
-    messages: messageRouting({db,account,catalog,deploy,sessions,observe:(event,owner)=>watches?.engine.message(owner,event.id),checked:report=>{
+    messages: messageRouting({db,account,catalog,deploy,sessions,area,observe:(event,owner)=>watches?.engine.message(owner,event.id),checked:report=>{
       const current=tests?.checked({id:report.id,version:report.version});
       return !!current && current.profileRevision===report.profileRevision &&
         JSON.stringify(current.profiles)===JSON.stringify(report.profiles);

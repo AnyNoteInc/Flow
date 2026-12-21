@@ -48,7 +48,7 @@ export function exactReply(item:WatchDefinition,anchor:CommPost,event:MessageNot
   const previous=anchor.target;
   switch(target.channel) {
     case 'mail': {
-      const subject=(text:string)=>text.trim().replace(/^(?:re:\s*)+/i,'').toLowerCase();
+      const subject=(text:string)=>text.trim().replace(/^(?:(?:re|ответ|отв)\s*:\s*)+/i,'').toLowerCase();
       return previous.channel==='mail' && previous.from===target.from && subject(previous.subject)===subject(target.subject) &&
         target.references.includes(previous.parent) && condition.event==='mail.reply';
     }

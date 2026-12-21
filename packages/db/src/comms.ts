@@ -11,6 +11,7 @@ import {
 } from '@flow/shared';
 
 export const commHash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const answeredElsewhere = 'Вы ответили в самом мессенджере.';
 type Key = { channel: CommChannel; connection: string };
 type Thread = { id: string; comm_key: string; comm_version: number; comm_state: string | null };
 type State = Pick<CommDetail, 'status' | 'previous' | 'analysis' | 'draft' | 'operation' | 'approvedDigest' | 'receipt' | 'until' | 'runId'>;
@@ -288,7 +289,7 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     if (item.at > post.at || !['analyzing','draft','manual','review','later','failed'].includes(item.status)) return;
     // The reply «Поток» sent comes back from the channel too: its own record already says how it went.
     if (item.posts.some(known => known.self && known.externalId === post.externalId && known.operation)) return;
-    set(row, { status: 'info', analysis: { group: 'info', urgent: false, reason: 'Вы ответили в самом мессенджере.' } }, now);
+    set(row, { status: 'info', analysis: { group: 'info', urgent: false, reason: answeredElsewhere } }, now);
     return row.id;
   }
   /** Another account or server behind the same name: its messages start over, the old ones are gone. */
@@ -427,6 +428,12 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       return read(thread(id));
     }).immediate();
   }
+  /** The outdated draft was never the person's own words: a process may replace it with one for the latest message. */
+  function untouched(item:string) {
+    const last = db.prepare<[string],{decision:string;state:string|null}>(`SELECT a.decision,o.state FROM runtime.approvals a
+      LEFT JOIN runtime.comm_outbox o ON o.approval_id=a.id WHERE a.item_id=? ORDER BY a.ts DESC,a.rowid DESC LIMIT 1`).get(item);
+    return !last || last.decision==='reject' || last.decision==='approve' && last.state==='sent';
+  }
   function stepDraft(run:string, node:string, step:string, execution:string, event:string, text:string,
     notice?:CommPost, now=Date.now()) {
     const draft = commText.parse(text);
@@ -451,7 +458,9 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       }
       const source = read(thread(incoming.thread));
       if (commHash(source.posts.findLast(post=>!post.self))!==commHash(incoming.post) || source.runId ||
-          !['analyzing','manual','draft','info'].includes(source.status) ||
+          !['analyzing','manual','draft','info'].includes(source.status) && !(source.status==='review' && untouched(source.id)) ||
+          // The person answered from the messenger itself while the process was preparing its message.
+          source.analysis?.reason===answeredElsewhere ||
           db.prepare('SELECT 1 FROM runtime.approvals WHERE item_id=? AND ts>=?').get(source.id,incoming.receivedAt))
         throw new Error('Newer human decision');
       let id:string|undefined=source.id;

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { replyBody, telegramLimits } from '@flow/integrations';
 import {
-  type ChannelConnection, type ChannelFailure, type CommAccount, type CommChannel, type CommDetail, type CommOutcome, type CommPost,
+  companyAreas, type ChannelConnection, type ChannelFailure, type CommAccount, type CommChannel, type CommDetail, type CommOutcome, type CommPost,
   type CommTarget, type ServiceConnection,
 } from '@flow/shared';
 import type { Storage } from '@flow/db';
@@ -171,6 +171,7 @@ export function companyComms({ db, auth, redactor, logs, jobs, processes, change
     const ready = clean(post);
     if (!stored?.startsWith(identityOf(connection)) || privateFields(redactor, ready)) return;
     const { touched } = store.append(link, { after: stored, next: stored, posts: [ready] }, Date.now(), messages?.select);
+    messages?.flush(); workflow?.reconcile();
     if (touched.length) { changed(); triage.kick(); reschedule?.(); }
   }
   /** Something new in a chosen chat: read it in a moment, together with what comes right after it. */
@@ -315,7 +316,7 @@ export function companyComms({ db, auth, redactor, logs, jobs, processes, change
   const handlers: Handlers = {
     ...commReading({ db, redactor, user, allowed, grants, calendar,
       rulesChanged() { triage.pause(); triage.resume(); reschedule?.(); changed(); } }),
-    'comms.areas': () => [],
+    'comms.areas': () => companyAreas(connections()),
     'comms.candidates': ({ generation }) => { user(generation); return []; },
     'comms.rewrite': input => preview(input, (item, signal) => rewriteLive(item, input.style, jobs.agent, redactor, signal)),
     'comms.accounts': ({ generation }) => {
@@ -381,7 +382,11 @@ export function companyComms({ db, auth, redactor, logs, jobs, processes, change
     } };
 }
 function scopeOf(connection: ChannelConnection) {
-  if (connection.kind === 'telegram') return [connection.chats.length ? 'Выбрано чатов: ' + connection.chats.length : 'Чаты ещё не выбраны'];
+  if (connection.kind === 'telegram') {
+    const names = connection.chats.flatMap(chat => connection.titles?.[chat] ?? []);
+    if (names.length && names.length === connection.chats.length && names.length <= 3) return names.map(name => name.slice(0, 60));
+    return [connection.chats.length ? 'Выбрано чатов: ' + connection.chats.length : 'Чаты ещё не выбраны'];
+  }
   return ['Входящие ' + connection.mailbox];
 }
 /** Whose messages these are: another mailbox or server is another history. The stored position starts with it. */
