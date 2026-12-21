@@ -265,6 +265,12 @@ kbd {
 .flow-menu-item[data-highlighted] { background: var(--fill-hover); }
 .flow-menu-item[data-disabled] { color: color-mix(in srgb, var(--text) 48%, transparent); cursor: default; }
 .flow-menu-item[data-danger], .flow-menu-item[data-danger] > svg { color: var(--error); }
+.flow-menu-label { padding: 8px 16px 4px; color: var(--secondary); font: var(--label-medium); }
+.flow-choice-popup { width: 300px; max-width: calc(100vw - 16px); max-height: var(--available-height); overflow-y: auto; }
+.flow-choice-popup .flow-menu-item > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.flow-choice-popup small { display: block; color: var(--secondary); font: var(--body-small); }
+.flow-menu-item[data-checked] { background: var(--fill-selected); }
+.flow-choice-mark { flex: none; width: 6px; height: 12px; margin: 0 4px 4px; border: solid var(--primary); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .flow-select-layer { z-index: 60; outline: none; }
 .flow-select-popup {
   min-width: var(--anchor-width);

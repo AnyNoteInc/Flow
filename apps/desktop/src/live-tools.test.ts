@@ -26,6 +26,7 @@ type Rpc = { id?: number; method: string; params?: Record<string, unknown> };
 let stored: Set<string>;
 interface Server { lease?: ToolLease; sent: Rpc[]; tools: string[]; closed: boolean; outputs: unknown[] }
 let servers: Server[], script: { name: string; arguments: Record<string, unknown> }[], hang: boolean;
+let held: Promise<void>;
 let gateway: Awaited<ReturnType<typeof startGateway>>;
 
 async function mcp(lease: ToolLease | undefined, method: string, params: object) {
@@ -77,11 +78,15 @@ function appServer(home: string, lease?: ToolLease): Transport {
               server.outputs.push(error ? 'refused' : result!.structuredContent);
             }
             const text = params.outputSchema ? JSON.stringify({ report: 'Готово' }) : 'Готово, черновик создан.';
+            receive({ method: 'thread/tokenUsage/updated', params: { threadId, turnId, tokenUsage: { last: { totalTokens: 62_000 }, modelContextWindow: 272_000 } } });
             receive({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text } } });
             receive({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status: 'completed' } } });
           })();
           return;
         }
+        case 'model/list': void held.then(() => { respond({ data: ['gpt-6.3-astra', 'gpt-6.2-sol'].map(id => ({ id, displayName: id, hidden: false, isDefault: id === 'gpt-6.3-astra',
+          supportedReasoningEfforts: ['medium', 'high'].map(reasoningEffort => ({ reasoningEffort, description: '' })), defaultReasoningEffort: 'medium' })) }); });
+          return;
         case 'turn/interrupt':
           respond({});
           return queueMicrotask(() => receive({ method: 'turn/completed', params: { threadId: params.threadId, turn: { id: params.turnId, status: 'interrupted' } } }));
@@ -99,7 +104,7 @@ const run = { id: randomUUID(), workflowId: 'night-errors' };
 beforeEach(async () => {
   vi.stubGlobal('QA_REPLAY', false);
   vi.stubGlobal('CODEX_VERSION', 'test');
-  stored = new Set(); servers = []; script = []; audit = []; hang = false;
+  stored = new Set(); servers = []; script = []; audit = []; hang = false; held = Promise.resolve();
   denied = new Set();
   const created = new Set<string>();
   const operations: ToolCatalog = {};
@@ -242,6 +247,46 @@ it('continues an earlier session in its own Codex thread, and retells it when Co
   await expect(agent.handlers['chat.remove']!({ ...identity(), id: first })).rejects.toThrow('Чат занят.');
   await vi.waitFor(() => expect(calls().at(-1)!.method).toBe('turn/start'));
   await agent.handlers['chat.cancel']!('main');
+});
+
+it('keeps the model, the effort and the context usage with the session, in every kind of chat', async () => {
+  const identity = () => ({ threadId: 'main', generation: chat().generation });
+  const pick = (model: string, effort?: string) => agent.handlers['chat.model']!({ ...identity(), model, ...(effort && { effort }) });
+  // A chat with tools has an app-server of its own.
+  const last = (tools = false) => servers.filter(server => !!server.lease === tools).flatMap(server => server.sent).findLast(item => item.method === 'turn/start')!.params!;
+  await say('Без выбора');
+  expect(last()).not.toHaveProperty('model');
+  expect(chat().context).toEqual({ tokens: 62_000, window: 272_000 });
+  const first = chat().session!;
+  await expect(pick('gpt-unknown')).rejects.toThrow('Модель недоступна.');
+  await expect(pick('gpt-6.2-sol', 'low')).rejects.toThrow('Модель недоступна.');
+  await expect(agent.handlers['chat.model']!({ threadId: 'main', generation: chat().generation - 1, model: 'gpt-6.2-sol' })).rejects.toThrow();
+  expect(chat().model).toBeUndefined();
+  await pick('gpt-6.2-sol');
+  expect(chat().model).toEqual({ model: 'gpt-6.2-sol', effort: 'medium' });
+  // A session that begins while the choice is being checked does not get it.
+  let answer!: () => void;
+  held = new Promise(resolve => { answer = resolve; });
+  const late = pick('gpt-6.3-astra', 'high');
+  await agent.handlers['chat.new']!();
+  answer();
+  await expect(late).rejects.toThrow('Аккаунт изменился.');
+  expect(chat()).not.toHaveProperty('model');
+  await agent.handlers['chat.open']!({ ...identity(), id: first });
+  await pick('gpt-6.2-sol', 'high');
+  await agent.handlers['chat.new']!();
+  expect(chat()).not.toHaveProperty('model');
+  expect(chat()).not.toHaveProperty('context');
+  // A model chosen before the first message stays when the kind of the chat is chosen after it.
+  await pick('gpt-6.3-astra', 'high');
+  await open('design');
+  await say('Создай процесс');
+  expect(last(true)).toMatchObject({ model: 'gpt-6.3-astra', effort: 'high' });
+  // The earlier session comes back with the choice made after its last message.
+  await agent.handlers['chat.open']!({ ...identity(), id: first });
+  expect(chat()).toMatchObject({ model: { model: 'gpt-6.2-sol', effort: 'high' }, context: { tokens: 62_000, window: 272_000 } });
+  await say('Дальше');
+  expect(last()).toMatchObject({ model: 'gpt-6.2-sol', effort: 'high' });
 });
 
 it('applies a permission changed between turns to the open conversation', async () => {

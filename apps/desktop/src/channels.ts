@@ -124,6 +124,7 @@ export const requestChannels = [
   'runs.cancel',
   'chat.targets',
   'chat.route',
+  'chat.model',
   'chat.history',
   'chat.archive',
   'chat.open',

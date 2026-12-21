@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { createRedactor } from '@flow/logging';
 import { CodexError, CodexSession, memoryLabel, replayTransport, type Account, type RecordedCalls, type Transport } from '@flow/codex-client';
-import { plainText, requestedModel, withoutCode, type ProcessMemoryAccount, type WatchCheck, type ThreadScope } from '@flow/shared';
+import { plainText, requestedModel, withoutCode, type ContextUsage, type ProcessMemoryAccount, type WatchCheck, type ThreadScope } from '@flow/shared';
 import { computerCheckAnswer, type ComputerCheckTask } from '@flow/shared';
 import { reviewPayload, hostMessage, hostRequest, smokePrompt, workflowAnswer, graphAgentAnswer, type GraphAgentTask, type ToolLease, type WorkflowTestTarget, type ComputerPluginName, type HostMessage, type HostRequest, type WorkflowTask } from '@flow/shared';
 
@@ -524,7 +524,8 @@ export function createHost(options: HostOptions) {
   }
   // S7-03: a reopened session continues its Codex thread, and the core learns which one it was.
   function past(id: string, request: Extract<HostRequest, { method: 'send' }>) {
-    return { resume: request.resume, history: request.history, opened: (thread: string) => send({ type: 'thread', id, thread }) };
+    return { resume: request.resume, history: request.history, choice: request.choice,
+      opened: (thread: string) => send({ type: 'thread', id, thread }), usage: (context: ContextUsage) => send({ type: 'usage', id, context }) };
   }
   async function toolTurn(id: string, request: Extract<HostRequest, { method: 'send' }>) {
     const local = request.threadId;
@@ -767,7 +768,7 @@ export function createHost(options: HostOptions) {
           await client.setMemory(request.threadId, request.enabled, request.thread);
           return send({ id, type: 'ok' });
         case 'models':
-          if (!options.live || options.workflowFixture || options.smoke) throw new CodexError('unauthorized');
+          if (!options.live && !options.workflowFixture || options.smoke) throw new CodexError('unauthorized');
           return send({ type: 'models', id, models: await client.models() });
         case 'personalNotes':
           if (!options.workflowFixture) throw new CodexError('unauthorized');

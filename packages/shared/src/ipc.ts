@@ -11,7 +11,7 @@ import { backupList, backupRef, standardLimits, watchLimits, runRetentionDays, w
 import { codexModels, presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
-import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyFilter, historyItem, sessionChange } from './conversations.ts';
+import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyFilter, historyItem, sessionModel, contextUsage, sessionChange } from './conversations.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
 import { serviceCheck } from './services.ts';
 import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
@@ -51,6 +51,8 @@ const chatState = chatIdentity.extend({
   /** The saved session this chat writes to; it appears in the list with its first message (S7-03). */
   session: z.uuid().optional(),
   title: historyItem.shape.title.optional(),
+  model: sessionModel.optional(),
+  context: contextUsage.optional(),
   /** Grows with every change of the account: the interface drops what it showed to the previous owner. */
   epoch: z.int().nonnegative().optional(),
   error: z.enum(['failed', 'interrupted', 'cancelUnconfirmed', 'memorySync', 'timeout', 'offline', 'unauthorized']).optional(),
@@ -444,6 +446,8 @@ export const requests = {
   'chat.archive': { args: z.tuple([chatIdentity.extend({ id: z.uuid() })]), result: conversation },
   'chat.excerpt': { args: z.tuple([chatIdentity.extend({ citation, archive: z.uuid().optional(), commit: repositoryCommit.optional() })]), result: sourceExcerpt },
   'chat.send': { args: z.tuple([chatIdentity.extend({ requestId: z.uuid().optional(), text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },
+  /** The choice counts from the next message (S7-04). */
+  'chat.model': { args: z.tuple([chatIdentity.extend(sessionModel.shape)]), result: chatState },
   'chat.state': { args: byId, result: chatState },
   'chat.new': { args: none, result: done },
   'chat.cancel': { args: byId, result: done },

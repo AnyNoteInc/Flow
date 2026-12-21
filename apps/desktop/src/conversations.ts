@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { ProjectWorkspaces } from './project-workspaces';
 import { prepareQuestionProject, readCitation, trainingExcerpt } from '@flow/config';
 import type { Storage } from '@flow/db';
-import { sameRevision, sampleQuestion, sessionUndoMs, type ChatRoute, type ChatRouteOption, type ChatState } from '@flow/shared';
+import { sameRevision, sampleQuestion, sessionUndoMs, type ChatRoute, type ChatRouteOption, type ChatState, type ContextUsage, type SessionModel } from '@flow/shared';
 import type { PastChat } from './agent-memory';
 import type { Handlers } from './gateway';
 
@@ -65,6 +65,8 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
   }
   function renew() {
     thread = undefined;
+    delete chat.model;
+    delete chat.context;
     show(randomUUID());
   }
   function reset(user?: string) {
@@ -77,11 +79,26 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
   function record() {
     const user = owner();
     if (services && user && chat.route && chat.messages.length)
-      chat.title = services.history.store(user, conversation, chat.route, chat.messages, chat.memoryEnabled).title;
+      chat.title = services.history.store(user, conversation, chat.route, chat.messages, settings()).title;
   }
+  const settings = () => ({ memory: chat.memoryEnabled, model: chat.model, context: chat.context });
+  /** The model of the next message. The caller has checked it against the list of Codex. */
+  function choose(model: SessionModel) {
+    const previous = chat.model;
+    chat.model = model;
+    try { remember(); }
+    catch (error) {
+      if (previous) chat.model = previous;
+      else delete chat.model;
+      throw error;
+    }
+  }
+  function measure(usage: ContextUsage) { chat.context = usage; }
   /** Codex opened a thread for this session. */
   function attach(id: string) {
     if (!services || !owner() || !chat.messages.length) return;
+    // A new thread starts empty, whatever the earlier one held.
+    if (id !== thread) delete chat.context;
     services.history.attach(conversation, id);
     thread = id;
   }
@@ -92,7 +109,7 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
   }
   function remember() {
     const user = owner();
-    if (services && user) services.history.remember(user, conversation, chat.memoryEnabled);
+    if (services && user) services.history.remember(user, conversation, settings());
   }
   /** What the host needs to continue the session. The history helps only when the thread is gone. */
   function past() {
@@ -178,12 +195,15 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     'chat.route': async input => {
       const { user, history } = context(input);
       requireTarget(input.route);
+      // A model chosen before the first message belongs to the session that is about to begin.
+      const model = chat.messages.length ? undefined : chat.model;
       await begin(() => {
         if (user !== context(input).user) throw new Error('Аккаунт изменился.');
         requireTarget(input.route);
         chat.route = history.bind(user, input.route);
       });
       if (owner() !== user) throw new Error('Аккаунт изменился.');
+      if (model) chat.model = model;
       return chat;
     },
     'chat.history': input => {
@@ -199,10 +219,12 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
         openable(input.id);
       }, () => {
         const past = openable(input.id);
-        const { memory, thread: last } = services!.history.continuation(user, input.id);
+        const { memory, thread: last, model, context: usage } = services!.history.continuation(user, input.id);
         chat.route = past.route;
         show(input.id, past.title);
         thread = last;
+        if (model) chat.model = model;
+        if (usage) chat.context = usage;
         return { messages: past.messages, memory };
       });
       return chat;
@@ -251,5 +273,5 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     if (!request) throw new Error('No message identity');
     return history.claimWatch(user, conversation, request, text);
   }
-  return { handlers, readable, record, renew, reset, dispatch, question, claimWatch, attach, detach, past, remember, thread: () => thread, sweep, close };
+  return { handlers, readable, record, renew, reset, dispatch, question, claimWatch, attach, detach, past, remember, choose, measure, thread: () => thread, sweep, close };
 }

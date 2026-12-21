@@ -3,10 +3,11 @@ import { Remember } from './memory-review'
 import { useEffect, useRef, useState } from 'react'
 import { RouteSelect, Transcript } from './chat-routes'
 import { Briefing } from './briefing'
+import { ContextButton, ContextPanel, ModelChoice, useModels } from './chat-context'
 import { PastSession, Sessions } from './chat-sessions'
 import { ArrowUp, Bot, MessageSquare, PanelOpen, Square, SquarePen } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
-import { sampleQuestion, type ChatRoute, smokePrompt, type ChatState, type Conversation } from '@flow/shared'
+import { sampleQuestion, type ChatRoute, smokePrompt, type ChatState, type Conversation, type SessionModel } from '@flow/shared'
 import type { AccountControl } from './account'
 import './chat.css'
 
@@ -40,11 +41,17 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
   const generation = useRef<number | undefined>(undefined)
   const [loadFailed, setLoadFailed] = useState(false)
   const [retry, setRetry] = useState(0)
-  const [error, setError] = useState<'send' | 'cancel' | 'change'>()
+  const [error, setError] = useState<'send' | 'cancel' | 'change' | 'model'>()
   const serial = useRef(0)
   const [sending, setSending] = useState(false)
   const [changing, setChanging] = useState(false)
   const bottom = useRef<HTMLDivElement>(null)
+  const [panel, showPanel] = useState(false)
+  const contextButton = useRef<HTMLDivElement>(null)
+  // A choice takes a moment to be checked: the picker shows it at once and the next message waits for it.
+  const [choice, setChoice] = useState<SessionModel>()
+  const choosing = useRef(Promise.resolve(true))
+  const models = useModels(!!account?.available && account.mode !== 'smoke', state?.epoch)
   const api = window.flow
   useEffect(() => {
     if (!api) return
@@ -67,7 +74,7 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
     }, () => { if (request === serial.current) setLoadFailed(true) })
     return () => { serial.current++; stop() }
   }, [api, retry])
-  useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [state])
+  useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [state, panel])
 
   if (!account?.available) return <Card className="chat-empty">
     <Bot size={34} aria-hidden />
@@ -111,11 +118,28 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
     } catch { if (request === serial.current) setError('change') }
     finally { setChanging(false) }
   }
+  function chooseModel(next: SessionModel) {
+    if (!api || !state) return
+    const { threadId, generation: started } = state
+    setError(undefined)
+    setChoice(next)
+    const request = choosing.current.then(() => api.chat.model({ threadId, generation: started, ...next })).then(() => true, () => {
+      if (generation.current === started) setError('model')
+      return false
+    }).finally(() => { if (choosing.current === request) setChoice(undefined) })
+    choosing.current = request
+  }
   async function send() {
     if (!api || past || !draft.trim() || !state || state.busy || sending || changing) return
     setSending(true)
-    const request = ++serial.current
     setError(undefined)
+    // Without the chosen model the message stays in the field, with the reason under it.
+    if (!await choosing.current) {
+      choosing.current = Promise.resolve(true)
+      setError('model')
+      return setSending(false)
+    }
+    const request = ++serial.current
     try {
       const text = draft.trim()
       if (pending.current?.text !== text) pending.current = { text, key: crypto.randomUUID() }
@@ -161,7 +185,10 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
     composer.current?.focus()
   }
   const list = !!state.route && listed
-  return <div className="chat-layout" data-list={list || undefined}>
+  // A process and a recorded question run with the models of their own steps.
+  const tunable = !past && (kind === 'personal' || kind === 'design' || kind === 'watch')
+  const closePanel = () => { showPanel(false); contextButton.current?.querySelector('button')?.focus() }
+  return <div className="chat-layout" data-list={list || undefined} data-panel={(panel && !past) || undefined}>
     {list && <Sessions key={state.epoch} state={state} blocked={blocked} start={() => { narrow(); void updateConversation() }} hide={() => showList(false)}
       opened={enter} readOnly={next => { showPast(next); narrow() }}
       renamed={title => setState(value => value && { ...value, title })} />}
@@ -234,7 +261,9 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
             }
           }} />
         <div>
-          <small>{replay ? 'Воспроизведение без сети' : smoke ? 'Только проверочный запрос' : 'Только текст · без доступа к репозиториям'}</small>
+          {tunable && !!models?.length && <ModelChoice choice={choice ?? state.model} models={models} disabled={sending || changing} choose={chooseModel} />}
+          <small title={replay || smoke ? undefined : 'Только текст · без доступа к репозиториям'}>{replay ? 'Воспроизведение без сети' : smoke ? 'Только проверочный запрос' : 'Только текст · без доступа к репозиториям'}</small>
+          <div ref={contextButton}><ContextButton usage={state.context} open={panel} toggle={() => showPanel(value => !value)} /></div>
           {state?.busy ? <Button type="button" onClick={() => void cancel()}>
             <Square size={14} aria-hidden />Остановить
           </Button> :
@@ -242,9 +271,11 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
               <ArrowUp size={19} aria-hidden />Отправить
             </Button>}
         </div>
+        {error === 'model' && <p role="alert">Не удалось сменить модель. Прежний выбор сохранён.</p>}
         {error === 'cancel' && <p role="alert">Не удалось подтвердить остановку. Проверьте состояние чата.</p>}
         {error === 'send' && <p role="alert">{kind === 'process' ? 'Проверьте доступность выбранной версии и текст сообщения. Маршрут сохранён.' : kind === 'question' ? 'Проверьте доступ к выбранной версии проекта. Доступен только вопрос из записи.' : 'Не удалось отправить сообщение. Проверьте подключение и уберите возможные секреты.'}</p>}
       </form></>}
     </Card>
+    {panel && !past && <ContextPanel state={state} close={closePanel} />}
   </div>
 }

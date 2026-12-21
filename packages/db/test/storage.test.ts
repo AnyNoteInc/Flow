@@ -486,7 +486,7 @@ it('finds, pins, archives and deletes chat sessions together with their Codex th
   const owner = 'a'.repeat(64), other = 'b'.repeat(64);
   const [first, second, third] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
   chats.store(owner, first, { kind: 'personal' }, [{ role: 'user', text: 'Где считается лимит' }, { role: 'assistant', text: 'В модуле Квоты' }]);
-  chats.store(owner, second, { kind: 'personal' }, [{ role: 'user', text: 'Возврат для заказа' }], true);
+  chats.store(owner, second, { kind: 'personal' }, [{ role: 'user', text: 'Возврат для заказа' }], { memory: true });
   // The title stays with the session when its first message leaves the window.
   chats.store(owner, first, { kind: 'personal' }, [{ role: 'assistant', text: 'В модуле Квоты' }]);
   expect(chats.list(owner, { query: 'квоты' }).map(row => row.title)).toEqual(['Где считается лимит']);
@@ -506,6 +506,15 @@ it('finds, pins, archives and deletes chat sessions together with their Codex th
   chats.attach(second, 'codex-2');
   expect(chats.continuation(owner, second)).toEqual({ memory: true, thread: 'codex-2' });
   expect(chats.continuation(owner, first)).toEqual({ memory: false, thread: undefined });
+  // The model, the effort and the context usage stay with the session.
+  const settings = { memory: false, model: { model: 'gpt-6.2-sol', effort: 'high' }, context: { tokens: 62_000, window: 272_000 } };
+  chats.remember(other, second, settings);
+  expect(chats.continuation(owner, second).model).toBeUndefined();
+  chats.remember(owner, second, settings);
+  expect(chats.continuation(owner, second)).toEqual({ ...settings, thread: 'codex-2' });
+  chats.store(owner, second, { kind: 'personal' }, [{ role: 'user', text: 'Возврат для заказа' }], { memory: true, model: { model: 'gpt-6.2-sol' } });
+  expect(chats.continuation(owner, second)).toEqual({ memory: true, model: { model: 'gpt-6.2-sol' }, thread: 'codex-2' });
+  expect(() => chats.remember(owner, second, { memory: true, model: { model: 'Not a model' } })).toThrow();
   expect(() => chats.remove(other, second)).toThrow();
   const removed = chats.remove(owner, second);
   expect(chats.list(owner, { query: 'возврат' })).toEqual([]);

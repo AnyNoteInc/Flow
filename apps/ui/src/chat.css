@@ -7,7 +7,7 @@
 .codex-account code, .composer small { font-size: 13px; color: var(--muted); }
 .codex-account [role=alert], .chat-shell [role=alert] { color: var(--error); font-size: 14px; }
 .chat-shell {
-  min-width: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: 0;
+  min-width: 0; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); padding: 0;
   height: 100%;
 }
 .chat-shell header { justify-content: space-between; border-bottom: 1px solid var(--border-light); padding: 16px 24px; }
@@ -27,7 +27,8 @@
   width: 100%; font: inherit; font-size: 15px; line-height: 1.45; border: none; background: transparent;
   color: var(--text); outline: none; resize: none;
 }
-.composer > div { justify-content: space-between; margin-top: 4px; }
+.composer > div { flex-wrap: nowrap; gap: 4px; margin-top: 4px; }
+.composer > div > * { flex: none; }
 .composer p { margin-top: 12px; }
 @media (max-height: 740px) {
   .chat-shell header { padding: 8px 16px; }
@@ -113,7 +114,36 @@
 .briefing a:hover { text-decoration: underline; }
 .briefing p, .briefing small { color: var(--secondary); }
 .briefing small { font: var(--body-small); }
+.composer > div > small { flex: 1; min-width: 0; overflow: hidden; padding-inline: 8px; text-overflow: ellipsis; white-space: nowrap; }
+/* In a narrow column the hint gives way: the context panel says the same. */
+.composer { container-type: inline-size; }
+@container (max-width: 640px) { .composer > div > small { visibility: hidden; padding: 0; } }
+.composer .model-choice { flex: 0 1 auto; min-width: 0; padding-inline: 10px 4px; color: var(--secondary); }
+.model-choice > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-choice > small { flex: none; color: var(--muted); font: var(--body-small); white-space: nowrap; }
+.composer .context-button { padding-inline: 10px; color: var(--secondary); font-variant-numeric: tabular-nums; }
+.context-button circle { fill: none; stroke: var(--border-light); stroke-width: 3; }
+.context-button circle + circle { stroke: var(--primary); }
+.context-panel { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border-radius: var(--radius-card); background: var(--surface); }
+.context-panel header { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 6px 20px; border-bottom: 1px solid var(--border-light); }
+.context-panel h2 { font: var(--title-medium); outline: none; }
+.context-panel > div { display: grid; align-content: start; gap: 24px; padding: 20px; overflow-y: auto; }
+.context-panel section { display: grid; gap: 10px; color: var(--secondary); font: var(--body-medium); }
+.context-size strong { color: var(--text); font: var(--headline-small); }
+.context-panel progress { appearance: none; width: 100%; height: 8px; border: 0; border-radius: 4px; overflow: hidden; background: var(--fill); }
+.context-panel progress::-webkit-progress-bar { background: var(--fill); }
+.context-panel progress::-webkit-progress-value { border-radius: 4px; background: var(--primary); }
+.context-panel dl { display: grid; gap: 4px; margin: 0; font: var(--body-medium); }
+.context-panel dt { color: var(--secondary); }
+.context-panel dd { margin: 0 0 12px; overflow-wrap: anywhere; }
+.chat-layout[data-panel] { grid-template-columns: minmax(0, 1fr) 320px; }
+.chat-layout[data-list][data-panel] { grid-template-columns: 272px minmax(0, 1fr) 320px; }
+@media (max-width: 1399px) {
+  .chat-layout[data-panel] { grid-template-columns: minmax(0, 1fr); }
+  .chat-layout[data-list][data-panel] { grid-template-columns: 272px minmax(0, 1fr); }
+  .chat-layout .context-panel { position: absolute; z-index: 5; inset: 0 0 0 auto; width: min(320px, 100%); box-shadow: var(--shadow-level-2); }
+}
 @media (max-width: 1099px) {
-  .chat-layout[data-list] { grid-template-columns: minmax(0, 1fr); }
+  .chat-layout[data-list], .chat-layout[data-list][data-panel] { grid-template-columns: minmax(0, 1fr); }
   .chat-layout .sessions { position: absolute; z-index: 5; inset: 0 auto 0 0; width: min(300px, 100%); box-shadow: var(--shadow-level-2); }
 }

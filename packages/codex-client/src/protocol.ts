@@ -101,10 +101,13 @@ export const protocol = {
   'thread/delete': { input: z.strictObject({ threadId: id }), output: empty },
   'model/list': {
     input: empty,
-    output: z.object({ data: z.array(z.object({ id, displayName: z.string(), hidden: z.boolean(), isDefault: z.boolean() })) }),
+    output: z.object({ data: z.array(z.object({ id, displayName: z.string(), hidden: z.boolean(), isDefault: z.boolean(),
+      supportedReasoningEfforts: z.array(z.object({ reasoningEffort: id })), defaultReasoningEffort: id })) }),
   },
   'turn/start': {
     input: z.strictObject({
+      // S7-04: both stay with the thread for its later turns.
+      model: id.optional(), effort: id.optional(),
       threadId: id, outputSchema: z.record(z.string(), z.json()).optional(),
       input: z.tuple([z.strictObject({ type: z.literal('text'), text: id, text_elements: z.array(z.never()) })])
         .rest(z.strictObject({ type: z.literal('skill'), name: id, path: id })).refine(items => items.length <= 21),
@@ -122,6 +125,10 @@ export const notification = z.discriminatedUnion('method', [
   z.object({ method: z.literal('item/completed'), params: z.object({
     threadId: id, turnId: id,
     item: z.object({ type: z.literal('agentMessage'), text: z.string(), phase: z.string().nullish() }),
+  }) }),
+  z.object({ method: z.literal('thread/tokenUsage/updated'), params: z.object({
+    threadId: id, turnId: id,
+    tokenUsage: z.object({ last: z.object({ totalTokens: z.int().nonnegative() }), modelContextWindow: z.int().nullish() }),
   }) }),
   z.object({ method: z.literal('turn/completed'), params: z.object({
     threadId: id, turn: turn.extend({ status: turn.shape.status.exclude(['inProgress']) }),

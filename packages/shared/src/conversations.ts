@@ -1,3 +1,4 @@
+import { codexEffort, codexModel } from './preferences.ts';
 import { repositoryCommit, repositoryRef } from './repositories.ts';
 import { z } from 'zod';
 import { editableWorkflowId, graphRevision, plainInstruction, workflowLinks } from './workflows.ts';
@@ -28,6 +29,10 @@ export const sessionChange = z.strictObject({
 }).refine(change => Object.values(change).some(value => value !== undefined), 'Nothing to change');
 /** How long a removed session can be brought back. After it the text and the Codex threads are deleted. */
 export const sessionUndoMs = 15_000;
+/** The model and effort chosen for a session (S7-04). Without a choice Codex takes its own defaults. */
+export const sessionModel = z.strictObject({ model: codexModel, effort: codexEffort.optional() });
+/** How much of the model's context the last answer took, as Codex reports it. */
+export const contextUsage = z.strictObject({ tokens: z.int().nonnegative(), window: z.int().positive().optional() });
 export const conversation = historyItem.extend({ messages: z.array(chatMessage).max(100) });
 export type ChatRoute = z.infer<typeof chatRoute>;
 export type ChatRouteOption = z.infer<typeof chatRouteOption>;
@@ -36,5 +41,7 @@ export type ChatMessage = z.infer<typeof chatMessage>;
 export type HistoryItem = z.infer<typeof historyItem>;
 export type HistoryFilter = z.infer<typeof historyFilter>;
 export type SessionChange = z.infer<typeof sessionChange>;
+export type SessionModel = z.infer<typeof sessionModel>;
+export type ContextUsage = z.infer<typeof contextUsage>;
 export type Conversation = z.infer<typeof conversation>;
 export type SourceExcerpt = z.infer<typeof sourceExcerpt>;

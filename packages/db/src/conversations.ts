@@ -1,14 +1,20 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  chatMessage, chatRoute, conversation, digest, historyItem, plainInstruction, runId,
-  type ChatMessage, type ChatRoute, type ExecutionMode, type HistoryFilter, type SessionChange,
+  chatMessage, chatRoute, contextUsage, conversation, digest, historyItem, plainInstruction, runId, sessionModel,
+  type ChatMessage, type ChatRoute, type ContextUsage, type ExecutionMode, type HistoryFilter, type SessionChange, type SessionModel,
 } from '@flow/shared';
 
 type Thread = { id: string; route: string; updated: number; first: string; title: string | null; pinned: number | null; archived: number | null };
 const select = `SELECT id, route, updated_at AS updated, title, pinned_at AS pinned, archived_at AS archived,
     (SELECT content FROM runtime.messages WHERE thread_id=t.id ORDER BY rowid LIMIT 1) AS first
   FROM runtime.threads t WHERE owner=? AND mode=? AND source='chat' AND removed_at IS NULL`;
+/** What a session keeps besides its text: the memory switch, the model and how full its context is. */
+export interface SessionSettings { memory: boolean; model?: SessionModel; context?: ContextUsage }
+const values = ({ memory, model, context }: SessionSettings) => {
+  const choice = model && sessionModel.parse(model), usage = context && contextUsage.parse(context);
+  return [Number(memory), choice?.model ?? null, choice?.effort ?? null, usage?.tokens ?? null, usage?.window ?? null];
+};
 const firstLine = (text: string) => text.slice(0, 140);
 function summary(row: Thread) {
   const title = row.title ?? firstLine(chatMessage.parse(JSON.parse(row.first)).text);
@@ -30,17 +36,18 @@ export function conversationStore(db: Database.Database, mode: ExecutionMode) {
       .run(digest.parse(owner), mode, JSON.stringify(next));
     return next;
   }
-  function store(owner: string, id: string, route: ChatRoute, messages: ChatMessage[], memory = false) {
+  function store(owner: string, id: string, route: ChatRoute, messages: ChatMessage[], settings: SessionSettings = { memory: false }) {
     const value = JSON.stringify(chatRoute.parse(route));
     const time = Date.now();
     if (!messages.length || messages.length > 100) throw new Error('Invalid chat');
     return db.transaction(() => {
       // The title is the first message of the session and stays when older messages leave the window.
-      const result = db.prepare(`INSERT INTO runtime.threads(id,owner,mode,source,route,created_at,updated_at,title,memory)
-        VALUES(?,?,?,'chat',?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,memory=excluded.memory,archived_at=NULL
+      const result = db.prepare(`INSERT INTO runtime.threads(id,owner,mode,source,route,created_at,updated_at,title,memory,model,effort,context_tokens,context_window)
+        VALUES(?,?,?,'chat',?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET updated_at=excluded.updated_at,archived_at=NULL,memory=excluded.memory,
+          model=excluded.model,effort=excluded.effort,context_tokens=excluded.context_tokens,context_window=excluded.context_window
         WHERE threads.owner=excluded.owner AND threads.mode=excluded.mode AND threads.source='chat' AND threads.route=excluded.route
           AND threads.removed_at IS NULL`)
-        .run(runId.parse(id), digest.parse(owner), mode, value, time, time, firstLine(messages[0]!.text), Number(memory));
+        .run(runId.parse(id), digest.parse(owner), mode, value, time, time, firstLine(messages[0]!.text), ...values(settings));
       if (!result.changes) throw new Error('Stale thread');
       db.prepare('DELETE FROM runtime.messages WHERE thread_id=?').run(id);
       const insert = db.prepare('INSERT INTO runtime.messages(id,thread_id,role,content,ts) VALUES(?,?,?,?,?)');
@@ -129,9 +136,10 @@ export function conversationStore(db: Database.Database, mode: ExecutionMode) {
   function detach(thread: string) {
     db.prepare('UPDATE runtime.codex_threads SET detached_at=? WHERE id=? AND mode=?').run(Date.now(), thread, mode);
   }
-  /** The memory switch of a saved session. A chat without messages has no row yet. */
-  function remember(owner: string, id: string, memory: boolean) {
-    db.prepare("UPDATE runtime.threads SET memory=? WHERE id=? AND owner=? AND mode=? AND source='chat'").run(Number(memory), runId.parse(id), digest.parse(owner), mode);
+  /** The settings of a saved session. A chat without messages has no row yet. */
+  function remember(owner: string, id: string, settings: SessionSettings) {
+    db.prepare(`UPDATE runtime.threads SET memory=?,model=?,effort=?,context_tokens=?,context_window=?
+      WHERE id=? AND owner=? AND mode=? AND source='chat'`).run(...values(settings), runId.parse(id), digest.parse(owner), mode);
   }
   /** Codex threads whose session is gone. A row leaves only after Codex has deleted the thread. */
   function forgotten() {
@@ -141,12 +149,15 @@ export function conversationStore(db: Database.Database, mode: ExecutionMode) {
     db.prepare('DELETE FROM runtime.codex_threads WHERE id=? AND mode=? AND forget_at IS NOT NULL').run(thread, mode);
   }
   /** What a reopened session needs besides its messages. */
-  function continuation(owner: string, id: string) {
+  function continuation(owner: string, id: string): SessionSettings & { thread?: string } {
     find(owner, id);
-    const memory = db.prepare('SELECT memory FROM runtime.threads WHERE id=?').pluck().get(id) === 1;
+    const row = db.prepare<[string], { memory: number | null; model: string | null; effort: string | null; tokens: number | null; size: number | null }>(
+      'SELECT memory,model,effort,context_tokens AS tokens,context_window AS size FROM runtime.threads WHERE id=?').get(id)!;
     const last = db.prepare<[string, string], { id: string; detached: number | null }>(`SELECT id,detached_at AS detached FROM runtime.codex_threads
       WHERE thread_id=? AND mode=? ORDER BY created_at DESC,rowid DESC LIMIT 1`).get(id, mode);
-    return { memory, thread: last?.detached === null ? last.id : undefined };
+    return { memory: row.memory === 1, thread: last?.detached === null ? last.id : undefined,
+      ...(row.model && { model: sessionModel.parse({ model: row.model, ...(row.effort && { effort: row.effort }) }) }),
+      ...(row.tokens !== null && { context: contextUsage.parse({ tokens: row.tokens, ...(row.size && { window: row.size }) }) }) };
   }
   function archive(owner: string, id: string) {
     const row = find(owner, id);

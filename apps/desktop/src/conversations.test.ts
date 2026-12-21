@@ -170,3 +170,24 @@ it('reopens a session with its memory choice and refuses another owner, a stale 
   await expect(call('chat.open', { id })).rejects.toThrow();
   await expect(call('chat.remove', { id })).rejects.toThrow();
 });
+
+it('forgets the context usage only when the session goes on in a new Codex thread', async () => {
+  const id = ask('Первая', 'codex-1');
+  routes.measure({ tokens: 500, window: 1000 });
+  routes.record();
+  await call('chat.new');
+  await call('chat.open', { id });
+  expect(chat.context).toEqual({ tokens: 500, window: 1000 });
+  routes.attach('codex-1');
+  expect(chat.context).toEqual({ tokens: 500, window: 1000 });
+  routes.attach('codex-2');
+  expect(chat).not.toHaveProperty('context');
+});
+
+it('keeps the earlier model when the choice cannot be saved', () => {
+  ask('Первая', 'codex-1');
+  routes.choose({ model: 'gpt-a' });
+  vi.spyOn(db.chats, 'remember').mockImplementationOnce(() => { throw new Error('disk is full'); });
+  expect(() => { routes.choose({ model: 'gpt-b' }); }).toThrow('disk is full');
+  expect(chat.model).toEqual({ model: 'gpt-a' });
+});

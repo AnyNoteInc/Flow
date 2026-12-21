@@ -33,6 +33,7 @@ import SplineFillSvg from '@material-symbols/svg-400/rounded/account_tree-fill.s
 import RefreshCwSvg from '@material-symbols/svg-400/rounded/refresh.svg?raw'
 import SearchSvg from '@material-symbols/svg-400/rounded/search.svg?raw'
 import XSvg from '@material-symbols/svg-400/rounded/close.svg?raw'
+import ArrowDropDownSvg from '@material-symbols/svg-400/rounded/arrow_drop_down.svg?raw'
 import ArrowUpSvg from '@material-symbols/svg-400/rounded/arrow_upward.svg?raw'
 import BotSvg from '@material-symbols/svg-400/rounded/smart_toy.svg?raw'
 import CheckCircle2Svg from '@material-symbols/svg-400/rounded/check_circle.svg?raw'
@@ -109,6 +110,7 @@ export const Spline = symbol(SplineSvg, SplineFillSvg)
 export const RefreshCw = symbol(RefreshCwSvg)
 export const Search = symbol(SearchSvg)
 export const X = symbol(XSvg)
+export const ArrowDropDown = symbol(ArrowDropDownSvg)
 export const ArrowUp = symbol(ArrowUpSvg)
 export const Bot = symbol(BotSvg)
 export const CheckCircle2 = symbol(CheckCircle2Svg)

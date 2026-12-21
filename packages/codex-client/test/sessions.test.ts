@@ -20,7 +20,8 @@ async function open() {
   const session = new CodexSession(transport, { cwd, home: cwd, version: 'test' });
   await session.initialize();
   const sent = (method: string) => send.mock.calls.map(([raw]) => raw as { method: string; params: Record<string, unknown> }).filter(raw => raw.method === method);
-  return { session, sent, errors, results };
+  const push = (raw: object) => { receive(raw); };
+  return { session, sent, errors, results, push };
 }
 const memory = { enabled: true, disableOnExternalContext: true, minimumRemaining: 30 };
 
@@ -93,5 +94,40 @@ it('counts a missing thread as deleted and any other refusal as a failure', asyn
   await session.forget('gone');
   errors.set('thread/delete', 'disk is full');
   await expect(session.forget('other')).rejects.toMatchObject({ code: 'failed' });
+  await session.close();
+});
+
+it('sends the chosen model with every message and reports how full the context is', async () => {
+  const { session, sent } = await open();
+  const usage = vi.fn(), choice = { model: 'gpt-6.2-sol', effort: 'high' };
+  await session.send('main', 'hi', memory, undefined, undefined, { choice, usage });
+  await session.send('main', 'hi', memory, undefined, undefined, { choice: { model: 'gpt-6.3-astra' }, usage });
+  await session.send('main', 'hi', memory);
+  expect(sent('turn/start').map(({ params: { model, effort } }) => ({ model, effort })))
+    .toEqual([choice, { model: 'gpt-6.3-astra', effort: undefined }, { model: undefined, effort: undefined }]);
+  expect(usage.mock.calls).toEqual([[{ tokens: 9500, window: 200_000 }], [{ tokens: 10_800, window: 200_000 }]]);
+  await session.close();
+});
+
+it('ignores a malformed context usage and one of another turn', async () => {
+  const { session, sent, push } = await open();
+  const usage = vi.fn();
+  const answer = session.send('main', 'hi', memory, undefined, undefined, { usage, resume: 'earlier' });
+  await vi.waitFor(() => expect(sent('turn/start')).toHaveLength(1));
+  for (const [turnId, totalTokens] of [['other', 10], ['other', -1], ['other', 'many']])
+    push({ method: 'thread/tokenUsage/updated', params: { threadId: 'earlier', turnId, tokenUsage: { last: { totalTokens }, modelContextWindow: 0 } } });
+  expect(await answer).toBe('ok');
+  expect(usage.mock.calls).toEqual([[{ tokens: 9500, window: 200_000 }]]);
+  await session.close();
+});
+
+it('lists the efforts of a model and leaves out names it cannot pass on', async () => {
+  const { session, results } = await open();
+  const model = { id: 'gpt-6.3-astra', displayName: 'Astra', hidden: false, isDefault: true };
+  const efforts = (...names: string[]) => names.map(reasoningEffort => ({ reasoningEffort, description: '' }));
+  results.set('model/list', { data: [{ ...model, supportedReasoningEfforts: efforts('low', 'Very High'), defaultReasoningEffort: 'low' },
+    { ...model, id: 'gpt-plain', isDefault: false, supportedReasoningEfforts: [], defaultReasoningEffort: 'medium' }] });
+  expect(await session.models()).toEqual([{ id: 'gpt-6.3-astra', name: 'Astra', isDefault: true, efforts: ['low'], effort: 'low' },
+    { id: 'gpt-plain', name: 'Astra', isDefault: false, efforts: [] }]);
   await session.close();
 });

@@ -124,6 +124,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       chat.generation = ++generation;
       playback?.disconnected();
       questionThread = undefined;
+      chatTurn = undefined;
       routes.reset(value.available ? currentOwner : undefined);
       memory.resetChat();
     }
@@ -172,6 +173,13 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     }
     if (message.type === 'thread') {
       if (chatTurn === message.id) routes.attach(message.thread);
+      return;
+    }
+    if (message.type === 'usage') {
+      if (chatTurn === message.id && chat.busy) {
+        routes.measure(message.context);
+        publish('chat.changed', chat);
+      }
       return;
     }
     if (message.type === 'screenResumed') {
@@ -270,6 +278,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
 
   function finish(reply: HostMessage, commit?: string) {
     chat.busy = false;
+    chatTurn = undefined;
     questionThread = undefined;
     if (reply.type === 'question' && chat.route?.kind === 'question' && routes.readable(chat.route, commit)) {
       chat.messages.push({ role: 'assistant', text: redactor.text(reply.answer.text, 2000), references: reply.answer.references, ...(commit && { commit }) });
@@ -336,6 +345,12 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (!tools || !endpoint) throw new Error('Инструменты «Потока» недоступны.');
     const facts = conversations?.facts?.();
     return { purpose: kind, ...(facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) } as const;
+  }
+  async function models() {
+    if (smoke) return [];
+    const reply = await invoke({ method: 'models' }, 15_000);
+    if (reply.type !== 'models') throw new Error('Models unavailable');
+    return reply.models;
   }
   const handlers: Handlers = {
     'repos.ask': input => {
@@ -409,11 +424,19 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       memory.resetChat();
       return account;
     }),
-    'settings.models': async () => {
-      if (mode !== 'live') return [];
-      const reply = await invoke({ method: 'models' }, 15_000);
-      if (reply.type !== 'models') throw new Error('Models unavailable');
-      return reply.models;
+    'settings.models': models,
+    'chat.model': async ({ threadId, generation: expected, ...choice }) => {
+      ensureThread(threadId);
+      // An account without a saved history chooses too: the choice then lives until the next session.
+      const current = () => expected === generation && !closing && !changingAuth && !!hostSession && account.available;
+      const known = current() && (await models()).find(item => item.id === choice.model);
+      if (!known || (choice.effort && !known.efforts.includes(choice.effort))) throw new Error('Модель недоступна.');
+      if (!current()) throw new Error('Аккаунт изменился.');
+      // Codex would keep the effort of the earlier model, so the new one always comes with its own.
+      const effort = choice.effort ?? known.effort;
+      routes.choose({ model: known.id, ...(effort && { effort }) });
+      publish('chat.changed', chat);
+      return chat;
     },
     'chat.state': id => { ensureThread(id); accessChanged(); return chat; },
     'chat.send': ({ threadId, requestId, text, generation: expected }) => {
@@ -448,7 +471,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       const settle = (reply: HostMessage) => { if (generation === started) finish(reply); };
       const action = questionThread ?
         invoke({ method: 'question', session: hostSession, threadId: questionThread, text: safe }) :
-        invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy, ...extra, ...past() }, turnTime, undefined,
+        invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy, ...extra, ...past(), ...(chat.model && { choice: chat.model }) }, turnTime, undefined,
           chat.route?.kind === 'design' ? { role: 'chat' } : chat.route?.kind === 'watch' ? { role: 'chat', area: 'watch' } : undefined, request => { chatTurn = request; });
       void action.then(settle,
         () => settle({ type: 'fault', code: 'offline' }));

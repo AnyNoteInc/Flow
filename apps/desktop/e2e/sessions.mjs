@@ -113,6 +113,54 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
     await listed(['Валюта в отчётах']);
     await say('Проверка связи', 6);
 
+    // The model and the effort count from the next message and stay with the session.
+    const picker = () => page.getByRole('button', { name: 'Модель и усилие' });
+    const chosen = () => page.evaluate(async () => (await window.flow.chat.state('main')).model);
+    assert.equal(await picker().innerText().then(text => text.replace(/\s+/g, ' ')), 'Запись · обычная среднее');
+    await picker().click();
+    await page.getByRole('menuitemradio', { name: /^Запись · подробная/ }).click();
+    await page.getByRole('menuitemradio', { name: /^Очень высокое/ }).click();
+    await page.waitForFunction(async () => (await window.flow.chat.state('main')).model?.effort === 'xhigh');
+    await shot('sessions-model');
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await chosen(), { model: 'replay-deep', effort: 'xhigh' });
+    const context = () => page.getByRole('button', { name: /^Контекст сессии/ });
+    assert.match(await context().getAttribute('aria-label'), /тыс\. из 200 тыс\. токенов$/);
+    await context().click();
+    const panel = () => page.getByRole('complementary', { name: 'Контекст сессии' });
+    await panel().getByText('Не подключён').waitFor();
+    await panel().getByText('Нет, только переписка').waitFor();
+    await shot('sessions-context');
+    // The row under the message stays one line, and the last answer stays in view beside the panel.
+    const middle = async item => { const { y, height } = await item.boundingBox(); return Math.round(y + height / 2); };
+    assert.equal(await middle(picker()), await middle(page.getByRole('button', { name: 'Отправить сообщение' })));
+    const inside = () => page.evaluate(() => {
+      const chat = document.querySelector('.chat-shell').getBoundingClientRect();
+      return [...document.querySelectorAll('.composer, .composer button, .chat-content article')].every(item => {
+        const { left, right } = item.getBoundingClientRect();
+        return left >= chat.left && right <= chat.right;
+      });
+    });
+    assert.equal(await inside(), true);
+    assert.equal(await page.evaluate(() => {
+      const log = document.querySelector('.chat-content').getBoundingClientRect();
+      return [...document.querySelectorAll('.chat-content article')].at(-1).getBoundingClientRect().bottom <= log.bottom + 1;
+    }), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await panel().count(), 0);
+    assert.equal(await context().evaluate(button => button === document.activeElement), true);
+    await desktop.close();
+    await start();
+    await row('Валюта в отчётах').click();
+    await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 6);
+    assert.deepEqual(await chosen(), { model: 'replay-deep', effort: 'xhigh' });
+    assert.match(await context().getAttribute('aria-label'), /из 200 тыс\. токенов$/);
+    await list().getByRole('button', { name: 'Новая сессия' }).click();
+    await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 0);
+    assert.equal(await chosen(), undefined);
+    await row('Валюта в отчётах').click();
+    await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 6);
+
     // In a narrow window the list lies over the chat and leaves after a choice.
     await page.setViewportSize({ width: 860, height: 600 });
     // The conversation is longer than the window: it scrolls inside, the message field stays in view.
@@ -127,6 +175,12 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
     await list().getByRole('button', { name: 'Скрыть список сессий' }).click();
     assert.equal(await list().count(), 0);
     await shot('sessions-narrow');
+    assert.equal(await inside(), true);
+    await context().click();
+    await panel().waitFor();
+    await shot('sessions-narrow-context');
+    assert.equal(await fits(), true);
+    await panel().getByRole('button', { name: 'Закрыть контекст' }).click();
     await page.getByRole('button', { name: 'Показать список сессий' }).click();
     await list().getByRole('button', { name: 'Новая сессия' }).click();
     await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 0);
