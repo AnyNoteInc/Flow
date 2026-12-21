@@ -280,21 +280,62 @@ it('expires a blocked Context7 rotation and a queued read without resuming eithe
   expect(remote).not.toHaveBeenCalled();
 });
 
-it('retries read-only GitLab calls in chat and workflow after restart without reimporting the LiteLLM key', async () => {
-  const target = 'https://proxy.example.invalid/gitlab/mcp';
-  writeFileSync(join(home, 'mcp/gitlab.toml'), [
-    '[mcp_servers.gitlab]', 'url="' + target + '"', '[mcp_servers.gitlab.flow]',
-    'header="x-litellm-api-key"', 'header_scheme="raw"', 'token="' + headerSecret('gitlab', target, 'raw') + '"',
+async function configureProxy(server: string, value: string, scheme: 'raw' | 'bearer' = 'raw') {
+  const target = 'https://proxy.example.invalid/' + server + '/mcp';
+  writeFileSync(join(home, 'mcp', server + '.toml'), [
+    '[mcp_servers.' + server + ']', 'url="' + target + '"', '[mcp_servers.' + server + '.flow]',
+    'header="x-litellm-api-key"', 'header_scheme="' + scheme + '"', 'token="' + headerSecret(server, target, scheme) + '"',
   ].join('\n'));
   rmSync(file);
   const { mcpHeader: resolve } = await vi.importActual<{ mcpHeader: typeof mcpHeader }>('./mcp-headers');
   vi.mocked(mcpHeader).mockImplementation((source, user, vault, discover, check, signal) =>
     resolve(source, user, vault, discover, check, signal, home));
-  const gitlab = { url: target, headers: { 'x-litellm-api-key': '{file:secrets/perry-mcp.key}' } };
+  const path = scheme === 'raw' ? 'secrets/perry-mcp.key' : 'secrets/perry-opencode.key';
+  const prefix = scheme === 'raw' ? '' : 'Bearer ';
+  const mcp = { [server]: { url: target, headers: { 'x-litellm-api-key': prefix + '{file:' + path + '}' } } };
   mkdirSync(join(home, 'secrets'));
-  writeFileSync(join(home, 'opencode.json'), JSON.stringify({ mcp: { gitlab } }), { mode: 0o600 });
-  const fileKey = join(home, 'secrets/perry-mcp.key');
-  writeFileSync(fileKey, 'gateway-credential', { mode: 0o600 });
+  writeFileSync(join(home, 'opencode.json'), JSON.stringify({ mcp }), { mode: 0o600 });
+  const fileKey = join(home, path);
+  writeFileSync(fileKey, value, { mode: 0o600 });
+  return { target, fileKey, header: prefix + value };
+}
+
+it.each([
+  { server: 'April', tool: 'list_namespaces', input: {}, text: 'Product reports' },
+  { server: 'Figma', tool: 'figma_search', input: { query: 'billing' }, text: 'Billing screen' },
+  { server: 'blink_mcp', tool: 'list_spaces', input: {}, text: 'Help center' },
+  { server: 'confluence', tool: 'get_page', input: { page_id: '42' }, text: 'Onboarding guide' },
+  { server: 'it_knowledgebase', tool: 'search_docs', input: { query: 'VPN' }, text: 'VPN setup' },
+  { server: 'jira', tool: 'get_issue', input: { issue_key: 'DEMO-1' }, text: 'Fix invoice layout' },
+  { server: 'litellm', tool: 'sentry_list_projects', input: {}, text: 'checkout-api' },
+  { server: 'sentry', tool: 'list_projects', input: {}, text: 'billing-api' },
+  { server: 'sl', tool: 'find_service', input: { query: 'checkout' }, text: 'checkout-service' },
+  { server: 'stash', tool: 'list_pull_requests', input: { project: 'DEMO', repository: 'api' }, text: 'PR 7' },
+  { server: 'tochka_ui', tool: 'docs_list', input: {}, text: 'Button' },
+])('reads $server.$tool in chat and workflow after restart with its reviewed key', async ({ server, tool, input, text }) => {
+  const { target, fileKey, header } = await configureProxy(server, randomUUID(), server === 'litellm' ? 'bearer' : 'raw');
+  const name = server + '-' + tool;
+  const required = Object.keys(input);
+  const properties = Object.fromEntries(required.map(key => [key, { type: 'string' }]));
+  remote.mockImplementation(async (endpoint, key, call) => {
+    expect([endpoint, key]).toEqual([target, header]);
+    if (!call) return [{ name, inputSchema: { type: 'object', properties, required } }];
+    return { content: [{ type: 'text', text }] };
+  });
+  expect((await approve()).tools).toEqual([tool]);
+  rmSync(fileKey);
+  const { workflow, step } = await restartWithWorkflow();
+  const alias = toolAlias(server.toLowerCase().replaceAll('_', '-'), tool);
+  for (const client of [connect(), workflow]) {
+    expect(await client.call(alias, input)).toMatchObject({ untrustedText: text, truncated: false });
+  }
+  db.runs.complete(step.id);
+  expect(calls()).toEqual([{ name, arguments: input }, { name, arguments: input }]);
+  expect(vi.mocked(mcpHeader).mock.calls.map(([, , , discover]) => discover)).toEqual([true, false, false]);
+});
+
+it('retries read-only GitLab calls in chat and workflow after restart without reimporting the LiteLLM key', async () => {
+  const { target, fileKey } = await configureProxy('gitlab', 'gateway-credential');
   const name = toolAlias('gitlab', 'list_merge_requests');
   const input = { limit: 1, state: 'all', scope: 'created_by_me' };
   const properties = { limit: { type: 'integer' }, state: { type: 'string' }, scope: { type: 'string' } };
