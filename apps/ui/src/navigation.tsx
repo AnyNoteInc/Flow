@@ -3,13 +3,14 @@ import { flushSync } from 'react-dom'
 import { Button, Field, NavigationLink } from '@flow/design-system'
 import { Search, Menu, Account, Science, X } from './icons'
 import { shortcutDefaults, type SettingsValues, type AuthStatus } from '@flow/shared'
-import { groups, inbox, inboxHistory, messages, routes, settings, type Route } from './routes'
+import { findRoutes, groups, inbox, sectionTabs, settings, type Route } from './routes'
 
-export function Sidebar({ route, collapsed = false, toggle, count }: {
+export function Sidebar({ route, collapsed = false, toggle, count, account, shortcuts }: {
   route: Route; collapsed?: boolean; toggle?: () => void; count?: number
+  account?: AuthStatus; shortcuts?: SettingsValues['shortcuts']
 }) {
   const rail = useRef<HTMLElement>(null)
-  const selected = route === messages || route === inboxHistory ? inbox : route
+  const selected = route.parent ?? route
   useEffect(() => {
     const active = rail.current?.querySelector<HTMLAnchorElement>('[aria-current="page"]')
     if (rail.current?.contains(document.activeElement)) active?.focus()
@@ -38,26 +39,44 @@ export function Sidebar({ route, collapsed = false, toggle, count }: {
         </svg>
         <span>Поток</span>
       </div>
+      <QuickJump shortcuts={shortcuts} />
       <div className="rail-items" id="destinations">
         {groups.map(group => (
-          <div className="rail-group" key={group[0].id}>{group.map(link)}</div>
+          <div className="rail-group" key={group[0]!.id}>{group.map(link)}</div>
         ))}
       </div>
       <div className="rail-footer">
         {link(settings)}
+        <CodexState account={account} />
       </div>
     </nav>
   )
 }
 
-export function QuickJump({ account, shortcuts = shortcutDefaults }: { account?: AuthStatus; shortcuts?: SettingsValues['shortcuts'] }) {
+function CodexState({ account }: { account?: AuthStatus }) {
   const replay = account?.mode === 'replay'
-  const connection = !window.flow ? 'Предпросмотр' : !account ? 'Проверка Codex' :
+  const text = !window.flow ? 'Предпросмотр' : !account ? 'Проверка Codex' :
     replay ? 'Тестовый режим' : !account.available ? 'Войти в Codex' :
     account.mode === 'smoke' ? 'Разовый сеанс' : 'Codex подключён'
+  return <a href="#/extensions/connections" className="profile" data-mode={account?.mode} aria-label={text}
+    title="Состояние Codex и вход">
+    {replay ? <Science size={20} /> : <Account size={20} />}<span className="flow-nav-label">{text}</span>
+  </a>
+}
+
+/** Tabs of a section, as links: each has its own address. */
+export function SectionTabs({ route }: { route: Route }) {
+  const section = route.parent ?? route
+  const tabs = sectionTabs.get(section)
+  return tabs && <nav className="section-tabs" aria-label={'Раздел «' + section.label + '»'}>
+    {tabs.map(tab => <a key={tab.route.id} href={'#/' + tab.route.id} aria-current={tab.route === route ? 'page' : undefined}>{tab.label}</a>)}
+  </nav>
+}
+
+export function QuickJump({ shortcuts = shortcutDefaults }: { shortcuts?: SettingsValues['shortcuts'] }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [query, setQuery] = useState('')
-  const matches = routes.filter(route => route.label.toLowerCase().includes(query.trim().toLowerCase()))
+  const matches = findRoutes(query)
 
   const openSearch = useCallback(() => {
     const search = dialog.current
@@ -87,20 +106,19 @@ export function QuickJump({ account, shortcuts = shortcutDefaults }: { account?:
   }, [openSearch, shortcuts])
 
   return (
-    <header className="toolbar">
+    <>
       <button
         className="quick-jump"
         aria-haspopup="dialog"
+        aria-label="Быстрый переход"
         aria-keyshortcuts={'Control+' + shortcuts.jump + ' Meta+' + shortcuts.jump}
+        title="Быстрый переход"
         onClick={openSearch}
       >
-        <Search size={24} aria-hidden="true" />
-        Быстрый переход
+        <Search size={20} aria-hidden="true" />
+        <span className="flow-nav-label">Быстрый переход</span>
         <kbd>{navigator.platform.startsWith('Mac') ? '⌘' + shortcuts.jump : 'Ctrl ' + shortcuts.jump}</kbd>
       </button>
-      <a href="#/connections" className="profile" data-mode={account?.mode} title="Состояние Codex и вход">
-        {replay ? <Science size={20} /> : <Account />} {connection}
-      </a>
       <dialog ref={dialog} aria-label="Быстрый переход">
         <div className="quick-search">
           <Field
@@ -126,12 +144,12 @@ export function QuickJump({ account, shortcuts = shortcutDefaults }: { account?:
           {matches.map(item => (
             <a href={`#/${item.id}`} key={item.id} onClick={() => dialog.current?.close()}>
               <item.icon size={18} aria-hidden="true" />
-              {item.label}
+              {item.label}{item.parent && <small>{item.parent.label}</small>}
             </a>
           ))}
           {!matches.length && <p role="status">Такого раздела нет</p>}
         </div>
       </dialog>
-    </header>
+    </>
   )
 }

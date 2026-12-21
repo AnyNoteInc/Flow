@@ -14,7 +14,7 @@ it('keeps navigation available without a desktop bridge', () => {
   try {
     const html = renderToStaticMarkup(<ConfigPanel summary />)
     expect(html).toContain('настольном приложении')
-    expect(html).toContain('href="#/connections"')
+    expect(html).toContain('href="#/extensions/connections"')
     expect(renderToStaticMarkup(<ConfigPanel />)).not.toContain('Открыть папку')
   } finally {
     vi.unstubAllGlobals()

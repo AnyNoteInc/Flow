@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { choose } from './support/select.mjs';
+import { openTab } from './support/navigate.mjs';
 
 test('a schedule appears only after approval, pauses across restarts and disappears on deactivation', { timeout: 165_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-schedule-'));
@@ -23,7 +24,7 @@ test('a schedule appears only after approval, pauses across restarts and disappe
     await start();
     await button('Создать сводку').click();
     await button('Протестировать').waitFor();
-    await link('Расписание').click();
+    await openTab(page, 'Процессы', 'Расписание');
     await button('Настроить расписание').click();
     await page.getByLabel('Выражение cron').fill('0* 9 * * *');
     await page.getByText(/Нет подходящих дат/).waitFor();
@@ -42,7 +43,7 @@ test('a schedule appears only after approval, pauses across restarts and disappe
     assert.deepEqual(await plans(), []);
     await button('Опубликовать').click();
     await page.getByText(/Решение принято/).waitFor();
-    await link('Расписание').click();
+    await openTab(page, 'Процессы', 'Расписание');
     await button('Неделя').click();
     await page.locator('.timeline svg line').first().waitFor({ state: 'attached' });
     const [current] = await plans();
@@ -59,7 +60,7 @@ test('a schedule appears only after approval, pauses across restarts and disappe
     await app.close();
     app = undefined;
     await start();
-    await link('Расписание').click();
+    await openTab(page, 'Процессы', 'Расписание');
     await button('Возобновить').waitFor();
     assert.equal((await plans())[0].enabled, false);
     await button('Возобновить').click();

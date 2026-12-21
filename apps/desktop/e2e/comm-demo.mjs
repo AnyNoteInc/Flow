@@ -4,6 +4,7 @@ import { prepareMessage } from './support/comm-workflow.mjs';
 import { waiting } from './support/comm-wait.mjs';
 import { until } from './support/workflow.mjs';
 import { choose, chosen } from './support/select.mjs';
+import { openTab } from './support/navigate.mjs';
 
 // Exercise the documented path through the controls. Read the public API only
 // for assertions, so a broken button cannot pass by way of a direct IPC call.
@@ -13,7 +14,7 @@ testComm('the guided inbox example runs from a new letter, asks before sending a
     const { page } = app;
     const button = name => page.getByRole('button', { name, exact: true });
     const link = name => page.getByRole('link', { name, exact: true });
-    await link('Подключения').click();
+    await openTab(page, 'Расширения', 'Подключения');
     const mail = page.getByRole('region', { name: 'Почта', exact: true });
     await mail.getByRole('button', { name: 'Подключить без загрузки' }).click();
     await mail.getByText('Сообщения ещё не загружены').waitFor();

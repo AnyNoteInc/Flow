@@ -34,7 +34,7 @@ export function CodexAccount({ account, failed, working, run }: AccountControl) 
             {account.memoryAccess === 'ready' && <a href="#/memory">Настройки памяти</a>}
           </div>}
           <div className="account-actions">
-            {connected && <a href="#/chat"><MessageSquare size={16} aria-hidden />Открыть чат</a>}
+            {connected && <a href="#/overview"><MessageSquare size={16} aria-hidden />Открыть чат</a>}
             {connected || pending ? (
               <Button disabled={working} onClick={() => void run('logout')}>{pending ? 'Отменить вход' : 'Выйти'}</Button>
             ) : account?.online ? (

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { testComm } from './support/comm.mjs';
 import { until } from './support/workflow.mjs';
+import { openTab } from './support/navigate.mjs';
 
 testComm('the three screens share the channel grant and stale versions stay revoked', {timeout:70000},
   async ({open})=>{
@@ -13,7 +14,7 @@ testComm('the three screens share the channel grant and stale versions stay revo
       await go('Настройки');
       await page.getByRole('navigation',{name:'Группы настроек'}).getByRole('button',{name:'Подключения'}).click();
     };
-    await go('Подключения');
+    await openTab(page, 'Расширения', 'Подключения');
     await account.getByText('Отключено',{exact:true}).waitFor();
     await action('Подключить Mattermost').click();
     const original = await until(page,async s=>(await window.flow.comms.list(s)).rows.find(row=>row.status==='draft'),session);
@@ -30,7 +31,7 @@ testComm('the three screens share the channel grant and stale versions stay revo
     await go('Входящие');
     await go('Сообщения');
     await page.getByText(/Доступно только чтение/).waitFor();
-    await go('Подключения');
+    await openTab(page, 'Расширения', 'Подключения');
     await action('Отключить').click();
     await account.getByText('Отключено',{exact:true}).waitFor();
     assert.equal((await list()).counts.mattermost,0);

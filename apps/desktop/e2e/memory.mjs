@@ -48,7 +48,7 @@ test('updates the isolated Codex profile, keeps memory per chat and guards reset
     }
     assert.match(await readFile(skill, 'utf8'), /Test\./);
     assert.match(await readFile(join(codex, 'AGENTS.md'), 'utf8'), /Инструкции для проверки/);
-    await page.getByRole('link', { name: 'Чат', exact: true }).click();
+    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
     const toggle = page.getByRole('switch', { name: 'Память этого чата' });
     await page.locator('[aria-label="Память этого чата"]:enabled').waitFor();
     assert.equal(await toggle.isChecked(), true);
@@ -98,7 +98,7 @@ test('a recorded preference crosses personal threads only, with a confirmed rese
       const { threadId, generation } = await window.flow.chat.state('main');
       return window.flow.chat.history({ threadId, generation });
     });
-    await page.getByRole('link', { name: 'Чат', exact: true }).click();
+    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
     await learn();
     await next();
     await check(true);

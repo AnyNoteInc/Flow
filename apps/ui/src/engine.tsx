@@ -99,8 +99,10 @@ function useHistory(requested?: string) {
     listFailed, detailFailed: !!current && current === detailFailed, retry: () => setAttempt(n => n + 1) }
 }
 
-interface ProcessProps { conversations:CommData;replay: boolean; live?: boolean; selected?: string; log?: boolean; step?: string }
-export function Processes({ conversations,replay, live = false, selected, log, step: target }: ProcessProps) {
+interface ProcessProps { conversations:CommData;replay: boolean; live?: boolean; selected?: string; log?: boolean; step?: string
+  /** Only the list of runs and the chosen one, without the shelf of processes. */
+  history?: boolean }
+export function Processes({ conversations,replay, live = false, selected, log, step: target, history = false }: ProcessProps) {
   const engine = useEngine()
   const { list, current, select, detail, listFailed, detailFailed, retry } = useHistory(selected)
   const [pending, setPending] = useState(false)
@@ -112,7 +114,10 @@ export function Processes({ conversations,replay, live = false, selected, log, s
     setError(false)
     try {
       if (cancel) await window.flow.runs.control({ kind: 'cancel', runId: cancel.id, revision: cancel.controlRevision })
-      else select((await window.flow.runs.start({ workflowId: 'engine-check' })).runId)
+      else {
+        await window.flow.runs.start({ workflowId: 'engine-check' })
+        window.location.hash = '#/processes/runs'
+      }
     } catch { setError(true) } finally { setPending(false) }
   }
   const focused = !!selected
@@ -129,11 +134,11 @@ export function Processes({ conversations,replay, live = false, selected, log, s
   }
   return <>
     {focused ? <div className="run-path">
-      <a href="#/processes">Все прогоны</a><ArrowRight size={17} />
+      <a href="#/processes/runs">Все прогоны</a><ArrowRight size={17} />
       <span>{detail?.version ? detail.workflowId + ' · Версия ' + detail.version.revision :
         detail?.workflowId === 'sentry-fix' ? 'Разбор ошибок' : 'Проверка движка'}</span>
       {detail?.event.issue && <Chip>{detail.event.issue.shortId}</Chip>}
-    </div> : <>
+    </div> : !history && <>
       {(replay || live) && <WorkflowShelf live={live} />}
       {replay && <Sample full />}
       <div className="process-overview">
@@ -149,15 +154,15 @@ export function Processes({ conversations,replay, live = false, selected, log, s
       </Card>
       <EnginePanel {...engine} />
     </div></>}
-    {(listFailed || detailFailed) && <div className="process-error" role="alert">
+    {(focused || history) && (listFailed || detailFailed) && <div className="process-error" role="alert">
       {listFailed && <p>Не удалось прочитать историю прогонов.</p>}
       {detailFailed && <p>Не удалось загрузить выбранный прогон.</p>}
       <Button onClick={retry}>Повторить</Button>
     </div>}
     {error && <p className="process-error" role="alert">Не удалось изменить состояние прогона. Проверьте подключение движка.</p>}
-    <div className="process-workspace" data-focused={focused} data-journal={journal && !screen}>
+    {(focused || history) && <div className="process-workspace" data-focused={focused} data-journal={journal && !screen}>
       {!focused && <Card className="run-list">
-        <h2>Прогоны</h2>
+        <h2>История прогонов</h2>
         {!list.length && <p>История появится после первого запуска.</p>}
         {list.map(run => <button key={run.id} aria-pressed={run.id === current} onClick={() => selectRun(run)}>
           <span>{run.event.issue && run.event.issue.shortId + ' · '}{run.event.title}</span>
@@ -205,7 +210,7 @@ export function Processes({ conversations,replay, live = false, selected, log, s
         {!focused && <p>Здесь будут видны шаги, время выполнения и результат.</p>}
       </Card>}
       {screen && detail && detail.workflowId === 'sentry-fix' && <AgentScreen run={detail} key={detail.id} />}
-    </div>
+    </div>}
   </>
 }
 

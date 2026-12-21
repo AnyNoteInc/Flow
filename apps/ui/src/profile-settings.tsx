@@ -130,7 +130,7 @@ export function RoleSettings({ value, change, busy, system, account, instruction
         <small>{system?.simulated ? 'Тестовый профиль · Ответы берутся из записей.' :
           account?.available && account.method === 'chatgpt' ? 'Проверить разрешения можно в разделе Computer use.' :
             'Ограниченный режим · Управление компьютером недоступно.'}</small></span>
-      <a href="#/connections">Способ входа</a>
+      <a href="#/extensions/connections">Способ входа</a>
     </div>}
     <div className="preference-roles" role="group" aria-label="Роль">
       {agentRoles.map(item => <Button key={item} aria-pressed={item === role} variant={item === role ? 'tonal' : 'text'}

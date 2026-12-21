@@ -28,7 +28,7 @@ for (const [channel,author,prompt,who] of channels) {
       const {page}=app;
       page.setDefaultTimeout(8000);
       const row=await ready(app,channel,author);
-      await nav(page,'Чат');
+      await nav(page,'Обзор');
       await choose(page.getByLabel('Маршрут чата'), 'watch');
       await button(page,prompt).click();
       await button(page,'Отправить сообщение').click();
@@ -71,7 +71,7 @@ for (const [channel,author,prompt,who] of channels) {
       const {page}=app;
       page.setDefaultTimeout(6000);
       await ready(app,channel,author);
-      await nav(page,'Чат');await choose(page.getByLabel('Маршрут чата'), 'watch');
+      await nav(page,'Обзор');await choose(page.getByLabel('Маршрут чата'), 'watch');
       for(const [i,text] of [prompt,'Сообщай о каждом ответе от '+who,'Больше не жди ответа от '+who].entries()){
         await button(page,text).click();
         await button(page,'Отправить сообщение').click();

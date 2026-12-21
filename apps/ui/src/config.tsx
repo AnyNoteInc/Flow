@@ -119,7 +119,7 @@ export function ConfigPanel({ summary = false }: { summary?: boolean }) {
         <Report report={result} summary={summary} />
       )}
       {summary && (
-        <a href="#/connections">Открыть подключения <ArrowRight size={16} aria-hidden="true" /></a>
+        <a href="#/extensions/connections">Открыть подключения <ArrowRight size={16} aria-hidden="true" /></a>
       )}
     </Card>
   )

@@ -68,7 +68,7 @@ function Catalog({ generation, project }: { generation: number; project?: string
   function stage(item: Material) { void act(() => window.flow!.packages.draft({ generation, project, item })) }
   return <div className="repository-list">
     <p>Положите локальный набор в <code>packages/</code>. Подтверждение сохраняет его версию. Процессы появятся
-      как черновики, а серверы потребуют отдельного разрешения в <a href="#/connections">подключениях</a>.</p>
+      как черновики, а серверы потребуют отдельного разрешения в <a href="#/extensions/connections">подключениях</a>.</p>
     {error && <p role="alert">{error} <Button onClick={() => { fail(''); refresh(n => n + 1) }}>Обновить</Button></p>}
     {!data?.teams.length && <p className="preference-caption">Наборов пока нет.</p>}
     {data?.errors.map((issue, i) => <p key={i} role="alert"><code>{issue.path}</code> · {issue.message}</p>)}

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { launch as launchDesktop } from './support/launch.mjs';
+import { openTab } from './support/navigate.mjs';
 
 test('reports simulated Computer Use changes without restarting or changing OS grants', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-computer-'));
@@ -12,7 +13,7 @@ test('reports simulated Computer Use changes without restarting or changing OS g
     desktop = await launchDesktop(home);
     const page = await desktop.firstWindow();
     page.setDefaultTimeout(7000);
-    await page.getByRole('link', { name: 'Подключения', exact: true }).click();
+    await openTab(page, 'Расширения', 'Подключения');
     const status = await page.evaluate(() => window.flow.computerUse.status());
     assert.equal(status.simulated, true);
     await assert.rejects(page.evaluate(() => window.flow.computerUse.install({ path: 'other' })), /INVALID_REQUEST/);
@@ -23,9 +24,11 @@ test('reports simulated Computer Use changes without restarting or changing OS g
       await page.getByRole('button', { name: 'Проверить установку на записи' }).click();
       await page.getByText(/Проверки Computer Use пройдены/).waitFor();
       assert.equal((await page.evaluate(() => window.flow.computerUse.status())).mcpReady, true);
-      await page.getByRole('link', { name: 'Браузер', exact: true }).click();
+      // An address of the earlier menu still opens, now with the chat.
+      await page.evaluate(() => { location.hash = '#/browser'; });
+      await page.getByRole('heading', { name: 'Обзор', level: 1 }).waitFor();
+      await page.evaluate(() => { location.hash = '#/connections'; });
       await page.getByText(/Проверки Computer Use пройдены/).waitFor();
-      await page.getByRole('link', { name: 'Настроить подключение Codex' }).click();
     } else {
       assert.equal(status.reason, 'unsupported');
       await page.getByText(/Платформа без Computer Use/).waitFor();

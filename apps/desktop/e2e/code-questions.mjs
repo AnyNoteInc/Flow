@@ -47,7 +47,7 @@ testProfiles('a read-only question resolves verified lines in its own revision a
         assert.match(result.messages[1].commit, /^[a-f0-9]{40}$/);
         return result;
       };
-      await page.getByRole('link', { name: 'Чат', exact: true }).click();
+      await page.getByRole('link', { name: 'Обзор', exact: true }).click();
       await choose(page.getByRole('combobox', { name: 'Маршрут чата' }), 'question');
       const catalog = await ask('catalog-api');
       await button('src/RefundService.ts · строка 4').click();

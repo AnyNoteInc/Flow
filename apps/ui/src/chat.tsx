@@ -67,7 +67,7 @@ export function Chat({ account }: AccountControl) {
     <h2>Чат с Codex</h2>
     <p>{!api ? 'Чат доступен в настольном приложении.' : !account ? 'Проверяем подключение…' :
       account.pending ? 'Завершите вход в браузере.' : 'Чтобы начать разговор, подключите Codex.'}</p>
-    <a href="#/connections">Перейти к подключениям</a>
+    <a href="#/extensions/connections">Перейти к подключениям</a>
   </Card>
 
   if (!state) return <Card><p role={loadFailed ? 'alert' : 'status'}>{loadFailed

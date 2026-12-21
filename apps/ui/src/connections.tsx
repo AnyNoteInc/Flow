@@ -1,16 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Accessibility, AlertCircle, ArrowUpRight, CheckCircle2, CircleDashed, Download, Monitor,
-  MonitorCheck, Plug, Puzzle, RefreshCw, ShieldCheck, type MaterialIcon } from './icons'
+  Plug, Puzzle, RefreshCw, type MaterialIcon } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
 import type { ComputerUseStatus } from '@flow/shared'
 import type { CommData } from './comm-data'
 import { ChannelSettings } from './comm-controls'
 import { CodexAccount } from './codex-account'
 import type { AccountControl } from './account'
-import { ProfileEditor } from './profile-editor'
-import { TeamSettings } from './team-settings'
-import { McpServers } from './mcp-servers'
-import { ConfigPanel } from './config'
+import { CompanyConnections } from './company-connections'
 import './connections.css'
 
 type Reason = ComputerUseStatus['reason']
@@ -157,35 +154,13 @@ function Computer({ account }: AccountControl) {
   )
 }
 
-export function Connections({ channels,...props }: AccountControl & { channels?: CommData }) {
-  const [open, show] = useState(false)
-  const [agents, expand] = useState(false)
+export function Connections({ channels, ...props }: AccountControl & { channels?: CommData }) {
   return <>
     <div className="connection-grid">
       <CodexAccount {...props} />
       <Computer {...props} />
     </div>
+    <Card className="preferences-form"><CompanyConnections /></Card>
     {(props.account?.mode === 'replay' || props.account?.mode === 'live') && <ChannelSettings data={channels}/>}
-    <McpServers />
-    <details className="preference-note" onToggle={event => show(event.currentTarget.open)}>
-      <summary>Наборы команды</summary>
-      {open && <TeamSettings />}
-    </details>
-    <details className="preference-note" onToggle={event => expand(event.currentTarget.open)}>
-      <summary>Профили и скиллы</summary>
-      {agents && <ProfileEditor />}
-    </details>
-    <ConfigPanel />
-  </>
-}
-
-export function BrowserReadiness(props: AccountControl) {
-  return <>
-    <Card className="config browser-access">
-      <header><h2><MonitorCheck size={21} aria-hidden />Браузер агента</h2><Chip>Нет активных задач</Chip></header>
-      <p>Здесь появится отдельное окно для веб-задач. Ваш личный браузер и его вкладки не используются.</p>
-      <a href="#/connections"><ShieldCheck size={16} aria-hidden />Настроить подключение Codex</a>
-    </Card>
-    <Computer {...props} />
   </>
 }

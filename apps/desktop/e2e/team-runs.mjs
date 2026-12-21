@@ -6,7 +6,7 @@ import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { run, teamCore } from './support/team-core.mjs';
 
-test('the overview shows a server run and its slots apart from an empty local queue, and activity counts it',
+test('the runs tab shows a server run and its slots apart from an empty local queue, and activity counts it',
   { timeout: 120_000 }, async () => {
     const root = await realpath(tmpdir());
     const home = await mkdtemp(join(root, 'flow-teamruns-'));
@@ -31,7 +31,7 @@ test('the overview shows a server run and its slots apart from an empty local qu
       core.store.claimStep(runId, 'summary');
       core.store.finishStep(runId, 'summary', 'done', 'Две ошибки повторяют сбой оплаты.', 'stand-agent');
 
-      await page.evaluate(() => { location.hash = '#/overview'; });
+      await page.evaluate(() => { location.hash = '#/processes/runs'; });
       const local = page.getByRole('region', { name: 'В работе', exact: true });
       await local.getByText('Нет активных прогонов').waitFor();
       const board = page.getByRole('region', { name: 'Сервер команды', exact: true });

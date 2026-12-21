@@ -21,7 +21,7 @@ testProfiles('a reviewed MCP source is visible to new threads only and consent i
     page = await app.firstWindow();
     page.setDefaultTimeout(12_000);
     await until(page, async () => !!(await window.flow.chat.state('main')).route);
-    await page.evaluate(() => { location.hash = '#/connections'; });
+    await page.evaluate(() => { location.hash = '#/extensions/mcp'; });
   };
   const card = () => page.getByRole('article', { name: 'Сервер docs' });
   const accept = () => card().getByRole('button', { name: 'Подтвердить версию' });
@@ -58,7 +58,7 @@ testProfiles('a reviewed MCP source is visible to new threads only and consent i
     await revoke().waitFor();
     await blocked();
     await start();
-    await page.getByRole('link', { name: 'Чат', exact: true }).click();
+    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
     await page.getByRole('button', { name: find, exact: true }).click();
     await page.getByRole('button', { name: 'Отправить сообщение' }).click();
     await page.getByText(/Исправление на проверке/).waitFor();

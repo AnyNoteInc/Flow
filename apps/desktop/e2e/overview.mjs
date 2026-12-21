@@ -6,6 +6,7 @@ import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { prepareSummary, until } from './support/workflow.mjs';
 import { choose, chosen } from './support/select.mjs';
+import { openTab } from './support/navigate.mjs';
 
 test('live overview pauses admissions, checks operator revisions and tracks two slots, decisions and cancellation', {
   timeout: 164_000,
@@ -31,7 +32,7 @@ test('live overview pauses admissions, checks operator revisions and tracks two 
     await page.getByRole('button', { name: 'Принять', exact: true }).first().waitFor({ timeout: 70_000 });
     const target = await prepareSummary(page);
     await page.evaluate(() => window.flow.settings.set('codex', { slots: 2 }));
-    await nav('Обзор');
+    await openTab(page, 'Процессы', 'Прогоны');
     await press('Приостановить очередь');
     await page.locator('.queue-paused').waitFor();
     const initial = await summary();
@@ -65,7 +66,7 @@ test('live overview pauses admissions, checks operator revisions and tracks two 
     assert.equal(await queue().count(), 0);
     await choose(page.getByLabel('Фильтр по процессу'), '');
     await nav('Входящие');
-    await nav('Обзор');
+    await openTab(page, 'Процессы', 'Прогоны');
     await queue().nth(2).waitFor();
     assert.equal(await queue().count(), 3);
     assert.equal(await chosen(tile(ids[0]).getByLabel('Приоритет')), '9');
@@ -88,7 +89,7 @@ test('live overview pauses admissions, checks operator revisions and tracks two 
     assert.equal(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth), true);
     await tile(issue.id).getByRole('link', { name: 'К решению' }).click();
     await press('Отклонить');
-    await nav('Обзор');
+    await openTab(page, 'Процессы', 'Прогоны');
     await until(page, async () => (await window.flow.runs.overview()).totals.waiting === 0);
     await page.locator('.queue-lanes [data-status=waiting]').waitFor({ state: 'detached' });
     await press('Приостановить очередь');
@@ -107,7 +108,7 @@ test('live overview pauses admissions, checks operator revisions and tracks two 
     await app.close();
     app = undefined;
     await open(false);
-    await nav('Обзор');
+    await openTab(page, 'Процессы', 'Прогоны');
     await page.locator('.queue-paused').waitFor();
     await tile(check.runId).waitFor();
     assert.equal(await queue().count(), 1);

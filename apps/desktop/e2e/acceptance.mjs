@@ -7,6 +7,7 @@ import { launch } from './support/launch.mjs';
 import { copyStageOne } from './support/stage-one.mjs';
 import { until } from './support/workflow.mjs';
 import { choose } from './support/select.mjs';
+import { openTab } from './support/navigate.mjs';
 
 // Limit the simulated wake-up to a single, synchronous clock sample in
 // this disposable Electron process. Do not change macOS or the renderer.
@@ -60,7 +61,7 @@ async function prepareAccount(page, migrated) {
   await press('Codex и модели');
   await choose(page.getByRole('combobox', { name: 'Число слотов' }), '2');
   await until(page, async () => (await window.flow.engine.status()).slots === 2);
-  await page.getByRole('link', { name: 'Чат', exact: true }).click();
+  await page.getByRole('link', { name: 'Обзор', exact: true }).click();
   async function ask(prompt, answer) {
     await press(prompt);
     await press('Отправить сообщение');
@@ -226,9 +227,9 @@ for (const migrated of [false, true]) test('local acceptance on ' + (migrated ? 
     const due = new Date(plan.nextAt);
     assert.match(due.toISOString(), /T06:00:00\.000Z$/);
     assert.ok(due.getUTCDay() >= 1 && due.getUTCDay() <= 5);
-    await link('Обзор').first().click();
+    await openTab(page, 'Процессы', 'Прогоны');
     const runId = await verifyParallelWake(app, page, plan);
-    await link('Расписание').first().click();
+    await openTab(page, 'Процессы', 'Расписание');
     await link('Открыть схему · Версия 3').click();
     await button('Версии').click();
     await page.locator('.workflow-versions button').filter({ hasText: /Версия 1 ·/ }).click();

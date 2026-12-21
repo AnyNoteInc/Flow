@@ -148,7 +148,7 @@ function Board({ data, send, busy }: { data: QueueOverview; send: Send; busy: bo
       {(expanded || more) && <Button variant="text" onClick={() => expand(!expanded)}>
         {expanded ? 'Свернуть' : 'Показать остальные'}</Button>}
       {truncated && <p>Показаны первые 100 запросов в очереди и последние результаты. Счётчики выше учитывают все прогоны.</p>}
-      {closed.length > 0 && <p>Отменены · {closed.length} <a href="#/processes">История прогонов</a></p>}
+      {closed.length > 0 && <p>Отменены · {closed.length}</p>}
     </Card>
     <div className="queue-bottom">
       <Timeline data={data} runs={runs} />

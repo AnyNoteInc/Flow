@@ -44,7 +44,7 @@ export function Watches({ data, selected, conversations, live = false }: { live?
   }
   if (data.failed) return <Card><p role="alert">Не удалось загрузить наблюдения.</p><Button onClick={data.retry}>Повторить</Button></Card>
   if (!ready) return <p role="status">Загружаем наблюдения…</p>
-  if (generation === undefined) return <Card>{live ? 'Войдите в Codex, чтобы наблюдать за задачами и MR.' : 'Наблюдения доступны в тестовом профиле.'} <a href="#/connections">Подключения</a></Card>
+  if (generation === undefined) return <Card>{live ? 'Войдите в Codex, чтобы наблюдать за задачами и MR.' : 'Наблюдения доступны в тестовом профиле.'} <a href="#/extensions/connections">Подключения</a></Card>
   return <section className="watches">
     <header className="watch-toolbar">
       <div>

@@ -18,7 +18,7 @@ test('read-only references, private archives, chat-trigger admission and durable
     const target = await prepareSummary(page, { trigger: { kind: 'chat' } });
     const button = name => page.getByRole('button', { name, exact: true });
     const select = () => page.getByRole('combobox', { name: 'Маршрут чата' });
-    const open = () => page.getByRole('link', { name: 'Чат', exact: true }).click();
+    const open = () => page.getByRole('link', { name: 'Обзор', exact: true }).click();
     const state = () => page.evaluate(() => window.flow.chat.state('main'));
     const history = () => page.evaluate(async () => {
       const { threadId, generation } = await window.flow.chat.state('main');
