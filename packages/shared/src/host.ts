@@ -124,7 +124,8 @@ export type ExchangePreview = z.infer<typeof exchangePreview>;
 export const readExchangeMessage = z.object({
   id: z.string().min(1).max(2048), unread: z.literal(false), received: z.iso.datetime({ offset: true }),
   from: z.string().max(120), subject: z.string().max(200), untrusted_preview: z.string().max(2048),
-});
+}).refine(row => !credentialLiteral(row.untrusted_preview) &&
+  safePreview({ sender: row.from, subject: row.subject, preview: row.untrusted_preview }));
 // Only the core selects the interval and reads Exchange. A batch replaces the UI
 // lookup and grants no tools. The private utility port is not exposed via preload.
 export const computerMailTask = z.strictObject({

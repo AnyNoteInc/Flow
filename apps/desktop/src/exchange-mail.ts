@@ -31,8 +31,12 @@ export function readPreviews(found: { messages: unknown[]; partial: boolean }, w
       complete = false;
       continue;
     }
+    // Drop whole standalone web addresses locally, after checking the original
+    // for credentials. Reject link-only mail and revalidate the remaining text.
+    const preview = clean(text.replace(/(?:^|\s)https?:\/\/\S+/giu, ' '));
+    if (!/[\p{L}\p{N}]/u.test(preview)) { complete = false; continue; }
     const item = exchangePreview.safeParse({
-      date: moscow(time).slice(0, 16).replace('T', ' '), sender: clean(from), subject: clean(subject), preview: clean(text),
+      date: moscow(time).slice(0, 16).replace('T', ' '), sender: clean(from), subject: clean(subject), preview,
     });
     if (!item.success || sensitive(JSON.stringify(item.data))) { complete = false; continue; }
     seen.add(id);

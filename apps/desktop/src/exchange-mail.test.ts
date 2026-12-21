@@ -28,8 +28,20 @@ it.each([{ unread: true }, { unread: undefined }, { received: '2026-12-20T09:00:
   { untrusted_preview: 'нет маркеров' }, { untrusted_preview: wrap(wrap('скрыто')) },
   { untrusted_preview: wrap('защищённое значение') }, { subject: 'Пароль для доступа' },
   { subject: 'Подтвердите аккаунт', untrusted_preview: wrap('Введите 123456 в приложении') },
+  { subject: 'Verify your email', untrusted_preview: wrap('Open https://example.test/123456') },
+  { untrusted_preview: wrap('Ссылка https://example.test/?access_token=example') },
+  { untrusted_preview: wrap('Значение https://example.test/защищённое') },
+  { untrusted_preview: wrap('См. [страница](https://example.test/)') },
   { untrusted_preview: wrap('https://example.test/') }])('discards ambiguous or unsafe previews %j', change => {
   expect(select([{ ...row, ...change }])).toEqual({ complete: false, items: [] });
+});
+
+it('keeps safe text around web links without passing the addresses or their paths to Codex', () => {
+  const found = select([{ ...row, untrusted_preview: wrap(
+    'Встреча в среду.\nЗапись https://example.test/recording?view=1\nТаблица во вложении. HTTPS://example.test/docs') }]);
+  expect(found.complete).toBe(true);
+  expect(found.items[0]?.preview).toBe('Встреча в среду. Запись Таблица во вложении.');
+  expect(JSON.stringify(found)).not.toContain('example.test/');
 });
 
 it('also rejects split login codes at the last private model input check', () => {
