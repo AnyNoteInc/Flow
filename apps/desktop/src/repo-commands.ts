@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import type { Redactor } from '@flow/logging';
-import { knownRunner } from '@flow/shared';
+import { knownRunner, testVerdict } from '@flow/shared';
 
 export interface CommandResult { ok: boolean; code: number | null; output: string; seconds: number }
 const tail = 16_384;
@@ -66,7 +66,7 @@ export function sandboxed(codex: string, codexHome: string, cwd: string, program
 /** The test result as evidence for the reviewer and the Inbox: a verdict and the last lines of output. */
 export function testLines(command: string, result: CommandResult, redactor: Pick<Redactor, 'text'>) {
   const verdict = command + ' · ' + (result.ok ? 'пройдены за ' + result.seconds + ' с' :
-    result.code === null ? 'не завершились' : 'не пройдены, код ' + result.code);
+    result.code === null ? testVerdict.unfinished : testVerdict.failed + ', код ' + result.code);
   const lines = result.ok ? [] : redactor.text(result.output, tail).split('\n').map(line => line.trimEnd()).filter(Boolean).slice(-8);
   return [verdict, ...lines].map(line => line.slice(0, 240));
 }

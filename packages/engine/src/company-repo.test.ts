@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
-import type { RepositoryRecord } from '@flow/shared';
+import type { FileAction, RepositoryRecord } from '@flow/shared';
 import { companyCheckout, companyWorktree } from './company-repo.js';
 
 const openssl = (() => { try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
@@ -44,8 +44,6 @@ it('works in a worktree of its own and diffs every change against the fetched br
   writeFileSync(join(tree.path, 'extra.ts'), 'late\n');
   await expect(tree.verifyDiff(diff)).rejects.toThrow('diff');
   rmSync(join(tree.path, 'extra.ts'));
-  const revision = await tree.commit(diff, 'Fix the price');
-  expect(revision).toMatch(/^[0-9a-f]{40}$/);
   await tree.close();
   expect(existsSync(tree.path)).toBe(false);
 
@@ -55,6 +53,68 @@ it('works in a worktree of its own and diffs every change against the fetched br
   const next = await companyWorktree({ ...options, run: randomUUID() });
   expect(readFileSync(join(next.path, 'price.ts'), 'utf8')).toContain('price = 3');
   await next.close();
+});
+
+/** What GitLab's Commits API does with the files: one commit on a new branch from `start`. */
+function gitlabCommit(branch: string, start: string, actions: FileAction[]) {
+  const copy = join(home, 'gitlab-' + randomUUID());
+  git(home, 'clone', '-q', origin, copy);
+  git(copy, 'checkout', '-q', '-b', branch, start);
+  for (const action of actions) {
+    const path = join(copy, action.file_path);
+    if (action.action === 'delete') rmSync(path);
+    else if (action.action === 'chmod') chmodSync(path, action.execute_filemode ? 0o755 : 0o644);
+    else { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, Buffer.from(action.content, 'base64')); }
+  }
+  git(copy, 'add', '--all');
+  git(copy, 'commit', '-q', '-m', 'From the API');
+  git(copy, 'push', '-q', '-f', 'origin', branch);
+  return git(copy, 'rev-parse', 'HEAD').trim();
+}
+const company = () => ({ home, workspace: 'workspace' as const, item: item('https://gitlab.corp.example/shop/checkout.git'),
+  authorization: async () => '', transport: { file: origin } });
+
+it('turns the approved change into files for the API and confirms that GitLab holds exactly them', async () => {
+  writeFileSync(join(author, 'old.ts'), 'old\n');
+  writeFileSync(join(author, 'run.sh'), 'echo\n');
+  writeFileSync(join(author, 'logo.png'), Buffer.from([0, 255, 254, 10, 13]));
+  git(author, 'add', '.');
+  git(author, 'commit', '-q', '-m', 'More');
+  git(author, 'push', '-q', 'origin', 'main');
+  const tree = await companyWorktree({ ...company(), run: randomUUID() });
+  writeFileSync(join(tree.path, 'price.ts'), 'export const price = 2;\n');
+  writeFileSync(join(tree.path, 'logo.png'), Buffer.from([0, 128, 254, 10, 13]));
+  mkdirSync(join(tree.path, 'папка'));
+  writeFileSync(join(tree.path, 'папка', 'тест цены.ts'), 'test\n');
+  writeFileSync(join(tree.path, 'tool.sh'), 'echo tool\n');
+  chmodSync(join(tree.path, 'tool.sh'), 0o755);
+  chmodSync(join(tree.path, 'run.sh'), 0o755);
+  rmSync(join(tree.path, 'old.ts'));
+  const diff = await tree.diff();
+  const actions = await tree.actions();
+  expect(actions.map(({ action, file_path }) => action + ' ' + file_path).sort()).toEqual(['chmod run.sh', 'chmod tool.sh',
+    'create tool.sh', 'create папка/тест цены.ts', 'delete old.ts', 'update logo.png', 'update price.ts', 'update run.sh']);
+  // Someone merges their work meanwhile: the commit still stands on the base the person reviewed.
+  writeFileSync(join(author, 'price.ts'), 'export const price = 9;\n');
+  git(author, 'commit', '-q', '-am', 'Theirs');
+  git(author, 'push', '-q', 'origin', 'main');
+  const sha = gitlabCommit(tree.branch, tree.base, actions);
+  await tree.confirm(diff, sha);
+  await expect(tree.confirm(diff, 'f'.repeat(40))).rejects.toThrow('diff');
+  await expect(tree.confirm(diff, gitlabCommit(tree.branch, tree.base, actions.slice(1)))).rejects.toThrow('diff');
+  await expect(tree.confirm(diff, gitlabCommit(tree.branch, 'origin/main', actions))).rejects.toThrow('diff');
+  expect(git(join(home, 'workspace', 'repos', 'checkout'), 'for-each-ref', 'refs/flow').trim()).toBe('');
+  expect(statSync(join(tree.path, 'tool.sh')).mode & 0o111).toBeTruthy();
+  await tree.close();
+});
+
+it('refuses a change that files of the API cannot carry', async () => {
+  const tree = await companyWorktree({ ...company(), run: randomUUID() });
+  symlinkSync('/etc/hosts', join(tree.path, 'hosts'));
+  await expect(tree.actions()).rejects.toThrow('files');
+  rmSync(join(tree.path, 'hosts'));
+  await expect(tree.actions()).rejects.toThrow('files');
+  await tree.close();
 });
 
 it('refuses a checkout folder that belongs to another remote', async () => {

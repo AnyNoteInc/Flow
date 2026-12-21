@@ -5,23 +5,33 @@ import type { Delivery, MemoryProposal, RequestResult } from '@flow/shared'
 import { ArrowRight, GitBranch, MessagesSquare } from './icons'
 import './delivery.css'
 
-export function DeliveryResult({ result, runId, linked }: { result: Delivery; runId?: string; linked?: boolean }) {
+// `source` is the run itself; `runId` asks for a link to it.
+export function DeliveryResult({ result, source, runId, linked }: { result: Delivery; source: string; runId?: string; linked?: boolean }) {
   const { target, commit } = result
-  const branch = target.branch.slice(0, 'flow/payment-'.length + 8) + '…'
-  return <section className="delivery" aria-label="Результат тестового прогона">
+  const [failed, setFailed] = useState(false)
+  const company = result.mode === 'live'
+  const branch = target.branch.slice(0, target.branch.indexOf('-') + 9) + '…'
+  return <section className="delivery" aria-label={company ? 'Результат прогона' : 'Результат тестового прогона'}>
     <div className="delivery-title">
-      <h3><GitBranch size={22} />{result.stage === 'push' ? 'Тестовая ветка' : 'Тестовый MR !' + result.mr.iid}</h3>
+      <h3><GitBranch size={22} />{result.stage === 'push' ? company ? 'Ветка' : 'Тестовая ветка' : (company ? 'MR !' : 'Тестовый MR !') + result.mr.iid}</h3>
       <Chip>GitLab · {target.repository}</Chip>
     </div>
     <div className="delivery-ref">
       <span title={target.branch}>{branch}</span> <ArrowRight size={16} /> {target.base}
       <code title={commit}>{commit.slice(0, 8)}</code>
     </div>
+    {company && result.stage !== 'push' && <div>
+      <Button variant="tonal" onClick={() => {
+        setFailed(false)
+        window.flow?.runs.openMergeRequest(source).catch(() => setFailed(true))
+      }}>Открыть в GitLab</Button>
+      {failed && <p role="alert">Не удалось открыть MR. Проверьте подключение GitLab.</p>}
+    </div>}
     {result.stage === 'draft' && <>
-      <h4><MessagesSquare size={19} />Исходный черновик в Mattermost · #{target.channel}</h4>
+      <h4><MessagesSquare size={19} />{target.channel ? 'Исходный черновик в Mattermost · #' + target.channel : 'Черновик ответа'}</h4>
       <pre tabIndex={0} aria-label="Текст черновика">{result.text}</pre>
       <div className="delivery-meta">
-        <span>{runId && !linked ? 'Сообщение не отправлено' : 'Решение об отправке принимается отдельно в «Сообщениях»'}</span>
+        <span>{company ? 'Сообщение не отправлено. Текст можно скопировать' : runId && !linked ? 'Сообщение не отправлено' : 'Решение об отправке принимается отдельно в «Сообщениях»'}</span>
         {runId && <a href={'#/processes?run=' + runId}>Открыть прогон <ArrowRight size={16} /></a>}
       </div>
     </>}
@@ -57,7 +67,7 @@ export function Drafts({ memory = [], quiet, conversations }: { memory?: MemoryP
     <h3>Черновик MR · {'key' in proposal.scope && proposal.scope.key}</h3>
     <code>.flow/memory.md</code><p>+ {proposal.text}</p><Chip>Не отправлен</Chip>
   </article>)}{items.map(({ result, runId }) =>
-    <section key={runId}><DeliveryResult result={result} runId={runId} linked={!!conversations?.candidates?.find(c => c.runId === runId)?.conversation} />
+    <section key={runId}><DeliveryResult result={result} source={runId} runId={runId} linked={!!conversations?.candidates?.find(c => c.runId === runId)?.conversation} />
       {conversations && <PrepareReply runId={runId} data={conversations}/>}</section>)}</div>
 }
 

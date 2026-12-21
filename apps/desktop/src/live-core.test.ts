@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -9,17 +9,18 @@ import { openStorage, type Storage } from '@flow/db';
 import type { N8nApi } from '@flow/engine';
 import { normalizeChange, normalizeIssue } from '@flow/integrations';
 import { createRedactor, createSessionLogger } from '@flow/logging';
-import { reviewPayload, type RoutedEvent, type ServiceConnection, type SourceKind, type StepKind, type WorkflowTask } from '@flow/shared';
+import { reviewPayload, type CompanyCommit, type CompanyMergeRequest, type RoutedEvent, type ServiceConnection, type SourceKind, type StepKind, type WorkflowTask } from '@flow/shared';
+import { authorizeCompanyDelivery } from './company-delivery';
 import type * as CompanyFixModule from './company-fix';
-import type { CompanySources } from './company-sources';
+import { WriteRefused, type CompanySources } from './company-sources';
 import { processMemories } from './process-memory';
 import { createProcesses } from './processes';
 
 // S6-17.3e1: the core assembled as outside the test profile. Only the edges are replaced: Electron, n8n,
 // the Codex threads, the GitLab address (a local bare repository) and the repository's own commands.
-const edges = vi.hoisted(() => ({ origin: '' }));
+const edges = vi.hoisted(() => ({ origin: '', open: vi.fn(async () => {}) }));
 vi.mock('electron', () => ({
-  app: { isPackaged: false }, BrowserWindow: class {}, session: {},
+  app: { isPackaged: false }, BrowserWindow: class {}, session: {}, shell: { openExternal: edges.open },
   powerMonitor: { on: vi.fn(), off: vi.fn() }, powerSaveBlocker: { start: () => 1, stop: vi.fn(), isStarted: () => false },
 }));
 vi.mock('./company-fix', async original => {
@@ -44,6 +45,23 @@ let accept: (event: RoutedEvent) => string, online: (source: SourceKind, ready: 
 let logs: ReturnType<typeof createSessionLogger>, memories: ReturnType<typeof processMemories>;
 const executions = new Map<string, { workflowId: string; status: string }>();
 const develop = vi.fn();
+const mergeRequest = vi.fn();
+let tamper = false;
+/** What GitLab's Commits API does with an approved change: one commit on a new branch from `start`. */
+async function commit(input: CompanyCommit) {
+  const copy = join(folder, 'gitlab-' + randomUUID());
+  git(folder, 'clone', '-q', edges.origin, copy);
+  git(copy, 'checkout', '-q', '-b', input.branch, input.start);
+  for (const action of input.actions) {
+    if (action.action === 'chmod') chmodSync(join(copy, action.file_path), 0o755);
+    else if (action.action !== 'delete') writeFileSync(join(copy, action.file_path), Buffer.from(action.content, 'base64'));
+  }
+  if (tamper) writeFileSync(join(copy, 'extra.ts'), 'late\n');
+  git(copy, 'add', '--all');
+  git(copy, 'commit', '-q', '-m', input.message + '\n\nFlow-Delivery: ' + input.key);
+  git(copy, 'push', '-q', 'origin', input.branch);
+  return git(copy, 'rev-parse', 'HEAD').trim();
+}
 
 const api = {
   port: 4234, resume: vi.fn(async () => {}),
@@ -77,6 +95,10 @@ beforeEach(async () => {
   executions.clear();
   installed = 0;
   develop.mockReset();
+  edges.open.mockClear();
+  tamper = false;
+  mergeRequest.mockReset().mockImplementation(async (input: CompanyMergeRequest) =>
+    ({ iid: 18, title: input.title, url: 'https://git.corp.test/shop/checkout/-/merge_requests/18' }));
   signedIn = user;
   home = realpathSync(mkdtempSync(join(tmpdir(), 'flow-live-core-')));
   folder = realpathSync(mkdtempSync(join(tmpdir(), 'flow-live-git-')));
@@ -90,7 +112,7 @@ beforeEach(async () => {
   git(author, 'push', '-q', 'origin', 'main');
   // The folder tree is what the app itself creates, nothing more.
   config = createConfigService(home, vi.fn());
-  db = await openStorage(home, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
+  db = await openStorage(home, { mode: 'live', authorizeDelivery: authorizeCompanyDelivery, migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
   db.companyConnections.save(gitlab, null);
   db.companyConnections.save({ kind: 'sentry', name: 'sentry', origin: 'https://sentry.corp.test/', organization: 'acme',
     projects: ['checkout'], token: '${secret:company.sentry.token}' }, null);
@@ -98,7 +120,7 @@ beforeEach(async () => {
   logs = createSessionLogger(home, { redactor });
   const account = { owner: () => signedIn, sessionId: () => signedIn && 'session', checkWatch: quiet, communicationQuestion: quiet };
   memories = processMemories(home, db, account, redactor, logs, vi.fn());
-  const company = { start: (next: typeof accept, _validate: unknown, status: typeof online) => { accept = next; online = status; }, gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x' }),
+  const company = { start: (next: typeof accept, _validate: unknown, status: typeof online) => { accept = next; online = status; }, gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x', commit, mergeRequest }),
     polled: () => ['sentry'], enable: vi.fn(), disable: vi.fn(), interval: vi.fn() } as unknown as CompanySources;
   const agent = async (task: WorkflowTask) => {
     develop(task);
@@ -167,6 +189,83 @@ it('takes a company error through the developer, the reviewer and the approval c
   expect(await step(id, 'decision')).toMatchObject({ outcome: 'rejected' });
   expect(await step(id, 'cleanup')).toMatchObject({ outcome: 'next' });
   expect(existsSync(join(home, 'workspace', 'worktrees', id))).toBe(false);
+});
+
+/** A company error up to the card that waits for the person. */
+async function reviewed() {
+  repository();
+  rule();
+  accept(event);
+  const { id } = db.runs.list()[0]!;
+  for (const kind of ['checkout', 'develop', 'review', 'permission', 'verify', 'approval'] as const) await step(id, kind);
+  executions.get('1')!.status = 'waiting';
+  await vi.waitFor(() => expect(db.runs.get(id).status).toBe('waiting'), { timeout: 3000 });
+  const [card] = core.handlers['inbox.list']!({}) as { id: string; version: number; digest: string; content: { target: object } }[];
+  const approve = async () => {
+    await core.handlers['inbox.decide']!({ id: card!.id, version: card!.version, digest: card!.digest, decision: 'approve' });
+    await vi.waitFor(() => expect(api.resume).toHaveBeenCalled());
+    executions.get('1')!.status = 'running';
+    expect(await step(id, 'decision')).toMatchObject({ outcome: 'approved' });
+  };
+  return { id, card: card!, approve };
+}
+const delivered = (id: string) => core.handlers['runs.get']!(id) as { delivery?: { stage: string; commit: string; mr?: object; text?: string } };
+
+it('sends the approved change to GitLab, opens the merge request and prepares the reply', async () => {
+  const { id, card, approve } = await reviewed();
+  expect(card.content.target).toEqual({ repository: 'shop/checkout', branch: 'flow/fix-' + id, base: 'main' });
+  expect(git(edges.origin, 'branch', '--list', 'flow/*').trim()).toBe('');
+  await approve();
+  expect(await step(id, 'publish')).toMatchObject({ outcome: 'next' });
+  const sha = git(edges.origin, 'rev-parse', 'flow/fix-' + id).trim();
+  expect(git(edges.origin, 'show', sha + ':total.ts')).toContain('a + b, 0)');
+  expect(git(edges.origin, 'log', '-1', '--format=%B', sha)).toMatch(new RegExp('^Исправление CHECKOUT-7: TypeError: total is undefined\\n\\nFlow-Delivery: ' + id + ':[0-9a-f]{40}'));
+  expect(mergeRequest).toHaveBeenCalledTimes(1);
+  expect(mergeRequest.mock.calls[0]![0]).toMatchObject({ project: 'shop/checkout', branch: 'flow/fix-' + id, base: 'main', sha,
+    title: 'Исправление CHECKOUT-7: TypeError: total is undefined', description: expect.stringContaining('Сумма начиналась без нуля.') });
+  expect(await step(id, 'draft')).toMatchObject({ outcome: 'next' });
+  expect(await step(id, 'cleanup')).toMatchObject({ outcome: 'next' });
+  expect(delivered(id).delivery).toMatchObject({ stage: 'draft', commit: sha, mr: { iid: 18 },
+    text: expect.stringMatching(/^Исправили ошибку CHECKOUT-7[^]+merge_requests\/18$/) });
+  expect(core.handlers['inbox.drafts']!()).toHaveLength(1);
+  await core.handlers['runs.openMergeRequest']!(id);
+  expect(edges.open).toHaveBeenCalledWith('https://git.corp.test/shop/checkout/-/merge_requests/18');
+  signedIn = 'b'.repeat(64);
+  expect(core.handlers['inbox.drafts']!()).toEqual([]);
+});
+
+it('opens no merge request when GitLab holds other files than the approved ones', async () => {
+  const { id, approve } = await reviewed();
+  await approve();
+  tamper = true;
+  expect(await step(id, 'publish')).toMatchObject({ outcome: expect.stringContaining('refused') });
+  expect(mergeRequest).not.toHaveBeenCalled();
+  expect(delivered(id).delivery).toBeUndefined();
+  expect(db.runs.get(id).status).toBe('failed');
+});
+
+it('sends nothing without an approval, after a rejection of access and when GitLab refuses', async () => {
+  const { id, approve } = await reviewed();
+  expect(await step(id, 'publish')).toMatchObject({ outcome: expect.stringContaining('refused') });
+  expect(git(edges.origin, 'branch', '--list', 'flow/*').trim()).toBe('');
+  await approve();
+  mergeRequest.mockRejectedValue(new WriteRefused('permissions'));
+  expect(await step(id, 'publish')).toMatchObject({ outcome: expect.stringContaining('refused') });
+  expect(delivered(id).delivery).toMatchObject({ stage: 'push' });
+  expect(core.handlers['inbox.drafts']!()).toEqual([]);
+  await expect(core.handlers['runs.openMergeRequest']!(id)).rejects.toThrow('No merge request');
+});
+
+it.each([
+  ['went back into the perimeter', { perimeter: true }], ['got another default branch', { defaultBranch: 'release' }],
+])('sends nothing when the repository %s after the approval', async (_name, patch) => {
+  const { id, approve } = await reviewed();
+  await approve();
+  const saved = db.repos.list()[0]!;
+  const { revision, ...config } = saved;
+  db.repos.save({ ...config, ...patch }, revision, db.access.epoch());
+  expect(await step(id, 'publish')).toMatchObject({ outcome: expect.stringContaining('refused') });
+  expect(git(edges.origin, 'branch', '--list', 'flow/*').trim()).toBe('');
 });
 
 it('does not start a run for an error without a linked repository, and stops one whose code went back into the perimeter', async () => {

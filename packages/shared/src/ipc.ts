@@ -414,6 +414,8 @@ export const requests = {
   'runs.control': { args: z.tuple([queueControl]), result: done },
   'runs.list': { args: none, result: z.array(runSummary).max(100) },
   'runs.get': { args: z.tuple([runId]), result: runDetail },
+  /** The merge request of a run in the browser; the core takes the address from its own receipt (S6-17.4). */
+  'runs.openMergeRequest': { args: z.tuple([runId]), result: done },
   'runs.cancel': { args: z.tuple([runId]), result: done },
   'chat.targets': { args: none, result: z.array(chatRouteOption) },
   'chat.route': { args: z.tuple([chatIdentity.extend({ route: chatRoute })]), result: chatState },

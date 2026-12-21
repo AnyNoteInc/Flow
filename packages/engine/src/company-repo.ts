@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { repositoryBranch, repositoryRecord, runId, workspaceLocation, type RepositoryRecord, type WorkspaceLocation } from '@flow/shared';
+import { deliveryBranch, fileActions, gitRevision, repositoryBranch, repositoryRecord, runId, workspaceLocation, type FileAction, type RepositoryRecord, type WorkspaceLocation } from '@flow/shared';
 
 const run = promisify(execFile);
 
@@ -20,10 +20,11 @@ export interface CompanyRepoOptions {
   transport?: { file: string };
 }
 export class CompanyRepoError extends Error {
-  constructor(readonly reason: 'occupied' | 'remote' | 'git' | 'diff' | 'closed') { super(reason); }
+  constructor(readonly reason: 'occupied' | 'remote' | 'git' | 'diff' | 'files' | 'closed') { super(reason); }
 }
 
 const maxDiff = 262_144;
+const maxFile = 6 * 1024 * 1024;
 const present = async (path: string) => !!await lstat(path).catch(() => undefined);
 async function folder(path: string) {
   await mkdir(path, { recursive: true, mode: 0o700 });
@@ -41,7 +42,7 @@ function gitFor(options: CompanyRepoOptions, ca?: string) {
   const { item, transport } = options;
   const remote = new URL(transport ? 'file://' + transport.file : item.remote);
   const scope = transport ? undefined : remote.origin + '/';
-  return async function git(cwd: string, args: string[], network = false) {
+  async function output(cwd: string, args: string[], network: boolean, encoding: 'utf8' | 'base64', maxBuffer: number) {
     const config: Array<[string, string]> = [['credential.helper', ''], ['http.followRedirects', 'false']];
     if (network && scope) config.push(['http.' + scope + '.extraHeader', 'Authorization: ' + await options.authorization()]);
     if (network && ca) config.push(['http.sslCAInfo', ca]);
@@ -57,11 +58,15 @@ function gitFor(options: CompanyRepoOptions, ca?: string) {
       ...Object.fromEntries(config.flatMap(([key, value], i) => [['GIT_CONFIG_KEY_' + i, key], ['GIT_CONFIG_VALUE_' + i, value]])),
     };
     try {
-      const { stdout } = await run('git', ['-c', 'core.hooksPath=' + empty, '-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false',
-        '-c', 'submodule.recurse=false', ...args], { cwd, env, timeout: options.timeoutMs ?? 300_000, encoding: 'utf8', maxBuffer: maxDiff * 2, windowsHide: true });
-      return stdout;
+      const { stdout } = await run('git', ['-c', 'core.hooksPath=' + empty, '-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false', '-c', 'core.quotePath=false',
+        '-c', 'submodule.recurse=false', ...args], { cwd, env, timeout: options.timeoutMs ?? 300_000, encoding: 'buffer', maxBuffer, windowsHide: true });
+      return stdout.toString(encoding);
     } catch { throw new CompanyRepoError('git'); }
-  };
+  }
+  return Object.assign((cwd: string, args: string[], network = false) => output(cwd, args, network, 'utf8', maxDiff * 2), {
+    /** A stored file, byte for byte. */
+    blob: (cwd: string, id: string) => output(cwd, ['cat-file', 'blob', id], false, 'base64', maxFile),
+  });
 }
 
 const locks = new Map<string, Promise<unknown>>();
@@ -132,20 +137,50 @@ export async function companyWorktree(options: CompanyRepoOptions & { run: strin
     if (text.length > maxDiff) throw new CompanyRepoError('diff');
     return text;
   }
+  /**
+   * The staged change as the files of GitLab's Commits API (S6-17.4). Links, submodules and names git
+   * has to quote cannot travel this way, so such a change is refused before anyone reviews it.
+   */
+  async function actions(): Promise<FileAction[]> {
+    await diff();
+    const row = /^:([0-7]{6}) ([0-7]{6}) [0-9a-f]+ ([0-9a-f]+) ([AMDT])$/;
+    const fields = (await git(path, ['diff', '--cached', '--raw', '--no-renames', '--no-abbrev', '--no-ext-diff', '-z', base, '--'])).split('\0');
+    const list: FileAction[] = [];
+    for (let index = 0; index + 1 < fields.length; index += 2) {
+      const [, before, after, blob, status] = row.exec(fields[index]!) ?? [], name = fields[index + 1]!;
+      const plain = (mode?: string) => mode === '100644' || mode === '100755';
+      if (!status || (status !== 'A' && !plain(before)) || (status !== 'D' && !plain(after))) throw new CompanyRepoError('files');
+      if (status === 'D') { list.push({ action: 'delete', file_path: name }); continue; }
+      list.push({ action: status === 'A' ? 'create' : 'update', file_path: name, content: await git.blob(path, blob!), encoding: 'base64' });
+      if (after !== (status === 'A' ? '100644' : before)) list.push({ action: 'chmod', file_path: name, execute_filemode: after === '100755' });
+    }
+    const checked = fileActions.safeParse(list);
+    if (!checked.success) throw new CompanyRepoError('files');
+    return checked.data;
+  }
   return {
     path, branch, base,
-    diff,
+    diff, actions,
+    /**
+     * What GitLab made of the approved files: the commit of the branch must stand on the run's base and
+     * hold exactly the approved tree. Checked before a merge request is opened.
+     */
+    async confirm(approved: string, sha: string) {
+      if (!approved || await diff() !== approved) throw new CompanyRepoError('diff');
+      const url = options.transport ? 'file://' + options.transport.file : options.item.remote;
+      const local = 'refs/flow/delivered-' + id;
+      return serial(options.item.id, async () => {
+        try {
+          await git(repo, ['fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--', url,
+            '+refs/heads/' + deliveryBranch.parse(branch) + ':' + local], true);
+          const [commit, tree, ...parents] = (await git(repo, ['log', '-1', '--format=%H %T %P', local])).trim().split(' ');
+          if (commit !== gitRevision.parse(sha) || parents.length !== 1 || parents[0] !== base ||
+              tree !== (await git(path, ['write-tree'])).trim()) throw new CompanyRepoError('diff');
+        } finally { await git(repo, ['update-ref', '-d', local]).catch(() => {}); }
+      });
+    },
     async verifyDiff(expected: string) {
       if (!expected || await diff() !== expected) throw new CompanyRepoError('diff');
-    },
-    /** Commit exactly the approved diff. Pushing it is S6-17.4. */
-    async commit(approved: string, message: string) {
-      if (await diff() !== approved || !approved) throw new CompanyRepoError('diff');
-      await git(path, ['commit', '--quiet', '--no-gpg-sign', '--no-verify', '-m', message.slice(0, 500)]);
-      const revision = (await git(path, ['rev-parse', 'HEAD'])).trim();
-      if ((await git(path, ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--binary', base, revision, '--'])) !== approved)
-        throw new CompanyRepoError('diff');
-      return revision;
     },
     async close() {
       if (closed) return;

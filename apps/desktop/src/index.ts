@@ -35,6 +35,7 @@ import { startMcp } from './mcp';
 import { startAgent } from './agent';
 import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { companyConnections } from './company-connections';
+import { authorizeCompanyDelivery } from './company-delivery';
 import { companySources } from './company-sources';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
@@ -356,7 +357,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     } : undefined);
     const db = await openStorage(home, {
       mode: replay ? 'replay' : 'live',
-      authorizeDelivery: replay ? authorizeReplayDelivery : undefined,
+      authorizeDelivery: replay ? authorizeReplayDelivery : authorizeCompanyDelivery,
       authorizeRestore: replay ? authorizeLocalRestore : undefined,
       migrationsFolder: join(__dirname, 'migrations'),
       nativeBinding: join(bindings, 'better_sqlite3.node'),

@@ -2,8 +2,17 @@ import { localProject } from './access';
 import { isDeepStrictEqual } from 'node:util';
 import { gitlabClient, mattermostDraft, recordedGitLab, type RecordedGitLab } from '@flow/integrations';
 import type { Storage } from '@flow/db';
-import type { RehearsalOptions } from '@flow/engine';
+import type { RehearsalOptions, WorkResult } from '@flow/engine';
 import type { InboxItem } from '@flow/shared';
+
+/** The run still holds exactly the change that was approved. */
+export function approvedWork(proof: ReturnType<Storage['deliveries']['approved']>, work: WorkResult, branch: string, digest: string) {
+  const { content, target } = proof;
+  if (proof.digest !== digest || content.diff !== work.diff || content.round !== work.round ||
+      content.report !== work.report || content.review !== work.review || !isDeepStrictEqual(content.proof, work.proof) ||
+      !isDeepStrictEqual(content.verification, work.verification) || !isDeepStrictEqual(content.tests, work.tests) ||
+      work.branch !== branch || target.branch !== branch) throw new Error('Reviewed changes differ');
+}
 
 export function replayDelivery(db: Storage, checkEvidence: (item: InboxItem) => Promise<void>,
   transport: RecordedGitLab = recordedGitLab, owner?: () => string | undefined): NonNullable<RehearsalOptions['delivery']> {
@@ -18,10 +27,7 @@ export function replayDelivery(db: Storage, checkEvidence: (item: InboxItem) => 
       signal.throwIfAborted();
       const proof = db.deliveries.approved(run.id);
       const { content, target } = proof;
-      if (proof.digest !== digest || content.diff !== work.diff || content.round !== work.round ||
-          content.report !== work.report || content.review !== work.review || !isDeepStrictEqual(content.proof, work.proof) ||
-          !isDeepStrictEqual(content.verification, work.verification) || !isDeepStrictEqual(content.tests, work.tests) ||
-          work.branch !== tree.branch || target.branch !== tree.branch) throw new Error('Reviewed changes differ');
+      approvedWork(proof, work, tree.branch, digest);
       await checkEvidence(db.inbox.get(proof.itemId));
       check();
       const commit = await tree.commit(content.diff, check);

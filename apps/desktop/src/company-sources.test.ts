@@ -130,3 +130,53 @@ it('signs Jira in with Basic only from the keychain password', async () => {
   await expect(authorizationOf(gitlab, { resolve: async () => 'bad token' })).rejects.toThrow();
   await expect(authorizationOf(gitlab, { resolve: async () => '' })).rejects.toThrow();
 });
+
+const change = { project: 'payments/billing-api', branch: 'flow/fix-1', start: 'b'.repeat(40), key: 'run:1', message: 'Fix',
+  actions: [{ action: 'delete' as const, file_path: 'a.ts' }] };
+const proposal = { project: 'payments/billing-api', branch: 'flow/fix-1', base: 'main', sha: 'c'.repeat(40), title: 'Fix', description: 'Text' };
+/** A connectors process that answers writes from a script; undefined loses the answer by dying. */
+function writer(answers: Array<object | undefined>) {
+  const sent: { type: string; id: string }[] = [];
+  const fork = (): CompanyWorker => {
+    let listener: (message: unknown) => void = () => {}, exit = () => {};
+    return {
+      postMessage(message) {
+        const request = message as { type: string; id: string };
+        if (request.type === 'company.config') return;
+        sent.push(request);
+        const answer = answers.shift();
+        setImmediate(() => answer ? listener({ id: request.id, ...answer }) : exit());
+      },
+      on: (_event, next) => { listener = next; }, once: (_event, done) => { exit = done; }, kill: () => { killed++; },
+    };
+  };
+  return { service: companySources({ db, vault, logs, fork, status: vi.fn(), readTimeoutMs: 2000, retryMs: [1, 1] }), sent };
+}
+
+it('repeats an approved write after a lost answer and builds the link from the saved address', async () => {
+  save(gitlab);
+  const { service, sent } = writer([undefined, { type: 'company.committed', sha: 'c'.repeat(40) },
+    { type: 'company.opened', mr: { iid: 5, title: 'Fix', url: 'https://elsewhere.test/payments/billing-api/-/merge_requests/5' } }]);
+  const access = service.gitlab()!;
+  await expect(access.commit(change)).resolves.toBe('c'.repeat(40));
+  expect(sent.map(item => item.type)).toEqual(['company.commit', 'company.commit']);
+  await expect(access.mergeRequest(proposal)).resolves.toEqual({ iid: 5, title: 'Fix',
+    url: 'https://gitlab.company.test/payments/billing-api/-/merge_requests/5' });
+  await service.close();
+});
+
+it('stops an approved write on a refusal, after three lost answers, and when the address changed', async () => {
+  save(gitlab);
+  const refused = writer([{ type: 'company.refused', reason: 'permissions' }]);
+  await expect(refused.service.gitlab()!.commit(change)).rejects.toMatchObject({ reason: 'permissions' });
+  expect(refused.sent).toHaveLength(1);
+  await refused.service.close();
+  const lost = writer([undefined, undefined, undefined, { type: 'company.committed', sha: 'c'.repeat(40) }]);
+  await expect(lost.service.gitlab()!.commit(change)).rejects.toMatchObject({ reason: 'unreachable' });
+  expect(lost.sent).toHaveLength(3);
+  const before = lost.service.gitlab()!;
+  save({ ...gitlab, origin: 'https://other.company.test/' }, 1);
+  await expect(before.commit(change)).rejects.toMatchObject({ reason: 'address' });
+  expect(lost.sent).toHaveLength(3);
+  await lost.service.close();
+});

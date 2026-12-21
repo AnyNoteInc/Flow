@@ -1,15 +1,16 @@
 import type { Storage } from '@flow/db';
-import { companyWorktree, removeRunWorktree, type RunWorktree, type WorkResult } from '@flow/engine';
+import { CompanyRepoError, companyWorktree, removeRunWorktree, type RunWorktree, type WorkResult } from '@flow/engine';
 import type { Redactor } from '@flow/logging';
-import { approvalContent, defaultPresets, type ApprovalContent, type RepositoryRecord, type RunSummary, type ServiceConnection, type WorkflowTask, type WorkspaceLocation } from '@flow/shared';
-import { processScope, repositoryTargets, validTarget } from './repositories';
+import { approvalContent, defaultPresets, inertText, testVerdict, type ApprovalContent, type RepositoryRecord, type DeliveryTarget, type RunSummary, type WorkflowTask, type WorkspaceLocation } from '@flow/shared';
+import type { CompanySources } from './company-sources';
+import { companyProject, processScope, repositoryTargets, validTarget } from './repositories';
 import { testLines, type CommandResult } from './repo-commands';
 
 interface Options {
   home: string;
   db: Storage;
   redactor: Pick<Redactor, 'text'>;
-  gitlab: () => { connection: Extract<ServiceConnection, { kind: 'gitlab' }>; authorization: () => Promise<string> } | undefined;
+  gitlab: CompanySources['gitlab'];
   /** Tests only: clone a local bare repository instead of the GitLab remote. */
   transport?: { file: string };
   commands: {
@@ -18,7 +19,7 @@ interface Options {
   };
 }
 export class FixUnavailable extends Error {
-  constructor(readonly reason: 'repository' | 'gitlab' | 'setup' | 'unchanged' | 'size' | 'tests' | 'patch') { super(reason); }
+  constructor(readonly reason: 'repository' | 'gitlab' | 'setup' | 'unchanged' | 'size' | 'tests' | 'patch' | 'files') { super(reason); }
 }
 const maxDiff = 32_768;
 
@@ -32,6 +33,12 @@ export function companyFix({ home, db, redactor, gitlab, commands, transport }: 
     if (scope.code !== true || !run.event.issue) return undefined;
     const item = db.repos.get(scope.repository);
     return item && item.links.sentryProject === run.event.project && validTarget(item, repositoryTargets(db)) ? item : undefined;
+  }
+  /** Where an approved change of this run goes: a branch of its own and the default branch of the saved repository. */
+  function target(run: Pick<RunSummary, 'id' | 'event'>): DeliveryTarget | undefined {
+    const item = repository(run), access = gitlab();
+    const project = item && access && companyProject(access.connection, item.remote);
+    return project ? { repository: project, branch: 'flow/fix-' + run.id, base: item.defaultBranch } : undefined;
   }
   async function worktree(run: RunSummary, workspace: WorkspaceLocation): Promise<RunWorktree> {
     const item = repository(run);
@@ -51,16 +58,27 @@ export function companyFix({ home, db, redactor, gitlab, commands, transport }: 
         const diff = await tree.diff();
         if (!diff) throw new FixUnavailable('unchanged');
         if (diff.length > maxDiff) throw new FixUnavailable('size');
+        await tree.actions().catch(error => {
+          throw error instanceof CompanyRepoError && error.reason === 'files' ? new FixUnavailable('files') : error;
+        });
         authorize?.();
-        const tests = item.test ? testLines(item.test, await commands.test(item.test, tree.path), redactor) : ['Команда тестов не задана'];
+        const tests = item.test ? testLines(item.test, await commands.test(item.test, tree.path), redactor) : [testVerdict.missing];
         // The tests must leave the change as the reviewer will see it.
         if (await tree.diff() !== diff) throw new FixUnavailable('tests');
         return { diff, tests };
       },
       verifyDiff: proposed => tree.verifyDiff(proposed),
-      async commit(approved, authorize) {
+      /** S6-17.4: the approved files as one commit in GitLab, then a check that GitLab holds exactly them. */
+      async commit(approved, authorize, key) {
+        const place = target(run), current = gitlab();
+        if (!place || !current || !key) throw new FixUnavailable('gitlab');
+        await tree.verifyDiff(approved);
+        const actions = await tree.actions();
         authorize?.();
-        return tree.commit(approved, 'Исправление ' + issue.shortId + ': ' + run.event.title.slice(0, 200));
+        const sha = await current.commit({ project: place.repository, branch: tree.branch, start: tree.base, key, actions,
+          message: ('Исправление ' + issue.shortId + ': ' + inertText(run.event.title, 180)).trim() });
+        await tree.confirm(approved, sha);
+        return sha;
       },
       close: () => tree.close(),
     };
@@ -79,19 +97,19 @@ export function companyFix({ home, db, redactor, gitlab, commands, transport }: 
       issue: { shortId: issue.shortId, title: run.event.title, link: issue.link, ...(run.event.level && { level: run.event.level }) },
       model: preset.model, effort: preset.effort };
   }
-  /**
-   * S6-17.3d3: the Inbox card of a reviewed change. It names no delivery target yet, so approving it
-   * cannot publish anything: pushing and the merge request arrive with S6-17.4.
-   */
+  /** S6-17.3d3, S6-17.4: the Inbox card of a reviewed change and where an approval sends it. */
   function card(run: RunSummary, work: WorkResult, previousDraft?: string): ApprovalContent {
     const issue = run.event.issue;
     if (!issue || !repository(run) || !work.review || !work.proof || !work.verification) throw new FixUnavailable('repository');
+    const place = target(run);
+    if (!place) throw new FixUnavailable('gitlab');
     return approvalContent.parse({
       kind: 'change', project: run.event.project, issue: issue.shortId, round: work.round, report: work.report, review: work.review,
       proof: work.proof, diff: work.diff, tests: work.tests, verification: work.verification,
       draft: previousDraft ?? 'Исправили ошибку ' + issue.shortId + '. ' + work.report,
+      target: place,
     });
   }
-  return { repository, worktree, stranded, task, card };
+  return { repository, target, worktree, stranded, task, card };
 }
 export type CompanyFix = ReturnType<typeof companyFix>;

@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { ApiFailure, type ApiRequest, type ApiResponse } from './company-api.js';
-import { gitlabApi, type FileAction } from './company-gitlab.js';
+import type { FileAction } from '@flow/shared';
+import { gitlabApi } from './company-gitlab.js';
 import project from './fixtures/company/gitlab-project.json' with { type: 'json' };
 import branch from './fixtures/company/gitlab-branch.json' with { type: 'json' };
 import commit from './fixtures/company/gitlab-commit.json' with { type: 'json' };
@@ -13,7 +14,7 @@ import errors from './fixtures/company/gitlab-errors.json' with { type: 'json' }
 // first attempt. `lose` drops the answer to a write that GitLab did perform.
 const clone = <T>(value: T): T => structuredClone(value);
 const json = (status: number, body: unknown): ApiResponse => ({ status, headers: { 'content-type': 'application/json' }, body: clone(body) });
-function gitlab(options: { level?: number; archived?: boolean; protectedBranches?: boolean } = {}) {
+function gitlab(options: { level?: number | null; archived?: boolean; protectedBranches?: boolean } = {}) {
   const branches = new Map<string, typeof branch>();
   const mrs: Array<typeof mergeRequest> = [];
   const thread: Array<{ id: number; body: string }> = [];
@@ -28,7 +29,7 @@ function gitlab(options: { level?: number; archived?: boolean; protectedBranches
       return response;
     };
     if (path === 'api/v4/projects/payments%2Fbilling') {
-      const access = options.level === undefined ? project.permissions.project_access : { access_level: options.level, notification_level: 3 };
+      const access = options.level === undefined ? project.permissions.project_access : options.level === null ? null : { access_level: options.level, notification_level: 3 };
       return json(200, { ...project, archived: !!options.archived, permissions: { ...project.permissions, project_access: access } });
     }
     if (path.startsWith('api/v4/projects/payments%2F')) return json(404, { message: '404 Project Not Found' });
@@ -72,7 +73,8 @@ const actions: FileAction[] = [
   { action: 'update', file_path: 'billing/retry.ts', content: Buffer.from('export const retries = 1;\n').toString('base64'), encoding: 'base64' },
   { action: 'create', file_path: 'billing/retry.test.ts', content: Buffer.from('test();\n').toString('base64'), encoding: 'base64' },
 ];
-const delivery = { branch: 'flow/payment-241', base: 'main', key: 'run-241:digest-1', message: 'PAY-241: retry the payment once', actions };
+const start = '5'.repeat(40);
+const delivery = { branch: 'flow/payment-241', start, key: 'run-241:digest-1', message: 'PAY-241: retry the payment once', actions };
 const proposal = { branch: 'flow/payment-241', base: 'main', title: 'PAY-241 · Повторная оплата', description: 'Одобрено во «Входящих».' };
 
 it('commits the approved files, opens a merge request and reads its pipeline from recorded answers', async () => {
@@ -83,7 +85,7 @@ it('commits the approved files, opens a merge request and reads its pipeline fro
   const made = await api.commit({ project: target, ...delivery });
   expect(made.created).toBe(true);
   expect(server.writes[0]).toMatchObject({ method: 'POST', path: 'api/v4/projects/42/repository/commits', body: {
-    branch: 'flow/payment-241', start_branch: 'main', actions,
+    branch: 'flow/payment-241', start_sha: start, actions,
     commit_message: 'PAY-241: retry the payment once\n\nFlow-Delivery: run-241:digest-1' } });
   const opened = await api.openMergeRequest({ project: target, ...proposal, sha: made.sha });
   expect(opened).toEqual({ created: true, mr: { iid: 18, title: 'PAY-241 · Повторная оплата', url: 'https://gitlab.example.invalid/payments/billing/-/merge_requests/18' } });
@@ -155,11 +157,16 @@ it('refuses without the rights to write and writes nothing to a branch it did no
   expect(server.writes).toEqual([]);
 });
 
+it('leaves the decision to GitLab when a project shared with a group names no level', async () => {
+  const server = gitlab({ level: null });
+  await expect(gitlabApi(server.transport).project('payments/billing')).resolves.toMatchObject({ id: 42 });
+});
+
 it('accepts only Flow branches, plain keys and file paths inside the repository', async () => {
   const server = gitlab();
   const api = gitlabApi(server.transport);
   const target = await api.project('payments/billing');
-  for (const input of [{ branch: 'main' }, { branch: 'flow/../main' }, { branch: 'flow/x.lock' }, { key: 'run 241' },
+  for (const input of [{ branch: 'main' }, { branch: 'flow/../main' }, { branch: 'flow/x.lock' }, { key: 'run 241' }, { start: 'main' },
     { actions: [] }, { actions: [{ action: 'delete', file_path: '../etc/passwd' }] }, { actions: [{ action: 'delete', file_path: '.git/config' }] },
     { actions: [{ action: 'delete', file_path: '/abs' }] }] as Array<Partial<typeof delivery>>)
     await expect(api.commit({ project: target, ...delivery, ...input }), JSON.stringify(input)).rejects.toThrow();

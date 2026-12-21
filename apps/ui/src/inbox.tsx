@@ -8,8 +8,8 @@ import { FollowIssue, ObservationCard, ObservationProposal } from './watch-inbox
 import { CommandReview } from './command-review'
 import { Publication } from './publication'
 import { TeamReview, useTeamCards } from './team-review'
-import type { CommandCard, PublicationCard, InboxDecision, InboxItem, RunSummary, Verification } from '@flow/shared'
-import { Activity, ArrowRight, Check, CheckCircle2, Clock, GitBranch, Inbox as InboxIcon, Logs,
+import { changedFiles, testOutcome, type CommandCard, type PublicationCard, type InboxDecision, type InboxItem, type RunSummary, type Verification } from '@flow/shared'
+import { Activity, ArrowRight, Check, CheckCircle2, CircleAlert, Clock, GitBranch, Inbox as InboxIcon, Logs,
   Monitor, SquarePen } from './icons'
 import { ConfigPanel } from './config'
 import { useCorrespondence } from './comm-data'
@@ -83,9 +83,10 @@ function Changes({ diff }: { diff: string }) {
   const all = diff.trimEnd().split('\n')
   const selected = all.filter(line => /^[+-]/.test(line) && !/^(---|\+\+\+)/.test(line))
   const lines = expanded ? all : selected.slice(0, 6)
+  const files = changedFiles(diff)
   return <section className="patch" aria-label="Изменения в коде">
     <header>
-      <span><GitBranch size={18} />checkout.json</span>
+      <span><GitBranch size={18} />{files[0] ?? 'Изменения'}{files.length > 1 && ' и ещё ' + (files.length - 1)}</span>
       <Button variant="text" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {expanded ? 'Свернуть' : 'Весь дифф'}
       </Button>
@@ -166,6 +167,10 @@ function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: Wat
     } catch { setError(true) } finally { setBusy(false) }
   }
   const timestamp = new Date(item.createdAt)
+  // Outside the test profile a card names no channel: the reply draft is not tied to a messenger yet.
+  const company = content.kind === 'change' && !!content.target && !content.target.channel
+  const tests = content.kind === 'change' ? testOutcome(content.tests) : undefined
+  const draftTitle = company ? 'Черновик ответа' : 'Черновик ответа в Mattermost'
   return <article className="decision-card" aria-label={item.title} data-current={active}>
     <header className="decision-source">
       <Chip>{content.kind === 'change' ? 'Sentry' : 'Computer Use'}</Chip>
@@ -178,13 +183,14 @@ function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: Wat
     <h2>{content.kind === 'computer' ? 'Проверка в браузере' : item.title}</h2>
     {content.kind === 'change' ? <>
       <p>{content.report}</p>
-      <details className="decision-report">
+      <details className="decision-report" open={tests !== 'passed' || undefined}>
         <summary>
-          <Chip><Check size={18} />Тесты {content.tests.length} из {content.tests.length}</Chip>
+          {tests === 'passed' ? <Chip><Check size={18} />{company ? 'Тесты пройдены' : `Тесты ${content.tests.length} из ${content.tests.length}`}</Chip> :
+            <Chip className="attention"><CircleAlert size={18} />{tests === 'failed' ? 'Тесты не пройдены' : 'Тесты не запускались'}</Chip>}
           <Chip><Check size={18} />Ревью пройдено</Chip>
           <span>Отчёт</span>
         </summary>
-        <ul>{content.tests.map(test => <li key={test}>{test}</li>)}</ul>
+        <ul>{content.tests.map((test, index) => <li key={index}>{test}</li>)}</ul>
         <p>{content.review}</p>
         {content.proof && <p>Круг {content.round} · <a href={'#/logs?thread=' + content.proof.author}>Тред автора</a>
           {' · '}<a href={'#/logs?thread=' + content.proof.reviewer}>Тред ревьюера</a>
@@ -199,7 +205,7 @@ function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: Wat
       </div>}
       {mode !== 'edit' && <div className="decision-draft">
         <header>
-          <h3>Черновик ответа в Mattermost</h3>
+          <h3>{draftTitle}</h3>
           {active && !mode && <Button variant="text" disabled={busy}
             onClick={() => { setText(content.draft); setMode('edit') }}><SquarePen size={18} />Править</Button>}
         </header>
@@ -209,7 +215,7 @@ function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: Wat
         event.preventDefault()
         if (text.trim()) void decide({ ...base, decision: mode, patch: text.trim() })
       }}>
-        <label>{mode === 'edit' ? 'Черновик ответа в Mattermost' : 'Комментарий разработчику'}
+        <label>{mode === 'edit' ? draftTitle : 'Комментарий разработчику'}
           <textarea ref={editor} rows={3} required value={text} maxLength={mode === 'edit' ? 2000 : 1000}
             onChange={event => setText(event.target.value)} onKeyDown={event => {
               if (event.key === 'Escape') setMode(undefined)
@@ -238,8 +244,9 @@ function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: Wat
     </>}
     {active && !mode && <>
       {content.kind === 'change' && (content.target ? <details className="decision-target">
-        <summary>{content.round >= 3 && 'Лимит доработок достигнут. '}После одобрения появятся тестовый MR
-          в {content.target.repository} и черновик для #{content.target.channel}. Внешних отправок нет.</summary>
+        <summary>{content.round >= 3 && 'Лимит доработок достигнут. '}{content.target.channel ? <>После одобрения появятся тестовый MR
+          в {content.target.repository} и черновик для #{content.target.channel}. Внешних отправок нет.</> : <>После одобрения «Поток» отправит эти файлы
+          в GitLab, откроет MR в {content.target.repository} и подготовит черновик ответа.</>}</summary>
         <code>{content.target.branch} → {content.target.base}</code>
       </details> : <p className="decision-hint">Карточка старой версии. Создание MR недоступно.</p>)}
       <footer>

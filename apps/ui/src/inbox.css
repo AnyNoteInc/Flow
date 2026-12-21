@@ -26,6 +26,7 @@
 .decision-report summary > span:last-child::after { content: " ▾"; }
 .decision-report[open] summary > span:last-child::after { content: " ▴"; }
 .decision-report .flow-chip { color: var(--success); background: var(--success-container); }
+.decision-report .flow-chip.attention { color: var(--md-sys-color-on-error-container); background: var(--md-sys-color-error-container); }
 .decision-report ul { margin: 10px 0; padding-inline-start: 20px; }
 .decision-report p, .decision-hint, .sample-start p, .verification { color: var(--secondary); }
 .decision-hint { font-size: 13px; }

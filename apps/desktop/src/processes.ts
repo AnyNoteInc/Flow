@@ -13,7 +13,7 @@ import { commandReview } from './command-review';
 import { workflowTools } from './workflow-tools';
 import type { Presets, ChatRouteOption, WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
-import { app, powerMonitor, powerSaveBlocker } from 'electron';
+import { app, powerMonitor, powerSaveBlocker, shell } from 'electron';
 import { join } from 'node:path';
 import { companyFix } from './company-fix';
 import { companyCheck } from './company-check';
@@ -37,6 +37,7 @@ import { companyIssueMatches, replayTarget } from '@flow/integrations';
 import type { CompanySources } from './company-sources';
 import { sameRevision, requests, type ComputerUseStatus, type ComputerCheckTask, type ComputerCheckAnswer, type EventChannel, type FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
+import { companyDelivery } from './company-delivery';
 import { telegramRecording } from './telegram-session';
 import type { CommSession } from './comm-triage';
 import { commService } from './comm-service';
@@ -138,7 +139,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         throw error;
       }
     },
-    delivery: replay ? replayDelivery(db, checks.checkEvidence, undefined, account.owner) : undefined,
+    delivery: replay ? replayDelivery(db, checks.checkEvidence, undefined, account.owner) :
+      fix && live ? companyDelivery({ db, fix, gitlab: () => live.gitlab(), owner: account.owner, checkEvidence: checks.checkEvidence, redactor, logs }) : undefined,
     approval: async (run, result) => {
       const previous = db.inbox.list({ runId: run.id, status: 'returned' })[0];
       if (fix) {
@@ -607,7 +609,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       await playback.release(id);
       return null;
     },
-    'inbox.drafts': () => replay ? db.deliveries.drafts(account.owner()) : [],
+    'inbox.drafts': () => replay || live ? db.deliveries.drafts(account.owner()) : [],
     'inbox.preview': async input => {
       const owner = account.owner(), session = account.sessionId();
       if (!owner || !session || !db.inbox.visible(input.id,owner)) throw new Error('Unavailable');
@@ -693,6 +695,15 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }
       if (!detail.finishedAt) viewed.set(id, detail.controlRevision);
       return detail;
+    },
+    // S6-17.4: the merge request of a run in the person's browser. The address comes from the receipt and the saved connection.
+    'runs.openMergeRequest': async id => {
+      if (!live || !readable(id)) throw new Error('Unknown run');
+      const result = db.deliveries.read(id, account.owner()), origin = live.gitlab()?.connection.origin;
+      if (!result || result.stage === 'push' || !origin ||
+          result.mr.url !== origin + result.target.repository + '/-/merge_requests/' + result.mr.iid) throw new Error('No merge request');
+      await shell.openExternal(result.mr.url);
+      return null;
     },
     'runs.start': async ({ workflowId, priority, version }) => {
       if (version && deploy && !shuttingDown) return { runId: deploy.enqueue(workflowId, version, undefined, priority).run.id };

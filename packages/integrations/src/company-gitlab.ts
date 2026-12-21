@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { gitRevision, gitlabProjectPath, mergeRequest, type MergeRequest } from '@flow/shared';
+import { deliveryBranch, deliveryKey, fileActions, gitRevision, gitlabProjectPath, mergeRequest, type FileAction, type MergeRequest } from '@flow/shared';
 import { ApiFailure, call, type ApiTransport } from './company-api.js';
 
 // GitLab self-hosted (S6-08, question 5). Writes reach GitLab only from the delivery that the
@@ -28,19 +28,6 @@ const mrBody = z.looseObject({
 const noteBody = z.looseObject({ id: z.int().positive(), body: z.string() });
 const pipelineBody = z.looseObject({ id: z.int().positive(), sha: z.string(), status: z.string() });
 
-/** Branch names Flow writes: below flow/, nothing git or GitLab would read specially. */
-export const deliveryBranch = z.string().max(200).regex(/^flow\/[A-Za-z0-9][A-Za-z0-9._-]{0,150}$/).refine(name => !name.endsWith('.lock') && !name.includes('..'));
-/** One delivery: the run and the approved digest. */
-export const deliveryKey = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9:_-]{0,159}$/);
-export const fileAction = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.enum(['create', 'update']), file_path: z.string().min(1).max(1024), content: z.string().max(8 * 1024 * 1024), encoding: z.literal('base64') }),
-  z.strictObject({ action: z.literal('delete'), file_path: z.string().min(1).max(1024) }),
-  z.strictObject({ action: z.literal('move'), file_path: z.string().min(1).max(1024), previous_path: z.string().min(1).max(1024),
-    content: z.string().max(8 * 1024 * 1024).optional(), encoding: z.literal('base64').optional() }),
-]).refine(item => [item.file_path, 'previous_path' in item ? item.previous_path ?? '' : ''].every(path =>
-  !path.startsWith('/') && !path.split('/').some(part => part === '..' || part === '.git')), 'Unsafe file path');
-export type FileAction = z.infer<typeof fileAction>;
-
 const parse = <T extends z.ZodType>(schema: T, value: unknown): z.infer<T> => {
   const result = schema.safeParse(value);
   if (!result.success) throw new ApiFailure('incompatible');
@@ -61,8 +48,9 @@ export function gitlabApi(transport: ApiTransport) {
   async function project(path: string): Promise<GitlabProject> {
     const name = gitlabProjectPath.parse(path);
     const body = parse(projectBody, (await call(transport, { path: 'api/v4/projects/' + encodeURIComponent(name), query: [] })).body);
-    const level = Math.max(body.permissions?.project_access?.access_level ?? 0, body.permissions?.group_access?.access_level ?? 0);
-    if (body.archived || level < developer) throw new ApiFailure('permissions');
+    // Both are null for a project shared with the person's group: then GitLab itself decides on the write.
+    const levels = [body.permissions?.project_access, body.permissions?.group_access].flatMap(item => item ? [item.access_level] : []);
+    if (body.archived || !body.permissions || (levels.length && Math.max(...levels) < developer)) throw new ApiFailure('permissions');
     if (body.path_with_namespace.toLowerCase() !== name.toLowerCase()) throw new ApiFailure('incompatible');
     return { id: body.id, path: body.path_with_namespace, defaultBranch: body.default_branch ?? 'main' };
   }
@@ -76,14 +64,16 @@ export function gitlabApi(transport: ApiTransport) {
     }
   }
   /**
-   * The approved files as one commit on a new branch from `base`. Repeating it returns the
-   * commit made the first time. A branch that exists without this delivery's trailer is
+   * The approved files as one commit on a new branch from the commit `start`, not from the tip of
+   * its branch: whole files on a newer tip would undo what others merged meanwhile. Repeating it
+   * returns the commit made the first time. A branch that exists without this delivery's trailer is
    * someone else's, and nothing is written to it.
    */
-  async function commit(input: { project: GitlabProject; branch: string; base: string; message: string; key: string; actions: FileAction[] }) {
+  async function commit(input: { project: GitlabProject; branch: string; start: string; message: string; key: string; actions: FileAction[] }) {
     const name = deliveryBranch.parse(input.branch);
     const key = deliveryKey.parse(input.key);
-    const actions = z.array(fileAction).min(1).max(500).parse(input.actions);
+    const actions = fileActions.parse(input.actions);
+    const start = gitRevision.parse(input.start);
     const existing = await branch(input.project, name);
     if (existing) {
       if (hasTrailer(existing.commit.message, key)) return { sha: existing.commit.id, created: false };
@@ -92,7 +82,7 @@ export function gitlabApi(transport: ApiTransport) {
     const message = input.message.trim().slice(0, 2000) + '\n\n' + trailer(key);
     try {
       const response = await call(transport, { method: 'POST', path: `${projects(input.project.id)}/repository/commits`, query: [],
-        body: { branch: name, start_branch: input.base, commit_message: message, actions } });
+        body: { branch: name, start_sha: start, commit_message: message, actions } });
       const made = parse(commitBody, response.body);
       if (!hasTrailer(made.message, key)) throw new ApiFailure('incompatible');
       return { sha: made.id, created: true };

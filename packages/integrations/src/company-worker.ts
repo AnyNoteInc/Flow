@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
-  companyCheckReply, companyWorkerRequest, connectorRequest, connectorResponse,
-  type PollableConnection, type ServiceCheck, type SourceKind,
+  companyCheckReply, companyWorkerRequest, companyWritten, connectorRequest, connectorResponse,
+  type CompanyWrite, type PollableConnection, type ServiceCheck, type SourceKind, type WriteFailure,
 } from '@flow/shared';
 import { RetryLater } from './batches.js';
 import { ApiFailure, type ApiTransport } from './company-api.js';
 import { checkConnection } from './company-check.js';
+import { gitlabApi } from './company-gitlab.js';
 import { companyHttp } from './company-http.js';
 import { companyReader, type CompanyReader } from './company-poll.js';
 import { endpointOf, guardNetwork } from './local-network.js';
@@ -34,8 +35,29 @@ function reasonOf(error: unknown): Exclude<Result, 'ok'> {
   }
 }
 
+/** S6-17.4: one approved write to the company GitLab, only into a project the connection names. */
+async function write(message: CompanyWrite, connection: PollableConnection | undefined, transport: (connection: PollableConnection) => ApiTransport) {
+  const { id, input } = message;
+  try {
+    if (connection?.kind !== 'gitlab' || !connection.projects.includes(input.project)) throw new ApiFailure('address');
+    const api = gitlabApi(transport(connection));
+    const project = await api.project(input.project);
+    if (message.type === 'company.commit') {
+      const { sha } = await api.commit({ ...message.input, project });
+      return companyWritten.parse({ type: 'company.committed', id, sha });
+    }
+    const { mr } = await api.openMergeRequest({ ...message.input, project });
+    return companyWritten.parse({ type: 'company.opened', id, mr });
+  } catch (error) {
+    const reason: WriteFailure = error instanceof RetryLater ? 'unreachable' :
+      error instanceof ApiFailure && error.kind === 'conflict' ? 'conflict' : reasonOf(error);
+    return companyWritten.parse({ type: 'company.refused', id, reason });
+  }
+}
+
 // S6-17.2: the connectors process outside the test profile. It reads the company's Sentry,
-// GitLab and Jira with the readers of S6-06 through the transport of S6-08. Sockets open only to
+// GitLab and Jira with the readers of S6-06 through the transport of S6-08, and writes an approved
+// change to GitLab (S6-17.4). Sockets open only to
 // the hosts and ports of the configured connections. The Authorization value comes from the core
 // for each request and is not kept here.
 export function companyWorker(port: WorkerPort, options: Options = {}) {
@@ -82,6 +104,7 @@ export function companyWorker(port: WorkerPort, options: Options = {}) {
       if (message.type === 'company.config') return configure(message.connections);
       if (message.type === 'company.secret') return secrets.get(message.id)?.(message.authorization);
       const connection = connections.find(item => item.name === message.name);
+      if (message.type !== 'company.check') return void write(message, connection, transportOf).then(reply => port.postMessage(reply));
       const checked = connection ? checkConnection(connection, transportOf(connection)) : Promise.resolve(undefined);
       void checked.then(check => check && port.postMessage(companyCheckReply.parse({ type: 'company.checked', id: message.id, check })));
       return;

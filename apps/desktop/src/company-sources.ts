@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { RetryLater, sourcePoller } from '@flow/integrations';
 import {
-  companyCheckReply, companySecretRequest, companyWorkerConfig, connectionSecretRefs, connectorRequest, connectorResponse,
+  companyCheckReply, companySecretRequest, companyWorkerConfig, companyWrite, companyWritten, mergeRequest, connectionSecretRefs, connectorRequest, connectorResponse,
   pollableConnection, pollingIdentity, serviceCheck, sourceKind,
+  type CompanyCommit, type CompanyMergeRequest, type CompanyWrite, type MergeRequest, type WriteFailure,
   type PollableConnection, type RoutedEvent, type ServiceCheck, type ServiceConnection, type SourceKind, type SourcePage,
 } from '@flow/shared';
 import type { Storage } from '@flow/db';
@@ -20,6 +21,11 @@ type Reason = Exclude<ServiceCheck['result'], 'ok'>;
 export class SourceFailure extends Error {
   constructor(readonly reason: Reason | 'offline') { super(reason); }
 }
+/** GitLab did not take an approved write (S6-17.4). */
+export class WriteRefused extends Error {
+  constructor(readonly reason: WriteFailure) { super(reason); }
+}
+type Written = ReturnType<typeof companyWritten.parse>;
 interface Options {
   db: Pick<Storage, 'cursor' | 'companyConnections'>;
   vault: Pick<Vault, 'resolve'>;
@@ -27,6 +33,8 @@ interface Options {
   fork: () => CompanyWorker;
   status: (source: SourceKind, online: boolean, reason?: Reason) => void;
   readTimeoutMs?: number;
+  /** Waits before a write is repeated after a lost answer. */
+  retryMs?: readonly number[];
 }
 type Pending = { source: SourceKind; connection: PollableConnection; accept: (page?: SourcePage, error?: Error) => void };
 
@@ -57,7 +65,7 @@ export async function gitAuthorization(connection: PollableConnection, vault: Pi
 // S6-17.2: the core side of the connectors process outside the test profile. It sends the process
 // the documents of the polled connections, answers its requests for Authorization values, checks
 // the pages it returns and runs the pollers of S6-06 over them.
-export function companySources({ db, vault, logs, fork, status: initial, readTimeoutMs = 120_000 }: Options) {
+export function companySources({ db, vault, logs, fork, status: initial, readTimeoutMs = 120_000, retryMs = [2000, 10_000] }: Options) {
   let status = initial;
   let worker: CompanyWorker | undefined;
   let config: PollableConnection[] = [];
@@ -65,6 +73,7 @@ export function companySources({ db, vault, logs, fork, status: initial, readTim
   let asleep = false;
   const pending = new Map<string, Pending>();
   const checks = new Map<string, (check?: ServiceCheck) => void>();
+  const writes = new Map<string, (answer?: Written) => void>();
   const enabled = new Set<SourceKind>();
   let pollers: Map<SourceKind, ReturnType<typeof sourcePoller>> | undefined;
 
@@ -77,6 +86,7 @@ export function companySources({ db, vault, logs, fork, status: initial, readTim
     worker = undefined;
     for (const request of pending.values()) request.accept(undefined, new SourceFailure('offline'));
     for (const accept of checks.values()) accept();
+    for (const accept of writes.values()) accept();
     child?.kill();
   }
   function spawn() {
@@ -101,6 +111,11 @@ export function companySources({ db, vault, logs, fork, status: initial, readTim
       if (checked.success) {
         const accept = checks.get(checked.data.id);
         return accept ? accept(checked.data.check) : stop();
+      }
+      const written = companyWritten.safeParse(raw);
+      if (written.success) {
+        const accept = writes.get(written.data.id);
+        return accept ? accept(written.data) : stop();
       }
       const message = connectorResponse.safeParse(raw);
       const request = message.success ? pending.get(message.data.id) : undefined;
@@ -161,6 +176,48 @@ export function companySources({ db, vault, logs, fork, status: initial, readTim
       try { child.postMessage({ type: 'company.check', id, name }); } catch { stop(); }
     });
   }
+  function send(message: CompanyWrite) {
+    return new Promise<Written | undefined>(resolve => {
+      const child = worker ?? spawn();
+      const timer = setTimeout(() => writes.get(message.id)?.(), readTimeoutMs);
+      writes.set(message.id, answer => {
+        clearTimeout(timer);
+        writes.delete(message.id);
+        resolve(answer);
+      });
+      try { child.postMessage(message); } catch { stop(); }
+    });
+  }
+  /** One approved write, repeated after a lost answer: GitLab keeps the first attempt and the repeat finds it. */
+  async function write(message: Omit<Extract<CompanyWrite, { type: 'company.commit' }>, 'id'> | Omit<Extract<CompanyWrite, { type: 'company.mergeRequest' }>, 'id'>,
+    origin: string, signal?: AbortSignal) {
+    for (let attempt = 0; ; attempt++) {
+      signal?.throwIfAborted();
+      const current = connections().find(item => item.name === message.name);
+      if (closed || current?.kind !== 'gitlab' || current.origin !== origin) throw new WriteRefused('address');
+      const answer = await send(companyWrite.parse({ ...message, id: randomUUID() }));
+      if (answer && answer.type !== 'company.refused') return answer;
+      const reason = answer?.reason ?? 'unreachable';
+      if (reason !== 'unreachable' || attempt >= retryMs.length) throw new WriteRefused(reason);
+      await new Promise(resolve => setTimeout(resolve, retryMs[attempt]));
+    }
+  }
+  function gitlabWriter({ name, origin }: Extract<PollableConnection, { kind: 'gitlab' }>) {
+    return {
+      async commit(input: CompanyCommit, signal?: AbortSignal): Promise<string> {
+        const answer = await write({ type: 'company.commit', name, input }, origin, signal);
+        if (answer.type !== 'company.committed') throw new WriteRefused('incompatible');
+        return answer.sha;
+      },
+      async mergeRequest(input: CompanyMergeRequest, signal?: AbortSignal): Promise<MergeRequest> {
+        const answer = await write({ type: 'company.mergeRequest', name, input }, origin, signal);
+        if (answer.type !== 'company.opened') throw new WriteRefused('incompatible');
+        // The link is built from the connection's address, not taken from the answer.
+        const { iid, title } = answer.mr;
+        return mergeRequest.parse({ iid, title, url: origin + input.project + '/-/merge_requests/' + iid });
+      },
+    };
+  }
   /** A saved or removed connection: the process restarts with the new documents. */
   function changed(before?: ServiceConnection, after?: ServiceConnection) {
     const kind = (before ?? after)?.kind;
@@ -195,10 +252,10 @@ export function companySources({ db, vault, logs, fork, status: initial, readTim
   return {
     start, check, changed, read,
     polled: () => connections().map(item => item.kind as SourceKind),
-    /** The saved GitLab connection and its header for git (S6-17.3d2), read from the keychain per call. */
+    /** The saved GitLab connection, its header for git read from the keychain per call (S6-17.3d2), and the approved writes (S6-17.4). */
     gitlab() {
       const found = connections().find((item): item is Extract<PollableConnection, { kind: 'gitlab' }> => item.kind === 'gitlab');
-      return found && { connection: found, authorization: () => gitAuthorization(found, vault) };
+      return found && { connection: found, authorization: () => gitAuthorization(found, vault), ...gitlabWriter(found) };
     },
     enable(source: SourceKind) {
       if (closed || enabled.has(source) || !pollers) return;

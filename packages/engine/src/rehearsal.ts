@@ -20,7 +20,8 @@ export interface RunWorktree {
   branch: string;
   apply(round: number, proposal?: ProposedFile, authorize?: () => void): Promise<{ diff: string; tests: string[] }>;
   verifyDiff(proposed: string): Promise<void>;
-  commit(approvedDiff: string, authorize?: () => void): Promise<string>;
+  /** Commits exactly the approved diff; a company repository commits it in GitLab under the key of the delivery (S6-17.4). */
+  commit(approvedDiff: string, authorize?: () => void, key?: string): Promise<string>;
   close(): Promise<void>;
 }
 export interface RehearsalOptions {

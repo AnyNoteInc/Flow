@@ -48,7 +48,7 @@ function setup(testResult = { ok: true, code: 0, output: '', seconds: 3 }, onTes
     test: vi.fn(async (_: string, cwd: string) => { onTest?.(cwd); return testResult; }),
   };
   const fix = companyFix({ home, db, redactor: createRedactor(), commands, transport: { file: origin },
-    gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x' }) });
+    gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x', commit: vi.fn(), mergeRequest: vi.fn() }) });
   return { fix, commands };
 }
 
@@ -67,8 +67,8 @@ it('works on the one repository linked to the error, runs setup once and tests a
   expect(tests).toEqual(['pnpm test · пройдены за 3 с']);
   expect(commands.test).toHaveBeenCalledWith('pnpm test', tree.path);
   await tree.verifyDiff(diff);
-  expect(await tree.commit(diff)).toMatch(/^[0-9a-f]{40}$/);
-  expect(git(tree.path, 'log', '-1', '--format=%s').trim()).toBe('Исправление CHECKOUT-7: TypeError: total is undefined');
+  // Without the key of an approved delivery nothing is sent.
+  await expect(tree.commit(diff)).rejects.toThrow('gitlab');
   await tree.close();
 });
 
@@ -124,7 +124,7 @@ it.skipIf(process.platform !== 'darwin' || !existsSync(codex))('runs tests in th
   } finally { server.close(); rmSync(outside, { recursive: true, force: true }); }
 });
 
-it('builds an Inbox card of a reviewed change without a delivery target', () => {
+it('builds an Inbox card of a reviewed change that names where an approval sends it', () => {
   const { fix } = setup();
   const { run } = db.runs.enqueue('sentry-fix', event);
   const author = randomUUID(), reviewer = randomUUID();
@@ -133,7 +133,7 @@ it('builds an Inbox card of a reviewed change without a delivery target', () => 
     verification: { mode: 'skipped' as const, message: 'Проверка интерфейса пропущена.', screenshots: [] } };
   const content = fix.card(run, work);
   expect(content).toMatchObject({ kind: 'change', issue: 'CHECKOUT-7', project: 'checkout', round: 2, draft: 'Исправили ошибку CHECKOUT-7. Сумма начиналась без нуля.' });
-  expect(content).not.toHaveProperty('target');
+  expect(content).toHaveProperty('target', { repository: 'shop/checkout', branch: 'flow/fix-' + run.id, base: 'main' });
   expect(fix.card(run, work, 'Исправленный черновик')).toMatchObject({ draft: 'Исправленный черновик' });
   expect(() => fix.card(run, { ...work, proof: undefined })).toThrow('repository');
   expect(() => fix.card({ ...run, event: { ...event, project: 'other' } }, work)).toThrow('repository');

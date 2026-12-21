@@ -2,6 +2,7 @@ import { visibleField } from './execution.ts';
 import { sourceKind, plainInstruction, projectName, referenceName } from './workflows.ts';
 import { z } from 'zod';
 import { pollableConnection, serviceCheck } from './services.ts';
+import { companyCommit, companyMergeRequest, gitRevision, mergeRequest } from './delivery.ts';
 
 // Projected subset of a Sentry issue response. Extra upstream fields never cross the utility process boundary.
 export const sentryIssue = z.object({
@@ -85,7 +86,21 @@ export const companySecretReply = z.strictObject({
 });
 export const companyCheckRequest = z.strictObject({ type: z.literal('company.check'), id: z.uuid(), name: referenceName });
 export const companyCheckReply = z.strictObject({ type: z.literal('company.checked'), id: z.uuid(), check: serviceCheck });
-export const companyWorkerRequest = z.discriminatedUnion('type', [companyWorkerConfig, companySecretReply, companyCheckRequest]);
+// S6-17.4: the only writes of this process. The core sends one after an Inbox approval; both are safe to repeat.
+const write = { id: z.uuid(), name: referenceName };
+export const companyWrite = z.discriminatedUnion('type', [
+  z.strictObject({ ...write, type: z.literal('company.commit'), input: companyCommit }),
+  z.strictObject({ ...write, type: z.literal('company.mergeRequest'), input: companyMergeRequest }),
+]);
+export const writeFailure = z.enum(['address', 'certificate', 'credentials', 'permissions', 'unreachable', 'incompatible', 'conflict']);
+export const companyWritten = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('company.committed'), id: z.uuid(), sha: gitRevision }),
+  z.strictObject({ type: z.literal('company.opened'), id: z.uuid(), mr: mergeRequest }),
+  z.strictObject({ type: z.literal('company.refused'), id: z.uuid(), reason: writeFailure }),
+]);
+export type CompanyWrite = z.infer<typeof companyWrite>;
+export type WriteFailure = z.infer<typeof writeFailure>;
+export const companyWorkerRequest = z.discriminatedUnion('type', [companyWorkerConfig, companySecretReply, companyCheckRequest, ...companyWrite.options]);
 export type CompanyWorkerConfig = z.infer<typeof companyWorkerConfig>;
 export type CompanySecretRequest = z.infer<typeof companySecretRequest>;
 export type CompanyCheckReply = z.infer<typeof companyCheckReply>;

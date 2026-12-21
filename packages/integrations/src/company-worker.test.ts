@@ -6,6 +6,7 @@ import { createServer, type Server } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import type { ApiRequest } from './company-api.js';
 import { companyWorker, type WorkerPort } from './company-worker.js';
 
 const openssl = (() => { try { execFileSync('openssl', ['version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
@@ -130,4 +131,34 @@ it.skipIf(!openssl)('keeps the test profile on loopback whatever a connection na
     expect(await next(message => message === 'network.blocked')).toBe('network.blocked');
     expect(await next(typed('company.checked'))).toMatchObject({ id, check: { result: 'unreachable' } });
   } finally { worker.close(); }
+});
+
+it('writes an approved change only to a project the GitLab connection names', async () => {
+  const { port, send, next } = pair();
+  const requests: ApiRequest[] = [];
+  const worker = companyWorker(port, { guard: false, transport: () => async request => {
+    requests.push(request);
+    const answer = (status: number, body: unknown) => ({ status, headers: {}, body });
+    if (request.path.endsWith('/merge_requests')) return request.method ? answer(201, { id: 1, iid: 5, title: 'Fix', state: 'opened',
+      source_branch: 'flow/fix-1', target_branch: 'main', sha: 'c'.repeat(40), web_url: 'https://git.test/payments/billing-api/-/merge_requests/5' }) : answer(200, []);
+    if (request.path.endsWith('/commits')) return answer(400, { message: 'refused by a push rule' });
+    if (request.path.includes('/branches/')) return answer(404, {});
+    return answer(200, { id: 7, path_with_namespace: 'payments/billing-api', default_branch: 'main', permissions: { project_access: { access_level: 30 }, group_access: null } });
+  } });
+  send({ type: 'company.config', connections: [{ kind: 'gitlab', name: 'gitlab', origin: 'https://git.test/', projects: ['payments/billing-api'], token: '${secret:company.gitlab.token}' }] });
+  const commit = { project: 'payments/billing-api', branch: 'flow/fix-1', start: 'b'.repeat(40), key: 'run:1', message: 'Fix',
+    actions: [{ action: 'delete', file_path: 'a.ts' }] };
+  const merge = { project: 'payments/billing-api', branch: 'flow/fix-1', base: 'main', sha: 'c'.repeat(40), title: 'Fix', description: 'Text' };
+  const ask = async (type: string, input: object, name = 'gitlab') => {
+    const id = randomUUID();
+    send({ type, id, name, input });
+    return next(message => (message as { id?: string }).id === id);
+  };
+  await expect(ask('company.mergeRequest', merge)).resolves.toMatchObject({ type: 'company.opened', mr: { iid: 5 } });
+  await expect(ask('company.commit', commit)).resolves.toMatchObject({ type: 'company.refused', reason: 'incompatible' });
+  requests.length = 0;
+  await expect(ask('company.commit', { ...commit, project: 'payments/ledger' })).resolves.toMatchObject({ type: 'company.refused', reason: 'address' });
+  await expect(ask('company.mergeRequest', merge, 'other')).resolves.toMatchObject({ type: 'company.refused', reason: 'address' });
+  expect(requests).toEqual([]);
+  worker.close();
 });

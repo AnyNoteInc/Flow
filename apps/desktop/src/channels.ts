@@ -113,6 +113,7 @@ export const requestChannels = [
   'runs.control',
   'runs.list',
   'runs.get',
+  'runs.openMergeRequest',
   'runs.cancel',
   'chat.targets',
   'chat.route',

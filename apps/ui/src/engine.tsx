@@ -183,7 +183,7 @@ export function Processes({ conversations,replay, live = false, selected, log, s
         </nav>
         {(replay || live) && <UsedMemory key={detail.id} run={detail.id} />}
         {journal ? <Logs key={detail.id} run={detail.id} finished={!!detail.finishedAt} /> : <>
-        {detail.delivery && <DeliveryResult result={detail.delivery} />}
+        {detail.delivery && <DeliveryResult result={detail.delivery} source={detail.id} />}
         {focused && detail.workflowId === 'sentry-fix' && <ProcessPath detail={detail} />}
         <ol className="run-steps">
           {detail.steps.map(step => <li key={step.id} data-step={step.status}

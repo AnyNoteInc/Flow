@@ -19,6 +19,11 @@ export const examples: RepositoryTarget[] = [
 export function localLocation(item: RepositoryConfig, location: WorkspaceLocation = 'workspace') {
   return location + '/repos/' + (item.source === 'local' ? 'source-' : '') + item.id;
 }
+const projectRemote = (path: string, origin: string) => new URL(path.toLowerCase() + '.git', origin).href;
+/** The project of the connection a saved repository belongs to, as the connection writes it. */
+export function companyProject(gitlab: Extract<ServiceConnection, { kind: 'gitlab' }>, remote: string) {
+  return gitlab.projects.find(path => projectRemote(path, gitlab.origin) === remote);
+}
 /**
  * S6-17.3d1: outside the test profile the projects of the company GitLab connection. The id is the
  * last part of the project path; a project whose id repeats an earlier one is left out.
@@ -32,7 +37,7 @@ export function companyTargets(connections: ServiceConnection[]): RepositoryTarg
   return gitlab.projects.flatMap(path => {
     const id = workflowKey.safeParse(path.split('/').at(-1)!.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, ''));
     if (!id.success || seen.has(id.data)) return [];
-    const target = repositoryTarget.safeParse({ id: id.data, remote: new URL(path.toLowerCase() + '.git', gitlab.origin).href,
+    const target = repositoryTarget.safeParse({ id: id.data, remote: projectRemote(path, gitlab.origin),
       branches: ['main'], links: {}, company: { sentryProject: sentry?.projects ?? [], jiraProject: jira?.projects ?? [] } });
     if (!target.success) return [];
     seen.add(id.data);

@@ -4138,6 +4138,30 @@
           ],
           "additionalProperties": false
         },
+        "runs.openMergeRequest": {
+          "type": "object",
+          "properties": {
+            "args": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/__schema133"
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "result": {
+              "$ref": "#/$defs/__schema7"
+            }
+          },
+          "required": [
+            "args",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "runs.cancel": {
           "type": "object",
           "properties": {
@@ -7768,6 +7792,7 @@
         "runs.control",
         "runs.list",
         "runs.get",
+        "runs.openMergeRequest",
         "runs.cancel",
         "chat.targets",
         "chat.route",
@@ -13855,7 +13880,7 @@
       "type": "object",
       "properties": {
         "repository": {
-          "$ref": "#/$defs/__schema321"
+          "$ref": "#/$defs/__schema67"
         },
         "branch": {
           "$ref": "#/$defs/__schema321"
@@ -13871,8 +13896,7 @@
       "required": [
         "repository",
         "branch",
-        "base",
-        "channel"
+        "base"
       ],
       "additionalProperties": false
     },
@@ -13923,7 +13947,7 @@
         "text": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 2190
+          "maxLength": 2602
         }
       },
       "required": [
@@ -13962,8 +13986,7 @@
         },
         "url": {
           "type": "string",
-          "maxLength": 180,
-          "format": "uri"
+          "maxLength": 600
         }
       },
       "required": [
