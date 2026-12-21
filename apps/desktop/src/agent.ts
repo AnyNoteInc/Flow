@@ -72,7 +72,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   let questionThread: string | undefined;
   let dispatchedQuestion: string | undefined;
-  const routes = chatRoutes(home, chat, mode === 'replay' ? conversations : undefined,
+  const routes = chatRoutes(home, chat, smoke ? undefined : conversations,
     () => closing || changingAuth || !account.available ? undefined : currentOwner,
     memory.startChat);
   memory.resetChat();
@@ -503,7 +503,8 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     } finally { helping.delete(id); }
   }
   function owner(expected?: number) {
-    if (closing || changingAuth || mode !== 'replay' || !hostSession || !account.available || (expected !== undefined && expected !== generation))
+    // S6-17.3e1: the signed-in employee owns runs, cards, notes and settings outside the test profile too.
+    if (closing || changingAuth || smoke || !hostSession || !account.available || (expected !== undefined && expected !== generation))
       return;
     return currentOwner;
   }
@@ -511,6 +512,8 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     const user = owner(expected);
     const session = hostSession;
     if (!user || !session || memory.changing()) throw new Error('Нет доступа к памяти чата.');
+    // Only a recorded session can list what Codex remembered; the app-server has no such request.
+    if (mode !== 'replay') return [];
     const result = await invoke({ method: 'personalNotes', session }, 5000);
     if (result.type !== 'personalNotes' || user !== owner(expected) || hostSession !== session || memory.changing())
       throw new Error('Сеанс изменился.');

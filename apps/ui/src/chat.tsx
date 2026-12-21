@@ -136,7 +136,7 @@ export function Chat({ account }: AccountControl) {
   return (
     <Card className="chat-shell">
       <header>
-        <div>{state.route ? <RouteSelect key={state.generation} generation={state.generation} route={state.route} disabled={history || changing || sending || state.busy} choose={route => void choose(route)} /> : <h2>Codex</h2>}<Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : account.method === 'chatgpt' ? 'ChatGPT' : 'Ключ API'}</Chip></div>
+        <div>{state.route ? <RouteSelect key={state.generation} generation={state.generation} route={state.route} live={account.mode === 'live'} disabled={history || changing || sending || state.busy} choose={route => void choose(route)} /> : <h2>Codex</h2>}<Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : account.method === 'chatgpt' ? 'ChatGPT' : 'Ключ API'}</Chip></div>
         <div>
           {state.route && <Button onClick={() => showHistory(!history)}>{history ? 'К чату' : 'История'}</Button>}
           {!history && kind === 'personal' && !smoke && <label className="memory-toggle" title={state?.memoryAvailable ?
@@ -157,7 +157,7 @@ export function Chat({ account }: AccountControl) {
         {!state?.messages.length && <div className="chat-empty">
           <MessageSquare size={34} aria-hidden />
           <h2>{kind === 'watch' ? 'За чем следить?' : kind === 'question' ? 'Спросите об учебном проекте' : kind === 'process' ? 'Запустите процесс сообщением' : kind === 'design' ? 'Опишите задачу для процесса' : 'Начните разговор'}</h2>
-          <p>{kind === 'watch' ? 'Уведомление придёт во «Входящие». Срок по умолчанию — 14 дней.' : kind === 'question' ? 'Только чтение. Ответ из записи содержит ссылки на файлы и строки.' : kind === 'process' ? 'Каждое сообщение запустит выбранную версию. Отправок во внешние сервисы нет.' : replay ? 'Выберите запрос из записи. Проверка и согласование процесса пройдут на этом компьютере.' :
+          <p>{kind === 'watch' ? 'Уведомление придёт во «Входящие». Срок по умолчанию — 14 дней.' : kind === 'question' ? 'Только чтение. Ответ из записи содержит ссылки на файлы и строки.' : kind === 'process' ? 'Каждое сообщение запустит выбранную версию. Отправки требуют решения во «Входящих».' : replay ? 'Выберите запрос из записи. Проверка и согласование процесса пройдут на этом компьютере.' :
             'Для проверки используйте тестовые данные без кода, снимков экрана и секретов.'}</p>
           <div className="chat-suggestions">
             {(replay ? examples : [smokePrompt]).map(prompt =>

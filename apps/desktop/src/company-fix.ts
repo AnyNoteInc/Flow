@@ -27,7 +27,7 @@ const maxDiff = 32_768;
  * process may show Codex (S6-13), and only when that repository is linked to the error's Sentry project.
  */
 export function companyFix({ home, db, redactor, gitlab, commands, transport }: Options) {
-  function repository(run: RunSummary): RepositoryRecord | undefined {
+  function repository(run: Pick<RunSummary, 'event'>): RepositoryRecord | undefined {
     const scope = processScope(db, 'sentry-fix');
     if (scope.code !== true || !run.event.issue) return undefined;
     const item = db.repos.get(scope.repository);

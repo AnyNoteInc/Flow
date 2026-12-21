@@ -115,7 +115,7 @@ function Breakdown({ report, group, change }: { report: ActivityReport; group: G
   </Card>
 }
 
-export function Activity({ replay }: { replay: boolean }) {
+export function Activity({ available }: { available: boolean }) {
   const team = useTeamOverview()
   const [who, selectActor] = useState<Who>('all')
   const [group, selectGroup] = useState<Group>('process')
@@ -125,7 +125,7 @@ export function Activity({ replay }: { replay: boolean }) {
   const [attempt, retry] = useState(0)
   useEffect(() => {
     const api = window.flow
-    if (!api || !replay) return
+    if (!api || !available) return
     let serial = 0
     function load() {
       const ticket = ++serial
@@ -139,9 +139,9 @@ export function Activity({ replay }: { replay: boolean }) {
     const timer = setInterval(load, 60_000)
     load()
     return () => { serial++; stop(); clearInterval(timer) }
-  }, [who, group, replay, attempt])
-  if (!window.flow || !replay) return <div className="activity-view">
-    <Card>Карта активности доступна в локальном тестовом режиме.</Card>
+  }, [who, group, available, attempt])
+  if (!window.flow || !available) return <div className="activity-view">
+    <Card>Карта активности недоступна в этом режиме.</Card>
     {team && <TeamActivity data={team} />}
   </div>
   return <div className="activity-view">

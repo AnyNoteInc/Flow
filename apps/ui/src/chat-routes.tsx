@@ -5,6 +5,8 @@ import { WorkflowLinks } from './workflow-links'
 import { names, states } from './run-labels'
 
 const choices = { personal: 'Личный чат', design: 'Создание процесса', question: 'Вопросы по коду', watch: 'Наблюдения' } as const
+// Outside the test profile the chat has the routes the core offers there (S6-17.3e).
+const liveKinds = new Set<string>(['personal'])
 function routeId(route: ChatRoute) {
   return route.kind === 'process' ? [route.id, route.version.revision, route.version.digest].join(':') : route.kind
 }
@@ -12,8 +14,8 @@ function label(route: ChatRoute) {
   if (route.kind === 'question' && route.project) return 'Код · ' + route.project.id + ' · версия ' + route.project.revision
   return route.kind === 'process' ? route.id + ' · версия ' + route.version.revision : choices[route.kind]
 }
-export function RouteSelect({ route, disabled, choose, generation }: {
-  route: ChatRoute; generation: number; disabled: boolean; choose: (route: ChatRoute) => void
+export function RouteSelect({ route, disabled, choose, generation, live = false }: {
+  route: ChatRoute; generation: number; disabled: boolean; live?: boolean; choose: (route: ChatRoute) => void
 }) {
   const [targets, setTargets] = useState<ChatRouteOption[]>()
   useEffect(() => {
@@ -66,7 +68,7 @@ export function RouteSelect({ route, disabled, choose, generation }: {
         if (target) choose({ kind: 'process', id: target.id, version: target.version })
       }
     }}>
-    {Object.entries(choices).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+    {Object.entries(choices).filter(([value]) => !live || liveKinds.has(value)).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
     {route.kind === 'process' && !targets?.some(t => routeId(t) === current) &&
       <option disabled value={current}>{label(route)} · {targets ? 'Недоступен' : 'Проверяем…'}</option>}
     {!!targets?.length && <optgroup label="Запустить процесс">{targets.map(t =>

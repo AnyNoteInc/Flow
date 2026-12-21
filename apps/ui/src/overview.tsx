@@ -165,7 +165,7 @@ function Board({ data, send, busy }: { data: QueueOverview; send: Send; busy: bo
   </>
 }
 
-export function Overview({ replay, pending }: { replay: boolean; pending: number }) {
+export function Overview({ available, pending }: { available: boolean; pending: number }) {
   const { status } = useEngine()
   const team = useTeamOverview()
   const [data, show] = useState<QueueOverview>()
@@ -174,8 +174,8 @@ export function Overview({ replay, pending }: { replay: boolean; pending: number
   const [busy, block] = useState(false)
   const [changed, warn] = useState(false)
   useEffect(() => {
-    if (window.flow && replay) return observeQueue(window.flow, value => { show(value); fail(false) }, () => fail(true))
-  }, [replay, retry])
+    if (window.flow && available) return observeQueue(window.flow, value => { show(value); fail(false) }, () => fail(true))
+  }, [available, retry])
   async function send(command: QueueControl) {
     if (!window.flow || busy) return
     warn(false)
@@ -184,8 +184,8 @@ export function Overview({ replay, pending }: { replay: boolean; pending: number
     catch { warn(true); refresh(i => i + 1) }
     finally { block(false) }
   }
-  if (!window.flow || !replay) return <div className="queue-overview">
-    <Card>Управление локальной очередью доступно в локальном тестовом режиме.</Card>
+  if (!window.flow || !available) return <div className="queue-overview">
+    <Card>Управление очередью недоступно в этом режиме.</Card>
     {team && <TeamBoard data={team} />}
   </div>
   if (error) return <Card role="alert">Не удалось получить состояние прогонов. <Button onClick={() => {

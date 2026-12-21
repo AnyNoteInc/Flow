@@ -135,7 +135,7 @@ export function WorkflowPage({ id, run,scope }: Props) {
     {!view ? !failed && <p>Открываем схему…</p> : <>
       <div className="workflow-toolbar">
         <div><h1>{graph?.name ?? (template ? 'Разбор ошибок' : id)}</h1>
-          <p>{graph?.project ?? (template ? 'PAY-241 · Встроенный процесс' : 'Схема недоступна')}
+          <p>{graph?.project ?? (template ? 'Встроенный процесс' : 'Схема недоступна')}
             {version && ' · Версия ' + version.revision}
             {detail && ' · Прогон от ' + new Date(detail.createdAt).toLocaleString('ru-RU')}</p>
         </div>
@@ -155,7 +155,7 @@ export function WorkflowPage({ id, run,scope }: Props) {
       {graph?.trigger.kind === 'schedule' && <p className="workflow-cadence">Расписание · {triggerText(graph.trigger)}</p>}
       {graph?.trigger.kind === 'message' && record?.draft && !sameRevision(record.applied, record.draft) &&
         <p className="workflow-cadence">Источник черновика · {triggerText(graph.trigger)}</p>}
-      {template && detail && <p>Для этого прогона версия шаблона не записана. Показана текущая схема PAY-241.
+      {template && detail && <p>Для этого прогона версия шаблона не записана. Показана текущая схема.
         Статусы относятся к выполненным шагам. <a href={'#/processes?run=' + detail.id}>Открыть шаги прогона</a></p>}
       {trigger && record?.draft && editable && !dirty && !busy && <div className="workflow-external">
         <TriggerForm key={record.draft.revision} draft={record.draft} initial={record.draft.graph.trigger}

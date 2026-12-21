@@ -396,11 +396,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     logs.configure(db.getSettings('data'));
     logs.attachIndex(db.logs);
     logs.log('info', 'storage.ready', 'Базы данных готовы');
-    if (replay) {
-      activity = activityService(db, logs, () => publish('activity.changed', null),
-        ()=>audiences(db.runs.mode,grants()));
-      await activity.start();
-    }
+    activity = activityService(db, logs, () => publish('activity.changed', null),
+      ()=>audiences(db.runs.mode,grants()));
+    await activity.start();
     const tools = replay ? toolAuthority({
       policy: (role, name) => db.permissions.policy(role, name) ?? defaultPolicy(name),
       sensitive: value => redactor.containsSecret(value),
@@ -433,9 +431,10 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     if (shutdown.exiting()) return;
     agent = startAgent({ home, logs, publish, redactor, vault, config,
       watchSession: () => { servers?.cancel(); processes?.watchSession(); }, noteMessage: activity?.message,
-      conversations: replay ? { history: db.chats, projects, repo: () => db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
+      conversations: { history: db.chats, projects, repo: () => replay && db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
+        ...(!replay && { kinds: ['personal', 'process'] as const }),
         disconnect: () => processes?.closeSessionRuns(),
-        dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) } : undefined,
+        dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) },
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint,
       audit: action => db.trackProcessMemory(action, 'codex-runs') });
     if (replay) teams = teamPackages(home, db, agent.owner, redactor, () => {

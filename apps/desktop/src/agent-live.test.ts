@@ -1,0 +1,81 @@
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createConfigService } from '@flow/config';
+import { openStorage, type Storage } from '@flow/db';
+import { createRedactor, createSessionLogger } from '@flow/logging';
+import type { ChatState, HostRequest } from '@flow/shared';
+import { startAgent } from './agent';
+
+// S6-17.3e1: the session of the signed-in employee outside the test profile.
+const fork = vi.hoisted(() => vi.fn());
+vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true }, shell: {}, dialog: {} }));
+vi.mock('./computer', () => ({ monitorComputer: () => ({ handlers: {}, installing: () => false, close: vi.fn() }) }));
+
+const user = '1'.repeat(64);
+let home: string, db: Storage, agent: ReturnType<typeof startAgent>, worker: EventEmitter & { kill(): void; postMessage(request: HostRequest): void };
+let config: ReturnType<typeof createConfigService>, logs: ReturnType<typeof createSessionLogger>;
+const commands: HostRequest[] = [], disconnect = vi.fn(), before = process.resourcesPath;
+let session: string;
+const account = (owner = user) => ({ type: 'account', owner, method: 'chatgpt', pending: false, session });
+
+beforeEach(async () => {
+  vi.stubGlobal('QA_REPLAY', false);
+  vi.stubGlobal('CODEX_VERSION', 'test');
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'flow-agent-live-')));
+  mkdirSync(join(home, 'app', 'codex', 'bin'), { recursive: true });
+  for (const name of ['codex', 'codex.exe']) writeFileSync(join(home, 'app', 'codex', 'bin', name), '');
+  Object.defineProperty(process, 'resourcesPath', { value: join(home, 'app'), configurable: true });
+  config = createConfigService(home, vi.fn());
+  const redactor = createRedactor();
+  logs = createSessionLogger(home, { redactor });
+  db = await openStorage(home, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
+  commands.length = 0;
+  disconnect.mockReset();
+  session = randomUUID();
+  worker = Object.assign(new EventEmitter(), { kill: vi.fn(), postMessage(request: HostRequest) {
+    commands.push(request);
+    if (request.method === 'shutdown') worker.emit('message', { id: request.id, type: 'ok' });
+    if (request.method === 'status') worker.emit('message', { ...account(), id: request.id });
+  } });
+  fork.mockReturnValue(worker);
+  agent = startAgent({ home, config, redactor, logs, publish: vi.fn(), readMemory: () => ({}), vault: { put: vi.fn(), resolve: vi.fn(), remove: vi.fn(), drain: vi.fn() },
+    conversations: { history: db.chats, repo: () => false, kinds: ['personal', 'process'], disconnect, targets: () => [], dispatch: vi.fn() } });
+});
+afterEach(async () => {
+  await agent.close();
+  await config.close();
+  await logs.close();
+  db.close();
+  Object.defineProperty(process, 'resourcesPath', { value: before, configurable: true });
+  rmSync(home, { recursive: true, force: true });
+  vi.unstubAllGlobals();
+});
+const chat = () => agent.handlers['chat.state']!('main') as ChatState;
+
+it('knows the signed-in employee as the owner, and nobody before sign-in or after another account appears', async () => {
+  expect(agent.owner()).toBeUndefined();
+  await agent.status();
+  const { generation, route } = chat();
+  expect(agent.owner()).toBe(user);
+  expect(agent.owner(generation)).toBe(user);
+  expect(route).toEqual({ kind: 'personal' });
+  disconnect.mockClear();
+  worker.emit('message', account('2'.repeat(64)));
+  expect(agent.owner(generation)).toBeUndefined();
+  expect(disconnect).toHaveBeenCalled();
+  worker.emit('message', { type: 'account', method: null, pending: false, session });
+  expect(agent.owner()).toBeUndefined();
+});
+
+it('keeps the training routes out of the chat outside the test profile', async () => {
+  await agent.status();
+  const { generation } = chat();
+  for (const kind of ['question', 'design', 'watch'] as const)
+    await expect(agent.handlers['chat.route']!({ threadId: 'main', generation, route: { kind } })).rejects.toThrow('Unavailable route');
+  expect(await agent.personalNotes(generation)).toEqual([]);
+  expect(commands.some(command => command.method === 'personalNotes')).toBe(false);
+});

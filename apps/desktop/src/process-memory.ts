@@ -11,6 +11,7 @@ import type { Redactor, SessionLogger } from '@flow/logging';
 import { trainingFiles } from '@flow/config';
 import { checkedRoot } from './project-workspaces';
 import { localProject } from './access';
+import { repoAvailability, repositoryTargets } from './repositories';
 import type { Handlers } from './gateway';
 
 type Account = { personalNotes?(generation: number): Promise<string[]>; owner(expected?: number): string | undefined; sessionId(): string | undefined };
@@ -27,6 +28,11 @@ export function processMemories(home: string, db: Storage, account: Account, red
   let active: ReturnType<typeof create> | undefined;
   const sensitive = (text: string) => redactor.containsSecret(text);
   function project(key: string) {
+    // Outside the test profile only a repository whose code may reach Codex lends its notes.
+    if (db.runs.mode !== 'replay') {
+      const item = db.repos.get(key);
+      return !!item && repoAvailability(item, repositoryTargets(db)) === 'available';
+    }
     if (key === localProject.id) return db.access.repo(key);
     const item = db.repos.get(key);
     return !!item && !!checkedRoot(home, db, item);
@@ -271,11 +277,12 @@ export function processMemories(home: string, db: Storage, account: Account, red
     const rights = db.access.epoch();
     const run = db.runs.get(runId);
     const registered = db.repos.get(run.event.project);
-    if (registered && !checkedRoot(home, db, registered)) throw new Error('Project unavailable');
+    if (db.runs.mode === 'replay' && registered && !checkedRoot(home, db, registered)) throw new Error('Project unavailable');
     if (!sessionId || !owner || !db.memory(owner).bound()) return work();
     const flow = session();
     if (run.event.source === 'chat') db.chats.input(runId, owner);
-    const repo = run.workflowId === 'mail-digest' && run.event.project === 'mail' ? undefined : run.workflowId === 'sentry-fix' ? localProject.id : run.event.project;
+    // A company event often names a Sentry or Jira project that is no repository: notes of the process still apply.
+    const repo = db.runs.mode !== 'replay' ? project(run.event.project) ? run.event.project : undefined : run.workflowId === 'mail-digest' && run.event.project === 'mail' ? undefined : run.workflowId === 'sentry-fix' ? localProject.id : run.event.project;
     if (repo && !project(repo)) return work();
     const context = selectContext(flow.library.list().items, {
       role, repo, workflow: run.workflowId, title: run.event.title, now: Date.now(), budget: flow.index.settings().budget,

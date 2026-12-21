@@ -80,14 +80,14 @@ export function WorkflowShelf({ live = false }: { live?: boolean }) {
       {waiting && <p>После доставки ждём ответа в исходной беседе. Если срок истечёт, предложим напоминание. Оно останется черновиком до вашего решения.</p>}
     </details>}
     {missing && <p role="alert">Добавьте подключение Sentry с проектом в <a href="#/settings?group=connectors">Настройках</a>, чтобы создать сводку.</p>}
-    {rules && <Rules workflows={items} />}
+    {rules && <Rules workflows={items} live={live} />}
     {failed && <p role="alert">Не удалось обновить каталог. <Button onClick={() => setAttempt(a => a + 1)}>Повторить</Button></p>}
     <div className="workflow-cards">
       {items.map(item => <Card key={item.id}>
         <a href={workflowLink(item.id)} aria-label={'Открыть схему «' + item.name + '»' +
           (items.some(other => other.id !== item.id && other.name === item.name) ? ' · ' + item.id : '')}>
           <span className="workflow-symbol"><Spline size={24} /></span>
-          <span><strong>{item.name}</strong><small>{item.id === 'sentry-fix' ? 'PAY-241 · Шаблон' : item.id}</small></span>
+          <span><strong>{item.name}</strong><small>{item.id === 'sentry-fix' ? live ? 'Встроенный процесс' : 'PAY-241 · Шаблон' : item.id}</small></span>
           <Chip>{item.state === 'invalid' ? 'Проверить файл' :
             item.state === 'unavailable' ? 'Недоступен' : item.state === 'loading' ? 'Загрузка…' :
             item.draft ? item.state === 'active' ? 'Активен · Правки' : 'Черновик' :

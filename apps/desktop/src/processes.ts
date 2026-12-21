@@ -97,6 +97,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   // S6-17.3d3: outside the test profile Computer Use checks the started application after the person approved it.
   const liveCheck = fix && account.computerCheck && companyCheck({ home, db, fix, owner: account.owner, status: computer,
     window: checkWindow, check: account.computerCheck });
+  // S6-17.3e1: the built-in «Разбор ошибок» runs on recorded errors in the test profile and on company errors outside it.
+  const builtin = automated || !!fix;
   const work = rehearsal({
     ...(fix && { worktree: fix.worktree, stranded: fix.stranded }),
     home, workspace: () => db.getSettings('data').workspace, permission: liveCheck ? liveCheck.permission : checks.permission, verify: liveCheck ? liveCheck.verify : checks.verify,
@@ -193,7 +195,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
   function permitted(run: ReturnType<typeof db.runs.get>):boolean {
     if (mail?.matches(run)) return mail.permitted(run);
+    if (fix && run.workflowId === 'sentry-fix' && !fix.repository(run)) return false;
     return (!commChannel.safeParse(run.event.source).success || !!routing?.messages?.permitted(run)) && runPermitted(db,run);
+  }
+  function cancelForbidden() {
+    for (const run of [...db.runs.stranded(), ...db.runs.unstarted()]) if (!permitted(run)) queue.cancel(run.id);
   }
   function checkMessageRuns() {
     for (const run of [...db.runs.stranded(),...db.runs.unstarted()]) {
@@ -270,17 +276,17 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     logs.log(level, event, message, { source: 'engine', ...context(run, fields), thread });
   });
   if (replay) await queue.recover(['engine-check', 'sentry-fix', ...db.runs.stranded().map(run => run.workflowId)]);
-  else if (live) await queue.recover(['engine-check', ...db.runs.stranded().map(run => run.workflowId)]);
+  else if (live) await queue.recover(['engine-check', 'sentry-fix', ...db.runs.stranded().map(run => run.workflowId)]);
   const bridge = replay || live ? await openBridge(queue.perform) : undefined;
   const template = issueTemplate({
     home,
     attach(api, workflow) {
-      if (shuttingDown || !automated) throw new Error('Disabled workflow');
+      if (shuttingDown || !builtin) throw new Error('Disabled workflow');
       queue.attach(api, workflow);
     },
     onChange(summary) {
       publish('workflows.changed', summary);
-      if (summary.state === 'active' && sentry && !shuttingDown) {
+      if (summary.state === 'active' && (sentry || fix) && !shuttingDown) {
         routing?.recover();
         commands?.recover('execution');
       }
@@ -365,7 +371,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     return publications().request(command, actor);
   }
   function list() {
-    return requests['workflows.list'].result.parse([...(automated ? [template.summary()] : []),
+    return requests['workflows.list'].result.parse([...(builtin ? [template.summary()] : []),
       ...(catalog?.list().map(item => deploy?.summary(item.id) ?? item) ?? [])]);
   }
   async function test(input: WorkflowTestInput, check?: () => void) {
@@ -386,9 +392,15 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       return !!current && current.profileRevision===report.profileRevision &&
         JSON.stringify(current.profiles)===JSON.stringify(report.profiles);
     },connected:channel=>!shuttingDown && !!comms?.connected(channel)}),
-    db, redactor, commands, queue, deploy, catalog, observe: id=>watches?.engine.observe(id), builtinReady: () => !shuttingDown && automated &&
+    db, redactor, commands, queue, deploy, catalog, observe: id=>watches?.engine.observe(id), builtinReady: () => !shuttingDown && builtin &&
       ['active', 'lastValid'].includes(template.summary().state), notify: item => publish('inbox.command', item),
     ...(live && { issues: (event: RoutedEvent) => companyIssueMatches(event, sentryConnection()) }),
+    ...(fix && { builtinFits(event: RoutedEvent) {
+      if (fix.repository({ event })) return true;
+      logs.log('warn', 'route.repository', 'Разбор ошибки не запущен: к проекту Sentry не привязан репозиторий с доступом Codex к коду', {
+        source: 'connectors', data: { project: event.project } });
+      return false;
+    } }),
   });
   const connected = new Set<SourceKind>();
   function sourceStatus(id: SourceKind, online: boolean) {
@@ -468,9 +480,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       configureSources();
       tests?.accessChanged();
     }
-    for (const run of [...db.runs.stranded(), ...db.runs.unstarted()]) {
-      if (!permitted(run)) queue.cancel(run.id);
-    }
+    cancelForbidden();
     reviews?.refresh();
     publish('settings.accessChanged', null);
   }
@@ -479,7 +489,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const handlers: Handlers = {
     ...catalog && repositoryHandlers(db, account.owner, redactor,
       () => ['sentry-fix', ...catalog.list().filter(row => row.state === 'active').map(row => row.id)].slice(0, 100),
-      () => { comms?.abortPreviews(); revokeTools(); reviews?.refresh(); publish('settings.accessChanged', null); publish('memory.changed', null); }),
+      () => { comms?.abortPreviews(); revokeTools(); if (live) cancelForbidden(); reviews?.refresh(); publish('settings.accessChanged', null); publish('memory.changed', null); }),
     ...access && { 'settings.access': access.read, 'settings.editAccess': access.edit },
     ...watches?.handlers,
     ...mail?.handlers,
@@ -576,7 +586,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'workflows.test': test,
     'workflows.list': list,
 
-    'workflows.builtin': () => replay ? issueTopology() : [],
+    'workflows.builtin': () => builtin || replay ? issueTopology() : [],
     'workflows.get': id => ({ ...drafts().get(id), deployment: deploy?.state(id) }),
     'workflows.version': ({ id, revision }) => drafts().version(id, revision),
     'workflows.saveDraft': input => saved(drafts().save(input)),
@@ -753,7 +763,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     configureSources,
     configChanged() {
       reconcileFiles(true);
-      if (!shuttingDown && automated) void template.refresh();
+      if (!shuttingDown && builtin) void template.refresh();
     },
     screenClosed() {
       viewed.clear();
@@ -772,7 +782,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
           try { await mail.connect(api); }
           catch { logs.log('warn', 'mail.template.unavailable', 'Учебный почтовый процесс недоступен'); }
         }
-        if (automated) await template.connect(api);
+        if (builtin) await template.connect(api);
         await deploy?.connect(api);
         if (shuttingDown) return;
         if (automated && routing && sources) {
@@ -788,8 +798,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         schedules?.disconnect();
         deploy?.disconnect();
         template.disconnect();
-        sources?.disable('sentry');
-        connected.delete('sentry');
+        if (sources) { sources.disable('sentry'); connected.delete('sentry'); }
         sentry = undefined;
         queue.disconnect();
       },

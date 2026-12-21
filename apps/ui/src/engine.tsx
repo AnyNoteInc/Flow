@@ -140,10 +140,10 @@ export function Processes({ conversations,replay, live = false, selected, log, s
       <Card className="process-start">
         <div>
           <h2>Проверка движка</h2>
-          <p>{replay ? 'Тестовый процесс проверит очередь и связь с n8n. Внешние сервисы не используются.' :
+          <p>{replay || live ? 'Тестовый процесс проверит очередь и связь с n8n. Внешние сервисы не используются.' :
             'Проверка запуска доступна в тестовом режиме.'}</p>
         </div>
-        {replay && <Button variant="tonal" onClick={() => void change()} disabled={pending || engine.status?.state !== 'ready'}>
+        {(replay || live) && <Button variant="tonal" onClick={() => void change()} disabled={pending || engine.status?.state !== 'ready'}>
           Запустить проверку <ArrowRight size={18} />
         </Button>}
       </Card>
@@ -181,7 +181,7 @@ export function Processes({ conversations,replay, live = false, selected, log, s
           <a href={'#/processes?run=' + detail.id} aria-current={!journal ? 'page' : undefined}>Шаги</a>
           <a href={'#/processes?run=' + detail.id + '&tab=log'} aria-current={journal ? 'page' : undefined}>Журнал</a>
         </nav>
-        {replay && <UsedMemory key={detail.id} run={detail.id} />}
+        {(replay || live) && <UsedMemory key={detail.id} run={detail.id} />}
         {journal ? <Logs key={detail.id} run={detail.id} finished={!!detail.finishedAt} /> : <>
         {detail.delivery && <DeliveryResult result={detail.delivery} />}
         {focused && detail.workflowId === 'sentry-fix' && <ProcessPath detail={detail} />}
@@ -192,7 +192,7 @@ export function Processes({ conversations,replay, live = false, selected, log, s
             <div><strong>{detail.workflowId === 'mail-digest' && step.nodeId === 'save' ? 'Запись в память' :
               detail.workflowId === 'mail-digest' && step.nodeId === 'move' ? 'Перенос в корзину' : names[step.kind]}</strong>
               {step.summary && <p>{step.summary}</p>}
-              {replay && step.status === 'completed' && step.summary && <Remember origin={{ kind: 'step', step: step.id, run: detail.id }} text={step.summary} />}
+              {(replay || live) && step.status === 'completed' && step.summary && <Remember origin={{ kind: 'step', step: step.id, run: detail.id }} text={step.summary} />}
             </div>
             <time dateTime={step.startedAt}>{time(step.startedAt)}</time>
             <Badge status={step.status} />

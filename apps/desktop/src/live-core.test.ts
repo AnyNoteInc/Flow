@@ -1,0 +1,193 @@
+import { execFileSync } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createConfigService } from '@flow/config';
+import { openStorage, type Storage } from '@flow/db';
+import type { N8nApi } from '@flow/engine';
+import { normalizeIssue } from '@flow/integrations';
+import { createRedactor, createSessionLogger } from '@flow/logging';
+import { reviewPayload, type RoutedEvent, type ServiceConnection, type StepKind, type WorkflowTask } from '@flow/shared';
+import type * as CompanyFixModule from './company-fix';
+import type { CompanySources } from './company-sources';
+import { processMemories } from './process-memory';
+import { createProcesses } from './processes';
+
+// S6-17.3e1: the core assembled as outside the test profile. Only the edges are replaced: Electron, n8n,
+// the Codex threads, the GitLab address (a local bare repository) and the repository's own commands.
+const edges = vi.hoisted(() => ({ origin: '' }));
+vi.mock('electron', () => ({
+  app: { isPackaged: false }, BrowserWindow: class {}, session: {},
+  powerMonitor: { on: vi.fn(), off: vi.fn() }, powerSaveBlocker: { start: () => 1, stop: vi.fn(), isStarted: () => false },
+}));
+vi.mock('./company-fix', async original => {
+  const real = await original<typeof CompanyFixModule>();
+  const done = async () => ({ ok: true, code: 0, output: '', seconds: 1 });
+  return { ...real, companyFix: (options: Parameters<typeof real.companyFix>[0]) =>
+    real.companyFix({ ...options, transport: { file: edges.origin }, commands: { setup: done, test: done } }) };
+});
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8',
+  env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
+const gitlab = { kind: 'gitlab', name: 'gitlab', origin: 'https://git.corp.test/', projects: ['shop/checkout'],
+  token: '${secret:company.gitlab.token}' } as Extract<ServiceConnection, { kind: 'gitlab' }>;
+const event = normalizeIssue({ id: '7', shortId: 'CHECKOUT-7', project: { slug: 'checkout' }, level: 'error', status: 'unresolved',
+  title: 'TypeError: total is undefined', firstSeen: '2026-12-20T09:00:00Z', lastSeen: '2026-12-20T09:00:00Z' },
+'https://sentry.corp.test/organizations/acme/issues/7/');
+const user = 'a'.repeat(64);
+const quiet = async (): Promise<never> => { throw new Error('Not expected'); };
+
+let home: string, folder: string, db: Storage, core: Awaited<ReturnType<typeof createProcesses>>;
+let accept: (event: RoutedEvent) => string, signedIn: string | undefined, config: ReturnType<typeof createConfigService>;
+let logs: ReturnType<typeof createSessionLogger>, memories: ReturnType<typeof processMemories>;
+const executions = new Map<string, { workflowId: string; status: string }>();
+const develop = vi.fn();
+
+const api = {
+  port: 4234, resume: vi.fn(async () => {}),
+  async request(method: string, path: string) {
+    if (path === 'workflows' && method === 'POST') return { id: 'w' + ++installed, active: false };
+    const active = /^workflows\/(w\d+)\/activate$/.exec(path);
+    if (active) return { id: active[1], active: true };
+    const execution = /^executions\/(\d+)$/.exec(path);
+    if (execution) return { id: execution[1], ...executions.get(execution[1]!) };
+    return { data: [] };
+  },
+  async webhook() {
+    const executionId = String(executions.size + 1);
+    executions.set(executionId, { workflowId: 'w' + installed, status: 'running' });
+    return { executionId };
+  },
+};
+let installed = 0;
+
+async function step(runId: string, kind: StepKind) {
+  const { port, token } = core.engine.bridge!;
+  const executionId = String(executions.size);
+  const pauses = kind === 'approval' || kind === 'permission';
+  const response = await fetch('http://127.0.0.1:' + port + '/v1/step', { method: 'POST', headers: { 'content-type': 'application/json', 'x-flow-node': token },
+    body: JSON.stringify({ runId, executionId, kind, ...(pauses && { resumeUrl: 'http://127.0.0.1:4234/webhook-waiting/' + executionId + '?signature=' + 'b'.repeat(64) }) }) });
+  return response.ok ? await response.json() as { outcome: string } : { outcome: 'refused ' + response.status };
+}
+
+beforeEach(async () => {
+  for (const [name, value] of Object.entries({ QA_MAIL: undefined, TEST_TRANSCRIPT: '', QA_REPLAY: false })) vi.stubGlobal(name, value);
+  executions.clear();
+  installed = 0;
+  develop.mockReset();
+  signedIn = user;
+  home = realpathSync(mkdtempSync(join(tmpdir(), 'flow-live-core-')));
+  folder = realpathSync(mkdtempSync(join(tmpdir(), 'flow-live-git-')));
+  edges.origin = join(folder, 'origin.git');
+  git(folder, 'init', '-q', '--bare', '--initial-branch=main', edges.origin);
+  const author = join(folder, 'author');
+  git(folder, 'clone', '-q', edges.origin, author);
+  writeFileSync(join(author, 'total.ts'), 'export const total = (items: number[]) => items.reduce((a, b) => a + b);\n');
+  git(author, 'add', '.');
+  git(author, 'commit', '-q', '-m', 'Base');
+  git(author, 'push', '-q', 'origin', 'main');
+  // The folder tree is what the app itself creates, nothing more.
+  config = createConfigService(home, vi.fn());
+  db = await openStorage(home, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
+  db.companyConnections.save(gitlab, null);
+  db.companyConnections.save({ kind: 'sentry', name: 'sentry', origin: 'https://sentry.corp.test/', organization: 'acme',
+    projects: ['checkout'], token: '${secret:company.sentry.token}' }, null);
+  const redactor = createRedactor();
+  logs = createSessionLogger(home, { redactor });
+  const account = { owner: () => signedIn, sessionId: () => signedIn && 'session', checkWatch: quiet, communicationQuestion: quiet };
+  memories = processMemories(home, db, account, redactor, logs, vi.fn());
+  const company = { start: (next: typeof accept) => { accept = next; }, gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x' }),
+    polled: () => ['sentry'], enable: vi.fn(), disable: vi.fn(), interval: vi.fn() } as unknown as CompanySources;
+  const agent = async (task: WorkflowTask) => {
+    develop(task);
+    const answer = { threadId: randomUUID(), model: task.model! };
+    if (task.role === 'reviewer') return { ...answer, outcome: 'accept' as const, report: 'Причина устранена.',
+      reviewed: createHash('sha256').update(reviewPayload(task.runId, task.round, task.evidence!)).digest('hex') };
+    writeFileSync(join(home, 'workspace', 'worktrees', task.runId, 'total.ts'),
+      'export const total = (items: number[]) => items.reduce((a, b) => a + b, 0);\n');
+    return { ...answer, outcome: 'fix' as const, report: 'Сумма начиналась без нуля.' };
+  };
+  core = await createProcesses(db, logs, vi.fn(), redactor, home, agent, quiet, quiet as never, quiet, () => undefined, vi.fn(), quiet, vi.fn(),
+    account as never, vi.fn(), memories, undefined, undefined, company);
+  await core.engine.onReady(api as unknown as N8nApi);
+});
+afterEach(async () => {
+  await core.close();
+  await config.close();
+  await logs.close();
+  db.close();
+  for (const path of [home, folder]) rmSync(path, { recursive: true, force: true });
+  vi.unstubAllGlobals();
+});
+
+function repository(patch: { perimeter?: boolean } = {}) {
+  const list = core.handlers['repos.list']!({ generation: 1 }) as { epoch: number; targets: { id: string; remote: string }[]; projects: { item: { revision: number } }[] };
+  const target = list.targets[0]!;
+  const expected = list.projects[0]?.item.revision ?? null;
+  return core.handlers[expected === null ? 'repos.add' : 'repos.update']!({ generation: 1, epoch: list.epoch, expected, item: { id: target.id, remote: target.remote,
+    source: 'clone', perimeter: false, enabled: true, defaultBranch: 'main', setup: '', test: 'pnpm test', links: { sentryProject: 'checkout' },
+    agents: ['developer', 'reviewer'], workflows: ['sentry-fix'], ...patch } } as never);
+}
+function rule() {
+  return core.handlers['rules.save']!({ id: 'company-errors', revision: 0, source: 'sentry', project: 'checkout', eventType: 'issue.created', state: 'unresolved',
+    workflowId: 'sentry-fix', priority: 5, windowMinutes: 60, inbox: 'direct', enabled: true } as never);
+}
+
+it('offers the built-in process outside the test profile once the engine is ready', () => {
+  expect(core.handlers['workflows.list']!()).toEqual([expect.objectContaining({ id: 'sentry-fix', state: 'active' })]);
+  expect((core.handlers['workflows.builtin']!() as unknown[]).length).toBeGreaterThan(5);
+});
+
+it('takes a company error through the developer, the reviewer and the approval card to the person who is signed in', async () => {
+  repository();
+  rule();
+  accept(event);
+  const [run] = core.handlers['runs.list']!() as { id: string; workflowId: string }[];
+  expect(run?.workflowId).toBe('sentry-fix');
+  const id = run!.id;
+  for (const kind of ['checkout', 'develop', 'review'] as const) expect(await step(id, kind)).toMatchObject({ outcome: 'next' });
+  expect(develop.mock.calls.map(([task]) => [task.role, task.scope.repository, task.issue.shortId]))
+    .toEqual([['developer', 'checkout', 'CHECKOUT-7'], ['reviewer', 'checkout', 'CHECKOUT-7']]);
+  // Computer use is not ready here, so the interface check is skipped.
+  expect(await step(id, 'permission')).toMatchObject({ outcome: 'skipped' });
+  expect(await step(id, 'verify')).toMatchObject({ outcome: 'skipped' });
+  expect(await step(id, 'approval')).toMatchObject({ outcome: 'next' });
+  executions.get('1')!.status = 'waiting';
+  await vi.waitFor(() => expect(db.runs.get(id).status).toBe('waiting'), { timeout: 3000 });
+  const [card] = core.handlers['inbox.list']!({}) as { id: string; version: number; digest: string; content: { diff: string } }[];
+  expect(card!.content.diff).toContain('+export const total');
+  signedIn = 'b'.repeat(64);
+  expect(core.handlers['inbox.list']!({})).toEqual([]);
+  signedIn = user;
+  await core.handlers['inbox.decide']!({ id: card!.id, version: card!.version, digest: card!.digest, decision: 'reject' });
+  await vi.waitFor(() => expect(api.resume).toHaveBeenCalled());
+  executions.get('1')!.status = 'running';
+  expect(await step(id, 'decision')).toMatchObject({ outcome: 'rejected' });
+  expect(await step(id, 'cleanup')).toMatchObject({ outcome: 'next' });
+  expect(existsSync(join(home, 'workspace', 'worktrees', id))).toBe(false);
+});
+
+it('does not start a run for an error without a linked repository, and stops one whose code went back into the perimeter', async () => {
+  rule();
+  accept(event);
+  expect(core.handlers['runs.list']!()).toEqual([]);
+  repository();
+  const other = normalizeIssue({ id: '8', shortId: 'CHECKOUT-8', project: { slug: 'checkout' }, level: 'error', status: 'unresolved',
+    title: 'RangeError: total', firstSeen: '2026-12-20T10:00:00Z', lastSeen: '2026-12-20T10:00:00Z' }, 'https://sentry.corp.test/organizations/acme/issues/8/');
+  accept(other);
+  const [run] = db.runs.list();
+  expect(await step(run!.id, 'checkout')).toMatchObject({ outcome: 'next' });
+  repository({ perimeter: true });
+  expect(db.runs.get(run!.id).status).toBe('cancelled');
+  expect(develop).not.toHaveBeenCalled();
+});
+
+it('gives a process step its notes when the event project shares its name with a repository inside the perimeter', async () => {
+  repository({ perimeter: true });
+  const { run } = db.runs.enqueue('engine-check', { ...event, source: 'manual', eventType: undefined, issue: undefined, externalId: undefined });
+  const work = vi.fn(async () => ({ threadId: randomUUID() }));
+  await memories.execute(run.id, 'analyst', work);
+  expect(work).toHaveBeenCalledWith();
+});

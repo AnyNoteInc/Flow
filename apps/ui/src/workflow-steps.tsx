@@ -69,7 +69,7 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
     <WorkflowCanvas key={nodes.length} {...{ graph, template, run, selected, pick }} move={edit ? move : undefined} />
     <Card className="workflow-inspector" aria-label="Параметры шага">
       {builtin ? <>
-        <Chip>Шаблон PAY-241</Chip>
+        <Chip>Встроенный шаблон</Chip>
         <h3>{builtin.name}</h3><p>Этап встроенного процесса «Разбор ошибок». Шаблон доступен только для чтения.</p>
         {builtin.next.length > 0 && <strong>Далее</strong>}
         {builtin.next.map(id => <Button key={id} variant="tonal" onClick={() => pick(id)}>

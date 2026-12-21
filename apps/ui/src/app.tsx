@@ -80,6 +80,7 @@ export function App() {
   useEffect(() => setCompact(undefined), [layout])
   const collapsed = compact ?? (layout === 'compact' || (layout !== 'expanded' && narrow))
   const content = useRef<HTMLElement>(null)
+  const working = account.account?.mode === 'replay' || account.account?.mode === 'live'
   const hash = useSyncExternalStore(subscribe, () => window.location.hash)
   const route: Route = resolveRoute(hash)
   const params = new URLSearchParams(hash.split('?')[1])
@@ -111,10 +112,10 @@ export function App() {
             <Watches conversations={decisions.conversations} key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
           </Suspense>}
           {route.id === 'overview' && <Suspense fallback={<p>Открываем обзор…</p>}>
-            <Overview key={runScope} pending={decisions.pending.length} replay={account.account?.mode === 'replay'} />
+            <Overview key={runScope} pending={decisions.pending.length} available={working} />
           </Suspense>}
           {route.id === 'activity' && <Suspense fallback={<p>Загружаем активность…</p>}>
-            <Activity key={runScope} replay={account.account?.mode === 'replay'} />
+            <Activity key={runScope} available={working} />
           </Suspense>}
           {route.id === 'processes' && workflow && test && <Suspense fallback={<p>Открываем отчёт…</p>}>
             <WorkflowReportPage key={hash} id={workflow} test={test} revision={Number(params.get('revision'))} />
