@@ -67,7 +67,8 @@ export async function verifyBundle(path, arch, qa, bundledN8n = false, pilot = f
   } else await assert.rejects(stat(join(resources, 'n8n')), 'Unexpected n8n in the package');
   for (const file of [binary, ...native]) {
     assert.ok((await stat(file)).isFile(), 'Missing ' + basename(file));
-    if (mac) execFileSync('/usr/bin/lipo', ['-verify_arch', arch === 'x64' ? 'x86_64' : arch, file]);
+    // The file goes first: lipo of Xcode 16 takes everything after the command for architectures.
+    if (mac) execFileSync('/usr/bin/lipo', [file, '-verify_arch', arch === 'x64' ? 'x86_64' : arch]);
   }
   const fuses = await getCurrentFuseWire(mac ? bundle : binary);
   for (const [key, expected] of Object.entries({
