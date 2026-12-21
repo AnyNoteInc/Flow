@@ -88,9 +88,10 @@ export function dueSlot(trigger: unknown, since: number, now: number) {
   const expression = new Cron(parsed.cron, { timezone: parsed.timeZone, paused: true });
   try {
     let found: Date | undefined;
-    for (const date of expression.nextRuns(1500, new Date(since))) {
-      if (date.getTime() > now) break;
+    let date = expression.nextRun(new Date(since));
+    for (let i = 0; date && date.getTime() <= now && i < 1500; i++) {
       if (date.getTime() > since) found = date;
+      date = expression.nextRun(date);
     }
     return found;
   } finally { expression.stop(); }

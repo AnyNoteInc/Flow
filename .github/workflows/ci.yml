@@ -34,7 +34,8 @@ jobs:
           key: turbo-${{ runner.os }}-checks-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-checks-
       - run: pnpm install --frozen-lockfile
-      - run: pnpm turbo run build lint typecheck test --continue
+      # У раннера четыре ядра, а каждый Vitest сам запускает несколько процессов: больше двух задач сразу дают таймауты.
+      - run: pnpm turbo run build lint typecheck test --continue --concurrency=2
       - run: pnpm --filter @flow/desktop run test:packaging
 
   contracts:

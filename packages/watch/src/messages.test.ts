@@ -104,7 +104,7 @@ it('shares a single stream for a hundred watches and keeps repeat hits distinct 
   expect(notify.mock.calls.filter(([,event])=>!!event)).toHaveLength(200);
   expect(check).not.toHaveBeenCalled();
   expect(db.comms(owner).cursor(message('mattermost',1).target)).toBe(5);
-});
+},20_000);
 it('skips past messages after a runtime reset, permission changes and sleep',async()=>{
   const {thread}=add(message('telegram',1));
   const watch=engine.create(owner,{...messageWatch('telegram',thread),repeat:true},observer);
