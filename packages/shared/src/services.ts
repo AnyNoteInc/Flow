@@ -60,8 +60,9 @@ export const jiraConnection = z.strictObject({
 export const exchangeUser = z.string().max(256).regex(/^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\[A-Za-z0-9][A-Za-z0-9._-]{0,103}|[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190})$/,
   'Expected DOMAIN\\user or user@domain');
 export const mailboxAddress = z.email().max(254);
+// Chromium checks the server's certificate against the macOS store, so there is no CA of its own here.
 export const exchangeConnection = z.strictObject({
-  kind: z.literal('exchange'), name: referenceName, ca: companyCa.optional(),
+  kind: z.literal('exchange'), name: referenceName,
   ews: z.string().max(256).refine(value => {
     if (!URL.canParse(value)) return false;
     const url = new URL(value);

@@ -31,9 +31,9 @@ const runLink = (runId: string) => '#/processes?run=' + encodeURIComponent(runId
 
 // A comment Jira did not take stays with the person until it is sent or rejected.
 const undecided = ({ status }: { status: string }) => ['pending', 'applying', 'failed'].includes(status)
-export function useInbox() {
+export function useInbox(live = false) {
   const watches = useWatches()
-  const conversations = useCorrespondence(watches.generation,watches)
+  const conversations = useCorrespondence(watches.generation,watches,live)
   const tools = useToolCards(watches.generation)
   const comments = useCommentCards(watches.generation)
   const mail = useMailCards(watches.generation)
@@ -319,11 +319,11 @@ export function Inbox({ tab, data, replay, itemId }: {
       {data.failed ? <p className="inbox-notice" role="alert">Не удалось загрузить «Входящие». <Button variant="text" onClick={data.reload}>Повторить</Button></p> :
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
           tab === 'messages' ? <>
-            {replay && <Conversations key={'conversations-' + data.conversations.generation} data={data.conversations} selected={itemId} />}
-            <Drafts key={'drafts-' + data.watches.generation} memory={data.memoryDrafts} quiet={replay} conversations={data.conversations}
+            {(replay || !!data.conversations.accounts.length) && <Conversations key={'conversations-' + data.conversations.generation} data={data.conversations} selected={itemId} />}
+            <Drafts key={'drafts-' + data.watches.generation} memory={data.memoryDrafts} quiet={replay || !!data.conversations.accounts.length} conversations={data.conversations}
               action={!replay && data.watches.generation !== undefined ? runId => <ProposeComment runId={runId} generation={data.watches.generation!} /> : undefined} />
           </> : cards.length > 0 ? cards.map(item => 'comm' in item ?
-            <ConversationLink key={item.id} row={item.comm} data={data.watches}/> : 'comment' in item ?
+            <ConversationLink key={item.id} row={item.comm} data={data.watches} live={data.conversations.live}/> : 'comment' in item ?
             <CommentReview key={item.id + '-' + item.version} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'toolRequest' in item ?
             <ToolApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> :
             'mail' in item ?

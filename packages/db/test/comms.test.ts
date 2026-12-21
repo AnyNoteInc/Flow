@@ -724,3 +724,42 @@ it('advances a lagging settings WAL only when both page proofs match in the reco
   expect(restored.rebuilding(key)).toBe(false);
   expect(restored.events.notices()).toHaveLength(0);
 });
+
+// S6-17.5: a live channel keeps an opaque position together with the posts it brought.
+it('stores a live page with its position and reads back its own reply once',async()=>{
+  const store=await start();
+  expect(store.position(key)).toBeNull();
+  expect(()=>store.append(key,{after:null,next:'a',posts:[]})).toThrow('Out of order page');
+  store.configure({...store.access(key),enabled:true,allowReply:true});
+  expect(store.append(key,{after:null,next:'a',posts:[]})).toEqual({touched:[],skipped:0});
+  const {touched:[id]}=store.append(key,{after:'a',next:'b',posts:[post]});
+  store.analyzed(store.get(id!),{group:'draft',urgent:false,reason:'Есть вопрос',draft:'Отвечу завтра'});
+  const send=()=>{
+    const item=store.get(id!);
+    const op=store.decide({id:item.id,version:item.version,digest:item.digest,decision:'approve'},()=>true).operation!;
+    const {job}=store.outbox.claim(op,()=>true)!;
+    return {op,receipt:{operation:op,digest:job.digest,target:job.target,message:'77',at:5000}};
+  };
+  const {op,receipt}=send();
+  const mine:CommPost={...post,externalId:'77',at:5000,author:'Анна',actor:'anna',text:'Отвечу завтра',self:true};
+  // The channel may read the sent reply before its confirmation arrives, and again after it.
+  expect(store.append(key,{after:'b',next:'c',posts:[mine]}).skipped).toBe(0);
+  expect(store.outbox.settle(op,receipt).status).toBe('sent');
+  expect(store.append(key,{after:'c',next:'d',posts:[mine]}).skipped).toBe(0);
+  expect(store.get(id!).posts.filter(p=>p.self)).toMatchObject([{externalId:'77',operation:op}]);
+  expect(store.get(id!).status).toBe('sent');
+});
+
+it('forgets a live channel of another account but keeps what was sent',async()=>{
+  const store=await start();
+  store.configure({...store.access(key),enabled:true,allowReply:true});
+  const {touched:[id]}=store.append(key,{after:null,next:'a',posts:[post]});
+  store.analyzed(store.get(id!),{group:'draft',urgent:false,reason:'Есть вопрос',draft:'Отвечу'});
+  const item=store.get(id!);
+  const op=store.decide({id:item.id,version:item.version,digest:item.digest,decision:'approve'},()=>true).operation!;
+  store.forget(key);
+  expect(store.position(key)).toBeNull();
+  expect(store.get(id!)).toMatchObject({status:'info'});
+  expect(store.outbox.pending()).toEqual([]);
+  expect(()=>store.outbox.claim(op,()=>true)).toThrow('Missing proof');
+});

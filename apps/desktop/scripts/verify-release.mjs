@@ -42,7 +42,7 @@ export async function verifyBundle(path, arch, qa) {
     join(path, process.platform === 'win32' ? 'flow.exe' : 'flow');
   const resources = join(bundle, mac ? 'Contents/Resources' : 'resources');
   const files = listPackage(join(resources, 'app.asar'), {}).map(file => file.replaceAll('\\', '/').replace(/^\//, ''));
-  for (const file of ['index.cjs', 'preload.cjs', 'codex-host.cjs', 'mcp-gateway.cjs', 'company-connectors.cjs', 'ui/index.html',
+  for (const file of ['index.cjs', 'preload.cjs', 'codex-host.cjs', 'mcp-gateway.cjs', 'company-connectors.cjs', 'company-channel.cjs', 'ui/index.html',
     'migrations/flow/meta/_journal.json', 'migrations/runtime/meta/_journal.json']) {
     assert.ok(files.includes('dist/' + file), 'Missing bundled file ' + file);
   }

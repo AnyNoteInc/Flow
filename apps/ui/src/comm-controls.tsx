@@ -1,18 +1,23 @@
 import { useRef, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
-import type { CommAccount } from '@flow/shared'
+import type { ChannelFailure, CommAccount } from '@flow/shared'
 import { MessageRules } from './comm-rules'
 import { RefreshCw } from './icons'
 import { channelNames, type CommData } from './comm-data'
 import './comm-controls.css'
 
-export function ChannelControl({ account, generation, compact = false }: {
-  account: CommAccount; generation: number; compact?: boolean
+const reasons: Record<ChannelFailure, string> = {
+  address: 'По адресу подключения отвечает не эта система.', certificate: 'macOS не доверяет сертификату сервера.',
+  credentials: 'Сервер не принял имя или пароль. Проверьте подключение.', permissions: 'Недостаточно прав на почтовый ящик.',
+  unreachable: 'Сервер недоступен. «Поток» повторит попытку сам.', incompatible: 'Сервер ответил в неизвестном формате.',
+}
+export function ChannelControl({ account, generation, compact = false, live = false }: {
+  account: CommAccount; generation: number; compact?: boolean; live?: boolean
 }) {
   const request = useRef(0)
   const [busy,wait] = useState(false)
   const [failed,fail] = useState(false)
-  const { channel, connection, enabled, revision, allowReply, state, issue, lastSync } = account
+  const { channel, connection, enabled, revision, allowReply, state, issue, reason, lastSync } = account
   const personal = account.purpose === 'personal'
   const name = personal ? channelNames[channel] : 'Бот Mattermost'
   const title = channel === 'mail' ? 'почту' : name
@@ -48,7 +53,7 @@ export function ChannelControl({ account, generation, compact = false }: {
         {enabled && <RefreshCw size={18}/>}
         {busy ? 'Подождите…' : action}
       </Button>}
-      {!compact && !enabled && personal && <Button variant="text" disabled={disabled} onClick={()=>apply('prepare')}>
+      {!live && !compact && !enabled && personal && <Button variant="text" disabled={disabled} onClick={()=>apply('prepare')}>
         Подключить без загрузки</Button>}
       {!compact && enabled && <>
         {personal && <Button variant="text" disabled={disabled} onClick={() => apply('access')}>
@@ -56,7 +61,7 @@ export function ChannelControl({ account, generation, compact = false }: {
         </Button>}
         <Button variant="text" onClick={() => apply('toggle')}>Отключить</Button>
       </>}
-      {(issue || failed) && <span role="alert">{issue === 'storage' ?
+      {(issue || failed) && <span role="alert">{reason ? reasons[reason] : issue === 'storage' ?
         'Сессия недоступна. Проверьте учебное хранилище. После сброса отключите Telegram и подключите его заново.' :
         'Не удалось получить сообщения. Повторите попытку.'}</span>}
     </div>
@@ -66,10 +71,13 @@ export function ChannelControl({ account, generation, compact = false }: {
 export function ChannelSettings({data}: {data?: CommData}) {
   if (!data || data.generation === undefined) return null
   return <Card className="channel-settings" aria-label="Каналы связи">
-    <header><h2>Каналы связи</h2><Chip>Учебный режим</Chip></header>
-    <p>Все сообщения вымышлены. Подключение открывает доступ к указанным беседам. Для каждого ответа нужно решение во «Входящих».</p>
+    <header><h2>Каналы связи</h2>{!data.live && <Chip>Учебный режим</Chip>}</header>
+    <p>{data.live ? 'Включённый канал читают «Поток» и Codex: сообщение и последние реплики беседы уходят в Codex для разбора и черновика. ' +
+      'Старые сообщения не загружаются. Для каждого ответа нужно решение во «Входящих».' :
+      'Все сообщения вымышлены. Подключение открывает доступ к указанным беседам. Для каждого ответа нужно решение во «Входящих».'}</p>
+    {data.live && !data.failed && !data.accounts.length && <p>Почта появится здесь, когда вы сохраните подключение Exchange в <a href="#/settings?group=connectors">«Подключениях компании»</a>.</p>}
     {data.failed ? <Button onClick={data.reload}>Повторить загрузку</Button> :
-      <div>{data.accounts.map(account => <ChannelControl key={data.generation + account.connection}
+      <div>{data.accounts.map(account => <ChannelControl live={data.live} key={data.generation + account.connection}
         account={account} generation={data.generation!}/>)}</div>}
     <MessageRules data={data}/>
     <a href="#/inbox/messages">Открыть сообщения</a>

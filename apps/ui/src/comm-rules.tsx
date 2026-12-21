@@ -7,7 +7,7 @@ import './comm-rules.css'
 
 const scopes = { off: 'Выключен', all: 'Все каналы', ...channelNames }
 const zones = ['UTC', ...Intl.supportedValuesOf('timeZone')]
-function RuleForm({ generation, schedule }: { generation: number, schedule: CommSchedule }) {
+function RuleForm({ generation, schedule, live }: { generation: number, schedule: CommSchedule, live: boolean }) {
   const [rules,set] = useState(schedule.rules)
   const [busy,wait] = useState(false)
   const [error,fail] = useState(false)
@@ -24,9 +24,9 @@ function RuleForm({ generation, schedule }: { generation: number, schedule: Comm
   return <section className="comm-rules" aria-label="Правила разбора">
     <h3><Bot size={21}/>Правила разбора</h3>
     <div>
-      <strong>Вопрос о статусе</strong><p>{draftStatus ? 'Предложить черновик с пояснением.' : 'Оставить вопрос вам.'}</p>
-      <strong>Учебные клиенты</strong><p>{review === 'off' ? 'Общие правила для всех каналов.' :
-        scopes[review] + ' · разобрать вручную, даже если можно подготовить черновик.'}</p>
+      <strong>{live ? 'Черновики' : 'Вопрос о статусе'}</strong><p>{draftStatus ? 'Предложить черновик с пояснением.' : live ? 'Отвечаете сами, без черновика.' : 'Оставить вопрос вам.'}</p>
+      <strong>{live ? 'Без Codex' : 'Учебные клиенты'}</strong><p>{review === 'off' ? live ? 'Codex разбирает все каналы.' : 'Общие правила для всех каналов.' :
+        scopes[review] + (live ? ' · сообщения не уходят в Codex, вы разбираете их сами.' : ' · разобрать вручную, даже если можно подготовить черновик.')}</p>
       <strong>Сводка Telegram</strong><p>{daily ? 'Каждый день в 18:00 · ' + timeZone : 'Выключена'}</p>
     </div>
     {schedule.digest && <div className="comm-daily"><strong>Сводка за {new Date(schedule.digest.at).toLocaleDateString('ru',{ timeZone })}</strong>
@@ -34,13 +34,13 @@ function RuleForm({ generation, schedule }: { generation: number, schedule: Comm
     <details><summary>Изменить правила</summary>
       <div>
         <p>Правила применятся к новым сообщениям. Ручной разбор имеет приоритет.</p>
-        <label>Разбирать клиентов вручную
+        <label>{live ? 'Не отправлять в Codex' : 'Разбирать клиентов вручную'}
           <select value={rules.review} onChange={e => patch({ review:e.target.value as CommRules['review'] })}>
-            {Object.entries(scopes).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
+            {Object.entries(scopes).filter(([key]) => key !== 'mattermost' || !live).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>
         <label><input type="checkbox" checked={rules.draftStatus} onChange={e => patch({ draftStatus:e.target.checked })}/>
-          Предлагать ответ о статусе</label>
+          {live ? 'Предлагать черновики ответов' : 'Предлагать ответ о статусе'}</label>
         <label><input type="checkbox" checked={rules.daily} onChange={e => patch({ daily:e.target.checked })}/>
           Сводка Telegram в 18:00</label>
         <label>Часовой пояс
@@ -57,7 +57,7 @@ function RuleForm({ generation, schedule }: { generation: number, schedule: Comm
 }
 export function MessageRules({ data }: { data: CommData }) {
   if (!data.schedule || data.generation === undefined) return null
-  return <RuleForm key={data.generation + '-' + data.schedule.rules.revision} generation={data.generation} schedule={data.schedule}/>
+  return <RuleForm live={data.live} key={data.generation + '-' + data.schedule.rules.revision} generation={data.generation} schedule={data.schedule}/>
 }
 
 function localInput(at: number) {

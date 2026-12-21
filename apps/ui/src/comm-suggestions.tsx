@@ -3,8 +3,8 @@ import { Button } from '@flow/design-system'
 import { sampleQuestion, type CommCode, type CommStyle, type CommView } from '@flow/shared'
 
 const labels = { short: 'Коротко', detailed:'Подробно', formal:'Формально' } as const
-type Props = { item: CommView; generation: number; text: string; change: (text: string) => void; busy: boolean }
-export function Suggestions({ item,generation,text,change,busy }: Props) {
+type Props = { live?: boolean; item: CommView; generation: number; text: string; change: (text: string) => void; busy: boolean }
+export function Suggestions({ live = false,item,generation,text,change,busy }: Props) {
   const [style,choose] = useState<CommStyle>('short')
   const [proposal,show] = useState<{ before:string; after:string }>()
   const [proof,code] = useState<CommCode>()
@@ -36,7 +36,7 @@ export function Suggestions({ item,generation,text,change,busy }: Props) {
   }
   if (!analysis) return null
   return <>
-    {analysis.group === 'draft' && !!links?.length && <div className="comm-styles">
+    {analysis.group === 'draft' && !item.runId && (live || !!links?.length) && <div className="comm-styles">
       <div role="group" aria-label="Стиль ответа">{(Object.keys(labels) as CommStyle[]).map(key =>
         <Button key={key} disabled={working || busy} variant={style === key ? 'tonal' : 'text'}
           aria-pressed={style === key} onClick={() => { choose(key); show(undefined) }}>{labels[key]}</Button>)}</div>
@@ -71,7 +71,7 @@ export function Suggestions({ item,generation,text,change,busy }: Props) {
           <p>{proof.citation.file} · строка {proof.citation.line}</p></div>}
       </section>}
     </details>
-    {working && <p role="status">Проверяем учебные данные…</p>}
-    {error && <p role="alert">Не удалось проверить источник. Попробуйте снова после завершения разбора.</p>}
+    {working && <p role="status">{live ? 'Codex готовит вариант…' : 'Проверяем учебные данные…'}</p>}
+    {error && <p role="alert">{live ? 'Codex не подготовил вариант. Попробуйте ещё раз.' : 'Не удалось проверить источник. Попробуйте снова после завершения разбора.'}</p>}
   </>
 }

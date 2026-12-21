@@ -37,6 +37,7 @@ import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { companyConnections } from './company-connections';
 import { authorizeCompanyDelivery } from './company-delivery';
 import { companySources } from './company-sources';
+import { channelProcess, exchangeSignIn, negotiateServers } from './channel-process';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
 import { consumeTestProfile } from './test-profile';
@@ -482,6 +483,20 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       }),
       status: (id, online) => publish('connector.status', { id, status: online ? 'online' : 'offline' }) });
     company = polled;
+    // S6-17.5: mail and messengers run in a process of their own, outside the test profile. In it the
+    // process serves «Проверить подключение» only, and reaches loopback only.
+    const channels = { exchange: channelProcess({ fork: () => utilityProcess.fork(join(__dirname, 'company-channel.cjs'), [], {
+      serviceName: 'Flow Company Mail', cwd: home, stdio: 'ignore', respondToAuthRequestsFromMainProcess: true,
+      env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: 'channel', ...(replay && { FLOW_CONNECTOR_LOOPBACK: '1' }),
+        ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+    }) }) };
+    const signIn = exchangeSignIn({ channel: channels.exchange, vault: companyVault });
+    app.on('login', (event, contents, details, info, callback) => {
+      event.preventDefault();
+      void signIn(contents, details, info).then(answer => answer ? callback(answer.user, answer.password) : callback(), () => callback());
+    });
+    const ticketServers = () => session.defaultSession.allowNTLMCredentialsForDomains(negotiateServers(db.companyConnections.list().map(view => view.connection)));
+    ticketServers();
     powerMonitor.on('suspend', polled.suspend);
     powerMonitor.on('resume', polled.resume);
     processes = await createProcesses(db, logs, publish, redactor, home,
@@ -499,7 +514,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         agent!.graphAgent(task, signal),
       () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories, bindingsForRoles,
       { vault: QA_REPLAY ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
-        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled);
+        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, channels);
     if (shutdown.exiting()) return;
     upkeep.collect();
     engine = startEngine({
@@ -559,9 +574,15 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
     } });
     const connections = companyConnections({ store: db.companyConnections, vault: companyVault,
-      changed: (before, after) => { polled.changed(before, after); processes?.configureSources(); } });
+      changed: (before, after) => {
+        polled.changed(before, after); processes?.configureSources();
+        ticketServers(); processes?.connectionChanged(before, after);
+      } });
     const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers,
-      'company.connections.check': (name: string) => polled.check(name), ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+      'company.connections.check': (name: string) => {
+        const connection = db.companyConnections.get(name)?.connection;
+        return connection?.kind === 'exchange' ? channels.exchange.check(connection) : polled.check(name);
+      }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     // Monotonic timers stop while a laptop sleeps: check hourly and run once
     // per calendar day instead of after 24 hours of uptime.
     let upkeepDay = new Date().toDateString();

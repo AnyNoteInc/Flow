@@ -1,6 +1,6 @@
 import { localDispatch } from '@flow/integrations';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
-import { withTrigger, commChannel, deploymentView, pollableConnection, sourceKind, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
+import { withTrigger, commChannel, deploymentView, pollableConnection, sourceKind, type ServiceConnection, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
 import { sessionRuns } from './session-runs';
 import { watchService, type WatchAccount } from './watch-service';
 import { workflowEditor } from './editor';
@@ -15,6 +15,7 @@ import type { Presets, ChatRouteOption, WorkflowTestTarget, AssistantRequest, As
 import { randomUUID } from 'node:crypto';
 import { app, powerMonitor, powerSaveBlocker, shell } from 'electron';
 import { join } from 'node:path';
+import { companyComms, type ChannelProcesses } from './company-comms';
 import { companyFix } from './company-fix';
 import { companyCheck } from './company-check';
 import { checkWindow } from './check-window';
@@ -69,7 +70,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   acceptedDraft: (thread: string, target: WorkflowTestTarget) => void,
   account: WatchAccount & CommSession & { computerCheck?: (task: ComputerCheckTask, signal: AbortSignal) => Promise<ComputerCheckAnswer> }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
   teamOptions?: { vault: Pick<Vault, 'put' | 'resolve' | 'remove'>; version: string; deviceName: string },
-  company?: CompanySources) {
+  company?: CompanySources, channels?: ChannelProcesses) {
   const replay = db.runs.mode === 'replay';
   // S6-17.3a: outside the test profile, events come from the company connectors process.
   const live = replay ? undefined : company;
@@ -177,7 +178,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const profiles = new Map<string, Presets>();
   const presets = () => db.getSettings('codex').presets;
   let watches: ReturnType<typeof watchService> | undefined = undefined;
-  let comms: ReturnType<typeof commService> | undefined = undefined;
+  let comms: (Omit<ReturnType<typeof commService>, 'handlers'> & { handlers: Handlers }) | undefined = undefined;
+  let companyChannels: ReturnType<typeof companyComms> | undefined = undefined;
   const runAccess=()=>comms?.grants()??[];
   function readable(id:string) {
     return db.runs.visible(id,runAccess());
@@ -444,7 +446,12 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     powerMonitor.on('resume', relay.resume);
     relay.start();
   }
-  comms = sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
+  comms = companyChannels = live && channels ? companyComms({ db, auth: account, redactor, logs, processes: channels,
+    jobs: { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() },
+    changed: () => publish('comms.changed', null), statusChanged: () => publish('comms.status', null), reschedule: () => schedules?.tick(),
+    accessChanged: () => { checkMessageRuns(); watches?.engine.permissions(); reviews?.refresh(); },
+    messages: routing?.messages, workflow: communication }) : undefined;
+  comms ??= sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
     { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
     () => publish('comms.status',null), () => schedules?.tick(),routing?.messages, () => { checkMessageRuns(); watches?.engine.permissions(); reviews?.refresh(); },communication);
   watches = (replay || live) && catalog && deploy ? watchService(db,account,publish,logs,redactor,catalog,deploy,sessions.start,queue,
@@ -777,6 +784,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }, 0, { id: runId, canStart }).run.id);
     },
     resize: queue.resize,
+    connectionChanged(before?: ServiceConnection, after?: ServiceConnection) {
+      if (!shuttingDown) companyChannels?.connectionChanged(before, after);
+    },
     profilesChanged() { reviews?.refresh(); },
     configureSources,
     configChanged() {

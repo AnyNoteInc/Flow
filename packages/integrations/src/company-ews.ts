@@ -15,7 +15,7 @@ export interface EwsResponse { status: number; headers: Record<string, string | 
 export type EwsTransport = (envelope: string) => Promise<EwsResponse>;
 
 // ---- XML ------------------------------------------------------------------------------------
-interface XmlNode { name: string; attrs: Record<string, string>; children: XmlNode[]; text: string }
+export interface XmlNode { name: string; attrs: Record<string, string>; children: XmlNode[]; text: string }
 const incompatible = () => new ApiFailure('incompatible');
 /** A small tree of the answer. No DTD, no entities beyond XML's own, no processing instructions. */
 export function parseXml(xml: string): XmlNode {
@@ -464,7 +464,9 @@ export function ewsTransport(connection: Pick<ExchangeConnection, 'ews'>, fetche
       response = await fetcher(connection.ews, { method: 'POST', redirect: 'manual', signal, body,
         headers: { 'content-type': 'text/xml; charset=utf-8', accept: 'text/xml' } });
     } catch (error) {
-      throw new ApiFailure(/ERR_CERT|ERR_SSL|certificate/i.test(String((error as Error)?.message)) ? 'certificate' : 'unreachable');
+      const text = String((error as Error)?.message);
+      // Chromium cancels a redirect: the address is not EWS, and nothing is sent anywhere else.
+      throw new ApiFailure(/ERR_CERT|ERR_SSL|certificate/i.test(text) ? 'certificate' : /redirect/i.test(text) ? 'address' : 'unreachable');
     }
     const chunks: Uint8Array[] = [];
     let size = 0;

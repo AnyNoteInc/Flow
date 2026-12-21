@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import {
   commDispatch, commPost, commReceipt, commText, telegramAnswer, telegramChat, telegramCursor, telegramLogin,
   type CommDispatch, type CommOutcome, type CommPost, type TelegramAnswer, type TelegramChat, type TelegramConnection,
-  type TelegramCursor, type TelegramLogin,
+  type CommLimits, type TelegramCursor, type TelegramLogin,
 } from '@flow/shared';
 
 // Telegram under the user's own account (S6-11, decisions.md#s6-11). TDLib keeps the session in
@@ -34,6 +34,9 @@ export interface Keychain {
   write(name: string, value: string): Promise<void>;
   remove(name: string): Promise<void>;
 }
+
+/** How often approved replies may leave: a person's pace, well under Telegram's own limits. */
+export const telegramLimits: CommLimits = { account: { max: 10, windowMs: 60_000 }, chat: { max: 4, windowMs: 60_000 } };
 
 const sha = (value: string) => createHash('sha256').update(value).digest('hex');
 export const telegramFolder = (home: string, name: string) => join(home, 'state', 'telegram', sha('telegram:' + name).slice(0, 24));

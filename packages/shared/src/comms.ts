@@ -123,11 +123,15 @@ export type CommAccess = z.infer<typeof commAccess>;
 export const commProfile = z.strictObject({ channel: commChannel, purpose: z.enum(['personal','notices']) })
   .refine(item => item.purpose === 'personal' || item.channel === 'mattermost');
 export type CommProfile = z.infer<typeof commProfile>;
+export const channelFailure = z.enum(['address', 'certificate', 'credentials', 'permissions', 'unreachable', 'incompatible']);
+export type ChannelFailure = z.infer<typeof channelFailure>;
 export const commAccount = commAccess.safeExtend({
   purpose: commProfile.shape.purpose, scope: z.array(label).min(1).max(12), lastSync: stamp.optional(),
   state: z.enum(['off','ready','unavailable','syncing']), issue: z.enum(['source','storage']).optional(),
+  /** What a company server answered (S6-17.5); only next to an issue. */
+  reason: channelFailure.optional(),
   imported: z.boolean(),
-}).refine(value => commProfile.safeParse({channel:value.channel,purpose:value.purpose}).success &&
+}).refine(value => (!value.reason || !!value.issue) && commProfile.safeParse({channel:value.channel,purpose:value.purpose}).success &&
   (value.state === 'unavailable') === !!value.issue && (value.state === 'off' ? !value.enabled : true));
 export type CommAccount = z.infer<typeof commAccount>;
 const commAuthor = z.enum(['user','bot']);

@@ -27,7 +27,8 @@ export function connectionSecretRefs(connection: ServiceConnection): Partial<Rec
 /** Where a connection sends its credentials: a changed address or CA asks for every secret again. */
 export function connectionEndpoint(connection: ServiceConnection) {
   if (connection.kind === 'telegram') return 'telegram';
-  return JSON.stringify([connection.kind, connection.kind === 'exchange' ? connection.ews : connection.origin, connection.ca ?? null]);
+  if (connection.kind === 'exchange') return JSON.stringify([connection.kind, connection.ews]);
+  return JSON.stringify([connection.kind, connection.origin, connection.ca ?? null]);
 }
 
 /** Systems the app polls or signs in to: one connection of each. */

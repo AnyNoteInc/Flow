@@ -165,7 +165,7 @@ export function Connections({ channels,...props }: AccountControl & { channels?:
       <CodexAccount {...props} />
       <Computer {...props} />
     </div>
-    {props.account?.mode === 'replay' && <ChannelSettings data={channels}/>}
+    {(props.account?.mode === 'replay' || props.account?.mode === 'live') && <ChannelSettings data={channels}/>}
     <McpServers />
     <details className="preference-note" onToggle={event => show(event.currentTarget.open)}>
       <summary>Наборы команды</summary>

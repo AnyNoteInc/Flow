@@ -12,11 +12,8 @@ import type { Redactor } from '@flow/logging';
 import type { Handlers } from './gateway';
 import type { startSources } from './sources';
 
+import { commReading, privateFields } from './comm-common';
 import { commTriage, type CommSession, type CommJobs } from './comm-triage';
-function privateFields(redactor: Redactor, value: unknown): boolean {
-  if (typeof value === 'string') return redactor.containsSecret(value);
-  return !!value && typeof value === 'object' && Object.values(value).some(v => privateFields(redactor,v));
-}
 export function commService(db: Storage, auth: CommSession, open: ReturnType<typeof startSources>['openStream'],
   redactor: Redactor, changed: () => void, jobs: CommJobs, transport: LocalTransport, tg?: TelegramRecording,
   statusChanged?: () => void, reschedule?: () => void, messages?: MessageRouting, accessChanged?:()=>void, workflow?:CommunicationRuns) {
@@ -234,18 +231,8 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
     });
   }
   const handlers: Handlers = {
-    'comms.history':({generation,id,digest,version})=>{
-      const store=db.comms(user(generation));
-      const item=store.get(id);
-      if (item.digest!==digest || item.version!==version || !allowed(store,item.target) || privateFields(redactor,item))
-        throw new Error('Stale conversation');
-      const history=store.history(id);
-      const access=grants();
-      const runs=history.runs.filter(run=>db.runs.visible(run,access));
-      const entries=history.entries.map(entry=>entry.runId && !runs.includes(entry.runId)?
-        {...entry,runId:undefined}:entry);
-      return {entries,runs};
-    },
+    ...commReading({ db, redactor, user, allowed, grants, calendar,
+      rulesChanged() { triage.pause(); triage.resume(); reschedule?.(); changed(); } }),
     'comms.sampleReply': ({generation,id,version,digest})=>{
       const store=db.comms(user(generation));
       const item=store.get(id),post=sampleReply(item);
@@ -256,18 +243,6 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       return null;
     },
     'comms.areas': () => subscriptions.map(s=>sampleArea(s.channel).trigger),
-    'comms.rules': ({generation}) => {
-      const view = calendar(db.comms(user(generation))).read();
-      if (privateFields(redactor,view)) throw new Error('Private digest');
-      return view;
-    },
-    'comms.setRules': ({generation,rules}) => {
-      const store = db.comms(user(generation));
-      calendar(store).update(rules);
-      triage.pause(); triage.resume();
-      reschedule?.(); changed();
-      return null;
-    },
     'comms.rewrite': input => preview(input,(item,_,signal) => rewriteAnswer(db,item,input.style,jobs.agent,redactor,signal)),
     'comms.verifyCode': input => preview(input,(item,current,signal) => {
       const project = codeProject(db,item);
@@ -334,12 +309,6 @@ export function commService(db: Storage, auth: CommSession, open: ReturnType<typ
       return null;
     },
     'comms.refresh': async ({ generation, channel }) => { await refresh(generation, channel); return null; },
-    'comms.list': query => {
-      const store = db.comms(user(query.generation));
-      const list = store.list(query, target => allowed(store, target));
-      if (privateFields(redactor, list)) throw new Error('Access denied');
-      return list;
-    },
     'inbox.decideMessage': ({ generation, input }) => {
       const store = db.comms(user(generation));
       const current = store.get(input.id);

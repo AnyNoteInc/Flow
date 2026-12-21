@@ -30,6 +30,8 @@ export const graphAgentTask = z.strictObject({
   /** Codex memory of process runs, in its own CODEX_HOME (S6-14). Only a live run of a process with memory on sets it. */
   memory: z.literal(true).optional(),
   context: memoryPacket.optional(),
+  /** A live triage of a message answers with the fields of `commAnalysis`, as JSON in the report (S6-17.5). */
+  output: z.literal('triage').optional(),
   threadId: z.uuid(), model: referenceName, prompt: plainInstruction,
   effort: rolePreset.shape.effort.optional(), instruction: rolePreset.shape.instruction.optional(),
   // Outside the test profile the input carries the run's events as data: longer than an instruction, links included.

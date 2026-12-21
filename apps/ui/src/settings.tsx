@@ -196,7 +196,7 @@ export function Settings({ values, error, retry, account, initial, start, channe
           {section.id === 'packages' && <TeamSettings />}
           {section.id === 'deployment' && <DeploymentSettings api={api} />}
           {section.id === 'connectors' && <CompanyConnections />}
-          {section.id === 'connectors' && account?.mode === 'replay' && <ChannelSettings data={channels}/>}
+          {section.id === 'connectors' && (account?.mode === 'replay' || account?.mode === 'live') && <ChannelSettings data={channels}/>}
           {section.id !== 'deployment' && accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} {...props} />}
           {section.id === 'watches' && <ObservationSettings value={values.watches} {...props} />}
           {section.id === 'data' && <DataSettings value={values.data} {...props} />}

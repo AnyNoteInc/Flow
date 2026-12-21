@@ -12,6 +12,8 @@ export * from './company-sentry.js';
 export * from './company-check.js';
 export * from './company-worker.js';
 export * from './company-ews.js';
+export * from './company-channel.js';
+export * from './ews-training.js';
 export { RetryLater } from './batches.js';
 
 export * from './comm-feed.js';

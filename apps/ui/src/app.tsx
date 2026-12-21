@@ -66,8 +66,8 @@ function Notice() {
 
 export function App() {
   const preferences = usePreferences()
-  const decisions = useInbox()
   const account = useAccount()
+  const decisions = useInbox(account.account?.mode === 'live')
   const [compact, setCompact] = useState<boolean>()
   const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 1060px)').matches)
   useEffect(() => {

@@ -34,8 +34,8 @@ const checkTitles: Record<ServiceCheck['result'], string> = {
   credentials: 'Токен или пароль не приняты', permissions: 'Недостаточно прав', unreachable: 'Сервер недоступен',
   incompatible: 'Неподдерживаемая версия или ответ',
 }
-// S6-17.2: the polled systems are checked through the connectors process; the others in later steps.
-const checkable = new Set<ServiceKind>(['sentry', 'gitlab', 'jira'])
+// Checked through the processes that use them (S6-17.2, S6-17.5); the others in later steps.
+const checkable = new Set<ServiceKind>(['sentry', 'gitlab', 'jira', 'exchange'])
 
 type Draft = {
   expected: number | null; original?: ServiceConnection; kind: ServiceKind; name: string; address: string; ca: string
@@ -57,7 +57,7 @@ function draftOf({ connection: c, revision }: CompanyConnectionView): Draft {
   const auth = 'auth' in c ? c.auth : undefined
   return { ...empty(c.kind), expected: revision, original: c, name: c.name,
     address: c.kind === 'exchange' ? c.ews : c.kind === 'telegram' ? '' : c.origin,
-    ca: c.kind !== 'telegram' ? c.ca ?? '' : '',
+    ca: 'ca' in c ? c.ca ?? '' : '',
     items: (c.kind === 'grafana' ? c.datasources : c.kind === 'elasticsearch' ? c.indices : c.kind === 'jaeger' ? c.services :
       'projects' in c ? c.projects : []).join('\n'),
     organization: c.kind === 'sentry' ? c.organization : '', mailbox: c.kind === 'exchange' ? c.mailbox : '',
@@ -79,7 +79,7 @@ function build(d: Draft) {
     sentry: () => ({ kind: 'sentry', ...common, organization: d.organization.trim(), projects: items, token: ref, ...polling }),
     gitlab: () => ({ kind: 'gitlab', ...common, projects: items, token: ref, ...polling }),
     jira: () => ({ kind: 'jira', ...common, projects: items, auth: auth('token'), ...polling }),
-    exchange: () => ({ kind: 'exchange', name, ...ca, ews: d.address.trim(), mailbox: d.mailbox.trim(),
+    exchange: () => ({ kind: 'exchange', name, ews: d.address.trim(), mailbox: d.mailbox.trim(),
       auth: d.scheme === 'negotiate' ? { scheme: 'negotiate' } : { scheme: d.scheme, user: d.user.trim(), password: ref } }),
     grafana: () => ({ kind: 'grafana', ...common, token: ref, datasources: items, limits }),
     elasticsearch: () => ({ kind: 'elasticsearch', ...common, indices: items, limits, auth: auth('key') }),
@@ -188,9 +188,11 @@ export function CompanyConnections() {
         {slot && <label>{secretTitles[slot]}<Field aria-label={secretTitles[slot]} type="password" autoComplete="off" value={draft.secret}
           maxLength={16384} placeholder={stored ? 'Сохранён. Оставьте пустым, чтобы не менять' : ''}
           onChange={event => patch({ secret: event.target.value })} /></label>}
-        {draft.kind !== 'telegram' && <label className="repo-wide">Центр сертификации компании (PEM, если сертификата нет в системе)
+        {draft.kind !== 'telegram' && draft.kind !== 'exchange' && <label className="repo-wide">Центр сертификации компании (PEM, если сертификата нет в системе)
           <textarea aria-label="Центр сертификации" className="flow-field" rows={3} value={draft.ca} onChange={event => patch({ ca: event.target.value })} /></label>}
       </fieldset>
+      {draft.kind === 'exchange' && <p>Сертификат сервера проверяет macOS. Центр сертификации компании должен быть в «Связке ключей», как для Outlook.
+        Почта начнёт читаться после включения канала ниже.</p>}
       {draft.scheme === 'negotiate' && <p>Вход по билету Kerberos этого Mac. Пароль не хранится.</p>}
       {draft.expected !== null && <p>После смены адреса или сертификата секрет нужно ввести заново.</p>}
       <div className="preference-actions">

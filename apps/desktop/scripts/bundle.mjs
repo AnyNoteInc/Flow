@@ -61,6 +61,8 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
       'codex-host': '../codex-host/dist/index.js', 'mcp-gateway': '../mcp-gateway/dist/index.js',
       // S6-17.2: the company connectors process ships in every build; recordings only in the test one.
       'company-connectors': '../connectors/dist/company.js',
+      // S6-17.5: one process per mail or messenger connection.
+      'company-channel': '../connectors/dist/channel.js',
       ...(includeReplay ? { connectors: '../connectors/dist/index.js' } : {}),
     },
     define: {

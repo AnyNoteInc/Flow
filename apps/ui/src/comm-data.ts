@@ -33,7 +33,9 @@ export async function readConversations(generation: number, list: NonNullable<Wi
   return { ...first, rows: [...all.values()], next: null }
 }
 
-export function useCorrespondence(generation?: number,watches?:WatchData) {
+/** Outside the test profile a reply goes to the real recipient. */
+export const statusLabel = (status: CommStatus, live = false) => live && status === 'sent' ? 'Ответ отправлен' : live && status === 'failed' ? 'Ответ не отправлен' : responseLabels[status]
+export function useCorrespondence(generation?: number,watches?:WatchData,live = false) {
   const [data, set] = useState<Snapshot>(empty)
   const [retry, reload] = useState(0)
   useEffect(() => {
@@ -60,6 +62,6 @@ export function useCorrespondence(generation?: number,watches?:WatchData) {
   const rows = snapshot.list?.rows ?? []
   const runScope=JSON.stringify([generation,snapshot.accounts.filter(a=>a.enabled)
     .map(a=>[a.channel,a.connection,a.revision,a.issue==='storage'])])
-  return { ...snapshot,watches,runScope,rows, cards: conversationCards(rows), reload: () => reload(x => x + 1) }
+  return { ...snapshot,live,watches,runScope,rows, cards: conversationCards(rows), reload: () => reload(x => x + 1) }
 }
 export type CommData = ReturnType<typeof useCorrespondence>

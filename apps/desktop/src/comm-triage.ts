@@ -2,7 +2,7 @@ import { manualByRule, noExternalLink, referencedAnswer } from './comm-answers';
 import { randomUUID } from 'node:crypto';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
-import { commAnalysis, graphAgentAnswer, graphAgentTask, type CommCode, type CommAnalysis, type CommDetail, type CommTarget } from '@flow/shared';
+import { commAnalysis, graphAgentAnswer, graphAgentTask, type CommCode, type CommAnalysis, type CommDetail, type CommRules, type CommTarget } from '@flow/shared';
 import type { GraphAgent } from './summary';
 
 export type CommSession = {
@@ -35,8 +35,13 @@ export async function analyzeMessage(item: CommDetail, agent: GraphAgent, redact
   } catch { return manual; }
 }
 
+/** S6-17.5: outside the test profile a message is read by a live thread and the person's own rules. */
+export interface LiveTriage {
+  rule: (item: CommDetail, rules: CommRules) => CommAnalysis | undefined;
+  analyze: (item: CommDetail, rules: CommRules, signal: AbortSignal) => Promise<CommAnalysis>;
+}
 export function commTriage(db: Storage, auth: CommSession, jobs: CommJobs, redactor: Redactor,
-  permitted: (target: CommTarget) => boolean, changed: () => void) {
+  permitted: (target: CommTarget) => boolean, changed: () => void, live?: LiveTriage) {
   let running: AbortController | undefined;
   let pending = false;
   let suspended = false;
@@ -49,12 +54,13 @@ export function commTriage(db: Storage, auth: CommSession, jobs: CommJobs, redac
       pending = false;
       if (closed || suspended || running) return;
       const owner = auth.owner(), session = auth.sessionId();
-      if (!owner || !session || db.runs.mode !== 'replay') return;
+      if (!owner || !session || db.runs.mode !== (live ? 'live' : 'replay')) return;
       try {
         const store = db.comms(owner);
         const next = store.nextAnalysis(permitted);
         if (!next) return;
-        const manual = manualByRule(next,store.policy.plan().rules);
+        const { rules } = store.policy.plan();
+        const manual = live ? live.rule(next,rules) : manualByRule(next,rules);
         if (manual) {
           if (store.analyzed(next,manual)) changed();
           kick();
@@ -64,9 +70,9 @@ export function commTriage(db: Storage, auth: CommSession, jobs: CommJobs, redac
         if (!lease) return;
         const controller = new AbortController();
         running = controller;
-        current = analyzeMessage(next, jobs.agent, redactor, controller.signal).then(result => {
+        current = (live ? live.analyze(next, rules, controller.signal) : analyzeMessage(next, jobs.agent, redactor, controller.signal)).then(result => {
           if (!controller.signal.aborted && owner === auth.owner() && session === auth.sessionId() &&
-            permitted(next.target) && store.analyzed(next, referencedAnswer(db,next,result))) changed();
+            permitted(next.target) && store.analyzed(next, live ? result : referencedAnswer(db,next,result))) changed();
         }).catch(() => {
           // A database failure must not turn into a retry loop. A fresh sync can resume.
           suspended = true;

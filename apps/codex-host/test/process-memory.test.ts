@@ -11,7 +11,7 @@ import { createHost } from '../src/host.js';
 type Sent = { home: string; method: string; params?: Record<string, unknown> };
 const answer = '{"report":"Готово"}';
 
-async function setup(runsIdentity: { index: number; signedOut?: boolean } = { index: 0 }) {
+async function setup(runsIdentity: { index: number; signedOut?: boolean } = { index: 0 }, reply = answer) {
   const root = await mkdtemp(join(await realpath(tmpdir()), 'flow-runs-'));
   const chatHome = join(root, 'state', 'codex');
   const runsHome = join(root, 'state', 'codex-runs');
@@ -27,7 +27,7 @@ async function setup(runsIdentity: { index: number; signedOut?: boolean } = { in
     },
     close: () => inner.close(),
   });
-  const turns = { turns: [{ input: 'Ошибка оплаты.', answer }] };
+  const turns = { turns: [{ input: 'Ошибка оплаты.', answer: reply }] };
   const live = vi.fn((_sealed: boolean, memory: boolean) => {
     const home = memory ? runsHome : chatHome;
     return recorded(home, replayTransport(home, 'test', turns));
@@ -41,10 +41,10 @@ async function setup(runsIdentity: { index: number; signedOut?: boolean } = { in
     await host.handle({ id, ...request });
     return post.mock.calls.map(([message]) => message).filter(message => message.id === id).at(-1);
   };
-  const thread = (memory?: true) => {
+  const thread = (memory?: true, output?: 'triage') => {
     const threadId = randomUUID();
     return call({ method: 'graphAgent', task: { threadId, role: 'analyst', model: 'default', input: 'Ошибка оплаты.',
-      prompt: 'Сверь итог.', ...(memory && { memory }) } });
+      prompt: 'Сверь итог.', ...(memory && { memory }), ...(output && { output }) } });
   };
   const starts = (home: string) => sent.filter(item => item.home === home && item.method === 'thread/start');
   return { chatHome, runsHome, sent, live, call, thread, starts,
@@ -131,4 +131,25 @@ it('has no process profile in recorded runs', async () => {
     await host.handle({ id: 'reset', method: 'runsReset' });
     expect(post).toHaveBeenLastCalledWith({ id: 'reset', type: 'fault', code: 'unauthorized' });
   } finally { await host.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+// S6-17.5: a live triage answers with fixed fields; the draft exists only when an answer is needed.
+it.each([
+  [{ group: 'draft', urgent: true, reason: ' Ждут\nответа. ', draft: 'Да, готово.\nАнна' }, { group: 'draft', urgent: true, reason: 'Ждут ответа.', draft: 'Да, готово.\nАнна' }],
+  [{ group: 'draft', urgent: false, reason: '', draft: '  ' }, { group: 'manual', urgent: false, reason: 'Codex не пояснил решение.' }],
+  [{ group: 'info', urgent: false, reason: 'Рассылка.', draft: 'Спасибо!' }, { group: 'info', urgent: false, reason: 'Рассылка.' }],
+])('triages a message with a fixed schema in a sealed thread', async (reply, expected) => {
+  const context = await setup(undefined, JSON.stringify(reply));
+  try {
+    const result = await context.thread(undefined, 'triage');
+    expect(JSON.parse(result.answer.report)).toEqual(expected);
+    expect(context.live).toHaveBeenLastCalledWith(true, false, undefined);
+    const turn = context.sent.find(item => item.method === 'turn/start')!.params!;
+    expect(turn.outputSchema).toMatchObject({ required: ['group', 'urgent', 'reason', 'draft'], additionalProperties: false });
+  } finally { await context.close(); }
+});
+
+it('refuses a triage answer outside its schema', async () => {
+  const context = await setup(undefined, JSON.stringify({ group: 'send', urgent: true, reason: 'x', draft: 'y' }));
+  try { expect(await context.thread(undefined, 'triage')).toMatchObject({ type: 'fault' }); } finally { await context.close(); }
 });

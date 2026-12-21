@@ -122,6 +122,21 @@ testProfiles('company connections are checked through the connectors process, on
     const sentry = panel.getByRole('article', { name: 'sentry' });
     await sentry.getByRole('button', { name: 'Проверить подключение' }).click();
     await sentry.getByText('Сервер недоступен', { exact: true }).waitFor();
+    // S6-17.5: Exchange is asked through its own process and Chromium, which trusts only the macOS store:
+    // the authority made for this run is not in it, so no request and no password goes out.
+    const requests = gitlab.seen.length;
+    assert.deepEqual((await save({ expected: null, secrets: { password: 'e2eMailPassword8' }, connection: { kind: 'exchange', name: 'mail',
+      ews: new URL('/EWS/Exchange.asmx', gitlab.origin).href, mailbox: 'anna@company.test',
+      auth: { scheme: 'ntlm', user: 'COMPANY\\anna', password: '${secret:company.mail.password}' } } })).ok, true);
+    await panel.getByRole('button', { name: 'Добавить подключение' }).click();
+    await panel.getByRole('button', { name: 'Отмена' }).click();
+    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+    await page.getByRole('link', { name: 'Настройки', exact: true }).click();
+    await page.getByRole('button', { name: 'Подключения', exact: true }).click();
+    const mail = panel.getByRole('article', { name: 'mail', exact: true });
+    await mail.getByRole('button', { name: 'Проверить подключение' }).click();
+    await mail.getByText('Сертификат сервера не принят', { exact: true }).waitFor();
+    assert.equal(gitlab.seen.length, requests);
     assert.ok(!(await page.content()).includes(token));
   } finally {
     await desktop?.close();

@@ -169,6 +169,15 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
     const content = JSON.stringify(post);
     if (old) {
       if (old.comm_revision > post.revision) return;
+      // A live channel reads back the reply it sent. The stored copy with its operation stays; when
+      // the channel read it first, the confirmation of the operation replaces it.
+      if (post.self && post.kind !== 'deleted') {
+        const mine = decode(old);
+        if (mine.self && mine.text === post.text && !!mine.operation !== !!post.operation && keyFor(mine) === key) {
+          if (post.operation) db.prepare('UPDATE runtime.messages SET content=? WHERE id=?').run(content, old.id);
+          return;
+        }
+      }
       if (post.operation && old.comm_revision === post.revision) {
         const echo = decode(old);
         if (echo.operation === post.operation && echo.self && echo.text === post.text &&
@@ -244,6 +253,43 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       if (!rebuilding) db.prepare('UPDATE connectors SET comm_seen=? WHERE id=? AND comm_owner=? AND comm_mode=?')
         .run(stamp,connector(batch),owner,mode);
       return [...touched];
+    }).immediate();
+  }
+  /** Where a live channel stopped reading (S6-17.5): opaque to the core, kept with the posts it brought. */
+  function position(key: Key) {
+    return db.prepare<[string], string>('SELECT cursor FROM runtime.connector_cursors WHERE source=?').pluck().get(current(key).source) ?? null;
+  }
+  /** The posts of one page of a live channel together with the position after it. A post that does not fit is skipped, not retried. */
+  function append(key: Key, page: { after: string | null; next: string; posts: CommPost[] }, now = Date.now(), routes?: MessageRoutes) {
+    return db.transaction(() => {
+      if (position(key) !== page.after || !access(key).enabled) throw new Error('Out of order page');
+      const touched = new Set<string>();
+      let skipped = 0;
+      for (const raw of page.posts) {
+        try {
+          const post = commPost.parse(raw);
+          if (post.target.channel !== key.channel || post.target.connection !== key.connection) throw new Error('Another channel');
+          const id = db.transaction(() => put(post, false, now, routes))();
+          if (id) touched.add(id);
+        } catch { skipped++; }
+      }
+      db.prepare(`INSERT INTO runtime.connector_cursors(source,cursor,updated_at) VALUES(?,?,?)
+        ON CONFLICT(source) DO UPDATE SET cursor=excluded.cursor,updated_at=excluded.updated_at,revision=revision+1`)
+        .run(current(key).source, page.next, now);
+      return { touched: [...touched], skipped };
+    }).immediate();
+  }
+  /** Another account or server behind the same name: its messages start over, the old ones are gone. */
+  function forget(key: Key) {
+    db.transaction(() => {
+      db.prepare('DELETE FROM runtime.connector_cursors WHERE source=?').run(current(key).source);
+      const rows = db.prepare<[string,string,string,string],Thread>(select + ' AND source=? AND connection=? AND comm_state IS NOT NULL')
+        .all(owner, mode, key.channel, key.connection);
+      for (const row of rows) {
+        voidPending(row.id, Date.now());
+        const { status } = JSON.parse(row.comm_state!) as State;
+        if (status !== 'sent' && status !== 'removed' && status !== 'rejected') set(row, { status: 'info' }, Date.now());
+      }
     }).immediate();
   }
   function receive(before:CommDetail,raw:CommPost,now=Date.now(),routes?:MessageRoutes) {
@@ -504,6 +550,6 @@ export function correspondence(db: Database.Database, mode: ExecutionMode, ident
       const incoming=(posts:CommPost[])=>commHash(posts.filter(p=>!p.self));
       return incoming(data[3].posts)===incoming(current.posts);
     },
-    receive,followUp,stepDraft,stepFor,expireSteps,events, outbox, policy, wake, access, registered, suggest, synced, rebuilding: (key: Key) => current(key).rebuilding, lastSync: (key: Key) => current(key).at, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor,
+    receive,followUp,stepDraft,stepFor,expireSteps,events, outbox, policy, wake, access, registered, suggest, synced, rebuilding: (key: Key) => current(key).rebuilding, lastSync: (key: Key) => current(key).at, position, append, forget, configure, origin, propose, decide, ingest, nextAnalysis, analyzed, list, get: (id: string) => read(thread(id)), cursor,
   };
 }
