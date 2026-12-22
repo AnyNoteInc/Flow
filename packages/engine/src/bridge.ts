@@ -1,6 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { maxProcessSlots, nodeRequest, nodeResult, type NodeRequest, type NodeResult } from '@flow/shared';
+import { maxProcessSlots, nodeRequest, nodeResult, stepPulseMs, type NodeRequest, type NodeResult } from '@flow/shared';
 import { secret } from './api.js';
 
 export async function openBridge(perform: (request: NodeRequest, transport?: AbortSignal) => Promise<NodeResult>) {
@@ -26,16 +26,15 @@ export async function openBridge(perform: (request: NodeRequest, transport?: Abo
       parts.push(piece);
     }
     const request = nodeRequest.parse(JSON.parse(Buffer.concat(parts).toString('utf8')));
-    // A human may hold the screen longer than the node's normal RPC deadline.
-    // Leading JSON whitespace keeps the authenticated response alive until return.
+    // An agent turn, a repository command or a person holding the screen may take many minutes.
+    // Leading JSON whitespace tells the node that the core is still working on any step.
     const transport = new AbortController();
     res.once('close', () => { if (!res.writableFinished) transport.abort(); });
     if (res.destroyed) return;
     res.setHeader('content-type', 'application/json');
-    const screen = request.kind === 'verify' || (request.kind === 'agent' && request.nodeId === 'mail-summary' && !request.preview);
-    const pulse = screen ? setInterval(() => {
+    const pulse = setInterval(() => {
       if (!res.destroyed && !res.writableNeedDrain) res.write(' ');
-    }, 25_000) : undefined;
+    }, stepPulseMs);
     try {
       const result = nodeResult.parse(await perform(request, transport.signal));
       if (request.runId !== result.runId) throw new Error('Unrelated run');
