@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { IExecuteFunctions, INodeExecutionData, INodeTypeDescription } from 'n8n-workflow';
-import { graphStep, nodeRequest, nodeResult, runId, type NodeRequest, type NodeResult } from '@flow/shared';
+import { graphStep, nodeRequest, nodeResult, runId, stepSilenceMs, type NodeRequest, type NodeResult } from '@flow/shared';
 
 interface Bridge {
   port: number;
@@ -49,9 +49,11 @@ export async function step(ctx: IExecuteFunctions, allowed: NodeRequest['kind'][
   const nodeId = graphStep.safeParse(kind).success ? ctx.getNode().id : undefined;
   const response = kind === 'compose' ? ctx.getInputData()[0]?.json.response : undefined;
   const request = nodeRequest.parse({ nodeId, runId: inputId(ctx), kind, executionId: ctx.getExecutionId(), resumeUrl, preview, response });
-  // The mail reader may wait for the screen lock and then spend up to ten minutes in Codex.
-  const mail = request.kind === 'agent' && request.nodeId === 'mail-summary' && !request.preview;
-  const signals = request.kind === 'verify' ? [] : [AbortSignal.timeout(mail ? 1_500_000 : 120_000)];
+  // Counted in ticks, not elapsed time: after the computer sleeps, one late tick is not silence.
+  const silence = new AbortController();
+  let quiet = 0;
+  const watch = setInterval(() => { if (++quiet >= 12) silence.abort(); }, stepSilenceMs / 12);
+  const signals = [silence.signal];
   const cancel = ctx.getExecutionCancelSignal();
   if (cancel) signals.push(cancel);
   try {
@@ -60,13 +62,19 @@ export async function step(ctx: IExecuteFunctions, allowed: NodeRequest['kind'][
       headers: { 'x-flow-node': bridge.token, 'content-type': 'application/json' },
       body: JSON.stringify(request),
     });
-    if (!response.ok) { await response.body?.cancel(); throw new Error(); }
-    const result = nodeResult.parse(await response.json());
+    if (!response.ok || !response.body) { await response.body?.cancel(); throw new Error(); }
+    const decoder = new TextDecoder();
+    let text = '';
+    for await (const part of response.body) {
+      quiet = 0;
+      text += decoder.decode(part, { stream: true });
+    }
+    const result = nodeResult.parse(JSON.parse(text));
     if (result.runId !== request.runId) throw new Error();
     return result;
   } catch {
     throw new Error('Ядро не подтвердило шаг процесса.');
-  }
+  } finally { clearInterval(watch); }
 }
 
 export function route(result: NodeResult, outputs = 1): INodeExecutionData[][] {
