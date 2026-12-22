@@ -434,6 +434,8 @@ export class CodexSession {
       void this.account().then(status => { if (!status.reset) this.options.onAccount?.(status); }).catch(() => {});
       return;
     }
+    // A chat connection runs no terminals (S7-06).
+    if (message.method === 'command/exec/outputDelta') return;
     const turn = this.active.get(message.params.threadId);
     if (!turn) return;
     if (!turn.id) {

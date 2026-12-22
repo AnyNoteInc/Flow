@@ -12,6 +12,7 @@ import { codexModels, presets, defaultPresets, shortcuts, shortcutDefaults, file
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
 import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyFilter, historyItem, sessionModel, contextUsage, workingCopyChanges, fileDiff, sessionChange } from './conversations.ts';
+import { maxTerminals, terminalInfo, terminalInput, terminalOutput, terminalScreen, terminalSize } from './terminal.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
 import { serviceCheck } from './services.ts';
 import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
@@ -451,6 +452,13 @@ export const requests = {
   /** The working copies of the open session and what changed in them (S7-05). */
   'chat.changes': { args: z.tuple([chatIdentity]), result: z.array(workingCopyChanges).max(12) },
   'chat.diff': { args: z.tuple([chatIdentity.extend({ copy: z.uuid(), path: z.string().min(1).max(4096) })]), result: fileDiff },
+  /** S7-06: the person's terminals in the working copies of the open session. */
+  'terminal.list': { args: z.tuple([chatIdentity]), result: z.array(terminalInfo).max(maxTerminals) },
+  'terminal.open': { args: z.tuple([chatIdentity.extend({ copy: z.uuid(), size: terminalSize })]), result: terminalInfo },
+  'terminal.attach': { args: z.tuple([chatIdentity.extend({ id: z.uuid() })]), result: terminalScreen },
+  'terminal.input': { args: z.tuple([terminalInput]), result: done },
+  'terminal.resize': { args: z.tuple([z.strictObject({ id: z.uuid(), size: terminalSize })]), result: done },
+  'terminal.close': { args: z.tuple([z.strictObject({ id: z.uuid() })]), result: done },
   'chat.state': { args: byId, result: chatState },
   'chat.new': { args: none, result: done },
   'chat.cancel': { args: byId, result: done },
@@ -516,6 +524,8 @@ export const events = {
   'auth.changed': authStatus,
   'computerUse.changed': computerUseStatus,
   'chat.changed': chatState,
+  'terminal.output': terminalOutput,
+  'terminal.exit': z.strictObject({ id: z.uuid(), code: z.int().nullable() }),
   'config.changed': configReport,
   'settings.accessChanged': z.null(),
   'settings.notice': noticeKind,

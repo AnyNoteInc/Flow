@@ -82,6 +82,8 @@ test('the work panel lists the changes of a run the session started and shows ea
     assert.equal(Math.round((await panel.boundingBox()).width), 480);
     await panel.getByRole('tab', { name: 'Изменения' }).focus();
     await page.keyboard.press('ArrowRight');
+    assert.equal(await panel.getByRole('tab', { name: 'Терминал' }).getAttribute('aria-selected'), 'true');
+    await page.keyboard.press('End');
     assert.equal(await panel.getByRole('tab', { name: 'Контекст' }).getAttribute('aria-selected'), 'true');
     await page.reload();
     await page.getByRole('button', { name: 'Рабочая панель' }).click();

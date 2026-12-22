@@ -16,6 +16,7 @@ import { manageMemory, type AgentCommand } from './agent-memory';
 import type { Handlers } from './gateway';
 import { loginUrl } from './oauth';
 import { processCodexMemory } from './process-codex-memory';
+import { createTerminals, terminalProfile, testTerminalProfile } from './terminals';
 import type { Vault } from './secrets';
 
 declare const CODEX_VERSION: string;
@@ -37,7 +38,14 @@ interface Options {
   publish: <E extends EventChannel>(channel: E, data: FlowEvents[E]) => void;
 }
 
-export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint, tools, conversations, watchSession, noteMessage, audit }: Options) {
+export function startAgent({ home, vault, logs, redactor, publish: deliver, config, readMemory, endpoint, tools, conversations, watchSession, noteMessage, audit }: Options) {
+  // A session that leaves the chat takes its terminals along (S7-06).
+  const publish: Options['publish'] = (channel, data) => {
+    deliver(channel, data);
+    if (channel === 'chat.changed') late.terminals?.sync();
+  };
+  // Made below, once the chat routes exist; the chat may change before that.
+  const late: { terminals?: ReturnType<typeof createTerminals> } = {};
   const requested = process.env.FLOW_CODEX_MODE;
   const mode = QA_REPLAY ? 'replay' : !app.isPackaged && (requested === 'replay' || requested === 'smoke') ? requested : 'live';
   const smoke = mode === 'smoke';
@@ -80,9 +88,12 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     { begin: memory.startChat, containsSecret: text => redactor.containsSecret(text),
       redact: text => redactor.text(text), ready: () => !closing && !changingAuth && account.available,
       forget: async thread => (await invoke({ method: 'forget', thread }, 15_000)).type === 'ok',
-      failed: () => logs.log('warn', 'session.forget', 'Codex пока не удалил тред удалённой сессии', { source: 'codex-host' }) });
+      failed: () => logs.log('warn', 'session.forget', 'Codex пока не удалил тред удалённой сессии', { source: 'codex-host' }),
+      switched: () => late.terminals?.sync() });
   memory.resetChat();
   const pending = new Map<string, Pending>();
+  const terminals = late.terminals = createTerminals({ invoke: (command, timeoutMs) => invoke(command, timeoutMs), copies: identity => routes.copies(identity),
+    chat: () => chat, publish, profile: () => mode === 'replay' ? testTerminalProfile(home) : terminalProfile() });
   const accepted = new Map<string, WorkflowTestTarget>();
   function acceptedDraft(thread: string, target: WorkflowTestTarget) {
     if (closing || !hostSession || smoke) return;
@@ -147,6 +158,10 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (!result.success) return;
     const message = result.data;
     if ('id' in message && message.id && !pending.has(message.id)) return;
+    if (message.type === 'terminalOutput' || message.type === 'terminalExit') {
+      if (!closing) terminals.receive(message);
+      return;
+    }
     if (closing) {
       if ((message.type === 'ok' || message.type === 'fault') && message.id) pending.get(message.id)?.(message);
       return;
@@ -228,6 +243,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       child.off('message', receive);
       if (worker !== child) return;
       worker = undefined;
+      terminals.lost();
       disconnect();
       if (closing) return;
       logs.log('error', 'host.exit', 'Процесс Codex остановлен', { source: 'codex-host' });
@@ -396,6 +412,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       })).response === 1,
       audit: action => audit?.(action) }),
     ...routes.handlers,
+    ...terminals.handlers,
     'auth.status': status,
     'auth.signIn': ({ method }) => changeAuth(async () => {
       if (account.available || account.pending) return account;
@@ -510,6 +527,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     computer.close();
     clearTimeout(scheduled);
     routes.close();
+    terminals.close();
     disconnect();
     playback = undefined;
     const child = worker;

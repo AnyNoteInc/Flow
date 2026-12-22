@@ -23,6 +23,7 @@ export * from './routing.js';
 export * from './schedules.js';
 
 export * from './conversations.js';
+export * from './terminal.js';
 
 export * from './watches.js';
 

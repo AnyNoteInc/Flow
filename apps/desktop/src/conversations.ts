@@ -34,9 +34,11 @@ interface ChatPorts {
   ready: () => boolean;
   /** A thread of a removed session is still there; the next start tries again. */
   failed: () => void;
+  /** The chat now writes to another saved session (S7-06: its terminals end). */
+  switched?: () => void;
 }
 export function chatRoutes(home: string, chat: ChatState, services: ChatServices | undefined,
-  owner: () => string | undefined, { begin, forget, containsSecret, redact, ready, failed }: ChatPorts) {
+  owner: () => string | undefined, { begin, forget, containsSecret, redact, ready, failed, switched }: ChatPorts) {
   let conversation: string = randomUUID();
   // The Codex thread this session continues once the host no longer holds it.
   let thread: string | undefined;
@@ -66,6 +68,7 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     chat.session = conversation = id;
     if (title === undefined) delete chat.title;
     else chat.title = title;
+    switched?.();
   }
   function renew() {
     thread = undefined;
@@ -306,5 +309,5 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     if (!request) throw new Error('No message identity');
     return history.claimWatch(user, conversation, request, text);
   }
-  return { handlers, readable, record, renew, reset, dispatch, question, claimWatch, attach, detach, past, remember, choose, measure, thread: () => thread, sweep, close };
+  return { handlers, readable, record, renew, reset, dispatch, question, claimWatch, attach, detach, past, remember, choose, measure, copies, thread: () => thread, sweep, close };
 }

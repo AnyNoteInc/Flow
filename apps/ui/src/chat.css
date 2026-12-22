@@ -179,3 +179,60 @@
   .chat-layout[data-list], .chat-layout[data-list][data-panel] { grid-template-columns: minmax(0, 1fr); }
   .chat-layout .sessions { position: absolute; z-index: 5; inset: 0 auto 0 0; width: min(300px, 100%); box-shadow: var(--shadow-level-2); }
 }
+
+/* S7-06: the person's terminal. The screen is drawn by Flow, so the page keeps its strict style policy. */
+.work-panel > [role=tabpanel][data-tab=terminal] { display: flex; overflow: hidden; }
+.terminals { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.terminals > p { margin: 12px 16px 0; }
+.terminal-bar { display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 4px 8px; border-bottom: 1px solid var(--border-light); }
+.terminal-tabs { display: flex; flex: 1; gap: 4px; min-width: 0; overflow-x: auto; }
+.terminal-tabs > span { display: flex; flex: none; align-items: center; max-width: 220px; border-radius: 8px; }
+.terminal-tabs > span[data-active] { background: var(--fill-selected); }
+.terminal-tabs > span > button:first-child { min-width: 0; min-height: 36px; overflow: hidden; padding: 0 4px 0 12px; border: 0; background: transparent;
+  color: var(--secondary); font: var(--label-large); text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.terminal-tabs > span[data-active] > button:first-child { color: var(--md-sys-color-on-secondary-container); }
+.terminal-tabs > span > button:first-child:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: 8px; }
+.terminal { --term-fg: #1f1f24; --term-bg: #f7f6fb; --term-cursor: #5344bd;
+  --term-0: #1f1f24; --term-1: #b3261e; --term-2: #146c2e; --term-3: #7d5700; --term-4: #3b55b5; --term-5: #8e3d9e; --term-6: #006a6a; --term-7: #6d6a75;
+  --term-8: #55525d; --term-9: #d6453b; --term-10: #2a8a45; --term-11: #9a6b00; --term-12: #5470d6; --term-13: #a855ba; --term-14: #008585; --term-15: #8c8994;
+  display: flex; flex: 1; flex-direction: column; min-height: 0; }
+:root[data-theme="dark"] .terminal { --term-fg: #e6e1ea; --term-bg: #141218; --term-cursor: #c9bfff;
+  --term-0: #49454f; --term-1: #f2b8b5; --term-2: #8fd8a0; --term-3: #f0c76e; --term-4: #a9c4ff; --term-5: #e3b5f0; --term-6: #7fd8d4; --term-7: #cac4d0;
+  --term-8: #938f99; --term-9: #ffd2cf; --term-10: #b4f2c2; --term-11: #ffe09a; --term-12: #cfdcff; --term-13: #f3d3ff; --term-14: #a8f2ee; --term-15: #f4eff4; }
+.terminal-screen { position: relative; flex: 1; min-height: 0; overflow: hidden; margin: 8px; padding: 4px 8px; border-radius: 8px;
+  background: var(--term-bg); color: var(--term-fg); cursor: text; }
+.terminal-screen:focus-within { outline: 2px solid var(--primary); outline-offset: 0; }
+.terminal-screen:focus { outline: 2px solid var(--primary); }
+.terminal-screen pre, .terminal-measure { margin: 0; font: 13px/18px var(--font-code); white-space: pre; }
+.terminal-screen pre > div { height: 18px; overflow: hidden; }
+.terminal-measure { position: absolute; visibility: hidden; pointer-events: none; }
+.terminal-input { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; overflow: hidden; }
+.terminal .bold { font-weight: 700; }
+.terminal .dim { opacity: .6; }
+.terminal .italic { font-style: italic; }
+.terminal .underline { text-decoration: underline; }
+.terminal .strike { text-decoration: line-through; }
+.terminal .underline.strike { text-decoration: underline line-through; }
+.terminal .invisible { color: transparent; }
+.terminal .ifg { color: var(--term-bg); }
+.terminal .ibg { background: var(--term-fg); }
+.terminal .cursor { outline: 1px solid var(--term-cursor); outline-offset: -1px; background: var(--term-cursor); color: var(--term-bg); }
+.terminal-hint { margin: 0 16px 10px; color: var(--muted); font: var(--body-small); }
+.terminal[data-ended] .terminal-screen { opacity: .75; }
+@media (forced-colors: active) { .terminal .cursor { forced-color-adjust: none; background: Highlight; color: HighlightText; } }
+.terminal .fc0 { color: var(--term-0); } .terminal .bc0 { background: var(--term-0); }
+.terminal .fc1 { color: var(--term-1); } .terminal .bc1 { background: var(--term-1); }
+.terminal .fc2 { color: var(--term-2); } .terminal .bc2 { background: var(--term-2); }
+.terminal .fc3 { color: var(--term-3); } .terminal .bc3 { background: var(--term-3); }
+.terminal .fc4 { color: var(--term-4); } .terminal .bc4 { background: var(--term-4); }
+.terminal .fc5 { color: var(--term-5); } .terminal .bc5 { background: var(--term-5); }
+.terminal .fc6 { color: var(--term-6); } .terminal .bc6 { background: var(--term-6); }
+.terminal .fc7 { color: var(--term-7); } .terminal .bc7 { background: var(--term-7); }
+.terminal .fc8 { color: var(--term-8); } .terminal .bc8 { background: var(--term-8); }
+.terminal .fc9 { color: var(--term-9); } .terminal .bc9 { background: var(--term-9); }
+.terminal .fc10 { color: var(--term-10); } .terminal .bc10 { background: var(--term-10); }
+.terminal .fc11 { color: var(--term-11); } .terminal .bc11 { background: var(--term-11); }
+.terminal .fc12 { color: var(--term-12); } .terminal .bc12 { background: var(--term-12); }
+.terminal .fc13 { color: var(--term-13); } .terminal .bc13 { background: var(--term-13); }
+.terminal .fc14 { color: var(--term-14); } .terminal .bc14 { background: var(--term-14); }
+.terminal .fc15 { color: var(--term-15); } .terminal .bc15 { background: var(--term-15); }

@@ -8,6 +8,7 @@ import { threadScope } from './codex-scope.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
 import { contextUsage, questionAnswer, sessionModel } from './conversations.js';
 import { toolLease } from './tools.js';
+import { terminalSize } from './terminal.js';
 import { digest, workflowLinks, workflowTestTarget, plainInstruction, referenceName } from './workflows.js';
 import { computerPlugin } from './computer.js';
 import { credentialLiteral } from './sensitive.js';
@@ -93,6 +94,20 @@ export type ComputerCheckTask = z.infer<typeof computerCheckTask>;
 export const computerCheckAnswer = z.strictObject({ threadId: z.uuid(), passed: z.boolean(), report: z.string().min(1).max(240) });
 export type ComputerCheckAnswer = z.infer<typeof computerCheckAnswer>;
 export const chatPurpose = z.enum(['design', 'watch', 'assistant']);
+/**
+ * S7-06: a terminal of the person, started by a separate app-server with the user's rights. The core picks the folder,
+ * the shell and its environment; the host only passes them on. Its output goes back to the core, not to a thread.
+ */
+const terminal = z.uuid();
+const terminalBytes = z.base64().max(131_072);
+export const terminalStart = z.strictObject({
+  cwd: z.string().min(2).max(4096).startsWith('/').or(z.string().regex(/^[A-Za-z]:\\/).max(4096)),
+  command: z.array(z.string().min(1).max(4096)).min(1).max(4),
+  env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), z.string().max(32_768))
+    .refine(env => Object.keys(env).length <= 48),
+  size: terminalSize,
+});
+export type TerminalStart = z.infer<typeof terminalStart>;
 export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('status') }),
   z.strictObject({ id, method: z.literal('computerCheck'), task: computerCheckTask }),
@@ -134,6 +149,10 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('personalNotes'), session: z.uuid() }),
   z.strictObject({ id, method: z.literal('newThread'), threadId: id }),
   z.strictObject({ id, method: z.literal('cancel'), threadId: id }),
+  z.strictObject({ id, method: z.literal('terminalOpen'), terminal, start: terminalStart }),
+  z.strictObject({ id, method: z.literal('terminalWrite'), terminal, data: terminalBytes }),
+  z.strictObject({ id, method: z.literal('terminalResize'), terminal, size: terminalSize }),
+  z.strictObject({ id, method: z.literal('terminalClose'), terminal }),
   z.strictObject({ id, method: z.literal('shutdown') }),
 ]);
 
@@ -164,6 +183,8 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('fault'), id: id.optional(), links: workflowLinks.optional(),
     code: z.enum(['offline', 'failed', 'unauthorized', 'busy', 'interrupted', 'cancelUnconfirmed', 'timeout']) }),
   z.strictObject({ type: z.literal('restarted') }),
+  z.strictObject({ type: z.literal('terminalOutput'), terminal, data: z.base64().min(1).max(350_000) }),
+  z.strictObject({ type: z.literal('terminalExit'), terminal, code: z.int().nullable() }),
 ]);
 export type HostMessage = z.infer<typeof hostMessage>;
 export type HostRequest = z.infer<typeof hostRequest>;

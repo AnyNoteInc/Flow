@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { computerPluginName } from '@flow/shared';
+import { computerPluginName, terminalSize } from '@flow/shared';
 
 // Narrow runtime projections of the pinned app-server schema. In particular,
 // account/read never returns email, account IDs or credentials to the host.
@@ -115,6 +115,19 @@ export const protocol = {
     output: z.object({ turn }),
   },
   'turn/interrupt': { input: z.object({ threadId: id, turnId: id }), output: empty },
+  // S7-06: a terminal of the person. No thread or turn: the output stays between this client and the process.
+  'command/exec': {
+    input: z.strictObject({
+      command: z.array(id).min(1), cwd: id, processId: id, tty: z.literal(true), size: terminalSize,
+      sandboxPolicy: z.strictObject({ type: z.literal('dangerFullAccess') }),
+      disableTimeout: z.literal(true), disableOutputCap: z.literal(true),
+      env: z.record(z.string(), z.string().nullable()),
+    }),
+    output: z.object({ exitCode: z.int() }),
+  },
+  'command/exec/write': { input: z.strictObject({ processId: id, deltaBase64: z.string().min(1) }), output: empty },
+  'command/exec/resize': { input: z.strictObject({ processId: id, size: terminalSize }), output: empty },
+  'command/exec/terminate': { input: z.strictObject({ processId: id }), output: empty },
 };
 
 export type Method = keyof typeof protocol;
@@ -139,5 +152,6 @@ export const notification = z.discriminatedUnion('method', [
       ? 'credentials' as const : 'failed' as const).nullish(),
   }) }),
   z.object({ method: z.literal('account/updated'), params: empty }),
+  z.object({ method: z.literal('command/exec/outputDelta'), params: z.object({ processId: id, deltaBase64: z.string() }) }),
 ]);
 export type Notification = z.infer<typeof notification>;

@@ -71,6 +71,7 @@ import UnarchiveSvg from '@material-symbols/svg-400/rounded/unarchive.svg?raw'
 import MoreVerticalSvg from '@material-symbols/svg-400/rounded/more_vert.svg?raw'
 import PanelCloseSvg from '@material-symbols/svg-400/rounded/left_panel_close.svg?raw'
 import RightPanelSvg from '@material-symbols/svg-400/rounded/right_panel_open.svg?raw'
+import TerminalAddSvg from '@material-symbols/svg-400/rounded/terminal_add.svg?raw'
 import PanelOpenSvg from '@material-symbols/svg-400/rounded/left_panel_open.svg?raw'
 
 type SymbolProps = ComponentProps<'svg'> & { size?: number; filled?: boolean }
@@ -150,4 +151,5 @@ export const MoreVertical = symbol(MoreVerticalSvg)
 export const PanelClose = symbol(PanelCloseSvg)
 export const PanelOpen = symbol(PanelOpenSvg)
 export const RightPanel = symbol(RightPanelSvg)
+export const TerminalAdd = symbol(TerminalAddSvg)
 export { CheckCircle2 as CircleCheck, CircleAlert as AlertCircle }

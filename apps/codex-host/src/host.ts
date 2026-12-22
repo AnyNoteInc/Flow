@@ -8,7 +8,7 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { createRedactor } from '@flow/logging';
-import { CodexError, CodexSession, memoryLabel, replayTransport, type Account, type RecordedCalls, type Transport } from '@flow/codex-client';
+import { CodexError, CodexSession, createTerminals, memoryLabel, replayTransport, type Account, type RecordedCalls, type Transport } from '@flow/codex-client';
 import { plainText, requestedModel, withoutCode, type ContextUsage, type ProcessMemoryAccount, type WatchCheck, type ThreadScope } from '@flow/shared';
 import { computerCheckAnswer, type ComputerCheckTask } from '@flow/shared';
 import { reviewPayload, hostMessage, hostRequest, smokePrompt, workflowAnswer, graphAgentAnswer, type GraphAgentTask, type ToolLease, type WorkflowTestTarget, type ComputerPluginName, type HostMessage, type HostRequest, type WorkflowTask } from '@flow/shared';
@@ -35,6 +35,8 @@ export interface HostOptions {
   prepareComputer?: () => Promise<ComputerPluginName>;
   post: (message: HostMessage) => void;
   restartDelay?: number;
+  /** S7-06: a separate app-server for the person's terminals, without a thread or the gateway token. */
+  terminal?: () => Transport;
 }
 
 // S6-17.5: a live triage of one message. The answer has fixed fields; the core still checks them.
@@ -70,6 +72,10 @@ export function createHost(options: HostOptions) {
   let changingPlugin = false;
   let changingAuth: Promise<void> | undefined;
   const send = (message: HostMessage) => options.post(hostMessage.parse(message));
+  const terminals = options.terminal && createTerminals(options.terminal, {
+    output: (terminal, data) => send({ type: 'terminalOutput', terminal, data }),
+    exit: (terminal, code) => send({ type: 'terminalExit', terminal, code }),
+  });
 
   const bindings = new Map<string, (lease?: ToolLease) => void>();
   const grants = new Map<string, ToolLease>();
@@ -576,6 +582,7 @@ export function createHost(options: HostOptions) {
     targets.clear();
     turns.clear();
     clearTimeout(retry);
+    await terminals?.shutdown();
     await screen?.close();
     await Promise.allSettled([...workflows.values()].map(client => client.close()));
     workflows.clear();
@@ -598,6 +605,15 @@ export function createHost(options: HostOptions) {
       }
       if (request.method === 'shutdown') {
         await close();
+        return send({ id, type: 'ok' });
+      }
+      if (request.method === 'terminalOpen' || request.method === 'terminalWrite' || request.method === 'terminalResize' ||
+          request.method === 'terminalClose') {
+        if (!terminals || closing) throw new CodexError('offline');
+        if (request.method === 'terminalOpen') await terminals.open(request.terminal, request.start);
+        if (request.method === 'terminalWrite') await terminals.write(request.terminal, request.data);
+        if (request.method === 'terminalResize') await terminals.resize(request.terminal, request.size);
+        if (request.method === 'terminalClose') await terminals.close(request.terminal);
         return send({ id, type: 'ok' });
       }
       if (request.method === 'screenPlay' || request.method === 'screenEnd' || request.method === 'screenInterrupt') {

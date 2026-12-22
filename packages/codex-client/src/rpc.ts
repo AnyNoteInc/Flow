@@ -3,6 +3,8 @@ import { notification, protocol, type Method, type Notification, type Params, ty
 
 export interface Transport {
   recordedNotes?: () => string[];
+  /** The app-server process, where there is one (S7-06). */
+  pid?: number;
   start(receive: (message: unknown) => void, closed: () => void): void;
   send(message: object): void;
   close(): Promise<void>;
