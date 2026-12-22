@@ -78,11 +78,12 @@ export function liveMcp(options: Settings) {
       const saved = await vault.resolve('${secret:' + key + '}', new Set([key]), stop);
       current();
       if (typeof saved !== 'string') throw denied();
-      const { bearer, updated } = await context7Access(saved, stop).catch(() => {
+      // A refresh may consume the saved token. Once it starts, finish it and keep
+      // the replacement even if the reader is gone. Sign-out waits in this queue.
+      const { bearer, updated } = await context7Access(saved, AbortSignal.timeout(20_000)).catch(() => {
         current();
         throw new ExternalReadError('authorization');
       });
-      current();
       if (updated) await vault.put(key, updated);
       current();
       redactor.protect(bearer);
@@ -299,5 +300,6 @@ export function liveMcp(options: Settings) {
     'mcp.review': review,
     'mcp.authenticate': authenticate,
   };
-  return { scan, operations, handlers, cancel, refresh() { cancel(); options.changed(); } };
+  // A refresh reaches the vault only after the provider answers. Wait for it on exit.
+  return { scan, operations, handlers, cancel, drain: () => updating, refresh() { cancel(); options.changed(); } };
 }

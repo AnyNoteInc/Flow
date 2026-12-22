@@ -238,6 +238,43 @@ it('serializes refresh with logout and does not restore the old session', async 
   expect(calls()).toEqual([]);
 });
 
+it('keeps a rotated Context7 session when the read is cancelled during the refresh', async () => {
+  writeFileSync(file, declaration.replace(url, context7Resource));
+  vi.mocked(context7Login).mockResolvedValueOnce('session');
+  vi.mocked(context7Access).mockResolvedValueOnce({ bearer: 'test-bearer' });
+  remote.mockResolvedValue(inventory);
+  await authenticate('signIn');
+  await approve();
+  remote.mockClear();
+  const started = deferred<void>();
+  const refresh = deferred<{ bearer: string; updated: string }>();
+  // Like the real exchange, an aborted request loses the provider's answer.
+  const access = vi.mocked(context7Access).mockClear().mockImplementationOnce((_, signal) => {
+    started.resolve();
+    return Promise.race([refresh.promise, new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+    })]);
+  });
+  const controller = new AbortController();
+  const subject: ToolSubject = { session, account, threadId: randomUUID(), role: 'chat', area: 'mcp' };
+  const operation = provider.operations(subject).find(tool => tool.description.name === read)!;
+  const cancelled = Promise.resolve(operation.run(args, { subject, signal: controller.signal, decision: 'allow',
+    check: () => controller.signal.throwIfAborted() }));
+  await started.promise;
+  controller.abort();
+  await expect(cancelled).rejects.toMatchObject({ reason: 'cancelled' });
+  // Exit waits for the provider's answer, then for the vault.
+  const put = vi.spyOn(vault, 'put');
+  const drained = provider.drain().then(() => expect(put).toHaveBeenCalledOnce());
+  refresh.resolve({ bearer: 'renewed', updated: 'rotated' });
+  await drained;
+  access.mockResolvedValueOnce({ bearer: 'next' });
+  remote.mockResolvedValueOnce(inventory).mockResolvedValueOnce(result);
+  expect(await connect().call()).toMatchObject({ untrustedText: 'Example library' });
+  expect(access.mock.calls.map(([record]) => record)).toEqual(['session', 'rotated']);
+  expect(remote.mock.calls.map(([, credential]) => credential)).toEqual([{ context7: 'next' }, { context7: 'next' }]);
+});
+
 it('expires a blocked Context7 rotation and a queued read without resuming either after the keyring unlocks', async () => {
   writeFileSync(file, declaration.replace(url, context7Resource));
   vi.mocked(context7Login).mockResolvedValueOnce('session');

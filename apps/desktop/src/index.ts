@@ -261,7 +261,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     await upkeep?.drain();
     await finalize([
       [() => config.close(), () => pendingBackup, () => company?.close(), () => queries?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
-      [() => projects?.close(), () => vault.drain(), () => gateway?.close()],
+      [() => projects?.close(), async () => { await imports?.drain(); await vault.drain(); }, () => gateway?.close()],
       [() => activity?.close()],
       [() => logs.log('info', 'core.stop', 'Сеанс завершён')],
       [() => logs.close()],
