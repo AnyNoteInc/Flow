@@ -55,7 +55,8 @@ it('preserves reviewed read failures over IPC and reports them as MCP tool error
     const name = 'ext_docs__search';
     expect(await call(name)).toMatchObject({ error: { code: -32601 } });
     for (const [category, pattern] of [
-      ['authorization', /авторизац/], ['quota', /Квота/], ['notIndexed', /не проиндексирован/],
+      ['authorization', /авторизац/], ['credentialStore', /хранилища ОС/],
+      ['quota', /Квота/], ['notIndexed', /не проиндексирован/],
     ] as const) {
       reason = category;
       expect(await call(reason === 'notIndexed' ? 'ext_figma__figma_list_screens' : name)).toEqual({ jsonrpc: '2.0', id: 1, result: {

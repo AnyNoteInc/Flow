@@ -2,12 +2,15 @@ import { basename } from 'node:path';
 import { headerSecret, pinnedDirectory, readServerSources, sourceDigest, type ServerSource } from '@flow/config';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
-import { ToolRefusal, type ExternalOperation } from '@flow/mcp';
-import { serverDirectory, toolAlias, type ServerCard, type ServerDecision, type ToolRole, type ToolSubject } from '@flow/shared';
+import { ExternalReadError, ToolRefusal, type ExternalOperation } from '@flow/mcp';
+import {
+  serverDirectory, toolAlias, type ServerAuthentication, type ServerCard, type ServerDecision, type ToolRole, type ToolSubject,
+} from '@flow/shared';
 import { authorizedStep } from './agent-scope';
+import { context7Access, context7Login, context7Resource } from './context7-oauth';
 import type { Handlers } from './gateway';
-import { mcpHeader } from './mcp-headers';
-import { mcpHttps } from './mcp-https';
+import { mcpHeader, withCredentialDeadline } from './mcp-headers';
+import { mcpHttps, type McpCredential } from './mcp-https';
 import { liveInventory, readArguments, readManifest, readResult } from './mcp-reads';
 import { localMcp } from './mcp-stdio';
 import type { Vault } from './secrets';
@@ -20,6 +23,7 @@ type Peer = {
 type Settings = {
   home: string; db: Storage; redactor: Redactor; vault: Vault;
   owner(generation?: number): string | undefined;
+  open?(url: string): Promise<void>;
   online(): boolean;
   changed(): void;
 };
@@ -29,21 +33,23 @@ const inventoryDigest = (tools: ReturnType<typeof liveInventory>) =>
   sourceDigest(JSON.stringify([...tools].sort(([a],[b]) => a.localeCompare(b, 'en'))));
 const alias = (name: string) => name.toLowerCase().replaceAll('_', '-');
 
-function peer(source: ServerSource, vault: Vault, user: string): Peer | undefined {
+type ResolveBearer = (user: string, signal: AbortSignal, check: () => void) => Promise<string>;
+function peer(source: ServerSource, vault: Vault, user: string, resolveBearer: ResolveBearer): Peer | undefined {
   const { name, path, value } = source;
   if (!readManifest(name) || path !== 'mcp/' + name + '.toml' || value.enabled === false || value.flow?.desktop_only) return;
   if ('command' in value) return localMcp(source);
   const { url, flow } = value;
   if (/[?#\\\s]/.test(url)) return;
   if (name === 'context7') {
-    if (url !== 'https://mcp.context7.com/mcp' || flow?.header || flow?.token) return;
+    if (![context7Resource, 'https://mcp.context7.com/mcp'].includes(url) || flow?.header || flow?.token) return;
   } else if (['grafana', 'obsidian', 'okno'].includes(name) || !flow?.header || !flow.header_scheme ||
-      flow.token !== headerSecret(name, url, flow.header_scheme)) return;
+      new URL(url).hostname === 'mcp.context7.com' || flow.token !== headerSecret(name, url, flow.header_scheme)) return;
   // connect() constructs a fresh peer per operation. Resolve the OS credential
   // once for its inventory and call, never across turns, owners or operations.
-  let header: string | undefined;
+  let header: McpCredential | undefined;
   return { digest: source.fingerprint, async request(action, signal, check, importKey) {
-    if (flow?.header && header === undefined) header = await mcpHeader(source, user, vault, !!importKey, check);
+    if (url === context7Resource && header === undefined) header = { context7: await resolveBearer(user, signal, check) };
+    if (flow?.header && header === undefined) header = await mcpHeader(source, user, vault, !!importKey, check, signal);
     check();
     return mcpHttps(url, header, action, signal, check);
   } };
@@ -54,6 +60,35 @@ export function liveMcp(options: Settings) {
   const root = pinnedDirectory(home);
   const active = new Map<string, AbortController>();
   const store = (user: string) => db.confirmations(user, 'mcp', 'read-only');
+  // Only one Context7 endpoint is supported. Serialize refresh, replacement
+  // and removal so a rotated token can never resurrect a signed-out session.
+  let updating = Promise.resolve();
+  function exclusive<T>(run: () => Promise<T>) {
+    const pending = updating.then(run);
+    updating = pending.then(() => {}, () => {});
+    return pending;
+  }
+  const slot = (user: string) => 'live-mcp.' + sourceDigest(JSON.stringify([user, context7Resource]));
+  const resolveBearer: ResolveBearer = (user, signal, check) =>
+    withCredentialDeadline(signal, stop => exclusive(async () => {
+      // Include time queued behind a native write. Never start a stale refresh.
+      const current = () => { stop.throwIfAborted(); check(); };
+      current();
+      const key = slot(user);
+      const saved = await vault.resolve('${secret:' + key + '}', new Set([key]), stop);
+      current();
+      if (typeof saved !== 'string') throw denied();
+      // A refresh may consume the saved token. Once it starts, finish it and keep
+      // the replacement even if the reader is gone. Sign-out waits in this queue.
+      const { bearer, updated } = await context7Access(saved, AbortSignal.timeout(20_000)).catch(() => {
+        current();
+        throw new ExternalReadError('authorization');
+      });
+      if (updated) await vault.put(key, updated);
+      current();
+      redactor.protect(bearer);
+      return bearer;
+    }));
   function session(generation?: number) {
     const user = owner(generation);
     if (!user || db.runs.mode !== 'live') throw denied();
@@ -67,7 +102,7 @@ export function liveMcp(options: Settings) {
       const target = 'url' in value ? new URL(value.url).origin : name === 'grafana' && value.env?.GRAFANA_URL && URL.canParse(value.env.GRAFANA_URL) ?
         new URL(value.env.GRAFANA_URL).origin : basename(value.command);
       if (redactor.containsSecret(target)) return [];
-      const transport = peer(source, vault, user);
+      const transport = peer(source, vault, user, resolveBearer);
       if (!transport) return [];
       const digest = sourceDigest(JSON.stringify(['reads-v1', transport.digest, readManifest(name)]));
       return [{ source, path, digest, target, transport }];
@@ -85,7 +120,8 @@ export function liveMcp(options: Settings) {
       const tools = entry.inventory ?? [];
       const status = !online() ? 'offline' : entry.approved ? 'approved' : entry.revoked ? 'revoked' :
         tools.length ? 'pending' : 'unknown';
-      return { ...entry.ref, tools, status, server: {
+      return { ...entry.ref, tools, status,
+        ...('url' in value && value.url === context7Resource && { oauth: 'context7' as const }), server: {
         origin: { kind: 'user' }, name: alias(name), target, transport: 'url' in value ? 'https' : 'stdio',
         args: [], environment: [], scripts: [], requested: null, disabled: [], ask: [],
         roles: roles.filter(role => !flow?.agents || flow.agents.includes(role)),
@@ -111,10 +147,48 @@ export function liveMcp(options: Settings) {
     if (!current?.active || current.ref.digest !== card.digest || current.ref.revision !== card.revision) throw denied();
     return found;
   }
+  async function authenticate(input: ServerAuthentication) {
+    const user = session(input.generation);
+    const { path } = input;
+    const open = options.open;
+    if (!open || active.has(path) || lookup(user, input).oauth !== 'context7') throw denied();
+    const controller = new AbortController();
+    active.set(path, controller);
+    const trust = store(user);
+    let ref = trust.read(path)!.ref;
+    function check() {
+      if (controller.signal.aborted || session(input.generation) !== user || lookup(user, ref).oauth !== 'context7') throw denied();
+    }
+    try {
+      const record = input.action === 'signIn' ? await context7Login(url => {
+        check();
+        return open(url);
+      }, controller.signal) : undefined;
+      await exclusive(async () => {
+        check();
+        // Invalidate even an existing chat before changing the identity it uses.
+        trust.decide(ref, 'inspect');
+        ref = trust.read(path)!.ref;
+        options.changed();
+        check();
+        if (record) await vault.put(slot(user), record);
+        else await vault.remove(slot(user));
+        check();
+      });
+      return scan(user);
+    } finally { active.delete(path); options.changed(); }
+  }
   async function review(input: ServerDecision) {
     const user = session(input.generation);
     const { path, action } = input;
     const card = lookup(user, input);
+    if (action === 'revoke' && card.status === 'approved' && active.has(path)) {
+      active.get(path)!.abort();
+      const trust = store(user);
+      trust.decide(trust.read(path)!.ref, 'revoke');
+      options.changed();
+      return scan(user);
+    }
     if (active.has(path)) throw denied();
     const trust = store(user);
     const controller = new AbortController();
@@ -224,6 +298,8 @@ export function liveMcp(options: Settings) {
   const handlers: Handlers = {
     'mcp.list': ({ generation }) => scan(session(generation)),
     'mcp.review': review,
+    'mcp.authenticate': authenticate,
   };
-  return { scan, operations, handlers, cancel, refresh() { cancel(); options.changed(); } };
+  // A refresh reaches the vault only after the provider answers. Wait for it on exit.
+  return { scan, operations, handlers, cancel, drain: () => updating, refresh() { cancel(); options.changed(); } };
 }
