@@ -2,20 +2,27 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { CodexSession, inspectComputerUse, installComputerUse, marketplaceFile, marketplaceRoot, replayTransport, RpcClient } from '../src/index.js';
 
-function fixture(name: 'computer-use' | 'unified-computer-use', plugin = {}, server = {}, path = marketplaceFile('/flow')) {
+type Discovery = (threadId?: string) => { result: object } | { error: object };
+
+function fixture(name: 'computer-use' | 'unified-computer-use', plugin = {}, server: Record<string, unknown> | Discovery = {},
+  path = marketplaceFile('/flow')) {
   const id = name + '@openai-bundled';
   const serverName = name === 'computer-use' ? 'computer-use' : 'cua_repl';
   const fake = replayTransport('/flow', 'test', { turns: [{ input: 'hi', answer: 'ok' }] });
   let receive!: (value: unknown) => void;
   const send = vi.fn((message: object) => {
-    const request = message as { id: number; method: string };
+    const request = message as { id: number; method: string; params?: { threadId?: string } };
     if (request.method === 'plugin/installed') receive({ id: request.id, result: { marketplaces: [{
       name: 'openai-bundled', path, plugins: [{ name, id, enabled: true, installed: true,
         source: { type: 'local', path: join(marketplaceRoot('/flow'), 'plugins', name) }, installPolicy: 'AVAILABLE', availability: 'AVAILABLE', ...plugin }],
     }] } });
-    else if (request.method === 'mcpServerStatus/list') receive({ id: request.id, result: { data: [{
-      name: serverName, pluginId: id, tools: { sample: {} }, runtimeStatus: 'connected', ...server,
-    }] } });
+    else if (request.method === 'mcpServerStatus/list') {
+      if (typeof server === 'function') receive({ id: request.id, ...server(request.params?.threadId) });
+      else receive({ id: request.id, result: { data: [{
+        name: serverName, pluginId: id, tools: { [serverName === 'cua_repl' ? 'js' : 'get_app_state']: {} },
+        runtimeStatus: 'connected', ...server,
+      }] } });
+    }
     else fake.send(message);
   });
   const rpc = new RpcClient({
@@ -33,13 +40,69 @@ it.each(['computer-use', 'unified-computer-use'] as const)('accepts a trusted %s
   await rpc.close();
 });
 
-it.each([{ pluginId: 'wrong' }, { tools: {} }, { toolsError: 'private' }, { runtimeStatus: 'failed' },
-  { runtimeStatus: null, serverInfo: {} }, { name: 'other' }, { authStatus: 'notLoggedIn' }])('does not trust a missing or unrelated runtime (%#)', async server => {
+it.each([{ pluginId: 'wrong' }, { tools: {} }, { tools: { js: {} } }, { toolsError: 'private' }, { runtimeStatus: 'failed' },
+  { runtimeStatus: null, serverInfo: {} }, { name: 'other' }, { environmentId: 'remote' },
+  { authStatus: 'notLoggedIn' }])('does not trust a missing or unrelated runtime (%#)', async server => {
   const { rpc } = fixture('computer-use', {}, server);
   const status = await inspectComputerUse(rpc, '/flow');
   expect(status.mcpReady).toBe(false);
+  expect(status.serverDisabled).toBeUndefined();
   expect(JSON.stringify(status)).not.toContain('private');
   await rpc.close();
+});
+
+const endpoint = { name: 'cua_repl', pluginId: 'unified-computer-use@openai-bundled', environmentId: 'local' };
+const cached = { result: { data: [{ ...endpoint, runtimeStatus: null, tools: {} }] } };
+const disabled = { ...endpoint, runtimeStatus: 'disabled', tools: {} };
+const connected = { ...endpoint, runtimeStatus: 'connected', tools: { js: {} } };
+
+it.each(['computer-use', 'unified-computer-use'] as const)('reports an explicitly disabled %s server without installing or probing it', async name => {
+  const { rpc, send } = fixture(name, {}, { runtimeStatus: 'disabled', tools: {} });
+  const status = await inspectComputerUse(rpc, '/flow', '/flow/chat');
+  expect(status).toMatchObject({ name, installed: true, enabled: true, serverDisabled: true, mcpReady: false });
+  expect(send).toHaveBeenCalledTimes(2);
+  await rpc.close();
+});
+
+it.each([
+  { reply: { result: { data: [disabled] } }, ready: false, off: true },
+  { reply: { result: { data: [connected] } }, ready: true, off: undefined },
+  { reply: { result: { data: [{ ...connected, tools: { get_app_state: {} } }] } }, ready: false, off: undefined },
+  { reply: { error: { message: 'private' } }, ready: false, off: undefined },
+  { reply: { result: { data: [] } }, ready: false, off: undefined },
+])('uses the ephemeral runtime status and always releases the thread without tool calls (%#)', async ({ reply, ready, off }) => {
+  const { rpc, send } = fixture('unified-computer-use', {}, threadId => threadId ? reply : cached);
+  const status = await inspectComputerUse(rpc, '/flow', '/flow/chat');
+  expect(status.mcpReady).toBe(ready);
+  expect(status.serverDisabled).toBe(off);
+  expect(JSON.stringify(status)).not.toContain('private');
+  const calls = send.mock.calls.map(([message]) => message as { method: string; params: { threadId?: string } });
+  expect(calls.map(call => call.method)).toEqual([
+    'plugin/installed', 'mcpServerStatus/list', 'thread/start', 'mcpServerStatus/list', 'thread/unsubscribe',
+  ]);
+  expect(calls[2]?.params).toMatchObject({ ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never',
+    config: { 'features.memories': false, 'features.shell_tool': false, 'web_search': 'disabled' } });
+  expect(calls[3]?.params).toEqual({ serverName: 'cua_repl', threadId: expect.any(String) });
+  expect(calls[4]?.params.threadId).toBe(calls[3]?.params.threadId);
+  await rpc.close();
+});
+
+it.each([
+  { data: [connected, disabled] }, { data: [disabled, disabled] }, { data: [connected, connected] },
+  { data: [connected, { ...disabled, pluginId: 'other' }] },
+  { data: [connected], nextCursor: 'more' }, { data: [disabled], nextCursor: 'more' },
+  { data: [{ ...disabled, pluginId: 'other' }] }, { data: [{ ...disabled, environmentId: 'remote' }] },
+  { data: [{ ...disabled, authStatus: 'notLoggedIn' }] }, { data: [{ ...disabled, toolsError: 'unavailable' }] },
+  { data: [{ ...connected, environmentId: 'remote' }] },
+])('cannot trust ambiguous or foreign discovery metadata from either list (%#)', async result => {
+  for (const scoped of [false, true]) {
+    const { rpc, send } = fixture('unified-computer-use', {}, threadId => scoped && !threadId ? cached : { result });
+    const status = await inspectComputerUse(rpc, '/flow', '/flow/chat');
+    expect(status.mcpReady).toBe(false);
+    expect(status.serverDisabled).toBeUndefined();
+    expect(send).toHaveBeenCalledTimes(scoped ? 5 : 2);
+    await rpc.close();
+  }
 });
 
 it('rejects an untrusted marketplace claiming to be the desktop bundle', async () => {

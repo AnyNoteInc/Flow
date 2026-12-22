@@ -21,7 +21,7 @@ export const mcpEndpoint = z.strictObject({ port: z.int().min(1).max(65535), tok
 export type McpEndpoint = z.infer<typeof mcpEndpoint>;
 const binding = z.strictObject({ session: z.uuid(), threadId: z.uuid() });
 export const toolSubject = binding.extend({
-  profileSlot: z.uuid().optional(), externalContext: z.boolean().optional(), area: z.literal('watch').optional(), account: key.optional(), role: toolRole, runId: z.uuid().optional(), workflowId: editableWorkflowId.optional(),
+  profileSlot: z.uuid().optional(), externalContext: z.boolean().optional(), area: z.enum(['watch', 'mcp']).optional(), account: key.optional(), role: toolRole, runId: z.uuid().optional(), workflowId: editableWorkflowId.optional(),
 }).refine(subject => !subject.area || (subject.role === 'chat' && !!subject.account))
   .refine(subject => subject.role === 'chat' ? !subject.runId && !subject.workflowId :
   subject.role === 'assistant' ? !subject.runId && !!subject.workflowId : !!subject.runId && !!subject.workflowId);
@@ -53,10 +53,13 @@ export const externalDescription = toolDescription.extend({ name: externalToolNa
 export type ExternalDescription = z.infer<typeof externalDescription>;
 // At most 64 reviewed sources with two supported operations each.
 export const externalLimit = 128;
+// Only these categories may cross the gateway. Never forward upstream diagnostics.
+export const externalReadFailure = z.enum(['authorization', 'credentialStore', 'quota', 'notIndexed']);
+export type ExternalReadFailure = z.infer<typeof externalReadFailure>;
 export const gatewayAnswer = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('list'), ticket: z.uuid(), tools: z.array(z.union([toolDescription, externalDescription])).max(externalLimit + internalTool.options.length) }),
   z.strictObject({ type: z.literal('output'), ticket: z.uuid(), data: z.record(z.string(), z.unknown()) }),
-  z.strictObject({ type: z.literal('refused'), ticket: z.uuid() }),
+  z.strictObject({ type: z.literal('refused'), ticket: z.uuid(), reason: externalReadFailure.optional() }),
 ]);
 export type GatewayAnswer = z.infer<typeof gatewayAnswer>;
 export const gatewayDelivery = z.strictObject({ correlation: z.uuid(), answer: gatewayAnswer });

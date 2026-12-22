@@ -169,8 +169,10 @@ export const requestChannels = [
   'repos.add',
   'repos.update',
   'repos.ask',
+  'mcp.imports',
   'mcp.list',
   'mcp.review',
+  'mcp.authenticate',
   'agents.list',
 ] as const;
 

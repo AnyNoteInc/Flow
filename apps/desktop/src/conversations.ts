@@ -11,8 +11,10 @@ export interface ChatServices {
   projects?: ProjectWorkspaces;
   targets: () => ChatRouteOption[];
   repo: () => boolean;
-  /** The routes a profile offers. Without this every route is available. */
+  /** Without this only the training routes are available. */
   kinds?: readonly ChatRoute['kind'][];
+  /** Read once at the first personal turn, after checking the current account. */
+  personalMcp?: (owner: string) => boolean;
   /** Names a live chat with tools may use: connections, their projects and repositories, as JSON. */
   facts?: () => string | undefined;
   disconnect: () => void;
@@ -33,7 +35,7 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     return route.project ? !!services.projects?.allowed(route.project, commit) : !commit && services.repo();
   }
   function requireTarget(route: ChatRoute) {
-    if (services?.kinds && !services.kinds.includes(route.kind)) throw new Error('Unavailable route');
+    if (services?.kinds ? !services.kinds.includes(route.kind) : route.kind === 'mcp') throw new Error('Unavailable route');
     if (route.kind === 'question' && !readable(route)) throw new Error('Project disabled');
     if (route.kind === 'process' && !services?.targets().some(t => t.id === route.id && sameRevision(t.version, route.version)))
       throw new Error('Версия процесса недоступна.');

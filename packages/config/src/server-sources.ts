@@ -71,3 +71,10 @@ export function readServerSources(home: string, sensitive: (value: string) => bo
   return { entries, errors };
 }
 export type ServerSource = ReturnType<typeof readServerSources>['entries'][number];
+
+// A credential migrated from a header helper belongs to this exact endpoint and
+// scheme. Changing a declaration cannot silently redirect its existing key.
+export function headerSecret(name: string, url: string, scheme: 'raw' | 'bearer') {
+  const digest = sourceDigest(JSON.stringify([name, url, 'x-litellm-api-key', scheme]));
+  return '${secret:mcp.' + name + '.' + digest.slice(0, 24) + '}';
+}

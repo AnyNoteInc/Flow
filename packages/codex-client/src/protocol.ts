@@ -4,6 +4,7 @@ import { computerPluginName } from '@flow/shared';
 // Narrow runtime projections of the pinned app-server schema. In particular,
 // account/read never returns email, account IDs or credentials to the host.
 const id = z.string().min(1);
+export const appleMailSnapshot = 'await cua.getApp("com.apple.mail")';
 const empty = z.object({});
 const login = z.discriminatedUnion('type', [
   z.object({ type: z.literal('chatgpt'), authUrl: z.url({ protocol: /^https$/ }), loginId: id }),
@@ -57,8 +58,24 @@ export const protocol = {
     input: z.strictObject({ threadId: id.optional(), serverName: id.optional(), cursor: id.optional() }),
     output: z.object({ data: z.array(z.object({
       name: id, pluginId: id.nullish(), runtimeStatus: id.nullish(), tools: z.record(id, z.unknown()).optional(),
+      environmentId: id.nullish(),
       toolsError: z.string().nullish(), authStatus: id.optional(),
     })), nextCursor: id.nullish() }),
+  },
+  // S6-18: no generic tool dispatch. These are the only two legal app-state requests,
+  // and the untrusted UI text cannot reach the method name or arguments of either.
+  'mcpServer/tool/call': {
+    input: z.discriminatedUnion('server', [
+      z.strictObject({ threadId: id, server: z.literal('cua_repl'), tool: z.literal('js'),
+        arguments: z.strictObject({ code: z.literal(appleMailSnapshot) }) }),
+      z.strictObject({ threadId: id, server: z.literal('computer-use'), tool: z.literal('get_app_state'),
+        arguments: z.strictObject({ app: z.literal('com.apple.mail') }) }),
+    ]),
+    output: z.object({
+      isError: z.boolean().nullish(),
+      content: z.array(z.object({ type: id, text: z.string().max(512_000).optional() })).max(128),
+    }).transform(({ content, isError }) => isError ? [] :
+      content.flatMap(block => block.type === 'text' && block.text ? [block.text] : [])),
   },
   'plugin/installed': {
     input: z.strictObject({ installSuggestionPluginNames: z.array(computerPluginName) }), output: inventory,

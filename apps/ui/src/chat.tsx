@@ -20,6 +20,7 @@ const errors = {
 
 // Outside the test profile there are no recordings: the prompts only show how to ask (S6-17.3e4).
 const liveExamples: Partial<Record<ChatRoute['kind'], string[]>> = {
+  mcp: ['Какие серверы MCP и инструменты доступны в этом чате?'],
   design: ['По будням в 09:00 собирай новые ошибки Sentry и готовь сводку', 'Какие процессы у нас есть и что они делают?'],
   watch: ['Сообщи, когда задача перейдёт в статус «Готово»', 'Покажи мои наблюдения'],
 }
@@ -139,6 +140,7 @@ export function Chat({ account }: AccountControl) {
       ['Проверка связи', design, scheduled, watchPrompt, 'Показывай суммы в рублях', 'В какой валюте показать расходы?']
   const smoke = account.mode === 'smoke'
   const replay = account.mode === 'replay'
+  const personal = kind === 'personal' && account.mode === 'live' && account.method === 'chatgpt'
   return (
     <Card className="chat-shell">
       <header>
@@ -162,11 +164,21 @@ export function Chat({ account }: AccountControl) {
       <div className="chat-content" role="log" aria-label="Сообщения чата">
         {!state?.messages.length && <div className="chat-empty">
           <MessageSquare size={34} aria-hidden />
-          <h2>{kind === 'watch' ? 'За чем следить?' : kind === 'question' ? 'Спросите об учебном проекте' : kind === 'process' ? 'Запустите процесс сообщением' : kind === 'design' ? 'Опишите задачу для процесса' : 'Начните разговор'}</h2>
-          <p>{kind === 'watch' ? 'Уведомление придёт во «Входящие». Срок по умолчанию — 14 дней.' : kind === 'question' ? 'Только чтение. Ответ из записи содержит ссылки на файлы и строки.' : kind === 'process' ? 'Каждое сообщение запустит выбранную версию. Отправки требуют решения во «Входящих».' : replay ? 'Выберите запрос из записи. Проверка и согласование процесса пройдут на этом компьютере.' : kind === 'design' ? 'Codex подготовит черновик по вашим подключениям. Процесс начнёт работать только после вашего решения во «Входящих».' :
+          <h2>{kind === 'mcp' ? 'Что найти через MCP?' :
+            kind === 'watch' ? 'За чем следить?' :
+            kind === 'question' ? 'Спросите об учебном проекте' :
+            kind === 'process' ? 'Запустите процесс сообщением' :
+            kind === 'design' ? 'Опишите задачу для процесса' : 'Начните разговор'}</h2>
+          <p>{kind === 'mcp' ? <>Доступны только подтверждённые инструменты. После изменения <a href="#/connections">подключений</a> начните новый чат.</> :
+            kind === 'watch' ? 'Уведомление придёт во «Входящие». Срок по умолчанию — 14 дней.' :
+            kind === 'question' ? 'Только чтение. Ответ из записи содержит ссылки на файлы и строки.' :
+            kind === 'process' ? 'Каждое сообщение запустит выбранную версию. Отправки требуют решения во «Входящих».' :
+            replay ? 'Выберите запрос из записи. Проверка и согласование процесса пройдут на этом компьютере.' :
+            kind === 'design' ? 'Codex подготовит черновик по вашим подключениям. Процесс начнёт работать только после вашего решения во «Входящих».' :
+            personal ? <>Для чтения через MCP подтвердите инструменты в разделе <a href="#/connections">«Подключения»</a>.</> :
             'Для проверки используйте тестовые данные без кода, снимков экрана и секретов.'}</p>
           <div className="chat-suggestions">
-            {(replay ? examples : liveExamples[kind] ?? [smokePrompt]).map(prompt =>
+            {(replay ? examples : personal ? ['Какие у меня есть MCP-серверы?', smokePrompt] : liveExamples[kind] ?? [smokePrompt]).map(prompt =>
               <Button key={prompt} disabled={changing} onClick={() => prompt === watchPrompt && kind !== 'watch' ? void choose({ kind: 'watch' }, prompt) : (prompt === design || prompt === scheduled) && kind !== 'design' ? void choose({ kind: 'design' }, prompt) : setDraft(prompt)}>
                 {prompt === scheduled ? 'Сводка по будням в 09:00' : prompt}
               </Button>)}
@@ -204,7 +216,9 @@ export function Chat({ account }: AccountControl) {
             }
           }} />
         <div>
-          <small>{replay ? 'Воспроизведение без сети' : smoke ? 'Только проверочный запрос' : 'Только текст · без доступа к репозиториям'}</small>
+          <small>{kind === 'mcp' ? 'Только чтение · личная память отключена' :
+            personal ? 'После изменения подключений MCP начните новый чат' :
+            replay ? 'Воспроизведение без сети' : smoke ? 'Только проверочный запрос' : 'Только текст · без доступа к репозиториям'}</small>
           {state?.busy ? <Button type="button" onClick={() => void cancel()}>
             <Square size={14} aria-hidden />Остановить
           </Button> :

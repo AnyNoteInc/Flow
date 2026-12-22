@@ -1,0 +1,171 @@
+import { randomUUID } from 'node:crypto';
+import type { Storage } from '@flow/db';
+import type { createScreenLock } from '@flow/screen';
+import {
+  computerMailAnswer, dailyMailId, defaultPresets, isDailyMail, isExchangeMail, sameRevision,
+  type ComputerMailAnswer, type ComputerMailTask, type ComputerUseStatus, type GraphNode, type PublicationCard, type RunSummary,
+} from '@flow/shared';
+import type { CommSession } from './comm-triage';
+import { proposeMailNotes } from './daily-mail-notes';
+import type { ExchangeMail } from './exchange-mail';
+import type { ProcessMemories } from './process-memory';
+import { dailyMailOwner } from './publication';
+import type { WorkflowCatalog } from './workflow-catalog';
+
+export type MailReader = (task: ComputerMailTask, signal: AbortSignal, authorized: () => boolean) => Promise<ComputerMailAnswer>;
+interface Options {
+  db: Storage;
+  catalog: WorkflowCatalog;
+  account: CommSession;
+  memories: ProcessMemories;
+  withScreen: ReturnType<typeof createScreenLock>;
+  status: () => Promise<ComputerUseStatus>;
+  read: MailReader;
+  exchange?: ExchangeMail;
+  warn: (run: string, message: string) => void;
+  now?: () => number;
+}
+
+const day = 86_400_000;
+const minute = (time: number) => Math.floor(time / 60_000) * 60_000;
+const canRead = (state: ComputerUseStatus) => state.platform === 'darwin' && !state.simulated &&
+  state.reason === 'ready' && state.mcpReady && state.screenRecording && state.accessibility;
+
+function unavailable(state: ComputerUseStatus) {
+  if (state.reason === 'serverDisabled')
+    return 'Codex сообщает, что сервер MCP плагина Computer Use выключен. Почта не открывалась.';
+  if (state.reason === 'server')
+    return 'Сервер Computer Use не предоставил инструменты Codex. Почта не открывалась. Проверьте сервер MCP в «Подключениях».';
+  return 'Для сводки нужен Computer Use на Mac. Проверьте подключение и разрешения в настройках.';
+}
+
+// A missed deadline is delivered once, with its original timestamp. Include the
+// time spent asleep, and never let a manual invocation request an arbitrary range.
+export function mailWindow(run: RunSummary, now: number) {
+  const end = minute(now);
+  const due = run.event.source === 'schedule' ? minute(Date.parse(run.event.time)) : end;
+  if (!Number.isFinite(due) || due > end) throw new Error('Invalid mail deadline');
+  return { since: new Date(due - day).toISOString(), until: new Date(end).toISOString() };
+}
+
+// The approved publication is the grant to read this one mailbox. A browser
+// permission, a draft, a role binding or an agent's prompt cannot grant it.
+export function dailyMail({ db, catalog, account, memories, withScreen, status, read, exchange, warn, now = Date.now }: Options) {
+  // n8n may restore its schedule before ChatGPT has reported the account.
+  // Leave overdue slots untouched until the approving owner can actually use them.
+  function ready({ content }: PublicationCard) {
+    const okno = content.connections.includes('okno');
+    const source = okno ? exchange?.fingerprint() : 'com.apple.mail';
+    const owner = source && dailyMailOwner(account.owner(), source);
+    const model = content.report?.profiles?.find(profile => profile.id === 'mail-summary')?.model;
+    return db.runs.mode === 'live' && !!owner && !!account.sessionId() && (okno || db.access.application()) &&
+      content.workflowId === dailyMailId && content.action === 'publish' && content.commGrant === owner &&
+      !!model && model === (db.getSettings('codex').presets ?? defaultPresets).analyst.model;
+  }
+  // Probe metadata only. An unavailable plugin must not consume the day's
+  // scheduled event. The actual read repeats this check under the screen lock.
+  async function scheduleReady() {
+    const owner = account.owner(), session = account.sessionId();
+    if (!owner || !session) return false;
+    const current = db.publications.latest(dailyMailId);
+    if (current?.card.content.connections.includes('okno')) return current.stage === 'applied' && ready(current.card);
+    const state = await status();
+    return owner === account.owner() && session === account.sessionId() && canRead(state);
+  }
+  function grant(run: RunSummary) {
+    if (run.workflowId !== dailyMailId || !run.version || run.event.project !== 'mail') return;
+    const latest = db.publications.latest(dailyMailId);
+    if (latest?.stage !== 'applied' || !ready(latest.card)) return;
+    const { id, content } = latest.card;
+    if (!sameRevision(run.version, content.version) || content.rights !== db.publications.rights(dailyMailId)) return;
+    const record = catalog.get(dailyMailId);
+    if (record.conflict || !record.published || record.applied?.status !== 'active' || !sameRevision(record.published, run.version) ||
+        !isDailyMail(record.published.graph)) return;
+    if (run.event.source === 'schedule') {
+      const plan = db.schedules.get(dailyMailId);
+      if (!plan?.enabled || plan.activation !== id || !sameRevision(plan.version, run.version) ||
+          run.event.key !== 'schedule.' + id + '.' + Date.parse(run.event.time)) return;
+    } else if (run.event.source !== 'manual') return;
+    const model = content.report?.profiles?.find(profile => profile.id === 'mail-summary')?.model;
+    const okno = isExchangeMail(record.published.graph);
+    return model && okno === content.connections.includes('okno') ? { id, model, okno } : undefined;
+  }
+  function permitted(run: RunSummary) {
+    try { return !!grant(run); } catch { return false; }
+  }
+  function forRun(run: RunSummary) {
+    const activation = grant(run);
+    const session = account.sessionId();
+    if (!activation || !session) throw new Error('Mail publication required');
+    const { id, model, okno } = activation;
+    let done = false;
+    function authorized() {
+      try {
+        const active = grant(run);
+        return account.sessionId() === session && active?.id === id && active.model === model;
+      } catch { return false; }
+    }
+    function check(signal: AbortSignal) {
+      signal.throwIfAborted();
+      if (!authorized()) throw new Error('Mail access revoked');
+    }
+    async function collect(signal: AbortSignal): Promise<ComputerMailAnswer> {
+      check(signal);
+      if (!okno) {
+        const state = await status();
+        check(signal);
+        if (!canRead(state)) {
+          warn(run.id, unavailable(state));
+          throw new Error('Mail unavailable');
+        }
+      }
+      memories.session();
+      const task = { runId: run.id, threadId: randomUUID(), model, ...mailWindow(run, now()) };
+      if (!okno) {
+        const answer = computerMailAnswer.parse(await read(task, signal, authorized));
+        if (!answer.complete && !answer.items.length) {
+          warn(run.id, 'Не удалось распознать прочитанные письма за период. В Apple Mail выберите «Входящие» в разделе Exchange. ' +
+            'Для сводки нужны видимые строки с датой, временем и фрагментом письма. Общая папка в «Избранном» не подходит.');
+          throw new Error('Mail not read');
+        }
+        return answer;
+      }
+      if (!exchange) throw new Error('Exchange unavailable');
+      const batch = await exchange.search(task, signal, authorized).catch(() => {
+        warn(run.id, 'Не удалось прочитать «Входящие» Exchange. Проверьте подключение okno и доступ к сети.');
+        throw new Error('Exchange unavailable');
+      });
+      check(signal);
+      if (!batch.items.length) {
+        if (!batch.complete) {
+          warn(run.id, 'Поиск Exchange не вернул безопасных фрагментов для сводки. Часть писем пропущена.');
+          throw new Error('Incomplete Exchange result');
+        }
+        return { threadId: task.threadId, complete: true, items: [] };
+      }
+      const answer = computerMailAnswer.parse(await read({ ...task, exchange: batch.items }, signal, authorized));
+      if (answer.items.length !== batch.items.length || answer.items.some(({ date, sender, subject }, i) => {
+        const row = batch.items[i]!;
+        return date !== row.date || sender !== row.sender || subject !== row.subject;
+      })) throw new Error('Unexpected Exchange result');
+      return { ...answer, complete: batch.complete };
+    }
+    async function apply(node: GraphNode, signal: AbortSignal) {
+      if (done || node.type !== 'agent' || node.id !== 'mail-summary') throw new Error('Unexpected mail step');
+      const answer = await (okno ? collect(signal) : withScreen(signal, () => collect(signal)));
+      check(signal);
+      const count = proposeMailNotes(memories, run.id, answer.items, okno);
+      done = true;
+      // Only counts reach the run history, logs and n8n. Text is confined to the owner's candidates.
+      const summary = (answer.complete ? '' : 'Обработана часть писем. ') +
+        'Прочитанных писем за период — ' + answer.items.length + '. Новых сводок во «Входящих» — ' + count + '.';
+      return { model, threadId: answer.threadId, summary };
+    }
+    function result() {
+      if (!done) throw new Error('Missing mail result');
+      return { sent: 0 as const };
+    }
+    return { apply, result };
+  }
+  return { ready, scheduleReady, permitted, forRun };
+}

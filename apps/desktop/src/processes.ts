@@ -19,6 +19,8 @@ import { companyComms, type ChannelProcesses } from './company-comms';
 import { codexBinary } from './codex-binary';
 import { companyFix } from './company-fix';
 import { companyCheck } from './company-check';
+import { dailyMail, type MailReader } from './daily-mail';
+import { exchangeMail } from './exchange-mail';
 import { checkWindow } from './check-window';
 import { repositoryCommands } from './repo-commands';
 import type { Runtime } from '@flow/engine';
@@ -31,13 +33,13 @@ import { workflowCatalog } from './workflow-catalog';
 import { issueTopology } from '@flow/config';
 import { issueTemplate } from './issue-template';
 import { graphInspection, createRunQueue, installCheck, openBridge, rehearsal, type RehearsalOptions, type N8nApi } from '@flow/engine';
-import { createPlayback, type OpenReplay } from '@flow/screen';
+import { createPlayback, createScreenLock, type OpenReplay } from '@flow/screen';
 import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { createVerification } from './verification';
 import { companyIssueMatches, replayTarget } from '@flow/integrations';
 import type { CompanySources } from './company-sources';
-import { sameRevision, requests, type ComputerUseStatus, type ComputerCheckTask, type ComputerCheckAnswer, type EventChannel, type FlowEvents } from '@flow/shared';
+import { dailyMailId, sameRevision, requests, type ComputerUseStatus, type ComputerCheckTask, type ComputerCheckAnswer, type EventChannel, type FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
 import { companyDelivery } from './company-delivery';
 import { issueComments } from './issue-comments';
@@ -70,7 +72,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void,
   assist: (input: AssistantRequest) => Promise<AssistantReply>,
   acceptedDraft: (thread: string, target: WorkflowTestTarget) => void,
-  account: WatchAccount & CommSession & { computerCheck?: (task: ComputerCheckTask, signal: AbortSignal) => Promise<ComputerCheckAnswer> }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
+  account: WatchAccount & CommSession & { computerMail?: MailReader; computerCheck?: (task: ComputerCheckTask, signal: AbortSignal) => Promise<ComputerCheckAnswer> }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
   teamOptions?: { vault: Pick<Vault, 'put' | 'resolve' | 'remove'>; version: string; deviceName: string },
   company?: CompanySources, channels?: ChannelProcesses, observability?: ObservabilitySource) {
   const replay = db.runs.mode === 'replay';
@@ -97,6 +99,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     }),
   );
   const checks = createVerification(home, db, replay, computer, playback, openReplay, account.owner);
+  const withScreen = createScreenLock();
   // S6-17.3d2: outside the test profile the fix works on a company repository; tests run in the Codex sandbox.
   const fix = live && companyFix({ home, db, redactor, gitlab: () => live.gitlab(),
     commands: repositoryCommands({ codexHome: join(home, 'state', 'codex'), codex: codexBinary() }) });
@@ -107,7 +110,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const builtin = automated || !!fix;
   const work = rehearsal({
     ...(fix && { worktree: fix.worktree, stranded: fix.stranded }),
-    home, workspace: () => db.getSettings('data').workspace, permission: liveCheck ? liveCheck.permission : checks.permission, verify: liveCheck ? liveCheck.verify : checks.verify,
+    home, workspace: () => db.getSettings('data').workspace, permission: liveCheck ? liveCheck.permission : checks.permission,
+    verify: liveCheck ? (...args) => withScreen(args[3], () => liveCheck.verify(...args)) : checks.verify,
     session() {
       const user = account.owner(), session = account.sessionId();
       if (!user || !session) throw new Error('No active session');
@@ -174,6 +178,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     decision: run => db.inbox.latest(run.id),
   });
   const catalog = replay || live ? workflowCatalog(home, db.graphs, redactor) : undefined;
+  const exchange = live && process.platform === 'darwin' ? exchangeMail(home, redactor.containsSecret) : undefined;
+  const digest = live && catalog && account.computerMail && dailyMail({
+    db, catalog, account, memories, withScreen, status: computer, read: account.computerMail, exchange,
+    warn: (run, message) => logs.log('warn', 'mail.unavailable', message, context(run)),
+  });
   const sessions = sessionRuns();
   // The original one-argument IPC cancellation uses the last detail explicitly
   // requested by this window. Overview actions carry their own revision.
@@ -199,11 +208,12 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     if (!watches) throw new Error('Watch unavailable');
     watches.waits.register(ctx, node);
   }, id => profiles.get(id), db.access.enabled, bindings,communication,
-  live && { recent: db.routing.recent, connection: name => db.companyConnections.get(name)?.connection,
+  live && { mail: digest, recent: db.routing.recent, connection: name => db.companyConnections.get(name)?.connection,
     comment: (run, body) => comments ? comments.propose(run, body) : undefined, area: area! });
   const mail = replay && catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
   function permitted(run: ReturnType<typeof db.runs.get>):boolean {
+    if (run.workflowId === dailyMailId) return !!digest?.permitted(run);
     if (mail?.matches(run)) return mail.permitted(run);
     if (fix && run.workflowId === 'sentry-fix' && !fix.repository(run)) return false;
     return (!commChannel.safeParse(run.event.source).success || !!routing?.messages?.permitted(run)) && runPermitted(db,run);
@@ -319,7 +329,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     }[stage], { data: { workflowId: item.id } });
   },graph=>messageGrant(db,account,graph,area),
   // The team publisher exists only in team mode with an enrolled device (S5-09).
-  () => team?.publisher());
+  () => team?.publisher(), digest?.ready);
   const cleanup = weeklyMemoryCleanup({
     db, memories, agent: graphAgent, redactor,
     sessionId: () => account.owner() ? account.sessionId() : undefined,
@@ -328,7 +338,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     failed: () => logs.log('warn', 'memory.cleanup.skipped', 'Не удалось проверить заметки. Проверка повторится позже.'),
   });
   let commMaintenance: ((now:number) => number | undefined) | undefined;
-  const schedules = deploy && scheduleRunner({ db, deploy, maintenance: now => {
+  const schedules = deploy && scheduleRunner({ db, deploy, mailReady: digest?.scheduleReady, maintenance: now => {
       let next: number | undefined;
       try { next = commMaintenance?.(now); }
       catch { logs.log('warn','comm.schedule.failed','Не удалось проверить напоминания.'); }
@@ -349,7 +359,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     logs.log('info', 'publication.' + item.status, 'Обновлено согласование процесса', {
       data: { workflowId: item.content.workflowId, itemId: item.id, revision: item.content.version.revision, action: item.content.action },
     });
-  },graph=>messageGrant(db,account,graph,area));
+  },graph=>messageGrant(db,account,graph,area), account.owner, exchange?.fingerprint);
   function publications() {
     if (!reviews || shuttingDown) throw new Error('Approvals unavailable');
     return reviews;
@@ -543,6 +553,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'schedules.control': input => {
       if (!schedules || shuttingDown) throw new Error('Unavailable');
       schedules.control(input);
+      if (input.workflowId === dailyMailId && !input.enabled) cancelForbidden();
       reviews?.refresh(input.workflowId);
       return null;
     },
@@ -594,6 +605,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (!deploy || deploy.busy(db.publications.get(command.id).content.workflowId)) throw new Error('Unavailable');
       const item = publications().decide(command);
       if (item.status === 'approved') {
+        if (item.content.workflowId === dailyMailId) cancelForbidden();
         checkMessageRuns();
         await deploy.apply(item.content.workflowId);
         schedules?.tick();
@@ -777,6 +789,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     closeSessionRuns() {
       if (shuttingDown) return;
+      for (const run of [...db.runs.stranded(), ...db.runs.unstarted()]) if (run.workflowId === dailyMailId) queue.cancel(run.id);
       comms?.revoke(); viewed.clear(); diagnostics.clear(); lessons.revoke(); cleanup.revoke(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
       for (const id of work.expiredSessions()) queue.cancel(id);
     },

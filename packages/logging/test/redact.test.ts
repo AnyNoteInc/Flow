@@ -51,3 +51,35 @@ it('distinguishes normal prose and type declarations from secret values', () => 
   expect(redact.containsSecret('token: undefined;')).toBe(false);
   expect(redact.text('token: undefined;')).toContain('[скрыто]');
 });
+
+it('allows cookie guidance in prose without relaxing log masking', () => {
+  const redact = createRedactor();
+  const cell = 'Флаги secure cookies: Устанавливайте HttpOnly, Secure и SameSite=Strict для сессии.';
+  const page = JSON.stringify({ body: 'Начало\n| ' + cell + ' | Да |\nКонец' });
+  const paragraph = 'Cookies: храните данные безопасно.';
+  for (const text of [cell, page, paragraph, JSON.stringify({ body: paragraph })]) {
+    expect(redact.containsSecret(text)).toBe(false);
+    expect(redact.containsSecret(JSON.stringify({ untrustedText: text }))).toBe(false);
+  }
+  expect(redact.text(cell)).toContain('[скрыто]');
+  expect(redact.clean({ cookies: cell })).toEqual({ cookies: '[скрыто]' });
+  redact.protect('HttpOnly');
+  expect(redact.containsSecret(page)).toBe(true);
+});
+
+it('rejects cookie values and keeps scanning after a benign cookie label', () => {
+  const redact = createRedactor();
+  const advice = 'Про cookies: установите защитные флаги.';
+  for (const value of [
+    'Cookie: sid=example', 'Set-Cookie: sid=example; Secure', 'cookies: session=example',
+    'cookies: example', 'cookies: "example"', 'cookies=example', 'cookies: [{ "value": "example" }]',
+    'session_cookies: установите защитные флаги', 'cookies=установите защитные флаги',
+    'cookies: указаны ниже; sid=example', 'cookies: установка флага SameSite=example',
+    'cookies: данные сессии | sid=example', 'cookies: данные сессии "sid=example"',
+    'cookies: данные сессии auth-SameSite=Strict', 'cookies: данные сессии ' + 'текст '.repeat(100) + 'sid=example',
+    'cookies: установка флага SameSite=Strict; uid=example', 'cookies: данные сессии%3Dexample',
+    JSON.stringify({ cookies: 'установите защитные флаги' }),
+    advice + ' password=example', advice + ' cookies: sid=example', advice + '\nCookie: sid=example',
+    JSON.stringify({ body: advice, token: 'example' }),
+  ]) expect(redact.containsSecret(value), value).toBe(true);
+});

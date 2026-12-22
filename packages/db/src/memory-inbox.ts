@@ -75,18 +75,23 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       .run(Date.now(), runId.parse(thread));
     return !full;
   }
-  function propose(raw: Suggestion) {
+  function propose(raw: Suggestion, sourceIdentity?: string) {
     const proposal = memoryProposal.parse(raw.proposal);
     const fingerprintKey = signature(proposal, raw.target);
+    // A summary may change between runs. Keep a second, content-free receipt for the
+    // source, independent of edits to the proposed text and of the eventual decision.
+    const source = sourceIdentity && hash(['source', scopeName(proposal.scope), proposal.by, sourceIdentity]);
     return db.transaction(() => {
-      if (db.prepare('SELECT 1 FROM runtime.memory_candidates WHERE ' + base + ' AND fingerprint=?')
-        .get(owner, mode, fingerprintKey)) return;
+      if (db.prepare('SELECT 1 FROM runtime.memory_candidates WHERE ' + base + ' AND fingerprint IN (?,?)')
+        .get(owner, mode, fingerprintKey, source ?? fingerprintKey)) return;
       if (!hasCapacity()) throw new Error('Слишком много предложений памяти.');
       const id = randomUUID();
       const ts = Date.now();
       const value = signed({ ...raw, proposal, id, version: 1, createdAt: new Date(ts).toISOString() });
       db.prepare("INSERT INTO runtime.memory_candidates VALUES(?,?,?,?,'pending',?,?)")
         .run(owner, mode, id, fingerprintKey, JSON.stringify(value), ts);
+      if (source) db.prepare("INSERT INTO runtime.memory_candidates VALUES(?,?,?,?,'superseded',NULL,?)")
+        .run(owner, mode, randomUUID(), source, ts);
       db.prepare(`INSERT INTO runtime.inbox_items(id,mode,title,status,created_at,content)
         VALUES(?,?,'Запомнить?','pending',?,?)`).run(id, mode, ts, JSON.stringify({ kind: 'memory', owner }));
       audit('proposed', id, 1, value.digest, proposal.by === 'user' ? 'user' : 'thread');
@@ -108,6 +113,10 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
     }).immediate();
   }
   function decide(raw: MemoryDecision, revision: string | null) { return recordDecision(raw, revision, 'user'); }
+  function updatePreview(next: MemoryCandidate) {
+    db.prepare('UPDATE runtime.memory_candidates SET card=? WHERE ' + key).run(JSON.stringify(next), owner, mode, next.id);
+    db.prepare('UPDATE runtime.inbox_items SET version=version+1 WHERE id=?').run(next.id);
+  }
   function recordDecision(raw: MemoryDecision, revision: string | null, actor: 'user' | 'rule') {
     const decision = memoryDecision.parse(raw);
     return db.transaction(() => {
@@ -143,8 +152,7 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
           proposal: { ...card.proposal, text: action === 'edit' ? decision.text! : card.proposal.text },
           reason: card.reason, fileRevision: revision, target: card.target && action === 'edit' ?
             { ...card.target, operation: 'replace' } : card.target });
-        db.prepare('UPDATE runtime.memory_candidates SET card=? WHERE ' + key).run(JSON.stringify(next), owner, mode, id);
-        db.prepare('UPDATE runtime.inbox_items SET version=version+1 WHERE id=?').run(id);
+        updatePreview(next);
       } else {
         const status = action === 'approve' ? 'applying' : 'rejected';
         db.prepare(`UPDATE runtime.memory_candidates SET status=?,card=CASE WHEN ?='rejected' THEN NULL ELSE card END
@@ -168,7 +176,7 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       return 'conflict' as const;
     }).immediate();
   }
-  function finish(id: string, applied: boolean) {
+  function finish(id: string, applied: boolean, appendedRevision?: string) {
     db.transaction(() => {
       const card = get(id);
       if (card.status !== 'applying') throw new Error('Unexpected memory state');
@@ -178,6 +186,19 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       const content = draft ? { kind: 'memoryDraft', owner, proposal: card.proposal } : { kind: 'memory', owner };
       db.prepare('UPDATE runtime.inbox_items SET status=?,content=? WHERE id=?')
         .run(applied ? 'approved' : 'expired', JSON.stringify(content), id);
+      // Only a known append by the core can advance sibling previews. An old UI
+      // receipt cannot authorize the new version, and unrelated changes still conflict.
+      if (applied && appendedRevision && !card.target && card.proposal.by === 'mail-reviewer' &&
+          card.proposal.scope.kind === 'workflow' && card.proposal.source.kind === 'run') {
+        for (const other of list()) {
+          if (other.status !== 'pending' || other.target || other.fileRevision !== card.fileRevision ||
+              other.proposal.by !== card.proposal.by || scopeName(other.proposal.scope) !== scopeName(card.proposal.scope)) continue;
+          const next = signed({ id: other.id, version: other.version + 1, createdAt: other.createdAt,
+            proposal: other.proposal, reason: other.reason, fileRevision: appendedRevision });
+          updatePreview(next);
+          audit('refreshed', other.id, next.version, next.digest, 'system');
+        }
+      }
       audit(draft ? 'draft' : applied ? 'accepted' : 'expired', id, card.version, card.digest, 'system');
     }).immediate();
   }

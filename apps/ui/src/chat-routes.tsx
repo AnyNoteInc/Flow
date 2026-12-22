@@ -4,9 +4,9 @@ import type { RepositoryRegistry, ChatRoute, ChatRouteOption, ChatMessage, Citat
 import { WorkflowLinks } from './workflow-links'
 import { names, states } from './run-labels'
 
-const choices = { personal: 'Личный чат', design: 'Создание процесса', question: 'Вопросы по коду', watch: 'Наблюдения' } as const
+const choices = { personal: 'Личный чат', mcp: 'Чат с MCP', design: 'Создание процесса', question: 'Вопросы по коду', watch: 'Наблюдения' } as const
 // Outside the test profile the chat has the routes the core offers there (S6-17.3e).
-const liveKinds = new Set<string>(['personal', 'design', 'watch'])
+const liveKinds = new Set<string>(['personal', 'mcp', 'design', 'watch'])
 function routeId(route: ChatRoute) {
   return route.kind === 'process' ? [route.id, route.version.revision, route.version.digest].join(':') : route.kind
 }
@@ -62,13 +62,13 @@ export function RouteSelect({ route, disabled, choose, generation, live = false 
     onChange={event => {
       const value = event.target.value
       if (value === 'question' && sources && !sources.legacy && available) select(available.item.id)
-      else if (value === 'personal' || value === 'design' || value === 'question' || value === 'watch') choose({ kind: value })
+      else if (value === 'personal' || value === 'design' || value === 'question' || value === 'watch' || (live && value === 'mcp')) choose({ kind: value })
       else {
         const target = targets?.find(t => routeId(t) === value)
         if (target) choose({ kind: 'process', id: target.id, version: target.version })
       }
     }}>
-    {Object.entries(choices).filter(([value]) => !live || liveKinds.has(value)).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+    {Object.entries(choices).filter(([value]) => live ? liveKinds.has(value) : value !== 'mcp').map(([value, name]) => <option key={value} value={value}>{name}</option>)}
     {route.kind === 'process' && !targets?.some(t => routeId(t) === current) &&
       <option disabled value={current}>{label(route)} · {targets ? 'Недоступен' : 'Проверяем…'}</option>}
     {!!targets?.length && <optgroup label="Запустить процесс">{targets.map(t =>

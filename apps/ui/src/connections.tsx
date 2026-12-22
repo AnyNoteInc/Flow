@@ -27,6 +27,7 @@ const messages: Record<Reason, [string, string]> = {
   disabled: ['Плагин Computer Use выключен', 'Включите плагин для работы с интерфейсом. Текстовый чат доступен.'],
   blocked: ['Computer Use запрещён политикой', 'Доступ к плагину ограничен для этого аккаунта. Уточните настройки у администратора.'],
   server: ['Сервер Computer Use не отвечает', 'Плагин установлен, но Codex не получил список инструментов. Проверьте версию ChatGPT и повторите подключение.'],
+  serverDisabled: ['Сервер Computer Use выключен', 'Плагин установлен. Codex сообщает, что его сервер MCP выключен. Для работы с экраном нужна версия плагина с доступным сервером. После обновления проверьте статус.'],
   permissions: ['Нужны разрешения macOS', 'Для работы с интерфейсом разрешите запись экрана и универсальный доступ. До этого доступен текстовый чат.'],
   unknown: ['Не удалось проверить плагин', 'Повторите проверку. Пока связь с плагином не подтверждена, работа с интерфейсом недоступна.'],
   ready: ['Проверки Computer Use пройдены', 'Codex видит плагин и его инструменты. Проверка не запускает управление компьютером.'],
@@ -130,7 +131,7 @@ function Computer({ account }: AccountControl) {
               value={!known ? 'Нет данных' : status.reason === 'blocked' ? 'Заблокирован' :
                 !status.pluginInstalled ? 'Не установлен' : !enabled ? 'Выключен' : status.version ? 'v' + status.version : 'Установлен'} />
             <CheckRow name="Сервер MCP" icon={Plug} state={enabled ? status.mcpReady : undefined}
-              value={!enabled ? 'Нет данных' : status.mcpReady ? 'На связи' : 'Не отвечает'} />
+              value={!enabled ? 'Нет данных' : status.mcpReady ? 'На связи' : status.reason === 'serverDisabled' ? 'Выключен' : 'Не отвечает'} />
             {mac && <>
               <CheckRow name="Запись экрана" icon={Monitor} state={status.screenRecording}
                 value={status.screenRecording ? 'Разрешена' : 'Нет доступа'}
@@ -166,7 +167,7 @@ export function Connections({ channels,...props }: AccountControl & { channels?:
       <Computer {...props} />
     </div>
     {(props.account?.mode === 'replay' || props.account?.mode === 'live') && <ChannelSettings data={channels}/>}
-    <McpServers />
+    {props.account && <McpServers live={props.account.mode === 'live'} />}
     <details className="preference-note" onToggle={event => show(event.currentTarget.open)}>
       <summary>Наборы команды</summary>
       {open && <TeamSettings />}
