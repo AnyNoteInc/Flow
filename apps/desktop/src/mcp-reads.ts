@@ -90,23 +90,66 @@ export function readArguments(args: Data) {
   return args;
 }
 
-function excerpt(text: string) {
-  // Many MCP peers wrap a JSON document in a text result. Remove source
-  // excerpts inside the decoded strings before putting them back on the wire.
-  if (/^\s*[[{]/.test(text)) {
-    try {
-      return JSON.stringify(JSON.parse(text), (_, value) => typeof value === 'string' ? withoutCode(value) : value);
-    } catch { /* ordinary text */ }
+// MCP peers often return JSON as text, and put more JSON inside its strings. An escaped
+// line break or quotation mark hides code and credentials from checks that read plain text.
+const nesting = 6;
+const escapes: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+
+// Undoes one level of JSON escaping wherever it occurs, also outside a complete document.
+function unescaped(text: string) {
+  return text.replace(/\\(?:u([\da-fA-F]{4})|(["\\/bfnrt]))/g, (_, code: string | undefined, mark: string) =>
+    code ? String.fromCharCode(parseInt(code, 16)) : escapes[mark] ?? mark).replaceAll('\r\n', '\n');
+}
+
+// Calls the visitor with every decoded form of a text. It may return a replacement to continue with.
+function decode(text: string, visit: (value: string) => string) {
+  let current = visit(text);
+  for (let depth = 0; ; depth++) {
+    const next = unescaped(current);
+    if (next === current) return;
+    if (depth === nesting) throw deny();
+    current = visit(next);
   }
-  return text;
+}
+
+function excerpt(text: string, depth = 0): string {
+  const whole = nested(text, depth);
+  if (whole !== undefined) return whole;
+  // Remove visible code first: rewriting a line of a diff could end the diff early.
+  const lines = withoutCode(text).split('\n').map(line => nested(line, depth) ?? line).join('\n');
+  // Code can remain in a document which starts in the middle of a line. Return such a text decoded,
+  // because its escaped lines cannot be removed in place.
+  let clean = lines;
+  decode(lines, value => {
+    const safe = withoutCode(value);
+    if (safe !== value) clean = safe;
+    return safe;
+  });
+  return clean;
+}
+
+function nested(text: string, depth: number) {
+  if (!/^\s*[[{"]/.test(text)) return;
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return; }
+  if (depth === nesting) throw deny();
+  const clean = (item: unknown): unknown => typeof item === 'string' ? excerpt(item, depth + 1) :
+    Array.isArray(item) ? item.map(clean) :
+    record(item) ? Object.fromEntries(Object.entries(item).map(([key, field]) => [excerpt(key, depth + 1), clean(field)])) : item;
+  return JSON.stringify(clean(value));
 }
 
 export function readResult(raw: unknown, sensitive: (value: string) => boolean) {
   if (!record(raw) || raw.isError || !Array.isArray(raw.content)) throw deny();
   const parts = raw.content.flatMap(item => record(item) && item.type === 'text' && typeof item.text === 'string' ? [item.text] : []);
-  const text = parts.join('\n');
-  if (!text || sensitive(text) || credentialLiteral(text) || text.includes('$' + '{secret:')) throw deny();
-  const clean = withoutCode(parts.map(excerpt).join('\n'));
-  if (sensitive(clean) || credentialLiteral(clean)) throw deny();
+  const check = (text: string) => {
+    if (sensitive(text) || credentialLiteral(text) || text.includes('$' + '{secret:')) throw deny();
+    return text;
+  };
+  const text = check(parts.join('\n'));
+  if (!text) throw deny();
+  // A fence may open in one part and close in another. Reduce whole documents first, then read the parts together.
+  const clean = withoutCode(excerpt(parts.map(part => nested(part, 0) ?? part).join('\n')));
+  decode(clean, check);
   return { untrustedText: clean.slice(0, 32000), truncated: clean.length > 32000 };
 }

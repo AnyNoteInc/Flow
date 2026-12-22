@@ -69,3 +69,62 @@ it('applies restrictions to every spelling but never widens the enabled list', (
   const reads = ['jira_get_issue', 'jira_list_versions', 'jira-search'].map(name => ({ ...example, name }));
   expect(liveInventory(scoped, reads).size).toBe(0);
 });
+
+const read = (...parts: string[]) =>
+  readResult({ content: parts.map(text => ({ type: 'text', text })) }, createRedactor().containsSecret);
+const inner = { id: 7, client_secret: 'example-value' };
+const wrapped = (value: unknown, times: number): string =>
+  times ? wrapped(JSON.stringify({ result: value }), times - 1) : String(value);
+
+it.each([
+  ['a nested document', JSON.stringify({ result: JSON.stringify(inner) })],
+  ['a document nested twice', JSON.stringify({ result: JSON.stringify({ data: JSON.stringify(inner) }) })],
+  ['a quoted document', JSON.stringify(JSON.stringify(inner))],
+  ['a document after a heading', 'Найдено:\n' + JSON.stringify({ result: JSON.stringify(inner) })],
+  ['JSON lines', [{ id: 1 }, { result: JSON.stringify(inner) }].map(value => JSON.stringify(value)).join('\n')],
+  ['an escaped quotation mark', '{"result":"{\\u0022client_secret\\u0022:\\u0022example-value\\u0022}"}'],
+  ['a property name', JSON.stringify({ [JSON.stringify(inner)]: 1 })],
+])('rejects a credential in %s, as it does in a plain document', (_, text) => {
+  expect(() => read(JSON.stringify(inner))).toThrow();
+  expect(() => read(text)).toThrow();
+});
+
+const diff = 'Описание\ndiff --git a/test b/test\n+secretSource()\nИтог';
+it.each([
+  ['a nested document', JSON.stringify({ result: JSON.stringify({ body: diff }) })],
+  ['a document nested twice', JSON.stringify({ result: JSON.stringify({ data: JSON.stringify({ body: diff }) }) })],
+  ['a document after a heading', 'Найдено:\n' + JSON.stringify({ body: diff })],
+  ['a document on the line of a heading', 'Найдено: ' + JSON.stringify({ body: diff })],
+  ['JSON lines', [{ id: 1 }, { body: diff }].map(value => JSON.stringify(value)).join('\n')],
+  ['a property name', JSON.stringify({ [diff]: 1 })],
+])('removes only the code from %s', (_, text) => {
+  const { untrustedText } = read(text);
+  expect(untrustedText).not.toContain('secretSource');
+  expect(untrustedText).toMatch(/Описание[\s\S]*код скрыт[\s\S]*Итог/);
+});
+
+it('keeps the values around removed code and every nested document readable', () => {
+  const page = { body: '# Памятка\n    - пункт', path: 'C:\\temp\\new', pattern: '^\\d+\\s' };
+  const text = JSON.stringify({ result: JSON.stringify([page, { body: '~~~\nsecretSource();\n~~~\nДалее', id: 8 }]) });
+  const [first, second] = JSON.parse(JSON.parse(read(text).untrustedText).result);
+  expect(first).toEqual(page);
+  expect(second).toEqual({ body: '[код скрыт: репозиторий не покидает периметр]\nДалее', id: 8 });
+});
+
+it('drops a credential together with the code around it', () => {
+  const body = 'Пример запроса\n~~~json\n{"client_secret": "example-value"}\n~~~\nОтвет';
+  const result = read(JSON.stringify({ result: JSON.stringify({ body }) }));
+  expect(result.untrustedText).toMatch(/Пример запроса[\s\S]*Ответ/);
+  expect(result.untrustedText).not.toContain('example-value');
+});
+
+it('refuses text that is nested too deeply to inspect', () => {
+  expect(read(wrapped('Текст', 3)).untrustedText).toContain('Текст');
+  expect(() => read(wrapped('Текст', 9))).toThrow();
+  expect(() => read('Найдено: ' + wrapped('Текст', 9))).toThrow();
+});
+
+it('leaves ordinary text with backslashes as it is', () => {
+  const text = 'Папка C:\\new\\table, выражение \\d+\\n и "цитата"';
+  expect(read(text)).toEqual({ untrustedText: text, truncated: false });
+});
