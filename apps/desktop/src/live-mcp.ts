@@ -9,7 +9,7 @@ import {
 import { authorizedStep } from './agent-scope';
 import { context7Access, context7Login, context7Resource } from './context7-oauth';
 import type { Handlers } from './gateway';
-import { mcpHeader } from './mcp-headers';
+import { mcpHeader, withCredentialDeadline } from './mcp-headers';
 import { mcpHttps, type McpCredential } from './mcp-https';
 import { liveInventory, readArguments, readManifest, readResult } from './mcp-reads';
 import { localMcp } from './mcp-stdio';
@@ -49,7 +49,7 @@ function peer(source: ServerSource, vault: Vault, user: string, resolveBearer: R
   let header: McpCredential | undefined;
   return { digest: source.fingerprint, async request(action, signal, check, importKey) {
     if (url === context7Resource && header === undefined) header = { context7: await resolveBearer(user, signal, check) };
-    if (flow?.header && header === undefined) header = await mcpHeader(source, user, vault, !!importKey, check);
+    if (flow?.header && header === undefined) header = await mcpHeader(source, user, vault, !!importKey, check, signal);
     check();
     return mcpHttps(url, header, action, signal, check);
   } };
@@ -69,24 +69,26 @@ export function liveMcp(options: Settings) {
     return pending;
   }
   const slot = (user: string) => 'live-mcp.' + sourceDigest(JSON.stringify([user, context7Resource]));
-  const resolveBearer: ResolveBearer = (user, signal, check) => exclusive(async () => {
-    check();
-    const key = slot(user);
-    try {
-      const saved = await vault.resolve('${secret:' + key + '}', new Set([key]));
-      check();
+  const resolveBearer: ResolveBearer = (user, signal, check) =>
+    withCredentialDeadline(signal, stop => exclusive(async () => {
+      // Include time queued behind a native write. Never start a stale refresh.
+      const current = () => { stop.throwIfAborted(); check(); };
+      current();
+      const key = slot(user);
+      const saved = await vault.resolve('${secret:' + key + '}', new Set([key]), stop);
+      current();
       if (typeof saved !== 'string') throw denied();
-      const { bearer, updated } = await context7Access(saved, signal);
-      check();
+      // A refresh may consume the saved token. Once it starts, finish it and keep
+      // the replacement even if the reader is gone. Sign-out waits in this queue.
+      const { bearer, updated } = await context7Access(saved, AbortSignal.timeout(20_000)).catch(() => {
+        current();
+        throw new ExternalReadError('authorization');
+      });
       if (updated) await vault.put(key, updated);
-      check();
+      current();
       redactor.protect(bearer);
       return bearer;
-    } catch {
-      check();
-      throw new ExternalReadError('authorization');
-    }
-  });
+    }));
   function session(generation?: number) {
     const user = owner(generation);
     if (!user || db.runs.mode !== 'live') throw denied();
@@ -298,5 +300,6 @@ export function liveMcp(options: Settings) {
     'mcp.review': review,
     'mcp.authenticate': authenticate,
   };
-  return { scan, operations, handlers, cancel, refresh() { cancel(); options.changed(); } };
+  // A refresh reaches the vault only after the provider answers. Wait for it on exit.
+  return { scan, operations, handlers, cancel, drain: () => updating, refresh() { cancel(); options.changed(); } };
 }
