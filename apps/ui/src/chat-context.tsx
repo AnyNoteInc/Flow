@@ -66,7 +66,7 @@ export function ContextButton({ usage, open, toggle }: { usage?: ContextUsage; o
 }
 
 const abilities: Record<ChatRoute['kind'], string> = {
-  personal: 'Переписка. В новой сессии с входом через ChatGPT также чтение через подтверждённые инструменты MCP',
+  personal: 'Нет, только переписка',
   mcp: 'Только чтение через подтверждённые инструменты MCP',
   design: 'Процессы «Потока»: просмотр, черновики и проверки. Публикация — через «Входящие»',
   watch: 'Наблюдения «Потока». Изменения — через «Входящие»',
@@ -87,7 +87,7 @@ function useProject(route: ChatRoute | undefined, generation: number) {
 }
 
 /** What the session holds: how full the context is, where it works and what it may use. */
-export function ContextView({ state }: { state: ChatState }) {
+export function ContextView({ state, mcp }: { state: ChatState; mcp: boolean }) {
   const { context: usage, route } = state
   const project = useProject(route, state.generation)
   const part = usage && share(usage)
@@ -103,7 +103,8 @@ export function ContextView({ state }: { state: ChatState }) {
       <dl>
         <dt>Репозиторий</dt><dd>{!code ? 'Не подключён' : route.project ? route.project.id + ' · версия ' + route.project.revision : 'billing-api'}</dd>
         {code && <><dt>Ветка</dt><dd>{route.project ? project?.defaultBranch ?? 'Недоступна' : 'main'}</dd></>}
-        <dt>Инструменты</dt><dd>{abilities[route?.kind ?? 'personal']}</dd>
+        <dt>Инструменты</dt><dd>{mcp && (route?.kind ?? 'personal') === 'personal' ? 'Переписка. Новая сессия также читает через подтверждённые инструменты MCP' :
+          abilities[route?.kind ?? 'personal']}</dd>
         <dt>Память</dt><dd>{state.memoryEnabled ? 'Включена для этой сессии' : state.memoryAvailable ? 'Выключена для этой сессии' : 'Недоступна в этой сессии'}</dd>
       </dl>
   </div>

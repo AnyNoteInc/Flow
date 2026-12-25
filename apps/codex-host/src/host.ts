@@ -725,11 +725,11 @@ export function createHost(options: HostOptions) {
       chat.revision = verified.revision;
       chat.used = Date.now();
       const target = request.focus ?? grant.accepted;
-      // A continued thread or a retold one may hold what external tools returned. Opening it again must not
-      // put it back among the threads Codex learns from.
       const turn = past(id, request);
-      const memory = request.memory && (turn.resume || turn.history) ? { ...request.memory, enabled: false } : request.memory;
-      const answer = personal && memory ? await chat.client.sendPersonal(local, request.text, memory, verified.check, turn) :
+      // A new process may bring a wider catalog, and resuming with memory on could undo the exclusion of a thread
+      // that read external data. So a personal chat with tools starts an empty thread instead of the earlier one.
+      const answer = personal && request.memory ? await chat.client.sendPersonal(local, request.text, request.memory, verified.check,
+        { ...turn, resume: undefined, history: undefined }) :
         await chat.client.send(local, (target ? 'Текущий процесс (данные) ' + JSON.stringify(target) + '\n\n' : '') + request.text,
           undefined, undefined, async () => verified.check(), turn);
       verified.check();

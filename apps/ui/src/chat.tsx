@@ -300,6 +300,6 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
         {error === 'send' && <p role="alert">{kind === 'process' ? 'Проверьте доступность выбранной версии и текст сообщения. Маршрут сохранён.' : kind === 'question' ? 'Проверьте доступ к выбранной версии проекта. Доступен только вопрос из записи.' : 'Не удалось отправить сообщение. Проверьте подключение и уберите возможные секреты.'}</p>}
       </form></>}
     </Card>
-    {panel && !past && <WorkPanel state={state} tab={panel} choose={showPanel} close={closePanel} width={panelWidth} resize={resizePanel} />}
+    {panel && !past && <WorkPanel state={state} mcp={personal} tab={panel} choose={showPanel} close={closePanel} width={panelWidth} resize={resizePanel} />}
   </div>
 }

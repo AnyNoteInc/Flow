@@ -25,8 +25,8 @@ export function useWidth() {
 }
 
 /** The panel beside the chat: what the session changed and what it holds. */
-export function WorkPanel({ state, tab, choose, close, width, resize }: {
-  state: ChatState; tab: PanelTab; choose: (tab: PanelTab) => void; close: () => void; width: number; resize: (width: number) => void
+export function WorkPanel({ state, mcp, tab, choose, close, width, resize }: {
+  state: ChatState; /** A personal chat here may get MCP tools. */ mcp: boolean; tab: PanelTab; choose: (tab: PanelTab) => void; close: () => void; width: number; resize: (width: number) => void
 }) {
   const drag = useRef<{ x: number; width: number } | undefined>(undefined)
   const list = useRef<HTMLDivElement>(null)
@@ -63,7 +63,7 @@ export function WorkPanel({ state, tab, choose, close, width, resize }: {
       <Button variant="icon" aria-label="Закрыть панель" title="Закрыть панель" onClick={close}><X size={20} /></Button>
     </header>
     <div id="panel-body" role="tabpanel" aria-labelledby={'panel-tab-' + tab} data-tab={tab}>
-      {tab === 'changes' ? <Changes state={state} /> : tab === 'terminal' ? <Terminals state={state} /> : <ContextView state={state} />}
+      {tab === 'changes' ? <Changes state={state} /> : tab === 'terminal' ? <Terminals state={state} /> : <ContextView state={state} mcp={mcp} />}
     </div>
   </aside>
 }

@@ -409,7 +409,7 @@ it('never gives tools to a reopened personal session, and does not let Codex lea
   expect(servers[0]!.sent.findLast(item => item.method === 'thread/resume')!.params).toMatchObject({ config: { 'features.memories': false } });
 });
 
-it('turns memory off when a personal conversation with tools continues in a new process', async () => {
+it('starts an empty thread when a personal conversation with tools gets a new process', async () => {
   personalMcp.mockReturnValue(true);
   await say('Найди задачу');
   const first = leased()[0]!;
@@ -419,8 +419,10 @@ it('turns memory off when a personal conversation with tools continues in a new 
   await say('Продолжай');
   const second = leased()[1]!;
   expect(first.closed).toBe(true);
-  expect(second.sent.find(item => item.method === 'thread/resume')!.params).toMatchObject({ config: { 'features.memories': false } });
-  expect(second.sent.find(item => item.method === 'thread/memoryMode/set')!.params).toMatchObject({ mode: 'disabled' });
+  expect(second.sent.some(item => item.method === 'thread/resume')).toBe(false);
+  expect(second.sent.find(item => item.method === 'thread/start')!.params).toMatchObject({ config: { 'features.memories': true } });
+  expect(second.sent.find(item => item.method === 'turn/start')!.params!.input).toMatchObject([{ text: 'Продолжай' }]);
+  expect(chat().memoryEnabled).toBe(true);
 });
 
 it('continues a chat with MCP in its own thread with a new key', async () => {
