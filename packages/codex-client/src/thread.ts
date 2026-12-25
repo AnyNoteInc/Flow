@@ -3,7 +3,10 @@ import { isAbsolute, relative } from 'node:path';
 import type { RolePreset, ThreadMemory } from '@flow/shared';
 import { CodexError, type RpcClient } from './rpc.js';
 
-export type OutputField = { type: 'string'; enum?: string[] } | { type: 'boolean' };
+export type OutputField = { type: 'string'; enum?: string[] } | { type: 'boolean' } | {
+  type: 'array';
+  items: { type: 'object'; properties: Record<string, { type: 'string' }>; required: string[]; additionalProperties: false };
+};
 export interface WorkflowProfile {
   // Without a model Codex takes its own default.
   model?: string; developerInstructions: string; effort?: RolePreset['effort'];
@@ -23,8 +26,10 @@ export interface WorkflowProfile {
   repository?: string;
   // The final answer of a live thread is JSON of this shape; a recorded one answers as it was recorded.
   output?: Record<string, OutputField>;
-  // S6-17.3d3: the live interface check alone gets computer use: no shell, read-only, an empty folder.
+  // S6-17.3d3 / S6-18: explicit computer use only, no shell, read-only, an empty folder.
   computer?: true;
+  // One sensitive turn. No saved transcript or memory. Only the Flow profile may supply instructions.
+  ephemeral?: true;
 }
 function within(root: string, path: string) {
   try {
@@ -51,6 +56,8 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   memory?: ThreadMemory, profile?: WorkflowProfile, resume?: string) {
   const smoke = kind === 'smoke';
   const enabled = kind === 'chat' ? memory?.enabled === true : kind === 'workflow' && profile?.memory === true;
+  const ephemeral = smoke || (kind === 'workflow' && profile?.ephemeral === true);
+  if (ephemeral && (enabled || profile?.access || profile?.skills?.length)) throw new CodexError('unauthorized');
   const external = kind === 'workflow' && enabled;
   const files = kind === 'workflow' && profile?.access ? profile.files : undefined;
   if (resume && kind !== 'chat') throw new CodexError('unauthorized');
@@ -82,8 +89,7 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
     ...(kind === 'chat' && profile ? { developerInstructions: profile.developerInstructions } : {}),
     ...(kind === 'workflow' && profile ? { ...(profile.model && { model: profile.model }), developerInstructions: profile.developerInstructions } : {}),
     cwd, ...(!files && { sandbox: kind === 'workflow' && profile?.access === 'write' ? 'workspace-write' as const : 'read-only' as const }),
-    approvalPolicy: 'never', ephemeral: smoke,
-    config,
+    approvalPolicy: 'never', ephemeral, config,
   });
   if (resume && result.thread.id !== resume) throw new CodexError('failed');
   const threadId = result.thread.id;
@@ -94,11 +100,12 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
     if (realpathSync(result.cwd) !== realpathSync(cwd) || (profile?.model && result.model !== profile.model) ||
         (result.sandbox.type === 'workspaceWrite') !== write || (files && result.activePermissionProfile?.id !== files.profile) ||
         (result.sandbox.type === 'workspaceWrite' && !result.sandbox.writableRoots.every(path => path === result.cwd || extra.includes(path) || within(cwd, path))) ||
-        (smoke && result.instructionSources.length !== 0) ||
+        (ephemeral && result.instructionSources.some(path => smoke || !profile?.instructionRoot ||
+          relative(realpathSync(profile.instructionRoot), realpathSync(path)) !== 'AGENTS.md')) ||
         (profile?.instructionRoot && !result.instructionSources.every(path => within(profile.instructionRoot!, path))))
       throw new CodexError('failed');
     // Ephemeral threads reject all metadata writes, including memoryMode/set.
-    if (smoke) await ensureNoSummary(rpc, threadId);
+    if (ephemeral) await ensureNoSummary(rpc, threadId);
     else await setThreadMemory(rpc, threadId, enabled);
     return { threadId, instructionSources: result.instructionSources };
   } catch (error) {

@@ -71,6 +71,65 @@ it('rotates ciphertext before a later write without clobbering that write', asyn
   expect(await vault.resolve(ref, allowed)).toBe(fresh);
 });
 
+it('keeps other MCP credentials usable during an OS prompt and drains all outstanding operations', async () => {
+  const { vault, entry } = fixture();
+  const first = 'live-mcp.' + 'a'.repeat(64);
+  const other = 'live-mcp.' + 'b'.repeat(64);
+  const original = randomUUID();
+  const independent = randomUUID();
+  const ref = await vault.put(first, original);
+  const otherRef = await vault.put(other, independent);
+  const pending = entry(first);
+  let release!: () => void;
+  const prompt = new Promise<void>(resolve => { release = resolve; });
+  entry.mockImplementationOnce(() => ({
+    ...pending, getSecret: async () => { await prompt; return pending.getSecret(); },
+  }));
+  const waiting = vault.resolve(ref, new Set([first]));
+  const removed = vi.fn();
+  const remove = vault.remove(first).then(removed);
+  const read = vi.fn();
+  const otherRead = vault.resolve(otherRef, new Set([other])).then(read);
+  const drained = vi.fn();
+  const shutdown = vault.drain().then(drained);
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(read).toHaveBeenCalledWith(independent);
+    expect(removed).not.toHaveBeenCalled();
+    expect(drained).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await Promise.all([waiting, remove, otherRead, shutdown]);
+  }
+  expect(await waiting).toBe(original);
+  expect(removed).toHaveBeenCalledOnce();
+  expect(drained).toHaveBeenCalledOnce();
+  await expect(vault.resolve(ref, new Set([first]))).rejects.toThrow('missing');
+});
+
+it('skips expired reads in the same queue and wipes a late OS result before decryption or rotation', async () => {
+  const { vault, entry, encryption } = fixture({ rotate: true });
+  const key = 'live-mcp.' + 'c'.repeat(64);
+  const ref = await vault.put(key, randomUUID());
+  const pending = entry(key);
+  const raw = (await pending.getSecret())!;
+  let release!: () => void;
+  const prompt = new Promise<void>(resolve => { release = resolve; });
+  const getSecret = vi.fn(async () => { await prompt; return raw; });
+  entry.mockClear().mockImplementation(() => ({ ...pending, getSecret }));
+  const turn = new AbortController();
+  const read = () => vault.resolve(ref, new Set([key]), turn.signal);
+  const results = Promise.allSettled([read(), read()]);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  turn.abort();
+  release();
+  expect((await results).map(row => row.status)).toEqual(['rejected', 'rejected']);
+  expect(getSecret).toHaveBeenCalledOnce();
+  expect(raw.every(byte => byte === 0)).toBe(true);
+  expect(encryption.decryptStringAsync).not.toHaveBeenCalled();
+  expect(encryption.encryptStringAsync).toHaveBeenCalledOnce();
+});
+
 it('contains errors from the OS without returning their private messages', async () => {
   const { vault, encryption } = fixture();
   const secret = randomUUID();

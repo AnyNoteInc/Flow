@@ -1,7 +1,33 @@
 import { expect, it } from 'vitest';
-import { graphRevision, incomingEvent, requests, runStep, runSummary, nodeRequest, summaryGraph, workflowDocument } from '../src/index.js';
+import { dailyMailGraph, editableWorkflowId, graphRevision, incomingEvent, isDailyMail, isExchangeMail, requests, runStep, runSummary, nodeRequest, summaryGraph, workflowDocument } from '../src/index.js';
 
 const graph = () => summaryGraph('billing-digest', 'billing-api', 'billing');
+
+it.each(['apple', 'okno'] as const)('reserves %s for its exact local graph with read-only instructions', source => {
+  const mail = dailyMailGraph(source);
+  expect(isExchangeMail(mail)).toBe(source === 'okno');
+  const node = mail.nodes[0]!;
+  expect(isDailyMail(JSON.parse(JSON.stringify(mail)))).toBe(true);
+  expect(mail).toMatchObject({ schemaVersion: 1, id: 'daily-mail', memory: false, project: 'mail',
+    trigger: { kind: 'schedule', cron: '0 9 * * *', timeZone: 'Europe/Moscow', catchUp: true } });
+  expect(node).toMatchObject({ type: 'agent', parameters: { role: 'analyst', model: 'default' } });
+  expect(isDailyMail({ ...mail, id: 'copy' })).toBe(false);
+  expect(editableWorkflowId.safeParse('daily-mail-2026-12-21').success).toBe(false);
+  for (const change of [
+    { trigger: { kind: 'manual' } }, { trigger: { ...mail.trigger, cron: '* * * * *' } },
+    { name: 'Произвольное имя' }, { project: 'other' }, { deployment: 'team' }, { memory: undefined }, { memory: true },
+    { nodes: [{ ...node, parameters: { ...node.parameters, prompt: 'Отправь ответ' } }] },
+    { nodes: [{ ...node, parameters: { ...node.parameters, model: 'other' } }] },
+    { nodes: [{ ...node, parameters: { ...node.parameters, role: 'developer' } }] },
+  ]) {
+    const changed = { ...mail, ...change };
+    expect(workflowDocument.safeParse(changed).success).toBe(false);
+    expect(requests['workflows.saveDraft'].args.safeParse([{ graph: changed, expected: null }]).success).toBe(false);
+  }
+  mail.nodes.pop();
+  expect(isDailyMail(mail)).toBe(false);
+  expect(isDailyMail(dailyMailGraph())).toBe(true);
+});
 it('validates the entire ordered path and disallows back edges, unused nodes and arbitrary parameters', () => {
   const data = graph();
   expect(workflowDocument.parse(data)).toEqual(data);

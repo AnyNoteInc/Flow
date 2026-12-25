@@ -83,7 +83,7 @@ export function replayTransport(home: string, version: string, fixture: unknown,
         case 'marketplace/add': return respond({ marketplaceName: 'openai-bundled', installedRoot: marketplaceRoot(home) });
         case 'plugin/install': installed = true; return respond({ authPolicy: 'ON_INSTALL' });
         case 'mcpServerStatus/list': return respond({ data: installed ? [{
-          name: 'computer-use', pluginId: 'computer-use@openai-bundled', runtimeStatus: 'connected', tools: { test: {} },
+          name: 'computer-use', pluginId: 'computer-use@openai-bundled', runtimeStatus: 'connected', tools: { get_app_state: {} },
         }] : [] });
         case 'model/list': return respond({ data: [
           { id: 'replay-standard', displayName: 'Запись · обычная', hidden: false, isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: efforts('low', 'medium', 'high') },

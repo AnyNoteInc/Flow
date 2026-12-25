@@ -4,9 +4,9 @@ import type { RepositoryRegistry, ChatRoute, ChatRouteOption, ChatMessage, Citat
 import { WorkflowLinks } from './workflow-links'
 import { names, states } from './run-labels'
 
-const choices = { personal: 'Личный чат', design: 'Создание процесса', question: 'Вопросы по коду', watch: 'Наблюдения' } as const
+const choices = { personal: 'Личный чат', mcp: 'Чат с MCP', design: 'Создание процесса', question: 'Вопросы по коду', watch: 'Наблюдения' } as const
 // Outside the test profile the chat has the routes the core offers there (S6-17.3e).
-const liveKinds = new Set<string>(['personal', 'design', 'watch'])
+const liveKinds = new Set<string>(['personal', 'mcp', 'design', 'watch'])
 function routeId(route: ChatRoute) {
   return route.kind === 'process' ? [route.id, route.version.revision, route.version.digest].join(':') : route.kind
 }
@@ -14,6 +14,9 @@ export function routeLabel(route: ChatRoute) {
   if (route.kind === 'question' && route.project) return 'Код · ' + route.project.id + ' · версия ' + route.project.revision
   return route.kind === 'process' ? route.id + ' · версия ' + route.version.revision : choices[route.kind]
 }
+/** The kinds of chat to choose from. Training routes need recordings, and MCP needs the live profile. */
+export const offered = (live: boolean) => Object.entries(choices).filter(([value]) => live ? liveKinds.has(value) : value !== 'mcp')
+
 export function RouteSelect({ route, disabled, choose, generation, live = false }: {
   route: ChatRoute; generation: number; disabled: boolean; live?: boolean; choose: (route: ChatRoute) => void
 }) {
@@ -61,13 +64,13 @@ export function RouteSelect({ route, disabled, choose, generation, live = false 
   return <><Select className="flow-field route-choice" aria-label="Маршрут чата" value={current} disabled={disabled}
     onChange={value => {
       if (value === 'question' && sources && !sources.legacy && available) select(available.item.id)
-      else if (value === 'personal' || value === 'design' || value === 'question' || value === 'watch') choose({ kind: value })
+      else if (value === 'personal' || value === 'design' || value === 'question' || value === 'watch' || (live && value === 'mcp')) choose({ kind: value })
       else {
         const target = targets?.find(t => routeId(t) === value)
         if (target) choose({ kind: 'process', id: target.id, version: target.version })
       }
     }}>
-    {Object.entries(choices).filter(([value]) => !live || liveKinds.has(value)).map(([value, name]) => <Option key={value} value={value}>{name}</Option>)}
+    {offered(live).map(([value, name]) => <Option key={value} value={value}>{name}</Option>)}
     {route.kind === 'process' && !targets?.some(t => routeId(t) === current) &&
       <Option disabled value={current}>{routeLabel(route)} · {targets ? 'Недоступен' : 'Проверяем…'}</Option>}
     {!!targets?.length && <OptionGroup label="Запустить процесс">{targets.map(t =>

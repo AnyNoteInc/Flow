@@ -23,5 +23,9 @@ export const nodeResult = z.strictObject({
   report: z.string().max(4096).optional(),
   diff: z.string().max(32768).optional(),
 });
+// The core limits every operation itself. During a long step its bridge keeps writing, so a node
+// gives up only on a core that has gone silent, never on a step that merely takes long.
+export const stepPulseMs = 25_000;
+export const stepSilenceMs = 120_000;
 export type NodeRequest = z.infer<typeof nodeRequest>;
 export type NodeResult = z.infer<typeof nodeResult>;

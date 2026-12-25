@@ -6,11 +6,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import {
-  companySummaryGraph, connectSteps, graphOperation, workflowDocument, type GraphAgentTask, type GraphNode, type NodeRequest, type ServiceConnection,
+  companySummaryGraph, connectSteps, dailyMailGraph, graphOperation, workflowDocument, type GraphAgentTask, type GraphNode, type NodeRequest, type ServiceConnection,
 } from '@flow/shared';
-import { publicationService } from './publication';
+import { dailyMailOwner, publicationService } from './publication';
 import { summaryFixture, testedProfiles } from './summary';
-import { substituteData, substituteFixture, substituteValidation } from './substitute';
+import { dailyMailFixture, substituteData, substituteFixture, substituteValidation } from './substitute';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { testPlan, workflowTests } from './workflow-tests';
 
@@ -74,6 +74,51 @@ beforeEach(async () => {
   catalog = workflowCatalog(home, db.graphs, createRedactor());
 });
 afterEach(() => { db.close(); rmSync(home, { recursive: true, force: true }); });
+
+it('rehearses the Apple Mail graph without any live agent or connector, then binds the publication to one account', async () => {
+  const mail = dailyMailGraph();
+  const { revision, digest } = catalog.save({ graph: mail, expected: null });
+  const target = { id: mail.id, version: { revision, digest }, testId: randomUUID() };
+  const source = { connection: vi.fn() };
+  const external = vi.fn(async () => { throw new Error('No external access'); });
+  const tests = workflowTests({ home, catalog, history: db.graphs, runtime: () => undefined, agent: external, transcript: '', company: source });
+  expect(tests.validate(mail)).toEqual({ ok: true, fixture: dailyMailFixture });
+  expect(tests.validate({ ...mail, memory: true })).toEqual({ ok: false, reason: 'forbidden' });
+  const plan = testPlan(target, { ...target.version, graph: mail }, external, new AbortController().signal, undefined, undefined, source);
+  plan.bind({ request: async () => ({ id: '2', status: 'running', workflowId: 'lab' }) }, 'lab');
+  expect(() => plan.finish('2')).toThrow('unexpectedStep');
+  await plan.perform({ runId: target.testId, executionId: '2', nodeId: mail.nodes[0]!.id, kind: 'agent' });
+  const result = plan.finish('2');
+  expect(result).toMatchObject({ events: 1, sent: 0, summary: expect.stringContaining('Учебная сводка') });
+  expect(source.connection).not.toHaveBeenCalled();
+  expect(external).not.toHaveBeenCalled();
+  const report = { ...target, ...result, ok: true as const, profiles: testedProfiles(mail), finishedAt: new Date().toISOString() };
+  db.graphs.recordTest({ ...report, fixture: substituteFixture });
+  expect(tests.checked(target)).toBeNull();
+  db.graphs.recordTest({ ...report, fixture: dailyMailFixture });
+  let owner: string | undefined;
+  const service = publicationService(catalog, tests, db, vi.fn(), undefined, () => owner);
+  const request = () => db.publications.get(service.request({ id: mail.id, version: target.version, action: 'publish' }).id);
+  expect(request).toThrow('Apple Mail access unavailable');
+  owner = 'a'.repeat(64);
+  const first = request();
+  expect(first.content.commGrant).toEqual(dailyMailOwner(owner));
+  expect(JSON.stringify(first)).not.toContain(owner);
+  expect(first.content.changes.join(' ')).toMatch(/ручном запуске.*Computer Use.*Apple Mail.*Exchange.*Модель.*фрагмент.*до 50 видимых.*отдельное подтверждение/);
+  owner = undefined;
+  expect(service.list()).toEqual([]);
+  expect(db.publications.get(first.id).status).toBe('pending');
+  owner = 'a'.repeat(64);
+  expect(service.list()).toEqual([first]);
+  owner = 'b'.repeat(64);
+  const approve = ({ id, version, digest }: typeof first) => service.decide({ id, version, digest, decision: 'approve' });
+  expect(approve(first).status).toBe('expired');
+  const second = request();
+  expect(second.content.commGrant).not.toEqual(first.content.commGrant);
+  expect(approve(second).status).toBe('approved');
+  expect(db.publications.approved(second.id).content.commGrant).toEqual(dailyMailOwner(owner));
+  expect(db.runs.list()).toEqual([]);
+});
 
 it('publishes after a test on substitute data and not after one on the recorded fixture', () => {
   const { revision, digest } = catalog.save({ graph, expected: null });

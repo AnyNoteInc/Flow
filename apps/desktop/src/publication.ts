@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import type { Storage } from '@flow/db';
 import {
-  describeGraphChanges, publicationContent, publishInput, sameRevision, type GraphRevision, type PublicationCard,
+  dailyMailId, describeGraphChanges, isDailyMail, isExchangeMail, publicationContent, publishInput, sameRevision, type GraphRevision, type PublicationCard,
   type PublicationDecision, type PublishInput, type WorkflowDocument, type WorkflowActor,
 } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
@@ -8,8 +9,14 @@ import type { WorkflowTests } from './workflow-tests';
 
 export function revisionOf({ digest, revision }: GraphRevision): GraphRevision { return { revision, digest }; }
 
+// Never expose the account identifier itself in the publication sent to the renderer.
+export function dailyMailOwner(owner: string | undefined, source: string | undefined = 'com.apple.mail') {
+  return owner && source ? createHash('sha256').update(JSON.stringify([dailyMailId, source, owner])).digest('hex') : undefined;
+}
+
 export function publicationService(catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'checked' | 'validate'>,
-  db: Storage, changed: (card: PublicationCard) => void, grant?: (graph:WorkflowDocument)=>string) {
+  db: Storage, changed: (card: PublicationCard) => void, grant?: (graph:WorkflowDocument)=>string, owner?: () => string | undefined,
+  exchangeSource?: () => string | undefined) {
   const store = db.publications;
   function describe(input: PublishInput, requester: WorkflowActor) {
     const { id, version, action } = publishInput.parse(input);
@@ -21,18 +28,37 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     const { graph } = selected;
     const report = tests.checked(input);
     const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
-    const commGrant = message && action === 'publish' ? grant?.(graph) : undefined;
+    const mail = action === 'publish' && isDailyMail(graph);
+    const exchange = mail && isExchangeMail(graph);
+    const source = exchange ? exchangeSource?.() : 'com.apple.mail';
+    const commGrant = mail ? source && dailyMailOwner(owner?.(), source) : message && action === 'publish' ? grant?.(graph) : undefined;
+    if (exchange && (!commGrant || db.runs.mode !== 'live')) throw new Error('Exchange unavailable');
+    if (mail && !exchange && (!commGrant || db.runs.mode !== 'live' || !db.access.application()))
+      throw new Error('Apple Mail access unavailable');
     if (action === 'publish') {
       const validation = tests.validate(graph);
       const previous = store.latest(id);
+      const sameModel = !mail || previous?.card.content.report?.profiles?.[0]?.model === report?.profiles?.[0]?.model;
       if (!report || !validation.ok || report.fixture !== validation.fixture || report.steps.length !== graph.nodes.length ||
           !report.steps.every((step, index) => graph.nodes[index]?.id === step) ||
-          (applied?.status === 'active' && sameRevision(version, applied) && previous?.stage === 'applied' &&
+          (sameModel && applied?.status === 'active' && sameRevision(version, applied) && previous?.stage === 'applied' &&
             previous.card.content.commGrant === commGrant && previous.card.content.rights === store.rights(id) && previous.card.content.report?.fixture === report.fixture)) throw new Error('Fresh test required');
     } else if (!applied || (action === 'unpublish' && applied.status !== 'active')) throw new Error('Not active');
     const author = db.graphs.author(id, version.revision);
     const changes = action === 'publish' ? describeGraphChanges(published?.graph, graph) :
       [action === 'unpublish' ? 'Остановить новые прогоны' : 'Остановить новые прогоны и переместить процесс в архив'];
+    if (exchange) changes.push(
+      'Ежедневно и при ручном запуске «Поток» запускает ~/.local/bin/perry tools okno mcp serve --confirm с настройками okno. Разрешён только поиск search_mail в папке «Входящие» текущего ящика Exchange.',
+      'Поиск возвращает заголовки и фрагменты уже прочитанных писем за календарные даты. «Поток» отбирает последние сутки с учётом сна и письма за предыдущие шесть дней, по которым ещё не было сводки.',
+      'Модель получит темы и фрагменты до 50 писем. Процесс не открывает письма, вложения и ссылки, ничего не меняет и не отправляет.',
+      'При изменении программы или настроек потребуется новая публикация. Для сохранения сводок в памяти нужно отдельное подтверждение во «Входящих».',
+    );
+    else if (mail) changes.push(
+      'Публикация разрешит ежедневно и при ручном запуске проверять через Computer Use видимый список писем. В Apple Mail должна быть открыта папка «Входящие» рабочего ящика Exchange.',
+      'Модель получит тему и видимый фрагмент только тех писем, которые распознаны как прочитанные. Процесс не открывает письма, вложения и ссылки, ничего не меняет и не отправляет.',
+      'За запуск отберём до 50 видимых писем за последние сутки. После сна учтём пропущенное время. Письма вне видимого списка в сводку не попадут.',
+      'Сводки появятся во «Входящих». Для сохранения в памяти «Потока» нужно отдельное подтверждение.',
+    );
     if (message && action === 'publish') changes.push('Запуск по новому сообщению · ' + message.source + ' · ' +
       message.connection + ' · ' + message.scope + '. Каждый ответ требует отдельного одобрения.');
     const delivery = graph.nodes.find(n=>n.type==='communicate')?.parameters;
@@ -59,7 +85,7 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
         .map(rule => [rule.source, rule.project, rule.eventType, rule.state, rule.minimum, rule.contains,
           'приоритет ' + rule.priority, rule.inbox === 'ask' ? 'через «Входящие»' : 'в очередь'].filter(Boolean).join(' · ')),
       rights: store.rights(id), agents: graph.nodes.filter(node => node.type === 'agent'),
-      connections: [...message ? [message.connection] : [], ...delivery?.target==='notice'?[delivery.connection]:[], ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] :
+      connections: [...exchange ? ['okno'] : [], ...message ? [message.connection] : [], ...delivery?.target==='notice'?[delivery.connection]:[], ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] :
         node.type === 'wait' ? [node.parameters.source] : [])],
       channels: graph.nodes.flatMap(node => node.type === 'communicate' && message ?
         [node.parameters.target==='origin'?message.source:node.parameters.room] : node.type === 'draft' && !delivery ? [node.parameters.channel] : []),
@@ -73,15 +99,21 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
       return describe({ id: content.workflowId, action: content.action, version: content.version }, content.requester);
     } catch { return null; }
   }
+  // At startup the catalogue is scanned before the app-server returns its account.
+  // Keep the request private until the owner can be checked. Never defer decide().
+  function waitingForAccount({ content }: PublicationCard) {
+    return content.workflowId === dailyMailId && content.action === 'publish' && !owner?.();
+  }
   function refresh(id?: string) {
     for (const card of store.list(true)) {
       if (id && card.content.workflowId !== id) continue;
+      if (waitingForAccount(card)) continue;
       if (JSON.stringify(card.content) !== JSON.stringify(now(card))) changed(store.expire(card.id));
     }
   }
   return {
     refresh,
-    list() { refresh(); return store.list(); },
+    list() { refresh(); return store.list().filter(card => !waitingForAccount(card)); },
     request(input: PublishInput, requester: WorkflowActor = { by: 'user', tool: 'requestPublication' }) {
       const item = store.create(describe(input, requester));
       changed(item);

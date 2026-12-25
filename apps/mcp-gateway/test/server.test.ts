@@ -1,4 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
+import { gatewayDelivery, type ExternalReadFailure } from '@flow/shared';
+import { gatewayRequests } from '../src/requests.js';
 import { startGateway } from '../src/server.js';
 
 it('limits the gateway to authenticated local clients, lists no tools and rejects direct calls', async () => {
@@ -28,4 +31,40 @@ it('limits the gateway to authenticated local clients, lists no tools and reject
     await server.close();
   }
   await expect(fetch(url)).rejects.toThrow();
+});
+
+it('preserves reviewed read failures over IPC and reports them as MCP tool errors', async () => {
+  let reason: ExternalReadFailure | undefined;
+  const requests = gatewayRequests((correlation, { ticket }) => {
+    const answer = { type: 'refused', ticket, reason };
+    requests.receive({ correlation, answer: { ...answer, reason: 'private-data' } });
+    requests.receive({ correlation, answer: { ...answer, message: 'private-data' } });
+    requests.receive(gatewayDelivery.parse({ correlation, answer }));
+  });
+  const server = await startGateway(vi.fn(), requests.forward);
+  const call = async (name: string) => {
+    const response = await fetch('http://127.0.0.1:' + server.endpoint.port + '/mcp', {
+      method: 'POST', headers: { authorization: 'Bearer ' + server.endpoint.token, 'x-flow-lease': 'a'.repeat(64),
+        'x-flow-thread': randomUUID(), 'x-flow-session': randomUUID(),
+        accept: 'application/json, text/event-stream', 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name } }),
+    });
+    return response.json();
+  };
+  try {
+    const name = 'ext_docs__search';
+    expect(await call(name)).toMatchObject({ error: { code: -32601 } });
+    for (const [category, pattern] of [
+      ['authorization', /авторизац/], ['credentialStore', /хранилища ОС/],
+      ['quota', /Квота/], ['notIndexed', /не проиндексирован/],
+    ] as const) {
+      reason = category;
+      expect(await call(reason === 'notIndexed' ? 'ext_figma__figma_list_screens' : name)).toEqual({ jsonrpc: '2.0', id: 1, result: {
+        isError: true, content: [{ type: 'text', text: expect.stringMatching(pattern) }],
+      } });
+    }
+    expect(await call(name)).toMatchObject({ error: { code: -32601 } });
+    reason = 'quota';
+    expect(await call('workflow_get')).toMatchObject({ error: { code: -32601 } });
+  } finally { requests.close(); await server.close(); }
 });

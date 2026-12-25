@@ -7,8 +7,24 @@ const privateKey = /cookie|screenshot|base64|^(?:frame|image|thumbnail|resumeUrl
 // exception narrow: a quoted value or an assignment is still sensitive.
 const pair = /(["']?\b([\w-]{1,160})["']?[ \t]*(?:=|:(?![ \t]*(?:string|number|boolean|unknown|never|any)(?:\[\])?[ \t]*(?:[;,})]|\r?\n|$)))[ \t]*)(?=\S)/gi;
 const auth = new RegExp(authPattern.source, 'gi');
-const headers = /\b((?:proxy-)?authorization|(?:set-)?cookie)\s*["']?\s*[:=]\s*[^\r\n]+/i;
+// Only a colon may follow on the next line. An equals sign there underlines a heading.
+const headers = /\b((?:proxy-)?authorization|(?:set-)?cookie)[^\S\r\n]{0,64}["']?[^\S\r\n]{0,64}(?:=|(?:\r?\n[^\S\r\n]{0,64})?:)\s*[^\r\n]+/i;
 const global = (value: RegExp) => new RegExp(value.source, value.flags + 'g');
+
+// A Russian heading can end in the English word "cookies". Only exempt
+// an unquoted plural label followed by prose on the same line.
+// Cookie and Set-Cookie headers, quoted fields and log masking stay strict.
+function cookieGuidance(label: string, value: string) {
+  // The matcher may include the opening quote of the JSON text value.
+  // A property named "cookies" has a closing quote before the colon.
+  if (!/^"?cookies[ \t]*:[ \t]+$/i.test(label) || !/^\p{Script=Cyrillic}{2,}[ \t]+\p{L}{2,}/u.test(value)) return false;
+  // Markdown pipes and quotes can precede a cookie pair. Inspect the whole
+  // line, including in an MCP JSON string wrapped in the gateway's JSON.
+  const line = /^(?:[^\r\n\\]|\\"){1,512}(?=$|[\r\n]|\\{1,2}[rn])/.exec(value)?.[0];
+  if (!line) return false;
+  // SameSite is a policy flag. Any other assignment may carry a session.
+  return !line.replace(/(^|\s)SameSite=(?:Strict|Lax|None)(?=[\s,.]|$)/gi, '').includes('=');
+}
 
 function assignment(line: string, strict: boolean) {
   for (const match of line.matchAll(pair)) {
@@ -16,6 +32,7 @@ function assignment(line: string, strict: boolean) {
     if (!(sensitiveKey.test(key) || privateKey.test(key))) continue;
     const start = match.index! + match[1]!.length;
     if (strict && /^(?:null|undefined|true|false)(?:\s*[,;}]|\s*$)/.test(line.slice(start))) continue;
+    if (strict && cookieGuidance(match[1]!, line.slice(start))) continue;
     return start;
   }
 }
@@ -33,7 +50,7 @@ function encoded(input: string) {
 export function createRedactor() {
   const known = new Set<string>();
   const listeners = new Set<() => void>();
-  let revision = 'rules-2';
+  let revision = 'rules-3';
   function protectedValue(input: string) {
     if (!input.includes('%') || !known.size) return false;
     try {
