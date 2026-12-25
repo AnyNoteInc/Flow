@@ -42,7 +42,20 @@ it.skipIf(!profiled)('closes the databases, keys and other repositories of the a
   } finally { await context.close(); }
 });
 
-async function setup(answer: string) {
+it.skipIf(!profiled)('closes the entries of the person\'s real home folder, not of the Codex profile folder it runs with (S7-10)', async () => {
+  const context = await setup('{"outcome":"fix","report":"Готово."}', root => join(root, 'person'));
+  try {
+    const person = join(home, 'person');
+    await mkdir(join(person, 'Projects', 'secret-repo'), { recursive: true });
+    await mkdir(join(person, '.ssh'), { recursive: true });
+    await mkdir(join(home, 'outside', 'code'), { recursive: true });
+    await context.call({ closed: [join(home, 'outside', 'code')] });
+    const { filesystem } = (context.start().config as { permissions: Record<string, { filesystem: Record<string, unknown> }> }).permissions['flow-code']!;
+    for (const path of [join(person, 'Projects'), join(person, '.ssh'), join(home, 'outside', 'code')]) expect(filesystem[path], path).toBe('deny');
+  } finally { await context.close(); }
+});
+
+async function setup(answer: string, user?: (home: string) => string) {
   home = await mkdtemp(join(await realpath(tmpdir()), 'flow-live-workflow-'));
   const run = randomUUID();
   const codex = join(home, 'state', 'codex');
@@ -57,7 +70,7 @@ async function setup(answer: string) {
       send(message) { sent.push(message as never); inner.send(message); } };
   });
   const post = vi.fn();
-  const host = createHost({ home: codex, cwd: join(home, 'workspace', 'chat'), version: 'test', post, live,
+  const host = createHost({ home: codex, cwd: join(home, 'workspace', 'chat'), version: 'test', post, live, ...(user && { user: user(home) }),
     transport: () => { throw new Error('No chat in this test'); } });
   const call = async (task: Partial<WorkflowTask>) => {
     await host.handle({ id: 'w1', method: 'workflow', task: { runId: run, threadId: randomUUID(), round: 1, role: 'developer',

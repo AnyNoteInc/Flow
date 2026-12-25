@@ -10,8 +10,9 @@ export type CodeFiles = Record<string, string | Record<string, string>>;
  * What build tools read from the home folder: programs and package caches, never settings files with
  * tokens such as ~/.npmrc, ~/.cargo/credentials.toml, ~/.m2/settings.xml or ~/.gradle/gradle.properties.
  */
+// No go/src: in the old GOPATH layout it holds the person's own repositories (S7-10); modules live in go/pkg.
 const toolchains = ['.nvm', '.volta', '.fnm', '.asdf', '.nodenv', '.pyenv', '.rbenv', '.rvm', '.sdkman', '.jenv', '.goenv', '.rustup', '.bun/bin',
-  '.bun/install', '.deno/bin', 'go/bin', 'go/pkg', 'go/src', '.cargo/bin', '.cargo/env', '.cargo/registry', '.cargo/git', '.m2/repository', '.m2/wrapper',
+  '.bun/install', '.deno/bin', 'go/bin', 'go/pkg', '.cargo/bin', '.cargo/env', '.cargo/registry', '.cargo/git', '.m2/repository', '.m2/wrapper',
   '.gradle/caches', '.gradle/wrapper', '.local/bin', '.local/share/mise', '.local/share/pnpm', '.local/share/uv', '.local/share/fnm', '.local/share/nvm',
   '.cache/node', '.cache/pnpm', '.cache/uv', '.cache/ms-playwright', 'Library/pnpm', 'Library/Application Support/fnm', 'Library/Caches/ms-playwright',
   'Library/Caches/pnpm', 'Library/Caches/node', 'Library/Android/sdk'];
@@ -28,10 +29,11 @@ const real = (path: string) => { try { return realpathSync(path); } catch { retu
  * entries are named one by one, because Node resolves paths through every parent folder and stops when it
  * may not look at one. Computed for each thread; a file made later in the home folder is not covered.
  */
-export function codeFiles({ home, allow, temp, path = process.env.PATH ?? '', user = homedir() }:
+export function codeFiles({ home, allow, temp, path = process.env.PATH ?? '', user = homedir(), closed = [] }:
   /** `temp`: the thread may write, in its folder and in this one. Shared temporary folders stay closed for
-   * writing: programs outside the sandbox keep compiled code there. */
-  { home: string; allow: readonly string[]; temp?: string; path?: string; user?: string }): CodeFiles {
+   * writing: programs outside the sandbox keep compiled code there. `closed`: the person's folders of repositories
+   * (S7-10); one outside the home folder would be readable otherwise. */
+  { home: string; allow: readonly string[]; temp?: string; path?: string; user?: string; closed?: readonly string[] }): CodeFiles {
   const [root, person] = [realpathSync(home), realpathSync(user)];
   const own = temp === undefined ? allow : [...allow, temp];
   const open = [...own, ...toolchains.map(name => join(person, name)), ...path.split(':').filter(isAbsolute)]
@@ -65,9 +67,31 @@ export function codeFiles({ home, allow, temp, path = process.env.PATH ?? '', us
     if (target && !inside(target, root) && !inside(target, person) && !inside(person, target) && !['/usr', '/opt', '/bin', '/sbin', '/System', '/Library', '/Applications', '/private/tmp', '/private/var']
       .some(place => inside(place, target) || inside(target, place)) && !open.some(item => inside(item, target) || inside(target, item))) files[target] = 'deny';
   }
+  // The person's folders of repositories. Only the thread's own folders keep one open; one that holds a tool, a PATH
+  // entry or the thread's folder is closed entry by entry like the home folder, and one inside a tool is closed whole.
+  for (const item of closed) {
+    const found = real(item);
+    if (!found || own.some(place => { const at = real(place); return at !== undefined && inside(at, found); })) continue;
+    if (!open.some(place => inside(place, found)) && open.some(place => place !== found && inside(found, place))) { close(found); continue; }
+    const pattern = found.replace(/[*?[\]{}\\]/g, '?');
+    files[pattern] = 'deny';
+    if (pattern !== found) files[pattern + '/**'] = 'deny';
+  }
   if (temp !== undefined) files[realpathSync(temp)] = 'write';
   files[':workspace_roots'] = { '.': temp === undefined ? 'read' : 'write' };
   return files;
+}
+
+/**
+ * Of the person's folders of repositories, the ones a code thread's rules must name: those outside the home folder,
+ * and those inside a build tool's folder there, which stays open otherwise. The rest are closed with the home folder
+ * already, and their paths stay out of Codex settings.
+ */
+export function closedFolders(paths: readonly string[], { user = homedir(), path = process.env.PATH ?? '' }: { user?: string; path?: string } = {}) {
+  const person = real(user) ?? user;
+  const tools = [...toolchains.map(name => join(person, name)), ...path.split(':').filter(isAbsolute)]
+    .flatMap(item => { const found = real(item); return found && inside(person, found) && found !== person ? [found] : []; });
+  return paths.filter(item => { const found = real(item) ?? item; return !inside(person, found) || tools.some(tool => inside(tool, found)); });
 }
 
 /** Settings files that hold tokens are closed, so tools are told not to look for them. */

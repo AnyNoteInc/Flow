@@ -1,0 +1,47 @@
+/* S7-10: «Репозитории» — the tree of folders on the left, what the chosen one holds on the right. */
+.page:has(.repos-layout) { max-width: none; height: 100%; grid-template-rows: auto minmax(0, 1fr); padding: 12px 16px 12px 4px; }
+.repos-layout { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 8px; min-height: 0; }
+.repos-tree, .repos-detail { display: flex; flex-direction: column; min-height: 0; overflow: auto; border-radius: var(--radius-card); background: var(--surface); }
+.repos-tree > header { display: flex; align-items: center; padding: 6px 8px; }
+.repos-tree h2 { flex: 1; padding-left: 8px; font: var(--title-medium); }
+.repos-tree [role=tree] { list-style: none; margin: 0; padding: 0 8px 8px; }
+.repos-tree [role=treeitem] { border-radius: 20px; cursor: pointer; outline: 0; }
+.repos-tree [role=treeitem]:hover { background: var(--fill-hover); }
+.repos-tree [role=treeitem][aria-selected=true] { background: var(--fill-selected); }
+.repos-tree [role=treeitem]:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.repos-row { display: flex; align-items: center; gap: 8px; min-height: 40px; padding-right: 12px; font: var(--label-large); }
+.repos-row > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repos-toggle { display: grid; flex: none; place-items: center; width: 24px; height: 24px; margin-left: 4px; color: var(--secondary); }
+.repos-toggle svg { transition: transform 120ms ease; }
+[aria-expanded=true] > .repos-row .repos-toggle svg { transform: rotate(90deg); }
+.repos-empty { display: grid; gap: 12px; justify-items: start; padding: 8px 16px 16px; color: var(--secondary); font: var(--body-medium); }
+.repos-notice { margin: 0 16px 12px; color: var(--secondary); font: var(--body-medium); }
+.repos-detail > .preferences { max-width: none; }
+.repos-view { display: grid; align-content: start; gap: 12px; padding: 16px 20px 20px; }
+.repos-view > header { display: flex; align-items: center; gap: 12px; }
+.repos-view > header h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; font: var(--title-large); }
+.repos-view p { margin: 0; font: var(--body-medium); }
+.repos-place code, .repos-facts code { font: 13px/20px var(--font-code); overflow-wrap: anywhere; }
+.repos-quiet { color: var(--secondary); }
+.repos-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.repos-tabs { display: flex; border-bottom: 1px solid var(--border-light); }
+.repos-tabs [role=tab] { min-height: 48px; padding: 4px 14px 0; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--secondary); font: var(--label-large); cursor: pointer; }
+.repos-tabs [role=tab][aria-selected=true] { border-bottom-color: var(--primary); color: var(--primary); }
+.repos-tabs [role=tab]:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.repos-facts { display: grid; gap: 12px; }
+.repos-facts dl { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: 10px 16px; margin: 0; font: var(--body-medium); }
+.repos-facts dt { color: var(--secondary); }
+.repos-facts dd { display: grid; gap: 2px; margin: 0; min-width: 0; }
+.repos-facts dd small { color: var(--secondary); font: var(--body-small); }
+.repos-facts h3 { display: flex; justify-content: space-between; gap: 8px; font: var(--title-small); }
+.repos-facts h3 small { color: var(--secondary); font: var(--body-small); }
+.repos-languages { display: flex; flex-wrap: wrap; gap: 6px; }
+.repos-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.repos-changes li { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 4px 8px; border-radius: 8px; }
+.repos-changes li code { flex: 1; min-width: 0; overflow: hidden; font: 13px/20px var(--font-code); text-overflow: ellipsis; white-space: nowrap; }
+.repos-signin { padding: 16px; }
+@media (max-width: 900px) {
+  .repos-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(160px, 40%) minmax(0, 1fr); }
+  .repos-facts dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .repos-facts dd { margin-bottom: 8px; }
+}

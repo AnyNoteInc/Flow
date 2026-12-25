@@ -3,6 +3,7 @@ import { portableCollections, transferName, importPreview, importChoice, importR
 import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool-access.ts';
 import { serverAuthentication, serverDecision, serverDirectory, serverImports } from './trust.ts';
 import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
+import { localFolderAdded, localFolderRef, localFolders, localNodeRef, localRepository } from './local-folders.ts';
 import { mailCard, mailDecision, mailState } from './mail.ts';
 import { profileQuery, profileRead, profileAction, profileSave, profileDirectory, profileCard, profileRow } from './profiles.ts';
 import { teamList, teamAction, material } from './packages.ts';
@@ -526,6 +527,12 @@ export const requests = {
   'repos.list': { args: z.tuple([memorySession]), result: repositoryRegistry },
   'repos.add': { args: z.tuple([repositorySave]), result: repositoryRegistry },
   'repos.update': { args: z.tuple([repositorySave]), result: repositoryRegistry },
+  // S7-10: the person's own folders of repositories. A folder comes only from the system window the core opens.
+  'repos.folders': { args: z.tuple([memorySession]), result: localFolders },
+  'repos.addFolder': { args: z.tuple([memorySession]), result: localFolderAdded },
+  'repos.scanFolder': { args: z.tuple([localFolderRef]), result: localFolders },
+  'repos.removeFolder': { args: z.tuple([localFolderRef]), result: localFolders },
+  'repos.local': { args: z.tuple([localNodeRef]), result: localRepository },
   'repos.ask': { args: z.tuple([chatIdentity.extend({ project: repositoryRef, text: text.max(2000) })]), result: z.strictObject({ threadId: z.uuid() }) },
   'mcp.imports': { args: z.tuple([memorySession]), result: serverImports },
   'mcp.list': { args: z.tuple([memorySession]), result: serverDirectory },

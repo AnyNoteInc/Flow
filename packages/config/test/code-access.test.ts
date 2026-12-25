@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { codeEnvironment, codeFiles, codeProfileArguments } from '../src/index.js';
+import { closedFolders, codeEnvironment, codeFiles, codeProfileArguments } from '../src/index.js';
 
 let folder: string, user: string, home: string;
 const put = (...paths: string[]) => { for (const path of paths) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, ''); } };
@@ -55,4 +55,37 @@ it('refuses a code folder that would open the home folder', () => {
 it('writes the profile for the command line as one TOML value', () => {
   expect(codeProfileArguments({ '/a "b"': 'deny', ':workspace_roots': { '.': 'read' } }))
     .toEqual(['-c', 'permissions.flow-code.filesystem={"/a \\"b\\""="deny",":workspace_roots"={"."="read"}}', '-P', 'flow-code']);
+});
+
+it('closes the person\'s folders of repositories outside the home folder (S7-10)', () => {
+  const code = join(folder, 'srv', 'code [team]');
+  put(join(code, 'pay-api/src/a.java'));
+  const rules = codeFiles({ home, allow: allow(), temp: temp(), user, path: '', closed: [code, join(folder, 'gone'), join(user, 'Documents')] });
+  expect(rules).toMatchObject({ [join(folder, 'srv', 'code ?team?')]: 'deny', [join(folder, 'srv', 'code ?team?/**')]: 'deny' });
+  expect(Object.keys(rules).some(path => path.includes('gone'))).toBe(false);
+  // A folder that holds what the thread works in stays open: its entries are closed one by one, as the home folder's.
+  const around = codeFiles({ home, allow: allow(), user, path: '', closed: [folder] });
+  expect(around[folder]).toBeUndefined();
+  expect(around).toMatchObject({ [join(folder, 'srv')]: 'deny' });
+  // One that holds a PATH entry is closed around it; one inside a build tool's folder is closed whole.
+  put(join(folder, 'opt/work/bin/tool'), join(folder, 'opt/work/client/a.go'), join(user, '.cargo/git/acme/main.rs'), join(folder, 'opt/x/bin/tool'));
+  const tools = codeFiles({ home, allow: allow(), user, path: join(folder, 'opt/work/bin') + ':' + join(folder, 'opt/x/bin'),
+    closed: [join(folder, 'opt/work'), join(user, '.cargo/git/acme'), join(user, '.cargo/git'), join(folder, 'opt/x/bin')] });
+  expect(tools).toMatchObject({ [join(folder, 'opt/work/client')]: 'deny', [join(user, '.cargo/git/acme')]: 'deny' });
+  expect(tools[join(folder, 'opt/work')]).toBeUndefined();
+  expect(tools[join(folder, 'opt/work/bin')]).toBeUndefined();
+  // One that is a tool's folder or a PATH entry itself is closed whole too.
+  expect(tools).toMatchObject({ [join(user, '.cargo/git')]: 'deny', [join(folder, 'opt/x/bin')]: 'deny' });
+  // Repositories in the old GOPATH layout are the person's code, not a tool's: closed with the home folder.
+  put(join(user, 'go/src/github.com/me/app/main.go'), join(user, 'go/pkg/mod/x'));
+  const gopath = codeFiles({ home, allow: allow(), user, path: '' });
+  expect(gopath).toMatchObject({ [join(user, 'go/src')]: 'deny' });
+  expect(gopath[join(user, 'go/pkg')]).toBeUndefined();
+});
+
+it('names in the rules only the folders the home folder does not close already (S7-10)', () => {
+  put(join(user, '.cargo/git/acme/main.rs'), join(user, 'go/src/app/main.go'), join(folder, 'srv/code/a'));
+  expect(closedFolders([join(user, 'Documents'), join(user, 'go/src/app'), join(user, '.cargo/git/acme'), join(user, '.cargo/git'), join(folder, 'srv/code'),
+    join(user, 'tools/bin/x')], { user, path: join(user, 'tools/bin') }))
+    .toEqual([join(user, '.cargo/git/acme'), join(user, '.cargo/git'), join(folder, 'srv/code'), join(user, 'tools/bin/x')]);
 });

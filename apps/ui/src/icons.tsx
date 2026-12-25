@@ -52,6 +52,8 @@ import ShieldCheckSvg from '@material-symbols/svg-400/rounded/verified_user.svg?
 import ArrowRightSvg from '@material-symbols/svg-400/rounded/arrow_forward.svg?raw'
 import ClockSvg from '@material-symbols/svg-400/rounded/schedule.svg?raw'
 import FolderOpenSvg from '@material-symbols/svg-400/rounded/folder_open.svg?raw'
+import FolderSvg from '@material-symbols/svg-400/rounded/folder.svg?raw'
+import ChevronRightSvg from '@material-symbols/svg-400/rounded/chevron_right.svg?raw'
 import CheckSvg from '@material-symbols/svg-400/rounded/check.svg?raw'
 import DatabaseSvg from '@material-symbols/svg-400/rounded/database.svg?raw'
 import LaptopSvg from '@material-symbols/svg-400/rounded/computer.svg?raw'
@@ -134,6 +136,8 @@ export const ShieldCheck = symbol(ShieldCheckSvg)
 export const ArrowRight = symbol(ArrowRightSvg)
 export const Clock = symbol(ClockSvg)
 export const FolderOpen = symbol(FolderOpenSvg)
+export const Folder = symbol(FolderSvg)
+export const ChevronRight = symbol(ChevronRightSvg)
 export const Check = symbol(CheckSvg)
 export const Database = symbol(DatabaseSvg)
 export const Laptop = symbol(LaptopSvg)

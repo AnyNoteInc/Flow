@@ -199,6 +199,7 @@ export const requestChannels = [
   'repos.list',
   'repos.add',
   'repos.update',
+  'repos.folders', 'repos.addFolder', 'repos.scanFolder', 'repos.removeFolder', 'repos.local',
   'repos.ask',
   'mcp.imports',
   'mcp.list',

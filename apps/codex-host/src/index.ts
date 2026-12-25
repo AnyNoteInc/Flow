@@ -23,6 +23,7 @@ const settings = z.object({
   HOME: z.string().min(1),
   FLOW_CHAT_CWD: z.string().min(1),
   FLOW_GATEWAY_TOKEN: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  FLOW_USER_HOME: z.string().regex(/^\//).optional(),
 }).parse(process.env);
 const version = settings.FLOW_CODEX_VERSION;
 const home = settings.CODEX_HOME;
@@ -38,7 +39,7 @@ function recordedWorkflows() {
 }
 const identity = settings.FLOW_CODEX_MODE === 'replay' ? testProfile(settings.HOME) : undefined;
 const host = createHost({
-  cwd, version, home, smoke: settings.FLOW_CODEX_MODE === 'smoke',
+  cwd, version, home, smoke: settings.FLOW_CODEX_MODE === 'smoke', user: settings.FLOW_USER_HOME,
   watchFixture: settings.FLOW_CODEX_MODE === 'replay'
     ? parseRecording(readFileSync(join(__dirname, 'watch-replay.json')), TEST_WATCH) : undefined,
   questionFixture: settings.FLOW_CODEX_MODE === 'replay'

@@ -66,6 +66,8 @@ export const workflowTask = z.strictObject({
   issue: z.strictObject({ shortId: z.string().regex(/^[A-Z0-9]{1,20}-[A-Z0-9]{1,12}$/), title: z.string().min(1).max(320),
     link: z.string().max(295), level: z.enum(['debug', 'info', 'warning', 'error', 'fatal']).optional() }).optional(),
   model: referenceName.optional(), effort: rolePreset.shape.effort.optional(),
+  /** S7-10: the person's folders of repositories, closed in the thread's file rules. */
+  closed: z.array(z.string().min(2).max(4096).regex(/^\//)).max(20).optional(),
 }).refine(task => (task.role === 'reviewer') === !!task.evidence);
 export type WorkflowTask = z.infer<typeof workflowTask>;
 export const workflowAnswer = z.strictObject({

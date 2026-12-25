@@ -22,7 +22,7 @@ import { lstat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, protocol, safeStorage, session, shell, Tray, utilityProcess } from 'electron';
-import { createConfigService, smokeHome } from '@flow/config';
+import { closedFolders, createConfigService, smokeHome } from '@flow/config';
 import { supportArchive } from './support';
 import { localNetwork } from '@flow/integrations';
 import { createRedactor, createSessionLogger } from '@flow/logging';
@@ -37,6 +37,7 @@ import { startMcp } from './mcp';
 import { startAgent } from './agent';
 import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { testEncryption, testVault } from './test-vault';
+import { localFolderHandlers } from './local-folders';
 import { authorizedBrowserStep } from './agent-scope';
 import { companyConnections } from './company-connections';
 import { authorizeCompanyDelivery } from './company-delivery';
@@ -599,7 +600,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     processes = await createProcesses(db, logs, publish, redactor, home,
       (task, signal) => {
         // S6-17.3d2: outside the test profile the core already scoped the task to the company repository.
-        if (!replay) return agent!.workflow(task, signal);
+        if (!replay) return agent!.workflow({ ...task, closed: closedFolders(db.folders.list().map(folder => folder.path)) }, signal);
         if (!bindingsForRoles) throw new Error('Local roles unavailable');
         return bindingsForRoles.withRole(task.role, localProject.id, task.threadId, '', { workflow: 'sentry-fix', run: task.runId },
           binding => memories.execute(task.runId, task.role, context => agent!.workflow({ ...task, binding, context }, signal)));
@@ -684,7 +685,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         ticketServers(); processes?.connectionChanged(before, after);
       },
       leave: connection => connection.kind === 'telegram' ? telegram.leave(connection) : Promise.resolve({ remote: true }) });
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...telegram.handlers, ...browser.handlers, ...browserAgent.handlers,
+    // S7-10: the person's folders of repositories; only shown, nothing of them goes to Codex.
+    const folders = localFolderHandlers({ db, home, owner: generation => agent?.owner(generation), window: () => mainWindow, dialog: () => dialog });
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...telegram.handlers, ...browser.handlers, ...browserAgent.handlers,
       ...(!replay && { 'mcp.imports': importedServers(home, agent.owner, redactor.containsSecret) }),
       'company.connections.check': (name: string) => {
         const connection = db.companyConnections.get(name)?.connection;

@@ -19,6 +19,7 @@ const ConfigPanel = lazy(() => import('./config').then(module => ({ default: mod
 const Logs = lazy(() => import('./logs').then(module => ({ default: module.Logs })))
 const Activity = lazy(() => import('./activity').then(module => ({ default: module.Activity })))
 const Overview = lazy(() => import('./overview').then(module => ({ default: module.Overview })))
+const RepositoriesScreen = lazy(() => import('./repos-screen').then(module => ({ default: module.RepositoriesScreen })))
 const Watches = lazy(() => import('./watches').then(module => ({ default: module.Watches })))
 const Schedule = lazy(() => import('./schedule').then(module => ({ default: module.Schedule })))
 const MailPage = lazy(() => import('./mail-page').then(module => ({ default: module.MailPage })))
@@ -65,7 +66,7 @@ function Notice() {
 }
 
 // Settings groups that have a place of their own in the menu.
-const standalone: Record<string, 'agents' | 'mcp' | 'repos' | undefined> = { extensions: 'agents', 'extensions/mcp': 'mcp', repos: 'repos' }
+const standalone: Record<string, 'agents' | 'mcp' | undefined> = { extensions: 'agents', 'extensions/mcp': 'mcp' }
 
 export function App() {
   const preferences = usePreferences()
@@ -142,7 +143,10 @@ export function App() {
               <Settings {...preferences} account={account.account} initial="memory" />
             </Memory>
           </Suspense>}
-          {(route.id === 'settings' || route.id === 'extensions' || route.id === 'extensions/mcp' || route.id === 'repos') &&
+          {route.id === 'repos' && <Suspense fallback={<p>Читаем репозитории…</p>}>
+            <RepositoriesScreen registry={<Settings {...preferences} key="repos" channels={decisions.conversations} account={account.account} initial="repos" />} />
+          </Suspense>}
+          {(route.id === 'settings' || route.id === 'extensions' || route.id === 'extensions/mcp') &&
             <Suspense fallback={<p>Загружаем настройки…</p>}>
               <Settings {...preferences} key={route.id + (params.get('group') ?? '')} start={sectionId(params.get('group'))} channels={decisions.conversations} account={account.account} initial={standalone[route.id]} />
               {route.id === 'extensions' && <ConfigPanel />}

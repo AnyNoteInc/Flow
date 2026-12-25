@@ -67,7 +67,7 @@ function execute(file: string, args: string[], cwd: string, env: NodeJS.ProcessE
  * of the agent inside the Codex sandbox: writes only in the worktree and the run's temporary folder, no network,
  * and nothing personal to read (code-access.ts).
  */
-export function repositoryCommands(options: { codex: string; codexHome: string; timeoutMs?: number }) {
+export function repositoryCommands(options: { codex: string; codexHome: string; timeoutMs?: number; closed?: () => readonly string[] }) {
   const limit = options.timeoutMs ?? 900_000;
   return {
     async setup(command: string, cwd: string, signal?: AbortSignal) {
@@ -79,17 +79,18 @@ export function repositoryCommands(options: { codex: string; codexHome: string; 
     /** `repository` is the clone the worktree belongs to: git in the tests reads it. `temp` is the run's own temporary folder. */
     test(command: string, cwd: string, { repository, temp }: { repository: string; temp: string }, signal?: AbortSignal) {
       const { program, args } = commandWords(command);
-      return sandboxed(options.codex, options.codexHome, cwd, program, args, { allow: [repository], temp, timeoutMs: limit, signal });
+      return sandboxed(options.codex, options.codexHome, cwd, program, args, { allow: [repository], temp, timeoutMs: limit, signal, closed: options.closed?.() });
     },
   };
 }
 export function sandboxed(codex: string, codexHome: string, cwd: string, program: string, args: string[],
-  { allow = [], temp, timeoutMs = 900_000, signal }: { allow?: string[]; temp: string; timeoutMs?: number; signal?: AbortSignal }) {
+  { allow = [], temp, timeoutMs = 900_000, signal, closed = [] }:
+  { allow?: string[]; temp: string; timeoutMs?: number; signal?: AbortSignal; closed?: readonly string[] }) {
   // The profile gives agents' shells an empty environment, and the sandbox command follows it: without
   // PATH no build tool is found (S6-17.7). What environment() passes is already only what tools need.
   const env = environment();
   const profile = process.platform === 'darwin' ?
-    codeProfileArguments(codeFiles({ home: dirname(dirname(codexHome)), allow: [cwd, ...allow], temp, path: env.PATH })) : ['-P', ':workspace'];
+    codeProfileArguments(codeFiles({ home: dirname(dirname(codexHome)), allow: [cwd, ...allow], temp, path: env.PATH, closed })) : ['-P', ':workspace'];
   return execute(codex, ['sandbox', '-c', 'shell_environment_policy.inherit="all"', ...profile, '-C', cwd, '--', program, ...args], cwd,
     { ...env, ...codeEnvironment(temp), CODEX_HOME: codexHome }, timeoutMs, signal);
 }
