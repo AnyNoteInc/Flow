@@ -73,6 +73,17 @@ test('the work panel lists the changes of a run the session started and shows ea
     await panel.getByText(/слишком большие для просмотра/).waitFor();
     await panel.getByRole('button', { name: 'К списку' }).click();
 
+    // An open file belongs to its session: another one starts from its own list, and so does the way back.
+    const sessions = page.getByRole('region', { name: 'Сессии' });
+    await panel.getByRole('button', { name: /^checkout\.json/ }).click();
+    await panel.locator('.diff-text pre').waitFor();
+    await sessions.getByRole('button', { name: 'Новая сессия' }).click();
+    await panel.getByText('Здесь появятся файлы, которые изменили прогоны этой сессии.').waitFor();
+    assert.equal(await panel.locator('.file-diff').count(), 0);
+    await sessions.getByRole('button', { name: /^Исправление PAY-241/ }).click();
+    await panel.getByRole('button', { name: /^checkout\.json · Изменён/ }).waitFor();
+    assert.equal(await panel.locator('.file-diff').count(), 0);
+
     // The panel is wider from the keyboard, and keeps that width after a restart of the window.
     const handle = panel.getByRole('separator', { name: 'Ширина панели' });
     await handle.focus();
