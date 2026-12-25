@@ -18,7 +18,7 @@ import { startAgent } from './agent';
 // authority are the real ones. Only the app-server is replaced. Like the pinned Codex 0.179.0 it reads the
 // lease from its environment once, lists the tools when a thread opens and sends no ticket of its own.
 const fork = vi.hoisted(() => vi.fn());
-vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true }, shell: {}, dialog: {} }));
+vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true }, shell: {}, dialog: { showMessageBox: async () => ({ response: 1 }) } }));
 vi.mock('./computer', () => ({ monitorComputer: () => ({ handlers: {}, installing: () => false, close: vi.fn() }) }));
 
 type Rpc = { id?: number; method: string; params?: Record<string, unknown> };
@@ -447,6 +447,17 @@ it('keeps the browser and MCP tools in separate personal sessions', async () => 
   await browser(false);
   await say('Спасибо');
   expect(leased()).toHaveLength(2);
+  expect(chat().memoryEnabled).toBe(false);
+});
+
+it('lets the person turn memory off after a reset that followed a session with the browser', async () => {
+  await agent.handlers['chat.browser']!({ threadId: 'main', generation: chat().generation, enabled: true });
+  await say('Открой страницу');
+  await agent.handlers['memory.codex.reset']!();
+  expect(leased()[0]!.closed).toBe(true);
+  await say('Обычный вопрос');
+  expect(chat().memoryEnabled).toBe(true);
+  await agent.handlers['memory.codex.setForThread']!('main', false);
   expect(chat().memoryEnabled).toBe(false);
 });
 
