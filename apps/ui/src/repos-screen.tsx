@@ -59,6 +59,14 @@ export function rows(folders: LocalFolder[], open: Set<string>): Row[] {
   return result
 }
 
+/** What is chosen now. A folder that went missing, or whose chosen node did, is chosen as a whole: it can still be managed. */
+export function chosen(folders: LocalFolder[], selected: Selection): { row: string; folder?: LocalFolder; node?: LocalNode } {
+  const folder = selected.kind === 'node' ? folders.find(item => item.id === selected.folder) : undefined
+  if (selected.kind === 'registry' || !folder) return { row: 'registry' }
+  const node = folder.nodes.find(item => item.id === selected.node) ?? folder.nodes.find(item => item.parent === null)
+  return { row: folder.id + ':' + (node?.id ?? 'root'), folder, node }
+}
+
 export function RepositoriesScreen({ registry }: { registry: ReactNode }) {
   const generation = useOwnerGeneration()
   if (generation === undefined) return <p className="repos-signin">Чтобы увидеть репозитории, войдите в Codex.</p>
@@ -82,7 +90,20 @@ function Repositories({ generation, registry }: { generation: number; registry: 
     return () => { live = false }
   }, [generation])
   const shown = useMemo(() => rows(folders ?? [], open), [folders, open])
-  const current = selected.kind === 'registry' ? 'registry' : selected.folder + ':' + selected.node
+  const { row: current, folder, node } = chosen(folders ?? [], selected)
+
+  // The pressed button was disabled or went away with its view: once the result shows, the keyboard goes on from the
+  // chosen row.
+  const acted = useRef(false)
+  useEffect(() => {
+    if (busy) { acted.current = true; return }
+    if (!acted.current) return
+    acted.current = false
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement === document.body) tree.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [busy])
 
   async function act(work: () => Promise<void>) {
     setBusy(true)
@@ -101,21 +122,34 @@ function Repositories({ generation, registry }: { generation: number; registry: 
       if (!added.repositories) setNotice('В папке не нашлось репозиториев Git.')
     }
   })
-  const scan = (folder: string) => act(async () => setFolders((await api().repos.scanFolder({ generation, folder })).folders))
+  const scan = (folder: string) => act(async () => {
+    const before = folders?.find(item => item.id === folder)
+    const result = await api().repos.scanFolder({ generation, folder })
+    setFolders(result.folders)
+    const after = result.folders.find(item => item.id === folder)
+    const root = after?.nodes.find(node => node.parent === null)
+    if (after?.state === 'missing') setNotice('Папка «' + after.name + '» не найдена.')
+    // A folder that came back opens as a newly added one does.
+    else if (root && before?.state === 'missing') setOpen(previous => new Set([...previous, folder + ':' + root.id]))
+  })
   // A folder with Flow's branches stays until the person agrees to remove them with it.
   const [held, hold] = useState<string>()
   const remove = (folder: string, branches = false) => act(async () => {
+    if (!branches) hold(undefined)
     const result = await api().repos.removeFolder({ generation, folder, ...(branches && { branches: true as const }) })
     setFolders(result.folders)
     if (result.refused) {
-      setNotice(refusals[result.refused])
+      const missing = result.folders.find(item => item.id === folder)?.state === 'missing'
+      setNotice(result.refused === 'branches' && missing ? 'В папке есть ветки «Потока». Их неотправленные коммиты пропадут, если убрать папку вместе с ними.' : refusals[result.refused])
       if (result.refused === 'branches') hold(folder)
       return
     }
     hold(undefined)
-    setSelected({ kind: 'registry' })
+    // The person may have chosen something else meanwhile.
+    setSelected(now => now.kind === 'node' && now.folder === folder ? { kind: 'registry' } : now)
   })
   function choose(row: Row | 'registry') {
+    hold(undefined)
     setSelected(row === 'registry' ? { kind: 'registry' } : { kind: 'node', folder: row.folder, node: row.node?.id ?? '' })
   }
   function toggle(id: string, value?: boolean) {
@@ -147,8 +181,7 @@ function Repositories({ generation, registry }: { generation: number; registry: 
     event.preventDefault()
   }
 
-  const folder = selected.kind === 'node' ? folders?.find(item => item.id === selected.folder) : undefined
-  const node = selected.kind === 'node' ? folder?.nodes.find(item => item.id === selected.node) : undefined
+  const care = folder && { busy, scan: () => scan(folder.id), remove: () => void remove(folder.id), held: held === folder.id, release: () => hold(undefined), removeAll: () => void remove(folder.id, true) }
   return <div className="repos-layout">
     <nav className="repos-tree" aria-label="Репозитории и папки">
       <header>
@@ -179,17 +212,40 @@ function Repositories({ generation, registry }: { generation: number; registry: 
       {notice && <p className="repos-notice" role="status">{notice}</p>}
     </nav>
     <section className="repos-detail" aria-label="Сведения">
-      {selected.kind === 'registry' ? registry : !folder || !node ? <p className="repos-quiet">Выберите папку или репозиторий.</p> :
-        node.kind === 'repository' ? <RepositoryView key={folder.id + node.id} generation={generation} folder={folder} node={node} /> :
-          <FolderView folder={folder} node={node} busy={busy} scan={() => scan(folder.id)} remove={() => remove(folder.id)}
-            held={held === folder.id} removeAll={() => remove(folder.id, true)} />}
+      {!folder || !care ? registry : !node ? <MissingFolder folder={folder} care={care} /> :
+        node.kind === 'repository' ? <RepositoryView key={folder.id + node.id} generation={generation} folder={folder} node={node} care={care} /> :
+          <FolderView folder={folder} node={node} care={care} />}
     </section>
   </div>
 }
 
-function FolderView({ folder, node, busy, scan, remove, held, removeAll }: {
-  folder: LocalFolder; node: LocalNode; busy: boolean; scan: () => void; remove: () => void; held: boolean; removeAll: () => void
-}) {
+/** What the person may do with a folder they added, whatever stands in its place now. */
+interface FolderCare { busy: boolean; scan: () => Promise<void>; remove: () => void; held: boolean; release: () => void; removeAll: () => void }
+function FolderActions({ busy, scan, remove, held, removeAll }: FolderCare) {
+  return <>
+    <div className="repos-actions">
+      <Button variant="tonal" disabled={busy} onClick={() => void scan()}><RefreshCw size={20} />Обновить</Button>
+      <Button variant="text" disabled={busy} onClick={remove}><Trash2 size={20} />Убрать из списка</Button>
+    </div>
+    <p className="repos-quiet">Файлы на диске остаются на месте: «Поток» только убирает папку из списка.</p>
+    {held && <div className="branch-conflict" role="alert">
+      <p>В репозиториях этой папки есть ветки «Потока». Их рабочие копии и коммиты, которые не отправлены, пропадут вместе с папкой.</p>
+      <div className="repos-actions"><Button variant="primary" disabled={busy} onClick={removeAll}><Trash2 size={20} />Убрать вместе с ветками</Button></div>
+    </div>}
+  </>
+}
+
+function MissingFolder({ folder, care }: { folder: LocalFolder; care: FolderCare }) {
+  return <div className="repos-view">
+    <header><h2>{folder.name}</h2><Chip>Папка не найдена</Chip></header>
+    <p className="repos-place"><code>{folder.place}</code></p>
+    <p>Папки нет на месте, диск не отвечает или на её месте другая папка. Верните её и нажмите «Обновить» или уберите из списка.</p>
+    <p className="repos-quiet">Если папка на месте, а «Поток» её не узнаёт, например после переподключения диска, уберите её из списка и добавьте снова.</p>
+    <FolderActions {...care} />
+  </div>
+}
+
+function FolderView({ folder, node, care }: { folder: LocalFolder; node: LocalNode; care: FolderCare }) {
   const root = node.parent === null
   const below = useMemo(() => {
     const ids = new Set([node.id])
@@ -198,30 +254,28 @@ function FolderView({ folder, node, busy, scan, remove, held, removeAll }: {
     return count
   }, [folder, node])
   return <div className="repos-view">
-    <header><h2>{node.name}</h2>{folder.state === 'missing' && <Chip>Папка не найдена</Chip>}</header>
+    <header><h2>{node.name}</h2></header>
     {root && <p className="repos-place"><code>{folder.place}</code></p>}
-    {folder.state === 'missing' ? <p>Папки нет на месте или на её месте другая. Верните её или уберите из списка.</p> :
-      <p>{below ? plural(below, 'репозиторий', 'репозитория', 'репозиториев') + ' внутри.' : 'Репозиториев внутри нет.'}</p>}
-    {root && folder.truncated && <p className="repos-quiet">Папка большая: показана только её часть.</p>}
-    {root && (folder.skipped.links > 0 || folder.skipped.modules > 0 || folder.skipped.devices > 0) && <p className="repos-quiet">
-      Не просмотрены: {[folder.skipped.links && plural(folder.skipped.links, 'ссылка', 'ссылки', 'ссылок'),
-        folder.skipped.modules && plural(folder.skipped.modules, 'папка node_modules', 'папки node_modules', 'папок node_modules'),
-        folder.skipped.devices && plural(folder.skipped.devices, 'папка на другом диске', 'папки на другом диске', 'папок на другом диске')]
-        .filter(Boolean).join(', ')}.
-    </p>}
-    {root && <div className="repos-actions">
-      <Button variant="tonal" disabled={busy} onClick={scan}><RefreshCw size={20} />Обновить</Button>
-      <Button variant="text" disabled={busy} onClick={remove}><Trash2 size={20} />Убрать из списка</Button>
-    </div>}
-    {root && <p className="repos-quiet">Файлы на диске остаются на месте: «Поток» только убирает папку из списка.</p>}
-    {root && held && <div className="branch-conflict" role="alert">
-      <p>В репозиториях этой папки есть ветки «Потока». Их рабочие копии и коммиты, которые не отправлены, пропадут вместе с папкой.</p>
-      <div className="repos-actions"><Button variant="primary" disabled={busy} onClick={removeAll}><Trash2 size={20} />Убрать вместе с ветками</Button></div>
-    </div>}
+    <p>{below ? plural(below, 'репозиторий', 'репозитория', 'репозиториев') + ' внутри.' : 'Репозиториев внутри нет.'}</p>
+    {root && <Skipped folder={folder} />}
+    {root && <FolderActions {...care} />}
   </div>
 }
 
-function RepositoryView({ generation, folder, node }: { generation: number; folder: LocalFolder; node: LocalNode }) {
+function Skipped({ folder }: { folder: LocalFolder }) {
+  const { links, modules, devices } = folder.skipped
+  return <>
+    {folder.truncated && <p className="repos-quiet">Папка большая: показана только её часть.</p>}
+    {(links > 0 || modules > 0 || devices > 0) && <p className="repos-quiet">
+      Не просмотрены: {[links && plural(links, 'ссылка', 'ссылки', 'ссылок'),
+        modules && plural(modules, 'папка node_modules', 'папки node_modules', 'папок node_modules'),
+        devices && plural(devices, 'папка на другом диске', 'папки на другом диске', 'папок на другом диске')]
+        .filter(Boolean).join(', ')}.
+    </p>}
+  </>
+}
+
+function RepositoryView({ generation, folder, node, care }: { generation: number; folder: LocalFolder; node: LocalNode; care: FolderCare }) {
   const [info, setInfo] = useState<LocalRepository>()
   const [failed, setFailed] = useState(false)
   const [tab, setTab] = useState<RepositoryTab>('overview')
@@ -235,13 +289,15 @@ function RepositoryView({ generation, folder, node }: { generation: number; fold
       () => { if (live) setFailed(true) })
     return () => { live = false }
   }, [generation, folder.id, node.id, serial])
+  /** The branches may be removed on another tab: the question about them is asked anew after it. */
+  function show(id: RepositoryTab) { setTab(id); care.release() }
   function moveTab(event: KeyboardEvent) {
     const index = repositoryTabs.findIndex(([id]) => id === tab)
     const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: repositoryTabs.length - 1 }[event.key]
     if (next === undefined) return
     event.preventDefault()
     const [id] = repositoryTabs[(next + repositoryTabs.length) % repositoryTabs.length]!
-    setTab(id)
+    show(id)
     list.current?.querySelector<HTMLElement>('#repo-tab-' + id)?.focus()
   }
   return <div className="repos-view">
@@ -251,7 +307,7 @@ function RepositoryView({ generation, folder, node }: { generation: number; fold
     </header>
     <div role="tablist" aria-label="Разделы репозитория" className="repos-tabs" ref={list} onKeyDown={moveTab}>
       {repositoryTabs.map(([id, label]) => <button key={id} type="button" role="tab" id={'repo-tab-' + id} aria-selected={id === tab}
-        aria-controls="repo-tab-body" tabIndex={id === tab ? 0 : -1} onClick={() => setTab(id)}>{label}</button>)}
+        aria-controls="repo-tab-body" tabIndex={id === tab ? 0 : -1} onClick={() => show(id)}>{label}</button>)}
     </div>
     <div id="repo-tab-body" role="tabpanel" aria-labelledby={'repo-tab-' + tab}>
       {failed ? <p>Не удалось прочитать репозиторий.</p> : !info ? <p className="repos-quiet">Читаем репозиторий…</p> :
@@ -261,6 +317,12 @@ function RepositoryView({ generation, folder, node }: { generation: number; fold
             tab === 'options' ? <OptionsTab branches={branches} where={info.place} /> :
               tab === 'branches' ? <BranchesTab place={place} branches={branches} /> : <FilesTab place={place} branches={branches} />}
     </div>
+    {/* The folder the person added is this repository itself: it is managed here, there is no other row for it. */}
+    {node.parent === null && (tab === 'overview' || failed || info?.state === 'unavailable') && <section className="repos-facts" aria-label="Папка в списке">
+      <h3>Папка в списке</h3>
+      <Skipped folder={folder} />
+      <FolderActions {...care} scan={async () => { await care.scan(); setSerial(value => value + 1); branches.reload() }} />
+    </section>}
   </div>
 }
 

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { LocalFolder } from '@flow/shared'
-import { rows } from './repos-screen'
+import { chosen, rows } from './repos-screen'
 
 const id = (n: number) => String(n).padStart(32, '0')
 const folder: LocalFolder = {
@@ -25,4 +25,17 @@ it('lays the folder out as a tree: only what is open, children in name order, ne
   expect(rows([folder], new Set([key(1)])).map(row => row.label)).toEqual(['code', 'team'])
   // A missing folder is one row.
   expect(rows([{ ...folder, state: 'missing', nodes: [] }], new Set()).map(row => [row.label, row.branch])).toEqual([['code', false]])
+})
+
+it('keeps a folder chosen when it or its chosen node goes missing, so that it can still be managed', () => {
+  const pick = (n: number) => ({ kind: 'node' as const, folder: folder.id, node: id(n) })
+  expect(chosen([folder], pick(3))).toMatchObject({ row: key(3), node: { name: 'pay-api' } })
+  // The node is gone after a new walk: its folder is chosen.
+  expect(chosen([folder], pick(9))).toMatchObject({ row: key(1), node: { name: 'code' } })
+  // The folder is gone: its only row is chosen, whatever was chosen in it, and it comes back as itself.
+  const missing: LocalFolder = { ...folder, state: 'missing', nodes: [] }
+  expect(chosen([missing], pick(3))).toEqual({ row: folder.id + ':root', folder: missing, node: undefined })
+  expect(rows([missing], new Set()).map(row => row.id)).toEqual([folder.id + ':root'])
+  expect(chosen([folder], { kind: 'node', folder: folder.id, node: '' }).row).toBe(key(1))
+  expect(chosen([], pick(3))).toEqual({ row: 'registry' })
 })

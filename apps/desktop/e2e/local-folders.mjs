@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -33,7 +33,7 @@ async function holding(home, text) {
 
 // S7-10: a folder of the person's repositories shows as a tree: links out and nested node_modules are not walked, git runs
 // no program the repositories name, and nothing of them reaches Codex.
-test('a folder of repositories shows as a tree with what each repository holds, and stays only on screen', { timeout: 120_000 }, async () => {
+test('a folder of repositories shows as a tree with what each repository holds, and stays only on screen', { timeout: 180_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-folders-'));
   const base = await mkdtemp(join(await realpath(tmpdir()), 'flow-code-'));
   const code = join(base, 'code');
@@ -139,8 +139,50 @@ test('a folder of repositories shows as a tree with what each repository holds, 
     assert.ok((await holding(home, base)).includes('flow.db'));
     assert.deepEqual((await holding(home, 'pay-api')).filter(name => !name.startsWith('state/electron')), []);
 
+    // The folder's disk goes away and comes back: the folder stays under the person's hand.
+    const details = () => page.getByRole('region', { name: 'Сведения' });
+    let shown = details();
+    await rename(code, code + '-away');
     await item('code').click();
-    await page.getByRole('region', { name: 'Сведения' }).getByRole('button', { name: 'Убрать из списка' }).click();
+    await shown.getByRole('button', { name: 'Обновить' }).click();
+    await shown.getByText('Папка не найдена').waitFor();
+    assert.deepEqual(await tree().getByRole('treeitem').allTextContents(), ['Подключённые', 'code']);
+    assert.equal(await item('code').getAttribute('aria-selected'), 'true');
+    await shown.getByRole('button', { name: 'Обновить' }).click();
+    await page.getByRole('status').filter({ hasText: 'Папка «code» не найдена.' }).waitFor();
+    await rename(code + '-away', code);
+    await shown.getByRole('button', { name: 'Обновить' }).click();
+    await shown.getByText('3 репозитория внутри.').waitFor();
+    assert.equal(await item('code').getAttribute('aria-expanded'), 'true');
+
+    // A folder that is a repository itself has the same actions, also when it is gone after a restart.
+    const single = join(base, 'single');
+    await repository(single, { 'main.go': 'package main\n' });
+    await pick(single);
+    await page.getByRole('button', { name: 'Добавить папку' }).first().click();
+    await shown.getByText('Go 100%').waitFor();
+    await shown.getByRole('button', { name: 'Убрать из списка' }).waitFor();
+    await app.close();
+    app = undefined;
+    await rm(single, { recursive: true });
+    await rename(code, code + '-away');
+    await open();
+    shown = details();
+    await item('single').click();
+    await shown.getByText('Папка не найдена').waitFor();
+    await shown.getByRole('button', { name: 'Убрать из списка' }).click();
+    await item('single').waitFor({ state: 'detached' });
+    // One that was already gone when the screen opened comes back with its tree open.
+    await item('code').click();
+    await shown.getByText('Папка не найдена').waitFor();
+    await rename(code + '-away', code);
+    await shown.getByRole('button', { name: 'Обновить' }).click();
+    await item('docs-site').waitFor();
+    assert.equal(await item('code').getAttribute('aria-expanded'), 'true');
+    await until(page, async () => document.activeElement?.getAttribute('role') === 'treeitem');
+
+    await item('code').click();
+    await shown.getByRole('button', { name: 'Убрать из списка' }).click();
     await page.getByText('Добавьте папку, где лежат ваши репозитории').waitFor();
     assert.ok(existsSync(pay), 'Removing the folder from the list touched the disk');
   } finally {
