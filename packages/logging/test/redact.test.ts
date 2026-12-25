@@ -83,3 +83,12 @@ it('rejects cookie values and keeps scanning after a benign cookie label', () =>
     JSON.stringify({ body: advice, token: 'example' }),
   ]) expect(redact.containsSecret(value), value).toBe(true);
 });
+
+it.each(['Cookie\u00a0: sid=example-value', 'Authorization\n: Token example-value', 'Authorization \r\n : Token example-value'])(
+  'recognizes a header whose separator is set apart (%#)', value => {
+    expect(createRedactor().containsSecret(value)).toBe(true);
+  });
+
+it('does not take an underlined heading for a header', () => {
+  expect(createRedactor().containsSecret('Authorization\n=============\nUsers sign in with SSO.')).toBe(false);
+});

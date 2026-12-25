@@ -1,5 +1,5 @@
 import type { ServerSource } from '@flow/config';
-import { credentialLiteral, remoteToolName, sensitiveKey, withoutCode } from '@flow/shared';
+import { credentialLiteral, remoteToolName, sensitiveKey, withoutCode, withoutInline } from '@flow/shared';
 
 // Names are exact. A server cannot obtain a new capability with a readOnlyHint,
 // a plausible prefix, or by adding a tool after the user reviewed its list.
@@ -114,31 +114,45 @@ function decoded(raw: string) {
 
 // Changes only the JSON strings that contain code. Numbers, spacing and every other string stay as they were,
 // and a document is recognized after a heading, in a stream of lines or when its end is missing.
-function cleanStrings(text: string, depth: number) {
+function cleanStrings(line: string, depth: number, whole: boolean) {
   let out = '', from = 0;
-  for (let open = text.indexOf('"'); open >= 0; open = text.indexOf('"', open)) {
+  for (let open = line.indexOf('"'); open >= 0; open = line.indexOf('"', open)) {
     // A quotation mark after a letter or a digit does not open a string. This keeps 5" from shifting all others.
-    if (open && /[\p{L}\p{N}\\]/u.test(text[open - 1]!)) { open++; continue; }
-    const end = stringEnd(text, open);
-    const value = decoded(text.slice(open + 1, end));
-    const clean = excerpt(value, depth + 1);
-    if (clean !== value) {
-      out += text.slice(from, open + 1) + JSON.stringify(clean).slice(1, -1);
-      from = end;
+    if (open && /[\p{L}\p{N}\\]/u.test(line[open - 1]!)) { open++; continue; }
+    const end = stringEnd(line, open);
+    const value = decoded(line.slice(open + 1, end));
+    // Quoted words in prose or in a query, such as "500|502", are not separate texts unless they hide a line or a string.
+    if (whole || /[\n"]/.test(value) || /"\s*:\s*$/.test(line.slice(Math.max(0, open - 16), open))) {
+      const clean = excerpt(value, depth + 1);
+      if (clean !== value) {
+        out += line.slice(from, open + 1) + JSON.stringify(clean).slice(1, -1);
+        from = end;
+      }
     }
     open = end + 1;
   }
-  return out + text.slice(from);
+  return out + line.slice(from);
 }
 
-// Indentation of a formatted document looks like source code. Join its lines without touching the values.
+function isDocument(text: string) {
+  if (!/^\s*[[{]/.test(text)) return false;
+  try { JSON.parse(text); return true; } catch { return false; }
+}
+
+// Indentation of a formatted document looks like source code, and escaped letters take six times the space.
+// Join the lines and decode the letters without touching anything else.
 function compact(text: string) {
-  if (!/^\s*[[{]/.test(text) || !text.trim().includes('\n')) return text;
-  try { JSON.parse(text); } catch { return text; }
+  if (!isDocument(text)) return text;
+  const lines = /[\r\n]/.test(text);
   let out = '';
   for (let at = 0; at < text.length;) {
-    const end = text[at] === '"' ? stringEnd(text, at) + 1 : at + 1;
-    if (end > at + 1 || !/\s/.test(text[at]!)) out += text.slice(at, end);
+    const string = text[at] === '"';
+    const end = string ? stringEnd(text, at) + 1 : at + 1;
+    if (string) out += text.slice(at, end).replace(/\\(?:u([\da-fA-F]{4})|.)/g, (escape, code: string | undefined) => {
+      const letter = code ? String.fromCharCode(parseInt(code, 16)) : '';
+      return letter > '\x7f' && /[\p{L}\p{N}\p{P}\p{S}]/u.test(letter) ? letter : escape;
+    });
+    else if (!lines || !/\s/.test(text[at]!)) out += text[at];
     at = end;
   }
   return out;
@@ -146,20 +160,23 @@ function compact(text: string) {
 
 function excerpt(text: string, depth = 0): string {
   if (depth > nesting && text.includes('"')) throw deny();
-  // Compare line endings the way withoutCode returns them, so that they alone do not count as a change.
   const plain = depth && !/^(?: {4}|\t)/.test(text) ? compact(text) : text;
-  const clean = withoutCode(cleanStrings(plain, depth));
+  const whole = isDocument(plain);
+  // Lines are judged as they came: replacing a string first could remove what marks a line as code.
+  const clean = withoutCode(plain, line => withoutInline(cleanStrings(line, depth, whole)));
+  // withoutCode normalizes line endings. That alone is not a change.
   return clean === plain.replaceAll('\r\n', '\n') ? text : clean;
 }
 
-// Checks every decoded form of a text. A long run of backslashes only shrinks here and hides nothing.
+// Checks every decoded form of a text. A longer run of backslashes than nesting can produce hides nothing.
 function checkLevels(text: string, check: (value: string) => void) {
-  let current = text;
+  let current = text.replace(/\\{64,}/g, run => run.slice(0, 62 + run.length % 2));
+  if (current !== text) check(text);
   for (let level = 0; ; level++) {
     check(current);
     const next = unescaped(current);
     if (next === current) return;
-    if (level === 12) throw deny();
+    if (level === 8) throw deny();
     current = next;
   }
 }

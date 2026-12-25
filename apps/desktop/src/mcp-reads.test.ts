@@ -147,6 +147,8 @@ it.each([
   '{"arr":"[1.0, 2]","wiki":"[ 1 ]"}',
   JSON.stringify({ pattern: '(\\r\\n|\\n1|2)\\t{2}', path: 'C:\\new\\table\\bin' }),
   JSON.stringify({ art: '\\'.repeat(100) + ' конец' }),
+  JSON.stringify({ expr: 'sum(rate(http_requests_total{status=~"500|502|503"}[5m]))' }),
+  '{app="api"} | json | status=~"500|503"', 'Лимиты "30 | 60 | 90" секунд', 'Файлы "\\temp\\a;b"',
   JSON.stringify({ body: 'Intro\nAuthorization\n=============\nUsers sign in with SSO.' }),
 ])('returns a result without code byte for byte (%#)', text => {
   expect(read(text).untrustedText).toBe(text);
@@ -165,6 +167,22 @@ it.each([
   const start = performance.now();
   try { read(text); } catch { /* A refusal is fine, a blocked process is not. */ }
   expect(performance.now() - start).toBeLessThan(3000);
+});
+
+it.each([
+  '    cur.execute("SELECT `{}` FROM secretSource".format(name))', '    secretSource("a\\n\\treturn x;")',
+  'Вызов `foo``secretSource()` готов', 'SQL `SELECT ``secretSource`` FROM t`',
+])('hides a line or a span of code whatever its strings contain (%#)', line => {
+  for (const text of ['Начало\n' + line + '\nКонец', JSON.stringify({ body: 'Начало\n' + line + '\nКонец' })])
+    expect(read(text).untrustedText).not.toContain('secretSource');
+});
+
+it('fits an answer with escaped letters into the limit', () => {
+  const issues = Array.from({ length: 30 }, (_, key) => ({ key, text: 'Описание «задачи» '.repeat(20) }));
+  const text = JSON.stringify(issues).replace(/[^\0-\x7f]/g, letter => '\\u' + letter.charCodeAt(0).toString(16).padStart(4, '0'));
+  const result = read(text);
+  expect(result.truncated).toBe(false);
+  expect(result.untrustedText).toBe(JSON.stringify(issues));
 });
 
 it('refuses text that is nested too deeply to inspect', () => {
