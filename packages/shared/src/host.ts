@@ -141,7 +141,7 @@ export const computerMailInput = z.array(z.strictObject({
 }).refine(safePreview)).min(1).max(50).refine(rows => rows.every((row, i) => row.id === String(i + 1)));
 const mailCheck = { id, ...screenKey, session: z.uuid(), nonce: z.uuid() };
 
-export const chatPurpose = z.enum(['design', 'watch', 'assistant', 'mcp', 'personal']);
+export const chatPurpose = z.enum(['design', 'watch', 'assistant', 'mcp', 'personal', 'browser']);
 /**
  * S7-06: a terminal of the person, started by a separate app-server with the user's rights. The core picks the folder,
  * the shell and its environment; the host only passes them on. Its output goes back to the core, not to a thread.

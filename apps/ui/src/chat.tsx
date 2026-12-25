@@ -198,6 +198,7 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
   const personal = kind === 'personal' && account.mode === 'live' && account.method === 'chatgpt'
   const note = replay ? 'Воспроизведение без сети' : smoke ? 'Только проверочный запрос' :
     kind === 'mcp' ? 'Только чтение · личная память отключена' :
+    state.browser ? 'Агент работает в браузере · сессия не запоминается' :
     personal ? 'После изменения подключений MCP начните новый чат' : 'Только текст · без доступа к репозиториям'
   return <div className="chat-layout" data-list={list || undefined} data-panel={(!!panel && !past) || undefined}
     style={{ '--panel-width': panelWidth + 'px' } as CSSProperties}>

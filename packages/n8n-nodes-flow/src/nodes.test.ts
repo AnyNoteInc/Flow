@@ -3,6 +3,7 @@ import type { IExecuteFunctions, IWebhookFunctions } from 'n8n-workflow';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { FlowAgent } from './FlowAgent.node.js';
 import { FlowApproval } from './FlowApproval.node.js';
+import { FlowBrowser } from './FlowBrowser.node.js';
 import { FlowMessage } from './FlowMessage.node.js';
 import { FlowWait } from './FlowWait.node.js';
 import { FlowStep } from './FlowStep.node.js';
@@ -165,4 +166,24 @@ it('on a team worker reaches the team core named by the environment with the tok
     vi.unstubAllEnvs();
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+it('arms a browser step with its resume endpoint and wakes it only for a run', async () => {
+  const node = new FlowBrowser();
+  const ctx = (mode: string, url?: unknown) => Object.assign(context(mode, undefined, url), { getNode: () => ({ id: 'site' }) });
+  const preview = ctx('preview');
+  await node.execute.call(preview);
+  expect(preview.putExecutionToWait).not.toHaveBeenCalled();
+  const live = ctx('browser');
+  await node.execute.call(live);
+  expect(live.putExecutionToWait).toHaveBeenCalledOnce();
+  expect(request.mock.calls.map(([, init]) => JSON.parse(String(init!.body)))).toEqual([
+    { runId, kind: 'browser', nodeId: 'site', executionId: '12', preview: true },
+    { runId, kind: 'browser', nodeId: 'site', executionId: '12', resumeUrl },
+  ]);
+  await expect(node.execute.call(ctx('browser', 42))).rejects.toThrow();
+  await expect(node.execute.call(ctx('approval'))).rejects.toThrow();
+  const post = (value: unknown) => node.webhook.call({ getBodyData: () => value } as IWebhookFunctions);
+  expect((await post({ runId })).workflowData).toEqual([[{ json: { runId } }]]);
+  await expect(post({ runId: 'other' })).rejects.toThrow();
 });

@@ -33,3 +33,22 @@ export function authorizedStep(home: string, db: Storage, subject: ToolSubject) 
   if (!runPermitted(db, run)) throw new ToolRefusal('denied');
   return { graph, run, step };
 }
+
+/**
+ * S7-09: the agent of a run's browser step. The run is that of the subject and still on its browser step, of the
+ * version the process runs now; the step's tools act only in the run's tab. Returns the run as its tab shows it.
+ */
+export function authorizedBrowserStep(db: Storage, subject: ToolSubject) {
+  if (subject.area !== 'browser' || subject.role !== 'analyst' || !subject.runId || !subject.workflowId || !subject.account) return undefined;
+  try {
+    const run = db.runs.get(subject.runId);
+    if (!['running', 'waiting'].includes(run.status) || !run.version || run.workflowId !== subject.workflowId) return undefined;
+    const active = db.graphs.applied(run.workflowId);
+    if (!active || active.status !== 'active' || !sameRevision(active, run.version)) return undefined;
+    const graph = db.graphs.get(run.workflowId, run.version.revision).graph;
+    const step = db.runs.activeStep(run.id);
+    if (step?.kind !== 'browser' || !graph.nodes.some(node => node.id === step.nodeId && node.type === 'browser')) return undefined;
+    if (!runPermitted(db, run)) return undefined;
+    return { id: run.id, name: graph.name.slice(0, 100) };
+  } catch { return undefined; }
+}

@@ -13,7 +13,8 @@ import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, wa
 import { sourceExample } from './connectors.ts';
 import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyFilter, historyItem, sessionModel, contextUsage, workingCopyChanges, fileDiff, sessionChange } from './conversations.ts';
 import { maxTerminals, terminalInfo, terminalInput, terminalOutput, terminalScreen, terminalSize } from './terminal.ts';
-import { browserAction, browserAddress, browserLogin, browserPlace, browserOpened, browserSite, browserState, maxBrowserLogins } from './browser.ts';
+import { browserAccount, browserAction, browserAddress, browserCard, browserChoice, browserLogin, browserPlace, browserOpened, browserSite, browserSiteKey,
+  browserSitePolicy, browserSiteRule, browserState, maxBrowserAccounts, maxBrowserCards, maxBrowserLogins, maxBrowserSites } from './browser.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
 import { serviceCheck } from './services.ts';
 import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
@@ -55,6 +56,10 @@ const chatState = chatIdentity.extend({
   title: historyItem.shape.title.optional(),
   model: sessionModel.optional(),
   context: contextUsage.optional(),
+  /** S7-08: the agent may work in the built-in browser in this session; its messages are then not remembered. */
+  browser: z.boolean().optional(),
+  /** The personal session began with MCP tools. The browser is not added to it. */
+  mcp: z.boolean().optional(),
   /** Grows with every change of the account: the interface drops what it showed to the previous owner. */
   epoch: z.int().nonnegative().optional(),
   error: z.enum(['failed', 'interrupted', 'cancelUnconfirmed', 'memorySync', 'timeout', 'offline', 'unauthorized']).optional(),
@@ -390,6 +395,9 @@ export const requests = {
   'inbox.decideComment': { args: z.tuple([issueCommentDecision]), result: issueComment },
   'inbox.tools': { args: z.tuple([memorySession]), result: z.array(toolCard).max(80) },
   'inbox.decideTool': { args: z.tuple([toolChoice]), result: done },
+  'inbox.browser': { args: z.tuple([memorySession]), result: z.array(browserCard).max(maxBrowserCards) },
+  'inbox.decideBrowser': { args: z.tuple([browserChoice]), result: done },
+  'inbox.browserPreview': { args: z.tuple([browserChoice.omit({ decision: true })]), result: pngData },
   'packages.list': { args: z.tuple([memorySession.extend({ project: workflowKey.optional() })]), result: teamList },
   'packages.decide': { args: z.tuple([teamAction]), result: teamList },
   'packages.draft': { args: z.tuple([memorySession.extend({ project: workflowKey.optional(), item: material })]), result: versionedWorkflow },
@@ -450,6 +458,7 @@ export const requests = {
   'chat.send': { args: z.tuple([chatIdentity.extend({ requestId: z.uuid().optional(), text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },
   /** The choice counts from the next message (S7-04). */
   'chat.model': { args: z.tuple([chatIdentity.extend(sessionModel.shape)]), result: chatState },
+  'chat.browser': { args: z.tuple([chatIdentity.extend({ enabled: z.boolean() })]), result: chatState },
   /** The working copies of the open session and what changed in them (S7-05). */
   'chat.changes': { args: z.tuple([chatIdentity]), result: z.array(workingCopyChanges).max(12) },
   'chat.diff': { args: z.tuple([chatIdentity.extend({ copy: z.uuid(), path: z.string().min(1).max(4096) })]), result: fileDiff },
@@ -471,6 +480,12 @@ export const requests = {
   'browser.logins': { args: none, result: z.array(browserLogin).max(maxBrowserLogins) },
   /** Forgets one site's sign-in, or every site's when `site` is null. */
   'browser.forget': { args: z.tuple([z.strictObject({ site: browserSite.nullable() })]), result: done },
+  'browser.sites': { args: none, result: z.array(browserSiteRule).max(maxBrowserSites) },
+  'browser.setSite': { args: z.tuple([z.strictObject({ site: browserSiteKey, policy: browserSitePolicy.nullable() })]), result: done },
+  'browser.accounts': { args: none, result: z.array(browserAccount).max(maxBrowserAccounts) },
+  'browser.setAccount': { args: z.tuple([z.strictObject({ site: browserSiteKey,
+    account: z.strictObject({ username: browserAccount.shape.username, password: z.string().min(1).max(1000) }).nullable() })]), result: done },
+  'browser.resume': { args: z.tuple([z.strictObject({ id: z.uuid() })]), result: done },
   'chat.state': { args: byId, result: chatState },
   'chat.new': { args: none, result: done },
   'chat.cancel': { args: byId, result: done },
@@ -541,6 +556,7 @@ export const events = {
   'terminal.output': terminalOutput,
   'terminal.exit': z.strictObject({ id: z.uuid(), code: z.int().nullable() }),
   'browser.changed': browserState,
+  'browser.reviews': done,
   'config.changed': configReport,
   'settings.accessChanged': z.null(),
   'settings.notice': noticeKind,

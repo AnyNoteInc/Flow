@@ -2,8 +2,8 @@ import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, write
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { summaryGraph } from '@flow/shared';
-import { draftGraph, withLab } from './lab.js';
+import { connectSteps, summaryGraph } from '@flow/shared';
+import { draftGraph, graphNodes, withLab } from './lab.js';
 import { cleanLabs, ephemeralProfile } from './profile.js';
 
 let home: string;
@@ -53,4 +53,16 @@ it('allows only generated trigger parameters and projected node IDs to cross int
   expect(draft.nodes.slice(1).map(n => n.id)).toEqual(graph.nodes.map(n => n.id));
   expect(JSON.stringify(draft)).not.toMatch(/example|сводк|Сгруппируй|channel|prompt|connection":/);
   expect(() => draftGraph({ ...graph, nodes: [{ ...graph.nodes[0], type: 'code' } as never] })).toThrow();
+});
+
+it('projects a browser step without its site, task or sign-in', () => {
+  const graph = summaryGraph('sample', 'example', 'channel');
+  const browser = { id: 'site', name: 'Сайт', type: 'browser' as const, position: [0, 200] as [number, number],
+    parameters: { url: 'https://portal.example.test/report', task: 'Скачай отчёт за неделю', signin: 'person' as const } };
+  const nodes = [graph.nodes[0]!, browser, ...graph.nodes.slice(1)];
+  const document = { ...graph, nodes, connections: connectSteps(nodes) };
+  const live = graphNodes(document).find(n => n.id === 'site');
+  expect(live).toMatchObject({ type: 'CUSTOM.flowBrowser', parameters: { operation: 'browser' } });
+  expect(graphNodes(document, true).find(n => n.id === 'site')?.parameters).toEqual({ operation: 'preview' });
+  expect(JSON.stringify(graphNodes(document))).not.toMatch(/portal|отчёт|person/);
 });

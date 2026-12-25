@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { graphStep, workflowKey } from './workflows.ts';
+import { digest, graphStep, workflowKey } from './workflows.ts';
 import { executionId, runId, stepKind } from './ipc.js';
 
 export const replyOutcome = z.enum(['reply', 'timeout']);
@@ -16,7 +16,7 @@ export const nodeRequest = z.strictObject({
   resumeUrl: z.string().max(200).regex(/^http:\/\/(?:127\.0\.0\.1|[a-z][a-z0-9-]{0,62}):[1-9]\d{0,4}\/webhook-waiting\/[1-9]\d{0,18}\?signature=[a-f0-9]{64}$/).optional(),
 }).refine(value => graphStep.safeParse(value.kind).success === (value.nodeId !== undefined))
   .refine(value => !value.response || value.kind === 'compose')
-  .refine(value => value.kind === 'wait' || value.kind === 'communicate' ? !!value.preview !== !!value.resumeUrl :
+  .refine(value => value.kind === 'wait' || value.kind === 'communicate' || value.kind === 'browser' ? !!value.preview !== !!value.resumeUrl :
     !value.preview && (value.kind === 'approval' || value.kind === 'permission') === !!value.resumeUrl);
 export const nodeResult = z.strictObject({
   runId, outcome: z.enum(['next', 'return', 'approved', 'rejected', 'skipped']),
@@ -29,3 +29,14 @@ export const stepPulseMs = 25_000;
 export const stepSilenceMs = 120_000;
 export type NodeRequest = z.infer<typeof nodeRequest>;
 export type NodeResult = z.infer<typeof nodeResult>;
+
+// S7-09: a browser step of a process run in runtime.db. The run's n8n execution waits on it; the address that resumes
+// the execution is kept sealed by the core (`resumeCipher`), so that the run goes on after a restart of the application.
+/** sent: the person approved the step's form and it went; after a restart the step only resumes, it does not redo the task. */
+export const browserStepPhase = z.enum(['open', 'site', 'signin', 'working', 'submit', 'sending', 'sent', 'done']);
+export type BrowserStepPhase = z.infer<typeof browserStepPhase>;
+export const browserStepRecord = z.strictObject({
+  stepId: runId, runId, nodeId: workflowKey, executionId, workflow: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/), graphDigest: digest,
+  resumeCipher: z.instanceof(Uint8Array), phase: browserStepPhase, attempts: z.int().min(1).max(100),
+});
+export type BrowserStepRecord = z.infer<typeof browserStepRecord>;

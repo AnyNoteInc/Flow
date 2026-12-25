@@ -1,6 +1,6 @@
 import { Button, Card, Chip, Field, Option, Select } from '@flow/design-system'
 import { connectSteps, jiraChannel, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
-import { ArrowUp, Bot, Clock, ShieldCheck, Trash2 } from './icons'
+import { ArrowUp, Bot, Clock, Compass, ShieldCheck, Trash2 } from './icons'
 import { roleNames } from './setting-groups'
 import { channelNames } from './comm-data'
 import { WorkflowCanvas } from './workflow-canvas'
@@ -58,6 +58,18 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
     const extra: GraphNode = { id: 'approval-' + n, name: 'Одобрение ' + n, type: 'approval', position: step.position, parameters: {} }
     const shift = (node: GraphNode): GraphNode => ({ ...node, position: [node.position[0] + 250, node.position[1]] })
     change([...nodes.slice(0, index + 1), shift(extra), ...nodes.slice(index + 1).map(shift)])
+    pick(extra.id)
+  }
+  // S7-09: one browser step, before the message, on this computer only.
+  const browsing = nodes.some(node => node.type === 'browser')
+  function browse() {
+    const at = lastIndex + 1
+    const last = nodes[at] ?? nodes.at(-1)
+    if (!last || !edit || browsing || nodes.length >= 24) return
+    const extra: GraphNode = { id: 'browser', name: 'Браузер', type: 'browser', position: last.position,
+      parameters: { url: '', task: '', signin: 'saved' } }
+    const shift = (node: GraphNode): GraphNode => ({ ...node, position: [node.position[0] + 250, node.position[1]] })
+    change([...nodes.slice(0, at), extra, ...nodes.slice(at).map(shift)])
     pick(extra.id)
   }
   const move = (id: string, x: number, y: number) => {
@@ -129,6 +141,27 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
           {edit && <Button variant="text" onClick={()=>{change(nodes.slice(0,2));pick(nodes[1]!.id)}}>
             <Trash2 size={18}/>Убрать ожидание и напоминание</Button>}
         </>}
+        {step.type === 'browser' && <>
+          <label>Адрес<Field type="url" value={step.parameters.url} maxLength={2048} readOnly={!edit} placeholder="https://portal.example.ru/"
+            onChange={event => update({ ...step, parameters: { ...step.parameters, url: event.target.value.trim() } })} /></label>
+          <label>Задача<textarea rows={4} value={step.parameters.task} maxLength={2000} readOnly={!edit}
+            placeholder="Что сделать на сайте. Без ссылок: адрес задаётся выше."
+            onChange={event => update({ ...step, parameters: { ...step.parameters, task: event.target.value } })} /></label>
+          <label>Способ входа<Select className="flow-field" value={step.parameters.signin} disabled={!edit}
+            onChange={next => update({ ...step, parameters: { ...step.parameters, signin: next as typeof step.parameters.signin } })}>
+            <Option value="saved">Сохранённый вход</Option>
+            <Option value="account">Служебная запись</Option>
+            <Option value="person">Каждый раз человек</Option>
+          </Select></label>
+          <p>{step.parameters.signin === 'saved' ? 'Агент работает с входом, сохранённым во встроенном браузере. Если вход истёк, во «Входящих» появится просьба войти.' :
+            step.parameters.signin === 'account' ? 'Ядро войдёт служебной записью из «Настройки» → «Computer use». Пароль агент не видит.' :
+            'Прогон подождёт, пока вы войдёте во вкладке процесса и нажмёте «Готово, продолжить».'}</p>
+          <p>Сайты — по общим правилам браузера. Новый сайт, вход и каждая отправка формы ждут решения во «Входящих»; без решения за сутки прогон отменяется. Шаг работает без памяти.</p>
+          {edit && <Button variant="text" onClick={() => {
+            change(nodes.filter(node => node.id !== step.id))
+            pick(nodes[index - 1]?.id ?? nodes[index + 1]!.id)
+          }}><Trash2 size={18} />Удалить шаг «Браузер»</Button>}
+        </>}
         {step.type === 'approval' && <>
           <p>Прогон на сервере команды остановится, пока владелец процесса не примет решение во «Входящих». Карточка покажет отчёт предыдущего шага.</p>
           <p>Если решение «Отклонить», прогон закончится на этом шаге.</p>
@@ -148,6 +181,8 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
           }}><Trash2 size={18} />Удалить ожидание</Button>}
         </>}
         {edit && !messaging && <Button variant="tonal" disabled={nodes.length >= 24} onClick={() => insert()}><Bot size={20} />Добавить проверку</Button>}
+        {edit && !messaging && graph.deployment !== 'team' && !browsing && <Button variant="tonal" disabled={nodes.length >= 24}
+          onClick={browse}><Compass size={18} />Добавить шаг «Браузер»</Button>}
         {edit && graph.deployment === 'team' && step.type === 'agent' && <Button variant="tonal"
           disabled={nodes.length >= 24 || nodes[index + 1]?.type === 'approval'} onClick={approve}><ShieldCheck size={18} />Добавить одобрение</Button>}
         {edit && !messaging && !waiting && nodes.at(-1)?.type === 'draft' && <Button variant="tonal"

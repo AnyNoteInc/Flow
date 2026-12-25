@@ -8,6 +8,7 @@ import type { WorkflowCatalog } from './workflow-catalog';
 import { expectedNode, localSummary, type GraphAgent } from './summary';
 import { companySummary } from './company-summary';
 import type { MessageAreas } from './message-routing';
+import type { BrowserSteps } from './browser-step';
 
 /** S6-17.3b: outside the test profile, steps read company events and saved connections. */
 export interface CompanyData {
@@ -23,8 +24,8 @@ export interface CompanyData {
 // The execution ID and installed n8n workflow are independently bound by the queue.
 export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgent, privateInput: (run: RunSummary) => string | undefined,
   registerWait: ReplyWaits['register'], profiles: (run: string) => Presets | undefined, available: (source: SourceKind) => boolean,
-  bindings?: RoleBindings,communication?:CommunicationRuns, company?: CompanyData) {
-  type Summary = Pick<ReturnType<typeof localSummary>, 'apply'> & { result(): { sent: 0 } };
+  bindings?: RoleBindings,communication?:CommunicationRuns, company?: CompanyData, browser?: () => BrowserSteps | undefined) {
+  type Summary = Pick<ReturnType<typeof localSummary>, 'apply'> & Partial<Pick<ReturnType<typeof localSummary>, 'restore'>> & { result(): { sent: 0 } };
   type Context = { delivery?:ReturnType<typeof communicationPlan>; plan: VersionedWorkflow; summary: Summary };
   const jobs = new Map<string, Context>();
   function start(plan: VersionedWorkflow, run: RunSummary, message?: string): Context {
@@ -42,11 +43,18 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
       ? companySummary({ agent: step, run, recent: company.recent, connection: company.connection, comment: body => company.comment(run, body), ...(preset && { presets: preset }), ...(atStart && { atStart }), ...(message && { message }) })
       : localSummary(step, message, preset, atStart) };
   }
+  function restore(job: Context, steps: StepContext['previous']) {
+    if (job.delivery || !job.summary.restore || !steps.some(step => step.kind === 'browser' && step.status === 'completed'))
+      throw new Error('Lost graph context');
+    job.summary.restore(steps);
+  }
   function resolve({ run, request, previous }: StepContext) {
     if (!run.version || !catalog || previous[0]?.kind !== 'dispatch') throw new Error('Missing graph version');
     const message = privateInput(run);
     const job = jobs.get(run.id) ?? start(catalog.version(run.workflowId, run.version.revision), run, message);
-    if (!jobs.has(run.id) && previous.length !== 1) throw new Error('Lost graph context');
+    // S7-09: a run that a restart left on its browser step goes on in the same execution. Its steps before the browser
+    // step are done; what the next steps need of them is what the run kept.
+    if (!jobs.has(run.id) && previous.length !== 1) restore(job, previous);
     const node = expectedNode(job.plan, run.version, previous.length - 1, request);
     if ((node.type === 'collect' || node.type === 'wait') && !available(node.parameters.source)) throw new Error('Access revoked');
     return { job, node };
@@ -71,12 +79,24 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
           meta.summary='Срок истёк. В беседе появились изменения, напоминание не добавлено.';
         return {result:{runId:ctx.run.id,outcome:'next'},meta};
       }
+      if (node.type === 'browser') {
+        const steps = browser?.();
+        if (!steps || ctx.request.preview) throw new Error('No browser');
+        await steps.start(ctx);
+        return { result: { runId: ctx.run.id, outcome: 'next' } };
+      }
       const meta = await job.summary.apply(node, ctx.signal, ctx.request.response);
       if (node.type === 'wait') registerWait(ctx, node);
       return { result: { runId: ctx.run.id, outcome: 'next' }, meta };
     },
     validateCompletion(run: RunSummary, steps) {
-      const job = jobs.get(run.id);
+      let job = jobs.get(run.id);
+      // After a restart on a browser step that is the last one, no other step has brought the context back.
+      if (!job && run.version && catalog) try {
+        const fresh = start(catalog.version(run.workflowId, run.version.revision), run, privateInput(run));
+        restore(fresh, steps);
+        job = fresh;
+      } catch { return false; }
       if (!job || steps.length !== job.plan.graph.nodes.length + 1 || !job.plan.graph.nodes.every((node, i) =>
         steps[i + 1]?.nodeId === node.id && steps[i + 1]?.kind === graphOperation(node) && steps[i + 1]?.status === 'completed'))
         return false;

@@ -3,7 +3,7 @@ import { firstDate } from './schedules';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   defaultPresets, type Presets, digest, graphAgentAnswer, graphOperation, sameRevision, workflowDocument, type ReplyOutcome, type GraphAgentAnswer, type GraphAgentTask,
-  type GraphNode, type GraphRevision, type NodeRequest, type VersionedWorkflow, type WorkflowDocument,
+  type GraphNode, type GraphRevision, type NodeRequest, type RunStep, type VersionedWorkflow, type WorkflowDocument,
   type WorkflowTestFailure, type WorkflowValidation,
 } from '@flow/shared';
 
@@ -96,6 +96,8 @@ export function localSummary(agent: GraphAgent, message?: string, presets: Prese
       } catch { throw new TestFailure('agent'); }
     }
     if (node.type === 'wait' && summary) return { summary: 'Ожидание ответа в MR' };
+    // A test run does not open sites: the browser step is passed over and recorded (S7-09).
+    if (node.type === 'browser') return { summary: 'Пробный шаг «Браузер»: в тесте сайт не открывается' };
     if (node.type !== 'draft' || !summary || node.parameters.channel !== recorded.channel || drafts.length)
       throw new TestFailure('unexpectedStep');
     channel = node.parameters.channel;
@@ -107,5 +109,11 @@ export function localSummary(agent: GraphAgent, message?: string, presets: Prese
     if (!events || !summary || !channel || drafts.length !== 1) throw new TestFailure('unexpectedStep');
     return { summary, channel, events: events.length, sent: 0 as const };
   }
-  return { apply, result };
+  /** After a restart on a browser step: the recorded events and the report the run kept (S7-09). */
+  function restore(steps: RunStep[]) {
+    if (events || !steps.some(step => step.kind === 'collect' && step.status === 'completed')) throw new TestFailure('unexpectedStep');
+    events = [...recorded.connections.sentry.body];
+    summary = steps.filter(step => step.kind === 'agent' && step.status === 'completed').at(-1)?.summary ?? undefined;
+  }
+  return { apply, result, restore };
 }

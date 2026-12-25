@@ -112,7 +112,8 @@ export function n8nEnvironment(profile: string, runtime: Runtime, slots: number,
     EXECUTIONS_DATA_PRUNE: 'true', EXECUTIONS_DATA_MAX_AGE: '168',
     NODES_INCLUDE: JSON.stringify(['n8n-nodes-base.webhook', 'n8n-nodes-base.noOp', 'n8n-nodes-base.if',
       'n8n-nodes-base.respondToWebhook', 'n8n-nodes-base.wait', 'n8n-nodes-base.set',
-      'CUSTOM.flowAgent', 'CUSTOM.flowApproval', 'CUSTOM.flowWorktree', 'CUSTOM.flowWait', 'CUSTOM.flowMessage', 'CUSTOM.flowStep']),
+      'CUSTOM.flowAgent', 'CUSTOM.flowApproval', 'CUSTOM.flowWorktree', 'CUSTOM.flowWait', 'CUSTOM.flowMessage', 'CUSTOM.flowStep',
+      'CUSTOM.flowBrowser']),
   };
   if (runtime.extensions) env.N8N_CUSTOM_EXTENSIONS = runtime.extensions;
   if (process.platform === 'win32') env.SystemRoot = process.env.SystemRoot;
@@ -267,10 +268,33 @@ export function startSidecar(options: SidecarOptions) {
     }
   }
   const done = supervise();
+  /** S7-09: hands the tokens of waiting browser steps back to n8n, so that their executions can be resumed. */
+  function restoreTokens(tokens: string[]) {
+    const target = connectedChild;
+    if (!target || tokens.some(token => !/^[0-9a-f]{64}$/.test(token)) || tokens.length > 256) return Promise.reject(new Error('Cannot restore'));
+    return new Promise<void>((resolve, reject) => {
+      const id = ++resizeId;
+      const timer = setTimeout(() => finish(false), options.resizeTimeout ?? 5000);
+      function finish(ok: boolean) {
+        clearTimeout(timer);
+        target!.off('message', receive);
+        if (ok) resolve();
+        else reject(new Error('Cannot restore'));
+      }
+      function receive(reply: unknown) {
+        if (reply && typeof reply === 'object' && 'type' in reply && reply.type === 'tokens' && 'id' in reply && reply.id === id)
+          finish('ok' in reply && reply.ok === true);
+      }
+      target.on('message', receive);
+      try { target.send({ type: 'tokens', id, tokens }, error => { if (error) finish(false); }); }
+      catch { finish(false); }
+    });
+  }
   return {
     status: () => ({ ...status }),
     api: () => connection,
     pid: () => child?.pid,
+    restoreTokens,
     restart() {
       if (!connection || !invalidate || sizing || lifetime.signal.aborted || options.isolated) throw new Error('Cannot restart');
       invalidate();

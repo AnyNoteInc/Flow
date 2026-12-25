@@ -13,6 +13,8 @@ import { createDeliveryStore, type AuthorizeDelivery } from './delivery.js';
 import { createInboxStore } from './inbox.js';
 import { commandStore } from './commands.js';
 import { toolActions } from './tool-actions.js';
+import { browserStore } from './browser.js';
+import { browserStepStore } from './browser-steps.js';
 import { teamPackages } from './packages.js';
 import { teamCards } from './team-cards.js';
 import { issueCommentStore } from './issue-comments.js';
@@ -34,6 +36,7 @@ import { activityStore } from './activity.js';
 import { logIndex } from './log-index.js';
 import { createRunStore } from './runs.js';
 export { audiences } from './comm-history.js';
+export { type BrowserStepStore } from './browser-steps.js';
 export type { RunAccess } from './overview.js';
 export type { MessageRoutes, MessageNotice } from './comm-events.js';
 export type { RunOrigin, RunStore } from './runs.js';
@@ -177,6 +180,8 @@ export async function openStorage(home: string, options: DatabaseOptions & {
         audit.run(Date.now(), 'user', action, target, '[]');
       },
       toolActions: toolActions(flow, mode),
+      browser: browserStore(flow, mode),
+      browserSteps: browserStepStore(flow, mode),
       packages: (owner: string) => teamPackages(flow, mode, owner),
       issueComments: issueCommentStore(flow, mode), teamCards: teamCards(flow), team: teamSettingsStore(flow),
       confirmations: (owner: string, kind: Parameters<typeof confirmations>[3], context?: string) => confirmations(flow, mode, owner, kind, context),

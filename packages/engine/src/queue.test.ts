@@ -616,3 +616,52 @@ it('reuses a communication acknowledgement only within the original authorized p
   expect(execute).toHaveBeenCalledOnce();
   expect(storage.runs.detail(runId).steps).toHaveLength(2);
 });
+
+it('keeps a run waiting on a browser step across a restart and resumes the same execution on the new port', async () => {
+  await queue.close();
+  const store = storage.runs;
+  const version = { revision: 2, digest: 'c'.repeat(64) };
+  const entry = { name: 'browser-task', id: 'workflow1', path: 'flow-one', version, canStart: () => true };
+  const make = (reopen?: (port: number) => string | undefined) => createRunQueue({
+    slots: 1, store, interval: 60_000, authorize: () => true, recoverable: run => store.activeStep(run.id)?.kind === 'browser',
+    reopen: async (_run, port) => reopen?.(port),
+    execute: async ({ run }) => ({ result: { runId: run.id, outcome: 'next' } }),
+  });
+  queue = make();
+  queue.connect(client, [entry]);
+  const kept = queue.enqueue('browser-task', input('kept'), 0, version).run.id;
+  const lost = queue.enqueue('browser-task', input('lost'), 0, version).run.id;
+  const pause = async (runId: string, executionId: string) => {
+    await queue.reconcile();
+    await queue.perform({ runId, nodeId: 'site', executionId, kind: 'browser',
+      resumeUrl: 'http://127.0.0.1:4234/webhook-waiting/' + executionId + '?signature=' + '1'.repeat(64) });
+    status = 'waiting';
+    await queue.reconcile();
+    status = 'running';
+  };
+  await pause(kept, '1');
+  await pause(lost, '2');
+  expect([store.get(kept).status, store.get(lost).status]).toEqual(['waiting', 'waiting']);
+  queue.detach(client, entry);
+  await queue.close();
+
+  const restarted = { ...client, port: 4300 };
+  const next = (executionId: string) => 'http://127.0.0.1:4300/webhook-waiting/' + executionId + '?signature=' + '2'.repeat(64);
+  queue = make(port => port === 4300 && store.binding(kept).executionId === '1' ? next('1') : undefined);
+  await queue.recover(['browser-task']);
+  expect(queue.recovering(kept)).toBe(true);
+  expect(store.get(kept).status).toBe('waiting');
+  vi.clearAllMocks();
+  status = 'waiting';
+  queue.connect(restarted, [{ ...entry, id: 'workflow9', path: 'flow-two' }]);
+  await vi.waitFor(() => expect(store.get(lost).status).toBe('interrupted'));
+  expect(client.request).toHaveBeenCalledWith('POST', 'executions/2/stop', {});
+  expect(queue.recovering(kept)).toBe(false);
+  queue.resume(kept);
+  await queue.reconcile();
+  expect(client.resume).toHaveBeenCalledExactlyOnceWith('1', next('1'), kept);
+  expect(store.binding(kept)).toMatchObject({ executionId: '1', workflow: 'workflow1' });
+  status = 'success';
+  await queue.reconcile();
+  expect(store.get(kept).status).toBe('completed');
+});

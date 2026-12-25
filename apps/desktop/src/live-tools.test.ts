@@ -18,7 +18,7 @@ import { startAgent } from './agent';
 // authority are the real ones. Only the app-server is replaced. Like the pinned Codex 0.179.0 it reads the
 // lease from its environment once, lists the tools when a thread opens and sends no ticket of its own.
 const fork = vi.hoisted(() => vi.fn());
-vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true }, shell: {}, dialog: {} }));
+vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true }, shell: {}, dialog: { showMessageBox: async () => ({ response: 1 }) } }));
 vi.mock('./computer', () => ({ monitorComputer: () => ({ handlers: {}, installing: () => false, close: vi.fn() }) }));
 
 type Rpc = { id?: number; method: string; params?: Record<string, unknown> };
@@ -144,6 +144,7 @@ beforeEach(async () => {
   add('workflow_publish', () => ({ cardId: card }), true);
   add('memory_search', () => ({ items: [], count: 0 }));
   add('watch_create', () => ({ id: card }), true);
+  add('browser_read', () => ({ lines: [] }));
   authority = toolAuthority({ operations: () => operations, sensitive: () => false, lifetime: 310_000,
     isolated: () => true, external: subject => external(subject),
     policy: (_, name) => denied.has(name) ? 'deny' : defaultPolicy(name), current: subject => agent.activeSubject(subject), audit: entry => audit.push(entry) });
@@ -423,6 +424,41 @@ it('starts an empty thread when a personal conversation with tools gets a new pr
   expect(second.sent.find(item => item.method === 'thread/start')!.params).toMatchObject({ config: { 'features.memories': true } });
   expect(second.sent.find(item => item.method === 'turn/start')!.params!.input).toMatchObject([{ text: 'Продолжай' }]);
   expect(chat().memoryEnabled).toBe(true);
+});
+
+it('keeps the browser and MCP tools in separate personal sessions', async () => {
+  const name = toolAlias('tracker', 'search');
+  external = () => [{ description: { name, description: 'Read issues', inputSchema: { type: 'object' } },
+    parse: args => args, run: () => ({ found: 1 }), policy: () => 'allow' }];
+  personalMcp.mockReturnValue(true);
+  const browser = (enabled: boolean) => agent.handlers['chat.browser']!({ threadId: 'main', generation: chat().generation, enabled });
+  await say('Найди задачу');
+  expect(chat().mcp).toBe(true);
+  expect(leased()[0]!.tools).toEqual([name]);
+  await expect(browser(true)).rejects.toThrow('начните новую');
+  expect(chat()).not.toHaveProperty('browser');
+  // The browser switched on before the first message: no MCP then, nor after it is switched off.
+  await agent.handlers['chat.new']!();
+  expect(chat()).not.toHaveProperty('mcp');
+  await browser(true);
+  await say('Открой страницу');
+  expect(leased()[1]!.tools).toEqual(['browser_read']);
+  expect(chat()).not.toHaveProperty('mcp');
+  await browser(false);
+  await say('Спасибо');
+  expect(leased()).toHaveLength(2);
+  expect(chat().memoryEnabled).toBe(false);
+});
+
+it('lets the person turn memory off after a reset that followed a session with the browser', async () => {
+  await agent.handlers['chat.browser']!({ threadId: 'main', generation: chat().generation, enabled: true });
+  await say('Открой страницу');
+  await agent.handlers['memory.codex.reset']!();
+  expect(leased()[0]!.closed).toBe(true);
+  await say('Обычный вопрос');
+  expect(chat().memoryEnabled).toBe(true);
+  await agent.handlers['memory.codex.setForThread']!('main', false);
+  expect(chat().memoryEnabled).toBe(false);
 });
 
 it('continues a chat with MCP in its own thread with a new key', async () => {

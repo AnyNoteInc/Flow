@@ -668,7 +668,7 @@ export function createHost(options: HostOptions) {
   // S6-17.3e4: a live chat that builds processes or sets observations. The app-server reads its lease
   // from the environment when it starts, so each conversation has a process of its own. The key stays
   // the same for the conversation, and the core opens it only for the time of a turn.
-  interface ToolChat { client: CodexSession; session: string; key: string; revision?: string; personal: boolean; busy: boolean; stopped: boolean; used: number }
+  interface ToolChat { client: CodexSession; session: string; key: string; revision?: string; personal: boolean; assistant: boolean; busy: boolean; stopped: boolean; used: number }
   const toolChats = new Map<string, ToolChat>();
   const leaseThreads = new Map<string, string>();
   function dropToolChat(local: string) {
@@ -706,7 +706,7 @@ export function createHost(options: HostOptions) {
         // Idle conversations keep a process each. The oldest one gives way and starts afresh later.
         const idle = [...toolChats].filter(([, item]) => !item.busy).sort((a, b) => a[1].used - b[1].used);
         if (toolChats.size >= 4 && idle[0]) await dropToolChat(idle[0][0]);
-        const opened: ToolChat = { session: request.session, key: grant.grantToken, personal, busy: true, stopped: false, used: 0,
+        const opened: ToolChat = { session: request.session, key: grant.grantToken, personal, assistant: request.purpose === 'assistant', busy: true, stopped: false, used: 0,
           client: new CodexSession(options.live(true, false, grant), { cwd: options.cwd, home: options.home, version: options.version,
             turnTimeout: 280_000, instructions: chatInstructions(request.purpose, request.facts),
             onAccountChanging: () => revokeChild(opened.client),
@@ -974,7 +974,8 @@ export function createHost(options: HostOptions) {
           if (!options.workflowFixture) throw new CodexError('unauthorized');
           return send({ type: 'personalNotes', id, lines: client.recordedNotes(request.session) });
         case 'memoryReset':
-          for (const [local, chat] of toolChats) if (chat.personal) {
+          // The person's chat starts over after a reset, whatever tools it had. The helpers of processes go on.
+          for (const [local, chat] of toolChats) if (!chat.assistant) {
             leaseThreads.delete(local);
             await dropToolChat(local);
           }

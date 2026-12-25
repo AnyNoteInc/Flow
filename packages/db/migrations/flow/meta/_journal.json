@@ -23,6 +23,7 @@
     { "idx": 18, "version": "6", "when": 1797596900001, "tag": "0018_watched_threads", "breakpoints": true },
     { "idx": 19, "version": "6", "when": 1797597000001, "tag": "0019_subscription_revisions", "breakpoints": true },
     { "idx": 20, "version": "6", "when": 1797597100001, "tag": "0020_subscription_checkpoint", "breakpoints": true },
-    { "idx": 21, "version": "6", "when": 1797597200001, "tag": "0021_company_connections", "breakpoints": true }
+    { "idx": 21, "version": "6", "when": 1797597200001, "tag": "0021_company_connections", "breakpoints": true },
+    { "idx": 22, "version": "6", "when": 1797597300001, "tag": "0022_browser_accounts", "breakpoints": true }
   ]
 }

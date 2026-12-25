@@ -401,10 +401,11 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       if (mode !== 'live' || !tools || !endpoint || !conversations?.kinds?.includes(kind)) throw new Error('Инструменты MCP недоступны.');
       return { purpose: kind } as const;
     }
-    if (mode !== 'live' || (kind !== 'design' && kind !== 'watch' && kind !== 'assistant')) return {};
+    if (mode !== 'live' || (kind !== 'design' && kind !== 'watch' && kind !== 'assistant' && kind !== 'browser')) return {};
     if (!tools || !endpoint) throw new Error('Инструменты «Потока» недоступны.');
     const facts = conversations?.facts?.();
-    return { purpose: kind, ...(facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) } as const;
+    // The browser needs no list of connections and projects: the sites are the person's to allow.
+    return { purpose: kind, ...(kind !== 'browser' && facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) } as const;
   }
   async function models() {
     if (smoke) return [];
@@ -499,6 +500,23 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       publish('chat.changed', chat);
       return chat;
     },
+    'chat.browser': async ({ threadId, generation: expected, enabled }) => {
+      ensureThread(threadId);
+      if (expected !== generation || chat.busy || closing || !account.available) throw new Error('Чат недоступен.');
+      if (enabled && chat.route?.kind !== 'personal') throw new Error('Браузер доступен в личном чате.');
+      // A page may ask the agent to carry what it has read elsewhere. The thread already holds data of the company's servers.
+      if (enabled && personalMcp) throw new Error('В этой сессии есть инструменты MCP. Для браузера начните новую.');
+      // A session that worked in the browser stays without memory: the turns of its thread hold pages of sites.
+      // A thread Codex already holds is switched off there too, as when the person turns memory off.
+      if (enabled && chat.memoryEnabled && chat.memoryAvailable)
+        await memory.handlers['memory.codex.setForThread']!(threadId, false);
+      if (expected !== generation || chat.busy) throw new Error('Чат недоступен.');
+      if (enabled) { chat.browser = true; chat.memoryEnabled = false; }
+      else delete chat.browser;
+      logs.log('info', 'chat.browser', enabled ? 'Агенту дан встроенный браузер' : 'Агент больше не работает в браузере', { source: 'codex-host' });
+      publish('chat.changed', chat);
+      return chat;
+    },
     'chat.state': id => { ensureThread(id); accessChanged(); return chat; },
     'chat.send': ({ threadId, requestId, text, generation: expected }) => {
       ensureThread(threadId);
@@ -518,13 +536,21 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
         // Never add tools to an existing personal thread. A reviewed catalog
         // may still lose permissions through the gateway on any turn. A reopened
         // session has messages, so it goes on without tools.
-        personalMcp = mode === 'live' && chat.route?.kind === 'personal' && account.method === 'chatgpt' &&
+        // A session that begins with the browser on gets the browser alone.
+        personalMcp = !chat.browser && mode === 'live' && chat.route?.kind === 'personal' && account.method === 'chatgpt' &&
           !!currentOwner && conversations?.personalMcp?.(currentOwner) === true;
+        if (personalMcp) chat.mcp = true;
+        else delete chat.mcp;
       }
       if (personalMcp && (!endpoint || !tools)) throw new Error('Инструменты MCP недоступны.');
       questionThread = chat.route?.kind === 'question' ? routes.question(safe) : undefined;
+      // S7-08: a personal session with the browser switched on gets the browser tools, and is not remembered:
+      // pages of sites are an outside source.
+      const browsing = chat.route?.kind === 'personal' && !!chat.browser;
+      // The session keeps memory off after it, too: its thread holds the pages (saved with the session by record()).
+      if (browsing) chat.memoryEnabled = false;
       const policy = memory.forChat();
-      const extra = personalMcp ? { purpose: 'personal' as const } : purpose(chat.route?.kind);
+      const extra = personalMcp ? { purpose: 'personal' as const } : purpose(browsing ? 'browser' : chat.route?.kind);
       if (chat.route?.kind === 'watch' && !routes.claimWatch(requestId, safe)) return null;
       noteMessage?.();
       chat.busy = true;
@@ -542,7 +568,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
         invoke({ method: 'question', session: hostSession, threadId: questionThread, text: safe }) :
         invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy, ...extra, ...past(), ...(chat.model && { choice: chat.model }) }, turnTime, undefined,
           personalMcp ? { role: 'chat', area: 'mcp' } : chat.route?.kind === 'design' ? { role: 'chat' } :
-          chat.route?.kind === 'watch' || chat.route?.kind === 'mcp' ? { role: 'chat', area: chat.route.kind } : undefined,
+          chat.route?.kind === 'watch' || chat.route?.kind === 'mcp' ? { role: 'chat', area: chat.route.kind } :
+          browsing ? { role: 'chat', area: 'browser' } : undefined,
           undefined, request => { chatTurn = request; });
       void action.then(settle,
         () => settle({ type: 'fault', code: 'offline' }));
@@ -733,7 +760,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       return reply.answer;
     } finally { signal.removeEventListener('abort', abort); }
   }
-  async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string; memory?: boolean }) {
+  async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string; memory?: boolean; area?: 'browser' }) {
     // Live graph threads run in the employee's Codex; codex-host seals any
     // thread whose scope does not name one repository without the perimeter flag.
     if (mode === 'smoke' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Graph agent disabled');
@@ -744,6 +771,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       // A recorded test answer is quick; a live Codex gets the time of a run, test runs included (S6-17.3c).
       const reply = await invoke({ method: 'graphAgent', task }, mode === 'live' ? 300_000 : job ? 100_000 : 20_000, undefined, job && {
         workflowId: job.workflowId, runId: job.runId, role: task.role, profileSlot: task.binding?.slot, externalContext: task.context?.some(row => row.source.external !== 'no'),
+        // S7-09: the agent of a browser step gets the browser tools of its run and nothing else.
+        ...(job.area && { area: job.area }),
       });
       signal.throwIfAborted();
       if (reply.type !== 'graphAgent' || redactor.containsSecret(reply.answer.report)) { abort(); throw new Error('Graph agent failed'); }

@@ -12,7 +12,8 @@ const sha = value => createHash('sha256').update(value).digest('hex');
 function createExecutionTransformer() {
   // n8n also serializes the single-use resume token in its flatted execution data.
   // Replace just its string-table entry with a one-way reference at the ORM boundary.
-  // No state from a previous process may be used to authorize a resumed execution.
+  // No state from a previous process may be used to authorize a resumed execution, unless the core hands the token
+  // back: since S7-09 it keeps the token of a browser step sealed in its keychain and returns it after a restart.
   const pending = new Map();
   const transformExecution = (value, write) => {
     if (typeof value !== 'string' || !value.includes('"resumeToken"')) return value;
@@ -37,6 +38,13 @@ function createExecutionTransformer() {
     }
     rows[index] = pending.get(token) ?? randomBytes(32).toString('hex');
     return JSON.stringify(rows);
+  };
+  transformExecution.restore = token => {
+    if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return false;
+    const reference = 'flow:' + sha(token);
+    if (!pending.has(reference) && pending.size >= 16384) pending.delete(pending.keys().next().value);
+    pending.set(reference, token);
+    return true;
   };
   return transformExecution;
 }
@@ -81,6 +89,7 @@ function protectStorage(runtime, existingKey) {
     value: Object.freeze({ to: remember, from: digest => keys.get(digest) ?? digest, hash: sha }),
   });
   const transformExecution = createExecutionTransformer();
+  restoreTokens = transformExecution.restore;
   Object.defineProperty(globalThis, '__flowExecution', { value: Object.freeze({
     to: value => transformExecution(value, true), from: value => transformExecution(value, false),
   }) });
@@ -187,6 +196,8 @@ function limitTestSockets(port) {
   };
 }
 
+let restoreTokens = () => false;
+
 // The production sidecar evaluates this file with node -e. Requiring the
 // module in tests must not install process handlers or start the server.
 if (module.parent) module.exports = { createExecutionTransformer, resizeQueue };
@@ -206,6 +217,12 @@ else {
       process.argv = [process.execPath, cli, 'start'];
       runtime(cli);
       process.on('message', command => {
+        // S7-09: the tokens of waiting browser steps, from the core's keychain after a restart.
+        if (command?.type === 'tokens' && Number.isSafeInteger(command.id) && Array.isArray(command.tokens) && command.tokens.length <= 256) {
+          const ok = command.tokens.every(token => restoreTokens(token));
+          process.send?.({ type: 'tokens', id: command.id, ok });
+          return;
+        }
         if (command?.type !== 'slots' || !Number.isSafeInteger(command.id) || !Number.isSafeInteger(maxSlots) ||
             !Number.isSafeInteger(command.slots) || command.slots < 1 || command.slots > maxSlots) return;
         let slots;

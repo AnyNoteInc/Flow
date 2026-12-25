@@ -1,12 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import {
-  externalDescription, externalLimit, externalReadFailure, externalToolName, type ExternalDescription, type ExternalReadFailure,
+  browserTool, externalDescription, externalLimit, externalReadFailure, externalToolName, type ExternalDescription, type ExternalReadFailure,
   gatewayFrame, internalTool, observabilityTool, toolLease, toolSubject,
-  type GatewayAnswer, type GatewayFrame, type InternalTool, type McpCall, type McpEndpoint,
+  toolImage, type GatewayAnswer, type GatewayFrame, type InternalTool, type McpCall, type McpEndpoint,
   type ToolDescription, type ToolPolicy, type ToolSubject,
 } from '@flow/shared';
 
 type Output = Record<string, unknown>;
+/** A picture the browser shows the agent rides beside the data, apart from its size and secret checks (S7-08). */
+export const toolImageKey = Symbol('tool image');
 type Access = 'allowed' | 'asked' | 'denied' | 'failed' | 'completed' | 'cancelled';
 export class ToolRefusal extends Error {
   constructor(readonly reason: 'denied' | 'cancelled') { super('Tool not executed'); }
@@ -80,6 +82,12 @@ export function defaultPolicy(name: InternalTool): ToolPolicy {
 function allowedFor(subject: Pick<ToolSubject, 'area' | 'runId' | 'role'>, name: InternalTool): ToolPolicy {
   // The read-only MCP conversation can only use its reviewed external catalog.
   if (subject.area === 'mcp') return 'deny';
+  // The built-in browser (S7-08): only a personal chat session with the browser switched on, not the design or watch
+  // chats, and the agent of a run's browser step (S7-09).
+  if (browserTool.safeParse(name).success) return subject.area === 'browser' &&
+    (subject.role === 'chat' ? !subject.runId : !!subject.runId) ? 'allow' : 'deny';
+  // An agent in the browser gets the browser and nothing else: no memory either, since pages are untrusted.
+  if (subject.area === 'browser') return 'deny';
   if (name === 'memory_search' || name === 'memory_propose') return subject.runId ? 'allow' : 'deny';
   // Reads of the company's Grafana, Elasticsearch and Jaeger (S6-12): for chat and for steps of a run,
   // not for observations or the assistant that builds workflows.
@@ -148,7 +156,7 @@ export function toolAuthority(options: Options) {
   }
   function bind(subject: ToolSubject) {
     const map = new Map<string, BoundTool>();
-    if (!options.external || !subject.account || subject.area === 'watch') return map;
+    if (!options.external || !subject.account || subject.area === 'watch' || subject.area === 'browser') return map;
     try {
       if (!options.isolated?.()) return map;
       for (const operation of options.external(subject)) {
@@ -232,9 +240,12 @@ export function toolAuthority(options: Options) {
         markExternal: () => { grant.externalRead = true; } });
       check();
       if (!safe(result, options.sensitive)) return refuse();
+      const picture = (result as { [toolImageKey]?: unknown })[toolImageKey];
+      const image = picture === undefined ? undefined : name === 'browser_screenshot' ? toolImage.safeParse(picture).data : undefined;
+      if (picture !== undefined && !image) return refuse('failed');
       audit('completed');
       if (name) try { grant.completed?.(name, args, result); } catch { /* A receipt never changes the outcome of the call. */ }
-      return { type: 'output', ticket, data: result };
+      return { type: 'output', ticket, data: Object.fromEntries(Object.entries(result)), ...(image && { image }) };
     } catch (error) {
       if (bound && error instanceof ExternalReadError) {
         // Even a failure can reveal information about a source after its grant was revoked.

@@ -106,3 +106,38 @@ it('accepts canonical references independently of the recorded host and rejects 
     'https://sentry.example.org/a%2Fb/issues/12/', 'https://sentry.example.org/a/issues/13/'])
     expect(accepts(link), link).toBe(false);
 });
+
+it('allows one browser step on this computer with its own address field, outside the message template and the team server', async () => {
+  const { browserReview, connectSteps, toolSubject } = await import('../src/index.js');
+  const base = graph();
+  const step = (url: string, signin = 'saved') => ({ id: 'site', name: 'Журнал', type: 'browser', position: [500, 0],
+    parameters: { url, task: 'Запиши сводку в учебный журнал.', signin } });
+  const withStep = (...steps: ReturnType<typeof step>[]) => {
+    const nodes = [base.nodes[0]!, base.nodes[1]!, ...steps, base.nodes[2]!] as never[];
+    return { ...base, nodes, connections: connectSteps(nodes) };
+  };
+  for (const url of ['https://portal.example.ru/report', 'http://127.0.0.1:4100/journal', 'http://localhost:8080/'])
+    expect(workflowDocument.safeParse(withStep(step(url))).success).toBe(true);
+  for (const url of ['http://portal.example.ru/', 'https://intranet/', 'https://user:pass@portal.example.ru/', 'http://127.0.0.1/',
+    'ftp://portal.example.ru/', 'https://portal.example.ru/?token=ghp_' + 'a'.repeat(36)])
+    expect(workflowDocument.safeParse(withStep(step(url))).success, url).toBe(false);
+  expect(workflowDocument.safeParse(withStep(step('https://portal.example.ru/', 'cookie'))).success).toBe(false);
+  expect(workflowDocument.safeParse(withStep(step('https://a.example.ru/'), { ...step('https://b.example.ru/'), id: 'b', name: 'Второй' })).success).toBe(false);
+  expect(workflowDocument.safeParse({ ...withStep(step('https://portal.example.ru/')), deployment: 'team' }).success).toBe(false);
+
+  // A run's card has its run and no chat session; a sign-in card is a run's only.
+  const card = { id: crypto.randomUUID(), version: 1, createdAt: '2026-12-25T10:00:00.000Z', expiresAt: '2026-12-26T10:00:00.000Z',
+    threadId: crypto.randomUUID(), tabId: crypto.randomUUID(), site: 'http://127.0.0.1:4100', url: 'http://127.0.0.1:4100/journal' };
+  const run = { id: crypto.randomUUID(), name: 'Утренняя сводка' };
+  expect(browserReview.safeParse({ ...card, run, request: { kind: 'signin' } }).success).toBe(true);
+  expect(browserReview.safeParse({ ...card, session: crypto.randomUUID(), request: { kind: 'signin' } }).success).toBe(false);
+  expect(browserReview.safeParse({ ...card, session: crypto.randomUUID(), run, request: { kind: 'site' } }).success).toBe(false);
+  expect(browserReview.safeParse({ ...card, request: { kind: 'site' } }).success).toBe(false);
+
+  // The browser area belongs to a chat or to the step of a run, always with the account.
+  const subject = { session: crypto.randomUUID(), threadId: crypto.randomUUID(), account: 'e'.repeat(64) };
+  const step7 = { ...subject, role: 'analyst', runId: crypto.randomUUID(), workflowId: 'journal' };
+  expect(toolSubject.safeParse({ ...step7, area: 'browser' }).success).toBe(true);
+  expect(toolSubject.safeParse({ ...step7, area: 'watch' }).success).toBe(false);
+  expect(toolSubject.safeParse({ ...step7, area: 'browser', account: undefined }).success).toBe(false);
+});

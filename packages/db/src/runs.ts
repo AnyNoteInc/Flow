@@ -189,7 +189,8 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
     wait(id: string) {
       return db.transaction(() => {
         const step = activeStep(id);
-        if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'communicate' && step?.kind !== 'wait') || step.status !== 'running') throw new Error('Missing approval step');
+        if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'communicate' && step?.kind !== 'wait' &&
+          step?.kind !== 'browser') || step.status !== 'running') throw new Error('Missing approval step');
         setStatus(id, 'running', 'waiting', step.kind === 'wait');
         return setStep(step.id, 'waiting');
       }).immediate();
@@ -226,12 +227,15 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
         return setStep(stepId,'completed',{summary:'Доставка подтверждена'});
       }).immediate();
     },
-    resume(id: string) {
+    resume(id: string, meta?: Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>) {
       return db.transaction(() => {
         const step = activeStep(id);
-        if ((step?.kind !== 'approval' && step?.kind !== 'permission') || step.status !== 'waiting') throw new Error('Missing pending approval');
+        if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'browser') || step.status !== 'waiting')
+          throw new Error('Missing pending approval');
+        // Only a browser step reports what it did (S7-09); an approval's report is its card.
+        if (meta && step.kind !== 'browser') throw new Error('Unexpected step report');
         setStatus(id, 'waiting', 'queued');
-        return setStep(step.id, 'completed');
+        return setStep(step.id, 'completed', meta);
       }).immediate();
     },
     finish(id: string, status: 'completed' | 'failed' | 'cancelled' | 'interrupted', revision?: number) {

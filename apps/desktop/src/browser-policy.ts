@@ -136,3 +136,18 @@ export function cookieSite(domain: string) {
 export function plainUserAgent(agent: string) {
   return agent.replace(/ (?:Electron|flow|Flow|Поток|@flow\/desktop)\/\S+/g, '');
 }
+
+/**
+ * The site the agent's permissions name (S7-08): the host of an https address, or the origin of an address on this
+ * computer with its port, since every port there is another program. Nothing else is a site the agent may use.
+ */
+export function siteKey(address: string): string | undefined {
+  const url = parse(address);
+  if (!url || url.username || url.password) return undefined;
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  if ((url.protocol === 'http:' || url.protocol === 'https:') && loopback(url.hostname)) {
+    const name = host === '[::1]' || host === 'localhost' || /^127\.\d+\.\d+\.\d+$/.test(host) ? host : undefined;
+    return name && url.protocol + '//' + name + ':' + (url.port || (url.protocol === 'https:' ? '443' : '80'));
+  }
+  return url.protocol === 'https:' && /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)+$/.test(host) ? host : undefined;
+}
