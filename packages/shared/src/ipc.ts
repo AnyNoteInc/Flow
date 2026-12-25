@@ -11,7 +11,9 @@ import { backupList, backupRef, standardLimits, watchLimits, runRetentionDays, w
 import { codexModels, presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
-import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyItem } from './conversations.ts';
+import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyFilter, historyItem, sessionModel, contextUsage, workingCopyChanges, fileDiff, sessionChange } from './conversations.ts';
+import { maxTerminals, terminalInfo, terminalInput, terminalOutput, terminalScreen, terminalSize } from './terminal.ts';
+import { browserAction, browserAddress, browserLogin, browserPlace, browserOpened, browserSite, browserState, maxBrowserLogins } from './browser.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
 import { serviceCheck } from './services.ts';
 import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
@@ -48,6 +50,13 @@ const chatState = chatIdentity.extend({
   memoryAvailable: z.boolean(),
   messages: z.array(chatMessage).max(100),
   route: chatRoute.optional(),
+  /** The saved session this chat writes to; it appears in the list with its first message (S7-03). */
+  session: z.uuid().optional(),
+  title: historyItem.shape.title.optional(),
+  model: sessionModel.optional(),
+  context: contextUsage.optional(),
+  /** Grows with every change of the account: the interface drops what it showed to the previous owner. */
+  epoch: z.int().nonnegative().optional(),
   error: z.enum(['failed', 'interrupted', 'cancelUnconfirmed', 'memorySync', 'timeout', 'offline', 'unauthorized']).optional(),
 });
 const computerUseStatus = z.strictObject({
@@ -431,10 +440,37 @@ export const requests = {
   'runs.cancel': { args: z.tuple([runId]), result: done },
   'chat.targets': { args: none, result: z.array(chatRouteOption) },
   'chat.route': { args: z.tuple([chatIdentity.extend({ route: chatRoute })]), result: chatState },
-  'chat.history': { args: z.tuple([chatIdentity]), result: z.array(historyItem).max(50) },
+  'chat.history': { args: z.tuple([chatIdentity.extend(historyFilter.shape)]), result: z.array(historyItem).max(200) },
+  'chat.open': { args: z.tuple([chatIdentity.extend({ id: z.uuid() })]), result: chatState },
+  'chat.update': { args: z.tuple([chatIdentity.extend({ id: z.uuid(), change: sessionChange })]), result: historyItem },
+  'chat.remove': { args: z.tuple([chatIdentity.extend({ id: z.uuid() })]), result: z.strictObject({ until: timestamp }) },
+  'chat.restore': { args: z.tuple([chatIdentity.extend({ id: z.uuid() })]), result: historyItem },
   'chat.archive': { args: z.tuple([chatIdentity.extend({ id: z.uuid() })]), result: conversation },
   'chat.excerpt': { args: z.tuple([chatIdentity.extend({ citation, archive: z.uuid().optional(), commit: repositoryCommit.optional() })]), result: sourceExcerpt },
   'chat.send': { args: z.tuple([chatIdentity.extend({ requestId: z.uuid().optional(), text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },
+  /** The choice counts from the next message (S7-04). */
+  'chat.model': { args: z.tuple([chatIdentity.extend(sessionModel.shape)]), result: chatState },
+  /** The working copies of the open session and what changed in them (S7-05). */
+  'chat.changes': { args: z.tuple([chatIdentity]), result: z.array(workingCopyChanges).max(12) },
+  'chat.diff': { args: z.tuple([chatIdentity.extend({ copy: z.uuid(), path: z.string().min(1).max(4096) })]), result: fileDiff },
+  /** S7-06: the person's terminals in the working copies of the open session. */
+  'terminal.list': { args: z.tuple([chatIdentity]), result: z.array(terminalInfo).max(maxTerminals) },
+  'terminal.open': { args: z.tuple([chatIdentity.extend({ copy: z.uuid(), size: terminalSize })]), result: terminalInfo },
+  'terminal.attach': { args: z.tuple([chatIdentity.extend({ id: z.uuid() })]), result: terminalScreen },
+  'terminal.input': { args: z.tuple([terminalInput]), result: done },
+  'terminal.resize': { args: z.tuple([z.strictObject({ id: z.uuid(), size: terminalSize })]), result: done },
+  'terminal.close': { args: z.tuple([z.strictObject({ id: z.uuid() })]), result: done },
+  /** S7-07: the browser built into the window. Its tabs live in the core, the window only shows the chosen one. */
+  'browser.state': { args: none, result: browserState },
+  'browser.open': { args: z.tuple([z.strictObject({ address: browserAddress })]), result: browserOpened },
+  'browser.navigate': { args: z.tuple([z.strictObject({ id: z.uuid(), address: browserAddress })]), result: browserOpened },
+  'browser.go': { args: z.tuple([z.strictObject({ id: z.uuid(), action: browserAction })]), result: done },
+  'browser.select': { args: z.tuple([z.strictObject({ id: z.uuid() })]), result: done },
+  'browser.close': { args: z.tuple([z.strictObject({ id: z.uuid() })]), result: done },
+  'browser.place': { args: z.tuple([browserPlace]), result: done },
+  'browser.logins': { args: none, result: z.array(browserLogin).max(maxBrowserLogins) },
+  /** Forgets one site's sign-in, or every site's when `site` is null. */
+  'browser.forget': { args: z.tuple([z.strictObject({ site: browserSite.nullable() })]), result: done },
   'chat.state': { args: byId, result: chatState },
   'chat.new': { args: none, result: done },
   'chat.cancel': { args: byId, result: done },
@@ -502,6 +538,9 @@ export const events = {
   'auth.changed': authStatus,
   'computerUse.changed': computerUseStatus,
   'chat.changed': chatState,
+  'terminal.output': terminalOutput,
+  'terminal.exit': z.strictObject({ id: z.uuid(), code: z.int().nullable() }),
+  'browser.changed': browserState,
   'config.changed': configReport,
   'settings.accessChanged': z.null(),
   'settings.notice': noticeKind,

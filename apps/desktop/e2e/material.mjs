@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
+import { openTab } from './support/navigate.mjs';
 
 test('Material surfaces use local assets, keep keyboard access and fit desktop breakpoints', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-material-'));
@@ -16,7 +17,7 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.getByRole('heading', { name: 'Входящие', level: 1 }).waitFor();
     const nav = page.getByRole('navigation', { name: 'Основная навигация' });
-    const menu = nav.getByRole('button');
+    const menu = nav.getByRole('button', { name: /меню/ });
     assert.equal(await menu.getAttribute('aria-expanded'), 'true');
     await menu.focus();
     await page.keyboard.press('Space');
@@ -68,10 +69,10 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
       schemes.push(theme.primary);
     }
     assert.notEqual(schemes[0], schemes[1]);
-    await nav.getByRole('link', { name: 'Браузер', exact: true }).click();
+    await openTab(page, 'Расширения', 'Подключения');
     const notice = page.locator('.connection-notice');
     await notice.waitFor();
-    assert.ok((await notice.boundingBox()).y > (await page.getByRole('heading', { name: 'Браузер', level: 1 }).boundingBox()).y);
+    assert.ok((await notice.boundingBox()).y > (await page.getByRole('heading', { name: 'Расширения', level: 1 }).boundingBox()).y);
     await nav.getByRole('link', { name: 'Память', exact: true }).click();
     const memory = page.getByRole('button', { name: 'Открыть папку' });
     await memory.waitFor();
@@ -80,28 +81,38 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
       return [style.gap, style.paddingRight];
     }), ['8px', '20px']);
     const destinations = {
-      'Настройки': '.preferences-groups', 'Обзор': '.queue-stats', 'Входящие': '.inbox',
-      'Процессы': '.engine-panel', 'Расписание': '.schedule-page', 'Браузер': '.connection-notice',
+      'Настройки': '.preferences-groups', 'Обзор': '.chat-shell', 'Входящие': '.inbox',
+      'Процессы': '.engine-panel', 'Процессы/Прогоны': '.queue-stats', 'Процессы/Расписание': '.schedule-page',
+      'Расширения/Подключения': '.connection-grid', 'Расширения/MCP-серверы': '.settings-policies',
       'Наблюдения': '.watch-toolbar', 'Активность': '.activity-days', 'Репозитории': '.preferences-form [role=switch]',
-      'Агенты': '.preference-roles', 'Память': '.preferences-form', 'Журналы': '.log-book',
-      'Подключения': '.connection-grid', 'Чат': '.chat-shell',
+      'Расширения': '.preference-roles', 'Память': '.preferences-form', 'Журналы': '.log-book',
     };
     for (const [width, height, theme] of [[1440, 960, 'Светлая'], [860, 600, 'Тёмная']]) {
       await page.setViewportSize({ width, height });
-      for (const [label, selector] of Object.entries(destinations)) {
+      for (const [place, selector] of Object.entries(destinations)) {
+        const [label, tab] = place.split('/');
         const link = nav.getByRole('link', { name: label, exact: true });
         await link.focus();
         await page.keyboard.press('Enter');
         await page.getByRole('heading', { name: label, level: 1, exact: true }).waitFor();
+        if (tab) {
+          const inner = page.getByRole('navigation', { name: 'Раздел «' + label + '»' }).getByRole('link', { name: tab, exact: true });
+          // The section opens on its first tab; until then the tabs of the previous page may still be there.
+          await page.getByRole('navigation', { name: 'Раздел «' + label + '»' }).getByRole('link').first().and(page.locator('[aria-current=page]')).waitFor();
+          await inner.focus();
+          await page.keyboard.press('Enter');
+          await inner.and(page.locator('[aria-current=page]')).waitFor();
+          assert.equal(await inner.evaluate(link => link === document.activeElement), true);
+        }
         await page.locator(selector).first().waitFor();
         if (label === 'Настройки') {
           await page.getByRole('button', { name: theme, exact: true }).click();
           await page.locator('html[data-theme=' + (theme === 'Светлая' ? 'light' : 'dark') + ']').waitFor();
         }
         if (label === 'Репозитории') await page.getByRole('link', { name: 'Задать вопрос в чате' }).waitFor();
-        if (label === 'Агенты') await page.getByRole('link', { name: 'Выбрать роль в схеме процесса' }).waitFor();
+        if (place === 'Расширения') await page.getByRole('link', { name: 'Выбрать роль в схеме процесса' }).waitFor();
         assert.equal(await link.getAttribute('aria-current'), 'page');
-        assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), label + ' at ' + width);
+        assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), place + ' at ' + width);
       }
     }
     await menu.click();

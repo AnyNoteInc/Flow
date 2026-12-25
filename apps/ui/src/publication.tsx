@@ -45,9 +45,9 @@ export function PublicationRequest({ record, report, dirty }: {
     {applied?.status === 'active' && <Button disabled={busy} onClick={() => void request('unpublish')}>Запросить снятие</Button>}
     {published && <Button variant="text" disabled={busy} onClick={() => void request('archive')}>Запросить архивацию</Button>}
     {error && <p role="alert">Карточка не создана. Проверьте текущую версию и отчёт.
-      {record.id === dailyMailId && <> Проверьте также <a href="#/connections">вход в ChatGPT</a> и{' '}
+      {record.id === dailyMailId && <> Проверьте также <a href="#/extensions/connections">вход в ChatGPT</a> и{' '}
         {draft && isExchangeMail(draft.graph)
-          ? <a href="#/connections">настройки сервера okno</a>
+          ? <a href="#/extensions/mcp">настройки сервера okno</a>
           : <a href="#/settings?group=computerUse">разрешение на Computer Use</a>}.</>}</p>}
   </section>
 }

@@ -66,7 +66,6 @@ it('upgrades a stage two profile without assigning old rows or losing chat, run,
   }
   const previous = await open(old);
   const thread = randomUUID();
-  previous.chats.store(owner, thread, { kind: 'personal' }, [{ role: 'user', text: 'Срок проверки' }]);
   previous.permissions.set('analyst', 'workflow_get', 'deny');
   previous.setSettings('codex', { slots: 3 });
   const run = previous.runs.enqueue('digest', { source: 'manual', key: 'one', title: 'Сводка',
@@ -75,11 +74,14 @@ it('upgrades a stage two profile without assigning old rows or losing chat, run,
   store = undefined;
   const path = join(home, 'state/runtime.db');
   const state = new Database(path);
+  // The store of that time wrote no titles.
+  state.prepare("INSERT INTO threads(id,owner,mode,source,route,created_at,updated_at) VALUES(?,?,'replay','chat',?,0,0)").run(thread, owner, '{"kind":"personal"}');
+  state.prepare("INSERT INTO messages(id,thread_id,role,content,ts) VALUES(?,?,'user',?,0)").run(randomUUID(), thread, JSON.stringify({ role: 'user', text: 'Срок проверки' }));
   state.exec("INSERT INTO memory_index VALUES('legacy','unknown'); INSERT INTO memory_candidates VALUES('orphan','old','pending')");
   const audit = state.prepare('SELECT * FROM audit_log').all();
   state.close();
   const next = await open();
-  expect(next.chats.archive(owner, thread).messages[0]?.text).toBe('Срок проверки');
+  expect(next.chats.archive(owner, thread)).toMatchObject({ title: 'Срок проверки', pinned: false, archived: false, messages: [{ text: 'Срок проверки' }] });
   expect(next.runs.get(run.id)).toEqual(run);
   expect(next.permissions.policy('analyst', 'workflow_get')).toBe('deny');
   expect(next.getSettings('codex').slots).toBe(3);

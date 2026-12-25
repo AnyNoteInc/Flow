@@ -33,6 +33,7 @@ import SplineFillSvg from '@material-symbols/svg-400/rounded/account_tree-fill.s
 import RefreshCwSvg from '@material-symbols/svg-400/rounded/refresh.svg?raw'
 import SearchSvg from '@material-symbols/svg-400/rounded/search.svg?raw'
 import XSvg from '@material-symbols/svg-400/rounded/close.svg?raw'
+import ArrowDropDownSvg from '@material-symbols/svg-400/rounded/arrow_drop_down.svg?raw'
 import ArrowUpSvg from '@material-symbols/svg-400/rounded/arrow_upward.svg?raw'
 import BotSvg from '@material-symbols/svg-400/rounded/smart_toy.svg?raw'
 import CheckCircle2Svg from '@material-symbols/svg-400/rounded/check_circle.svg?raw'
@@ -62,6 +63,19 @@ import MenuSvg from '@material-symbols/svg-400/rounded/menu.svg?raw'
 import ScienceSvg from '@material-symbols/svg-400/rounded/science.svg?raw'
 import AccountSvg from '@material-symbols/svg-400/rounded/account_circle.svg?raw'
 import HubSvg from '@material-symbols/svg-400/rounded/hub.svg?raw'
+import PinSvg from '@material-symbols/svg-400/rounded/keep.svg?raw'
+import PinOffSvg from '@material-symbols/svg-400/rounded/keep_off.svg?raw'
+import PencilSvg from '@material-symbols/svg-400/rounded/edit.svg?raw'
+import ArchiveSvg from '@material-symbols/svg-400/rounded/archive.svg?raw'
+import UnarchiveSvg from '@material-symbols/svg-400/rounded/unarchive.svg?raw'
+import MoreVerticalSvg from '@material-symbols/svg-400/rounded/more_vert.svg?raw'
+import PanelCloseSvg from '@material-symbols/svg-400/rounded/left_panel_close.svg?raw'
+import RightPanelSvg from '@material-symbols/svg-400/rounded/right_panel_open.svg?raw'
+import TerminalAddSvg from '@material-symbols/svg-400/rounded/terminal_add.svg?raw'
+import ArrowBackSvg from '@material-symbols/svg-400/rounded/arrow_back.svg?raw'
+import ArrowForwardSvg from '@material-symbols/svg-400/rounded/arrow_forward.svg?raw'
+import AddSvg from '@material-symbols/svg-400/rounded/add.svg?raw'
+import PanelOpenSvg from '@material-symbols/svg-400/rounded/left_panel_open.svg?raw'
 
 type SymbolProps = ComponentProps<'svg'> & { size?: number; filled?: boolean }
 
@@ -101,6 +115,7 @@ export const Spline = symbol(SplineSvg, SplineFillSvg)
 export const RefreshCw = symbol(RefreshCwSvg)
 export const Search = symbol(SearchSvg)
 export const X = symbol(XSvg)
+export const ArrowDropDown = symbol(ArrowDropDownSvg)
 export const ArrowUp = symbol(ArrowUpSvg)
 export const Bot = symbol(BotSvg)
 export const CheckCircle2 = symbol(CheckCircle2Svg)
@@ -130,4 +145,17 @@ export const Menu = symbol(MenuSvg)
 export const Science = symbol(ScienceSvg)
 export const Account = symbol(AccountSvg)
 export const Hub = symbol(HubSvg)
+export const Pin = symbol(PinSvg)
+export const PinOff = symbol(PinOffSvg)
+export const Pencil = symbol(PencilSvg)
+export const Archive = symbol(ArchiveSvg)
+export const Unarchive = symbol(UnarchiveSvg)
+export const MoreVertical = symbol(MoreVerticalSvg)
+export const PanelClose = symbol(PanelCloseSvg)
+export const PanelOpen = symbol(PanelOpenSvg)
+export const RightPanel = symbol(RightPanelSvg)
+export const TerminalAdd = symbol(TerminalAddSvg)
+export const ArrowBack = symbol(ArrowBackSvg)
+export const ArrowForward = symbol(ArrowForwardSvg)
+export const Add = symbol(AddSvg)
 export { CheckCircle2 as CircleCheck, CircleAlert as AlertCircle }

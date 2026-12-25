@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Chip, Field } from '@flow/design-system'
+import { Button, Chip, Field, Option, Select } from '@flow/design-system'
 import { agentRoles, knownRunner, ownRunner, repositoryConfig, repositoryRunners, sealedNotice, type RepositoryConfig, type RepositoryRegistry, type RepositoryTarget } from '@flow/shared'
 import { Switch } from './profile-settings'
 import { roleNames } from './setting-groups'
@@ -77,20 +77,20 @@ function Registry({ generation }: { generation: number }) {
     {draft && item && target ? <div className="preference-note">
       <h3>{draft.expected ? 'Параметры проекта' : 'Новый репозиторий'}</h3>
       <fieldset className="repo-fields" disabled={busy}>
-        <label>{company ? 'Проект GitLab' : 'Учебный проект'}<select aria-label={company ? 'Проект GitLab' : 'Учебный проект'} className="flow-field" value={item.id} disabled={!!draft.expected}
-          onChange={event => edit({ ...draft, item: defaults(free.find(t => t.id === event.target.value)!) })}>
-          {(draft.expected ? [target] : free).map(t => <option key={t.id}>{t.id}</option>)}
-        </select></label>
+        <label>{company ? 'Проект GitLab' : 'Учебный проект'}<Select aria-label={company ? 'Проект GitLab' : 'Учебный проект'} className="flow-field" value={item.id} disabled={!!draft.expected}
+          onChange={next => edit({ ...draft, item: defaults(free.find(t => t.id === next)!) })}>
+          {(draft.expected ? [target] : free).map(t => <Option key={t.id}>{t.id}</Option>)}
+        </Select></label>
         {target.company ? <label>Ветка<Field aria-label="Ветка" value={item.defaultBranch} maxLength={80} onChange={e => patch({ defaultBranch: e.target.value })} /></label> :
-          <label>Ветка<select aria-label="Ветка" className="flow-field" value={item.defaultBranch} onChange={e => patch({ defaultBranch: e.target.value })}>
-          {target.branches.map(branch => <option key={branch}>{branch}</option>)}
-        </select></label>}
+          <label>Ветка<Select aria-label="Ветка" className="flow-field" value={item.defaultBranch} onChange={next => patch({ defaultBranch: next })}>
+          {target.branches.map(branch => <Option key={branch}>{branch}</Option>)}
+        </Select></label>}
         <label className="repo-wide">Адрес Git<Field value={item.remote} maxLength={256} readOnly={!!target.company} onChange={e => patch({ remote: e.target.value })} /></label>
-        <label className="repo-wide">Рабочая копия<select aria-label="Рабочая копия" className="flow-field" value={item.source}
-          onChange={e => patch({ source: e.target.value === 'local' ? 'local' : 'clone' })}>
-          <option value="clone">Клон в {registry.workspace}/repos/{item.id}</option>
-          {!target.company && <option value="local">Учебная копия {registry.workspace}/repos/source-{item.id}</option>}
-        </select></label>
+        <label className="repo-wide">Рабочая копия<Select aria-label="Рабочая копия" className="flow-field" value={item.source}
+          onChange={next => patch({ source: next === 'local' ? 'local' : 'clone' })}>
+          <Option value="clone">Клон в {registry.workspace}/repos/{item.id}</Option>
+          {!target.company && <Option value="local">Учебная копия {registry.workspace}/repos/source-{item.id}</Option>}
+        </Select></label>
         <label>Команда установки<Field value={item.setup} maxLength={160} onChange={e => patch({ setup: e.target.value })} /></label>
         <label>Команда тестов<Field value={item.test} maxLength={160} onChange={e => patch({ test: e.target.value })} /></label>
         {target.company && <>
@@ -117,12 +117,12 @@ function Registry({ generation }: { generation: number }) {
         onClick={() => patch({ workflows: toggle(item.workflows, id) })}>Убрать недоступный процесс · {id}</Button>)}
       <h4>Связи</h4><div className="repo-fields">
         {(Object.keys(linkTitles) as (keyof typeof linkTitles)[]).map(key =>
-          <label key={key}>{linkTitles[key]}<select aria-label={linkTitles[key]} className="flow-field" disabled={busy} value={item.links[key] ?? ''} onChange={e => {
+          <label key={key}>{linkTitles[key]}<Select aria-label={linkTitles[key]} className="flow-field" disabled={busy} value={item.links[key] ?? ''} onChange={next => {
             const links = { ...item.links }
-            if (e.target.value) links[key] = e.target.value
+            if (next) links[key] = next
             else delete links[key]
             patch({ links })
-          }}><option value="">Без связи</option>{choices(key).map(value => <option key={value}>{value}</option>)}</select></label>)}
+          }}><Option value="">Без связи</Option>{choices(key).map(value => <Option key={value}>{value}</Option>)}</Select></label>)}
       </div>
       <div className="preference-actions">
         <Button variant="primary" disabled={busy} onClick={() => void save(draft)}>Сохранить проект</Button>

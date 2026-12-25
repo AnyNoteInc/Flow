@@ -6,8 +6,9 @@ import { watchCheck, watchVerdict } from './watches.js';
 import { repositorySlot } from './repositories.ts';
 import { threadScope } from './codex-scope.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
-import { questionAnswer } from './conversations.js';
+import { contextUsage, questionAnswer, sessionModel } from './conversations.js';
 import { toolLease } from './tools.js';
+import { terminalSize } from './terminal.js';
 import { digest, workflowLinks, workflowTestTarget, plainInstruction, referenceName } from './workflows.js';
 import { computerPlugin } from './computer.js';
 import { credentialLiteral, decodeEscapes } from './sensitive.js';
@@ -141,6 +142,20 @@ export const computerMailInput = z.array(z.strictObject({
 const mailCheck = { id, ...screenKey, session: z.uuid(), nonce: z.uuid() };
 
 export const chatPurpose = z.enum(['design', 'watch', 'assistant', 'mcp', 'personal']);
+/**
+ * S7-06: a terminal of the person, started by a separate app-server with the user's rights. The core picks the folder,
+ * the shell and its environment; the host only passes them on. Its output goes back to the core, not to a thread.
+ */
+const terminal = z.uuid();
+const terminalBytes = z.base64().max(131_072);
+export const terminalStart = z.strictObject({
+  cwd: z.string().min(2).max(4096).startsWith('/').or(z.string().regex(/^[A-Za-z]:\\/).max(4096)),
+  command: z.array(z.string().min(1).max(4096)).min(1).max(4),
+  env: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), z.string().max(32_768))
+    .refine(env => Object.keys(env).length <= 48),
+  size: terminalSize,
+});
+export type TerminalStart = z.infer<typeof terminalStart>;
 export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('status') }),
   z.strictObject({ id, method: z.literal('computerCheck'), task: computerCheckTask }),
@@ -164,8 +179,15 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('question'), slot: repositorySlot.optional(), threadId: z.uuid(), session: z.uuid(), text: plainInstruction }),
   z.strictObject({ id, method: z.literal('send'), focus: workflowTestTarget.optional(), tools: z.literal(true).optional(),
     // S6-17.3e4: what a live chat with tools is for, and the names it may use there: connections, projects, repositories.
-    purpose: chatPurpose.optional(), facts: z.string().max(16_000).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional() }),
-  z.strictObject({ id, method: z.literal('memory'), threadId: id, enabled: z.boolean() }),
+    purpose: chatPurpose.optional(), facts: z.string().max(16_000).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional(),
+    // S7-03: the Codex thread a reopened session continues, and its last messages if that thread is gone.
+    resume: id.optional(), history: z.string().max(16_000).optional(),
+    // S7-04: the choice of the session. Codex would keep an earlier one, so it goes with every message.
+    choice: sessionModel.optional() }),
+  /** Deletes one Codex thread of a removed session (S7-03). */
+  z.strictObject({ id, method: z.literal('forget'), thread: id }),
+  /** `thread` is the Codex thread of a reopened session that the host has not loaded yet (S7-03). */
+  z.strictObject({ id, method: z.literal('memory'), threadId: id, enabled: z.boolean(), thread: id.optional() }),
   z.strictObject({ id, method: z.literal('memoryReset') }),
   // The second CODEX_HOME (state/codex-runs) holds process memory and its own sign-in (S6-14).
   z.strictObject({ id, method: z.literal('runsStatus') }),
@@ -177,6 +199,10 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('personalNotes'), session: z.uuid() }),
   z.strictObject({ id, method: z.literal('newThread'), threadId: id }),
   z.strictObject({ id, method: z.literal('cancel'), threadId: id }),
+  z.strictObject({ id, method: z.literal('terminalOpen'), terminal, start: terminalStart }),
+  z.strictObject({ id, method: z.literal('terminalWrite'), terminal, data: terminalBytes }),
+  z.strictObject({ id, method: z.literal('terminalResize'), terminal, size: terminalSize }),
+  z.strictObject({ id, method: z.literal('terminalClose'), terminal }),
   z.strictObject({ id, method: z.literal('shutdown') }),
 ]);
 
@@ -202,11 +228,16 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('answer'), id, links: workflowLinks.optional(), text: z.string().min(1).max(256_000) }),
   z.strictObject({ type: z.literal('computer'), id, plugin: computerPlugin }),
   z.strictObject({ type: z.literal('models'), id, models: codexModels }),
+  z.strictObject({ type: z.literal('usage'), id, context: contextUsage }),
   z.strictObject({ type: z.literal('personalNotes'), id, lines: z.array(memoryText).max(100) }),
+  /** The Codex thread behind a chat turn, so that the session can continue it later. */
+  z.strictObject({ type: z.literal('thread'), id, thread: id }),
   z.strictObject({ type: z.literal('ok'), id }),
   z.strictObject({ type: z.literal('fault'), id: id.optional(), links: workflowLinks.optional(),
     code: z.enum(['offline', 'failed', 'unauthorized', 'busy', 'interrupted', 'cancelUnconfirmed', 'timeout']) }),
   z.strictObject({ type: z.literal('restarted') }),
+  z.strictObject({ type: z.literal('terminalOutput'), terminal, data: z.base64().min(1).max(350_000) }),
+  z.strictObject({ type: z.literal('terminalExit'), terminal, code: z.int().nullable() }),
 ]);
 export type HostMessage = z.infer<typeof hostMessage>;
 export type HostRequest = z.infer<typeof hostRequest>;

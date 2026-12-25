@@ -7,6 +7,8 @@ import { graphFiles } from '@flow/config';
 import { dailyMailGraph } from '@flow/shared';
 import { companyPackage } from './support/company-package.mjs';
 import { launch, launchCompany } from './support/launch.mjs';
+import { openTab } from './support/navigate.mjs';
+import { choose } from './support/select.mjs';
 import { until } from './support/workflow.mjs';
 
 // The rehearsal account has no Computer Use plugin. The test only publishes a
@@ -57,7 +59,7 @@ test('Apple Mail rehearsal uses n8n without opening Mail and schedules only afte
       await link('Входящие').click();
       await button('Опубликовать').click();
       await page.getByText(/Решение принято/).waitFor();
-      await link('Расписание').click();
+      await openTab(page, 'Процессы', 'Расписание');
       await button('Пауза').waitFor();
       const [plan] = await schedules();
       assert.equal(plan.workflowId, graph.id);
@@ -77,7 +79,7 @@ test('Apple Mail rehearsal uses n8n without opening Mail and schedules only afte
       assert.deepEqual(graphFiles(home).read(graph.id).graph, dailyMailGraph('okno'));
       assert.deepEqual(graphFiles(home).read(graph.id, false).graph, graph);
       assert.equal(await button('На согласование').count(), 0);
-      await link('Расписание').click();
+      await openTab(page, 'Процессы', 'Расписание');
       await page.getByText(/В Apple Mail выберите/).waitFor();
       assert.deepEqual((await schedules())[0].version, plan.version);
       assert.equal((await schedules())[0].enabled, false);
@@ -113,7 +115,7 @@ test('a manually proposed mail summary is searchable in its workflow only after 
     try {
       let page = await openMemory();
       await page.getByRole('button', { name: 'Добавить заметку' }).click();
-      await page.getByLabel('Область заметки').selectOption('workflow');
+      await choose(page.getByLabel('Область заметки'), 'workflow');
       await page.getByLabel('Идентификатор').fill(scope);
       await page.getByLabel('Новая заметка').fill(note);
       await page.getByRole('button', { name: 'Предложить во «Входящие»' }).click();

@@ -161,7 +161,7 @@ function Sources({ data }: { data: CommData }) {
       <h3><MessagesSquare size={21}/>{data.live ? 'Каналы' : 'Учебные каналы'}</h3>
       {data.accounts.filter(a => a.purpose === 'personal').map(account => <ChannelControl compact live={data.live}
         key={account.connection} generation={data.generation!} account={account}/>)}
-      <a href="#/connections">Управлять подключениями</a>
+      <a href="#/extensions/connections">Управлять подключениями</a>
     </section>
   </aside>
 }

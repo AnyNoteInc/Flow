@@ -3,6 +3,7 @@ import { mkdtemp, realpath, rm, readFile, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stageFourProfiles, verifyRun } from './support/stage-four.mjs';
+import { openTab } from './support/navigate.mjs';
 
 stageFourProfiles('replay chat stays offline, preserves a thread across navigation and clears it on logout', { timeout: 60_000 }, async launchDesktop => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-chat-'));
@@ -11,12 +12,12 @@ stageFourProfiles('replay chat stays offline, preserves a thread across navigati
     desktop = await launchDesktop(home);
     const page = await desktop.firstWindow();
     page.setDefaultTimeout(8000);
-    await page.getByRole('link', { name: 'Чат', exact: true }).click();
-    await page.getByRole('button', { name: 'Проверка связи' }).click();
+    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+    await page.getByRole('button', { name: 'Проверка связи', exact: true }).click();
     await page.getByRole('button', { name: 'Отправить сообщение' }).click();
     await page.getByText('Связь с тестовым тредом установлена.').waitFor();
     await page.getByRole('link', { name: 'Входящие', exact: true }).click();
-    await page.getByRole('link', { name: 'Чат', exact: true }).click();
+    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
     await page.getByText('Связь с тестовым тредом установлена.').waitFor();
     await page.getByRole('textbox', { name: 'Сообщение', exact: true }).fill('Продолжить проверку');
     await page.keyboard.press('Enter');
@@ -26,7 +27,7 @@ stageFourProfiles('replay chat stays offline, preserves a thread across navigati
       await assert.rejects(page.evaluate(input => window.flow.chat.send(input), { threadId: 'main', generation, text }));
     }
     await assert.rejects(page.evaluate(() => window.flow.chat.state('other')));
-    await page.getByRole('link', { name: 'Подключения', exact: true }).click();
+    await openTab(page, 'Расширения', 'Подключения');
     await page.getByRole('button', { name: 'Выйти' }).click();
     await page.getByRole('button', { name: 'Подключить запись' }).waitFor();
     assert.deepEqual((await page.evaluate(() => window.flow.chat.state('main'))).messages, []);

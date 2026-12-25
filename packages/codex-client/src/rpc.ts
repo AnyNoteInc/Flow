@@ -3,13 +3,17 @@ import { notification, protocol, type Method, type Notification, type Params, ty
 
 export interface Transport {
   recordedNotes?: () => string[];
+  /** The app-server process, where there is one (S7-06). */
+  pid?: number;
   start(receive: (message: unknown) => void, closed: () => void): void;
   send(message: object): void;
   close(): Promise<void>;
 }
 
 export class CodexError extends Error {
-  constructor(readonly code: 'offline' | 'failed' | 'unauthorized' | 'busy' | 'interrupted' | 'cancelUnconfirmed' | 'timeout') {
+  /** `missing`: this thread cannot go on, because Codex no longer has it or it remembers what it must not. */
+  constructor(readonly code: 'offline' | 'failed' | 'unauthorized' | 'busy' | 'interrupted' | 'cancelUnconfirmed' | 'timeout',
+    readonly missing = false) {
     super(code);
   }
 }
@@ -19,6 +23,9 @@ const envelope = z.object({
   id: z.union([z.string(), z.number()]).optional(),
   method: z.string().optional(), result: z.unknown().optional(), error: z.unknown().optional(),
 });
+
+// Codex 0.179.0 answers this for a thread that is not on disk; the text itself never leaves this file.
+const absent = z.object({ message: z.string().startsWith('no rollout found') });
 
 export class RpcClient {
   private nextId = 0;
@@ -84,7 +91,7 @@ export class RpcClient {
       const request = this.pending.get(id);
       if (!request) return;
       this.pending.delete(id);
-      if (error !== undefined || result === undefined) request.fail(new CodexError('failed'));
+      if (error !== undefined || result === undefined) request.fail(new CodexError('failed', absent.safeParse(error).success));
       else request.complete(result);
     } else if (method) {
       const event = notification.safeParse(message);

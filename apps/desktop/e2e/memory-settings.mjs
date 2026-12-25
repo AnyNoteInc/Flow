@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 testProfiles('memory settings apply only to new proven diagnostics and survive a restart', { timeout: 125_000 }, async launch => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-rules-'));
@@ -37,8 +38,8 @@ testProfiles('memory settings apply only to new proven diagnostics and survive a
     assert.ok(await save.isDisabled());
     await budget.fill('0');
     await page.getByRole('switch', { name: 'Автопринятие · Процессы' }).click();
-    await page.getByLabel('День уборки').selectOption('4');
-    await page.getByLabel('Время уборки').selectOption('17');
+    await choose(page.getByLabel('День уборки'), '4');
+    await choose(page.getByLabel('Время уборки'), '17');
     await save.click();
     await page.getByText('Правила памяти сохранены').waitFor();
     const updated = await page.evaluate(s => window.flow.memory.settings(s), user);

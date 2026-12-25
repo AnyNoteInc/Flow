@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Card, Chip } from '@flow/design-system'
+import { Button, Card, Chip, Option, Select } from '@flow/design-system'
 import { dailyMailId, isExchangeMail, sameRevision, type ComputerUseStatus, type ScheduleView, type VersionedWorkflow, type WorkflowSummary } from '@flow/shared'
 import { CalendarDays, Clock } from './icons'
 import { defaultSchedule, showTime, TriggerForm } from './schedule-form'
@@ -112,9 +112,9 @@ export function Schedule() {
     <Card className="schedule-create">
       <header><CalendarDays size={24} /><h2>Способ запуска</h2>
         {items.length === 0 ? <a href="#/processes">Создать процесс</a> : !editing && <>
-          <select className="flow-field" aria-label="Процесс для расписания" value={id} onChange={e => pick(e.target.value)}>
-            {items.map(w => <option key={w.id} value={w.id}>{w.name} · {w.id}</option>)}
-          </select>
+          <Select className="flow-field" aria-label="Процесс для расписания" value={id} onChange={next => pick(next)}>
+            {items.map(w => <Option key={w.id} value={w.id}>{w.name} · {w.id}</Option>)}
+          </Select>
           <Button variant="primary" disabled={busy} onClick={() => void change('draft')}>Настроить расписание</Button>
         </>}
       </header>
@@ -140,7 +140,7 @@ export function Schedule() {
         <a href={workflowLink(current.workflowId)}>Открыть схему · Версия {current.version.revision}</a>
         <p>{triggerText(current.trigger)}</p>
         {unavailable && <p role="status">{computer.reason === 'serverDisabled' ? 'Codex сообщил, что сервер Computer Use выключен.' :
-          'Для сбора нужен доступный Computer Use на Mac.'} <a href="#/connections">Проверить подключение</a></p>}
+          'Для сбора нужен доступный Computer Use на Mac.'} <a href="#/extensions/connections">Проверить подключение</a></p>}
         {waiting && current.nextAt !== null && <p>Сбор за {showTime(new Date(current.nextAt).toISOString(), current.trigger.timeZone)} ещё не начался.
           После восстановления доступа «Поток» выполнит его один раз.</p>}
         {mail && !mailSource && <p role="status">Не удалось проверить источник почты для этой версии.</p>}

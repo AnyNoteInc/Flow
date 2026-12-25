@@ -11,10 +11,6 @@
 .queue-overview a, .queue-overview h2, .queue-state { display: inline-flex; align-items: center; gap: 6px; }
 .queue-overview a { text-decoration: none; font-weight: 500; }
 .queue-overview a:hover { text-decoration: underline; }
-.queue-overview select {
-  background-color: var(--surface); border: 1px solid var(--border-field); padding: 6px 10px;
-  border-radius: var(--radius-control); min-height: 40px; max-width: 100%;
-}
 .queue-overview small, .queue-meta { font: var(--label-medium); color: var(--muted); }
 .queue-overview p { color: var(--muted); }
 .queue-overview p[role=alert] { color: var(--error); }
@@ -32,7 +28,7 @@
 .queue-stats progress::-webkit-progress-value { background: var(--primary); border-radius: 8px; }
 .queue-board { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; padding: 20px; }
 .queue-board header h2 { margin-right: auto; }
-.queue-board header select { max-width: min(100%, 232px); }
+.queue-board header .flow-select { max-width: min(100%, 232px); }
 .queue-screen { color: var(--muted); gap: 7px; }
 .queue-screen span { margin-left: auto; font: var(--label-medium); }
 .queue-screen a { overflow-wrap: anywhere; }
@@ -63,7 +59,7 @@
 .queue-links a { min-height: 30px; gap: 4px; }
 .queue-control { padding-top: 6px; gap: 4px; border-top: 1px solid var(--border-light); }
 .queue-control label { display: flex; gap: 8px; align-items: center; justify-content: space-between; width: 100%; }
-.queue-control select { min-width: 66px; min-height: 36px; }
+.queue-control .flow-select { min-width: 66px; min-height: 36px; }
 .queue-control .flow-button { min-height: 34px; padding: 5px 8px; font: var(--label-medium); }
 .queue-control .flow-button[data-variant=text] { color: var(--secondary); }
 .queue-bottom { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(230px, 1fr); gap: 16px; align-items: start; }

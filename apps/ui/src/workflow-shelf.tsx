@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Card, Chip, Field } from '@flow/design-system'
+import { Button, Card, Chip, Field, Option, Select } from '@flow/design-system'
 import { communicationGraph, companySummaryGraph, dailyMailGraph, dailyMailId, isExchangeMail, type MessageArea, type MessageTrigger,summaryGraph, type WorkflowSummary } from '@flow/shared'
 import { ArrowRight, Science, Spline } from './icons'
 import { MailTemplate } from './mail-review'
@@ -79,13 +79,13 @@ export function WorkflowShelf({ live = false }: { live?: boolean }) {
       <summary>Уточнить срок · {live ? 'процесс от сообщения' : 'учебный процесс'}</summary>
       {live ? <p>Каждое новое сообщение из выбранного источника запускает процесс: Codex готовит вопрос, а вы решаете во
         «Входящих», отправить ли его. Сначала включите канал с ответами в <a href="#/settings?group=connectors">«Каналах связи»</a>.
-        Задание для Codex меняется в редакторе процесса. Уже загруженные сообщения процесс пропустит.</p> : <p>Для первого запуска откройте <a href="#/connections">подключения</a> и выберите «Подключить без загрузки».
+        Задание для Codex меняется в редакторе процесса. Уже загруженные сообщения процесс пропустит.</p> : <p>Для первого запуска откройте <a href="#/extensions/connections">подключения</a> и выберите «Подключить без загрузки».
         Проверьте и опубликуйте процесс, затем обновите канал во <a href="#/inbox/messages">«Входящих»</a>.
         Уже загруженные сообщения процесс пропустит.</p>}
       <div className="workflow-actions">
-        <label>Источник<select className="flow-field" value={channel} onChange={e=>choose(Number(e.target.value))}>
-          {areas.map(({trigger:area,title},i)=><option key={i} value={i}>{channelNames[area.source]} · {title ?? (area.scope==='stand'?'Стенд':area.scope==='meeting'?'Встреча':area.scope)}</option>)}
-        </select></label>
+        <label>Источник<Select className="flow-field" value={channel} onChange={next => choose(Number(next))}>
+          {areas.map(({trigger:area,title},i)=><Option key={i} value={i}>{channelNames[area.source]} · {title ?? (area.scope==='stand'?'Стенд':area.scope==='meeting'?'Встреча':area.scope)}</Option>)}
+        </Select></label>
         <label><input type="checkbox" checked={waiting} onChange={e=>setWaiting(e.target.checked)}/> Ждать ответа</label>
         {waiting && (live ? <label>Срок в часах<Field type="number" min={1} max={8760} value={seconds/3600||''}
           onChange={e=>setSeconds(Number(e.target.value)*3600)}/></label> :

@@ -16,7 +16,7 @@ test('recorded conversations use scoped MCP tools to draft, revise, test and app
     const link = name => page.getByRole('link', { name, exact: true });
     const report = link('Отчёт о проверке');
     const review = link('Решение во «Входящих»');
-    const chat = () => link('Чат').click();
+    const chat = () => link('Обзор').click();
     const ask = async prompt => {
       const count = (await page.evaluate(() => window.flow.chat.state('main'))).messages.length;
       await button(prompt).click();

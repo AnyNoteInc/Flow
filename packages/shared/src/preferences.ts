@@ -7,7 +7,10 @@ export type AgentRole = typeof agentRoles[number];
 export const modelPreset = z.enum(['default', 'fast', 'detailed']);
 /** A model as Codex names it in model/list. */
 export const codexModel = z.string().max(80).regex(/^[a-z][a-z0-9]*-[a-z0-9.-]+$/).refine(value => !credentialLiteral(value));
-export const codexModels = z.array(z.strictObject({ id: codexModel, name: z.string().min(1).max(80), isDefault: z.boolean() })).max(50);
+/** A reasoning effort as the model advertises it: Codex adds new ones with new models. */
+export const codexEffort = z.string().regex(/^[a-z]{1,20}$/);
+export const codexModels = z.array(z.strictObject({ id: codexModel, name: z.string().min(1).max(80), isDefault: z.boolean(),
+  efforts: z.array(codexEffort).max(12), effort: codexEffort.optional() })).max(50);
 export type CodexModels = z.infer<typeof codexModels>;
 /** What thread/start gets for a preset or a model: nothing for a preset, so that Codex takes its own default. */
 export const requestedModel = (model?: string) => model && !modelPreset.safeParse(model).success ? model : undefined;

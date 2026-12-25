@@ -11,7 +11,7 @@
   justify-content: space-between;
   flex-wrap: wrap;
 }
-.process-start { background: var(--md-sys-color-surface-container); gap: 16px; }
+.process-start { gap: 16px; }
 .process-start > div { flex: 1 1 260px; }
 .process-start p, .run-list p, .run-detail p {
   font: var(--body-medium);

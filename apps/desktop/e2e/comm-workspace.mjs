@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { readFile,writeFile,readdir } from 'node:fs/promises';
 import { testComm } from './support/comm.mjs';
 import { until } from './support/workflow.mjs';
+import { openTab } from './support/navigate.mjs';
 
 const channels = ['mattermost','mail','telegram'];
 const button = (page,name) => page.getByRole('button',{name,exact:true});
@@ -92,7 +93,7 @@ testComm('nine conversations add six decisions, two receipts and one refusal lea
     await button(page,'Отклонить').click();
     await page.getByText('Решение сохранено. Сообщение не отправлено.').waitFor();
     await counts(page,initial+3,3);
-    await link(page,'Обзор').click();
+    await openTab(page, 'Процессы', 'Прогоны');
     await link(page,'Ждут решения · '+(initial+3)).waitFor();
     assert.deepEqual(errors,[]);
     const reopened = await open();

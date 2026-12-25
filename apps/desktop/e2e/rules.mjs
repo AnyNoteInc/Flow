@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 test('a rule edited in Processes gates a recorded Sentry issue through Inbox', { timeout: 110_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-rules-'));
@@ -28,7 +29,7 @@ test('a rule edited in Processes gates a recorded Sentry issue through Inbox', {
     await button('Правила событий').click();
     await button('Изменить правило').click();
     await page.getByLabel('Приоритет от 0 до 9').fill('7');
-    await page.getByLabel('Перед запуском').selectOption('ask');
+    await choose(page.getByLabel('Перед запуском'), 'ask');
     await page.getByLabel('Игнорировать повторы, мин').fill('90');
     await button('Сохранить правило').click();
     await page.getByText('Правило сохранено.', { exact: false }).waitFor();

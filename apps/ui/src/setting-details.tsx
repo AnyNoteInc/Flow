@@ -64,18 +64,18 @@ export function GroupLinks({ group }: { group: SettingsGroup }) {
     case 'codex': return <a href="#/processes">Перейти к процессам</a>
     case 'agents': return <a href="#/processes">Выбрать роль в схеме процесса</a>
     case 'computerUse': return <><p>Для проверки доступно отдельное учебное окно. Рабочий стол исключён.</p>
-      <a href="#/browser">Проверить готовность и разрешения</a></>
+      <a href="#/extensions/connections">Проверить готовность и разрешения</a></>
     case 'repos': return <><p>Учебные копии хранятся в профиле «Потока». Удалённые серверы Git не подключены.</p>
-      <a href="#/chat">Задать вопрос в чате</a></>
+      <a href="#/overview">Задать вопрос в чате</a></>
     case 'workflows': return <><p>Условия запуска и правила поступления во «Входящие» задаются в процессах. Изменения расписания требуют одобрения.</p>
-      <div className="preference-actions"><a href="#/processes">Процессы и правила</a><a href="#/schedule">Расписание</a>
-        <a href="#/chat">Маршрут чата</a><a href="#/inbox">Входящие</a></div></>
+      <div className="preference-actions"><a href="#/processes">Процессы и правила</a><a href="#/processes/schedule">Расписание</a>
+        <a href="#/overview">Маршрут чата</a><a href="#/inbox">Входящие</a></div></>
     case 'mcp': return <p>Встроенных инструментов — {internalTool.options.length}. Все вызовы проходят через шлюз «Потока».</p>
     case 'permissions': return <><p>Публикация процесса, работа в чужом приложении и отправка сообщений требуют вашего решения.</p>
       <a href="#/inbox">Перейти во «Входящие»</a></>
     case 'data': return <a href="#/logs">Открыть журналы</a>
     case 'connectors': return <><p>Используются тестовые события Sentry, Jira и GitLab. Почта, Mattermost и Telegram запланированы на этап 4.</p>
-      <a href="#/connections">Открыть подключения</a></>
+      <a href="#/extensions/connections">Открыть подключения</a></>
     case 'watches': return <a href="#/watches">Открыть наблюдения</a>
     default: return null
   }

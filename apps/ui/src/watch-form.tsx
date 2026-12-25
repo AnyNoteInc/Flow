@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Field } from '@flow/design-system'
+import { Button, Field, Option, Select } from '@flow/design-system'
 import { messageWatch,type CommRow, type PollableConnection, standardLimits, sameRevision, typedReference, watchSource, type SourceExample, type WatchAction, type WatchCondition, type WatchInput, type WatchView } from '@flow/shared'
 import { X } from './icons'
 import { CompanyWatchFields, companyTarget, draftOf } from './company-watch-fields'
@@ -123,26 +123,26 @@ export function WatchForm({ item, message, generation, finish, connections }: {
       </> : connections ? <CompanyWatchFields connections={connections} draft={draft} locked={!!item}
         change={next => { setDraft(next); if (next.choice !== draft.choice) { semantic(false); select(''); match('') } }} /> : <>
       <label>Источник и объект
-        <select className="flow-field" value={scenario?.target ?? ''} disabled={!!item} onChange={e => {
-          choose(scenarios.find(s => s.target === e.target.value)); semantic(false); select(''); match('')
+        <Select className="flow-field" value={scenario?.target ?? ''} disabled={!!item} onChange={next => {
+          choose(scenarios.find(s => s.target === next)); semantic(false); select(''); match('')
         }}>
-          {!scenario && <option value="">Другой объект</option>}
+          {!scenario && <Option value="">Другой объект</Option>}
           {scenarios.filter((s, i) => scenarios.findIndex(item => item.target === s.target) === i).map(s =>
-            <option key={s.target} value={s.target}>{watchSources[s.sample.source]} · {s.target}</option>)}
-        </select>
+            <Option key={s.target} value={s.target}>{watchSources[s.sample.source]} · {s.target}</Option>)}
+        </Select>
       </label>
       <label>Условие
-        <select className="flow-field" value={scenario?.label ?? ''} onChange={e => {
-          choose(scenarios.find(s => s.label === e.target.value)); semantic(false); select(''); match('')
-        }}>{scenarios.filter(s => s.target === scenario?.target).map(s => <option key={s.label}>{s.label}</option>)}</select>
+        <Select className="flow-field" value={scenario?.label ?? ''} onChange={next => {
+          choose(scenarios.find(s => s.label === next)); semantic(false); select(''); match('')
+        }}>{scenarios.filter(s => s.target === scenario?.target).map(s => <Option key={s.label}>{s.label}</Option>)}</Select>
       </label>
       </>}
       {filters && <div className="watch-pair">
           {!message && connections && <label>Автор ответа<Field value={author} maxLength={80} placeholder="Любой автор" onChange={e => select(e.target.value)} /></label>}
-          {!message && !connections && <label>Автор ответа<select className="flow-field" value={author} onChange={e => select(e.target.value)}>
-            <option value="">Все, кроме меня</option><option value="ivan">Иван</option>
-            {author && author !== 'ivan' && <option value={author}>{author}</option>}
-          </select></label>}
+          {!message && !connections && <label>Автор ответа<Select className="flow-field" value={author} onChange={next => select(next)}>
+            <Option value="">Все, кроме меня</Option><Option value="ivan">Иван</Option>
+            {author && author !== 'ivan' && <Option value={author}>{author}</Option>}
+          </Select></label>}
           <label>Текст содержит<Field value={contains} maxLength={100} placeholder="Любой ответ" onChange={e => match(e.target.value)} /></label>
         </div>}
       {comment && <>
@@ -154,16 +154,16 @@ export function WatchForm({ item, message, generation, finish, connections }: {
           'Codex читает текст комментария отдельно, без памяти, инструментов и кода, и решает, подходит ли он.' :
           'Только после точного совпадения. В тестовом режиме используется запись без памяти.'}</small>
       </>}
-      <label>Действие при совпадении<select className="flow-field" value={kind}
-        onChange={e => setKind(e.target.value as WatchAction['kind'])}>
-        {Object.entries(actionLabels).filter(([key])=>key!=='escalate').map(([key, text]) => <option key={key} value={key}>{text}</option>)}
-      </select></label>
+      <label>Действие при совпадении<Select className="flow-field" value={kind}
+        onChange={next => setKind(next as WatchAction['kind'])}>
+        {Object.entries(actionLabels).filter(([key])=>key!=='escalate').map(([key, text]) => <Option key={key} value={key}>{text}</Option>)}
+      </Select></label>
       {kind === 'run' && <>
         <label>Согласованная версия
-          <select className="flow-field" value={target} onChange={e => change(e.target.value)} required>
-            <option value="">{targets.length ? 'Выберите процесс' : 'Нет доступных процессов'}</option>
-            {targets.map(s => <option key={s.id} value={s.id}>{s.id} · версия {s.version.revision}</option>)}
-          </select>
+          <Select className="flow-field" value={target} onChange={next => change(next)} required>
+            <Option value="">{targets.length ? 'Выберите процесс' : 'Нет доступных процессов'}</Option>
+            {targets.map(s => <Option key={s.id} value={s.id}>{s.id} · версия {s.version.revision}</Option>)}
+          </Select>
         </label>
         {item?.action.kind === 'run' && item.action.id === target && destination && !sameRevision(item.action.version, destination.version) &&
           <small>После сохранения будет выбрана новая версия процесса.</small>}
@@ -172,10 +172,10 @@ export function WatchForm({ item, message, generation, finish, connections }: {
       <div className="watch-pair">
         <label>Срок наблюдения<Field type="datetime-local" value={expires} required={!!item}
           min={localTime(new Date())} onChange={e => until(e.target.value)} /></label>
-        <label>Если срок истёк<select className="flow-field" value={expiry} onChange={e => onExpiry(e.target.value as WatchInput['onExpiry'])}>
-          <option value="notify">Уведомить</option><option value="draft">Создать черновик</option>
-          {message && <option value="escalate">Эскалация во «Входящих»</option>}
-        </select></label>
+        <label>Если срок истёк<Select className="flow-field" value={expiry} onChange={next => onExpiry(next as WatchInput['onExpiry'])}>
+          <Option value="notify">Уведомить</Option><Option value="draft">Создать черновик</Option>
+          {message && <Option value="escalate">Эскалация во «Входящих»</Option>}
+        </Select></label>
       </div>
       {!expires && <small>По умолчанию — {limits.days} дн.</small>}
       <label className="watch-toggle">Продолжить после срабатывания

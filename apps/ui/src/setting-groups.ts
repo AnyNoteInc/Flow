@@ -10,7 +10,7 @@ export const sections: Section[] = [
   { id: 'codex', title: 'Codex и модели', icon: Bot, source: 'flow.db · settings',
     terms: 'chatgpt api ключ вход ограниченный режим параллельно количество слотов n8n усилие рассуждения лимит роль' },
   { id: 'computerUse', title: 'Computer use', icon: Monitor, source: 'flow.db · permissions',
-    terms: 'экран запись браузер профиль разрешения доступ приложения плагин' },
+    terms: 'экран запись браузер профиль разрешения доступ приложения плагин сохранённые входы cookie сайты выйти' },
   { id: 'agents', title: 'Агенты и скиллы', icon: Sparkle, source: 'agents/ · skills/ · AGENTS.md',
     terms: 'роли разработчик аналитик ревьюер инструкции профили навыки skills' },
   { id: 'memory', title: 'Память', icon: Brain, source: 'flow.db · settings',

@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, realpath, readFile, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testProfiles } from './support/stage-three.mjs';
+import { choose } from './support/select.mjs';
+import { openTab } from './support/navigate.mjs';
 
 testProfiles('rejects edited templates, recovers the approved graph without a restart and preserves waiting decisions', {
   timeout: 125_000,
@@ -42,6 +44,7 @@ testProfiles('rejects edited templates, recovers the approved graph without a re
     });
     await writeFile(file, original);
     await page.locator('[data-template=active]').waitFor();
+    await openTab(page, 'Процессы', 'Прогоны');
     await page.locator('.run-list button').first().click();
     await page.getByRole('link', { name: 'Перейти во «Входящие»' }).waitFor();
     const [run] = await page.evaluate(() => window.flow.runs.list());
@@ -60,7 +63,7 @@ testProfiles('rejects edited templates, recovers the approved graph without a re
     assert.match(diff, /\+  "checkRepeatedSubmit": true/);
     assert.deepEqual(proof, { author: review[2].threadId, reviewer: review[3].threadId,
       digest: createHash('sha256').update(JSON.stringify([run.id, round, review[2].threadId, diff, tests])).digest('hex') });
-    await page.getByRole('link', { name: 'Все прогоны' }).click();
+    await page.getByRole('link', { name: 'Процессы', exact: true }).click();
     await writeFile(file, changed);
     await page.locator('[data-template=lastValid]').waitFor();
     assert.equal((await page.evaluate(() => window.flow.inbox.list({ status: 'pending' })))[0].digest, approval.digest);
@@ -69,12 +72,12 @@ testProfiles('rejects edited templates, recovers the approved graph without a re
     assert.equal((await page.evaluate(() => window.flow.runs.list())).length, 1);
     await page.getByRole('link', { name: 'Настройки', exact: true }).click();
     await page.getByRole('button', { name: 'Codex и модели' }).click();
-    await page.getByRole('combobox', { name: 'Число слотов' }).selectOption('2');
+    await choose(page.getByRole('combobox', { name: 'Число слотов' }), '2');
     await page.getByText('Сохранено на этом устройстве', { exact: true }).waitFor();
     assert.equal((await page.evaluate(() => window.flow.settings.get('codex'))).slots, 2);
     assert.equal((await page.evaluate(() => window.flow.engine.status())).slots, 2);
     await assert.rejects(page.evaluate(() => window.flow.settings.set('codex', { slots: 1000000 })), /INVALID_REQUEST/);
-    await page.getByRole('combobox', { name: 'Число слотов' }).selectOption('1');
+    await choose(page.getByRole('combobox', { name: 'Число слотов' }), '1');
     await page.getByText('Сохранено на этом устройстве', { exact: true }).waitFor();
     assert.equal((await page.evaluate(() => window.flow.engine.status())).slots, 1);
 

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
+import { openTab } from './support/navigate.mjs';
 
 // All responses below are synthetic. Replace IPC handlers only in this disposable
 // application process so delivery order can be controlled without a real account.
@@ -51,7 +52,7 @@ test('UI prefers fresh notifications, scopes errors to the matching request and 
       globalThis.switchFailure = () => { failList = false; };
     }, { computer: state.computer, run });
 
-    await go('Браузер');
+    await openTab(page, 'Расширения', 'Подключения');
     const refresh = page.getByRole('button', { name: 'Обновить статус' });
     await page.locator('.connection-notice').waitFor();
     for (const reply of [{ ok: false }, { ok: true, value: state.computer }]) {
@@ -64,7 +65,7 @@ test('UI prefers fresh notifications, scopes errors to the matching request and 
       assert.equal(await page.locator('.connection-notice').getAttribute('data-ready'), 'true');
       assert.equal(await page.locator('.computer-card [role=alert]').count(), 0);
     }
-    await go('Чат');
+    await go('Обзор');
     await page.getByText(/Не удалось открыть чат/).waitFor();
     await notify('chat.changed', { ...state.chat, busy: true });
     await page.getByRole('button', { name: 'Остановить' }).click();

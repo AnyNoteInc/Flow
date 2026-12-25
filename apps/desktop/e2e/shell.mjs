@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { launch as launchDesktop, secondInstance } from './support/launch.mjs';
+import { choose } from './support/select.mjs';
 
 test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-e2e-'));
@@ -74,9 +75,9 @@ test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }
     await assert.rejects(page.evaluate(() => window.flow.config.openFolder('/other')), /INVALID_REQUEST/);
     assert.equal(await desktop.evaluate(() => globalThis.openedPath), undefined);
     await page.keyboard.press('ControlOrMeta+k');
-    await page.getByRole('textbox', { name: 'Поиск по разделам' }).fill('Подключения');
+    await page.getByRole('textbox', { name: 'Поиск по разделам' }).fill('Расширения');
     await page.keyboard.press('Enter');
-    await page.getByText('AGENTS.md').waitFor();
+    await page.locator('section').filter({ hasText: 'Папка пользователя' }).getByText('AGENTS.md', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Открыть папку' }).click();
     await page.getByRole('button', { name: 'Открыть папку', disabled: false }).waitFor();
     const initial = await page.evaluate(() => window.flow.config.report());
@@ -84,7 +85,7 @@ test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }
     assert.deepEqual(initial.errors, []);
     assert.ok(initial.loaded.includes('AGENTS.md'));
     await writeFile(join(home, 'AGENTS.md'), '');
-    await page.getByText(/Используется последняя рабочая версия/).waitFor({ timeout: 10_000 });
+    await page.getByRole('paragraph').filter({ hasText: 'Используется последняя рабочая версия' }).waitFor({ timeout: 10_000 });
     const updated = await page.evaluate(() => window.flow.config.report());
     assert.equal(updated.errors[0].path, 'AGENTS.md');
     assert.ok(updated.loaded.includes('AGENTS.md'));
@@ -94,7 +95,7 @@ test('isolated renderer and typed IPC in a clean FLOW_HOME', { timeout: 60_000 }
     await page.getByText('Ядро «Потока» запущено').waitFor({ timeout: 5000 });
     await page.evaluate(() => window.flow.settings.set('data', { logLevel: 'debug' }));
     await page.getByText('Настройки сохранены').waitFor({ timeout: 5000 });
-    await page.getByLabel('Уровень события').selectOption('warn');
+    await choose(page.getByLabel('Уровень события'), 'warn');
     await page.getByText('Файлы настроек изменились').waitFor({ timeout: 5000 });
     await page.getByRole('searchbox', { name: 'Поиск по журналу' }).fill('config.changed');
     await page.getByText('core · config.changed').waitFor({ timeout: 5000 });

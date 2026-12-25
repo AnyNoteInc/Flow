@@ -135,7 +135,7 @@
 .message-example p { margin: 10px 0; color: var(--secondary); }
 .message-example .workflow-actions { gap:16px; }
 .message-example label { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
-.message-example select { width:auto; }
+.message-example .flow-select { width:auto; }
 
 .message-example a { color:var(--accent-text); text-decoration:underline; text-underline-offset:3px; }
 .message-example input[type=number] { width:112px; }

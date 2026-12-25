@@ -23,10 +23,11 @@ vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true }
 vi.mock('./computer', () => ({ monitorComputer: () => ({ handlers: {}, installing: () => false, close: vi.fn() }) }));
 
 type Rpc = { id?: number; method: string; params?: Record<string, unknown> };
+const reasoning = { supportedReasoningEfforts: ['low', 'medium', 'high'].map(reasoningEffort => ({ reasoningEffort, description: '' })), defaultReasoningEffort: 'medium' };
 const catalog = [
-  { id: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', hidden: false, isDefault: true },
-  { id: 'gpt-6.2-sol', displayName: 'GPT-6.2-Sol', hidden: false, isDefault: false },
-  { id: 'gpt-review', displayName: 'Internal', hidden: true, isDefault: false },
+  { id: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', hidden: false, isDefault: true, ...reasoning },
+  { id: 'gpt-6.2-sol', displayName: 'GPT-6.2-Sol', hidden: false, isDefault: false, ...reasoning },
+  { id: 'gpt-review', displayName: 'Internal', hidden: true, isDefault: false, ...reasoning },
 ];
 let sent: Rpc[], says: string, matches: boolean;
 function strictCodex(home: string): Transport {
@@ -145,7 +146,8 @@ it('fails the step when the account has no such model', async () => {
 
 it('lists the models of the account for the role settings, without the hidden ones', async () => {
   expect(await agent.handlers['settings.models']!()).toEqual([
-    { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', isDefault: true }, { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol', isDefault: false },
+    { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', isDefault: true, efforts: ['low', 'medium', 'high'], effort: 'medium' },
+    { id: 'gpt-6.2-sol', name: 'GPT-6.2-Sol', isDefault: false, efforts: ['low', 'medium', 'high'], effort: 'medium' },
   ]);
 });
 

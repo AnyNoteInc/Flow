@@ -17,6 +17,7 @@ import { manageMemory, type AgentCommand } from './agent-memory';
 import type { Handlers } from './gateway';
 import { loginUrl } from './oauth';
 import { processCodexMemory } from './process-codex-memory';
+import { createTerminals, terminalProfile, testTerminalProfile } from './terminals';
 import type { Vault } from './secrets';
 
 declare const CODEX_VERSION: string;
@@ -38,7 +39,14 @@ interface Options {
   publish: <E extends EventChannel>(channel: E, data: FlowEvents[E]) => void;
 }
 
-export function startAgent({ home, vault, logs, redactor, publish, config, readMemory, endpoint, tools, conversations, watchSession, noteMessage, audit }: Options) {
+export function startAgent({ home, vault, logs, redactor, publish: deliver, config, readMemory, endpoint, tools, conversations, watchSession, noteMessage, audit }: Options) {
+  // A session that leaves the chat takes its terminals along (S7-06).
+  const publish: Options['publish'] = (channel, data) => {
+    deliver(channel, data);
+    if (channel === 'chat.changed') late.terminals?.sync();
+  };
+  // Made below, once the chat routes exist; the chat may change before that.
+  const late: { terminals?: ReturnType<typeof createTerminals> } = {};
   const requested = process.env.FLOW_CODEX_MODE;
   const mode = QA_REPLAY ? 'replay' : !app.isPackaged && (requested === 'replay' || requested === 'smoke') ? requested : 'live';
   const smoke = mode === 'smoke';
@@ -69,16 +77,25 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   const chat: ChatState = { threadId: 'main', generation, busy: false, messages: [], memoryEnabled: false, memoryAvailable: false };
   const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
     fixtureOwner: mode === 'replay' ? () => currentOwner ?? '' : undefined,
-    renewed: () => { tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
+    thread: () => routes.thread(), remember: () => routes.remember(),
+    renewed: () => { personalMcp = false; tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   let questionThread: string | undefined;
+  // The host request of the current chat turn: only its thread belongs to the open session.
+  let chatTurn: string | undefined;
   let dispatchedQuestion: string | undefined;
   let personalMcp = false;
   const routes = chatRoutes(home, chat, smoke ? undefined : conversations,
     () => closing || changingAuth || !account.available ? undefined : currentOwner,
-    memory.startChat);
+    { begin: memory.startChat, containsSecret: text => redactor.containsSecret(text),
+      redact: text => redactor.text(text), ready: () => !closing && !changingAuth && account.available,
+      forget: async thread => (await invoke({ method: 'forget', thread }, 15_000)).type === 'ok',
+      failed: () => logs.log('warn', 'session.forget', 'Codex пока не удалил тред удалённой сессии', { source: 'codex-host' }),
+      external: () => personalMcp, switched: () => late.terminals?.sync() });
   memory.resetChat();
   const pending = new Map<string, Pending>();
+  const terminals = late.terminals = createTerminals({ invoke: (command, timeoutMs) => invoke(command, timeoutMs), copies: identity => routes.copies(identity),
+    chat: () => chat, publish, profile: () => mode === 'replay' ? testTerminalProfile(home) : terminalProfile() });
   const accepted = new Map<string, WorkflowTestTarget>();
   function acceptedDraft(thread: string, target: WorkflowTestTarget) {
     if (closing || !hostSession || smoke) return;
@@ -116,17 +133,21 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (changed || reset || (account.available && (!value.available || value.method !== account.method))) {
       tools?.clear();
       tools?.resetChats();
+      personalMcp = false;
       accepted.clear();
       chat.generation = ++generation;
       playback?.disconnected();
       questionThread = undefined;
+      chatTurn = undefined;
       routes.reset(value.available ? currentOwner : undefined);
       memory.resetChat();
     }
     if (!account.online && value.online) {
       logs.log('info', 'codex.ready', 'Соединение с сервером Codex установлено', { source: 'codex-host' });
     }
+    const ready = !account.available && value.available;
     account = value;
+    if (ready) routes.sweep();
     if (changed || reset) watchSession?.();
     publish('auth.changed', account);
   }
@@ -140,6 +161,10 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     if (!result.success) return;
     const message = result.data;
     if ('id' in message && message.id && !pending.has(message.id)) return;
+    if (message.type === 'terminalOutput' || message.type === 'terminalExit') {
+      if (!closing) terminals.receive(message);
+      return;
+    }
     if (closing) {
       if ((message.type === 'ok' || message.type === 'fault') && message.id) pending.get(message.id)?.(message);
       return;
@@ -177,6 +202,17 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
         }
         worker?.postMessage(hostRequest.parse({ id: message.id, method: 'grantTools', threadId: message.threadId, lease }));
       } catch { pending.get(message.id)?.({ type: 'fault', code: 'unauthorized' }); }
+      return;
+    }
+    if (message.type === 'thread') {
+      if (chatTurn === message.id) routes.attach(message.thread);
+      return;
+    }
+    if (message.type === 'usage') {
+      if (chatTurn === message.id && chat.busy) {
+        routes.measure(message.context);
+        publish('chat.changed', chat);
+      }
       return;
     }
     if (message.type === 'screenResumed') {
@@ -225,6 +261,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       child.off('message', receive);
       if (worker !== child) return;
       worker = undefined;
+      terminals.lost();
       disconnect();
       if (closing) return;
       logs.log('error', 'host.exit', 'Процесс Codex остановлен', { source: 'codex-host' });
@@ -233,12 +270,13 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
   }
 
   async function invoke(command: AgentCommand, timeoutMs = 35_000, onResume?: () => void, scope?: Scope,
-    mail?: { user: string; signal: AbortSignal; authorized: () => boolean }): Promise<HostMessage> {
+    mail?: { user: string; signal: AbortSignal; authorized: () => boolean }, begun?: (id: string) => void): Promise<HostMessage> {
     if (closing && command.method !== 'shutdown') return { type: 'fault', code: 'offline' };
     if (!closing) spawnHost();
     const child = worker;
     if (!child) return { type: 'fault', code: 'offline' };
     const id = randomUUID();
+    begun?.(id);
     const canBind = !!scope && !smoke && !!tools && !!endpoint && !!hostSession &&
       (command.method === 'send' || command.method === 'graphAgent');
     const raw = hostRequest.parse({ ...command, id, ...(canBind ? { tools: true, session: hostSession } : {}) });
@@ -296,6 +334,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
 
   function finish(reply: HostMessage, commit?: string) {
     chat.busy = false;
+    chatTurn = undefined;
     questionThread = undefined;
     if (reply.type === 'question' && chat.route?.kind === 'question' && routes.readable(chat.route, commit)) {
       chat.messages.push({ role: 'assistant', text: redactor.text(reply.answer.text, 2000), references: reply.answer.references, ...(commit && { commit }) });
@@ -307,6 +346,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
         chat.messages.push({ role: 'assistant', text: 'Запрос не завершён. Уже сохранённые результаты доступны по ссылкам.', links: reply.links });
       }
       chat.error = reply.type === 'fault' && reply.code !== 'busy' ? reply.code : 'failed';
+      if (chat.error === 'cancelUnconfirmed' || chat.error === 'timeout') routes.detach();
       logs.log('warn', 'turn.failed', 'Запрос Codex прерван', { source: 'codex-host', data: { reason: chat.error } });
     }
     chat.messages = chat.messages.slice(-100);
@@ -366,6 +406,12 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     const facts = conversations?.facts?.();
     return { purpose: kind, ...(facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) } as const;
   }
+  async function models() {
+    if (smoke) return [];
+    const reply = await invoke({ method: 'models' }, 15_000);
+    if (reply.type !== 'models') throw new Error('Models unavailable');
+    return reply.models;
+  }
   const handlers: Handlers = {
     'repos.ask': input => {
       ensureThread(input.threadId);
@@ -410,6 +456,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       })).response === 1,
       audit: action => audit?.(action) }),
     ...routes.handlers,
+    ...terminals.handlers,
     'auth.status': status,
     'auth.signIn': ({ method }) => changeAuth(async () => {
       if (account.available || account.pending) return account;
@@ -438,11 +485,19 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       memory.resetChat();
       return account;
     }),
-    'settings.models': async () => {
-      if (mode !== 'live') return [];
-      const reply = await invoke({ method: 'models' }, 15_000);
-      if (reply.type !== 'models') throw new Error('Models unavailable');
-      return reply.models;
+    'settings.models': models,
+    'chat.model': async ({ threadId, generation: expected, ...choice }) => {
+      ensureThread(threadId);
+      // An account without a saved history chooses too: the choice then lives until the next session.
+      const current = () => expected === generation && !closing && !changingAuth && !!hostSession && account.available;
+      const known = current() && (await models()).find(item => item.id === choice.model);
+      if (!known || (choice.effort && !known.efforts.includes(choice.effort))) throw new Error('Модель недоступна.');
+      if (!current()) throw new Error('Аккаунт изменился.');
+      // Codex would keep the effort of the earlier model, so the new one always comes with its own.
+      const effort = choice.effort ?? known.effort;
+      routes.choose({ model: known.id, ...(effort && { effort }) });
+      publish('chat.changed', chat);
+      return chat;
     },
     'chat.state': id => { ensureThread(id); accessChanged(); return chat; },
     'chat.send': ({ threadId, requestId, text, generation: expected }) => {
@@ -461,7 +516,8 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       if (!chat.messages.length) {
         rebuild();
         // Never add tools to an existing personal thread. A reviewed catalog
-        // may still lose permissions through the gateway on any turn.
+        // may still lose permissions through the gateway on any turn. A reopened
+        // session has messages, so it goes on without tools.
         personalMcp = mode === 'live' && chat.route?.kind === 'personal' && account.method === 'chatgpt' &&
           !!currentOwner && conversations?.personalMcp?.(currentOwner) === true;
       }
@@ -473,16 +529,21 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       noteMessage?.();
       chat.busy = true;
       delete chat.error;
+      const past = mode === 'live' ? routes.past : () => { const { resume } = routes.past(); return { resume }; };
       chat.messages = [...chat.messages.slice(-98), { role: 'user', text: safe }];
+      // The session is saved with the question already, so that a crash leaves it in the list with its thread.
+      try { if (!questionThread) routes.record(); }
+      catch (error) { chat.busy = false; chat.messages = chat.messages.slice(0, -1); throw error; }
       publish('chat.changed', chat);
       logs.log('info', 'turn.start', 'Сообщение передано Codex', { source: 'codex-host' });
       const started = generation;
       const settle = (reply: HostMessage) => { if (generation === started) finish(reply); };
       const action = questionThread ?
         invoke({ method: 'question', session: hostSession, threadId: questionThread, text: safe }) :
-        invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy, ...extra }, turnTime, undefined,
+        invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy, ...extra, ...past(), ...(chat.model && { choice: chat.model }) }, turnTime, undefined,
           personalMcp ? { role: 'chat', area: 'mcp' } : chat.route?.kind === 'design' ? { role: 'chat' } :
-          chat.route?.kind === 'watch' || chat.route?.kind === 'mcp' ? { role: 'chat', area: chat.route.kind } : undefined);
+          chat.route?.kind === 'watch' || chat.route?.kind === 'mcp' ? { role: 'chat', area: chat.route.kind } : undefined,
+          undefined, request => { chatTurn = request; });
       void action.then(settle,
         () => settle({ type: 'fault', code: 'offline' }));
       return null;
@@ -519,6 +580,8 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
     ++generation;
     computer.close();
     clearTimeout(scheduled);
+    routes.close();
+    terminals.close();
     disconnect();
     playback = undefined;
     const child = worker;
@@ -715,5 +778,7 @@ export function startAgent({ home, vault, logs, redactor, publish, config, readM
       },
     };
   };
+  // Text removed before the last exit goes now, without waiting for a sign-in.
+  routes.sweep();
   return { handlers, owner, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, computerCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

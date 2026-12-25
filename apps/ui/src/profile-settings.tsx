@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button } from '@flow/design-system'
+import { Button, Option, Select } from '@flow/design-system'
 import {
   agentRoles, defaultPresets, instructionPresets, requestedModel, shortcutDefaults, shortcutKeys,
   type AgentRole, type AuthStatus, type CodexModels, type FlowApi, type LoginItemState, type PreviewResult, type RequestArgs, type RolePreset,
@@ -50,28 +50,28 @@ export function GeneralSettings({ value, busy, change, system, api }: SettingPro
   }
   return <>
     <label className="preference-row"><span>Язык<small>Если перевода нет, используется русский.</small></span>
-      <select aria-label="Язык" value={value.language} disabled={busy}
-        onChange={e => void change('general', { language: e.target.value === 'system' ? 'system' : 'ru' })}>
-        <option value="ru">Русский</option><option value="system">Как в системе</option>
-      </select>
+      <Select aria-label="Язык" value={value.language} disabled={busy}
+        onChange={next => void change('general', { language: next === 'system' ? 'system' : 'ru' })}>
+        <Option value="ru">Русский</Option><Option value="system">Как в системе</Option>
+      </Select>
     </label>
     <label className="preference-row"><span>Боковое меню<small>На небольших экранах автоматический режим оставляет значки.</small></span>
-      <select aria-label="Боковое меню" value={value.layout} disabled={busy}
-        onChange={e => void change('general', { layout: e.target.value as SettingsValues['layout'] })}>
-        <option value="auto">Автоматически</option><option value="expanded">С подписями</option><option value="compact">Только значки</option>
-      </select>
+      <Select aria-label="Боковое меню" value={value.layout} disabled={busy}
+        onChange={next => void change('general', { layout: next as SettingsValues['layout'] })}>
+        <Option value="auto">Автоматически</Option><Option value="expanded">С подписями</Option><Option value="compact">Только значки</Option>
+      </Select>
     </label>
     <h3>Сочетания клавиш</h3>
     {(['jump', 'inbox'] as const).map(action => {
       const title = action === 'jump' ? 'Быстрый переход' : 'Открыть входящие'
       return <label className="preference-row" key={action}><span>{title}</span>
-        <select aria-label={title} disabled={busy} value={shortcuts[action]}
-          onChange={e => void change('general', { shortcuts: { ...shortcuts, [action]: e.target.value } })}>
+        <Select aria-label={title} disabled={busy} value={shortcuts[action]}
+          onChange={next => void change('general', { shortcuts: { ...shortcuts, [action]: next } })}>
           {shortcutKeys.map(key => {
             const taken = shortcuts[action === 'jump' ? 'inbox' : 'jump'] === key
-            return <option key={key} value={key} disabled={taken}>{modifier + key}{taken && ' · занято'}</option>
+            return <Option key={key} value={key} disabled={taken}>{modifier + key}{taken && ' · занято'}</Option>
           })}
-        </select>
+        </Select>
       </label>
     })}
     <h3>Уведомления и запуск</h3>
@@ -130,7 +130,7 @@ export function RoleSettings({ value, change, busy, system, account, instruction
         <small>{system?.simulated ? 'Тестовый профиль · Ответы берутся из записей.' :
           account?.available && account.method === 'chatgpt' ? 'Проверить разрешения можно в разделе Computer use.' :
             'Ограниченный режим · Управление компьютером недоступно.'}</small></span>
-      <a href="#/connections">Способ входа</a>
+      <a href="#/extensions/connections">Способ входа</a>
     </div>}
     <div className="preference-roles" role="group" aria-label="Роль">
       {agentRoles.map(item => <Button key={item} aria-pressed={item === role} variant={item === role ? 'tonal' : 'text'}
@@ -139,10 +139,10 @@ export function RoleSettings({ value, change, busy, system, account, instruction
     {(Object.keys(labels) as (keyof RolePreset)[]).filter(key => instructions ? key === 'instruction' : key !== 'instruction')
       .map(key => <label className="preference-row" key={key}>
         <span>{labels[key]}</span>
-        <select aria-label={labels[key]} disabled={busy || !system} value={live && key === 'model' ? requestedModel(selected.model) ?? 'default' : selected[key]}
-          onChange={e => save(key, e.target.value)}>
-          {(live && key === 'model' ? liveModels(models, selected.model) : Object.entries(choice[key])).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </select>
+        <Select aria-label={labels[key]} disabled={busy || !system} value={live && key === 'model' ? requestedModel(selected.model) ?? 'default' : selected[key]}
+          onChange={next => save(key, next)}>
+          {(live && key === 'model' ? liveModels(models, selected.model) : Object.entries(choice[key])).map(([id, label]) => <Option key={id} value={id}>{label}</Option>)}
+        </Select>
       </label>)}
     {instructions && <p className="preference-note">{instructionPresets[selected.instruction] || 'Берём инструкцию из шага процесса без дополнений.'}</p>}
     {live && !instructions && models?.length === 0 && <p role="alert">Codex не вернул список моделей. Пока доступна модель по умолчанию.</p>}

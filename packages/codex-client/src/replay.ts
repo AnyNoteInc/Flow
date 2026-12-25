@@ -26,6 +26,7 @@ export function recordTranscript(turns: z.input<typeof transcript>['turns'], san
   return transcript.parse({ turns: turns.map(({ input, answer }) => ({ input: sanitize(input), answer: sanitize(answer) })) });
 }
 
+const efforts = (...names: string[]) => names.map(reasoningEffort => ({ reasoningEffort, description: '' }));
 export type RecordedCalls = (thread: string, calls: McpCall[], signal: AbortSignal) => Promise<void>;
 export function replayTransport(home: string, version: string, fixture: unknown, tools?: RecordedCalls, identity?: {
   index: number; signedOut?: boolean; save?: (index: number, signedOut: boolean) => void;
@@ -41,6 +42,7 @@ export function replayTransport(home: string, version: string, fixture: unknown,
   }
   const preferences = recordedPreferences(() => account === 'chatgpt' ? identity?.index : undefined);
   let installed = false;
+  const spent = new Map<string, number>();
   const workflows = new Set<string>();
   const pending = new Map<string, NodeJS.Timeout[]>();
   const requests = new Map<string, AbortController>();
@@ -83,10 +85,15 @@ export function replayTransport(home: string, version: string, fixture: unknown,
         case 'mcpServerStatus/list': return respond({ data: installed ? [{
           name: 'computer-use', pluginId: 'computer-use@openai-bundled', runtimeStatus: 'connected', tools: { get_app_state: {} },
         }] : [] });
+        case 'model/list': return respond({ data: [
+          { id: 'replay-standard', displayName: 'Запись · обычная', hidden: false, isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: efforts('low', 'medium', 'high') },
+          { id: 'replay-deep', displayName: 'Запись · подробная', hidden: false, isDefault: false, defaultReasoningEffort: 'high', supportedReasoningEfforts: efforts('medium', 'high', 'xhigh') },
+        ] });
         case 'skills/list': return respond({ data: [{ skills: [] }] });
+        case 'thread/resume':
         case 'thread/start': {
-          const id = randomUUID();
-          preferences.start(id, params);
+          const id = method === 'thread/resume' ? String(params.threadId) : randomUUID();
+          preferences.start(id, method === 'thread/resume' ? { ...params, ephemeral: false } : params);
           if (params.developerInstructions) workflows.add(id);
           const { config } = z.looseObject({ config: z.looseObject({ default_permissions: z.string().optional(),
             permissions: z.record(z.string(), z.object({ filesystem: z.record(z.string(), z.union([z.string(), z.record(z.string(), z.string())])) })).optional() }).default({}) }).parse(params);
@@ -135,6 +142,9 @@ export function replayTransport(home: string, version: string, fixture: unknown,
                   ? recorded.withSkill.answer : recorded.withNote && context.some(note => note.text === recorded.withNote!.text)
                   ? recorded.withNote.answer : recorded.answer, recorded.memory) },
             } });
+            const totalTokens = (spent.get(threadId) ?? 8_200) + 1_300;
+            spent.set(threadId, totalTokens);
+            receive({ method: 'thread/tokenUsage/updated', params: { threadId, turnId, tokenUsage: { last: { totalTokens }, modelContextWindow: 200_000 } } });
             receive({ method: 'turn/completed', params: {
               threadId, turn: { id: turnId, status: success ? 'completed' : 'failed' },
             } });

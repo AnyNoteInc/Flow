@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Badge, Button, Card, Chip, Field } from '@flow/design-system'
+import { Badge, Button, Card, Chip, Field, Option, Select } from '@flow/design-system'
 import { runId, type IndexedMemory, type MemoryPage, type MemoryScope } from '@flow/shared'
 import { memoryFeedback, Remember, scopeLabel } from './memory-review'
 import { useOwnerGeneration } from './owner'
@@ -101,8 +101,8 @@ function NewNote({ generation, notify }: { generation: number; notify: (value: s
     finally { wait(false) }
   }
   return <div className="note-fields">
-    <label>Область заметки<select value={kind} onChange={event => area(event.target.value as Area)}>
-      {Object.entries(names).map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+    <label>Область заметки<Select value={kind} onChange={next => area(next as Area)}>
+      {Object.entries(names).map(([id, name]) => <Option key={id} value={id}>{name}</Option>)}</Select></label>
     {keyed && <label>Идентификатор<Field maxLength={40} placeholder={kind === 'agent' ? 'developer' :
       kind === 'workflow' ? 'sentry-fix' : 'billing-api'} value={key} onChange={event => name(event.target.value)} /></label>}
     <label>Новая заметка<textarea maxLength={1200} rows={3} placeholder="Что пригодится в следующем прогоне?"

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import test from 'node:test';
 import { launch as launchDesktop } from './support/launch.mjs';
+import { choose } from './support/select.mjs';
 
 test('updates the isolated Codex profile, keeps memory per chat and guards reset', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-memory-'));
@@ -31,7 +32,7 @@ test('updates the isolated Codex profile, keeps memory per chat and guards reset
     assert.match(await profile(), /generate_memories = false/);
     await enabled.click();
     await page.locator('[aria-label="Память Codex"]:checked:enabled').waitFor();
-    await page.getByLabel('Запас лимита').selectOption('50');
+    await choose(page.getByLabel('Запас лимита'), '50');
     await page.getByText('Сохранено на этом устройстве').waitFor();
     const configured = await profile();
     assert.match(configured, /memories = true/);
@@ -47,11 +48,11 @@ test('updates the isolated Codex profile, keeps memory per chat and guards reset
     }
     assert.match(await readFile(skill, 'utf8'), /Test\./);
     assert.match(await readFile(join(codex, 'AGENTS.md'), 'utf8'), /Инструкции для проверки/);
-    await page.getByRole('link', { name: 'Чат', exact: true }).click();
+    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
     const toggle = page.getByRole('switch', { name: 'Память этого чата' });
     await page.locator('[aria-label="Память этого чата"]:enabled').waitFor();
     assert.equal(await toggle.isChecked(), true);
-    await page.getByRole('button', { name: 'Проверка связи' }).click();
+    await page.getByRole('button', { name: 'Проверка связи', exact: true }).click();
     await page.getByRole('button', { name: 'Отправить сообщение' }).click();
     await page.getByText('Связь с тестовым тредом установлена.').waitFor();
     await toggle.click();
@@ -61,8 +62,8 @@ test('updates the isolated Codex profile, keeps memory per chat and guards reset
     await desktop.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }); });
     await page.evaluate(() => window.flow.memory.codex.reset());
     assert.equal(await page.evaluate(async () => (await window.flow.chat.state('main')).messages.length), 2);
-    await page.getByRole('button', { name: 'Новый чат' }).click();
-    await page.getByRole('button', { name: 'Проверка связи' }).waitFor();
+    await page.getByRole('button', { name: 'Новая сессия' }).click();
+    await page.getByRole('button', { name: 'Проверка связи', exact: true }).waitFor();
     await page.locator('[aria-label="Память этого чата"]:enabled').waitFor();
     assert.equal(await toggle.isChecked(), true);
     await page.evaluate(() => window.flow.settings.set('memory', { memoryEnabled: false }));
@@ -91,13 +92,13 @@ test('a recorded preference crosses personal threads only, with a confirmed rese
     };
     const learn = () => ask('Показывай суммы в рублях', 'Буду показывать суммы в рублях.');
     const check = saved => ask('В какой валюте показать расходы?', saved ? 'В рублях, как мы договорились.' : 'Валюта пока не выбрана.');
-    const next = () => click('Новый чат');
+    const next = () => click('Новая сессия');
     const state = () => page.evaluate(() => window.flow.chat.state('main'));
     const history = () => page.evaluate(async () => {
       const { threadId, generation } = await window.flow.chat.state('main');
       return window.flow.chat.history({ threadId, generation });
     });
-    await page.getByRole('link', { name: 'Чат', exact: true }).click();
+    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
     await learn();
     await next();
     await check(true);

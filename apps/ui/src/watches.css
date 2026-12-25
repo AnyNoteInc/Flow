@@ -3,7 +3,7 @@
   display: flex; align-items: center; flex-wrap: wrap; gap: 12px;
 }
 .watch-toolbar, .watch-dialog header { justify-content: space-between; }
-.watch-toolbar select { font: var(--body-medium); min-width: 140px; }
+.watch-toolbar .flow-select { min-width: 140px; }
 .watch-blank { padding: 54px 22px; text-align: center; display: grid; justify-items: center; gap: 15px; }
 .watch-blank p { max-width: 460px; color: var(--secondary); line-height: 1.6; }
 .watch-blank > div, .watch-symbol { display: grid; place-items: center; color: var(--accent-text); background: var(--md-sys-color-primary-container); border-radius: 50%; }
@@ -44,7 +44,7 @@
   .watch-symbol { display: none; }
   .watch-row, .watch-pair { grid-template-columns: minmax(0,1fr); }
   .watch-actions { grid-column: 1; }
-  .watch-toolbar select { width: 100%; }
+  .watch-toolbar .flow-select { width: 100%; }
 }
 
 .watch-dialog { padding-bottom: 0; }

@@ -9,8 +9,8 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { createRedactor } from '@flow/logging';
-import { CodexError, CodexSession, memoryLabel, replayTransport, type Account, type RecordedCalls, type Transport } from '@flow/codex-client';
-import { plainText, requestedModel, withoutCode, type ProcessMemoryAccount, type WatchCheck, type ThreadScope } from '@flow/shared';
+import { CodexError, CodexSession, createTerminals, memoryLabel, replayTransport, type Account, type RecordedCalls, type Transport } from '@flow/codex-client';
+import { plainText, requestedModel, withoutCode, type ContextUsage, type ProcessMemoryAccount, type WatchCheck, type ThreadScope } from '@flow/shared';
 import { computerCheckAnswer, type ComputerCheckTask, type ComputerMailTask } from '@flow/shared';
 import { reviewPayload, hostMessage, hostRequest, smokePrompt, workflowAnswer, graphAgentAnswer, type GraphAgentTask, type ToolLease, type WorkflowTestTarget, type ComputerPluginName, type HostMessage, type HostRequest, type WorkflowTask } from '@flow/shared';
 
@@ -36,6 +36,8 @@ export interface HostOptions {
   prepareComputer?: () => Promise<ComputerPluginName>;
   post: (message: HostMessage) => void;
   restartDelay?: number;
+  /** S7-06: a separate app-server for the person's terminals, without a thread or the gateway token. */
+  terminal?: () => Transport;
 }
 
 // S6-17.5: a live triage of one message. The answer has fixed fields; the core still checks them.
@@ -74,6 +76,10 @@ export function createHost(options: HostOptions) {
   let changingPlugin = false;
   let changingAuth: Promise<void> | undefined;
   const send = (message: HostMessage) => options.post(hostMessage.parse(message));
+  const terminals = options.terminal && createTerminals(options.terminal, {
+    output: (terminal, data) => send({ type: 'terminalOutput', terminal, data }),
+    exit: (terminal, code) => send({ type: 'terminalExit', terminal, code }),
+  });
 
   const bindings = new Map<string, (lease?: ToolLease) => void>();
   const grants = new Map<string, ToolLease>();
@@ -676,6 +682,11 @@ export function createHost(options: HostOptions) {
     leaseThreads.clear();
     return Promise.all([...toolChats.keys()].map(dropToolChat));
   }
+  // S7-03: a reopened session continues its Codex thread, and the core learns which one it was.
+  function past(id: string, request: Extract<HostRequest, { method: 'send' }>) {
+    return { resume: request.resume, history: request.history, choice: request.choice,
+      opened: (thread: string) => send({ type: 'thread', id, thread }), usage: (context: ContextUsage) => send({ type: 'usage', id, context }) };
+  }
   async function toolTurn(id: string, request: Extract<HostRequest, { method: 'send' }>) {
     const local = request.threadId;
     if (!options.live || !request.purpose || toolChats.get(local)?.busy) throw new CodexError(toolChats.has(local) ? 'busy' : 'unauthorized');
@@ -714,9 +725,13 @@ export function createHost(options: HostOptions) {
       chat.revision = verified.revision;
       chat.used = Date.now();
       const target = request.focus ?? grant.accepted;
-      const answer = personal && request.memory ? await chat.client.sendPersonal(local, request.text, request.memory, verified.check) :
+      const turn = past(id, request);
+      // A new process may bring a wider catalog, and resuming with memory on could undo the exclusion of a thread
+      // that read external data. So a personal chat with tools starts an empty thread instead of the earlier one.
+      const answer = personal && request.memory ? await chat.client.sendPersonal(local, request.text, request.memory, verified.check,
+        { ...turn, resume: undefined, history: undefined }) :
         await chat.client.send(local, (target ? 'Текущий процесс (данные) ' + JSON.stringify(target) + '\n\n' : '') + request.text,
-          undefined, undefined, async () => verified.check());
+          undefined, undefined, async () => verified.check(), turn);
       verified.check();
       return answer;
     } catch (error) {
@@ -739,6 +754,7 @@ export function createHost(options: HostOptions) {
     targets.clear();
     turns.clear();
     clearTimeout(retry);
+    await terminals?.shutdown();
     await screen?.close();
     await Promise.allSettled([...workflows.values()].map(client => client.close()));
     workflows.clear();
@@ -765,6 +781,15 @@ export function createHost(options: HostOptions) {
       }
       if (request.method === 'shutdown') {
         await close();
+        return send({ id, type: 'ok' });
+      }
+      if (request.method === 'terminalOpen' || request.method === 'terminalWrite' || request.method === 'terminalResize' ||
+          request.method === 'terminalClose') {
+        if (!terminals || closing) throw new CodexError('offline');
+        if (request.method === 'terminalOpen') await terminals.open(request.terminal, request.start);
+        if (request.method === 'terminalWrite') await terminals.write(request.terminal, request.data);
+        if (request.method === 'terminalResize') await terminals.resize(request.terminal, request.size);
+        if (request.method === 'terminalClose') await terminals.close(request.terminal);
         return send({ id, type: 'ok' });
       }
       if (request.method === 'screenPlay' || request.method === 'screenEnd' || request.method === 'screenInterrupt') {
@@ -916,7 +941,7 @@ export function createHost(options: HostOptions) {
               turn.target = request.focus ?? grant.accepted ?? targets.get(thread);
               turns.set(thread, turn);
             } : undefined;
-            const text = await client.send(request.threadId, request.text, request.memory, undefined, bind);
+            const text = await client.send(request.threadId, request.text, request.memory, undefined, bind, past(id, request));
             if (request.session !== client.accountRevision) throw new CodexError('unauthorized');
             const message = turn.observation ? 'Запрос на изменение наблюдения ждёт вашего решения во «Входящих».' : turn.started ? 'Передал запрос в очередь. Состояние доступно в прогоне.' : turn.proposal ? 'Отправил предложение правки во «Входящие». Проверить граф можно после вашего решения.' : text;
             return send({ id, type: 'answer', text: message, ...(turn.links.length && { links: turn.links }) });
@@ -939,11 +964,11 @@ export function createHost(options: HostOptions) {
           const chat = toolChats.get(request.threadId);
           if (chat && (!chat.personal || chat.busy || chat.session !== client.accountRevision || chat.revision !== chat.client.accountRevision))
             throw new CodexError('unauthorized');
-          await (chat?.client ?? client).setMemory(request.threadId, request.enabled);
+          await (chat?.client ?? client).setMemory(request.threadId, request.enabled, request.thread);
           return send({ id, type: 'ok' });
         }
         case 'models':
-          if (!options.live || options.workflowFixture || options.smoke) throw new CodexError('unauthorized');
+          if (!options.live && !options.workflowFixture || options.smoke) throw new CodexError('unauthorized');
           return send({ type: 'models', id, models: await client.models() });
         case 'personalNotes':
           if (!options.workflowFixture) throw new CodexError('unauthorized');
@@ -959,6 +984,9 @@ export function createHost(options: HostOptions) {
           await dropToolChat(request.threadId);
           leaseThreads.delete(request.threadId);
           await client.release(request.threadId);
+          return send({ id, type: 'ok' });
+        case 'forget':
+          await client.forget(request.thread);
           return send({ id, type: 'ok' });
         case 'cancel':
           if (!await client.cancel(request.threadId)) throw new CodexError('cancelUnconfirmed');

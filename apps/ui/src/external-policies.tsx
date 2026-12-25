@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Chip } from '@flow/design-system'
+import { Button, Chip, Option, Select } from '@flow/design-system'
 import { toolPolicy, toolRole, type ExternalPermission, type EditExternalPermission, type ToolMatrix, type ToolRole } from '@flow/shared'
 import { serverRoles } from './setting-groups'
 import { useOwnerGeneration } from './owner'
@@ -60,27 +60,27 @@ function ToolPermissions({ generation }: { generation: number }) {
   return <section aria-label="Права внешних серверов" className="repository-list settings-policies">
     <h3>Внешние инструменты</h3>
     <p className="preference-caption">Настройка адреса или команды действует для всех ролей. Запрет всегда имеет приоритет.
-      Для нового доступа откройте новый чат. Комментарии требуют решения во «Входящих».</p>
+      Для нового доступа начните новую сессию. Комментарии требуют решения во «Входящих».</p>
     {domains.map(item => <label key={item.domain} className="preference-row">
       <span><code>{item.domain}</code><small>Все роли · только учебный сервер</small></span>
-      <select aria-label={'Узел ' + item.domain} value={item.domainPolicy} disabled={busy}
-        onChange={e => void change(item, { kind: 'domain', policy: toolPolicy.parse(e.target.value) })}>
-        {toolPolicy.options.map(rule => <option key={rule} value={rule}>{labels[rule]}</option>)}
-      </select>
+      <Select aria-label={'Узел ' + item.domain} value={item.domainPolicy} disabled={busy}
+        onChange={next => void change(item, { kind: 'domain', policy: toolPolicy.parse(next) })}>
+        {toolPolicy.options.map(rule => <Option key={rule} value={rule}>{labels[rule]}</Option>)}
+      </Select>
     </label>)}
     <div className="preference-actions">
-      <select value={role} aria-label="Роль на внешнем сервере" onChange={e => select(toolRole.parse(e.target.value))}>
-        {toolRole.options.map(key => <option value={key} key={key}>{serverRoles[key]}</option>)}
-      </select>
+      <Select value={role} aria-label="Роль на внешнем сервере" onChange={next => select(toolRole.parse(next))}>
+        {toolRole.options.map(key => <Option value={key} key={key}>{serverRoles[key]}</Option>)}
+      </Select>
     </div>
     {rows.map(item => <label key={item.path + item.name} className="preference-row">
       <span><code>{item.name}</code><small>{item.path} · Версия {item.revision}</small>
         <Chip>{result[item.effective]}</Chip></span>
-      <select aria-label={item.name} disabled={busy || role === 'assistant'} value={item.selected}
-        onChange={e => void change(item, { kind: 'policy', policy: toolPolicy.parse(e.target.value) })}>
+      <Select aria-label={item.name} disabled={busy || role === 'assistant'} value={item.selected}
+        onChange={next => void change(item, { kind: 'policy', policy: toolPolicy.parse(next) })}>
         {toolPolicy.options.filter(rule => rule !== 'allow' || !item.requiresReview)
-          .map(rule => <option key={rule} value={rule}>{labels[rule]}</option>)}
-      </select>
+          .map(rule => <Option key={rule} value={rule}>{labels[rule]}</Option>)}
+      </Select>
     </label>)}
     {!rows.length && <p>Роль не указана в подтверждённых версиях серверов.</p>}
     {error && <p role="alert">Изменения не сохранены. Проверьте текущие права и версию файла.</p>}

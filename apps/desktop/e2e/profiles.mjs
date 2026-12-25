@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 testProfiles('profiles detect conflicts, recover checked instructions and require review of nested skill changes',
   { timeout: 95_000 }, async launch => {
@@ -24,8 +25,8 @@ testProfiles('profiles detect conflicts, recover checked instructions and requir
       const select = page.getByRole('combobox', { name: 'Профиль или скилл' });
       const markdown = page.getByRole('textbox', { name: 'Текст Markdown' });
       const profile = page.getByRole('article', { name: 'Профиль reviewer' });
-      await page.evaluate(() => { location.hash = '#/agents'; });
-      await select.selectOption('profile/reviewer');
+      await page.evaluate(() => { location.hash = '#/extensions'; });
+      await choose(select, 'profile/reviewer');
       await profile.getByText('Встроен', { exact: true }).waitFor();
       await button('Создать свою копию').click();
       await markdown.fill(text);
@@ -85,7 +86,7 @@ testProfiles('profiles detect conflicts, recover checked instructions and requir
       await skill.getByText('Нужно подтверждение').waitFor();
       await page.getByRole('link', { name: 'Настройки', exact: true }).click();
       await button('Агенты и скиллы').click();
-      await select.selectOption('skill/checklist');
+      await choose(select, 'skill/checklist');
       await button('Отклонить версию').click();
       await skill.getByText('Отключён').waitFor();
       assert.equal((await rows()).find(row => row.name === 'checklist').status, 'revoked');

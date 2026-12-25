@@ -5,11 +5,7 @@
 .log-book p { color: var(--muted); padding: 16px 0; }
 .log-title h3 { font: var(--title-medium); margin: 0; }
 .log-filters > input { min-width: 0; flex: 1 1 164px; }
-.log-filters select {
-  min-height: 44px; border: 1px solid var(--border-field); border-radius: var(--radius-control);
-  background: var(--surface); color: var(--text); padding: 8px 12px; font: inherit;
-  max-width: 100%; flex: 1 1 160px; min-width: 0;
-}
+.log-filters .flow-select { min-height: 44px; flex: 1 1 160px; }
 .log-filters label { min-width: 0; position: relative; display: flex; align-items: center; flex: 2 1 220px; }
 .log-filters label svg { position: absolute; left: 14px; color: var(--muted); }
 .log-filters label input { min-width: 0; padding-left: 40px; width: 100%; }

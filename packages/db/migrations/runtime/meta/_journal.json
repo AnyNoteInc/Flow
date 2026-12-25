@@ -37,6 +37,8 @@
     { "idx": 32, "version": "6", "when": 1797598400000, "tag": "0032_comm_waits", "breakpoints": true },
     { "idx": 33, "version": "6", "when": 1797598500000, "tag": "0033_comm_activity", "breakpoints": true },
     { "idx": 34, "version": "6", "when": 1797598600000, "tag": "0034_team_cards", "breakpoints": true },
-    { "idx": 35, "version": "6", "when": 1797598700000, "tag": "0035_issue_comments", "breakpoints": true }
+    { "idx": 35, "version": "6", "when": 1797598700000, "tag": "0035_issue_comments", "breakpoints": true },
+    { "idx": 36, "version": "6", "when": 1797598800000, "tag": "0036_chat_sessions", "breakpoints": true },
+    { "idx": 37, "version": "6", "when": 1797598900000, "tag": "0037_chat_model", "breakpoints": true }
   ]
 }

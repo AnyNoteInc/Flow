@@ -14,6 +14,8 @@ export interface ServerOptions {
   lease?: { grantToken: string; threadId: string; session: string };
   disablePlugins?: boolean;
   credentials?: 'keyring' | 'ephemeral';
+  /** S7-06: a server for terminals only: no sign-in, memory or MCP servers of the chat profile. */
+  bare?: boolean;
 }
 
 export function stdioTransport(options: ServerOptions): Transport {
@@ -52,6 +54,7 @@ export function stdioTransport(options: ServerOptions): Transport {
   env.NO_PROXY = env.no_proxy = bypass;
   const args = ['app-server', '--stdio', '--strict-config'];
   if (options.disablePlugins) args.push('-c', 'features.plugins=false', '-c', 'features.computer_use=false');
+  if (options.bare) args.push('-c', 'cli_auth_credentials_store="ephemeral"', '-c', 'features.memories=false', '-c', 'mcp_servers={}');
   const child = spawn(binary, args, {
     cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
   });
@@ -63,6 +66,7 @@ export function stdioTransport(options: ServerOptions): Transport {
   });
 
   return {
+    pid: child.pid,
     start(receive, closed) {
       child.once('error', closed);
       child.once('close', closed);

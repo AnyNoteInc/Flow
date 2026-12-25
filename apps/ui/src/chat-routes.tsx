@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Chip } from '@flow/design-system'
-import type { RepositoryRegistry, ChatRoute, ChatRouteOption, ChatMessage, Citation, Conversation, HistoryItem, RunDetail, SourceExcerpt } from '@flow/shared'
+import { Button, Chip, Option, OptionGroup, Select } from '@flow/design-system'
+import type { RepositoryRegistry, ChatRoute, ChatRouteOption, ChatMessage, Citation, RunDetail, SourceExcerpt } from '@flow/shared'
 import { WorkflowLinks } from './workflow-links'
 import { names, states } from './run-labels'
 
@@ -10,10 +10,13 @@ const liveKinds = new Set<string>(['personal', 'mcp', 'design', 'watch'])
 function routeId(route: ChatRoute) {
   return route.kind === 'process' ? [route.id, route.version.revision, route.version.digest].join(':') : route.kind
 }
-function label(route: ChatRoute) {
+export function routeLabel(route: ChatRoute) {
   if (route.kind === 'question' && route.project) return 'Код · ' + route.project.id + ' · версия ' + route.project.revision
   return route.kind === 'process' ? route.id + ' · версия ' + route.version.revision : choices[route.kind]
 }
+/** The kinds of chat to choose from. Training routes need recordings, and MCP needs the live profile. */
+export const offered = (live: boolean) => Object.entries(choices).filter(([value]) => live ? liveKinds.has(value) : value !== 'mcp')
+
 export function RouteSelect({ route, disabled, choose, generation, live = false }: {
   route: ChatRoute; generation: number; disabled: boolean; live?: boolean; choose: (route: ChatRoute) => void
 }) {
@@ -58,9 +61,8 @@ export function RouteSelect({ route, disabled, choose, generation, live = false 
   }
   const expired = choice && (!projects.some(repo => repo.item.id === choice.id && choice.revision === repo.item.revision &&
     repo.availability === 'available') || sources?.data.workspace !== choice.workspace)
-  return <><select className="flow-field route-choice" aria-label="Маршрут чата" value={current} disabled={disabled}
-    onChange={event => {
-      const value = event.target.value
+  return <><Select className="flow-field route-choice" aria-label="Маршрут чата" value={current} disabled={disabled}
+    onChange={value => {
       if (value === 'question' && sources && !sources.legacy && available) select(available.item.id)
       else if (value === 'personal' || value === 'design' || value === 'question' || value === 'watch' || (live && value === 'mcp')) choose({ kind: value })
       else {
@@ -68,21 +70,21 @@ export function RouteSelect({ route, disabled, choose, generation, live = false 
         if (target) choose({ kind: 'process', id: target.id, version: target.version })
       }
     }}>
-    {Object.entries(choices).filter(([value]) => live ? liveKinds.has(value) : value !== 'mcp').map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+    {offered(live).map(([value, name]) => <Option key={value} value={value}>{name}</Option>)}
     {route.kind === 'process' && !targets?.some(t => routeId(t) === current) &&
-      <option disabled value={current}>{label(route)} · {targets ? 'Недоступен' : 'Проверяем…'}</option>}
-    {!!targets?.length && <optgroup label="Запустить процесс">{targets.map(t =>
-      <option key={routeId(t)} value={routeId(t)}>{t.name} · версия {t.version.revision}</option>)}</optgroup>}
-  </select>
-  {route.kind === 'question' && <select className="flow-field project-choice" aria-label="Репозиторий"
+      <Option disabled value={current}>{routeLabel(route)} · {targets ? 'Недоступен' : 'Проверяем…'}</Option>}
+    {!!targets?.length && <OptionGroup label="Запустить процесс">{targets.map(t =>
+      <Option key={routeId(t)} value={routeId(t)}>{t.name} · версия {t.version.revision}</Option>)}</OptionGroup>}
+  </Select>
+  {route.kind === 'question' && <Select className="flow-field project-choice" aria-label="Репозиторий"
     disabled={!sources || disabled} value={expired ? 'expired' : choice?.id ?? 'billing-api'}
-    onChange={event => select(event.target.value)}>
-    {expired && <option disabled value="expired">{choice.id} · Выберите версию</option>}
-    <option disabled={!sources?.legacy} value="billing-api">billing-api · main</option>
-    {projects.map(({ item, availability }) => <option key={item.id} value={item.id} disabled={availability !== 'available'}>
+    onChange={select}>
+    {expired && <Option disabled value="expired">{choice.id} · Выберите версию</Option>}
+    <Option disabled={!sources?.legacy} value="billing-api">billing-api · main</Option>
+    {projects.map(({ item, availability }) => <Option key={item.id} value={item.id} disabled={availability !== 'available'}>
       {item.id} · {availability === 'available' ? item.defaultBranch : availability === 'internal' ? 'Код не покидает периметр' : 'Недоступен'}
-    </option>)}
-  </select>}</>
+    </Option>)}
+  </Select>}</>
 }
 
 function CitationView({ generation, citation, archive, commit }: {
@@ -151,46 +153,4 @@ export function Transcript({ generation, messages, archive }: {
       {message.links?.map(item => item.kind === 'run' && <ChatRun key={item.runId} id={item.runId} archive={!!archive} />)}
       {message.links && <WorkflowLinks links={message.links} />}
     </article>)
-}
-
-export function ChatHistory({ generation }: { generation: number }) {
-  const [refresh, reload] = useState(0)
-  const [list, setList] = useState<HistoryItem[]>()
-  const [archive, setArchive] = useState<Conversation>()
-  const [failed, setFailed] = useState(false)
-  const serial = useRef(0)
-  useEffect(() => {
-    const ticket = ++serial.current
-    void window.flow!.chat.history({ threadId: 'main', generation }).then(items => {
-      if (ticket === serial.current) setList(items)
-    }, () => { if (ticket === serial.current) setFailed(true) })
-    return () => { serial.current++ }
-  }, [generation, refresh])
-  useEffect(() => window.flow?.on('settings.accessChanged', () => {
-    serial.current++
-    setArchive(undefined)
-    setList(undefined)
-    setFailed(false)
-    reload(value => value + 1)
-  }), [])
-  async function open(id: string) {
-    const ticket = ++serial.current
-    setFailed(false)
-    try {
-      const item = await window.flow!.chat.archive({ threadId: 'main', generation, id })
-      if (ticket === serial.current) setArchive(item)
-    } catch { if (ticket === serial.current) setFailed(true) }
-  }
-  return <div className="chat-content chat-history" aria-label="История чатов">
-    {failed && <p role="alert">Не удалось получить историю чата.</p>}
-    {archive ? <>
-      <div><Button onClick={() => setArchive(undefined)}>Все чаты</Button> {label(archive.route)} · Только чтение</div>
-      <Transcript generation={generation} messages={archive.messages} archive={archive.id} />
-    </> : <>
-      <h2>История чатов</h2>
-      {list?.length === 0 && <p>Здесь появятся ваши диалоги.</p>}
-      {list?.map(item => <Button key={item.id} onClick={() => void open(item.id)}><span>{item.title}</span>
-        <small>{label(item.route)} · {new Date(item.updatedAt).toLocaleString('ru-RU')}</small></Button>)}
-    </>}
-  </div>
 }

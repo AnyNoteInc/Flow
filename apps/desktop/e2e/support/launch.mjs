@@ -8,7 +8,7 @@ import { pinnedElectron } from '../../scripts/installer.mjs';
 import { replayEnvironment } from '../../scripts/replay-environment.mjs';
 import { _electron as electron } from 'playwright';
 
-async function options(home, { engine = false, sentry = false } = {}) {
+async function options(home, { engine = false, sentry = false, switches = [] } = {}) {
   // Exercise the same temporary profile boundary as consumeTestProfile,
   // also in development where Electron would otherwise accept arbitrary names.
   const [folder, root] = await Promise.all([realpath(home), realpath(tmpdir())]);
@@ -18,7 +18,7 @@ async function options(home, { engine = false, sentry = false } = {}) {
   const token = randomBytes(32).toString('hex');
   if (executablePath) await writeFile(join(home, '.flow-test-run'), token, { mode: 0o600, flag: 'wx' });
   return {
-    ...(executablePath ? { executablePath, args: process.env.FLOW_E2E_ASAR ? [process.env.FLOW_E2E_ASAR] : [] } : { args: ['.'] }),
+    ...(executablePath ? { executablePath, args: [...switches, ...process.env.FLOW_E2E_ASAR ? [process.env.FLOW_E2E_ASAR] : []] } : { args: [...switches, '.'] }),
     chromiumSandbox: true,
     env: { ...replayEnvironment(process.env, home), FLOW_TEST_ENGINE: engine ? '1' : '0', FLOW_TEST_SENTRY: sentry ? '1' : '0', FLOW_TEST_RUN: token },
   };

@@ -5,6 +5,7 @@ import { createServer } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testProfiles } from './support/stage-three.mjs';
+import { choose } from './support/select.mjs';
 
 async function files(folder) {
   const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
@@ -169,7 +170,7 @@ testProfiles('the settings sign in to Telegram, pick chats and leave without a t
     await page.getByRole('button', { name: 'Подключения', exact: true }).click();
     const panel = page.getByRole('region', { name: 'Подключения компании' });
     await panel.getByRole('button', { name: 'Добавить подключение' }).click();
-    await panel.getByLabel('Система').selectOption('telegram');
+    await choose(panel.getByLabel('Система'), 'telegram');
     await panel.getByLabel('Имя подключения').fill('telegram');
     await panel.getByLabel('api_id').fill('123456');
     await panel.getByLabel('api_hash').fill(apiHash);

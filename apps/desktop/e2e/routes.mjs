@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { prepareSummary, until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 test('read-only references, private archives, chat-trigger admission and durable route', { timeout: 210_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-routes-'));
@@ -17,14 +18,14 @@ test('read-only references, private archives, chat-trigger admission and durable
     const target = await prepareSummary(page, { trigger: { kind: 'chat' } });
     const button = name => page.getByRole('button', { name, exact: true });
     const select = () => page.getByRole('combobox', { name: 'Маршрут чата' });
-    const open = () => page.getByRole('link', { name: 'Чат', exact: true }).click();
+    const open = () => page.getByRole('link', { name: 'Обзор', exact: true }).click();
     const state = () => page.evaluate(() => window.flow.chat.state('main'));
     const history = () => page.evaluate(async () => {
       const { threadId, generation } = await window.flow.chat.state('main');
       return window.flow.chat.history({ threadId, generation });
     });
     await open();
-    await select().selectOption('question');
+    await choose(select(), 'question');
     const question = 'Почему возврат не проходит после удаления заказа?';
     await button(question).click();
     const initial = await state();
@@ -40,7 +41,7 @@ test('read-only references, private archives, chat-trigger admission and durable
     }), initial.generation));
     const first = (await history())[0];
     assert.equal(first.title, question);
-    await select().selectOption({ value: [target.id, target.version.revision, target.version.digest].join(':') });
+    await choose(select(), [target.id, target.version.revision, target.version.digest].join(':'));
     await button('Собери сводку за ночь').waitFor();
     const { generation, route } = await state();
     assert.deepEqual(route, { kind: 'process', ...target });
@@ -64,10 +65,14 @@ test('read-only references, private archives, chat-trigger admission and durable
     await button('Остановить прогон').click();
     await page.locator('.chat-run [data-run=cancelled]').waitFor();
     assert.deepEqual((await state()).route, route);
-    await button('История').click();
-    await page.locator('.chat-history button').filter({ hasText: question }).click();
+    // An earlier session opens in place, with its references, and the later one is still there.
+    const sessions = page.getByRole('region', { name: 'Сессии' });
+    await sessions.getByRole('button', { name: new RegExp('^' + question.slice(0, 30)) }).click();
     await button('src/CancelService.ts · строка 4').waitFor();
-    await button('К чату').click();
+    assert.deepEqual((await state()).route, { kind: 'question' });
+    await sessions.getByRole('button', { name: /^Тестовая сводка за ночь/ }).click();
+    await page.locator('.chat-run [data-run=cancelled]').waitFor();
+    msg.generation = (await state()).generation;
     // Losing the session revokes admissions even if the same owner returns immediately.
     const interrupted = await page.evaluate(async input => {
       const api = window.flow;

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Field } from '@flow/design-system'
+import { Field, Option, Select } from '@flow/design-system'
 import {
   companyWatchEvents, companyWatchable, gitlabBranchObject, pollableConnection, typedReference, watchCondition, watchSource, watchedProjects,
   type PollableConnection, type WatchCondition, type WatchInput,
@@ -81,17 +81,17 @@ export function CompanyWatchFields({ connections, draft, change, locked }: {
   const fields = choices.filter(item => watchSource(item.event) === draft.source)
   return <>
     <div className="watch-pair">
-      <label>Источник<select className="flow-field" value={draft.source} disabled={locked}
-        onChange={e => change({ ...draftOf(undefined, connections.filter(item => item.kind === e.target.value)) })}>
-        {connections.map(item => <option key={item.kind} value={item.kind}>{watchSources[item.kind]}</option>)}
-      </select></label>
-      <label>Проект<select className="flow-field" value={draft.project} disabled={locked} onChange={e => change({ ...draft, project: e.target.value })}>
-        {connection && watchedProjects(connection).map(({ project, title }) => <option key={project} value={project}>{title}</option>)}
-      </select></label>
+      <label>Источник<Select className="flow-field" value={draft.source} disabled={locked}
+        onChange={next => change({ ...draftOf(undefined, connections.filter(item => item.kind === next)) })}>
+        {connections.map(item => <Option key={item.kind} value={item.kind}>{watchSources[item.kind]}</Option>)}
+      </Select></label>
+      <label>Проект<Select className="flow-field" value={draft.project} disabled={locked} onChange={next => change({ ...draft, project: next })}>
+        {connection && watchedProjects(connection).map(({ project, title }) => <Option key={project} value={project}>{title}</Option>)}
+      </Select></label>
     </div>
-    <label>Условие<select className="flow-field" value={draft.choice} onChange={e => change({ ...draft, choice: e.target.value, value: '', field: '' })}>
-      {fields.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-    </select></label>
+    <label>Условие<Select className="flow-field" value={draft.choice} onChange={next => change({ ...draft, choice: next, value: '', field: '' })}>
+      {fields.map(item => <Option key={item.id} value={item.id}>{item.label}</Option>)}
+    </Select></label>
     <label>{draft.source === 'jira' ? 'Ключ задачи' : pipeline ? 'Номер MR или ветка' : 'Номер MR'}
       <Field value={draft.object} required disabled={locked} maxLength={80} placeholder={draft.source === 'jira' ? 'PAY-12' : pipeline ? '17 или main' : '17'}
         onChange={e => change({ ...draft, object: e.target.value })} /></label>

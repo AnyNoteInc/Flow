@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Card, Chip } from '@flow/design-system'
+import { Button, Card, Chip, Option, Select } from '@flow/design-system'
 import type { OverviewEntry, QueueControl, QueueOverview } from '@flow/shared'
 import { Activity, ArrowRight, CircleAlert, Clock, Monitor, Logs, Inbox, Spline } from './icons'
 import { useEngine } from './engine-status'
@@ -38,9 +38,9 @@ function Operator({ row, send, busy }: { row: OverviewEntry; send: Send; busy: b
   const { id: runId, revision } = row
   return <div className="queue-control">
     {row.status === 'queued' && !confirm && <label>Приоритет
-      <select value={row.priority} disabled={busy} onChange={e => send({ kind: 'priority', runId, revision, priority: Number(e.target.value) })}>
-        {Array.from({ length: 10 }, (_, i) => <option key={i}>{9 - i}</option>)}
-      </select>
+      <Select value={row.priority} disabled={busy} onChange={next => send({ kind: 'priority', runId, revision, priority: Number(next) })}>
+        {Array.from({ length: 10 }, (_, i) => <Option key={i}>{9 - i}</Option>)}
+      </Select>
     </label>}
     {confirm ? <>
       <span>Остановить этот прогон?</span>
@@ -118,16 +118,16 @@ function Board({ data, send, busy }: { data: QueueOverview; send: Send; busy: bo
     <Card className="queue-board" aria-label="Очередь и прогоны">
       <header>
         <h2>Прогоны</h2>
-        <select value={workflow} aria-label="Фильтр по процессу" onChange={event => byWorkflow(event.target.value)}>
-          <option value="">Все процессы</option>
-          {workflow && !workflows.includes(workflow) && <option value={workflow}>{workflowName(workflow)}</option>}
-          {workflows.map(key => <option key={key} value={key}>{workflowName(key)}</option>)}
-        </select>
-        <select value={project} aria-label="Фильтр по репозиторию" onChange={event => byProject(event.target.value)}>
-          <option value="">Все репозитории</option>
-          {project && !projects.includes(project) && <option value={project}>{project}</option>}
-          {projects.map(id => <option key={id}>{id}</option>)}
-        </select>
+        <Select value={workflow} aria-label="Фильтр по процессу" onChange={next => byWorkflow(next)}>
+          <Option value="">Все процессы</Option>
+          {workflow && !workflows.includes(workflow) && <Option value={workflow}>{workflowName(workflow)}</Option>}
+          {workflows.map(key => <Option key={key} value={key}>{workflowName(key)}</Option>)}
+        </Select>
+        <Select value={project} aria-label="Фильтр по репозиторию" onChange={next => byProject(next)}>
+          <Option value="">Все репозитории</Option>
+          {project && !projects.includes(project) && <Option value={project}>{project}</Option>}
+          {projects.map(id => <Option key={id}>{id}</Option>)}
+        </Select>
       </header>
       <div className="queue-screen">
         <Monitor size={18} />
@@ -148,7 +148,7 @@ function Board({ data, send, busy }: { data: QueueOverview; send: Send; busy: bo
       {(expanded || more) && <Button variant="text" onClick={() => expand(!expanded)}>
         {expanded ? 'Свернуть' : 'Показать остальные'}</Button>}
       {truncated && <p>Показаны первые 100 запросов в очереди и последние результаты. Счётчики выше учитывают все прогоны.</p>}
-      {closed.length > 0 && <p>Отменены · {closed.length} <a href="#/processes">История прогонов</a></p>}
+      {closed.length > 0 && <p>Отменены · {closed.length}</p>}
     </Card>
     <div className="queue-bottom">
       <Timeline data={data} runs={runs} />

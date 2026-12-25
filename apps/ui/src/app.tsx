@@ -4,18 +4,18 @@ import type { NoticeKind } from '@flow/shared'
 import { useAccount } from './account'
 import { usePreferences } from './preferences'
 import { Inbox, useInbox } from './inbox'
-import { QuickJump, Sidebar } from './navigation'
+import { SectionTabs, Sidebar } from './navigation'
 import { inbox, inboxHistory, messages, resolveRoute, type Route } from './routes'
 import { sectionId } from './setting-groups'
 import { DeploymentBanner } from './deployment'
 
 const Chat = lazy(() => import('./chat').then(module => ({ default: module.Chat })))
 const Connections = lazy(() => import('./connections').then(module => ({ default: module.Connections })))
-const BrowserReadiness = lazy(() => import('./connections').then(module => ({ default: module.BrowserReadiness })))
 const WorkflowReportPage = lazy(() => import('./workflow-links').then(module => ({ default: module.WorkflowReportPage })))
 const Memory = lazy(() => import('./process-memory').then(module => ({ default: module.Memory })))
 const Settings = lazy(() => import('./settings').then(module => ({ default: module.Settings })))
 const Processes = lazy(() => import('./engine').then(module => ({ default: module.Processes })))
+const ConfigPanel = lazy(() => import('./config').then(module => ({ default: module.ConfigPanel })))
 const Logs = lazy(() => import('./logs').then(module => ({ default: module.Logs })))
 const Activity = lazy(() => import('./activity').then(module => ({ default: module.Activity })))
 const Overview = lazy(() => import('./overview').then(module => ({ default: module.Overview })))
@@ -64,6 +64,9 @@ function Notice() {
   </div>
 }
 
+// Settings groups that have a place of their own in the menu.
+const standalone: Record<string, 'agents' | 'mcp' | 'repos' | undefined> = { extensions: 'agents', 'extensions/mcp': 'mcp', repos: 'repos' }
+
 export function App() {
   const preferences = usePreferences()
   const account = useAccount()
@@ -95,24 +98,28 @@ export function App() {
 
   return (
     <>
-      <Sidebar route={route} count={decisions.pending.length} collapsed={collapsed} toggle={() => setCompact(!collapsed)} />
+      <Sidebar route={route} count={decisions.pending.length} collapsed={collapsed} toggle={() => setCompact(!collapsed)}
+        account={account.account} shortcuts={preferences.values?.general.shortcuts} />
       <main ref={content}>
-        <QuickJump account={account.account} shortcuts={preferences.values?.general.shortcuts} />
         <Notice />
         <DeploymentBanner />
-        <div className="page" key={route.id}>
+        <div className="page" key={(route.parent ?? route).id}>
           {!(route.id === 'processes' && workflow && !test) &&
-            <h1>{route === messages || route === inboxHistory ? 'Входящие' : route.label}</h1>}
-          <SectionBoundary>
+            <h1>{(route.parent ?? route).label}</h1>}
+          {!workflow && !params.has('run') && <SectionTabs route={route} />}
+          {/* A new tab gets new content, while the tabs themselves stay and keep the keyboard focus. */}
+          <SectionBoundary key={route.id}>
           {(route === inbox || route === messages || route === inboxHistory) &&
             <Inbox key={route === messages ? 'messages' : params.get('item') ?? 'all'} itemId={params.get('item') ?? undefined} tab={route === messages ? 'messages' : route === inboxHistory ? 'history' : 'pending'}
               data={decisions} replay={account.account?.mode === 'replay'} />}
-          {route.id === 'schedule' && <Suspense fallback={<p>Открываем расписание…</p>}><Schedule /></Suspense>}
+          {route.id === 'processes/schedule' && <Suspense fallback={<p>Открываем расписание…</p>}><Schedule /></Suspense>}
           {route.id === 'watches' && <Suspense fallback={<p>Открываем наблюдения…</p>}>
             <Watches live={account.account?.mode === 'live'} conversations={decisions.conversations} key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
           </Suspense>}
-          {route.id === 'overview' && <Suspense fallback={<p>Открываем обзор…</p>}>
+          {route.id === 'overview' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} pending={decisions.pending.length} /></Suspense>}
+          {route.id === 'processes/runs' && <Suspense fallback={<p>Открываем прогоны…</p>}>
             <Overview key={runScope} pending={decisions.pending.length} available={working} />
+            <Processes history conversations={decisions.conversations} replay={account.account?.mode === 'replay'} live={account.account?.mode === 'live'} />
           </Suspense>}
           {route.id === 'activity' && <Suspense fallback={<p>Загружаем активность…</p>}>
             <Activity key={runScope} available={working} />
@@ -135,13 +142,13 @@ export function App() {
               <Settings {...preferences} account={account.account} initial="memory" />
             </Memory>
           </Suspense>}
-          {(route.id === 'settings' || route.id === 'agents' || route.id === 'repos') &&
+          {(route.id === 'settings' || route.id === 'extensions' || route.id === 'extensions/mcp' || route.id === 'repos') &&
             <Suspense fallback={<p>Загружаем настройки…</p>}>
-              <Settings {...preferences} key={params.get('group') ?? ''} start={sectionId(params.get('group'))} channels={decisions.conversations} account={account.account} initial={route.id === 'settings' ? undefined : route.id} />
+              <Settings {...preferences} key={route.id + (params.get('group') ?? '')} start={sectionId(params.get('group'))} channels={decisions.conversations} account={account.account} initial={standalone[route.id]} />
+              {route.id === 'extensions' && <ConfigPanel />}
             </Suspense>}
-          {route.id === 'chat' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} /></Suspense>}
-          {(route.id === 'connections' || route.id === 'browser') && <Suspense fallback={<p>Проверяем подключения…</p>}>
-            {route.id === 'connections' ? <Connections {...account} channels={decisions.conversations} /> : <BrowserReadiness {...account} />}
+          {route.id === 'extensions/connections' && <Suspense fallback={<p>Проверяем подключения…</p>}>
+            <Connections {...account} channels={decisions.conversations} />
           </Suspense>}
           </SectionBoundary>
         </div>

@@ -54,7 +54,8 @@ function answer(thread, params) {
 const methods = {
   initialize: () => ({ userAgent: 'flow/' + version + ' (rehearsal)', codexHome: home }),
   'account/read': () => ({ account: { type: 'chatgpt', planType: 'plus' }, userId: 'rehearsal-employee' }),
-  'model/list': () => ({ data: [{ id: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', hidden: false, isDefault: true }] }),
+  'model/list': () => ({ data: [{ id: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', hidden: false, isDefault: true,
+    supportedReasoningEfforts: ['low', 'medium', 'high'].map(reasoningEffort => ({ reasoningEffort, description: '' })), defaultReasoningEffort: 'medium' }] }),
   'plugin/installed': () => ({ marketplaces: [] }),
   'mcpServerStatus/list': () => ({ data: [], nextCursor: null }),
   'skills/list': () => ({ data: [] }),

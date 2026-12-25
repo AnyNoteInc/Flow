@@ -4,7 +4,7 @@ import { lstatSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { installedCache, verifiedComputerPlugin, verifiedComputerCatalog } from '@flow/config';
-import { marketplaceRoot, replayTransport, stdioTransport } from '@flow/codex-client';
+import { marketplaceRoot, replayTerminalTransport, replayTransport, stdioTransport } from '@flow/codex-client';
 import { prepareComputerCatalog } from './catalog.js';
 import { createHost } from './host.js';
 
@@ -64,6 +64,10 @@ const host = createHost({
       !verifiedComputerPlugin(home) }) : undefined,
   runs: settings.FLOW_CODEX_MODE === 'live' ? () => stdioTransport({ home: runsHome, cwd, binary: settings.FLOW_CODEX_BINARY,
     profile: settings.HOME, credentials: 'keyring', disablePlugins: true }) : undefined,
+  // S7-06: the person's terminals. In tests a stand-in on pipes; otherwise an app-server of their own, without plugins or the gateway.
+  terminal: () => settings.FLOW_CODEX_MODE === 'replay' ? replayTerminalTransport()
+    : stdioTransport({ home, cwd, binary: settings.FLOW_CODEX_BINARY, profile: settings.HOME, disablePlugins: true,
+      credentials: 'ephemeral', bare: true }),
   transport: (disablePlugins, tools) => settings.FLOW_CODEX_MODE === 'replay'
     ? replayTransport(home, version, parseRecording(readFileSync(join(__dirname, 'replay.json')), TEST_CHAT), tools, identity)
     : stdioTransport({ home, cwd, binary: settings.FLOW_CODEX_BINARY, profile: settings.HOME,

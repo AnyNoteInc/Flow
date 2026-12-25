@@ -6,6 +6,8 @@ import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { copyStageOne } from './support/stage-one.mjs';
 import { until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
+import { openTab } from './support/navigate.mjs';
 
 // Limit the simulated wake-up to a single, synchronous clock sample in
 // this disposable Electron process. Do not change macOS or the renderer.
@@ -57,14 +59,14 @@ async function prepareAccount(page, migrated) {
     assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), await group.innerText());
   }
   await press('Codex и модели');
-  await page.getByRole('combobox', { name: 'Число слотов' }).selectOption('2');
+  await choose(page.getByRole('combobox', { name: 'Число слотов' }), '2');
   await until(page, async () => (await window.flow.engine.status()).slots === 2);
-  await page.getByRole('link', { name: 'Чат', exact: true }).click();
+  await page.getByRole('link', { name: 'Обзор', exact: true }).click();
   async function ask(prompt, answer) {
     await press(prompt);
     await press('Отправить сообщение');
     await page.locator('.chat-content article[data-role=assistant]').last().getByText(answer, { exact: true }).waitFor();
-    await press('Новый чат');
+    await press('Новая сессия');
   }
   await ask('Показывай суммы в рублях', 'Буду показывать суммы в рублях.');
   await ask('В какой валюте показать расходы?', 'В рублях, как мы договорились.');
@@ -225,9 +227,9 @@ for (const migrated of [false, true]) test('local acceptance on ' + (migrated ? 
     const due = new Date(plan.nextAt);
     assert.match(due.toISOString(), /T06:00:00\.000Z$/);
     assert.ok(due.getUTCDay() >= 1 && due.getUTCDay() <= 5);
-    await link('Обзор').first().click();
+    await openTab(page, 'Процессы', 'Прогоны');
     const runId = await verifyParallelWake(app, page, plan);
-    await link('Расписание').first().click();
+    await openTab(page, 'Процессы', 'Расписание');
     await link('Открыть схему · Версия 3').click();
     await button('Версии').click();
     await page.locator('.workflow-versions button').filter({ hasText: /Версия 1 ·/ }).click();

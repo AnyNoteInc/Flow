@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Chip } from '@flow/design-system'
+import { Button, Chip, Option, Select } from '@flow/design-system'
 import type { Material, RequestResult, TeamAction, TeamView } from '@flow/shared'
 import { useOwnerGeneration } from './owner'
 
@@ -27,10 +27,10 @@ export function useProjectFilter(generation: number) {
   const selected = projects.includes(project) ? project : undefined
   return { project: selected, control: projects.length > 0 && <label className="preference-row">
     <span>Контекст проекта<small>Для проекта нужна проверенная рабочая копия.</small></span>
-    <select aria-label="Контекст проекта" value={selected ?? ''} onChange={e => set(e.target.value)}>
-      <option value="">Общие настройки</option>
-      {projects.map(item => <option key={item} value={item}>{item}</option>)}
-    </select>
+    <Select aria-label="Контекст проекта" value={selected ?? ''} onChange={next => set(next)}>
+      <Option value="">Общие настройки</Option>
+      {projects.map(item => <Option key={item} value={item}>{item}</Option>)}
+    </Select>
   </label> }
 }
 function Catalog({ generation, project }: { generation: number; project?: string }) {
@@ -68,7 +68,7 @@ function Catalog({ generation, project }: { generation: number; project?: string
   function stage(item: Material) { void act(() => window.flow!.packages.draft({ generation, project, item })) }
   return <div className="repository-list">
     <p>Положите локальный набор в <code>packages/</code>. Подтверждение сохраняет его версию. Процессы появятся
-      как черновики, а серверы потребуют отдельного разрешения в <a href="#/connections">подключениях</a>.</p>
+      как черновики, а серверы потребуют отдельного разрешения в <a href="#/extensions/connections">подключениях</a>.</p>
     {error && <p role="alert">{error} <Button onClick={() => { fail(''); refresh(n => n + 1) }}>Обновить</Button></p>}
     {!data?.teams.length && <p className="preference-caption">Наборов пока нет.</p>}
     {data?.errors.map((issue, i) => <p key={i} role="alert"><code>{issue.path}</code> · {issue.message}</p>)}

@@ -6,6 +6,7 @@ import test from 'node:test';
 import { headerSecret } from '@flow/config';
 import { companyPackage } from './support/company-package.mjs';
 import { launchCompany } from './support/launch.mjs';
+import { openTab } from './support/navigate.mjs';
 
 test('live inventory reads local MCP files without sending arguments or secrets to the renderer',
   { timeout: 100_000 }, async () => {
@@ -20,7 +21,7 @@ test('live inventory reads local MCP files without sending arguments or secrets 
       const page = await app.firstWindow();
       page.setDefaultTimeout(25_000);
       const inventory = page.getByRole('region', { name: 'MCP-серверы из Codex' });
-      await page.getByRole('link', { name: 'Подключения', exact: true }).click();
+      await openTab(page, 'Расширения', 'MCP-серверы');
       await inventory.getByText(/^Local_App/).waitFor();
       await inventory.getByText('Выключен', { exact: true }).waitFor();
       const url = 'https://proxy.example/private/mcp';

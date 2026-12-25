@@ -42,8 +42,8 @@ test('the engine follows the Electron lifecycle in an isolated replay profile', 
     await page.waitForFunction(keys => keys.every(id =>
       window.receivedSteps.some(s => s.runId === id && s.status === 'completed') &&
       window.runLogs.some(l => l.run === id && l.event === 'run.completed')), ids);
-    await page.locator('.run-list button').nth(1).waitFor();
     await page.getByRole('button', { name: 'Запустить проверку' }).click();
+    await page.waitForFunction(() => location.hash === '#/processes/runs');
     await page.locator('.run-list button').nth(2).waitFor();
     await page.locator('.run-detail header [data-run=completed]').waitFor();
     assert.equal((await page.evaluate(() => window.flow.runs.list())).length, 3);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button } from '@flow/design-system'
+import { Button, Option, Select } from '@flow/design-system'
 import type { BackupList, FlowApi } from '@flow/shared'
 import { useOwnerGeneration } from './owner'
 
@@ -41,9 +41,9 @@ function Copies({ api, generation, disabled }: { api: FlowApi; generation: numbe
       <p>Показываем только проверенные копии профиля. Права, доверие, настройки памяти, подключения, наблюдения, правила и расписания сохранятся. Изменившиеся проекты потребуют проверки.</p>
       {selected ? <>
         <label>Копия настроек
-          <select aria-label="Копия настроек" value={file} disabled={disabled || busy} onChange={e => select(e.target.value)}>
-            {data.entries.map(item => <option key={item.path} value={item.path}>{label(item.path)} · {new Date(item.createdAt).toLocaleString('ru-RU')} · {item.digest.slice(0, 8)}</option>)}
-          </select>
+          <Select aria-label="Копия настроек" value={file} disabled={disabled || busy} onChange={next => select(next)}>
+            {data.entries.map(item => <Option key={item.path} value={item.path}>{label(item.path)} · {new Date(item.createdAt).toLocaleString('ru-RU')} · {item.digest.slice(0, 8)}</Option>)}
+          </Select>
         </label>
         <small>{selected.path}</small>
         <Button disabled={busy || disabled} onClick={() => void restore()}>Восстановить из копии</Button>

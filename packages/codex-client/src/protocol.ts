@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { computerPluginName } from '@flow/shared';
+import { computerPluginName, terminalSize } from '@flow/shared';
 
 // Narrow runtime projections of the pinned app-server schema. In particular,
 // account/read never returns email, account IDs or credentials to the host.
@@ -19,6 +19,14 @@ const inventory = z.object({
       installPolicy: z.string(), availability: z.string(), disabledReason: z.string().nullish(),
     })),
   })),
+});
+const opened = z.object({
+  thread, model: id, cwd: id,
+  approvalPolicy: z.literal('never'),
+  sandbox: z.union([z.object({ type: z.literal('readOnly'), networkAccess: z.literal(false) }),
+    z.object({ type: z.literal('workspaceWrite'), networkAccess: z.literal(false), writableRoots: z.array(id).default([]) })]),
+  activePermissionProfile: z.object({ id }).nullish(),
+  instructionSources: z.array(z.string()).default([]),
 });
 export const protocol = {
   initialize: {
@@ -97,21 +105,26 @@ export const protocol = {
       model: id.optional(), developerInstructions: id.optional(),
       ephemeral: z.boolean(), config: z.record(z.string(), z.json()),
     }),
-    output: z.object({
-      thread, model: id, cwd: id,
-      approvalPolicy: z.literal('never'),
-      sandbox: z.union([z.object({ type: z.literal('readOnly'), networkAccess: z.literal(false) }),
-        z.object({ type: z.literal('workspaceWrite'), networkAccess: z.literal(false), writableRoots: z.array(id).default([]) })]),
-      activePermissionProfile: z.object({ id }).nullish(),
-      instructionSources: z.array(z.string()).default([]),
-    }),
+    output: opened,
   },
+  // S7-03: a reopened session continues its own thread, under the same limits as a new one.
+  'thread/resume': {
+    input: z.strictObject({
+      threadId: id, excludeTurns: z.literal(true), cwd: id, sandbox: z.literal('read-only'), approvalPolicy: z.literal('never'),
+      developerInstructions: id.optional(), config: z.record(z.string(), z.json()),
+    }),
+    output: opened,
+  },
+  'thread/delete': { input: z.strictObject({ threadId: id }), output: empty },
   'model/list': {
     input: empty,
-    output: z.object({ data: z.array(z.object({ id, displayName: z.string(), hidden: z.boolean(), isDefault: z.boolean() })) }),
+    output: z.object({ data: z.array(z.object({ id, displayName: z.string(), hidden: z.boolean(), isDefault: z.boolean(),
+      supportedReasoningEfforts: z.array(z.object({ reasoningEffort: id })), defaultReasoningEffort: id })) }),
   },
   'turn/start': {
     input: z.strictObject({
+      // S7-04: both stay with the thread for its later turns.
+      model: id.optional(), effort: id.optional(),
       threadId: id, outputSchema: z.record(z.string(), z.json()).optional(),
       input: z.tuple([z.strictObject({ type: z.literal('text'), text: id, text_elements: z.array(z.never()) })])
         .rest(z.strictObject({ type: z.literal('skill'), name: id, path: id })).refine(items => items.length <= 21),
@@ -119,6 +132,19 @@ export const protocol = {
     output: z.object({ turn }),
   },
   'turn/interrupt': { input: z.object({ threadId: id, turnId: id }), output: empty },
+  // S7-06: a terminal of the person. No thread or turn: the output stays between this client and the process.
+  'command/exec': {
+    input: z.strictObject({
+      command: z.array(id).min(1), cwd: id, processId: id, tty: z.literal(true), size: terminalSize,
+      sandboxPolicy: z.strictObject({ type: z.literal('dangerFullAccess') }),
+      disableTimeout: z.literal(true), disableOutputCap: z.literal(true),
+      env: z.record(z.string(), z.string().nullable()),
+    }),
+    output: z.object({ exitCode: z.int() }),
+  },
+  'command/exec/write': { input: z.strictObject({ processId: id, deltaBase64: z.string().min(1) }), output: empty },
+  'command/exec/resize': { input: z.strictObject({ processId: id, size: terminalSize }), output: empty },
+  'command/exec/terminate': { input: z.strictObject({ processId: id }), output: empty },
 };
 
 export type Method = keyof typeof protocol;
@@ -130,6 +156,10 @@ export const notification = z.discriminatedUnion('method', [
     threadId: id, turnId: id,
     item: z.object({ type: z.literal('agentMessage'), text: z.string(), phase: z.string().nullish() }),
   }) }),
+  z.object({ method: z.literal('thread/tokenUsage/updated'), params: z.object({
+    threadId: id, turnId: id,
+    tokenUsage: z.object({ last: z.object({ totalTokens: z.int().nonnegative() }), modelContextWindow: z.int().nullish() }),
+  }) }),
   z.object({ method: z.literal('turn/completed'), params: z.object({
     threadId: id, turn: turn.extend({ status: turn.shape.status.exclude(['inProgress']) }),
   }) }),
@@ -139,5 +169,6 @@ export const notification = z.discriminatedUnion('method', [
       ? 'credentials' as const : 'failed' as const).nullish(),
   }) }),
   z.object({ method: z.literal('account/updated'), params: empty }),
+  z.object({ method: z.literal('command/exec/outputDelta'), params: z.object({ processId: id, deltaBase64: z.string() }) }),
 ]);
 export type Notification = z.infer<typeof notification>;

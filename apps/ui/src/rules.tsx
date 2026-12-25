@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Card, Chip, Field } from '@flow/design-system'
+import { Button, Card, Chip, Field, Option, Select } from '@flow/design-system'
 import { eventLevel, paymentRuleFor, routeRule, type RouteRule, type WorkflowSummary } from '@flow/shared'
 
 const paymentRule = paymentRuleFor('billing')
@@ -63,31 +63,31 @@ export function Rules({ workflows, live = false }: { workflows: WorkflowSummary[
       onClick={() => { set(undefined); reload(n => n + 1) }}>Загрузить снова</Button></p>}
     {done && <p role="status">Правило сохранено. Оно действует для новых событий.</p>}
     {edit ? <form onSubmit={event => { event.preventDefault(); void save() }}>
-      <label>Источник<select className="flow-field" value={edit.source} onChange={e => set({ ...edit,
-        source: e.target.value as RouteRule['source'], minimum: undefined, state: undefined })}>
-        {Object.entries(sources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-      </select></label>
+      <label>Источник<Select className="flow-field" value={edit.source} onChange={next => set({ ...edit,
+        source: next as RouteRule['source'], minimum: undefined, state: undefined })}>
+        {Object.entries(sources).map(([key, label]) => <Option key={key} value={key}>{label}</Option>)}
+      </Select></label>
       <label>Тип события<Field value={edit.eventType} required maxLength={80} onChange={e => set({ ...edit, eventType: e.target.value })} /></label>
       <label>Проект<Field value={edit.project} required maxLength={64} onChange={e => set({ ...edit, project: e.target.value })} /></label>
       <label>Статус объекта<Field value={edit.state ?? ''} placeholder="Любой" maxLength={80} onChange={e => set({ ...edit, state: e.target.value || undefined })} /></label>
-      <label>Уровень от<select className="flow-field" value={edit.minimum ?? ''}
-        onChange={e => set({ ...edit, minimum: e.target.value as RouteRule['minimum'] || undefined })}>
-        <option value="">Любой</option>{eventLevel.options.map(key => <option value={key} key={key}>{levels[key]}</option>)}
-      </select></label>
+      <label>Уровень от<Select className="flow-field" value={edit.minimum ?? ''}
+        onChange={next => set({ ...edit, minimum: next as RouteRule['minimum'] || undefined })}>
+        <Option value="">Любой</Option>{eventLevel.options.map(key => <Option value={key} key={key}>{levels[key]}</Option>)}
+      </Select></label>
       <label>Заголовок содержит<Field value={edit.contains ?? ''} placeholder="Любой текст" maxLength={120}
         onChange={e => set({ ...edit, contains: e.target.value || undefined })} /></label>
-      <label>Куда направить<select className="flow-field" value={edit.workflowId} onChange={e => set({ ...edit, workflowId: e.target.value })}>
-        {!workflows.some(w => w.id === edit.workflowId) && <option value={edit.workflowId}>{edit.workflowId}</option>}
-        {workflows.map(workflow => <option key={workflow.id} value={workflow.id}>{workflow.name} · {workflow.id}</option>)}
-      </select></label>
+      <label>Куда направить<Select className="flow-field" value={edit.workflowId} onChange={next => set({ ...edit, workflowId: next })}>
+        {!workflows.some(w => w.id === edit.workflowId) && <Option value={edit.workflowId}>{edit.workflowId}</Option>}
+        {workflows.map(workflow => <Option key={workflow.id} value={workflow.id}>{workflow.name} · {workflow.id}</Option>)}
+      </Select></label>
       <label>Приоритет от 0 до 9<Field type="number" min={0} max={9} required value={edit.priority}
         onChange={e => set({ ...edit, priority: Number(e.target.value) })} /></label>
       <label>Игнорировать повторы, мин<Field type="number" min={1} max={43200} required value={edit.windowMinutes}
         onChange={e => set({ ...edit, windowMinutes: Number(e.target.value) })} /></label>
-      <label>Перед запуском<select className="flow-field" value={edit.inbox}
-        onChange={e => set({ ...edit, inbox: e.target.value as RouteRule['inbox'] })}>
-        <option value="ask">Спросить во «Входящих»</option><option value="direct">Сразу в очередь</option>
-      </select></label>
+      <label>Перед запуском<Select className="flow-field" value={edit.inbox}
+        onChange={next => set({ ...edit, inbox: next as RouteRule['inbox'] })}>
+        <Option value="ask">Спросить во «Входящих»</Option><Option value="direct">Сразу в очередь</Option>
+      </Select></label>
       <label className="rule-switch">Включено<input type="checkbox" role="switch" className="flow-switch" checked={edit.enabled}
         onChange={e => set({ ...edit, enabled: e.target.checked })} /></label>
       <footer><Button variant="text" disabled={busy} onClick={() => { set(undefined); fail('') }}>Отмена</Button>

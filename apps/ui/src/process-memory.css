@@ -19,7 +19,8 @@
 .note-meta, .note-entry > header { font:var(--label-medium); color:var(--secondary); gap:14px; }
 .note-entry > p { font:var(--body-large); }
 .note-fields, .note-fields label { display:grid; gap:8px; min-width:0; }
-.note-fields textarea, .note-fields select { min-width:0; width:100%; background:var(--surface); border:1px solid var(--border-field); color:inherit; font:var(--body-medium); border-radius:var(--radius-control); padding:12px; }
+.note-fields .flow-select { width:100%; }
+.note-fields textarea { min-width:0; width:100%; background:var(--surface); border:1px solid var(--border-field); color:inherit; font:var(--body-medium); border-radius:var(--radius-control); padding:12px; }
 .note-fields .flow-button { justify-self:start; }
 .note-content [role=alert] { color:var(--error); }
 .note-content [role=status] { background:var(--fill); padding:12px; border-radius:var(--radius-medium); }

@@ -1,15 +1,12 @@
-import { renderToStaticMarkup } from 'react-dom/server'
-import { expect, it, vi } from 'vitest'
-import { RouteSelect } from './chat-routes'
+import { expect, it } from 'vitest'
+import { offered } from './chat-routes'
 
 it('offers a separate MCP chat only in the live profile', () => {
-  const render = (live: boolean) => renderToStaticMarkup(<RouteSelect generation={1} route={{ kind: 'personal' }}
-    disabled={false} choose={vi.fn()} live={live} />)
-  const live = render(true)
-  expect(live).toContain('value="mcp">Чат с MCP')
+  const live = offered(true).map(([, name]) => name)
+  expect(live).toContain('Чат с MCP')
   expect(live).toContain('Личный чат')
   expect(live).not.toContain('Вопросы по коду')
-  const replay = render(false)
+  const replay = offered(false).map(([, name]) => name)
   expect(replay).not.toContain('Чат с MCP')
   expect(replay).toContain('Вопросы по коду')
 })

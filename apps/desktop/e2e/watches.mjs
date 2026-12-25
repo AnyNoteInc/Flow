@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { prepareSummary, until } from './support/workflow.mjs';
+import { choose } from './support/select.mjs';
 
 test('watch a Jira transition through chat and edit the same watch in the Material UI', { timeout: 80_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-observe-'));
@@ -16,7 +17,7 @@ test('watch a Jira transition through chat and edit the same watch in the Materi
     const nav = name => page.getByRole('link', { name, exact: true }).click();
     const click = name => page.getByRole('button', { name, exact: true }).click();
     const ask = () => click('Следи за PAY-241 до Done');
-    await nav('Чат');
+    await nav('Обзор');
     await ask();
     await click('Отправить сообщение');
     await nav('Открыть наблюдение');
@@ -26,10 +27,10 @@ test('watch a Jira transition through chat and edit the same watch in the Materi
     const [item] = await watches();
     assert.equal(item.creator, 'agent');
     assert.equal(item.target, 'PAY-241');
-    await page.getByLabel('Источник наблюдения').selectOption('gitlab');
+    await choose(page.getByLabel('Источник наблюдения'), 'gitlab');
     await page.getByText('Ничего не найдено').waitFor();
     await click('Сбросить фильтры');
-    await page.getByLabel('Кто поставил').selectOption('agent');
+    await choose(page.getByLabel('Кто поставил'), 'agent');
     await click('Изменить');
     const date = new Date(Date.now() + 3 * 86400_000);
     const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -52,8 +53,8 @@ test('watch a Jira transition through chat and edit the same watch in the Materi
     await click('Начать наблюдение');
     await click('Снять');
     await page.getByText('Наблюдение снято.').waitFor();
-    await nav('Чат');
-    await click('Новый чат');
+    await nav('Обзор');
+    await click('Новая сессия');
     await ask();
     await click('Отправить сообщение');
     await page.getByRole('link', { name: 'Открыть наблюдение' }).waitFor();
@@ -154,8 +155,8 @@ test('a draft on expiry needs a separate decision, and editing the deadline pres
     page.setDefaultTimeout(9000);
     const nav = name => page.getByRole('link', { name, exact: true }).click();
     const click = name => page.getByRole('button', { name, exact: true }).click();
-    await nav('Чат');
-    await page.getByLabel('Маршрут чата').selectOption('watch');
+    await nav('Обзор');
+    await choose(page.getByLabel('Маршрут чата'), 'watch');
     await click('Подготовь напоминание по PAY-241');
     await click('Отправить сообщение');
     await nav('Решение во «Входящих»');

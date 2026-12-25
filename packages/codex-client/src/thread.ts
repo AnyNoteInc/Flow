@@ -46,46 +46,52 @@ export async function setThreadMemory(rpc: RpcClient, threadId: string, enabled:
 
 async function ensureNoSummary(rpc: RpcClient, threadId: string) {
   const { summary } = await rpc.call('thread/memory/read', { threadId }, 5000);
-  if (summary !== null) throw new CodexError('failed');
+  // For an earlier session this means a new thread, not a session that fails forever.
+  if (summary !== null) throw new CodexError('failed', true);
 }
 
 // A workflow may never inherit the user's chat setting. Apply overrides before
 // loading context, then explicitly disable learning before admitting any turn.
 export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
-  memory?: ThreadMemory, profile?: WorkflowProfile) {
+  memory?: ThreadMemory, profile?: WorkflowProfile, resume?: string) {
   const smoke = kind === 'smoke';
   const enabled = kind === 'chat' ? memory?.enabled === true : kind === 'workflow' && profile?.memory === true;
   const ephemeral = smoke || (kind === 'workflow' && profile?.ephemeral === true);
   if (ephemeral && (enabled || profile?.access || profile?.skills?.length)) throw new CodexError('unauthorized');
   const external = kind === 'workflow' && enabled;
   const files = kind === 'workflow' && profile?.access ? profile.files : undefined;
-  const result = await rpc.call('thread/start', {
+  if (resume && kind !== 'chat') throw new CodexError('unauthorized');
+  const config = {
+    ...(files && { default_permissions: files.profile, permissions: { [files.profile]: { filesystem: files.rules } } }),
+    // A repository may carry .codex/config.toml with programs to start as MCP servers. Codex reads it only
+    // in a trusted project, and it trusts by itself every folder it may write to (S6-15).
+    ...(kind === 'workflow' ? { projects: Object.fromEntries([cwd, realpathSync(cwd), ...profile?.repository ? [profile.repository, realpathSync(profile.repository)] : []]
+      .map(path => [path, { trust_level: 'untrusted' }])) } : {}),
+    ...(kind === 'workflow' && profile?.effort ? { model_reasoning_effort: profile.effort } : {}),
+    'sandbox_workspace_write.network_access': false,
+    'web_search': 'disabled', 'features.apps': false, 'features.shell_tool': kind === 'workflow' && !!profile?.access,
+    'features.unified_exec': false, 'features.hooks': false,
+    // The profile starts agents' shells with an empty environment. A thread that works on code gets
+    // PATH alone, to run the repository's own tools (S6-17.7).
+    ...(kind === 'workflow' && profile?.access && process.env.PATH ? { 'shell_environment_policy.set': { PATH: process.env.PATH, ...files?.environment } } : {}),
+    'features.computer_use': kind === 'workflow' && profile?.computer === true && !profile.access,
+    'features.plugins': kind === 'workflow' && profile?.computer === true && !profile.access,
+    'features.memories': enabled,
+    'memories.use_memories': enabled,
+    'memories.generate_memories': enabled,
+    'memories.disable_on_external_context': !external,
+    'memories.min_rate_limit_remaining_percent': memory?.minimumRemaining ?? 30,
+  };
+  const result = resume ? await rpc.call('thread/resume', {
+    threadId: resume, excludeTurns: true, cwd, sandbox: 'read-only', approvalPolicy: 'never', config,
+    ...(profile && { developerInstructions: profile.developerInstructions }),
+  }) : await rpc.call('thread/start', {
     ...(kind === 'chat' && profile ? { developerInstructions: profile.developerInstructions } : {}),
     ...(kind === 'workflow' && profile ? { ...(profile.model && { model: profile.model }), developerInstructions: profile.developerInstructions } : {}),
     cwd, ...(!files && { sandbox: kind === 'workflow' && profile?.access === 'write' ? 'workspace-write' as const : 'read-only' as const }),
-    approvalPolicy: 'never', ephemeral,
-    config: {
-      ...(files && { default_permissions: files.profile, permissions: { [files.profile]: { filesystem: files.rules } } }),
-      // A repository may carry .codex/config.toml with programs to start as MCP servers. Codex reads it only
-      // in a trusted project, and it trusts by itself every folder it may write to (S6-15).
-      ...(kind === 'workflow' ? { projects: Object.fromEntries([cwd, realpathSync(cwd), ...profile?.repository ? [profile.repository, realpathSync(profile.repository)] : []]
-        .map(path => [path, { trust_level: 'untrusted' }])) } : {}),
-      ...(kind === 'workflow' && profile?.effort ? { model_reasoning_effort: profile.effort } : {}),
-      'sandbox_workspace_write.network_access': false,
-      'web_search': 'disabled', 'features.apps': false, 'features.shell_tool': kind === 'workflow' && !!profile?.access,
-      'features.unified_exec': false, 'features.hooks': false,
-      // The profile starts agents' shells with an empty environment. A thread that works on code gets
-      // PATH alone, to run the repository's own tools (S6-17.7).
-      ...(kind === 'workflow' && profile?.access && process.env.PATH ? { 'shell_environment_policy.set': { PATH: process.env.PATH, ...files?.environment } } : {}),
-      'features.computer_use': kind === 'workflow' && profile?.computer === true && !profile.access,
-      'features.plugins': kind === 'workflow' && profile?.computer === true && !profile.access,
-      'features.memories': enabled,
-      'memories.use_memories': enabled,
-      'memories.generate_memories': enabled,
-      'memories.disable_on_external_context': !external,
-      'memories.min_rate_limit_remaining_percent': memory?.minimumRemaining ?? 30,
-    },
+    approvalPolicy: 'never', ephemeral, config,
   });
+  if (resume && result.thread.id !== resume) throw new CodexError('failed');
   const threadId = result.thread.id;
   try {
     const write = kind === 'workflow' && profile?.access === 'write';

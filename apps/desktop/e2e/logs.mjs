@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
+import { choose, chosen } from './support/select.mjs';
 
 async function persisted(home, folder, id) {
   const text = await readFile(join(home, 'logs', folder, id + '.jsonl'), 'utf8');
@@ -53,12 +54,12 @@ test('run journal follows approval and links every step, real thread ID and sess
     }
 
     await book.getByRole('button', { name: 'Фильтры' }).click();
-    await book.getByLabel('Источник события').selectOption('codex-host');
+    await choose(book.getByLabel('Источник события'), 'codex-host');
     await book.getByLabel('Репозиторий').fill(detail.event.project);
     await book.getByRole('searchbox').fill('turn.completed');
     await book.getByText('codex-host · codex.turn.completed').first().waitFor();
     assert.equal(await book.locator('li').count(), events.filter(line => line.event === 'codex.turn.completed').length);
-    await book.getByLabel('Уровень события').selectOption('fatal');
+    await choose(book.getByLabel('Уровень события'), 'fatal');
     await book.getByText('Нет событий по выбранным фильтрам.').waitFor();
     await book.getByRole('button', { name: 'Сбросить' }).click();
     const row = book.locator('li').filter({ hasText: 'engine · step.review.completed' }).first();
@@ -67,8 +68,8 @@ test('run journal follows approval and links every step, real thread ID and sess
     await page.getByRole('heading', { name: 'Тред Codex', exact: true }).waitFor();
     await page.getByText('engine · step.review.completed').first().waitFor();
     const last = detail.steps.filter(step => step.kind === 'review').at(-1);
-    assert.equal(await select.inputValue(), 'thread:' + last.threadId);
-    await select.selectOption('run:' + runId);
+    assert.equal(await chosen(select), 'thread:' + last.threadId);
+    await choose(select, 'run:' + runId);
     await page.getByText('engine · run.completed').waitFor();
     await page.locator('.log-book li').filter({ hasText: 'engine · step.review.completed' })
       .first().locator('.log-event').click();
@@ -107,16 +108,16 @@ test('rebuilds old sessions and exports only one selected journal with its servi
     page.setDefaultTimeout(9_000);
     await page.getByRole('link', { name: 'Журналы', exact: true }).click();
     const select = page.getByRole('combobox', { name: 'Журнал' });
-    await select.selectOption('all');
+    await choose(select, 'all');
     const search = page.getByRole('searchbox', { name: 'Поиск по журналу' });
     await search.fill('потока» запущено');
     await page.locator('.log-book li').nth(1).waitFor();
     assert.equal(await page.locator('.log-book li').count(), 2);
     await search.fill('');
-    await select.selectOption('process:mcp-gateway');
+    await choose(select, 'process:mcp-gateway');
     await page.getByText('mcp-gateway · gateway.ready').first().waitFor();
     assert.equal(await page.getByText('core · core.start').count(), 0);
-    await select.selectOption('session:' + id);
+    await choose(select, 'session:' + id);
     await page.getByText('core · core.stop').waitFor();
     await page.getByRole('button', { name: 'Сохранить для поддержки' }).click();
     const path = await page.locator('.log-export code').innerText();

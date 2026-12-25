@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, FolderOpen, Laptop, Moon, Search, Sun, Trash2 } from './icons'
-import { Button, Card, Field } from '@flow/design-system'
+import { Button, Card, Field, Option, Select } from '@flow/design-system'
 import { MemorySettings } from './memory-settings'
 import type { CommData } from './comm-data'
 import { ChannelSettings } from './comm-controls'
@@ -8,6 +8,7 @@ import { ProfileEditor } from './profile-editor'
 import { TeamSettings } from './team-settings'
 import { AccessPanel, accessGroups } from './access-settings'
 import { ObservationSettings, DataSettings } from './data-settings'
+import { BrowserLogins } from './browser'
 import { GeneralSettings, RoleSettings } from './profile-settings'
 import { GroupActions, FileSources, GroupLinks } from './setting-details'
 import { groupsFor, directories, type SettingsSection } from './setting-groups'
@@ -119,11 +120,11 @@ export function Settings({ values, error, retry, account, initial, start, channe
           {section.id === 'codex' && <>
             <label className="preference-row">
               <span>Одновременные прогоны<small>На каждый слот выделяется отдельная рабочая копия. Новый лимит действует сразу. Текущие прогоны продолжат работу.</small></span>
-              <select aria-label="Число слотов" value={values.codex.slots ?? 1} disabled={busy}
-                onChange={event => void change('codex', { slots: Number(event.target.value) })}>
+              <Select aria-label="Число слотов" value={values.codex.slots ?? 1} disabled={busy}
+                onChange={next => void change('codex', { slots: Number(next) })}>
                 {Array.from(new Set([1, 2, 3, 4, 6, 8, values.codex.slots ?? 1])).sort((a, b) => a - b)
-                  .map(count => <option key={count} value={count}>{count}</option>)}
-              </select>
+                  .map(count => <Option key={count} value={count}>{count}</Option>)}
+              </Select>
             </label>
             <div className="preference-row">
               <span>Проверка в браузере<small>Доступ к окну получает один прогон за раз. Остальные могут работать с кодом.</small></span>
@@ -141,8 +142,8 @@ export function Settings({ values, error, retry, account, initial, start, channe
           {section.id === 'memory' && (
             <>
               {account?.mode === 'replay' && <p className="memory-example">Договорённость в записи действует до перезапуска. Для проверки открывается отдельная тестовая папка.
-                В личном чате выберите «Показывай суммы в рублях». Затем откройте новый чат и спросите о валюте.
-                В примере осталось 65 % лимита. <a href="#/chat">Перейти в чат</a></p>}
+                В личном чате выберите «Показывай суммы в рублях». Затем начните новую сессию и спросите о валюте.
+                В примере осталось 65 % лимита. <a href="#/overview">Перейти в чат</a></p>}
               {!available && !smoke && <p className="memory-warning">{account?.memoryAccess === 'differentAccount'
                 ? 'Память этого профиля принадлежит другому аккаунту. Войдите через исходный аккаунт ChatGPT.'
                 : 'Для работы с памятью нужен подтверждённый аккаунт ChatGPT.'}</p>}
@@ -159,11 +160,11 @@ export function Settings({ values, error, retry, account, initial, start, channe
               </div>
               <label className="preference-row">
                 <span>Запас лимита<small>Для новых чатов. При меньшем остатке Codex отложит фоновое обновление памяти.</small></span>
-                <select aria-label="Запас лимита" disabled={busy || !remember} value={reserve}
-                  onChange={event => void change('memory', { memoryMinRemaining: Number(event.target.value) })}>
+                <Select aria-label="Запас лимита" disabled={busy || !remember} value={reserve}
+                  onChange={next => void change('memory', { memoryMinRemaining: Number(next) })}>
                   {[...new Set([10, 20, 30, 40, 50, 75, reserve])].sort((a, b) => a - b).map(percent =>
-                    <option value={percent} key={percent}>{percent} %</option>)}
-                </select>
+                    <Option value={percent} key={percent}>{percent} %</Option>)}
+                </Select>
               </label>
               <div className="memory-actions">
                 <Button disabled={busy || !available} onClick={() => void memoryAction('openFolder')}><FolderOpen size={17} aria-hidden />Открыть папку</Button>
@@ -177,19 +178,19 @@ export function Settings({ values, error, retry, account, initial, start, channe
             <>
               <label className="preference-row">
                 <span>Подробность журнала<small>Какие события записывать в файл сеанса.</small></span>
-                <select aria-label="Подробность журнала" disabled={busy} value={values.data.logLevel}
-                  onChange={event => void change('data', { logLevel: event.target.value === 'debug' ? 'debug' : 'info' })}>
-                  <option value="info">Основные события</option>
-                  <option value="debug">Для отладки</option>
-                </select>
+                <Select aria-label="Подробность журнала" disabled={busy} value={values.data.logLevel}
+                  onChange={next => void change('data', { logLevel: next === 'debug' ? 'debug' : 'info' })}>
+                  <Option value="info">Основные события</Option>
+                  <Option value="debug">Для отладки</Option>
+                </Select>
               </label>
               <label className="preference-row">
                 <span>Срок до архивации<small>Сколько хранить журналы без сжатия.</small></span>
-                <select aria-label="Срок до архивации" disabled={busy} value={retention}
-                  onChange={event => void change('data', { logRetentionDays: Number(event.target.value) })}>
+                <Select aria-label="Срок до архивации" disabled={busy} value={retention}
+                  onChange={next => void change('data', { logRetentionDays: Number(next) })}>
                   {[...new Set([7, 14, 30, 60, 90, retention])].sort((a, b) => a - b).map(days =>
-                    <option value={days} key={days}>{days} дн.</option>)}
-                </select>
+                    <Option value={days} key={days}>{days} дн.</Option>)}
+                </Select>
               </label>
             </>
           )}
@@ -199,6 +200,7 @@ export function Settings({ values, error, retry, account, initial, start, channe
           {section.id === 'connectors' && (account?.mode === 'replay' || account?.mode === 'live') && <ChannelSettings data={channels}/>}
           {section.id !== 'deployment' && accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} {...props} />}
           {section.id === 'watches' && <ObservationSettings value={values.watches} {...props} />}
+          {section.id === 'computerUse' && <BrowserLogins />}
           {section.id === 'data' && <DataSettings value={values.data} {...props} />}
           {section.id !== 'deployment' && <>
             <GroupLinks group={section.id} />
