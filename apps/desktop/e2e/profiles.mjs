@@ -25,8 +25,9 @@ testProfiles('profiles detect conflicts, recover checked instructions and requir
       const select = page.getByRole('combobox', { name: 'Профиль или скилл' });
       const markdown = page.getByRole('textbox', { name: 'Текст Markdown' });
       const profile = page.getByRole('article', { name: 'Профиль reviewer' });
+      // S7-12: «Расширения» list the roles and profiles; the skills have their own tab.
       await page.evaluate(() => { location.hash = '#/extensions'; });
-      await choose(select, 'profile/reviewer');
+      await page.getByRole('listbox', { name: 'Роли и профили' }).locator('[data-item="profile/reviewer"]').click();
       await profile.getByText('Встроен', { exact: true }).waitFor();
       await button('Создать свою копию').click();
       await markdown.fill(text);
@@ -56,6 +57,7 @@ testProfiles('profiles detect conflicts, recover checked instructions and requir
       await profile.getByText(/Проверь сроки/).waitFor();
       await button('Отклонить версию').click();
       await profile.getByText('Отключён').waitFor();
+      await page.evaluate(() => { location.hash = '#/extensions/skills'; });
       await button('Новый скилл').click();
       await button('Сохранить файл').click();
       const skill = page.getByRole('article', { name: 'Скилл checklist' });

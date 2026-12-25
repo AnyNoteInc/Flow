@@ -161,7 +161,7 @@ export function Connections({ channels, ...props }: AccountControl & { channels?
       <CodexAccount {...props} />
       <Computer {...props} />
     </div>
-    <Card className="preferences-form"><CompanyConnections /></Card>
+    <Card className="preferences-form"><CompanyConnections layout /></Card>
     {(props.account?.mode === 'replay' || props.account?.mode === 'live') && <ChannelSettings data={channels}/>}
   </>
 }

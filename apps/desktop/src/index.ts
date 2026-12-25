@@ -57,6 +57,7 @@ import { acquireProfile, finalize, protectQuit } from './lifecycle';
 import { isolateSession, isolateWindow } from './renderer-security';
 import { createBrowser } from './browser';
 import { browserTools } from './browser-tools';
+import { connectionChecks, extensionUsageOf, loadedSkillNames } from './extension-usage';
 
 declare const UPDATE_BASE_URL: string;
 declare const QA_REPLAY: boolean;
@@ -698,18 +699,44 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           publish('settings.changed', { group, patch: db.getSettings(group) });
       },
     } });
+    // S7-12: the last check of each connection, in memory only.
+    const checks = connectionChecks(name => db.companyConnections.get(name)?.revision);
     const connections = companyConnections({ store: db.companyConnections, vault: companyVault,
       changed: (before, after) => {
+        checks.forget(before?.name, after?.name);
         polled.changed(before, after); observed.changed(before, after); processes?.configureSources();
         ticketServers(); processes?.connectionChanged(before, after);
       },
       leave: connection => connection.kind === 'telegram' ? telegram.leave(connection) : Promise.resolve({ remote: true }) });
     const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...branches.handlers, ...telegram.handlers, ...browser.handlers, ...browserAgent.handlers,
       ...(!replay && { 'mcp.imports': importedServers(home, agent.owner, redactor.containsSecret) }),
-      'company.connections.check': (name: string) => {
+      'company.connections.check': (name: string) => checks.check(name, () => {
         const connection = db.companyConnections.get(name)?.connection;
         return connection?.kind === 'exchange' || connection?.kind === 'telegram' ? channels[connection.kind].check(connection) :
           observabilityConnection.safeParse(connection).success ? observed.check(name) : polled.check(name);
+      }),
+      // S7-12: read only, in the live and the training build. Profiles exist in the training build only:
+      // the live build shows the skills loaded in Codex and changes nothing of what Codex gets.
+      'extensions.usage': async ({ generation }: { generation: number }) => {
+        const user = agent?.owner(generation);
+        if (!user) throw new Error('Extensions unavailable');
+        const registry = servers ?? imports;
+        // The subscriptions of «Связь» are read through their own handler, with its owner check.
+        const accounts = await (async () => manager.handlers['comms.accounts']?.({ generation }) ?? [])().catch(() => []);
+        return extensionUsageOf({
+          graphs: () => manager.graphs(),
+          repositories: () => db.repos.list(),
+          ...(profiles && { profiles: (project?: string) => profiles!.catalog(user, project === localProject.id ? undefined : project).entries
+            .flatMap(({ row, details }) => [{ kind: row.kind, name: row.name, ready: row.status === 'builtin' || row.status === 'approved',
+              skills: details?.kind === 'profile' ? details.skills : [], mcp: details?.kind === 'profile' ? details.mcp : [] }]) }),
+          loadedSkills: () => loadedSkillNames(configReport().loaded),
+          servers: () => { try { return registry?.scan(user).items.map(item => item.server) ?? []; } catch { return []; } },
+          chat: replay ? [] : ['personal', 'mcp'],
+          serverless: replay ? [] : ['daily-mail'],
+          connections: () => db.companyConnections.list().map(view => view.connection.name),
+          comms: () => accounts,
+          checks: checks.results,
+        });
       }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...imports?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     // Monotonic timers stop while a laptop sleeps: check hourly and run once
     // per calendar day instead of after 24 hours of uptime.

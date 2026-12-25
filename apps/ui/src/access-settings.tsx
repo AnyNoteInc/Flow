@@ -5,7 +5,7 @@ import {
   type ToolPolicy, type ToolRole, type SourceKind, type SourcePreference,
 } from '@flow/shared'
 import { ExternalPolicies } from './external-policies'
-import { McpServers } from './mcp-servers'
+import { McpServers, ServersTab } from './mcp-servers'
 import { Repositories } from './repositories'
 import { roleNames } from './setting-groups'
 import { Switch, type SettingProps } from './profile-settings'
@@ -92,7 +92,8 @@ function Computer({ state, busy, save, api, live }: Props & Pick<SettingProps, '
 }
 
 export const accessGroups: SettingsGroup[] = ['mcp', 'permissions', 'computerUse', 'repos', 'connectors']
-export function AccessPanel({ api, group, system }: SettingProps & { group: SettingsGroup }) {
+/** `standalone`: the group is a tab of «Расширения», with the list and details of S7-12. */
+export function AccessPanel({ api, group, system, standalone }: SettingProps & { group: SettingsGroup; standalone?: boolean }) {
   const [access, show] = useState<AccessSettings>()
   const [failed, fail] = useState(false)
   const [busy, wait] = useState(false)
@@ -130,7 +131,7 @@ export function AccessPanel({ api, group, system }: SettingProps & { group: Sett
   switch (group) {
     case 'computerUse': return <Computer api={api} {...props} />
     case 'connectors': return <Connections {...props} />
-    case 'mcp': return <><McpServers live={live} /><Policies {...props} /></>
+    case 'mcp': return <>{standalone ? <ServersTab live={live} /> : <McpServers live={live} />}<Policies {...props} /></>
     case 'permissions': return <>
       {!live && <ExternalPolicies />}
       <h3>Разрешённые источники</h3>

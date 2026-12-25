@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { Sidebar } from './navigation'
-import { findRoutes, inbox, resolveRoute, routes } from './routes'
+import { findRoutes, inbox, resolveRoute, routes, sectionTabs } from './routes'
 
 it('keeps every hash route inside the current document', () => {
   vi.stubGlobal('window', {})
@@ -30,4 +30,12 @@ it('finds a section by its former name after the sections named so', () => {
   expect(findRoutes('чат').map(route => route.id)).toEqual(['overview'])
   expect(findRoutes('агент').map(route => route.id)).toEqual(['extensions'])
   expect(findRoutes('РАСПИС').map(route => route.id)).toEqual(['processes/schedule'])
+})
+
+it('puts the four tabs of «Расширения» under the section, skills last', () => {
+  const extensions = routes.find(route => route.id === 'extensions')!
+  expect(sectionTabs.get(extensions)!.map(tab => [tab.route.id, tab.label])).toEqual([
+    ['extensions', 'Агенты'], ['extensions/connections', 'Подключения'], ['extensions/mcp', 'MCP-серверы'], ['extensions/skills', 'Скиллы']])
+  expect(resolveRoute('#/extensions/skills?id=skill%2Fchecklist').parent).toBe(extensions)
+  expect(findRoutes('скилл').map(route => route.id)).toEqual(['extensions/skills', 'extensions'])
 })

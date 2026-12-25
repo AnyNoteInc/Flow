@@ -20,6 +20,7 @@ const Logs = lazy(() => import('./logs').then(module => ({ default: module.Logs 
 const Activity = lazy(() => import('./activity').then(module => ({ default: module.Activity })))
 const Overview = lazy(() => import('./overview').then(module => ({ default: module.Overview })))
 const RepositoriesScreen = lazy(() => import('./repos-screen').then(module => ({ default: module.RepositoriesScreen })))
+const SkillsTab = lazy(() => import('./skills-tab').then(module => ({ default: module.SkillsTab })))
 const Watches = lazy(() => import('./watches').then(module => ({ default: module.Watches })))
 const Schedule = lazy(() => import('./schedule').then(module => ({ default: module.Schedule })))
 const MailPage = lazy(() => import('./mail-page').then(module => ({ default: module.MailPage })))
@@ -151,6 +152,9 @@ export function App() {
               <Settings {...preferences} key={route.id + (params.get('group') ?? '')} start={sectionId(params.get('group'))} channels={decisions.conversations} account={account.account} initial={standalone[route.id]} />
               {route.id === 'extensions' && <ConfigPanel />}
             </Suspense>}
+          {route.id === 'extensions/skills' && <Suspense fallback={<p>Загружаем скиллы…</p>}>
+            <SkillsTab account={account.account} />
+          </Suspense>}
           {route.id === 'extensions/connections' && <Suspense fallback={<p>Проверяем подключения…</p>}>
             <Connections {...account} channels={decisions.conversations} />
           </Suspense>}

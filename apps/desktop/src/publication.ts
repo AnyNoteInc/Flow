@@ -7,6 +7,20 @@ import {
 import type { WorkflowCatalog } from './workflow-catalog';
 import type { WorkflowTests } from './workflow-tests';
 
+/**
+ * The roles and connections a graph names. The publication card and «Расширения» (S7-12) both read them here,
+ * so a step that reaches a connection cannot be shown in one and missed in the other.
+ */
+export function graphReferences(graph: WorkflowDocument, exchange = isDailyMail(graph) && isExchangeMail(graph)) {
+  const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
+  const delivery = graph.nodes.find(node => node.type === 'communicate')?.parameters;
+  return {
+    roles: graph.nodes.flatMap(node => node.type === 'agent' ? [node.parameters.role] : []),
+    connections: [...exchange ? ['okno'] : [], ...message ? [message.connection] : [], ...delivery?.target === 'notice' ? [delivery.connection] : [],
+      ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] : node.type === 'wait' ? [node.parameters.source] : [])],
+  };
+}
+
 export function revisionOf({ digest, revision }: GraphRevision): GraphRevision { return { revision, digest }; }
 
 // Never expose the account identifier itself in the publication sent to the renderer.
@@ -85,8 +99,7 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
         .map(rule => [rule.source, rule.project, rule.eventType, rule.state, rule.minimum, rule.contains,
           'приоритет ' + rule.priority, rule.inbox === 'ask' ? 'через «Входящие»' : 'в очередь'].filter(Boolean).join(' · ')),
       rights: store.rights(id), agents: graph.nodes.filter(node => node.type === 'agent'),
-      connections: [...exchange ? ['okno'] : [], ...message ? [message.connection] : [], ...delivery?.target==='notice'?[delivery.connection]:[], ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] :
-        node.type === 'wait' ? [node.parameters.source] : [])],
+      connections: graphReferences(graph, exchange).connections,
       channels: graph.nodes.flatMap(node => node.type === 'communicate' && message ?
         [node.parameters.target==='origin'?message.source:node.parameters.room] : node.type === 'draft' && !delivery ? [node.parameters.channel] : []),
       // No network, repository or Code node is representable in the current allowlist.

@@ -22,6 +22,7 @@ import { browserAccount, browserAction, browserAddress, browserCard, browserChoi
   browserSitePolicy, browserSiteRule, browserState, maxBrowserAccounts, maxBrowserCards, maxBrowserLogins, maxBrowserSites } from './browser.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
 import { serviceCheck } from './services.ts';
+import { extensionUsage } from './extensions.ts';
 import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
 import { telegramChatList, telegramLeft, telegramSession, telegramSubmit } from './company-comms.ts';
 import { z } from 'zod';
@@ -331,7 +332,6 @@ const workflow = z.strictObject({
 export type WorkflowSummary = z.infer<typeof workflow>;
 const watchSession = z.strictObject({ generation: z.int().nonnegative() });
 
-const namedItem = z.strictObject({ id, name: text });
 
 // Arguments travel as tuples. A command returning Promise<void> sends null on the wire.
 const none = z.tuple([]);
@@ -554,7 +554,8 @@ export const requests = {
   'mcp.list': { args: z.tuple([memorySession]), result: serverDirectory },
   'mcp.review': { args: z.tuple([serverDecision]), result: serverDirectory },
   'mcp.authenticate': { args: z.tuple([serverAuthentication]), result: serverDirectory },
-  'agents.list': { args: none, result: z.array(namedItem) },
+  // S7-12: who uses each extension, read only; the same in the live and the training build.
+  'extensions.usage': { args: z.tuple([memorySession]), result: extensionUsage },
   // Team mode (S5-09). The invite code goes to the core once; the device token never comes back.
   'team.status': { args: none, result: deploymentView },
   'team.enroll': { args: z.tuple([teamEnrollInput]), result: deploymentView },

@@ -207,7 +207,7 @@ export const requestChannels = [
   'mcp.list',
   'mcp.review',
   'mcp.authenticate',
-  'agents.list',
+  'extensions.usage',
 ] as const;
 
 export const eventChannels = [

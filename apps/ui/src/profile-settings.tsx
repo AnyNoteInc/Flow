@@ -94,7 +94,7 @@ export function GeneralSettings({ value, busy, change, system, api }: SettingPro
   </>
 }
 
-const choice = {
+export const roleChoices = {
   model: { default: 'По умолчанию', fast: 'Быстрая', detailed: 'Подробная' },
   effort: { low: 'Низкое', medium: 'Среднее', high: 'Высокое' },
   instruction: { standard: 'Из процесса', brief: 'Краткий итог', evidence: 'С обоснованием' },
@@ -141,7 +141,7 @@ export function RoleSettings({ value, change, busy, system, account, instruction
         <span>{labels[key]}</span>
         <Select aria-label={labels[key]} disabled={busy || !system} value={live && key === 'model' ? requestedModel(selected.model) ?? 'default' : selected[key]}
           onChange={next => save(key, next)}>
-          {(live && key === 'model' ? liveModels(models, selected.model) : Object.entries(choice[key])).map(([id, label]) => <Option key={id} value={id}>{label}</Option>)}
+          {(live && key === 'model' ? liveModels(models, selected.model) : Object.entries(roleChoices[key])).map(([id, label]) => <Option key={id} value={id}>{label}</Option>)}
         </Select>
       </label>)}
     {instructions && <p className="preference-note">{instructionPresets[selected.instruction] || 'Берём инструкцию из шага процесса без дополнений.'}</p>}
