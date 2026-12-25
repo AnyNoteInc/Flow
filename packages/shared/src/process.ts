@@ -33,7 +33,7 @@ export type NodeResult = z.infer<typeof nodeResult>;
 // S7-09: a browser step of a process run in runtime.db. The run's n8n execution waits on it; the address that resumes
 // the execution is kept sealed by the core (`resumeCipher`), so that the run goes on after a restart of the application.
 /** sent: the person approved the step's form and it went; after a restart the step only resumes, it does not redo the task. */
-export const browserStepPhase = z.enum(['open', 'site', 'signin', 'working', 'submit', 'sent', 'done']);
+export const browserStepPhase = z.enum(['open', 'site', 'signin', 'working', 'submit', 'sending', 'sent', 'done']);
 export type BrowserStepPhase = z.infer<typeof browserStepPhase>;
 export const browserStepRecord = z.strictObject({
   stepId: runId, runId, nodeId: workflowKey, executionId, workflow: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/), graphDigest: digest,

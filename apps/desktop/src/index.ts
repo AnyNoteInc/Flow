@@ -36,7 +36,7 @@ import { startEngine } from './engine';
 import { startMcp } from './mcp';
 import { startAgent } from './agent';
 import { createSystemVault, memoryVault, type Vault } from './secrets';
-import { testVault } from './test-vault';
+import { testEncryption, testVault } from './test-vault';
 import { authorizedBrowserStep } from './agent-scope';
 import { companyConnections } from './company-connections';
 import { authorizeCompanyDelivery } from './company-delivery';
@@ -535,11 +535,12 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     // S7-08: the agent's tools of the built-in browser. S7-09: the test build keeps service-account passwords, the seal
     // of browser steps and the n8n credentials as safeStorage ciphers in a file of its FLOW_HOME, so that a run goes on
     // after a restart; the OS keychain is not touched.
-    const stepVault = testBuild ? testVault(home, safeStorage, name => name.startsWith('browser.') || name.startsWith('n8n.'), redactor) : vault;
+    const stepVault = testBuild ? testVault(home, testEncryption(home, safeStorage), name => name.startsWith('browser.') || name.startsWith('n8n.'), redactor) : vault;
     browserAgent = browserTools({
       home, browser: browser.agent, store: db.browser, owner: generation => agent?.owner(generation),
       vault: stepVault,
       runStep: subject => authorizedBrowserStep(db, subject),
+      runSending: (run, card) => !!processes?.browserSteps?.sending(run, card),
       runCard: (run, card, kind, outcome) => processes?.browserSteps?.decided(run, card, kind, outcome),
       sensitive: text => redactor.containsSecret(text), changed: () => publish('browser.reviews', null),
       log: (event, data) => logs.log('info', 'browser.agent.' + event, {

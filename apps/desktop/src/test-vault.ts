@@ -4,8 +4,18 @@ import { join } from 'node:path';
 import type { Redactor } from '@flow/logging';
 import { secretName } from '@flow/shared';
 import { createVault, type Vault } from './secrets';
+import { trainingStorage } from './telegram-session';
 
 type Encryption = Parameters<typeof createVault>[0]['encryption'];
+
+/**
+ * What the test vault encrypts with. macOS and Windows have safeStorage in the test build. A Linux machine without a
+ * keyring, such as a CI runner, has not, and createVault rightly refuses it there; the test build then takes the training
+ * cipher of the recorded Telegram, whose key comes from the temporary home. It is for training secrets only.
+ */
+export function testEncryption(home: string, system: Encryption, platform: NodeJS.Platform = process.platform): Encryption {
+  return platform === 'linux' ? { ...trainingStorage(home), getSelectedStorageBackend: () => 'gnome_libsecret' } : system;
+}
 
 function parse(value: unknown): Record<string, string> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid test vault');
@@ -17,8 +27,7 @@ function parse(value: unknown): Record<string, string> {
 
 /**
  * S7-09: the test build has no OS keychain, and a process must still go on after a restart there. Only the test build
- * keeps the listed names in one file of the temporary FLOW_HOME: each value is a safeStorage cipher (the mock keychain
- * of the test build), the file is the user's only (0600) and never a link. The OS keychain is not touched.
+ * keeps the listed names in one file of the temporary FLOW_HOME: each value is a cipher (`testEncryption`), the file is the user's only (0600) and never a link. The OS keychain is not touched.
  */
 export function testVault(home: string, encryption: Encryption, names: (name: string) => boolean, redactor: Redactor): Vault {
   const path = join(home, 'state', 'test-vault.json');
