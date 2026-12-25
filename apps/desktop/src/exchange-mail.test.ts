@@ -110,6 +110,12 @@ it('finds a letter read after its day was summarized, for a week', async () => {
 
 it('keeps the last day when the search of the earlier days fails, but not after a withdrawal', async () => {
   await expect(lookup(async () => { throw new Error('timeout'); }).result()).resolves.toMatchObject({ complete: false, items: [{ subject: row.subject }] });
+  const quiet = vi.fn<typeof searchReadInbox>().mockResolvedValueOnce({ messages: [], partial: false }).mockRejectedValueOnce(new Error('timeout'));
+  await expect(exchangeMail('/', () => false, '/', quiet).search(window, new AbortController().signal, () => true))
+    .resolves.toEqual({ complete: false, items: [], unreadable: false });
+  const unsafe = vi.fn<typeof searchReadInbox>().mockResolvedValue({ messages: [{ ...row, subject: 'Пароль для доступа' }], partial: false });
+  await expect(exchangeMail('/', () => false, '/', unsafe).search(window, new AbortController().signal, () => true))
+    .resolves.toEqual({ complete: false, items: [], unreadable: true });
   let allowed = true;
   await expect(lookup(async () => { allowed = false; throw new Error('stopped'); }, () => allowed).result()).rejects.toThrow('Mail access revoked');
 });

@@ -378,10 +378,13 @@ it('drops only the letters whose summary is missing, repeated or unsafe', () => 
   const { result } = mailSummary(items, 'gpt-test');
   const good = { id: '1', summary: letter.summary };
   const bad = [{ id: '2', summary: 'Подробности на https://example.test' }, { id: '3', summary: 'а'.repeat(551) },
-    { id: '4', summary: 'Первая.' }, { id: '4', summary: 'Вторая.' }, { id: '5', summary: 'token=example-value' },
+    { id: '5', summary: 'token=example-value' },
     { id: '6', summary: 'Лишнее поле.', note: 'x' }, { id: '50', summary: 'Чужой номер.' }];
   const answer = (rows: unknown[]) => JSON.stringify({ items: rows });
   expect(result(task.threadId, answer([...bad, good]))).toEqual({ threadId: task.threadId, complete: false,
     items: [{ date: letter.date, sender: letter.sender, subject: 'Письмо 1', summary: letter.summary }] });
+  const full = Array.from({ length: 50 }, () => items[0]!);
+  const surplus = [...full.map((_, i) => ({ id: String(i + 1), summary: letter.summary })), good];
+  expect(mailSummary(full, 'gpt-test').result(task.threadId, answer(surplus)).items).toHaveLength(49);
   for (const rows of [[], bad]) expect(() => result(task.threadId, answer(rows))).toThrow();
 });

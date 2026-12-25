@@ -119,7 +119,13 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
           throw new Error('Mail unavailable');
         }
       }
-      memories.session();
+      // Do not send letters to the model when their summaries cannot be saved. Reading the cards discards stale ones.
+      const session = memories.session();
+      session.cards();
+      if (!session.index.inbox.hasCapacity()) {
+        warn(run.id, 'Во «Входящих» слишком много неразобранных предложений памяти. Почта не читалась. Разберите их и запустите сводку снова.');
+        throw new Error('Memory inbox full');
+      }
       const task = { runId: run.id, threadId: randomUUID(), model, ...mailWindow(run, now()) };
       if (!okno) {
         const answer = computerMailAnswer.parse(await read(task, signal, authorized));
@@ -137,7 +143,7 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
       });
       check(signal);
       if (!batch.items.length) {
-        if (!batch.complete && !batch.known) {
+        if (batch.unreadable) {
           warn(run.id, 'Поиск Exchange не вернул безопасных фрагментов для сводки. Часть писем пропущена.');
           throw new Error('Incomplete Exchange result');
         }
@@ -167,8 +173,8 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
         try { count += proposeMailNotes(memories, run.id, [item], okno); saved++; }
         catch (error) { fault ??= error; }
       }
+      if (fault) warn(run.id, 'Не все сводки попали во «Входящие». Проверьте, не накопились ли там неразобранные предложения.');
       if (fault && !saved) throw fault;
-      if (fault) warn(run.id, 'Часть сводок не попала во «Входящие». Проверьте, не накопились ли там неразобранные предложения.');
       done = true;
       // Only counts reach the run history, logs and n8n. Text is confined to the owner's candidates.
       const summary = (answer.complete && !fault ? '' : 'Обработана часть писем. ') +

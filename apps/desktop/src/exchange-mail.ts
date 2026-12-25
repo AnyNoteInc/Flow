@@ -106,8 +106,12 @@ export function exchangeMail(home: string, sensitive: Sensitive, user = homedir(
     // A long or failed search of the earlier days must not cost the summary of the last one.
     const earlier = await page(since - lookback, since).catch(() => ({ messages: [], partial: true }));
     if (signal.aborted || !authorized()) throw new Error('Mail access revoked');
-    return readPreviews({ messages: [...recent.messages, ...earlier.messages], partial: recent.partial || earlier.partial },
+    const { complete, items, known } = readPreviews(
+      { messages: [...recent.messages, ...earlier.messages], partial: recent.partial || earlier.partial },
       { since: new Date(since - lookback).toISOString(), until: window.until }, sensitive, isKnown);
+    // Only the last day decides whether an empty result means that the mailbox could not be read.
+    const unreadable = !items.length && !known && !readPreviews(recent, window, sensitive).complete;
+    return { complete, items, unreadable };
   }
   return { fingerprint, search };
 }

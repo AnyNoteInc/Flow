@@ -289,7 +289,7 @@ function connector() {
   const { date, sender, subject } = letter;
   const items = [{ date, sender, subject, preview: 'Нужна сверка отчёта до пятницы.' }];
   return { fingerprint: vi.fn(() => 'b'.repeat(64)),
-    search: vi.fn<ExchangeMail['search']>().mockResolvedValue({ items, complete: true, known: 0 }), items };
+    search: vi.fn<ExchangeMail['search']>().mockResolvedValue({ items, complete: true, unreadable: false }), items };
 }
 
 it.each([0, 95])('runs the approved Exchange step once at 09:00 Moscow or after %i minutes asleep', async delay => {
@@ -374,7 +374,7 @@ it('invalidates an Exchange publication on source changes and checks again after
     expect(authorized()).toBe(true);
     c.fingerprint.mockReturnValue('c'.repeat(64));
     expect(authorized()).toBe(false);
-    return { items: c.items, complete: true, known: 0 };
+    return { items: c.items, complete: true, unreadable: false };
   });
   await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Mail access revoked');
   expect(await mail.scheduleReady()).toBe(false);
@@ -388,7 +388,7 @@ it.each(['empty', 'partial', 'error', 'changed'] as const)('handles Exchange %s 
   activate();
   if (mode === 'error') c.search.mockRejectedValueOnce(new Error('private'));
   else if (mode === 'changed') read.mockResolvedValueOnce({ ...answer, items: [{ ...letter, sender: 'Другой' }] });
-  else c.search.mockResolvedValueOnce({ items: [], complete: mode === 'empty', known: 0 });
+  else c.search.mockResolvedValueOnce({ items: [], complete: mode === 'empty', unreadable: mode === 'partial' });
   const result = mail.forRun(run).apply(node, signal);
   if (mode === 'empty') await expect(result).resolves.toMatchObject({ summary: expect.stringContaining('писем — 0') });
   else await expect(result).rejects.toThrow(/Exchange/);
@@ -400,7 +400,7 @@ function pair() {
   const c = connector();
   const other = { date: '2026-12-19 18:00', sender: 'Ирина Белова', subject: 'Релиз PAY-456', preview: 'Согласовать дату выпуска.' };
   const items = [...c.items, other];
-  c.search.mockResolvedValue({ items, complete: true, known: 0 });
+  c.search.mockResolvedValue({ items, complete: true, unreadable: false });
   return { c, other, late: { date: other.date, sender: other.sender, subject: other.subject, summary: 'Согласовать дату.' } };
 }
 
@@ -431,7 +431,7 @@ it('reports a day without new letters even if an unsafe one is still in the inte
   const c = connector();
   const { activate, mail, run, read, signal, warn } = fixture(true, c);
   activate();
-  c.search.mockResolvedValueOnce({ items: [], complete: false, known: 3 });
+  c.search.mockResolvedValueOnce({ items: [], complete: false, unreadable: false });
   await expect(mail.forRun(run).apply(node, signal)).resolves.toMatchObject({
     summary: 'Обработана часть писем. Новых прочитанных писем — 0. Новых сводок во «Входящих» — 0.' });
   expect(read).not.toHaveBeenCalled();
@@ -451,8 +451,20 @@ it('saves the other notes when one is refused and fails when none is saved', asy
   read.mockResolvedValueOnce({ ...answer, items: [letter, late] });
   const result = await mail.forRun(run).apply(node, signal);
   expect(result.summary).toBe('Обработана часть писем. Новых прочитанных писем — 2. Новых сводок во «Входящих» — 1.');
-  expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('Часть сводок'));
+  expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('Не все сводки'));
   expect(memories.session().cards()).toHaveLength(1);
   read.mockResolvedValueOnce({ ...answer, items: [letter] });
   await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('refused');
+  expect(warn).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])('explains a full inbox before reading any mail (Exchange %s)', async exchange => {
+  const c = connector();
+  const { activate, mail, run, read, signal, memories, warn } = fixture(true, exchange ? c : undefined);
+  activate();
+  vi.spyOn(memories.session().index.inbox, 'hasCapacity').mockReturnValue(false);
+  await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Memory inbox full');
+  expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('неразобранных предложений'));
+  expect(c.search).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
 });

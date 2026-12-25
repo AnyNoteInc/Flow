@@ -9,7 +9,7 @@ const { date, sender, subject, summary } = computerMailReport.shape.items.elemen
 const preview = z.strictObject({ date, sender, subject, preview: computerMailField });
 type Preview = z.infer<typeof preview>;
 const response = z.strictObject({
-  items: z.array(z.unknown()).max(50),
+  items: z.array(z.unknown()).max(500),
 });
 const answered = z.strictObject({ id: z.string().regex(/^(?:[1-9]|[1-4]\d|50)$/), summary });
 
