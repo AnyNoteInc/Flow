@@ -37,6 +37,9 @@ export function localFolderStore(db: Database.Database) {
     },
     remove(id: string) {
       db.transaction(() => {
+        // Its repositories' settings go with it; one with Flow's branches keeps the folder (S7-11).
+        if (db.prepare('SELECT 1 FROM local_branches b JOIN local_repositories r ON r.id=b.repository WHERE r.folder=?').get(id)) throw new Error('Folder has branches');
+        db.prepare('DELETE FROM local_repositories WHERE folder=?').run(localFolderId.parse(id));
         if (db.prepare('DELETE FROM local_folders WHERE id=?').run(localFolderId.parse(id)).changes) audit.run(Date.now(), id, JSON.stringify(['removed']));
       }).immediate();
     },

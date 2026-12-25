@@ -14,7 +14,7 @@ import {
 // repositories reaches Codex: no thread opens them, no fact or memory names them.
 
 interface Options {
-  db: Pick<Storage, 'folders'>;
+  db: Pick<Storage, 'folders' | 'branches'>;
   /** Flow's folder: never added, never walked. */
   home: string;
   owner: (generation: number) => string | undefined;
@@ -133,6 +133,16 @@ export function localFolderHandlers(options: Options) {
     if ('refused' in result) return answer(result.refused);
     return localFolderAdded.parse({ ...await list(), added: result.id });
   }
+  /** S7-11: the repository a node of a tree names, while its folder is still the one the person picked. */
+  async function locate(input: Session & { folder: string; node: string }) {
+    session(input);
+    const { row, walk } = await current(input.folder);
+    const place = walk?.places.get(input.node);
+    const node = walk?.nodes.find(item => item.id === input.node);
+    if (!walk || place === undefined || node?.kind !== 'repository') return undefined;
+    const path = place ? join(row.path, place) : row.path;
+    return { folder: row.id, root: row.path, place, name: node.name, shown: shown(path), flow: await flowHome(), user: await personal() };
+  }
   async function repository(input: Session & { folder: string; node: string }): Promise<LocalRepository> {
     session(input);
     const { row, walk } = await current(input.folder);
@@ -156,13 +166,22 @@ export function localFolderHandlers(options: Options) {
         await view(input.folder, true);
         return list();
       },
-      'repos.removeFolder': async (input: Session & { folder: string }) => {
+      'repos.removeFolder': async (input: Session & { folder: string }): Promise<LocalFolderAdded> => {
         session(input);
+        // Flow's branches of its repositories hold the person's work: they go first, one by one.
+        if (db.branches.inFolder(input.folder)) return localFolderAdded.parse({ ...await list(), refused: 'branches' });
         db.folders.remove(input.folder);
         walks.delete(input.folder);
         return list();
       },
       'repos.local': repository,
+    },
+    locate, inspection, session,
+    /** The repository at a place of a folder, from Flow's own record of it: when the folder is still the one picked. */
+    async at(folder: string, place: string) {
+      const { row, walk } = await current(folder).catch(() => ({ row: undefined, walk: undefined }));
+      if (!row || !walk || ![...walk.places.values()].includes(place)) return undefined;
+      return { folder: row.id, root: row.path, place, user: await personal() };
     },
   };
 }

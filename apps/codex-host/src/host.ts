@@ -687,8 +687,27 @@ export function createHost(options: HostOptions) {
     return Promise.all([...toolChats.keys()].map(dropToolChat));
   }
   // S7-03: a reopened session continues its Codex thread, and the core learns which one it was.
+  // S7-11: a session in a branch edits the branch's working copy in the sandbox, without network, and sees nothing
+  // else of the disk that code-access.ts closes. Commit and push stay the person's: the thread is told so, and Git
+  // inside the sandbox cannot write the clone. Without the macOS profile there is no session in a branch.
+  function branchCode(code: Extract<HostRequest, { method: 'send' }>['code']) {
+    if (!code) return undefined;
+    if (process.platform !== 'darwin') throw new CodexError('unauthorized');
+    const cwd = workingDirectory(code.branch, code.workspace);
+    const temp = workingDirectory(code.branch, code.workspace, '-tmp');
+    const repository = repositoryFolder(join(code.workspace, 'repos', 'local-' + code.repository));
+    const rules = codeFiles({ home: root, allow: [cwd, repository], temp, closed: code.closed, user: options.user ?? userInfo().homedir });
+    // The rules name what is there now, such as the other clones and working copies of Flow's folder: when they change,
+    // the thread is taken again with the new ones.
+    const key = JSON.stringify({ code, rules });
+    // The profile's name carries the rules: Codex reports it back, and a thread with other rules does not pass.
+    const profile = codeProfile + '-' + createHash('sha256').update(key).digest('hex').slice(0, 16);
+    return { cwd, key, profile: { access: 'write' as const, repository, files: { profile, environment: codeEnvironment(temp), rules } },
+      instructions: 'Это сессия в ветке ' + JSON.stringify(code.name) + ' репозитория человека. Текущая папка — рабочая копия этой ветки. ' +
+        'Читай и меняй файлы только в ней, запускай тесты. Сети нет. Не делай коммит, не меняй историю Git и не отправляй ветку: это делает человек.' };
+  }
   function past(id: string, request: Extract<HostRequest, { method: 'send' }>) {
-    return { resume: request.resume, history: request.history, choice: request.choice,
+    return { resume: request.resume, history: request.history, choice: request.choice, code: branchCode(request.code),
       opened: (thread: string) => send({ type: 'thread', id, thread }), usage: (context: ContextUsage) => send({ type: 'usage', id, context }) };
   }
   async function toolTurn(id: string, request: Extract<HostRequest, { method: 'send' }>) {
@@ -932,6 +951,7 @@ export function createHost(options: HostOptions) {
           if (request.session !== client.accountRevision || (options.smoke && request.text !== smokePrompt)) {
             throw new CodexError('unauthorized');
           }
+          if (request.code && (request.tools || request.purpose || request.focus || request.facts || options.smoke)) throw new CodexError('unauthorized');
           if (request.tools && options.live && !options.workflowFixture) {
             const text = await toolTurn(id, request);
             if (request.session !== client.accountRevision) throw new CodexError('unauthorized');

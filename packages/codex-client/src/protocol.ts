@@ -110,7 +110,7 @@ export const protocol = {
   // S7-03: a reopened session continues its own thread, under the same limits as a new one.
   'thread/resume': {
     input: z.strictObject({
-      threadId: id, excludeTurns: z.literal(true), cwd: id, sandbox: z.literal('read-only'), approvalPolicy: z.literal('never'),
+      threadId: id, excludeTurns: z.literal(true), cwd: id, sandbox: z.literal('read-only').optional(), approvalPolicy: z.literal('never'),
       developerInstructions: id.optional(), config: z.record(z.string(), z.json()),
     }),
     output: opened,

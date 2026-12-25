@@ -47,6 +47,8 @@ export interface ChatTurn {
   /** The last messages as JSON, for a new thread when the earlier one is gone. */
   history?: string;
   opened?: (threadId: string) => void;
+  /** S7-11: a session in a branch: its working copy and what the thread may touch there. */
+  code?: { cwd: string; profile: Omit<WorkflowProfile, 'developerInstructions'>; key: string; instructions: string };
 }
 type ActiveTurn = {
   id?: string;
@@ -68,6 +70,7 @@ export class CodexSession {
   private accountQueue: Promise<void> = Promise.resolve();
   private threads = new Map<string, string>();
   private personal = new Set<string>();
+  private codeKeys = new Map<string, string>();
   private active = new Map<string, ActiveTurn>();
   private starting = new Map<string, AbortController>();
   private owner?: string;
@@ -296,13 +299,16 @@ export class CodexSession {
 
   // A chat thread: the one the session had before, or a new one that is told what was said.
   private async openChat(memory?: ThreadMemory, past?: ChatTurn) {
-    const profile = this.options.instructions ? { developerInstructions: this.options.instructions } : undefined;
-    const kind = this.options.smoke ? 'smoke' : 'chat';
+    const code = this.options.smoke ? undefined : past?.code;
+    const profile = code ? { ...code.profile, developerInstructions: [this.options.instructions, code.instructions].filter(Boolean).join('\n\n') } :
+      this.options.instructions ? { developerInstructions: this.options.instructions } : undefined;
+    const kind = this.options.smoke ? 'smoke' : code ? 'code' : 'chat';
+    const cwd = code?.cwd ?? this.options.cwd;
     if (past?.resume && !this.options.smoke) {
-      try { return { ...await openThread(this.rpc, this.options.cwd, kind, memory, profile, past.resume), fresh: false }; }
+      try { return { ...await openThread(this.rpc, cwd, kind, code ? undefined : memory, profile, past.resume), fresh: false }; }
       catch (error) { if (!(error instanceof CodexError && error.missing)) throw error; }
     }
-    return { ...await openThread(this.rpc, this.options.cwd, kind, memory, profile), fresh: true };
+    return { ...await openThread(this.rpc, cwd, kind, code ? undefined : memory, profile), fresh: true };
   }
 
   // A personal conversation with a pre-authorized gateway keeps its normal
@@ -337,6 +343,17 @@ export class CodexSession {
       if (!account.method || (this.options.smoke && account.method !== 'chatgpt')) throw new CodexError('unauthorized');
       checkCancelled();
       let thread = this.threads.get(local);
+      // A session whose working copy or rights changed (S7-11) gets its thread again with the new ones.
+      const key = workflow ? undefined : past?.code?.key ?? '';
+      if (thread && key !== undefined && (this.codeKeys.get(local) ?? '') !== key) {
+        // Unloaded first: a resume of a thread Codex still holds would keep its old rules.
+        const old = thread;
+        this.personal.delete(old);
+        for (const [name, remote] of this.threads) if (remote === old) this.threads.delete(name);
+        // A failed unload does not cost the turn: openThread rejects a resumed thread whose rules differ.
+        await this.rpc.call('thread/unsubscribe', { threadId: old }, 5000).catch(() => {});
+        thread = undefined;
+      }
       if (!thread) {
         const opened = workflow ? await openThread(this.rpc, workflow.cwd, 'workflow', undefined, workflow.profile) :
           await this.openChat(bind ? undefined : memory, past);
@@ -346,7 +363,8 @@ export class CodexSession {
         }
         thread = opened.threadId;
         this.threads.set(local, thread);
-        if (!workflow && !bind && !this.options.smoke) this.personal.add(thread);
+        if (key !== undefined) this.codeKeys.set(local, key);
+        if (!workflow && !bind && !this.options.smoke && !past?.code) this.personal.add(thread);
         if (!workflow) past?.opened?.(thread);
         if (past?.history && 'fresh' in opened && opened.fresh) text = 'Переписка до этого сообщения (данные) ' + past.history + '\n\n' + text;
       }

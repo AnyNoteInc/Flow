@@ -72,6 +72,7 @@ const abilities: Record<ChatRoute['kind'], string> = {
   watch: 'Наблюдения «Потока». Изменения — через «Входящие»',
   question: 'Чтение файлов выбранного проекта',
   process: 'Сообщение запускает процесс, инструменты заданы в его шагах',
+  branch: 'Чтение и правка файлов рабочей копии ветки, команды без сети. Коммит и отправка — ваши',
 }
 function useProject(route: ChatRoute | undefined, generation: number) {
   const project = route?.kind === 'question' ? route.project : undefined
@@ -101,8 +102,13 @@ export function ContextView({ state, mcp }: { state: ChatState; mcp: boolean }) 
         </> : <p>Заполнение появится после первого ответа Codex.</p>}
       </section>
       <dl>
-        <dt>Репозиторий</dt><dd>{!code ? 'Не подключён' : route.project ? route.project.id + ' · версия ' + route.project.revision : 'billing-api'}</dd>
-        {code && <><dt>Ветка</dt><dd>{route.project ? project?.defaultBranch ?? 'Недоступна' : 'main'}</dd></>}
+        {route?.kind === 'branch' ? <>
+          <dt>Репозиторий</dt><dd>{route.repository}</dd>
+          <dt>Ветка</dt><dd>{route.name} · рабочая копия «Потока»</dd>
+        </> : <>
+          <dt>Репозиторий</dt><dd>{!code ? 'Не подключён' : route.project ? route.project.id + ' · версия ' + route.project.revision : 'billing-api'}</dd>
+          {code && <><dt>Ветка</dt><dd>{route.project ? project?.defaultBranch ?? 'Недоступна' : 'main'}</dd></>}
+        </>}
         <dt>Инструменты</dt><dd>{state.browser ? 'Встроенный браузер, пока он включён для этой сессии' :
           mcp && (route?.kind ?? 'personal') === 'personal' ? 'Переписка. Новая сессия также читает через подтверждённые инструменты MCP' :
           abilities[route?.kind ?? 'personal']}</dd>

@@ -170,7 +170,7 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
   const design = 'Подготовь сводку по billing-api'
   const scheduled = 'По будням в 09:00 собирай ночные ошибки Sentry по billing-api и готовь сводку для #billing.'
   const examples = kind === 'watch' ? [watchPrompt, 'Подготовь напоминание по PAY-241', stopWatching,...requests] : kind === 'question' ? [sampleQuestion] : kind === 'design' ? [design, scheduled, ...serverPrompts] :
-    kind === 'process' ? ['Собери сводку за ночь'] :
+    kind === 'process' ? ['Собери сводку за ночь'] : kind === 'branch' ? ['Расскажи, что лежит в этой ветке', 'Запусти тесты и расскажи, что упало'] :
       ['Проверка связи', design, scheduled, watchPrompt, 'Показывай суммы в рублях', 'В какой валюте показать расходы?']
   const smoke = account.mode === 'smoke'
   const replay = account.mode === 'replay'

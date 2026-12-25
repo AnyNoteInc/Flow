@@ -45,3 +45,39 @@
   .repos-facts dl { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .repos-facts dd { margin-bottom: 8px; }
 }
+/* S7-11: branches, files and the editor. */
+.branches, .branch-files { display: grid; gap: 12px; }
+.branch-create { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.branch-field { display: grid; gap: 4px; min-width: 200px; color: var(--secondary); font: var(--body-small); }
+.branch-field textarea { min-height: 72px; resize: vertical; font: var(--body-medium); }
+.branch-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.branch-row { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border-light); border-radius: var(--radius-medium); }
+.branch-row > header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.branch-name { display: grid; flex: 1; min-width: 0; }
+.branch-name code { font: 14px/20px var(--font-code); overflow-wrap: anywhere; }
+.branch-name small { color: var(--secondary); font: var(--body-small); }
+.branch-actions, .branch-commit { display: grid; gap: 10px; }
+.branch-commit { justify-items: start; }
+.branch-commit .branch-field { width: min(100%, 560px); }
+.branch-author { display: flex; flex-wrap: wrap; gap: 12px; }
+.branch-row dialog[open] { display: grid; gap: 12px; max-width: 480px; }
+.branch-row dialog footer { display: flex; justify-content: end; gap: 8px; }
+.branch-perimeter { display: flex; align-items: center; gap: 10px; font: var(--label-large); }
+.branch-perimeter input { width: 18px; height: 18px; accent-color: var(--primary); }
+.branch-browser { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); gap: 12px; min-height: 320px; }
+.branch-tree { display: grid; align-content: start; gap: 4px; min-width: 0; }
+.branch-tree ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 50vh; overflow: auto; }
+.branch-tree button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: var(--body-medium); text-align: left; cursor: pointer; }
+.branch-tree button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.branch-tree button:hover { background: var(--fill-hover); }
+.branch-tree button[aria-current] { background: var(--fill-selected); }
+.branch-tree button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.branch-path code { font: 12px/18px var(--font-code); color: var(--secondary); overflow-wrap: anywhere; }
+.branch-new { display: flex; gap: 4px; margin-top: 8px; }
+.branch-new .flow-field { min-width: 0; flex: 1; }
+.branch-editor { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.branch-editor > header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.branch-editor > header code { flex: 1; min-width: 0; font: 13px/20px var(--font-code); overflow-wrap: anywhere; }
+.branch-conflict { display: grid; gap: 8px; padding: 10px 12px; border-radius: var(--radius-medium); background: color-mix(in srgb, var(--md-sys-color-error) 10%, transparent); }
+.branch-disk summary { cursor: pointer; font: var(--label-large); margin-bottom: 6px; }
+@media (max-width: 900px) { .branch-browser { grid-template-columns: minmax(0, 1fr); } }

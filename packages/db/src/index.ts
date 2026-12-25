@@ -16,6 +16,7 @@ import { toolActions } from './tool-actions.js';
 import { browserStore } from './browser.js';
 import { browserStepStore } from './browser-steps.js';
 import { localFolderStore } from './local-folders.js';
+import { localBranchStore } from './local-branches.js';
 import { teamPackages } from './packages.js';
 import { teamCards } from './team-cards.js';
 import { issueCommentStore } from './issue-comments.js';
@@ -39,6 +40,7 @@ import { createRunStore } from './runs.js';
 export { audiences } from './comm-history.js';
 export { type BrowserStepStore } from './browser-steps.js';
 export { type LocalFolderRow, type LocalFolderStore } from './local-folders.js';
+export { type LocalBranchRow, type LocalBranchStore, type LocalRepositoryRow } from './local-branches.js';
 export type { RunAccess } from './overview.js';
 export type { MessageRoutes, MessageNotice } from './comm-events.js';
 export type { RunOrigin, RunStore } from './runs.js';
@@ -185,6 +187,7 @@ export async function openStorage(home: string, options: DatabaseOptions & {
       browser: browserStore(flow, mode),
       browserSteps: browserStepStore(flow, mode),
       folders: localFolderStore(flow),
+      branches: localBranchStore(flow, mode),
       packages: (owner: string) => teamPackages(flow, mode, owner),
       issueComments: issueCommentStore(flow, mode), teamCards: teamCards(flow), team: teamSettingsStore(flow),
       confirmations: (owner: string, kind: Parameters<typeof confirmations>[3], context?: string) => confirmations(flow, mode, owner, kind, context),

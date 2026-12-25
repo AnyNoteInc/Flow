@@ -20,7 +20,7 @@ import { loginItem } from './login-item';
 import { defaultPolicy, toolAuthority } from '@flow/mcp';
 import { lstat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, protocol, safeStorage, session, shell, Tray, utilityProcess } from 'electron';
 import { closedFolders, createConfigService, smokeHome } from '@flow/config';
 import { supportArchive } from './support';
@@ -38,6 +38,7 @@ import { startAgent } from './agent';
 import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { testEncryption, testVault } from './test-vault';
 import { localFolderHandlers } from './local-folders';
+import { localBranchHandlers } from './local-branches';
 import { authorizedBrowserStep } from './agent-scope';
 import { companyConnections } from './company-connections';
 import { authorizeCompanyDelivery } from './company-delivery';
@@ -479,15 +480,34 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     const found = await toolPath;
     if (found) process.env.PATH = found;
     if (shutdown.exiting()) return;
+    // S7-10: the person's folders of repositories; only shown, nothing of them goes to Codex.
+    const folders = localFolderHandlers({ db, home, owner: generation => agent?.owner(generation), window: () => mainWindow, dialog: () => dialog });
+    // S7-11: Flow's branches of those repositories, in its own clone; a push waits in «Входящие».
+    db.branches.recover();
+    const branches = localBranchHandlers({ db, home, folders, owner: generation => agent?.owner(generation), local: replay,
+      changed: () => publish('inbox.pushes', null), sensitive: text => redactor.containsSecret(text),
+      // The code of the repository no longer goes to Codex: a turn of a session in one of its branches stops now.
+      sealed: repository => void Promise.resolve().then(async () => {
+        const state = await agent?.handlers['chat.state']!('main');
+        const route = state?.route;
+        if (state?.busy && route?.kind === 'branch' && db.branches.branch(route.branch)?.repository === repository) await agent?.handlers['chat.cancel']!('main');
+      }).catch(() => logs.log('warn', 'repos.perimeter', 'Не удалось остановить ход сессии в ветке')) });
     agent = startAgent({ home, logs, publish, redactor, vault, config,
       watchSession: () => { servers?.cancel(); imports?.cancel(); processes?.watchSession(); }, noteMessage: activity?.message,
       conversations: { history: db.chats, projects, repo: () => replay && db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
-        ...(!replay && { kinds: ['personal', 'process', 'design', 'watch', 'mcp'] as const, facts: () => companyFacts(db),
+        ...(!replay && { kinds: ['personal', 'process', 'design', 'watch', 'mcp', 'branch'] as const, facts: () => companyFacts(db),
           personalMcp: (user: string) => !!imports?.scan(user).items.some(({ server, status }) =>
             status === 'approved' && server.roles.includes('chat') && !server.projects.length && !server.workflows.length) }),
         disconnect: () => processes?.closeSessionRuns(),
         workspace: () => db.getSettings('data').workspace ?? 'workspace',
         runTitle: id => { try { return db.runs.get(id).event.title; } catch { return undefined; } },
+        branchRoute: id => {
+          const found = db.branches.branch(id);
+          const row = found && db.branches.get(found.repository);
+          const folder = row && db.folders.get(row.folder);
+          return folder && { name: found!.name, repository: basename(row.place || folder.path), perimeter: row.perimeter };
+        },
+        branch: id => branches.chat(id),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) },
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint,
       audit: action => db.trackProcessMemory(action, 'codex-runs') });
@@ -685,9 +705,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         ticketServers(); processes?.connectionChanged(before, after);
       },
       leave: connection => connection.kind === 'telegram' ? telegram.leave(connection) : Promise.resolve({ remote: true }) });
-    // S7-10: the person's folders of repositories; only shown, nothing of them goes to Codex.
-    const folders = localFolderHandlers({ db, home, owner: generation => agent?.owner(generation), window: () => mainWindow, dialog: () => dialog });
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...telegram.handlers, ...browser.handlers, ...browserAgent.handlers,
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...branches.handlers, ...telegram.handlers, ...browser.handlers, ...browserAgent.handlers,
       ...(!replay && { 'mcp.imports': importedServers(home, agent.owner, redactor.containsSecret) }),
       'company.connections.check': (name: string) => {
         const connection = db.companyConnections.get(name)?.connection;

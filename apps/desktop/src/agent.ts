@@ -79,9 +79,11 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
     fixtureOwner: mode === 'replay' ? () => currentOwner ?? '' : undefined,
     thread: () => routes.thread(), remember: () => routes.remember(),
-    renewed: () => { personalMcp = false; tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
+    renewed: () => { personalMcp = false; branchTurn = undefined; tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   let questionThread: string | undefined;
+  // S7-11: a message of a session in a branch that waits for the branch's working copy, not yet sent to Codex.
+  let branchTurn: { cancelled: boolean } | undefined;
   // The host request of the current chat turn: only its thread belongs to the open session.
   let chatTurn: string | undefined;
   let dispatchedQuestion: string | undefined;
@@ -140,6 +142,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       playback?.disconnected();
       questionThread = undefined;
       chatTurn = undefined;
+      branchTurn = undefined;
       routes.reset(value.available ? currentOwner : undefined);
       memory.resetChat();
     }
@@ -336,6 +339,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   function finish(reply: HostMessage, commit?: string) {
     chat.busy = false;
     chatTurn = undefined;
+    branchTurn = undefined;
     questionThread = undefined;
     if (reply.type === 'question' && chat.route?.kind === 'question' && routes.readable(chat.route, commit)) {
       chat.messages.push({ role: 'assistant', text: redactor.text(reply.answer.text, 2000), references: reply.answer.references, ...(commit && { commit }) });
@@ -532,6 +536,14 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
         return null;
       }
       if (chat.route?.kind === 'question' && chat.route.project) throw new Error('Use the selected project');
+      // S7-11: a session in a branch sees the branch's code; with the perimeter flag on it does not start at all.
+      const branch = chat.route?.kind === 'branch' ? chat.route.branch : undefined;
+      if (branch !== undefined) {
+        const perimeter = conversations?.branchRoute?.(branch)?.perimeter;
+        if (perimeter === undefined) throw new Error('Ветка недоступна.');
+        if (perimeter) throw new Error('Код этого репозитория не покидает периметр.');
+        if (mode === 'smoke') throw new Error('Чат недоступен.');
+      }
       if (!chat.messages.length) {
         rebuild();
         // Never add tools to an existing personal thread. A reviewed catalog
@@ -549,7 +561,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       // pages of sites are an outside source.
       const browsing = chat.route?.kind === 'personal' && !!chat.browser;
       // The session keeps memory off after it, too: its thread holds the pages (saved with the session by record()).
-      if (browsing) chat.memoryEnabled = false;
+      // A session in a branch is not remembered either: its thread holds the code.
+      if (browsing || branch !== undefined) chat.memoryEnabled = false;
       const policy = memory.forChat();
       const extra = personalMcp ? { purpose: 'personal' as const } : purpose(browsing ? 'browser' : chat.route?.kind);
       if (chat.route?.kind === 'watch' && !routes.claimWatch(requestId, safe)) return null;
@@ -565,19 +578,44 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       logs.log('info', 'turn.start', 'Сообщение передано Codex', { source: 'codex-host' });
       const started = generation;
       const settle = (reply: HostMessage) => { if (generation === started) finish(reply); };
-      const action = questionThread ?
-        invoke({ method: 'question', session: hostSession, threadId: questionThread, text: safe }) :
-        invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy, ...extra, ...past(), ...(chat.model && { choice: chat.model }) }, turnTime, undefined,
+      const session = hostSession;
+      // A session in a branch first finds the branch's working copy; any other message goes to Codex at once.
+      const code = async () => {
+        const found = await conversations?.branch?.(branch!);
+        if (!found || found.perimeter || generation !== started) throw new Error('Ветка недоступна.');
+        return { code: found.code };
+      };
+      const ask = (work: { code?: NonNullable<Awaited<ReturnType<typeof code>>>['code'] }) =>
+        invoke({ method: 'send', session, threadId, text: safe, memory: policy, ...extra, ...past(), ...work, ...(chat.model && { choice: chat.model }) }, turnTime, undefined,
           personalMcp ? { role: 'chat', area: 'mcp' } : chat.route?.kind === 'design' ? { role: 'chat' } :
           chat.route?.kind === 'watch' || chat.route?.kind === 'mcp' ? { role: 'chat', area: chat.route.kind } :
           browsing ? { role: 'chat', area: 'browser' } : undefined,
           undefined, request => { chatTurn = request; });
+      const action = questionThread ?
+        invoke({ method: 'question', session, threadId: questionThread, text: safe }) :
+        branch === undefined ? ask({}) : (() => {
+          const turn = branchTurn = { cancelled: false };
+          // The marker stays until the message leaves or the turn ends, so every stop meanwhile lands on it.
+          const release = () => { if (branchTurn === turn) branchTurn = undefined; };
+          return code().then(work => {
+            release();
+            // Checked again just before the message leaves: the person may have stopped it or turned the perimeter on.
+            if (turn.cancelled || generation !== started || conversations?.branchRoute?.(branch)?.perimeter !== false)
+              return { type: 'fault', code: 'interrupted' } as const;
+            return ask(work);
+          }, error => { release(); throw error; });
+        })();
       void action.then(settle,
         () => settle({ type: 'fault', code: 'offline' }));
       return null;
     },
     'chat.cancel': async id => {
       ensureThread(id);
+      if (chat.busy && branchTurn && chat.route?.kind === 'branch') {
+        // Not in Codex yet: it never goes there.
+        branchTurn.cancelled = true;
+        return null;
+      }
       if (chat.busy) {
         if (chat.route?.kind === 'question' && chat.route.project) {
           if (!questionThread) throw new Error('Остановка уже запрошена.');

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Button, Chip } from '@flow/design-system'
 import type { FolderRefusal, LocalFolder, LocalFolders, LocalNode, LocalRepository } from '@flow/shared'
+import { BranchesTab, FilesTab, OptionsTab, useBranches } from './branches'
 import { statusNames } from './chat-panel'
 import { ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Trash2 } from './icons'
 import { useOwnerGeneration } from './owner'
@@ -25,6 +26,7 @@ const refusals: Record<FolderRefusal, string> = {
   duplicate: 'Эта папка уже в списке.',
   limit: 'В списке уже 20 папок. Уберите лишнюю, чтобы добавить новую.',
   unreadable: 'Папку не удалось прочитать.',
+  branches: 'В папке есть ветки «Потока». Удалите их на вкладке «Ветки» или уберите папку вместе с ними.',
 }
 const repositoryTabs = [['overview', 'Обзор'], ['branches', 'Ветки'], ['files', 'Файлы'], ['options', 'Параметры']] as const
 type RepositoryTab = typeof repositoryTabs[number][0]
@@ -100,8 +102,17 @@ function Repositories({ generation, registry }: { generation: number; registry: 
     }
   })
   const scan = (folder: string) => act(async () => setFolders((await api().repos.scanFolder({ generation, folder })).folders))
-  const remove = (folder: string) => act(async () => {
-    setFolders((await api().repos.removeFolder({ generation, folder })).folders)
+  // A folder with Flow's branches stays until the person agrees to remove them with it.
+  const [held, hold] = useState<string>()
+  const remove = (folder: string, branches = false) => act(async () => {
+    const result = await api().repos.removeFolder({ generation, folder, ...(branches && { branches: true as const }) })
+    setFolders(result.folders)
+    if (result.refused) {
+      setNotice(refusals[result.refused])
+      if (result.refused === 'branches') hold(folder)
+      return
+    }
+    hold(undefined)
     setSelected({ kind: 'registry' })
   })
   function choose(row: Row | 'registry') {
@@ -170,12 +181,15 @@ function Repositories({ generation, registry }: { generation: number; registry: 
     <section className="repos-detail" aria-label="Сведения">
       {selected.kind === 'registry' ? registry : !folder || !node ? <p className="repos-quiet">Выберите папку или репозиторий.</p> :
         node.kind === 'repository' ? <RepositoryView key={folder.id + node.id} generation={generation} folder={folder} node={node} /> :
-          <FolderView folder={folder} node={node} busy={busy} scan={() => scan(folder.id)} remove={() => remove(folder.id)} />}
+          <FolderView folder={folder} node={node} busy={busy} scan={() => scan(folder.id)} remove={() => remove(folder.id)}
+            held={held === folder.id} removeAll={() => remove(folder.id, true)} />}
     </section>
   </div>
 }
 
-function FolderView({ folder, node, busy, scan, remove }: { folder: LocalFolder; node: LocalNode; busy: boolean; scan: () => void; remove: () => void }) {
+function FolderView({ folder, node, busy, scan, remove, held, removeAll }: {
+  folder: LocalFolder; node: LocalNode; busy: boolean; scan: () => void; remove: () => void; held: boolean; removeAll: () => void
+}) {
   const root = node.parent === null
   const below = useMemo(() => {
     const ids = new Set([node.id])
@@ -200,6 +214,10 @@ function FolderView({ folder, node, busy, scan, remove }: { folder: LocalFolder;
       <Button variant="text" disabled={busy} onClick={remove}><Trash2 size={20} />Убрать из списка</Button>
     </div>}
     {root && <p className="repos-quiet">Файлы на диске остаются на месте: «Поток» только убирает папку из списка.</p>}
+    {root && held && <div className="branch-conflict" role="alert">
+      <p>В репозиториях этой папки есть ветки «Потока». Их рабочие копии и коммиты, которые не отправлены, пропадут вместе с папкой.</p>
+      <div className="repos-actions"><Button variant="primary" disabled={busy} onClick={removeAll}><Trash2 size={20} />Убрать вместе с ветками</Button></div>
+    </div>}
   </div>
 }
 
@@ -209,6 +227,8 @@ function RepositoryView({ generation, folder, node }: { generation: number; fold
   const [tab, setTab] = useState<RepositoryTab>('overview')
   const [serial, setSerial] = useState(0)
   const list = useRef<HTMLDivElement>(null)
+  const place = { generation, folder, node }
+  const branches = useBranches(place)
   useEffect(() => {
     let live = true
     Promise.resolve().then(() => api().repos.local({ generation, folder: folder.id, node: node.id })).then(value => { if (live) { setInfo(value); setFailed(false) } },
@@ -238,11 +258,8 @@ function RepositoryView({ generation, folder, node }: { generation: number; fold
         info.state === 'unavailable' ? <p>{{ missing: 'Репозитория нет на месте. Обновите папку.', git: 'Git не смог прочитать этот репозиторий. Если инструменты разработчика macOS не установлены, установите их командой xcode-select --install.',
           foreign: 'Данные Git этого репозитория лежат вне выбранной папки, поэтому «Поток» их не читает.' }[info.reason]}</p> :
           tab === 'overview' ? <Overview info={info} /> :
-            tab === 'options' ? <div className="repos-facts">
-              <p>Код этого репозитория не передаётся в Codex: «Поток» только показывает сведения о нём.</p>
-              <dl><dt>Путь</dt><dd><code>{info.place}</code></dd></dl>
-            </div> :
-              <p className="repos-quiet">{tab === 'branches' ? 'Ветки и работа в них появятся в следующей версии.' : 'Просмотр файлов появится в следующей версии.'}</p>}
+            tab === 'options' ? <OptionsTab branches={branches} where={info.place} /> :
+              tab === 'branches' ? <BranchesTab place={place} branches={branches} /> : <FilesTab place={place} branches={branches} />}
     </div>
   </div>
 }

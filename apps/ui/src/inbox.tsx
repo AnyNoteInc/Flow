@@ -3,6 +3,8 @@ import { Badge, Button, Card, Chip } from '@flow/design-system'
 import { CommentReview, ProposeComment, useCommentCards } from './comment-review'
 import { ToolApproval, useToolCards } from './tool-review'
 import { BrowserApproval, useBrowserCards } from './browser-review'
+import { PushApproval, usePushCards } from './push-review'
+import './repos.css'
 import { MailReview, useMailCards } from './mail-review'
 import { MemoryReview, useMemoryCards } from './memory-review'
 import { useWatches, type WatchData } from './watch-data'
@@ -37,6 +39,7 @@ export function useInbox(live = false) {
   const conversations = useCorrespondence(watches.generation,watches,live)
   const tools = useToolCards(watches.generation)
   const browser = useBrowserCards(watches.generation)
+  const pushes = usePushCards(watches.generation)
   const comments = useCommentCards(watches.generation)
   const mail = useMailCards(watches.generation)
   const notes = useMemoryCards(watches.generation)
@@ -74,7 +77,7 @@ export function useInbox(live = false) {
     refreshRuns()
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
   }, [watches.generation,conversations.runScope,attempt])
-  const combined = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...browser, ...comments, ...mail, ...conversations.cards, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const combined = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...browser, ...pushes, ...comments, ...mail, ...conversations.cards, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const all = [...[...new Map(combined.map(item => [item.id, item])).values()], ...team]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   return {
@@ -331,7 +334,8 @@ export function Inbox({ tab, data, replay, itemId }: {
             <ConversationLink key={item.id} row={item.comm} data={data.watches} live={data.conversations.live}/> : 'comment' in item ?
             <CommentReview key={item.id + '-' + item.version} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'toolRequest' in item ?
             <ToolApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'browserRequest' in item ?
-            <BrowserApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> :
+            <BrowserApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'push' in item ?
+            <PushApproval key={item.id + '-' + item.version} card={item} generation={data.watches.generation!} onResult={setMessage} /> :
             'mail' in item ?
             <MailReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
             'fileRevision' in item ?

@@ -297,3 +297,48 @@ it('passes a checked skill to a workflow turn only if explicitly requested by th
     }
   } finally { await host.close(); await rm(home, { recursive: true, force: true }); }
 });
+
+it.runIf(process.platform === 'darwin')('opens a session in a branch in the branch\'s working copy, with its rights and nothing else', async () => {
+  const home = await realpath(await mkdtemp(join(tmpdir(), 'flow-host-')));
+  const cwd = join(home, 'workspace/chat');
+  const [branch, repository] = [randomUUID(), randomUUID()];
+  const tree = join(home, 'workspace', 'worktrees', branch);
+  const clone = join(home, 'workspace', 'repos', 'local-' + repository);
+  for (const folder of [cwd, tree, tree + '-tmp', clone]) await mkdir(folder, { recursive: true });
+  const post = vi.fn();
+  const sent: { method: string; params: Record<string, unknown> }[] = [];
+  const host = createHost({ home, cwd, version: 'test', post, user: home, transport: () => {
+    const fake = replayTransport(home, 'test', fixture);
+    return { ...fake, send(raw: object) { sent.push(raw as never); fake.send(raw); } };
+  } });
+  try {
+    await host.handle({ id: 's', method: 'status' });
+    const { session } = post.mock.lastCall![0];
+    const code = { branch, repository, workspace: 'workspace', name: 'fix/one', closed: [] };
+    await host.handle({ id: 'q', method: 'send', session, threadId: 't', text: 'Проверка связи', code });
+    expect(post).toHaveBeenLastCalledWith({ id: 'q', type: 'answer', text: 'Связь с тестовым тредом установлена.' });
+    const start = sent.find(item => item.method === 'thread/start')!;
+    expect(start.params).toMatchObject({ cwd: tree, config: { default_permissions: expect.stringMatching(/^flow-code-[0-9a-f]{16}$/), 'features.shell_tool': true, 'features.memories': false } });
+    const profile = (start.params.config as { default_permissions: string }).default_permissions;
+    expect(String(start.params.developerInstructions)).toContain('"fix/one"');
+    const rules = (start.params.config as { permissions: Record<string, { filesystem: Record<string, unknown> }> }).permissions[profile]!.filesystem;
+    expect(rules[tree + '-tmp']).toBe('write');
+    // A working copy Flow makes later is closed too: the thread is taken again with rules that name it.
+    const later = join(home, 'workspace', 'worktrees', randomUUID());
+    await mkdir(later);
+    await host.handle({ id: 'q2', method: 'send', session, threadId: 't', text: 'Проверка связи', code });
+    const starts = sent.filter(item => item.method === 'thread/start');
+    expect(starts).toHaveLength(2);
+    const next = starts[1]!.params.config as { default_permissions: string; permissions: Record<string, { filesystem: Record<string, unknown> }> };
+    expect(next.default_permissions).not.toBe(profile);
+    expect(next.permissions[next.default_permissions]!.filesystem[later]).toBe('deny');
+    // With tools, for another purpose, or a branch without its working copy: refused.
+    await host.handle({ id: 'tools', method: 'send', session, threadId: 'u', text: 'Проверка связи', code, tools: true });
+    expect(post).toHaveBeenLastCalledWith({ id: 'tools', type: 'fault', code: 'unauthorized' });
+    await host.handle({ id: 'gone', method: 'send', session, threadId: 'v', text: 'Проверка связи', code: { ...code, branch: randomUUID() } });
+    expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'gone', type: 'fault' }));
+  } finally {
+    await host.close();
+    await rm(home, { recursive: true, force: true });
+  }
+});
