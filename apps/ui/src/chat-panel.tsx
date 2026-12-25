@@ -4,9 +4,10 @@ import type { ChangedFile, ChatState, FileDiff, WorkingCopyChanges } from '@flow
 import { ContextView } from './chat-context'
 import { RefreshCw, X } from './icons'
 import { Terminals } from './terminal'
+import { BrowserPanel } from './browser'
 
-export type PanelTab = 'changes' | 'terminal' | 'context'
-const tabs: [PanelTab, string][] = [['changes', 'Изменения'], ['terminal', 'Терминал'], ['context', 'Контекст']]
+export type PanelTab = 'changes' | 'terminal' | 'browser' | 'context'
+const tabs: [PanelTab, string][] = [['changes', 'Изменения'], ['terminal', 'Терминал'], ['browser', 'Браузер'], ['context', 'Контекст']]
 export const panelWidth = { min: 300, max: 760, initial: 400 }
 const stored = 'flow.workPanel.width'
 const clamp = (width: number) => Math.round(Math.min(panelWidth.max, Math.max(panelWidth.min, width)))
@@ -63,7 +64,8 @@ export function WorkPanel({ state, mcp, tab, choose, close, width, resize }: {
       <Button variant="icon" aria-label="Закрыть панель" title="Закрыть панель" onClick={close}><X size={20} /></Button>
     </header>
     <div id="panel-body" role="tabpanel" aria-labelledby={'panel-tab-' + tab} data-tab={tab}>
-      {tab === 'changes' ? <Changes state={state} /> : tab === 'terminal' ? <Terminals state={state} /> : <ContextView state={state} mcp={mcp} />}
+      {tab === 'changes' ? <Changes state={state} /> : tab === 'terminal' ? <Terminals state={state} /> :
+        tab === 'browser' ? <BrowserPanel /> : <ContextView state={state} mcp={mcp} />}
     </div>
   </aside>
 }

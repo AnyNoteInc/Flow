@@ -51,6 +51,7 @@ import { updates } from './updates';
 import { isUiDocument, uiUrl } from './ui-protocol';
 import { acquireProfile, finalize, protectQuit } from './lifecycle';
 import { isolateSession, isolateWindow } from './renderer-security';
+import { createBrowser } from './browser';
 
 declare const UPDATE_BASE_URL: string;
 declare const QA_REPLAY: boolean;
@@ -68,6 +69,8 @@ const base = testHome ?? resolve(process.env.FLOW_HOME || join(homedir(), '.flow
 const home = !app.isPackaged && process.env.FLOW_CODEX_MODE === 'smoke' ? smokeHome(base) : base;
 const enrollment = process.argv.includes('--store-api-key');
 app.enableSandbox();
+// The built-in browser keeps cookies encrypted with a key from the system keychain. A test profile does not touch the keychain.
+if (testBuild && process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain');
 if (!acquireProfile(app, home, enrollment)) {
   app.exit(0);
 } else {
@@ -160,6 +163,16 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     tray: on => bar.configure(on),
     login: loginItem({ platform: process.platform, real: app.isPackaged && !isolated,
       set: settings => app.setLoginItemSettings(settings), get: options => app.getLoginItemSettings(options) }),
+  });
+  const browserLogs = {
+    blocked: 'Браузер не открыл адрес вне разрешённых',
+    external: 'Браузер не открыл ссылку на другую программу',
+    download: 'Браузер не сохранил файл',
+    crashed: 'Страница встроенного браузера перестала отвечать',
+  };
+  const browser = createBrowser({
+    home, isolated, window: () => mainWindow, publish: state => publish('browser.changed', state),
+    log: (event, data) => logs.log('warn', 'browser.' + event, browserLogs[event], data && { data }),
   });
   function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
     if (['runs.changed', 'inbox.changed', 'inbox.new', 'inbox.publication', 'inbox.command'].includes(channel)) refreshBar();
@@ -260,7 +273,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     imports?.cancel();
     await upkeep?.drain();
     await finalize([
-      [() => config.close(), () => pendingBackup, () => company?.close(), () => queries?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
+      [() => config.close(), () => browser.close(), () => pendingBackup, () => company?.close(), () => queries?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
       [() => projects?.close(), async () => { await imports?.drain(); await vault.drain(); }, () => gateway?.close()],
       [() => activity?.close()],
       [() => logs.log('info', 'core.stop', 'Сеанс завершён')],
@@ -346,7 +359,12 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     });
     mainWindow = window;
     isolateWindow(window.webContents);
+    // A reload or a crash of the interface leaves no panel to show a page in.
+    window.webContents.on('render-process-gone', () => browser.detach(window));
+    // Only a committed load counts: a navigation the window refuses would otherwise hide the page for good.
+    window.webContents.on('did-navigate', () => browser.detach(window));
     window.once('closed', () => {
+      browser.detach();
       mainWindow = undefined;
       processes?.screenClosed();
       bar.windowChanged();
@@ -545,7 +563,13 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       event.preventDefault();
       void signIn(contents, details, info).then(answer => answer ? callback(answer.user, answer.password) : callback(), () => callback());
     });
-    const ticketServers = () => session.defaultSession.allowNTLMCredentialsForDomains(negotiateServers(db.companyConnections.list().map(view => view.connection)));
+    // The ticket allowlist is the network service's, not one session's: the built-in browser would send the ticket too,
+    // so it guards these hosts from other sites.
+    const ticketServers = () => {
+      const servers = negotiateServers(db.companyConnections.list().map(view => view.connection));
+      session.defaultSession.allowNTLMCredentialsForDomains(servers);
+      browser.setTickets(servers.split(','));
+    };
     ticketServers();
     powerMonitor.on('suspend', polled.suspend);
     powerMonitor.on('suspend', observed.stop);
@@ -630,7 +654,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         ticketServers(); processes?.connectionChanged(before, after);
       },
       leave: connection => connection.kind === 'telegram' ? telegram.leave(connection) : Promise.resolve({ remote: true }) });
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...telegram.handlers,
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...telegram.handlers, ...browser.handlers,
       ...(!replay && { 'mcp.imports': importedServers(home, agent.owner, redactor.containsSecret) }),
       'company.connections.check': (name: string) => {
         const connection = db.companyConnections.get(name)?.connection;
@@ -657,7 +681,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         const reply = await dispatch(event, mainWindow?.webContents, handlers, channel, args);
         if (!reply.ok) {
           logs.log('warn', 'ipc.rejected', 'Запрос отклонён', { data: { channel, code: reply.error.code } });
-        } else if (!channel.startsWith('logs.')) {
+        } else if (!channel.startsWith('logs.') && channel !== 'browser.place') {
           logs.log('debug', 'ipc.completed', 'Запрос выполнен', { data: { channel } });
         }
         return reply;

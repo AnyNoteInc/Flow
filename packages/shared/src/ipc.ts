@@ -13,6 +13,7 @@ import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, wa
 import { sourceExample } from './connectors.ts';
 import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyFilter, historyItem, sessionModel, contextUsage, workingCopyChanges, fileDiff, sessionChange } from './conversations.ts';
 import { maxTerminals, terminalInfo, terminalInput, terminalOutput, terminalScreen, terminalSize } from './terminal.ts';
+import { browserAction, browserAddress, browserLogin, browserPlace, browserOpened, browserSite, browserState, maxBrowserLogins } from './browser.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
 import { serviceCheck } from './services.ts';
 import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
@@ -459,6 +460,17 @@ export const requests = {
   'terminal.input': { args: z.tuple([terminalInput]), result: done },
   'terminal.resize': { args: z.tuple([z.strictObject({ id: z.uuid(), size: terminalSize })]), result: done },
   'terminal.close': { args: z.tuple([z.strictObject({ id: z.uuid() })]), result: done },
+  /** S7-07: the browser built into the window. Its tabs live in the core, the window only shows the chosen one. */
+  'browser.state': { args: none, result: browserState },
+  'browser.open': { args: z.tuple([z.strictObject({ address: browserAddress })]), result: browserOpened },
+  'browser.navigate': { args: z.tuple([z.strictObject({ id: z.uuid(), address: browserAddress })]), result: browserOpened },
+  'browser.go': { args: z.tuple([z.strictObject({ id: z.uuid(), action: browserAction })]), result: done },
+  'browser.select': { args: z.tuple([z.strictObject({ id: z.uuid() })]), result: done },
+  'browser.close': { args: z.tuple([z.strictObject({ id: z.uuid() })]), result: done },
+  'browser.place': { args: z.tuple([browserPlace]), result: done },
+  'browser.logins': { args: none, result: z.array(browserLogin).max(maxBrowserLogins) },
+  /** Forgets one site's sign-in, or every site's when `site` is null. */
+  'browser.forget': { args: z.tuple([z.strictObject({ site: browserSite.nullable() })]), result: done },
   'chat.state': { args: byId, result: chatState },
   'chat.new': { args: none, result: done },
   'chat.cancel': { args: byId, result: done },
@@ -528,6 +540,7 @@ export const events = {
   'chat.changed': chatState,
   'terminal.output': terminalOutput,
   'terminal.exit': z.strictObject({ id: z.uuid(), code: z.int().nullable() }),
+  'browser.changed': browserState,
   'config.changed': configReport,
   'settings.accessChanged': z.null(),
   'settings.notice': noticeKind,
