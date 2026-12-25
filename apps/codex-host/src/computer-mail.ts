@@ -9,8 +9,9 @@ const { date, sender, subject, summary } = computerMailReport.shape.items.elemen
 const preview = z.strictObject({ date, sender, subject, preview: computerMailField });
 type Preview = z.infer<typeof preview>;
 const response = z.strictObject({
-  items: z.array(z.strictObject({ id: z.string().regex(/^(?:[1-9]|[1-4]\d|50)$/), summary })).max(50),
+  items: z.array(z.unknown()).max(500),
 });
+const answered = z.strictObject({ id: z.string().regex(/^(?:[1-9]|[1-4]\d|50)$/), summary });
 
 // Apple Mail's virtualized list does not prove that the entire interval was scanned.
 // Only accept individually labelled, explicitly read messages in one Exchange Inbox.
@@ -50,7 +51,9 @@ export function mailPreviews(task: ComputerMailTask, blocks: string[], capturedA
     const at = received(fields.get('date') ?? '', clock);
     if (!at || at.time < start || at.time >= end) return;
     const safe = preview.safeParse({ date: at.moscow, sender: fields.get('sender'), subject: fields.get('subject'), preview: fields.get('preview') });
-    if (safe.success && !redactor.containsSecret(JSON.stringify(safe.data))) items.push(safe.data);
+    // A login code can be split between the subject and the preview. Leave out this letter, not the whole list.
+    if (safe.success && computerMailInput.element.safeParse({ id: '1', subject: safe.data.subject, preview: safe.data.preview }).success &&
+      !redactor.containsSecret(JSON.stringify(safe.data))) items.push(safe.data);
   }
   const rows = localizedMailRows(blocks);
   if (rows) {
@@ -123,12 +126,17 @@ export function mailSummary(items: Preview[], model: string) {
   };
   const rows = computerMailInput.parse(items.map(({ subject, preview }, index) => ({ id: String(index + 1), subject, preview })));
   function result(threadId: string, answer: string) {
-    const values = response.parse(JSON.parse(answer)).items;
-    const summaries = new Map(values.map(value => [value.id, value.summary]));
-    if (summaries.size !== items.length || values.length !== items.length || redactor.containsSecret(JSON.stringify(values)))
-      throw new CodexError('failed');
-    return computerMailAnswer.parse({ threadId, complete: false,
-      items: items.map(({ date, sender, subject }, index) => ({ date, sender, subject, summary: summaries.get(String(index + 1)) })) });
+    // One missing, repeated or unsafe summary costs only its own letter.
+    const values = response.parse(JSON.parse(answer)).items.flatMap(raw => {
+      const value = answered.safeParse(raw);
+      return value.success ? [value.data] : [];
+    });
+    const summarized = items.flatMap(({ date, sender, subject }, index) => {
+      const [value, repeated] = values.filter(item => item.id === String(index + 1));
+      return value && !repeated && !redactor.containsSecret(JSON.stringify(value)) ? [{ date, sender, subject, summary: value.summary }] : [];
+    });
+    if (!summarized.length) throw new CodexError('failed');
+    return computerMailAnswer.parse({ threadId, complete: false, items: summarized });
   }
   return { profile, rows, result };
 }

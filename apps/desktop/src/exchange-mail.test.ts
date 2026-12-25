@@ -1,9 +1,10 @@
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { computerMailInput } from '@flow/shared';
 import { exchangeMail, readPreviews } from './exchange-mail';
+import type { searchReadInbox } from './okno-stdio';
 
 const window = { since: '2026-12-20T06:00:00Z', until: '2026-12-21T06:00:00Z' };
 const wrap = (text: string) => '-----BEGIN UNTRUSTED DATA-----\n' + text + '\n-----END UNTRUSTED DATA-----';
@@ -15,7 +16,7 @@ const select = (messages: unknown[], partial = false) =>
 it('rechecks the exact interval, converts to Moscow time and accepts only distinct read previews', () => {
   const result = select([row, row, { ...row, id: 'old', received: '2026-12-20T05:59:59Z' },
     { ...row, id: 'new', received: window.until }]);
-  expect(result).toEqual({ complete: true, items: [
+  expect(result).toEqual({ complete: true, known: 0, items: [
     { date: '2026-12-20 09:00', sender: row.from, subject: row.subject, preview: 'Проверить таблицу' },
   ] });
   expect(select([], true).complete).toBe(false);
@@ -33,7 +34,7 @@ it.each([{ unread: true }, { unread: undefined }, { received: '2026-12-20T09:00:
   { untrusted_preview: wrap('Значение https://example.test/защищённое') },
   { untrusted_preview: wrap('См. [страница](https://example.test/)') },
   { untrusted_preview: wrap('https://example.test/') }])('discards ambiguous or unsafe previews %j', change => {
-  expect(select([{ ...row, ...change }])).toEqual({ complete: false, items: [] });
+  expect(select([{ ...row, ...change }])).toEqual({ complete: false, known: 0, items: [] });
 });
 
 it('keeps safe text around web links without passing the addresses or their paths to Codex', () => {
@@ -81,4 +82,40 @@ it.skipIf(process.platform === 'win32')('binds only the fixed local connector an
   unlinkSync(config);
   symlinkSync(source, config);
   expect(client.fingerprint()).toBeUndefined();
+});
+
+it('leaves out letters with a summary before the limit and puts the newest first', () => {
+  const at = (minute: number) => new Date(Date.parse(window.since) + minute * 60_000).toISOString();
+  const messages = Array.from({ length: 90 }, (_, i) => ({ ...row, id: String(i), received: at(i), subject: 'Письмо ' + i }));
+  const summarized = (letter: { subject: string }) => Number(letter.subject.slice(7)) >= 45;
+  const found = readPreviews({ messages, partial: false }, window, () => false, summarized);
+  expect(found).toMatchObject({ complete: true, known: 45 });
+  expect(found.items.map(item => item.subject)).toEqual(Array.from({ length: 45 }, (_, i) => 'Письмо ' + (44 - i)));
+});
+
+function lookup(older: () => Promise<{ messages: unknown[]; partial: boolean }>, authorized = () => true) {
+  const late = { ...row, id: 'late', received: '2026-12-15T10:00:00+03:00', subject: 'Прочитано позже' };
+  const find = vi.fn<typeof searchReadInbox>().mockResolvedValueOnce({ messages: [row], partial: false }).mockImplementationOnce(older);
+  const mail = exchangeMail('/', () => false, '/', find);
+  return { late, find, result: () => mail.search(window, new AbortController().signal, authorized) };
+}
+
+it('finds a letter read after its day was summarized, for a week', async () => {
+  const { late, find, result } = lookup(async () => ({ partial: false, messages: [
+    row, late, { ...late, id: 'old', received: '2026-12-14T08:59:59+03:00' }] }));
+  const found = await result();
+  expect(found).toMatchObject({ complete: true, items: [{ subject: row.subject }, { subject: late.subject }] });
+  expect(find.mock.calls.map(([{ after, before }]) => [after, before])).toEqual([['2026-12-20', '2026-12-22'], ['2026-12-14', '2026-12-21']]);
+});
+
+it('keeps the last day when the search of the earlier days fails, but not after a withdrawal', async () => {
+  await expect(lookup(async () => { throw new Error('timeout'); }).result()).resolves.toMatchObject({ complete: false, items: [{ subject: row.subject }] });
+  const quiet = vi.fn<typeof searchReadInbox>().mockResolvedValueOnce({ messages: [], partial: false }).mockRejectedValueOnce(new Error('timeout'));
+  await expect(exchangeMail('/', () => false, '/', quiet).search(window, new AbortController().signal, () => true))
+    .resolves.toEqual({ complete: false, items: [], unreadable: false });
+  const unsafe = vi.fn<typeof searchReadInbox>().mockResolvedValue({ messages: [{ ...row, subject: 'Пароль для доступа' }], partial: false });
+  await expect(exchangeMail('/', () => false, '/', unsafe).search(window, new AbortController().signal, () => true))
+    .resolves.toEqual({ complete: false, items: [], unreadable: true });
+  let allowed = true;
+  await expect(lookup(async () => { allowed = false; throw new Error('stopped'); }, () => allowed).result()).rejects.toThrow('Mail access revoked');
 });

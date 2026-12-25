@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { protocol, replayTransport, type Transport } from '@flow/codex-client';
 import { computerMailTask, hostRequest, type HostMessage } from '@flow/shared';
 import { createHost } from '../src/host.js';
-import { mailPreviews } from '../src/computer-mail.js';
+import { mailPreviews, mailSummary } from '../src/computer-mail.js';
 
 const since = '2026-12-20T06:00:00.000Z', until = '2026-12-21T06:00:00.000Z';
 const task = { runId: randomUUID(), threadId: randomUUID(), model: 'gpt-test', since, until };
@@ -366,4 +366,25 @@ it('does not allow caller text, tool grants or any script except the literal get
   const rpc = protocol['mcpServer/tool/call'].input;
   for (const code of ['await cua.getApp("Other")', 'await cua.getState()', selection.arguments.code + '; await mail.click({})'])
     expect(rpc.safeParse({ ...selection, threadId: 't', arguments: { code } }).success).toBe(false);
+});
+
+it('leaves out one letter with a login code split between its fields and keeps the others', () => {
+  const code = row({ subject: 'Verify your email', preview: 'Enter 123456 to continue' });
+  expect(mailPreviews(task, [tree(code + '\n' + row())])).toMatchObject([{ subject: letter.subject }]);
+});
+
+it('drops only the letters whose summary is missing, repeated or unsafe', () => {
+  const items = Array.from({ length: 7 }, (_, i) => ({ date: letter.date, sender: letter.sender, subject: 'Письмо ' + (i + 1), preview: source.preview }));
+  const { result } = mailSummary(items, 'gpt-test');
+  const good = { id: '1', summary: letter.summary };
+  const bad = [{ id: '2', summary: 'Подробности на https://example.test' }, { id: '3', summary: 'а'.repeat(551) },
+    { id: '5', summary: 'token=example-value' },
+    { id: '6', summary: 'Лишнее поле.', note: 'x' }, { id: '50', summary: 'Чужой номер.' }];
+  const answer = (rows: unknown[]) => JSON.stringify({ items: rows });
+  expect(result(task.threadId, answer([...bad, good]))).toEqual({ threadId: task.threadId, complete: false,
+    items: [{ date: letter.date, sender: letter.sender, subject: 'Письмо 1', summary: letter.summary }] });
+  const full = Array.from({ length: 50 }, () => items[0]!);
+  const surplus = [...full.map((_, i) => ({ id: String(i + 1), summary: letter.summary })), good];
+  expect(mailSummary(full, 'gpt-test').result(task.threadId, answer(surplus)).items).toHaveLength(49);
+  for (const rows of [[], bad]) expect(() => result(task.threadId, answer(rows))).toThrow();
 });

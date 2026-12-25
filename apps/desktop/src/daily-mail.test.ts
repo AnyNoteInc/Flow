@@ -289,7 +289,7 @@ function connector() {
   const { date, sender, subject } = letter;
   const items = [{ date, sender, subject, preview: 'Нужна сверка отчёта до пятницы.' }];
   return { fingerprint: vi.fn(() => 'b'.repeat(64)),
-    search: vi.fn<ExchangeMail['search']>().mockResolvedValue({ items, complete: true }), items };
+    search: vi.fn<ExchangeMail['search']>().mockResolvedValue({ items, complete: true, unreadable: false }), items };
 }
 
 it.each([0, 95])('runs the approved Exchange step once at 09:00 Moscow or after %i minutes asleep', async delay => {
@@ -344,11 +344,11 @@ it('searches Exchange only after reviewing a separate grant, even with no permis
   activate();
   const card = db.publications.latest(graph.id)!.card;
   expect(card.content.connections).toEqual(['okno']);
-  expect(card.content.changes.join(' ')).toMatch(/search_mail.*до 50 писем/);
+  expect(card.content.changes.join(' ')).toMatch(/search_mail.*предыдущие шесть дней.*до 50 писем/);
   expect(await mail.scheduleReady()).toBe(true);
   expect(c.search).not.toHaveBeenCalled();
   const result = await mail.forRun(run).apply(dailyMailGraph('okno').nodes[0]!, signal);
-  expect(result.summary).toBe('Прочитанных писем за период — 1. Новых сводок во «Входящих» — 1.');
+  expect(result.summary).toBe('Новых прочитанных писем — 1. Новых сводок во «Входящих» — 1.');
   expect(JSON.stringify(result)).not.toContain(letter.subject);
   expect(c.search).toHaveBeenCalledTimes(1);
   expect(read.mock.calls[0]![0]).toMatchObject({ exchange: c.items, ...mailWindow(run, now) });
@@ -374,7 +374,7 @@ it('invalidates an Exchange publication on source changes and checks again after
     expect(authorized()).toBe(true);
     c.fingerprint.mockReturnValue('c'.repeat(64));
     expect(authorized()).toBe(false);
-    return { items: c.items, complete: true };
+    return { items: c.items, complete: true, unreadable: false };
   });
   await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Mail access revoked');
   expect(await mail.scheduleReady()).toBe(false);
@@ -388,10 +388,83 @@ it.each(['empty', 'partial', 'error', 'changed'] as const)('handles Exchange %s 
   activate();
   if (mode === 'error') c.search.mockRejectedValueOnce(new Error('private'));
   else if (mode === 'changed') read.mockResolvedValueOnce({ ...answer, items: [{ ...letter, sender: 'Другой' }] });
-  else c.search.mockResolvedValueOnce({ items: [], complete: mode === 'empty' });
+  else c.search.mockResolvedValueOnce({ items: [], complete: mode === 'empty', unreadable: mode === 'partial' });
   const result = mail.forRun(run).apply(node, signal);
-  if (mode === 'empty') await expect(result).resolves.toMatchObject({ summary: expect.stringContaining('за период — 0') });
+  if (mode === 'empty') await expect(result).resolves.toMatchObject({ summary: expect.stringContaining('писем — 0') });
   else await expect(result).rejects.toThrow(/Exchange/);
   if (mode !== 'changed') expect(read).not.toHaveBeenCalled();
   expect(memories.session().cards()).toEqual([]);
+});
+
+function pair() {
+  const c = connector();
+  const other = { date: '2026-12-19 18:00', sender: 'Ирина Белова', subject: 'Релиз PAY-456', preview: 'Согласовать дату выпуска.' };
+  const items = [...c.items, other];
+  c.search.mockResolvedValue({ items, complete: true, unreadable: false });
+  return { c, other, late: { date: other.date, sender: other.sender, subject: other.subject, summary: 'Согласовать дату.' } };
+}
+
+it('keeps the other summaries when one is missing and offers only its letter again', async () => {
+  const { c, other, late } = pair();
+  const { activate, mail, run, signal, memories } = fixture(true, c);
+  activate();
+  const result = await mail.forRun(run).apply(node, signal);
+  expect(result.summary).toBe('Обработана часть писем. Новых прочитанных писем — 1. Новых сводок во «Входящих» — 1.');
+  const [card] = memories.session().cards();
+  expect(card?.proposal.text).toContain(letter.summary);
+  memories.session().decide({ id: card!.id, version: card!.version, digest: card!.digest, decision: 'reject' });
+  await mail.forRun(run).apply(node, signal);
+  const isKnown = c.search.mock.calls[1]![3]!;
+  expect([isKnown(c.items[0]!), isKnown(other), isKnown(late)]).toEqual([true, false, false]);
+});
+
+it.each(['order', 'repeat'])('rejects summaries which do not match the batch (%s)', async change => {
+  const { c, late } = pair();
+  const { activate, mail, run, read, signal, answer, memories } = fixture(true, c);
+  activate();
+  read.mockResolvedValueOnce({ ...answer, items: change === 'order' ? [late, letter] : [letter, letter] });
+  await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Unexpected Exchange result');
+  expect(memories.session().cards()).toEqual([]);
+});
+
+it('reports a day without new letters even if an unsafe one is still in the interval', async () => {
+  const c = connector();
+  const { activate, mail, run, read, signal, warn } = fixture(true, c);
+  activate();
+  c.search.mockResolvedValueOnce({ items: [], complete: false, unreadable: false });
+  await expect(mail.forRun(run).apply(node, signal)).resolves.toMatchObject({
+    summary: 'Обработана часть писем. Новых прочитанных писем — 0. Новых сводок во «Входящих» — 0.' });
+  expect(read).not.toHaveBeenCalled();
+  expect(warn).not.toHaveBeenCalled();
+});
+
+it('saves the other notes when one is refused and fails when none is saved', async () => {
+  const { c, late } = pair();
+  const { activate, mail, run, read, signal, answer, memories, warn } = fixture(true, c);
+  activate();
+  const { inbox } = memories.session().index;
+  const propose = inbox.propose;
+  vi.spyOn(inbox, 'propose').mockImplementation((raw, identity) => {
+    if (raw.proposal.text.includes(letter.subject)) throw new Error('refused');
+    return propose(raw, identity);
+  });
+  read.mockResolvedValueOnce({ ...answer, items: [letter, late] });
+  const result = await mail.forRun(run).apply(node, signal);
+  expect(result.summary).toBe('Обработана часть писем. Новых прочитанных писем — 2. Новых сводок во «Входящих» — 1.');
+  expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('Не все сводки'));
+  expect(memories.session().cards()).toHaveLength(1);
+  read.mockResolvedValueOnce({ ...answer, items: [letter] });
+  await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('refused');
+  expect(warn).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])('explains a full inbox before reading any mail (Exchange %s)', async exchange => {
+  const c = connector();
+  const { activate, mail, run, read, signal, memories, warn } = fixture(true, exchange ? c : undefined);
+  activate();
+  vi.spyOn(memories.session().index.inbox, 'hasCapacity').mockReturnValue(false);
+  await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Memory inbox full');
+  expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('неразобранных предложений'));
+  expect(c.search).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
 });

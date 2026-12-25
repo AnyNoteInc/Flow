@@ -75,12 +75,18 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       .run(Date.now(), runId.parse(thread));
     return !full;
   }
+  const sourceKey = ({ scope, by }: Pick<MemoryProposal, 'scope' | 'by'>, identity: string) => hash(['source', scopeName(scope), by, identity]);
+  // Whether a suggestion from this source was ever made, whatever the owner decided about it.
+  function known(proposal: Pick<MemoryProposal, 'scope' | 'by'>, sourceIdentity: string) {
+    return !!db.prepare('SELECT 1 FROM runtime.memory_candidates WHERE ' + base + ' AND fingerprint=?')
+      .get(owner, mode, sourceKey(proposal, sourceIdentity));
+  }
   function propose(raw: Suggestion, sourceIdentity?: string) {
     const proposal = memoryProposal.parse(raw.proposal);
     const fingerprintKey = signature(proposal, raw.target);
     // A summary may change between runs. Keep a second, content-free receipt for the
     // source, independent of edits to the proposed text and of the eventual decision.
-    const source = sourceIdentity && hash(['source', scopeName(proposal.scope), proposal.by, sourceIdentity]);
+    const source = sourceIdentity && sourceKey(proposal, sourceIdentity);
     return db.transaction(() => {
       if (db.prepare('SELECT 1 FROM runtime.memory_candidates WHERE ' + base + ' AND fingerprint IN (?,?)')
         .get(owner, mode, fingerprintKey, source ?? fingerprintKey)) return;
@@ -207,7 +213,7 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       AND json_extract(content,'$.owner')=? ORDER BY created_at DESC LIMIT 100`).pluck().all(mode, owner)
       .map(value => memoryProposal.parse(JSON.parse(String(value)).proposal));
   }
-  return { list, get, hasCapacity, propose, diagnostic, decide,
+  return { list, get, hasCapacity, known, propose, diagnostic, decide,
     invalidateTarget:(card:Pick<MemoryDecision,'id'|'version'|'digest'>)=>expire(card),
     invalidateSource:(card:MemoryCard)=>expire(card,true),finish, drafts, approvedAt, approval, verifiesRule };
 }
