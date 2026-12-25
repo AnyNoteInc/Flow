@@ -2,8 +2,12 @@ import { commRequests,commRef } from './comms.ts';
 import { portableCollections, transferName, importPreview, importChoice, importReport } from './transfer.ts';
 import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool-access.ts';
 import { serverAuthentication, serverDecision, serverDirectory, serverImports } from './trust.ts';
-import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
+import { repositoryBranch, repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
 import { localFolderAdded, localFolderRef, localFolders, localNodeRef, localRepository } from './local-folders.ts';
+import {
+  branchCommitInput, branchFile, branchFolder, branchListing, branchPath, branchPushCard, branchPushDecision, branchPushOutcome, branchSave,
+  fileVersion, localBranchRef, localBranchesResult, maxEditedFile,
+} from './local-branches.ts';
 import { mailCard, mailDecision, mailState } from './mail.ts';
 import { profileQuery, profileRead, profileAction, profileSave, profileDirectory, profileCard, profileRow } from './profiles.ts';
 import { teamList, teamAction, material } from './packages.ts';
@@ -398,6 +402,8 @@ export const requests = {
   'inbox.decideTool': { args: z.tuple([toolChoice]), result: done },
   'inbox.browser': { args: z.tuple([memorySession]), result: z.array(browserCard).max(maxBrowserCards) },
   'inbox.decideBrowser': { args: z.tuple([browserChoice]), result: done },
+  'inbox.pushes': { args: z.tuple([memorySession]), result: z.array(branchPushCard).max(50) },
+  'inbox.decidePush': { args: z.tuple([branchPushDecision]), result: branchPushOutcome },
   'inbox.browserPreview': { args: z.tuple([browserChoice.omit({ decision: true })]), result: pngData },
   'packages.list': { args: z.tuple([memorySession.extend({ project: workflowKey.optional() })]), result: teamList },
   'packages.decide': { args: z.tuple([teamAction]), result: teamList },
@@ -531,8 +537,18 @@ export const requests = {
   'repos.folders': { args: z.tuple([memorySession]), result: localFolders },
   'repos.addFolder': { args: z.tuple([memorySession]), result: localFolderAdded },
   'repos.scanFolder': { args: z.tuple([localFolderRef]), result: localFolders },
-  'repos.removeFolder': { args: z.tuple([localFolderRef]), result: localFolders },
+  // S7-11: `branches` removes Flow's branches of the folder's repositories with it, once the person agreed.
+  'repos.removeFolder': { args: z.tuple([localFolderRef.extend({ branches: z.literal(true).optional() })]), result: localFolderAdded },
   'repos.local': { args: z.tuple([localNodeRef]), result: localRepository },
+  'repos.branches': { args: z.tuple([localNodeRef]), result: localBranchesResult },
+  'repos.perimeter': { args: z.tuple([localNodeRef.extend({ perimeter: z.boolean() })]), result: localBranchesResult },
+  'repos.createBranch': { args: z.tuple([localNodeRef.extend({ name: repositoryBranch, base: repositoryBranch })]), result: localBranchesResult },
+  'repos.removeBranch': { args: z.tuple([localBranchRef]), result: localBranchesResult },
+  'repos.tree': { args: z.tuple([localBranchRef.extend({ dir: branchFolder })]), result: branchListing },
+  'repos.read': { args: z.tuple([localBranchRef.extend({ path: branchPath })]), result: branchFile },
+  'repos.write': { args: z.tuple([localBranchRef.extend({ path: branchPath, text: z.string().max(maxEditedFile), version: fileVersion.nullable() })]), result: branchSave },
+  'repos.commit': { args: z.tuple([branchCommitInput]), result: localBranchesResult },
+  'repos.push': { args: z.tuple([localBranchRef]), result: localBranchesResult },
   'repos.ask': { args: z.tuple([chatIdentity.extend({ project: repositoryRef, text: text.max(2000) })]), result: z.strictObject({ threadId: z.uuid() }) },
   'mcp.imports': { args: z.tuple([memorySession]), result: serverImports },
   'mcp.list': { args: z.tuple([memorySession]), result: serverDirectory },
@@ -564,6 +580,7 @@ export const events = {
   'terminal.exit': z.strictObject({ id: z.uuid(), code: z.int().nullable() }),
   'browser.changed': browserState,
   'browser.reviews': done,
+  'inbox.pushes': done,
   'config.changed': configReport,
   'settings.accessChanged': z.null(),
   'settings.notice': noticeKind,

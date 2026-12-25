@@ -25,6 +25,7 @@
     { "idx": 20, "version": "6", "when": 1797597100001, "tag": "0020_subscription_checkpoint", "breakpoints": true },
     { "idx": 21, "version": "6", "when": 1797597200001, "tag": "0021_company_connections", "breakpoints": true },
     { "idx": 22, "version": "6", "when": 1797597300001, "tag": "0022_browser_accounts", "breakpoints": true },
-    { "idx": 23, "version": "6", "when": 1797597400001, "tag": "0023_local_folders", "breakpoints": true }
+    { "idx": 23, "version": "6", "when": 1797597400001, "tag": "0023_local_folders", "breakpoints": true },
+    { "idx": 24, "version": "6", "when": 1797597500001, "tag": "0024_local_branches", "breakpoints": true }
   ]
 }

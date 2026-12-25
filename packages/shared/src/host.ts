@@ -185,7 +185,11 @@ export const hostRequest = z.discriminatedUnion('method', [
     // S7-03: the Codex thread a reopened session continues, and its last messages if that thread is gone.
     resume: id.optional(), history: z.string().max(16_000).optional(),
     // S7-04: the choice of the session. Codex would keep an earlier one, so it goes with every message.
-    choice: sessionModel.optional() }),
+    choice: sessionModel.optional(),
+    // S7-11: a session in a branch of the person's own repository whose code may reach Codex: the branch's working
+    // copy in Flow's folder, its clone, and the person's folders of repositories that stay closed.
+    code: z.strictObject({ branch: z.uuid(), repository: z.uuid(), workspace: workspaceLocation, name: z.string().min(1).max(255),
+      closed: z.array(z.string().min(2).max(4096).regex(/^\//)).max(20) }).optional() }),
   /** Deletes one Codex thread of a removed session (S7-03). */
   z.strictObject({ id, method: z.literal('forget'), thread: id }),
   /** `thread` is the Codex thread of a reopened session that the host has not loaded yet (S7-03). */

@@ -12,6 +12,7 @@ function routeId(route: ChatRoute) {
 }
 export function routeLabel(route: ChatRoute) {
   if (route.kind === 'question' && route.project) return 'Код · ' + route.project.id + ' · версия ' + route.project.revision
+  if (route.kind === 'branch') return 'Ветка ' + route.name + ' · ' + route.repository
   return route.kind === 'process' ? route.id + ' · версия ' + route.version.revision : choices[route.kind]
 }
 /** The kinds of chat to choose from. Training routes need recordings, and MCP needs the live profile. */
@@ -71,6 +72,8 @@ export function RouteSelect({ route, disabled, choose, generation, live = false 
       }
     }}>
     {offered(live).map(([value, name]) => <Option key={value} value={value}>{name}</Option>)}
+    {/* S7-11: a session in a branch starts from «Репозитории» → «Ветки» and stays in its branch. */}
+    {route.kind === 'branch' && <Option disabled value={current}>{routeLabel(route)}</Option>}
     {route.kind === 'process' && !targets?.some(t => routeId(t) === current) &&
       <Option disabled value={current}>{routeLabel(route)} · {targets ? 'Недоступен' : 'Проверяем…'}</Option>}
     {!!targets?.length && <OptionGroup label="Запустить процесс">{targets.map(t =>

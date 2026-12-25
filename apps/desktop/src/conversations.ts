@@ -8,6 +8,10 @@ import type { PastChat } from './agent-memory';
 import type { Handlers } from './gateway';
 
 type Destination = Extract<ChatRoute, { kind: 'process' }>;
+export interface BranchChat {
+  id: string; title: string; perimeter: boolean;
+  code: { branch: string; repository: string; workspace: WorkspaceLocation; name: string; closed: string[] };
+}
 export interface ChatServices {
   history: Storage['chats'];
   projects?: ProjectWorkspaces;
@@ -23,6 +27,9 @@ export interface ChatServices {
   /** Where runs keep their working copies, and what a run is called; a run Flow does not know has no changes to show. */
   workspace?: () => WorkspaceLocation;
   runTitle?: (id: string) => string | undefined;
+  /** S7-11: a branch of the person's repository, for a session in it: its names and whether its code stays inside the perimeter. */
+  branchRoute?: (id: string) => { name: string; repository: string; perimeter: boolean } | undefined;
+  branch?: (id: string) => Promise<BranchChat | undefined>;
   dispatch: (route: Destination, id: string, current: () => string | undefined) => string | undefined;
 }
 interface ChatPorts {
@@ -62,9 +69,19 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     if (route.kind !== 'question') return true;
     return route.project ? !!services.projects?.allowed(route.project, commit) : !commit && services.repo();
   }
+  function sameBranch(route: Extract<ChatRoute, { kind: 'branch' }>) {
+    const found = services?.branchRoute?.(route.branch);
+    return !!found && found.name === route.name && found.repository === route.repository;
+  }
+  /** The route a new session starts with: the last one, unless it named a branch that is gone. */
+  function remembered(user: string) {
+    const route = services!.history.route(user);
+    return route.kind === 'branch' && !sameBranch(route) ? services!.history.bind(user, { kind: 'personal' }) : route;
+  }
   function requireTarget(route: ChatRoute) {
     if (services?.kinds ? !services.kinds.includes(route.kind) : route.kind === 'mcp') throw new Error('Unavailable route');
     if (route.kind === 'question' && !readable(route)) throw new Error('Project disabled');
+    if (route.kind === 'branch' && !sameBranch(route)) throw new Error('Unknown branch');
     if (route.kind === 'process' && !services?.targets().some(t => t.id === route.id && sameRevision(t.version, route.version)))
       throw new Error('Версия процесса недоступна.');
   }
@@ -88,7 +105,7 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     services?.disconnect();
     renew();
     delete chat.route;
-    if (user && services) chat.route = services.history.route(user);
+    if (user && services) chat.route = remembered(user);
   }
   function record() {
     const user = owner();
@@ -203,7 +220,7 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
   const handlers: Handlers = {
     'chat.new': () => begin(() => {
       const user = owner();
-      if (user && services) chat.route = services.history.route(user);
+      if (user && services) chat.route = remembered(user);
     }),
     'chat.targets': () => owner() ? services?.targets() ?? [] : [],
     'chat.route': async input => {
@@ -303,6 +320,10 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
     if (!current()) throw new Error('Чат недоступен.');
     const runs = [...new Set(chat.messages.flatMap(message => message.links ?? []).flatMap(link => link.kind === 'run' ? [link.runId] : []))].slice(-12);
     const found = [];
+    // A session in a branch works in the branch's own copy: it comes first.
+    const branch = chat.route?.kind === 'branch' ? await services!.branch?.(chat.route.branch) : undefined;
+    const own = branch && await runWorkingCopy(home, services!.workspace!(), branch.id);
+    if (own) found.push({ id: branch.id, title: branch.title.slice(0, 200), copy: own });
     for (const id of runs) {
       const title = services!.runTitle?.(id);
       const copy = title ? await runWorkingCopy(home, services!.workspace!(), id) : undefined;

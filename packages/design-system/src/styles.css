@@ -306,6 +306,13 @@ kbd {
 .flow-select-text { display: grid; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .flow-select-text small { font: var(--body-small); color: var(--secondary); }
 .flow-select-check { display: inline-flex; flex: none; color: var(--primary); }
+/* SearchSelect: the field sits above the list inside the popup. */
+.flow-search-popup { display: grid; min-width: max(var(--anchor-width), 280px); }
+.flow-search-field { margin: 8px 8px 0; width: auto; }
+.flow-search-popup .flow-select-list { max-height: min(calc(var(--available-height) - 64px), 336px); }
+.flow-search-popup .flow-select-list:empty { display: none; }
+.flow-search-empty:empty { display: none; }
+.flow-search-empty { padding: 12px 16px; color: var(--secondary); font: var(--body-medium); }
 .flow-select-group + .flow-select-group, .flow-select-item + .flow-select-group {
   margin-top: 8px;
   padding-top: 8px;

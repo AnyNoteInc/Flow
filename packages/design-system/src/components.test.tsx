@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
-import { Button, Field, NavigationLink, Option, OptionGroup, Select } from './index.js'
+import { Button, Field, NavigationLink, Option, OptionGroup, SearchSelect, Select } from './index.js'
 
 it('preserves accessible names and avoids implicit form submission', () => {
   const html = renderToStaticMarkup(
@@ -43,4 +43,13 @@ it('shows the text of the chosen option, also from a group or without a value of
 
 it('refuses children it cannot list', () => {
   expect(() => renderToStaticMarkup(<Select value="" onChange={() => {}}><option value="">Нет</option></Select>)).toThrow()
+})
+
+it('shows the chosen branch of a long list and names the trigger', () => {
+  const options = Array.from({ length: 300 }, (_, index) => ({ value: 'b' + index, label: 'feature/' + index }))
+  const html = renderToStaticMarkup(<SearchSelect aria-label="Основа" value="b42" options={options} onChange={() => {}} />)
+  expect(html).toContain('>feature/42</span>')
+  expect(html).toContain('aria-label="Основа"')
+  expect(renderToStaticMarkup(<SearchSelect aria-label="Основа" value="gone" options={options} onChange={() => {}} />))
+    .toContain('<span class="flow-select-value"></span>')
 })

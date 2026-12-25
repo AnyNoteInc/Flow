@@ -53,6 +53,10 @@ import ArrowRightSvg from '@material-symbols/svg-400/rounded/arrow_forward.svg?r
 import ClockSvg from '@material-symbols/svg-400/rounded/schedule.svg?raw'
 import FolderOpenSvg from '@material-symbols/svg-400/rounded/folder_open.svg?raw'
 import FolderSvg from '@material-symbols/svg-400/rounded/folder.svg?raw'
+import FileSvg from '@material-symbols/svg-400/rounded/draft.svg?raw'
+import CommitSvg from '@material-symbols/svg-400/rounded/commit.svg?raw'
+import UploadSvg from '@material-symbols/svg-400/rounded/upload.svg?raw'
+import SaveSvg from '@material-symbols/svg-400/rounded/save.svg?raw'
 import ChevronRightSvg from '@material-symbols/svg-400/rounded/chevron_right.svg?raw'
 import CheckSvg from '@material-symbols/svg-400/rounded/check.svg?raw'
 import DatabaseSvg from '@material-symbols/svg-400/rounded/database.svg?raw'
@@ -137,6 +141,10 @@ export const ArrowRight = symbol(ArrowRightSvg)
 export const Clock = symbol(ClockSvg)
 export const FolderOpen = symbol(FolderOpenSvg)
 export const Folder = symbol(FolderSvg)
+export const File = symbol(FileSvg)
+export const Commit = symbol(CommitSvg)
+export const Upload = symbol(UploadSvg)
+export const Save = symbol(SaveSvg)
 export const ChevronRight = symbol(ChevronRightSvg)
 export const Check = symbol(CheckSvg)
 export const Database = symbol(DatabaseSvg)

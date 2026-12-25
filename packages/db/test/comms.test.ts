@@ -656,11 +656,11 @@ it('initializes a missing checkpoint from an existing communication cursor at up
   const old=new Database(join(home,'flow.db'));
   try {
     // Back to the state before 0020: later migrations go too.
-    old.exec('DROP TABLE local_folders');
+    old.exec('DROP TABLE local_branches; DROP TABLE local_repositories; DROP TABLE local_folders');
     old.exec('DROP TABLE browser_accounts');
     old.exec('DROP TABLE company_connections');
     old.exec('ALTER TABLE connectors DROP COLUMN comm_seen');
-    old.exec('DELETE FROM __drizzle_migrations WHERE rowid IN (SELECT rowid FROM __drizzle_migrations ORDER BY rowid DESC LIMIT 4)');
+    old.exec('DELETE FROM __drizzle_migrations WHERE rowid IN (SELECT rowid FROM __drizzle_migrations ORDER BY rowid DESC LIMIT 5)');
   } finally {old.close();}
   await start();
   const restored=await resetRuntime();

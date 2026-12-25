@@ -220,11 +220,14 @@ function preserveLocalAuthority(stage: Database.Database) {
     for (const table of ['permissions', 'trust', 'config_index', 'team_packages', 'memory_library', 'memory_settings',
       'connectors', 'comm_rules', 'watched_threads', 'rules', 'schedules', 'watches', 'watch_message_refs', 'chat_routes', 'backup_receipts',
       // The addresses that this Mac's secrets belong to (S6-15).
-      'company_connections',
-      // Folders of this Mac (S7-10): a copy does not bring back one the person removed.
-      'local_folders']) {
+      'company_connections']) {
       stage.exec('DELETE FROM main.' + table + '; INSERT INTO main.' + table + ' SELECT * FROM prior.' + table);
     }
+    // Folders of this Mac (S7-10) and Flow's branches of their repositories (S7-11): a copy does not bring back one the
+    // person removed, nor lose one made since. Children go first, parents come back first.
+    const local = ['local_folders', 'local_repositories', 'local_branches'];
+    for (const table of [...local].reverse()) stage.exec('DELETE FROM main.' + table);
+    for (const table of local) stage.exec('INSERT INTO main.' + table + ' SELECT * FROM prior.' + table);
     stage.exec(`DELETE FROM main.settings WHERE name IN ('memory','watches');
       INSERT INTO main.settings SELECT * FROM prior.settings WHERE name IN ('memory','watches')`);
     // A removed or restricted project can only be recovered as disabled

@@ -1,0 +1,158 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import {
+  branchPush, branchPushCard, digest, localBranchId, localCommitId, localFolderId, maxLocalBranches, repositoryBranch,
+  type BranchPush, type BranchPushCard,
+} from '@flow/shared';
+
+export interface LocalRepositoryRow { id: string; folder: string; place: string; perimeter: boolean }
+export interface LocalBranchRow {
+  id: string; repository: string; name: string; base: string; createdAt: number; pushedCommit: string | null; pushedAt: number | null;
+}
+const placeOk = (place: string) => place.length <= 4096 && !place.startsWith('/') && !place.split('/').includes('..');
+const fingerprint = (push: BranchPush) => createHash('sha256').update(JSON.stringify(branchPush.parse(push))).digest('hex');
+
+/**
+ * S7-11: the repositories of the person's folders Flow keeps a clone of, their branches and the pushes that wait in
+ * «Входящие». The audit names them by id: their places and names are the person's.
+ */
+export function localBranchStore(db: Database.Database, mode: string) {
+  const audit = (action: string, target: string, fields: unknown[], actor = 'user') =>
+    db.prepare('INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,?,?,?)').run(Date.now(), actor, action, target, JSON.stringify(fields));
+  const repository = (row: { id: string; folder: string; place: string; perimeter: number } | undefined): LocalRepositoryRow | undefined =>
+    row && placeOk(row.place) ? { id: row.id, folder: row.folder, place: row.place, perimeter: row.perimeter !== 0 } : undefined;
+  const branchRow = (row: Record<string, unknown> | undefined): LocalBranchRow | undefined => {
+    if (!row || !localBranchId.safeParse(row.id).success || !repositoryBranch.safeParse(row.name).success || !repositoryBranch.safeParse(row.base).success) return;
+    const pushed = typeof row.pushed_commit === 'string' && localCommitId.safeParse(row.pushed_commit).success ? row.pushed_commit : null;
+    return { id: row.id as string, repository: row.repository as string, name: row.name as string, base: row.base as string,
+      createdAt: row.created_at as number, pushedCommit: pushed, pushedAt: pushed ? row.pushed_at as number : null };
+  };
+
+  function find(folder: string, place: string) {
+    return repository(db.prepare('SELECT id, folder, place, perimeter FROM local_repositories WHERE folder=? AND place=?')
+      .get(localFolderId.parse(folder), place) as never);
+  }
+  function get(id: string) {
+    return repository(db.prepare('SELECT id, folder, place, perimeter FROM local_repositories WHERE id=?').get(localBranchId.parse(id)) as never);
+  }
+  /** The repository's row, made the first time the person works with it: the perimeter is on until they turn it off. */
+  function ensure(folder: string, place: string): LocalRepositoryRow {
+    if (!placeOk(place)) throw new Error('Invalid place');
+    return db.transaction(() => {
+      const found = find(folder, place);
+      if (found) return found;
+      const id = randomUUID();
+      db.prepare('INSERT INTO local_repositories(id,folder,place,perimeter,created_at) VALUES(?,?,?,1,?)').run(id, localFolderId.parse(folder), place, Date.now());
+      audit('repos.local.repository', id, ['added', folder]);
+      return { id, folder, place, perimeter: true };
+    }).immediate();
+  }
+  function setPerimeter(id: string, perimeter: boolean) {
+    db.transaction(() => {
+      if (db.prepare('UPDATE local_repositories SET perimeter=? WHERE id=?').run(perimeter ? 1 : 0, localBranchId.parse(id)).changes)
+        audit('repos.local.perimeter', id, [perimeter]);
+    }).immediate();
+  }
+  function branches(repositoryId: string): LocalBranchRow[] {
+    return (db.prepare('SELECT * FROM local_branches WHERE repository=? ORDER BY created_at, id').all(localBranchId.parse(repositoryId)) as Record<string, unknown>[])
+      .flatMap(row => { const found = branchRow(row); return found ? [found] : []; });
+  }
+  function branch(id: string) {
+    return branchRow(db.prepare('SELECT * FROM local_branches WHERE id=?').get(localBranchId.parse(id)) as never);
+  }
+  /** The repositories of a folder Flow keeps a record of. */
+  function repositories(folder: string): LocalRepositoryRow[] {
+    return (db.prepare('SELECT id, folder, place, perimeter FROM local_repositories WHERE folder=? ORDER BY created_at, id').all(localFolderId.parse(folder)) as never[])
+      .flatMap(row => { const found = repository(row); return found ? [found] : []; });
+  }
+  /** Every branch of the folder's repositories: a folder with branches is not removed. */
+  function inFolder(folder: string) {
+    return db.prepare(`SELECT count(*) FROM local_branches b JOIN local_repositories r ON r.id=b.repository WHERE r.folder=?`)
+      .pluck().get(localFolderId.parse(folder)) as number;
+  }
+  function addBranch(repositoryId: string, name: string, base: string): { id: string } | { refused: 'exists' | 'limit' } {
+    const [branchName, baseName] = [repositoryBranch.parse(name), repositoryBranch.parse(base)];
+    return db.transaction(() => {
+      if (db.prepare('SELECT 1 FROM local_branches WHERE repository=? AND name=?').get(repositoryId, branchName)) return { refused: 'exists' as const };
+      if ((db.prepare('SELECT count(*) FROM local_branches WHERE repository=?').pluck().get(repositoryId) as number) >= maxLocalBranches)
+        return { refused: 'limit' as const };
+      const id = randomUUID();
+      db.prepare('INSERT INTO local_branches(id,repository,name,base,created_at) VALUES(?,?,?,?,?)').run(id, localBranchId.parse(repositoryId), branchName, baseName, Date.now());
+      audit('repos.local.branch', id, ['added', repositoryId]);
+      return { id };
+    }).immediate();
+  }
+  function removeBranch(id: string) {
+    db.transaction(() => {
+      // A push that still waits for the person goes with its branch.
+      db.prepare(`UPDATE runtime.inbox_items SET status='rejected' WHERE mode=? AND status='pending'
+        AND json_extract(content,'$.kind')='push' AND json_extract(content,'$.branch')=?`).run(mode, id);
+      if (db.prepare('DELETE FROM local_branches WHERE id=?').run(localBranchId.parse(id)).changes) audit('repos.local.branch', id, ['removed']);
+    }).immediate();
+  }
+
+  // Pushes in «Входящие». The card keeps all it shows, so that it is the same after a restart.
+  const cardOf = (row: { id: string; version: number; status: string; content: string }): BranchPushCard | undefined => {
+    try {
+      const content = JSON.parse(row.content) as { push: unknown; digest: string };
+      const card = branchPushCard.safeParse({ id: row.id, version: row.version, digest: content.digest, status: row.status, push: content.push });
+      return card.success && card.data.digest === fingerprint(card.data.push) ? card.data : undefined;
+    } catch { return undefined; }
+  };
+  function pending(branchId: string) {
+    return !!db.prepare(`SELECT 1 FROM runtime.inbox_items WHERE mode=? AND status IN ('pending','approved')
+      AND json_extract(content,'$.kind')='push' AND json_extract(content,'$.branch')=?`).get(mode, localBranchId.parse(branchId));
+  }
+  function createPush(owner: string, raw: BranchPush): BranchPushCard {
+    const push = branchPush.parse(raw);
+    const token = fingerprint(push);
+    return db.transaction(() => {
+      if (pending(push.branch)) throw new Error('Push pending');
+      db.prepare(`INSERT INTO runtime.inbox_items(id,mode,title,status,created_at,content) VALUES(?,?,?,'pending',?,?)`)
+        .run(push.id, mode, 'Отправить ветку', Date.parse(push.createdAt),
+          JSON.stringify({ kind: 'push', owner: digest.parse(owner), digest: token, branch: push.branch, push }));
+      audit('repos.local.push.created', push.id, [push.branch, push.commit, token], 'user');
+      return branchPushCard.parse({ id: push.id, version: 1, digest: token, status: 'pending', push });
+    }).immediate();
+  }
+  function pushes(owner: string): BranchPushCard[] {
+    return (db.prepare(`SELECT id, version, status, content FROM runtime.inbox_items WHERE mode=? AND status='pending'
+      AND json_extract(content,'$.kind')='push' AND json_extract(content,'$.owner')=? ORDER BY created_at, id LIMIT 50`)
+      .all(mode, digest.parse(owner)) as never[]).flatMap(row => { const card = cardOf(row); return card ? [card] : []; });
+  }
+  function push(owner: string, id: string) {
+    const row = db.prepare(`SELECT id, version, status, content FROM runtime.inbox_items WHERE id=? AND mode=?
+      AND json_extract(content,'$.kind')='push' AND json_extract(content,'$.owner')=?`).get(id, mode, digest.parse(owner)) as never;
+    return row ? cardOf(row) : undefined;
+  }
+  /** Spends the card once: false when it was decided already, changed or is not this person's. */
+  function decidePush(owner: string, id: string, version: number, token: string, decision: 'approve' | 'reject') {
+    return db.transaction(() => {
+      const { changes } = db.prepare(`UPDATE runtime.inbox_items SET status=? WHERE id=? AND mode=? AND status='pending' AND version=?
+        AND json_extract(content,'$.kind')='push' AND json_extract(content,'$.owner')=? AND json_extract(content,'$.digest')=?`)
+        .run(decision === 'approve' ? 'approved' : 'rejected', id, mode, version, digest.parse(owner), token);
+      if (!changes) return false;
+      db.prepare(`INSERT INTO runtime.approvals(id,item_id,actor,decision,version,digest,ts) VALUES(?,?,'user',?,?,?,?)`)
+        .run(id, id, decision, version, token, Date.now());
+      audit('repos.local.push.' + (decision === 'approve' ? 'approved' : 'rejected'), id, [token]);
+      return true;
+    }).immediate();
+  }
+  /** What became of an approved push. A pushed one marks its branch. */
+  function finishPush(id: string, outcome: 'pushed' | 'failed', branchId?: string, commit?: string) {
+    db.transaction(() => {
+      if (!db.prepare(`UPDATE runtime.inbox_items SET status=? WHERE id=? AND mode=? AND status='approved' AND json_extract(content,'$.kind')='push'`)
+        .run(outcome, id, mode).changes) return;
+      if (outcome === 'pushed' && branchId && commit)
+        db.prepare('UPDATE local_branches SET pushed_commit=?, pushed_at=? WHERE id=?').run(localCommitId.parse(commit), Date.now(), localBranchId.parse(branchId));
+      audit('repos.local.push.' + outcome, id, [], 'system');
+    }).immediate();
+  }
+  /** An approved push the application did not finish: it may or may not have reached the remote, so it is not repeated. */
+  function recover() {
+    return db.prepare(`UPDATE runtime.inbox_items SET status='failed' WHERE mode=? AND status='approved' AND json_extract(content,'$.kind')='push'`)
+      .run(mode).changes;
+  }
+  return { find, get, ensure, setPerimeter, repositories, branches, branch, inFolder, addBranch, removeBranch, pending, createPush, pushes, push, decidePush, finishPush, recover };
+}
+export type LocalBranchStore = ReturnType<typeof localBranchStore>;

@@ -31,7 +31,8 @@ export const localFolder = z.strictObject({
 });
 export const localFolders = z.strictObject({ folders: z.array(localFolder).max(maxLocalFolders) });
 /** Why a folder was not added: a system folder or the disk, Flow's own folder, one already there, too many folders. */
-export const folderRefusal = z.enum(['system', 'flow', 'duplicate', 'limit', 'unreadable']);
+/** branches: Flow has branches of the folder's repositories (S7-11), removed first. */
+export const folderRefusal = z.enum(['system', 'flow', 'duplicate', 'limit', 'unreadable', 'branches']);
 export const localFolderAdded = localFolders.extend({
   added: localFolderId.optional(), refused: folderRefusal.optional(),
 });

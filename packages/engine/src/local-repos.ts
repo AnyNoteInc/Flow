@@ -177,7 +177,7 @@ async function gitFolder(root: string, path: string, flow?: string): Promise<{ d
   return await kind(join(dir, 'HEAD')) === 'file' ? { dir, common: places.at(-1)! } : 'missing';
 }
 
-type Git = (args: string[], maxBuffer?: number) => Promise<{ text: string; code: number }>;
+export type Git = (args: string[], maxBuffer?: number) => Promise<{ text: string; code: number }>;
 /**
  * git without the person's settings, hooks, pager or network. The repository's own settings stay readable, so every
  * setting that names a program for what is read here is overruled on the command line, and so is each filter the
@@ -199,7 +199,7 @@ export function findGit() {
   void found.then(program => { if (!program && gitProgram === found) gitProgram = undefined; });
   return found;
 }
-const quoted = (path: string) => {
+export const quoted = (path: string) => {
   if ([...path].some(char => char.charCodeAt(0) < 32)) throw new Error('Unusual path');
   return '"' + path.replace(/[\\"]/g, char => '\\' + char) + '"';
 };
@@ -208,7 +208,7 @@ const quoted = (path: string) => {
  * folder), writes nothing, opens no network and starts no other program. A repository's files can name paths in many
  * ways (alternates, pack indexes, ref tables); the checks above catch the known ones, the sandbox the rest.
  */
-export function gitSandbox(program: string, root: string, quiet: string, flow?: string) {
+export function gitSandbox(program: string, root: string, quiet: string, flow?: string, writable: readonly string[] = []) {
   const prefix = dirname(dirname(program));
   const brew = ['/opt/homebrew', '/usr/local'].find(place => inside(program, place));
   return ['(version 1)', '(allow default)', '(deny network*)', '(deny process-exec)',
@@ -217,22 +217,26 @@ export function gitSandbox(program: string, root: string, quiet: string, flow?: 
     `(allow file-read-data (literal "/") (subpath "/usr") (subpath "/System") (subpath "/Library") (subpath "/bin") (subpath "/private/var/db") ` +
       `(subpath "/dev") (subpath "/private/etc") (subpath ${quoted(prefix)})${brew ? ` (subpath ${quoted(brew)})` : ''} (subpath ${quoted(root)}))`,
     ...flow ? [`(deny file-read-data (subpath ${quoted(flow)}))`] : [],
-    `(allow file-read-data (subpath ${quoted(quiet)}))`].join('\n');
+    `(allow file-read-data (subpath ${quoted(quiet)}))`,
+    // S7-11: Flow's own clone of the repository, which git fills from the person's one.
+    ...writable.flatMap(place => [`(allow file-read-data (subpath ${quoted(place)}))`, `(allow file-write* (subpath ${quoted(place)}))`])].join('\n');
 }
-interface Jail { program: string; profile?: string }
-async function jail(root: string, quiet: string, flow?: string): Promise<Jail | undefined> {
+export interface Jail { program: string; profile?: string }
+async function jail(root: string, quiet: string, flow?: string, writable: readonly string[] = []): Promise<Jail | undefined> {
   if (process.platform !== 'darwin') return { program: 'git' };
   const program = await findGit();
-  return program ? { program, profile: gitSandbox(program, root, quiet, flow) } : undefined;
+  return program ? { program, profile: gitSandbox(program, root, quiet, flow, writable) } : undefined;
 }
 
-function gitFor(path: string, dir: string, quiet: string, where: Jail, extra: string[] = [], tree?: string): Git {
+/** `more`: what one call changes: git's environment (a protocol it may use) and how long it may take. */
+export function gitFor(path: string, dir: string, quiet: string, where: Jail, extra: string[] = [], tree?: string,
+  more: { env?: NodeJS.ProcessEnv; timeout?: number } = {}): Git {
   const env: NodeJS.ProcessEnv = {
     HOME: quiet, XDG_CONFIG_HOME: quiet, GIT_DIR: dir, GIT_WORK_TREE: path, GIT_ATTR_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: empty,
     GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_NO_LAZY_FETCH: '1', GIT_ASKPASS: '', SSH_ASKPASS: '',
     GIT_ALLOW_PROTOCOL: '', GIT_CEILING_DIRECTORIES: dirname(path), GIT_NO_REPLACE_OBJECTS: '1', LC_ALL: 'C',
     PATH: process.platform === 'win32' ? process.env.PATH : '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin',
-    ...(process.platform === 'win32' && { SystemRoot: process.env.SystemRoot }),
+    ...(process.platform === 'win32' && { SystemRoot: process.env.SystemRoot }), ...more.env,
   };
   const flags = ['-c', 'core.hooksPath=' + empty, '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'core.quotePath=false',
     '-c', 'core.excludesFile=' + empty, '-c', 'core.attributesFile=' + empty, '-c', 'core.pager=cat', '-c', 'core.sshCommand=false',
@@ -243,15 +247,15 @@ function gitFor(path: string, dir: string, quiet: string, where: Jail, extra: st
     ...extra, '--no-pager', '--no-replace-objects', ...tree ? ['--attr-source=' + tree] : []];
   return (args, maxBuffer = 1_048_576) => new Promise((done, fail) => {
     const [program, list] = where.profile ? ['/usr/bin/sandbox-exec', ['-p', where.profile, where.program, ...flags, ...args]] : [where.program, [...flags, ...args]];
-    execFile(program, list, { cwd: path, env, timeout: 15_000, maxBuffer, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
+    execFile(program, list, { cwd: path, env, timeout: more.timeout ?? 15_000, maxBuffer, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
       if (!error) return done({ text: stdout.toString('utf8'), code: 0 });
       if (typeof error.code === 'number' && error.code === 1) return done({ text: stdout.toString('utf8'), code: 1 });
-      fail(new Error(error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'git output too large' : 'git failed'));
+      fail(new Error(error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'git output too large' : error.killed ? 'git timed out' : 'git failed'));
     });
   });
 }
 /** The empty tree of each object format: attributes are read from it, not from the files of the repository. */
-const emptyTrees: Record<string, string> = {
+export const emptyTrees: Record<string, string> = {
   sha1: '4b825dc642cb6eb9a060e54bf8d69288fbee4904', sha256: '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321',
 };
 /**
@@ -261,6 +265,7 @@ const emptyTrees: Record<string, string> = {
 async function settings(git: Git, path: string, root: string, flow?: string) {
   const items = (await git(['config', '--list', '--show-origin', '--includes', '-z'], 262_144)).text.split('\0');
   const names = new Set<string>();
+  const values = new Map<string, string>();
   let format = 'sha1';
   for (let at = 0; at + 1 < items.length; at += 2) {
     const [origin, entry] = [items[at]!, items[at + 1]!];
@@ -273,10 +278,11 @@ async function settings(git: Git, path: string, root: string, flow?: string) {
     const found = /^filter\.(.*)\.(?:clean|smudge|process)$/is.exec(key);
     if (found) names.add(found[1]!);
     if (key.toLowerCase() === 'extensions.objectformat') format = value.trim().toLowerCase();
+    if (!values.has(key) || /^remote\./.test(key)) values.set(key, value);
   }
   const tree = emptyTrees[format];
   if (!tree || [...names].some(name => /[=\n\0]/.test(name))) throw new Error('Unusual settings');
-  return { tree, extra: [...names].flatMap(name => ['-c', `filter.${name}.clean=`, '-c', `filter.${name}.smudge=`, '-c', `filter.${name}.process=`]) };
+  return { tree, format, values, extra: [...names].flatMap(name => ['-c', `filter.${name}.clean=`, '-c', `filter.${name}.smudge=`, '-c', `filter.${name}.process=`]) };
 }
 
 /** The address of a remote as the person may see it: no user name, password or token. */
@@ -335,25 +341,45 @@ function changes(text: string): { files: ChangedFile[]; truncated: boolean } {
   return { files, truncated };
 }
 
-/** What the person sees of a repository of the folder: its branch, last commit, changes, remote and languages. */
-export async function localRepository(root: string, place: string, quiet: string, shown: string, flow?: string): Promise<LocalRepository> {
+/**
+ * A repository of the picked folder, ready to be read with git: every check above passed, and git itself names the very
+ * Git folders that were checked. `writable`: Flow's own folders the sandboxed git may also write (S7-11).
+ */
+export async function personRepository(root: string, place: string, quiet: string, flow?: string, writable: readonly string[] = []) {
   const path = place ? join(root, place) : root;
   const name = (basename(path) || '/').slice(0, 255);
   // Each folder on the way is a real folder of the picked one: nothing a link put in between.
   if (relative(root, path).split(sep).includes('..') || (flow && inside(path, flow)) || await realpath(path).catch(() => '') !== path ||
-      !(await lstat(path).catch(() => undefined))?.isDirectory()) return { state: 'unavailable', name, reason: 'missing' };
+      !(await lstat(path).catch(() => undefined))?.isDirectory()) return { ok: false as const, name, reason: 'missing' as const };
   const found = await gitFolder(root, path, flow);
-  if (found === 'missing' || found === 'foreign') return { state: 'unavailable', name, reason: found };
+  if (found === 'missing' || found === 'foreign') return { ok: false as const, name, reason: found };
   try {
-    const where = await jail(root, quiet, flow);
-    if (!where) return { state: 'unavailable', name, reason: 'git' };
+    const where = await jail(root, quiet, flow, writable);
+    if (!where) return { ok: false as const, name, reason: 'git' as const };
     const read = await settings(gitFor(path, found.dir, quiet, where), path, root, flow);
-    if (read === 'foreign') return { state: 'unavailable', name, reason: 'foreign' };
+    if (read === 'foreign') return { ok: false as const, name, reason: 'foreign' as const };
     const git = gitFor(path, found.dir, quiet, where, read.extra, read.tree);
-    // git itself names the folders it reads: the very ones checked above, or the repository is not read.
     const [named, shared] = (await git(['rev-parse', '--path-format=absolute', '--git-dir', '--git-common-dir'])).text.split('\n');
     if (await realpath(named ?? '').catch(() => '') !== found.dir || await realpath(shared ?? '').catch(() => '') !== found.common)
-      return { state: 'unavailable', name, reason: 'foreign' };
+      return { ok: false as const, name, reason: 'foreign' as const };
+    // A bundle of a large repository takes longer than a look at it.
+    const slow = gitFor(path, found.dir, quiet, where, read.extra, read.tree, { timeout: 300_000 });
+    return { ok: true as const, name, path, dir: found.dir, common: found.common, where, settings: read, git, slow };
+  } catch { return { ok: false as const, name, reason: 'git' as const }; }
+}
+/** The remotes of the repository's settings: origin first. */
+export function remotesOf(values: ReadonlyMap<string, string>) {
+  const remotes = [...values].flatMap(([key, url]) => /^remote\..+\.url$/.test(key) ? [{ key, url }] : []);
+  return [...remotes.filter(item => item.key === 'remote.origin.url'), ...remotes.filter(item => item.key !== 'remote.origin.url')];
+}
+
+/** What the person sees of a repository of the folder: its branch, last commit, changes, remote and languages. */
+export async function localRepository(root: string, place: string, quiet: string, shown: string, flow?: string): Promise<LocalRepository> {
+  const opened = await personRepository(root, place, quiet, flow);
+  const { name } = opened;
+  if (!opened.ok) return { state: 'unavailable', name, reason: opened.reason };
+  const { git } = opened;
+  try {
     const branch = await git(['symbolic-ref', '-q', '--short', 'HEAD']);
     const verified = await git(['rev-parse', '-q', '--verify', 'HEAD^{commit}']);
     let head: Extract<LocalRepository, { state: 'ready' }>['head'] = null;

@@ -131,3 +131,30 @@ it('lists the efforts of a model and leaves out names it cannot pass on', async 
     { id: 'gpt-plain', name: 'Astra', isDefault: false, efforts: [] }]);
   await session.close();
 });
+
+it('opens a session in a branch in its working copy with its rights, resumes it with them and reopens it when they change', async () => {
+  const { session, sent } = await open();
+  const cwd = process.cwd();
+  const code = (key: string) => ({ cwd, key, instructions: 'Ветка', profile: { access: 'write' as const, repository: cwd,
+    files: { profile: 'flow-code', rules: { ':root': 'read', ':workspace_roots': { '.': 'write' } } } } });
+  expect(await session.send('main', 'hi', memory, undefined, undefined, { code: code('a') })).toBe('ok');
+  const [start] = sent('thread/start');
+  expect(start!.params).toMatchObject({ cwd, developerInstructions: 'Ветка', approvalPolicy: 'never', config: {
+    default_permissions: 'flow-code', 'features.shell_tool': true, 'features.memories': false, 'features.plugins': false,
+    'features.computer_use': false, web_search: 'disabled', 'sandbox_workspace_write.network_access': false,
+    projects: { [cwd]: { trust_level: 'untrusted' } } } });
+  expect(start!.params.sandbox).toBeUndefined();
+  expect(sent('thread/memoryMode/set').at(-1)!.params).toMatchObject({ mode: 'disabled' });
+  // The same rights: the same thread.
+  await session.send('main', 'hi', memory, undefined, undefined, { code: code('a') });
+  expect(sent('thread/start')).toHaveLength(1);
+  // Other rights: the thread is taken again with them, never with a plain read-only sandbox.
+  await session.send('main', 'hi', memory, undefined, undefined, { code: code('b'), resume: 'earlier' });
+  const [resumed] = sent('thread/resume');
+  expect(resumed!.params).toMatchObject({ threadId: 'earlier', config: { default_permissions: 'flow-code', 'features.shell_tool': true } });
+  expect(resumed!.params.sandbox).toBeUndefined();
+  // A code thread needs its rights.
+  await expect(session.send('other', 'hi', memory, undefined, undefined,
+    { code: { cwd, key: 'c', instructions: '', profile: { access: 'write' } } })).rejects.toMatchObject({ code: 'unauthorized' });
+  await session.close();
+});

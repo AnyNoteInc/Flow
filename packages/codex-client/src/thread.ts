@@ -37,7 +37,9 @@ function within(root: string, path: string) {
     return !!step && !step.startsWith('..') && !isAbsolute(step);
   } catch { return false; }
 }
-export type ThreadKind = 'chat' | 'workflow' | 'smoke';
+// S7-11: 'code' is a chat session in a branch of the person's own repository. Like a process's developer it
+// edits its working copy with the shell inside the sandbox and without network; like a chat it is resumed. It has no memory.
+export type ThreadKind = 'chat' | 'workflow' | 'smoke' | 'code';
 
 export async function setThreadMemory(rpc: RpcClient, threadId: string, enabled: boolean) {
   await rpc.call('thread/memoryMode/set', { threadId, mode: enabled ? 'enabled' : 'disabled' }, 5000);
@@ -55,25 +57,30 @@ async function ensureNoSummary(rpc: RpcClient, threadId: string) {
 export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   memory?: ThreadMemory, profile?: WorkflowProfile, resume?: string) {
   const smoke = kind === 'smoke';
+  const code = kind === 'code';
+  // A thread that works on code: a process's or a branch session's.
+  const worker = kind === 'workflow' || code;
+  if (code && (!profile?.access || !profile.files || profile.ephemeral || profile.computer || profile.memory || profile.skills?.length))
+    throw new CodexError('unauthorized');
   const enabled = kind === 'chat' ? memory?.enabled === true : kind === 'workflow' && profile?.memory === true;
   const ephemeral = smoke || (kind === 'workflow' && profile?.ephemeral === true);
   if (ephemeral && (enabled || profile?.access || profile?.skills?.length)) throw new CodexError('unauthorized');
   const external = kind === 'workflow' && enabled;
-  const files = kind === 'workflow' && profile?.access ? profile.files : undefined;
-  if (resume && kind !== 'chat') throw new CodexError('unauthorized');
+  const files = worker && profile?.access ? profile.files : undefined;
+  if (resume && kind !== 'chat' && !code) throw new CodexError('unauthorized');
   const config = {
     ...(files && { default_permissions: files.profile, permissions: { [files.profile]: { filesystem: files.rules } } }),
     // A repository may carry .codex/config.toml with programs to start as MCP servers. Codex reads it only
     // in a trusted project, and it trusts by itself every folder it may write to (S6-15).
-    ...(kind === 'workflow' ? { projects: Object.fromEntries([cwd, realpathSync(cwd), ...profile?.repository ? [profile.repository, realpathSync(profile.repository)] : []]
+    ...(worker ? { projects: Object.fromEntries([cwd, realpathSync(cwd), ...profile?.repository ? [profile.repository, realpathSync(profile.repository)] : []]
       .map(path => [path, { trust_level: 'untrusted' }])) } : {}),
-    ...(kind === 'workflow' && profile?.effort ? { model_reasoning_effort: profile.effort } : {}),
+    ...(worker && profile?.effort ? { model_reasoning_effort: profile.effort } : {}),
     'sandbox_workspace_write.network_access': false,
-    'web_search': 'disabled', 'features.apps': false, 'features.shell_tool': kind === 'workflow' && !!profile?.access,
+    'web_search': 'disabled', 'features.apps': false, 'features.shell_tool': worker && !!profile?.access,
     'features.unified_exec': false, 'features.hooks': false,
     // The profile starts agents' shells with an empty environment. A thread that works on code gets
     // PATH alone, to run the repository's own tools (S6-17.7).
-    ...(kind === 'workflow' && profile?.access && process.env.PATH ? { 'shell_environment_policy.set': { PATH: process.env.PATH, ...files?.environment } } : {}),
+    ...(worker && profile?.access && process.env.PATH ? { 'shell_environment_policy.set': { PATH: process.env.PATH, ...files?.environment } } : {}),
     'features.computer_use': kind === 'workflow' && profile?.computer === true && !profile.access,
     'features.plugins': kind === 'workflow' && profile?.computer === true && !profile.access,
     'features.memories': enabled,
@@ -83,18 +90,19 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
     'memories.min_rate_limit_remaining_percent': memory?.minimumRemaining ?? 30,
   };
   const result = resume ? await rpc.call('thread/resume', {
-    threadId: resume, excludeTurns: true, cwd, sandbox: 'read-only', approvalPolicy: 'never', config,
+    // A resumed thread gets its permissions again: those of its working copy, or reading only.
+    threadId: resume, excludeTurns: true, cwd, ...(!files && { sandbox: 'read-only' as const }), approvalPolicy: 'never', config,
     ...(profile && { developerInstructions: profile.developerInstructions }),
   }) : await rpc.call('thread/start', {
-    ...(kind === 'chat' && profile ? { developerInstructions: profile.developerInstructions } : {}),
+    ...((kind === 'chat' || code) && profile ? { developerInstructions: profile.developerInstructions } : {}),
     ...(kind === 'workflow' && profile ? { ...(profile.model && { model: profile.model }), developerInstructions: profile.developerInstructions } : {}),
-    cwd, ...(!files && { sandbox: kind === 'workflow' && profile?.access === 'write' ? 'workspace-write' as const : 'read-only' as const }),
+    cwd, ...(!files && { sandbox: worker && profile?.access === 'write' ? 'workspace-write' as const : 'read-only' as const }),
     approvalPolicy: 'never', ephemeral, config,
   });
   if (resume && result.thread.id !== resume) throw new CodexError('failed');
   const threadId = result.thread.id;
   try {
-    const write = kind === 'workflow' && profile?.access === 'write';
+    const write = worker && profile?.access === 'write';
     // A writing thread may write only inside its worktree and the folder its profile names; every other thread reads only.
     const extra = Object.entries(files?.rules ?? {}).flatMap(([path, access]) => access === 'write' ? [path] : []);
     if (realpathSync(result.cwd) !== realpathSync(cwd) || (profile?.model && result.model !== profile.model) ||
