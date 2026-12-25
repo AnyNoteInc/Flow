@@ -91,7 +91,9 @@ test('the built-in browser keeps pages away from Flow, refuses permissions, file
   const origin = 'http://127.0.0.1:' + port;
   let app;
   try {
-    app = await launch(home);
+    // A machine without a camera answers "not found" before it asks for the permission. Chromium's test devices make
+    // the refusal itself visible everywhere.
+    app = await launch(home, { switches: ['--use-fake-device-for-media-stream'] });
     let page = await app.firstWindow();
     page.setDefaultTimeout(10_000);
     await resize(app);
