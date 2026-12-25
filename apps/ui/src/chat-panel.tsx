@@ -64,7 +64,7 @@ export function WorkPanel({ state, mcp, tab, choose, close, width, resize }: {
       <Button variant="icon" aria-label="Закрыть панель" title="Закрыть панель" onClick={close}><X size={20} /></Button>
     </header>
     <div id="panel-body" role="tabpanel" aria-labelledby={'panel-tab-' + tab} data-tab={tab}>
-      {tab === 'changes' ? <Changes state={state} /> : tab === 'terminal' ? <Terminals state={state} /> :
+      {tab === 'changes' ? <Changes key={state.generation} state={state} /> : tab === 'terminal' ? <Terminals state={state} /> :
         tab === 'browser' ? <BrowserPanel /> : <ContextView state={state} mcp={mcp} />}
     </div>
   </aside>
