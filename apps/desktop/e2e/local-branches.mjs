@@ -131,10 +131,15 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
       { kind: 'branch', branch: branch.id, name: 'fix/refund', repository: 'pay-api' });
     await page.getByRole('textbox', { name: 'Сообщение', exact: true }).fill('Проверка связи');
     await page.getByRole('button', { name: 'Отправить сообщение' }).click();
-    await until(page, async () => { const { messages, error } = await window.flow.chat.state('main'); if (error) throw new Error(error); return messages.length === 2; }, null, 30_000);
-    const state = await page.evaluate(() => window.flow.chat.state('main'));
-    assert.equal(state.memoryEnabled, false);
-    assert.equal(state.messages[1].role, 'assistant');
+    if (process.platform === 'darwin') {
+      await until(page, async () => { const { messages, error } = await window.flow.chat.state('main'); if (error) throw new Error(error); return messages.length === 2; }, null, 30_000);
+      assert.equal((await page.evaluate(() => window.flow.chat.state('main'))).messages[1].role, 'assistant');
+    } else {
+      // Codex can be kept to the branch's files on macOS only: elsewhere the session gives it nothing and says so.
+      await until(page, async () => (await window.flow.chat.state('main')).error === 'unauthorized', null, 30_000);
+      assert.equal((await page.evaluate(() => window.flow.chat.state('main'))).messages.some(message => message.role === 'assistant' && message.text), false);
+    }
+    assert.equal((await page.evaluate(() => window.flow.chat.state('main'))).memoryEnabled, false);
     await page.getByRole('button', { name: 'Рабочая панель' }).click();
     const panel = page.getByRole('complementary', { name: 'Рабочая панель' });
     await panel.getByRole('region', { name: 'Ветка fix/refund' }).waitFor();
