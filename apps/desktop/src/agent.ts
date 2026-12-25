@@ -4,6 +4,7 @@ import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, Ass
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { app, dialog, shell, utilityProcess } from 'electron';
 import { prepareCodex, prepareCodexRuns, memoryOwnership, trainingExcerpt, type createConfigService } from '@flow/config';
@@ -244,7 +245,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   function spawnHost() {
     if (closing || worker || (mode !== 'replay' && !existsSync(binary))) return;
     const env: NodeJS.ProcessEnv = {
-      HOME: paths.profile, USERPROFILE: paths.profile, CODEX_HOME: paths.home,
+      HOME: paths.profile, USERPROFILE: paths.profile, CODEX_HOME: paths.home, FLOW_USER_HOME: homedir(),
       FLOW_CODEX_MODE: mode, FLOW_CODEX_VERSION: CODEX_VERSION, FLOW_CODEX_BINARY: binary, FLOW_CHAT_CWD: paths.cwd,
     };
     if (mode === 'live' && endpoint) env.FLOW_GATEWAY_TOKEN = endpoint.token;

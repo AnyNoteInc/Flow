@@ -220,7 +220,9 @@ function preserveLocalAuthority(stage: Database.Database) {
     for (const table of ['permissions', 'trust', 'config_index', 'team_packages', 'memory_library', 'memory_settings',
       'connectors', 'comm_rules', 'watched_threads', 'rules', 'schedules', 'watches', 'watch_message_refs', 'chat_routes', 'backup_receipts',
       // The addresses that this Mac's secrets belong to (S6-15).
-      'company_connections']) {
+      'company_connections',
+      // Folders of this Mac (S7-10): a copy does not bring back one the person removed.
+      'local_folders']) {
       stage.exec('DELETE FROM main.' + table + '; INSERT INTO main.' + table + ' SELECT * FROM prior.' + table);
     }
     stage.exec(`DELETE FROM main.settings WHERE name IN ('memory','watches');

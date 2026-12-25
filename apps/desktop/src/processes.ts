@@ -31,7 +31,7 @@ import { workflowTests } from './workflow-tests';
 import { graphRuns } from './graph-run';
 import { workflowDeployments } from './deployments';
 import { workflowCatalog } from './workflow-catalog';
-import { issueTopology } from '@flow/config';
+import { closedFolders, issueTopology } from '@flow/config';
 import { issueTemplate } from './issue-template';
 import { graphInspection, createRunQueue, installCheck, openBridge, rehearsal, type RehearsalOptions, type N8nApi } from '@flow/engine';
 import { createPlayback, createScreenLock, type OpenReplay } from '@flow/screen';
@@ -108,7 +108,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const withScreen = createScreenLock();
   // S6-17.3d2: outside the test profile the fix works on a company repository; tests run in the Codex sandbox.
   const fix = live && companyFix({ home, db, redactor, gitlab: () => live.gitlab(),
-    commands: repositoryCommands({ codexHome: join(home, 'state', 'codex'), codex: codexBinary() }) });
+    commands: repositoryCommands({ codexHome: join(home, 'state', 'codex'), codex: codexBinary(),
+      closed: () => closedFolders(db.folders.list().map(folder => folder.path)) }) });
   // S6-17.3d3: outside the test profile Computer Use checks the started application after the person approved it.
   const liveCheck = fix && account.computerCheck && companyCheck({ home, db, fix, owner: account.owner, status: computer,
     window: checkWindow, check: account.computerCheck });

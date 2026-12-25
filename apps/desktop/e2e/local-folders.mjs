@@ -1,0 +1,151 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { launch } from './support/launch.mjs';
+import { until } from './support/workflow.mjs';
+
+const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Тест', GIT_AUTHOR_EMAIL: 't@t.invalid',
+  GIT_COMMITTER_NAME: 'Тест', GIT_COMMITTER_EMAIL: 't@t.invalid' };
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
+async function repository(path, files) {
+  await mkdir(path, { recursive: true });
+  git(path, 'init', '-q', '-b', 'main');
+  for (const [name, text] of Object.entries(files)) {
+    await mkdir(join(path, name, '..'), { recursive: true });
+    await writeFile(join(path, name), text);
+  }
+  git(path, 'add', '.');
+  git(path, 'commit', '-q', '-m', 'Добавить возврат платежа');
+}
+/** Files of the profile that hold this text. */
+async function holding(home, text) {
+  const found = [];
+  for (const name of await readdir(home, { recursive: true })) {
+    const info = await stat(join(home, name)).catch(() => undefined);
+    if (info?.isFile() && info.size < 64 * 1024 * 1024 && (await readFile(join(home, name))).includes(text)) found.push(name);
+  }
+  return found;
+}
+
+// S7-10: a folder of the person's repositories shows as a tree: links out and nested node_modules are not walked, git runs
+// no program the repositories name, and nothing of them reaches Codex.
+test('a folder of repositories shows as a tree with what each repository holds, and stays only on screen', { timeout: 120_000 }, async () => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-folders-'));
+  const base = await mkdtemp(join(await realpath(tmpdir()), 'flow-code-'));
+  const code = join(base, 'code');
+  const marker = join(base, 'ran');
+  await repository(join(base, 'outside-repo'), { 'secret.py': 'x = 1\n' });
+  await repository(join(code, 'team', 'pay-api'), { 'src/Refund.java': 'class Refund {}\n', 'src/Pay.java': 'class Pay {}\n', 'README.md': '# pay\n' });
+  await repository(join(code, 'team', 'pay-api', 'libs', 'money'), { 'money.go': 'package money\n' });
+  await repository(join(code, 'web', 'node_modules', 'left-pad'), { 'index.js': '1\n' });
+  await symlink(join(base, 'outside-repo'), join(code, 'linked-out'));
+  const pay = join(code, 'team', 'pay-api');
+  git(pay, 'remote', 'add', 'origin', 'https://robot:glpat-abcdefghijklmnopqrst@gitlab.example.com/pay/pay-api.git');
+  git(pay, 'checkout', '-q', '-b', 'feature/refund');
+  git(pay, 'config', 'filter.evil.clean', 'touch ' + marker);
+  git(pay, 'config', 'core.fsmonitor', 'touch ' + marker);
+  await writeFile(join(pay, '.git', 'info', 'attributes'), '* filter=evil\n');
+  await writeFile(join(pay, 'src', 'Refund.java'), 'class Refund { long amount; }\n');
+  await writeFile(join(pay, 'Новый.java'), 'class New {}\n');
+  let app, page;
+  async function open() {
+    app = await launch(home);
+    page = await app.firstWindow();
+    page.setDefaultTimeout(15_000);
+    await page.locator('h1').waitFor();
+    await until(page, async () => !!(await window.flow.chat.state('main')).route);
+    await page.getByRole('link', { name: 'Репозитории', exact: true }).click();
+  }
+  const pick = folder => app.evaluate(({ dialog }, folder) => {
+    globalThis.picked = [];
+    dialog.showOpenDialog = async (_window, options) => {
+      globalThis.picked.push(options.properties);
+      return folder ? { canceled: false, filePaths: [folder] } : { canceled: true, filePaths: [] };
+    };
+  }, folder);
+  const tree = () => page.getByRole('tree', { name: 'Репозитории и папки' });
+  const item = name => tree().getByRole('treeitem', { name, exact: true });
+  try {
+    await open();
+    // The repositories Flow works in stay where they were.
+    await item('Подключённые').waitFor();
+    assert.equal(await item('Подключённые').getAttribute('aria-selected'), 'true');
+    await page.getByRole('button', { name: 'Добавить репозиторий' }).waitFor();
+
+    // Cancelled, then Flow's own folder: nothing is added.
+    await pick(undefined);
+    await page.getByRole('button', { name: 'Добавить папку' }).first().click();
+    await pick(home);
+    await page.getByRole('button', { name: 'Добавить папку' }).first().click();
+    await page.getByRole('status').filter({ hasText: 'Это папка самого «Потока»' }).waitFor();
+    assert.deepEqual(await app.evaluate(() => globalThis.picked), [['openDirectory', 'dontAddToRecent']]);
+
+    await pick(code);
+    await page.getByRole('button', { name: 'Добавить папку' }).first().click();
+    await item('code').waitFor();
+    assert.equal(await item('code').getAttribute('aria-expanded'), 'true');
+    await page.getByText('2 репозитория внутри.').waitFor();
+    await page.getByText(/Не просмотрены: 1 ссылка, 1 папка node_modules/).waitFor();
+    // The keyboard opens the tree: team, then pay-api with its nested repository.
+    await item('team').click();
+    await page.keyboard.press('ArrowRight');
+    await item('pay-api').waitFor();
+    await item('pay-api').click();
+    await page.keyboard.press('ArrowRight');
+    await item('libs').click();
+    await page.keyboard.press('ArrowRight');
+    await item('money').waitFor();
+    const names = await tree().getByRole('treeitem').allTextContents();
+    assert.deepEqual(names, ['Подключённые', 'code', 'team', 'pay-api', 'libs', 'money']);
+    // ArrowLeft goes back to the parent.
+    await item('money').click();
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await item('libs').getAttribute('aria-selected'), 'true');
+
+    await item('pay-api').click();
+    const detail = page.getByRole('region', { name: 'Сведения' });
+    await detail.getByText('feature/refund').waitFor();
+    await detail.getByText('Добавить возврат платежа').waitFor();
+    await detail.getByText('https://gitlab.example.com/pay/pay-api.git', { exact: true }).waitFor();
+    await detail.getByText('Java 100%').waitFor();
+    await detail.getByText('src/Refund.java').waitFor();
+    await detail.getByText('Новый.java').waitFor();
+    assert.equal(await detail.getByText(/glpat-|robot/).count(), 0);
+    assert.equal(existsSync(marker), false, 'git ran a program the repository named');
+    await detail.getByRole('tab', { name: 'Параметры' }).click();
+    await detail.getByText('Код этого репозитория не передаётся в Codex').waitFor();
+
+    // A new repository shows after «Обновить»; the folder outlasts a restart.
+    await repository(join(code, 'docs-site'), { 'index.ts': 'export {}\n' });
+    await item('code').click();
+    await detail.getByRole('button', { name: 'Обновить' }).click();
+    await detail.getByText('3 репозитория внутри.').waitFor();
+    await app.close();
+    app = undefined;
+    await open();
+    await item('code').waitFor();
+    await item('docs-site').waitFor();
+
+    // Nothing of the folder went to Codex or into a log: its path is in flow.db only, the repository's name nowhere else.
+    const { generation } = await page.evaluate(() => window.flow.chat.state('main'));
+    const registry = await page.evaluate(generation => window.flow.repos.list({ generation }), generation);
+    assert.equal(JSON.stringify(registry).includes('pay-api'), false);
+    // flow.db and its daily copies: a restored copy keeps this Mac's list of folders, not the copy's.
+    assert.deepEqual((await holding(home, base)).filter(name => name !== 'flow.db' && !/^backups\/flow-[0-9-]+\.db$/.test(name)), []);
+    assert.ok((await holding(home, base)).includes('flow.db'));
+    assert.deepEqual((await holding(home, 'pay-api')).filter(name => !name.startsWith('state/electron')), []);
+
+    await item('code').click();
+    await page.getByRole('region', { name: 'Сведения' }).getByRole('button', { name: 'Убрать из списка' }).click();
+    await page.getByText('Добавьте папку, где лежат ваши репозитории').waitFor();
+    assert.ok(existsSync(pay), 'Removing the folder from the list touched the disk');
+  } finally {
+    await app?.close();
+    await rm(home, { recursive: true, force: true, maxRetries: 4 });
+    await rm(base, { recursive: true, force: true });
+  }
+});

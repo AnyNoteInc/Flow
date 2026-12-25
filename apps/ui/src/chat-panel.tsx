@@ -70,7 +70,7 @@ export function WorkPanel({ state, mcp, tab, choose, close, width, resize }: {
   </aside>
 }
 
-const statusNames: Record<ChangedFile['status'], [string, string]> = {
+export const statusNames: Record<ChangedFile['status'], [string, string]> = {
   added: ['A', 'Новый'], modified: ['M', 'Изменён'], deleted: ['D', 'Удалён'], typechange: ['T', 'Сменил тип'],
 }
 type Opened = { copy: string; path: string; diff?: FileDiff; failed?: boolean }
