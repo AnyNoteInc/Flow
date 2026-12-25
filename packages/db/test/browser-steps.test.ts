@@ -35,9 +35,16 @@ it('keeps a browser step only for its run, execution and graph, and drops the se
   expect(db.browserSteps.stranded().map(item => item.stepId)).toEqual([step]);
   db.browserSteps.phase(step, 'submit');
   expect(db.browserSteps.retry(step)).toMatchObject({ phase: 'open', attempts: 2 });
+  // The application closed while the form was going: a restart does not forget that.
+  db.browserSteps.phase(step, 'sending');
+  db.browserSteps.unsent(step);
+  expect(db.browserSteps.get(step)!.phase).toBe('working');
+  db.browserSteps.phase(step, 'sending');
+  db.browserSteps.phase(step, 'site');
+  expect(db.browserSteps.retry(step)).toMatchObject({ phase: 'sending', attempts: 3 });
   db.browserSteps.phase(step, 'sent');
   db.browserSteps.phase(step, 'working');
-  expect(db.browserSteps.retry(step)).toMatchObject({ phase: 'sent', attempts: 3 });
+  expect(db.browserSteps.retry(step)).toMatchObject({ phase: 'sent', attempts: 4 });
   db.runs.resume(run, { summary: 'Записано' });
   expect(db.browserSteps.stranded()).toEqual([]);
   db.browserSteps.done(step);

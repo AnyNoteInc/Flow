@@ -14,7 +14,8 @@ import type { GraphAgent } from './summary';
 // day without an answer cancels the run. The resume token of the parked execution is sealed with a key from the
 // keychain, so that after a restart of the application the same execution goes on: the step's work starts over in a
 // new tab, at most three times. A form the person approved is marked sent before the step hears of it: after a restart
-// such a step only resumes its execution and does not do its task again.
+// such a step only resumes its execution and does not do its task again. If the application closed while the form was
+// going, nobody knows whether it went: the run stops and asks the person to look at the site.
 
 type BrowserNode = Extract<GraphNode, { type: 'browser' }>;
 type Tools = ReturnType<typeof browserTools>;
@@ -52,6 +53,8 @@ export function browserSteps(options: BrowserStepOptions) {
   const cards = new Map<string, Card>();
   /** What the person decided, kept until the step takes it: a card may be decided while the agent's turn still runs. */
   const outcomes = new Map<string, { run: string; kind: RunCardKind; outcome: RunCardOutcome }>();
+  /** Approved forms on their way to the site, by card: the page has not answered yet. */
+  const flying = new Map<string, string>();
   let sealing: Promise<Buffer> | undefined;
   let closed = false;
 
@@ -160,7 +163,8 @@ export function browserSteps(options: BrowserStepOptions) {
      * sent, a form the page no longer matched, or what the person approved last.
      */
     const wait = async () => {
-      const open = page.waiting();
+      // An approved form that is still on its way has left the cards, but its outcome is waited for as well.
+      const open: { id: string; kind: RunCardKind }[] = [...page.waiting(), ...[...flying].filter(([, run]) => run === runId).map(([id]) => ({ id, kind: 'submit' as const }))];
       const decided = [...outcomes].filter(([id, item]) => item.run === runId && !open.some(card => card.id === id))
         .map(([id, item]) => ({ id, kind: item.kind }));
       let last: 'site' | 'signin' | undefined;
@@ -290,6 +294,10 @@ export function browserSteps(options: BrowserStepOptions) {
         options.log('warn', 'browser.step.failed', 'Шаг «Браузер» прерван после трёх перезапусков', run.id);
         return undefined;
       }
+      if (record.phase === 'sending') {
+        options.log('warn', 'browser.step.failed', 'Приложение закрылось во время отправки формы, и она могла уйти: проверьте сайт', run.id);
+        return undefined;
+      }
       const token = await unseal(record.resumeCipher, record.runId, record.stepId);
       await options.restoreTokens([token]);
       db.browserSteps.retry(record.stepId);
@@ -298,11 +306,24 @@ export function browserSteps(options: BrowserStepOptions) {
       setTimeout(() => { void launch(record.runId, record.stepId); }, 0);
       return 'http://127.0.0.1:' + port + '/webhook-waiting/' + record.executionId + '?signature=' + token;
     },
+    /** The approved form of the run is about to go; false when no step of the run waits for it. */
+    sending(run: string, card: string) {
+      const stepId = stepOf.get(run);
+      if (!stepId || closed) return false;
+      db.browserSteps.phase(stepId, 'sending');
+      flying.set(card, run);
+      return true;
+    },
     /** What became of a run's card. */
     decided(run: string, id: string, kind: RunCardKind, outcome: RunCardOutcome) {
+      const flew = flying.delete(id);
       const stepId = stepOf.get(run);
       if (!stepId) return;
       if (kind === 'submit' && outcome === 'approve') db.browserSteps.phase(stepId, 'sent');
+      // The page answered that the form did not go: the step may prepare it again, also after a restart. Not while
+      // another form of the run is on its way or may have gone.
+      else if (kind === 'submit' && outcome === 'stale' && flew && ![...flying.values()].includes(run) &&
+        ![...outcomes.values()].some(item => item.run === run && item.outcome === 'unknown')) db.browserSteps.unsent(stepId);
       outcomes.set(id, { run, kind, outcome });
       cards.get(id)?.resolve(outcome);
     },
@@ -312,6 +333,7 @@ export function browserSteps(options: BrowserStepOptions) {
       running.delete(run.id);
       stepOf.delete(run.id);
       for (const [id, item] of [...outcomes]) if (item.run === run.id) outcomes.delete(id);
+      for (const [id, owner] of [...flying]) if (owner === run.id) flying.delete(id);
       tools.endRun(run.id);
     },
     close() {

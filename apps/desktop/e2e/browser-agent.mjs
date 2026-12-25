@@ -15,7 +15,7 @@ const password = 'Robot-Pa55-' + Math.random().toString(36).slice(2, 10);
 
 /** Training pages on this computer: a form to send, a sign-in, an account page. */
 function trainingSite() {
-  const posts = [];
+  const posts = [], held = [];
   const page = (title, body) => '<!doctype html><meta charset="utf-8"><title>' + title + '</title><body>' + body;
   const server = createServer((request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
@@ -47,10 +47,18 @@ function trainingSite() {
         <label for="go" role="button">Подпись отправки</label><button id="go" hidden>Скрытая</button>
         <button>Отправить</button>
       </form>`));
+    // The picture of this page never comes: it stays loading until the test ends the answer.
+    if (url.pathname === '/slow.png') { held.push(response); return; }
+    if (url.pathname === '/slow') return send(200, page('Долгая', `<h1 id="head">Долгая</h1><input name="user" aria-label="Логин" id="user"><input type="password" aria-label="Пароль" id="pw"><img src="/slow.png">`));
+    if (url.pathname === '/echo') return send(200, page('Повтор', `<h1 id="head">Проверка</h1><h2>Обычный заголовок</h2>
+      <p id="text">Текст</p><p id="split"></p><button type="button" id="button">Кнопка</button><a id="link" href="/account">Ссылка</a>
+      <a href="/account">Обычная ссылка</a><label for="field" id="label">Поле</label><input id="field">
+      <select aria-label="Список" id="list"><option>Первый</option></select>
+      <form method="post" action="/send"><input type="password" name="secret" aria-label="Пароль" id="pw"><button id="go">Дальше</button></form>`));
     if (url.pathname === '/account') return send(200, page('Кабинет', '<h1>Кабинет</h1>'));
     send(404, page('Нет страницы', ''));
   });
-  return { server, posts };
+  return { server, posts, held };
 }
 
 const inPage = (app, origin, script) => app.evaluate(async ({ webContents }, { origin, script }) => {
@@ -241,6 +249,141 @@ test('the agent reads and fills pages of allowed sites only, sends a form once a
     // The sign-in of the core does not send a form the agent filled.
     assert.deepEqual(await core({ op: 'signin' }), { ok: false, error: 'signin' });
     assert.equal(site.posts.filter(post => post.path === '/send').length, 1);
+
+    // A page that repeats the password the person typed: in no text, name or address does it reach the agent.
+    await go(origin + '/echo');
+    await loaded('Повтор');
+    const own = 'Own Pa55+word/' + Math.random().toString(36).slice(2, 8);
+    await inPage(app, origin, `(own => {
+      const field = document.querySelector('#pw');
+      for (let end = 1; end <= own.length; end++) { field.value = own.slice(0, end); field.dispatchEvent(new Event('input', { bubbles: true })); }
+      document.title = 'Вы ввели ' + own;
+      document.querySelector('#head').textContent = 'Пароль: ' + own;
+      document.querySelector('#head').style.textTransform = 'uppercase';
+      document.querySelector('#text').textContent = 'x'.repeat(290) + own;
+      document.querySelector('#split').innerHTML = '<b></b><i></i>';
+      document.querySelector('#split b').textContent = own.slice(0, 8);
+      document.querySelector('#split i').textContent = own.slice(8);
+      document.querySelector('#button').textContent = 'я'.repeat(195) + own;
+      document.querySelector('#label').textContent = own;
+      document.querySelector('#link').href = '/account?q=' + encodeURIComponent(own);
+      document.querySelector('#list').options[0].textContent = own;
+    })(${JSON.stringify(own)})`);
+    read = await core({ op: 'read', limit: 400 });
+    const seen = read.lines.join('\n').toLowerCase();
+    for (const part of [own, own.slice(0, 8), own.slice(8), encodeURIComponent(own)]) assert.equal(seen.includes(part.toLowerCase()), false, seen);
+    for (const kept of ['обычный заголовок', '"обычная ссылка"', '"дальше"', '"список"']) assert.ok(seen.includes(kept), seen);
+    // Waiting for a text does not answer whether a letter of it is right.
+    assert.equal((await core({ op: 'text', text: own.slice(0, 5) })).found, false);
+    assert.equal((await core({ op: 'text', text: 'Обычный заголовок' })).found, true);
+    // The picture covers the field, the heading, the text, both halves, the button, the label and the list, also while
+    // a dialog has the page behind it marked as hidden.
+    const painted = (await core({ op: 'secrets' })).rects.length;
+    assert.ok(painted >= 8, String(painted));
+    await inPage(app, origin, `document.body.setAttribute('aria-hidden', 'true'); document.body.inert = true`);
+    assert.equal((await core({ op: 'secrets' })).rects.length, painted);
+    await inPage(app, origin, `document.body.removeAttribute('aria-hidden'); document.body.inert = false`);
+    assert.deepEqual(await core({ op: 'place' }), { ok: true, title: '(скрыто: похоже на пароль)', url: origin + '/echo' });
+    // Neither the address of the page nor that of the form carries it to a card.
+    const again = refOf(read.lines, 'Дальше');
+    assert.equal((await core({ op: 'form', ref: again })).ok, true);
+    await inPage(app, origin, `document.forms[0].action = '/send?q=' + encodeURIComponent(${JSON.stringify(own)})`);
+    assert.deepEqual(await core({ op: 'form', ref: again }), { ok: false, error: 'repeated' });
+    await inPage(app, origin, `document.forms[0].action = '/send'; history.replaceState(null, '', '/echo#' + encodeURIComponent(${JSON.stringify(own)}))`);
+    assert.deepEqual(await core({ op: 'form', ref: again }), { ok: false, error: 'repeated' });
+    assert.equal((await core({ op: 'place' })).url, undefined);
+    // An address inside an address, and one shown as text that is not guessed letter by letter either.
+    await inPage(app, origin, `history.replaceState(null, '', '/echo'); (own => {
+      const inner = '/find?' + new URLSearchParams({ q: own });
+      document.querySelector('#link').href = '/account?' + new URLSearchParams({ next: inner });
+      document.querySelector('#text').textContent = 'Запрос: ' + inner;
+    })(${JSON.stringify(own)})`);
+    read = await core({ op: 'read', limit: 400 });
+    assert.equal(/find|Запрос/.test(read.lines.join('\n')), false, read.lines.join('\n'));
+    assert.equal((await core({ op: 'text', text: 'q=O' })).found, false);
+
+    // What the person typed key by key: the password that was tried stays known when they go on typing, and the
+    // beginnings passed on the way do not hide the words of the page.
+    const typing = values => inPage(app, origin, `for (const value of ${JSON.stringify(values)}) {
+      const field = document.querySelector('#pw'); field.value = value; field.dispatchEvent(new Event('input', { bubbles: true })); }`);
+    const steps = (from, to) => Array.from({ length: Math.abs(to.length - from.length) }, (_, at) =>
+      to.length > from.length ? to.slice(0, from.length + at + 1) : from.slice(0, from.length - at - 1));
+    const lines = async () => (await core({ op: 'read', limit: 400 })).lines.join('\n');
+    await go(origin + '/echo?typing');
+    await until(page, async () => (await window.flow.browser.state()).tabs.some(tab => tab.url.endsWith('?typing') && !tab.loading));
+    await typing([...steps('', 'Дальнобой1'), ...steps('Дальнобой1', ''), ...steps('', 'hunter2x')]);
+    assert.match(await lines(), /"Дальше"/);
+    await inPage(app, origin, `document.querySelector('#pw').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      document.querySelector('#text').textContent = 'Неверный пароль: hunter2x'`);
+    await typing(steps('hunter2x', 'hunter2x!!'));
+    assert.equal((await lines()).includes('hunter2'), false);
+
+    // A field inside a web component.
+    await inPage(app, origin, `const host = document.createElement('div'); document.body.append(host);
+      const field = document.createElement('input'); field.type = 'password'; field.id = 'inner'; host.attachShadow({ mode: 'open' }).append(field);
+      field.value = 'component-77'; field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      field.type = 'text'; document.querySelector('#text').textContent = 'Введено: component-77'`);
+    assert.equal((await lines()).includes('component-77'), false);
+    const fields = (await core({ op: 'secrets' })).rects.length;
+    await inPage(app, origin, `document.querySelector('div').shadowRoot.querySelector('input').remove()`);
+    assert.equal((await core({ op: 'secrets' })).rects.length, fields - 1);
+
+    // "Show password" that swaps the field: pressed before typing, and after it with a change; and one that keeps both.
+    const swap = (from, to, value) => inPage(app, origin, `(() => { const old = document.querySelector('${from}'); const field = document.createElement('input');
+      field.type = 'text'; field.id = '${to}'; field.setAttribute('aria-label', 'Показанный'); field.value = old.value; old.replaceWith(field);
+      field.value = '${value}'; field.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await swap('#pw', 'shown', 'swapped-y9');
+    assert.equal((await lines()).includes('swapped-y9'), false);
+    await inPage(app, origin, `(() => { const box = document.createElement('div'); box.id = 'twins';
+      box.innerHTML = '<input type="password" style="display:none"><input type="text" id="twin" aria-label="Двойник">'; document.body.append(box);
+      const field = document.querySelector('#twin'); field.value = 'twin-pass-5'; field.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    assert.equal((await lines()).includes('twin-pass-5'), false);
+    // A new view in the place of a sign-in form is not a password, and what the agent types beside a hidden one is seen.
+    await inPage(app, origin, `(() => { const view = document.createElement('div'); view.id = 'view';
+      view.innerHTML = '<form><input name="who" aria-label="Кто"><input type="password" name="pass"></form>'; document.body.append(view); })()`);
+    await inPage(app, origin, `document.querySelector('#view').innerHTML = '<section><input aria-label="Поиск"><input aria-label="Компания" value="Иванов-7"></section>'`);
+    assert.equal((await lines()).includes('Иванов-7'), true);
+    await inPage(app, origin, `document.querySelector('#view').innerHTML = '<form><input name="note" aria-label="Заметка"><input type="password" style="display:none"></form>'`);
+    const note = (await lines()).match(/Заметка[^\n]*\[(e\d+)\]/)[1];
+    assert.equal((await core({ op: 'type', ref: note, text: 'видно человеку' })).ok, true);
+    assert.equal((await lines()).includes('видно человеку'), true);
+    // The field is swapped together with the box "show password", before anyone types.
+    await inPage(app, origin, `document.querySelector('#view').innerHTML = '<div><input type="password"><input type="checkbox"></div>'`);
+    await inPage(app, origin, `document.querySelector('#view').firstChild.innerHTML = '<input><input type="checkbox" checked>'`);
+    await inPage(app, origin, `(() => { const field = document.querySelector('#view input'); field.value = 'boxed-pass-8'; field.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    assert.equal((await lines()).includes('boxed-pass-8'), false);
+    await inPage(app, origin, `document.querySelector('#view').remove()`);
+    // A web component that appears later and shows its password before anyone types.
+    await inPage(app, origin, `(() => { const host = document.createElement('div'); const root = host.attachShadow({ mode: 'open' });
+      root.innerHTML = '<input type="password">'; document.body.append(host); globalThis.later = root.firstChild; })()`);
+    await inPage(app, origin, `later.type = 'text'; later.value = 'later-pass-3'; later.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      document.querySelector('#text').textContent = 'later-pass-3'`);
+    assert.equal((await lines()).includes('later-pass-3'), false);
+    // Waiting still finds a text that spans elements and lines of the source.
+    await inPage(app, origin, `document.querySelector('#text').innerHTML = '<span>Заявка</span>\\n<span>принята\\n сегодня</span>'`);
+    assert.equal((await core({ op: 'text', text: 'Заявка принята сегодня' })).found, true);
+
+    // A page that is still loading: the core's script waits, so what the person typed meanwhile counts as a password.
+    // Electron holds `executeJavaScript` of the page as well; the one of its frame runs at once.
+    const now = script => app.evaluate(({ webContents }, { origin, script }) => webContents.getAllWebContents()
+      .find(item => item.getURL().startsWith(origin)).mainFrame.executeJavaScript(script), { origin, script });
+    await go(origin + '/slow');
+    await until(page, async () => (await window.flow.browser.state()).tabs.some(tab => tab.title === 'Долгая' && tab.loading));
+    await now(`document.querySelector('#pw').focus()`);
+    await app.evaluate(({ webContents }, origin) => {
+      const contents = webContents.getAllWebContents().find(item => item.getURL().startsWith(origin));
+      contents.focus();
+      for (const keyCode of 'early77') { contents.sendInputEvent({ type: 'keyDown', keyCode }); contents.sendInputEvent({ type: 'char', keyCode }); contents.sendInputEvent({ type: 'keyUp', keyCode }); }
+    }, origin);
+    for (let tries = 0; tries < 50 && await now(`document.querySelector('#pw').value`) !== 'early77'; tries++) await delay(50);
+    assert.equal(await now(`document.querySelector('#pw').value`), 'early77');
+    // As React does, the default value follows the typed one.
+    await now(`document.querySelector('#pw').defaultValue = 'early77'; document.querySelector('#pw').type = 'text'; document.querySelector('#head').textContent = 'Введено: early77'; undefined`);
+    for (const response of site.held) response.end();
+    await loaded('Долгая');
+    const late = await lines();
+    assert.equal(late.includes('early77'), false, late);
+    assert.match(late, /"Логин" \[e\d+\] value=""/);
     await app.close();
     app = undefined;
 
@@ -257,6 +400,7 @@ test('the agent reads and fills pages of allowed sites only, sends a form once a
     assert.match(journal, /browser\.agent\.stale/);
     assert.equal(journal.includes('127.0.0.1:' + port), false);
   } finally {
+    for (const response of site.held) response.end();
     await app?.close().catch(() => {});
     await close(site.server);
     await rm(home, { recursive: true, force: true });

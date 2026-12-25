@@ -30,15 +30,19 @@ export function browserStepStore(db: Database.Database, mode: string) {
       const found = db.prepare(`SELECT ${columns()} FROM runtime.browser_steps WHERE step_id=?`).get(runId.parse(stepId));
       return found ? parse(found) : undefined;
     },
-    /** A sent form stays sent: nothing of the step's work after it takes that back. */
+    /** A sent form stays sent: nothing of the step's work after it takes that back. One on its way is only sent or `unsent`. */
     phase(stepId: string, phase: BrowserPhase) {
-      db.prepare(`UPDATE runtime.browser_steps SET phase=?, updated_at=? WHERE step_id=? AND phase NOT IN ('sent','done')`)
-        .run(browserPhase.parse(phase), Date.now(), runId.parse(stepId));
+      db.prepare(`UPDATE runtime.browser_steps SET phase=?, updated_at=? WHERE step_id=? AND phase NOT IN ('sent','done')
+        AND (phase<>'sending' OR ?='sent')`).run(browserPhase.parse(phase), Date.now(), runId.parse(stepId), phase);
     },
-    /** Another try after a restart; the step's work starts over, unless its form is sent; its execution goes on. */
+    /** The page answered that the form did not go. */
+    unsent(stepId: string) {
+      db.prepare(`UPDATE runtime.browser_steps SET phase='working', updated_at=? WHERE step_id=? AND phase='sending'`).run(Date.now(), runId.parse(stepId));
+    },
+    /** Another try after a restart; the step's work starts over, unless its form is sent or was being sent; its execution goes on. */
     retry(stepId: string) {
       return parse(db.prepare(`UPDATE runtime.browser_steps SET attempts=attempts+1,
-        phase=CASE WHEN phase='sent' THEN 'sent' ELSE 'open' END, updated_at=? WHERE step_id=?
+        phase=CASE WHEN phase IN ('sending','sent') THEN phase ELSE 'open' END, updated_at=? WHERE step_id=?
         RETURNING ${columns()}`).get(Date.now(), runId.parse(stepId)));
     },
     /** The steps a restart left waiting: the run, its execution and the step are all still the ones this row names. */

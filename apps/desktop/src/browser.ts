@@ -29,6 +29,9 @@ type Tab = {
   waiting?: 'signin';
   /** S7-09: the tab of a process run's browser step. Only that step's agent uses it. */
   run?: { id: string; name: string };
+  /** Something was typed in the page the tab shows now; `early`: before the core's page script could watch it. */
+  keyed?: true;
+  early?: true;
 };
 /** A page may keep this many of the tabs it opened. */
 const maxPopups = 3;
@@ -247,6 +250,19 @@ export function createBrowser(options: BrowserOptions) {
     contents.on('dom-ready', () => {
       contents.executeJavaScriptInIsolatedWorld(pageWorld, [{ code: pageScript({ op: 'watch' }) }]).catch(() => undefined);
     });
+    // Electron holds that script until the page and its pictures have loaded. If the person typed before, what they
+    // changed counts as a password, since a field may have been turned into text by then.
+    contents.on('did-stop-loading', () => {
+      if (!tab.early || contents.isDestroyed()) return;
+      tab.early = undefined;
+      contents.executeJavaScriptInIsolatedWorld(pageWorld, [{ code: pageScript({ op: 'watch', early: true }) }]).catch(() => undefined);
+    });
+    contents.on('before-input-event', (_event, key) => {
+      if (key.type !== 'keyDown') return;
+      tab.keyed = true;
+      if (contents.isLoadingMainFrame()) tab.early = true;
+    });
+    contents.on('did-navigate', () => { tab.keyed = undefined; tab.early = undefined; });
     contents.on('will-attach-webview', event => event.preventDefault());
     contents.on('will-prevent-unload', event => event.preventDefault());
     // Electron would hand the site the first client certificate in the store.
@@ -410,6 +426,9 @@ export function createBrowser(options: BrowserOptions) {
       changed();
     },
     contents: (id: string) => find(id).view.webContents,
+    /** Whether the person or the core's sign-in typed anything in the page the tab shows now. */
+    typedIn: (contents: WebContents) => !!byContents.get(contents.id)?.keyed,
+    typed(contents: WebContents) { const tab = byContents.get(contents.id); if (tab) tab.keyed = true; },
     drive(id: string) {
       const tab = find(id);
       if (tab.agent) return;
