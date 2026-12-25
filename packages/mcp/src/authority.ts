@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import {
-  browserTool, externalDescription, externalLimit, externalToolName, type ExternalDescription, gatewayFrame, internalTool, observabilityTool, toolLease, toolSubject,
+  browserTool, externalDescription, externalLimit, externalReadFailure, externalToolName, type ExternalDescription, type ExternalReadFailure,
+  gatewayFrame, internalTool, observabilityTool, toolLease, toolSubject,
   toolImage, type GatewayAnswer, type GatewayFrame, type InternalTool, type McpCall, type McpEndpoint,
   type ToolDescription, type ToolPolicy, type ToolSubject,
 } from '@flow/shared';
@@ -11,6 +12,9 @@ export const toolImageKey = Symbol('tool image');
 type Access = 'allowed' | 'asked' | 'denied' | 'failed' | 'completed' | 'cancelled';
 export class ToolRefusal extends Error {
   constructor(readonly reason: 'denied' | 'cancelled') { super('Tool not executed'); }
+}
+export class ExternalReadError extends Error {
+  constructor(readonly reason: ExternalReadFailure) { super('External read failed'); }
 }
 export interface ToolContext {
   subject: ToolSubject;
@@ -53,10 +57,13 @@ export interface IssueOptions {
    * conversation therefore share the key; between turns it opens nothing.
    */
   stable?: boolean;
+  /** While app-server is starting its environment already has the lease, but no tools are available. */
+  verified?: () => boolean;
   /** The core's own record of what a call did. The model's text is never the source of a link. */
   completed?: (name: InternalTool, args: Output, result: Output) => void;
 }
 interface Grant {
+  verified?: () => boolean;
   subject: ToolSubject;
   issued: number;
   externalRead?: boolean;
@@ -73,6 +80,8 @@ export function defaultPolicy(name: InternalTool): ToolPolicy {
 }
 
 function allowedFor(subject: Pick<ToolSubject, 'area' | 'runId' | 'role'>, name: InternalTool): ToolPolicy {
+  // The read-only MCP conversation can only use its reviewed external catalog.
+  if (subject.area === 'mcp') return 'deny';
   // The built-in browser (S7-08): only a personal chat session with the browser switched on, not the design or watch
   // chats, and the agent of a run's browser step (S7-09).
   if (browserTool.safeParse(name).success) return subject.area === 'browser' &&
@@ -147,7 +156,7 @@ export function toolAuthority(options: Options) {
   }
   function bind(subject: ToolSubject) {
     const map = new Map<string, BoundTool>();
-    if (!options.external || !subject.account || subject.area) return map;
+    if (!options.external || !subject.account || subject.area === 'watch' || subject.area === 'browser') return map;
     try {
       if (!options.isolated?.()) return map;
       for (const operation of options.external(subject)) {
@@ -163,14 +172,14 @@ export function toolAuthority(options: Options) {
     } catch { map.clear(); }
     return map;
   }
-  function issue(endpoint: McpEndpoint, raw: ToolSubject, { stable, completed }: IssueOptions = {}) {
+  function issue(endpoint: McpEndpoint, raw: ToolSubject, { stable, completed, verified }: IssueOptions = {}) {
     const subject = Object.freeze(toolSubject.parse(raw));
     for (const [key, old] of grants) {
       if (!active(old) || old.subject.threadId === subject.threadId) revoke(key);
     }
     if (!options.current(subject) || grants.size >= 80) throw new Error('No active account');
-    const chat = subject.role === 'chat' && !subject.area && subject.account;
-    const identity = JSON.stringify([subject.session, subject.account, subject.threadId]);
+    const chat = subject.role === 'chat' && subject.area !== 'watch' && subject.account;
+    const identity = JSON.stringify([subject.session, subject.account, subject.threadId, subject.area]);
     const key = (stable && keys.get(identity)) || randomBytes(32).toString('hex');
     if (stable && !keys.has(identity)) {
       if (keys.size >= 128) keys.delete(keys.keys().next().value!);
@@ -179,7 +188,7 @@ export function toolAuthority(options: Options) {
     const catalog = chat ? conversations.get(identity) : undefined;
     const external = catalog ?? (chat && conversations.size >= 128 ? new Map<string, BoundTool>() : bind(subject));
     if (chat && !catalog && conversations.size < 128) conversations.set(identity, external);
-    const grant: Grant = { subject, issued: now(), externalRead: subject.externalContext, external, tickets: new Set(), controller: new AbortController(), completed };
+    const grant: Grant = { subject, verified, issued: now(), externalRead: subject.externalContext, external, tickets: new Set(), controller: new AbortController(), completed };
     grants.set(key, grant);
     const lease = toolLease.parse({ endpoint, grantToken: key, session: subject.session, threadId: subject.threadId });
     // A late release of an earlier turn must not close the turn that now holds the same key.
@@ -196,7 +205,7 @@ export function toolAuthority(options: Options) {
       options.audit({ subject: source, name: name ?? (alias && grant?.external.has(alias) && !options.sensitive(alias) ? alias : undefined), status });
     }
     const refuse = (reason: Access = 'denied'): GatewayAnswer => { audit(reason); return { type: 'refused', ticket }; };
-    if (!grant || !subject || !active(grant) || subject.threadId !== threadId || subject.session !== session ||
+    if (!grant || !subject || !active(grant) || grant.verified?.() === false || subject.threadId !== threadId || subject.session !== session ||
         grant.tickets.has(ticket) || grant.tickets.size >= 128) return refuse();
     grant.tickets.add(ticket);
     const tools = options.operations();
@@ -220,7 +229,7 @@ export function toolAuthority(options: Options) {
     try { args = operation.parse(call.arguments); } catch { return refuse(); }
     if (name && !scoped(subject, name, args)) return refuse();
     const check = () => {
-      if (!active(grant) || (bound ? !current(bound) : !name || decision(subject, name) !== access) || grants.get(key) !== grant) throw new ToolRefusal('cancelled');
+      if (!active(grant) || grant.verified?.() === false || (bound ? !current(bound) : !name || decision(subject, name) !== access) || grants.get(key) !== grant) throw new ToolRefusal('cancelled');
     };
     try {
       audit(access === 'ask' ? 'asked' : 'allowed');
@@ -237,7 +246,18 @@ export function toolAuthority(options: Options) {
       audit('completed');
       if (name) try { grant.completed?.(name, args, result); } catch { /* A receipt never changes the outcome of the call. */ }
       return { type: 'output', ticket, data: Object.fromEntries(Object.entries(result)), ...(image && { image }) };
-    } catch (error) { return refuse(error instanceof ToolRefusal ? error.reason : 'failed'); }
+    } catch (error) {
+      if (bound && error instanceof ExternalReadError) {
+        // Even a failure can reveal information about a source after its grant was revoked.
+        try { check(); } catch { return refuse('cancelled'); }
+        const reason = externalReadFailure.safeParse(error.reason);
+        if (reason.success) {
+          audit('failed');
+          return { type: 'refused', ticket, reason: reason.data };
+        }
+      }
+      return refuse(error instanceof ToolRefusal ? error.reason : 'failed');
+    }
   }
   function refresh() {
     const catalogs = new Set([...conversations.values(), ...Array.from(grants.values(), grant => grant.external)]);

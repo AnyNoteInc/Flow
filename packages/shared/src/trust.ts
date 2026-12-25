@@ -27,12 +27,31 @@ export const serverSnapshot = z.strictObject({
 });
 export const serverCard = sourceRef.extend({
   server: serverSnapshot, tools: names,
+  oauth: z.literal('context7').optional(),
   status: z.enum(['unknown', 'pending', 'approved', 'revoked', 'unsupported', 'offline']),
 });
 export const serverDirectory = z.strictObject({
   items: z.array(serverCard).max(64), errors: z.array(sourceIssue).max(128),
 });
+// Read-only inventory. It must not expose arguments, environment, paths to binaries or credentials.
+export const serverImport = z.strictObject({
+  name: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).refine(value => !credentialLiteral(value)),
+  path: sourceKey, transport: z.enum(['https', 'stdio']),
+  target: z.string().min(1).max(300).refine(value => !credentialLiteral(value)),
+  enabled: z.boolean(), kind: z.enum(['desktop', 'litellm', 'standard']), secretRequired: z.boolean(),
+}).refine(({ target, transport }) => {
+  if (transport === 'stdio') return /^[a-z0-9_-][a-z0-9_.-]{0,127}$/i.test(target);
+  return URL.canParse(target) && target.startsWith('https://') && new URL(target).origin === target;
+});
+export const serverImports = z.strictObject({
+  items: z.array(serverImport).max(64), errors: z.array(sourceIssue).max(128),
+});
+export type ServerImports = z.infer<typeof serverImports>;
 export const serverDecision = sourceRef.extend({ generation: z.int().nonnegative(), action: z.enum(['discover', 'approve', 'revoke']) });
+export const serverAuthentication = sourceRef.extend({
+  generation: z.int().nonnegative(), path: z.literal('mcp/context7.toml'), action: z.enum(['signIn', 'signOut']),
+});
+export type ServerAuthentication = z.infer<typeof serverAuthentication>;
 export type SourceOrigin = z.infer<typeof sourceOrigin>;
 export type SourceRef = z.infer<typeof sourceRef>;
 export type SourceIssue = z.infer<typeof sourceIssue>;

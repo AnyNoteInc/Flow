@@ -112,12 +112,13 @@ it('refuses a fifth terminal and forgets one the host could not start', async ()
 });
 
 it('starts the person\'s login shell with their home and none of Flow\'s variables', () => {
+  // Both macOS and Linux have and list /bin/sh; the machine that runs the checks may lack zsh.
   const { command, env } = terminalProfile({
-    PATH: '/opt/homebrew/bin:/usr/bin', SHELL: '/bin/zsh', LANG: 'ru_RU.UTF-8', SSH_AUTH_SOCK: '/tmp/agent', FLOW_HOME: '/x', FLOW_GATEWAY_TOKEN: 'a'.repeat(64),
+    PATH: '/opt/homebrew/bin:/usr/bin', SHELL: '/bin/sh', LANG: 'ru_RU.UTF-8', SSH_AUTH_SOCK: '/tmp/agent', FLOW_HOME: '/x', FLOW_GATEWAY_TOKEN: 'a'.repeat(64),
     CODEX_HOME: '/c', ELECTRON_RUN_AS_NODE: '1', NODE_OPTIONS: '--inspect', HOME: '/wrong',
-  }, { homedir: '/Users/person', shell: '/bin/zsh', username: 'person', uid: 501, gid: 20 });
-  expect(command).toEqual(['/bin/zsh', '-l']);
-  expect(env).toEqual({ PATH: '/opt/homebrew/bin:/usr/bin', LANG: 'ru_RU.UTF-8', SSH_AUTH_SOCK: '/tmp/agent', HOME: '/Users/person', SHELL: '/bin/zsh',
+  }, { homedir: '/Users/person', shell: '/bin/sh', username: 'person', uid: 501, gid: 20 });
+  expect(command).toEqual(['/bin/sh', '-l']);
+  expect(env).toEqual({ PATH: '/opt/homebrew/bin:/usr/bin', LANG: 'ru_RU.UTF-8', SSH_AUTH_SOCK: '/tmp/agent', HOME: '/Users/person', SHELL: '/bin/sh',
     TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Flow' });
   // A shell the system does not list is not started.
   expect(terminalProfile({ SHELL: '/tmp/evil' }, { homedir: '/h', shell: '/tmp/evil', username: 'p', uid: 1, gid: 1 }).command[0]).toMatch(/^\/bin\/(zsh|sh)$/);

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Cron } from 'croner';
 import { isDeepStrictEqual } from 'node:util';
 import type { Storage } from '@flow/db';
-import { sameRevision, scheduleTrigger, type ScheduleControl, type SchedulePlan, type ScheduleTrigger,
+import { dailyMailId, sameRevision, scheduleTrigger, type ScheduleControl, type SchedulePlan, type ScheduleTrigger,
   type ScheduleView, type WorkflowTrigger } from '@flow/shared';
 import type { WorkflowDeployments } from './deployments';
 
@@ -31,6 +31,7 @@ interface Options {
   deploy: Pick<WorkflowDeployments, 'state' | 'enqueue'>;
   now?: () => number;
   maintenance?: (time: number) => number | undefined;
+  mailReady?: () => Promise<boolean>;
   changed: () => void;
   failed: (workflowId: string) => void;
 }
@@ -42,13 +43,14 @@ const RETRY_DELAY = 15_000;
 
 // Croner computes instants. A single wake-up in the core coordinates local
 // plans and never leaves a background timer for a stopped version.
-export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, failed, maintenance }: Options) {
+export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, failed, maintenance, mailReady }: Options) {
   const store = db.schedules;
   let timer: NodeJS.Timeout | undefined;
   let online = false;
   let asleep = false;
   let closed = false;
   const retrying = new Set<string>();
+  let checking: SchedulePlan | undefined;
 
   function active(plan: SchedulePlan) {
     const latest = db.publications.latest(plan.workflowId);
@@ -57,7 +59,7 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, fa
       receipt.content.action === 'publish' && sameRevision(receipt.content.version, plan.version) &&
       isDeepStrictEqual(receipt.content.trigger, plan.trigger) && deploy.state(plan.workflowId) === 'ready';
   }
-  function deliver(plan: SchedulePlan, at: number) {
+  function deliver(plan: SchedulePlan, at: number, checked?: SchedulePlan) {
     const { workflowId, activation, control, version } = plan;
     const origin = { id: randomUUID(), canStart: () => {
       const current = store.get(workflowId);
@@ -66,12 +68,34 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, fa
     const key = 'schedule.' + activation + '.' + at;
     // The event key survives a crash between enqueue and advance. A repeated
     // deadline is never a second request, even if the previous run failed.
-    if (db.runs.scheduled(workflowId, key)) return;
+    if (db.runs.scheduled(workflowId, key)) return true;
+    if (workflowId === dailyMailId && !isDeepStrictEqual(checked, plan)) {
+      // Do not wait on Codex in the scheduler loop. Other deadlines proceed
+      // normally, and a negative result leaves this one for the next tick.
+      if (mailReady && !isDeepStrictEqual(checking, plan)) {
+        checking = plan;
+        void checkMail(plan, mailReady);
+      }
+      return false;
+    }
     const receipt = db.publications.latest(workflowId)!.card;
     deploy.enqueue(workflowId, version, { source: 'schedule', project: receipt.content.project, key,
       title: receipt.content.name, time: new Date(at).toISOString() }, 0, origin);
+    return true;
   }
-  function tick(woke = false) {
+  async function checkMail(plan: SchedulePlan, probe: () => Promise<boolean>) {
+    let ready = false;
+    try { ready = await probe(); } catch { /* Leave the original deadline intact. */ }
+    if (checking !== plan) return;
+    checking = undefined;
+    if (ready && !closed && !asleep && online) {
+      // Re-read the publication, permissions, activation, control and deadline.
+      // The result only applies to this exact plan in this wake cycle.
+      runTick(false, plan);
+    }
+  }
+  function tick(woke = false) { runTick(woke); }
+  function runTick(woke: boolean, checked?: SchedulePlan) {
     clearTimeout(timer);
     if (closed || asleep || (!online && !maintenance)) return;
     const time = now();
@@ -93,7 +117,7 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, fa
         const missed = !retry && time - plan.nextAt > (woke ? 0 : 59_999);
         const next = firstDate(plan.trigger, time)!;
         if (!missed || plan.trigger.catchUp) {
-          try { deliver(plan, plan.nextAt); } catch (error) {
+          try { if (!deliver(plan, plan.nextAt, checked)) continue; } catch (error) {
             if (time - plan.nextAt >= RETRY_WINDOW) { retrying.delete(attempt); throw error; }
             if (!retrying.has(attempt)) failed(plan.workflowId);
             retrying.add(attempt);
@@ -129,13 +153,14 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, fa
       const plan = store.get(input.workflowId);
       if (!plan || closed || (input.enabled && !active(plan))) throw new Error('Inactive plan');
       store.control(input, input.enabled ? firstDate(plan.trigger, now()) : null);
+      if (input.workflowId === dailyMailId) checking = undefined;
       changed();
       tick();
     },
     connect() { online = true; tick(true); changed(); },
-    disconnect() { online = false; clearTimeout(timer); if (maintenance) tick(); },
-    suspend() { asleep = true; clearTimeout(timer); },
+    disconnect() { online = false; checking = undefined; clearTimeout(timer); if (maintenance) tick(); },
+    suspend() { asleep = true; checking = undefined; clearTimeout(timer); },
     resume() { asleep = false; tick(true); },
-    close() { closed = true; clearTimeout(timer); },
+    close() { closed = true; checking = undefined; clearTimeout(timer); },
   };
 }

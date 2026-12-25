@@ -1,11 +1,19 @@
 import { codexEffort, codexModel, type CodexModels, type ContextUsage, type SessionModel, type ThreadMemory } from '@flow/shared';
 import { createHash, randomUUID } from 'node:crypto';
-import { inspectComputerUse, installComputerUse, type ComputerAction } from './computer.js';
+import { inspectComputerUse, installComputerUse, localRuntime, type ComputerAction } from './computer.js';
 import { openThread, setThreadMemory, type WorkflowProfile } from './thread.js';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Notification } from './protocol.js';
+import { appleMailSnapshot, type Notification, type Result } from './protocol.js';
 import { RpcClient, CodexError, type Transport } from './rpc.js';
+
+// A profile with the Flow gateway configured but no token or lease reports it as failed
+// with an empty tool table. No other pending, failed or unidentified server is allowed.
+function inactiveGateway(server: Result<'mcpServerStatus/list'>['data'][number]) {
+  return server.name === 'flow' && !server.pluginId && !server.environmentId &&
+    (server.runtimeStatus === 'disabled' || server.runtimeStatus === 'failed') &&
+    !!server.tools && Object.keys(server.tools).length === 0;
+}
 
 export type Login = 'apiKey' | 'chatgpt' | null;
 export interface Account {
@@ -18,6 +26,8 @@ export interface SessionOptions {
   home: string;
   version: string;
   onAccount?: (status: Account) => void;
+  /** Synchronously withdraw the old revision before starting the account refresh. */
+  onAccountChanging?: (previous: string) => void;
   onExit?: () => void;
   onCommentary?: (threadId: string, text: string) => void;
   turnTimeout?: number;
@@ -181,6 +191,37 @@ export class CodexSession {
     }, this.options.cwd);
   }
 
+  // S6-18. This short-lived thread never receives turn/start. The signed plugin is
+  // asked only for Apple Mail's current view. An agent never sees the desktop tool.
+  async appleMailView(guard: () => Promise<void>) {
+    if (this.options.smoke) throw new CodexError('unauthorized');
+    const { threadId } = await openThread(this.rpc, this.options.cwd, 'workflow', undefined, {
+      ephemeral: true, computer: true, instructionRoot: this.options.home, developerInstructions: 'Только состояние окна Apple Mail.',
+    });
+    try {
+      const { data, nextCursor } = await this.rpc.call('mcpServerStatus/list', { threadId }, 8000);
+      const active = data.filter(server => !inactiveGateway(server));
+      const [server] = active;
+      if (nextCursor || active.length !== 1 || !server || !localRuntime(server.environmentId) || server.runtimeStatus !== 'connected' ||
+          server.authStatus === 'notLoggedIn' || server.toolsError) throw new CodexError('unauthorized');
+      await guard();
+      if (server.name === 'cua_repl' && server.pluginId === 'unified-computer-use@openai-bundled' && server.tools?.js) {
+        return { threadId, text: await this.rpc.call('mcpServer/tool/call',
+          { threadId, server: 'cua_repl', tool: 'js', arguments: { code: appleMailSnapshot } }) };
+      }
+      if (server.name === 'computer-use' && server.pluginId === 'computer-use@openai-bundled' && server.tools?.get_app_state) {
+        return { threadId, text: await this.rpc.call('mcpServer/tool/call',
+          { threadId, server: 'computer-use', tool: 'get_app_state', arguments: { app: 'com.apple.mail' } }) };
+      }
+      throw new CodexError('unauthorized');
+    } finally { await this.rpc.call('thread/unsubscribe', { threadId }, 2500).catch(() => {}); }
+  }
+
+  async assertNoTools(threadId: string) {
+    const { data, nextCursor } = await this.rpc.call('mcpServerStatus/list', { threadId }, 8000);
+    if (nextCursor || data.some(server => !inactiveGateway(server))) throw new CodexError('unauthorized');
+  }
+
   async setMemory(local: string, enabled: boolean, past?: string) {
     if (this.options.smoke) throw new CodexError('unauthorized');
     const threadId = this.threads.get(local);
@@ -264,6 +305,13 @@ export class CodexSession {
     return { ...await openThread(this.rpc, this.options.cwd, kind, memory, profile), fresh: true };
   }
 
+  // A personal conversation with a pre-authorized gateway keeps its normal
+  // memory policy. Check the owner before opening the thread and again before
+  // turn/start. The onStarted notification would be too late.
+  async sendPersonal(local: string, text: string, memory: ThreadMemory, guard: () => void, past?: ChatTurn) {
+    return this.startTurn(local, text, memory, undefined, undefined, undefined, past, guard);
+  }
+
   async workflow(local: string, cwd: string, text: string, profile: WorkflowProfile, bind?: (threadId: string) => Promise<void>) {
     if (this.options.smoke || this.threads.has(local)) throw new CodexError('unauthorized');
     const answer = await this.startTurn(local, text, undefined, { cwd, profile }, undefined, bind);
@@ -274,7 +322,7 @@ export class CodexSession {
 
   private async startTurn(local: string, text: string, memory?: ThreadMemory,
     workflow?: { cwd: string; profile: WorkflowProfile }, onStarted?: () => void, bind?: (threadId: string) => Promise<void>,
-    past?: ChatTurn): Promise<string> {
+    past?: ChatTurn, guard?: () => void): Promise<string> {
     if (this.starting.has(local) || this.active.has(this.threads.get(local) ?? '')) throw new CodexError('busy');
     const starting = new AbortController();
     const epoch = this.accountEpoch;
@@ -282,6 +330,7 @@ export class CodexSession {
     const checkCancelled = () => {
       if (starting.signal.aborted) throw new CodexError('interrupted');
       if (epoch !== this.accountEpoch) throw new CodexError('unauthorized');
+      guard?.();
     };
     try {
       const account = await this.account();
@@ -430,7 +479,9 @@ export class CodexSession {
         this.loginError = message.params.success ? undefined : message.params.error ?? 'failed';
         this.loginId = undefined;
       }
+      const previous = this.accountEpoch;
       this.accountEpoch = randomUUID();
+      this.options.onAccountChanging?.(previous);
       void this.account().then(status => { if (!status.reset) this.options.onAccount?.(status); }).catch(() => {});
       return;
     }

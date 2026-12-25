@@ -1,7 +1,8 @@
 import { chatRoutes, type ChatServices } from './conversations';
 import { noteReceipt, type ToolAuthority, type ToolTurn } from '@flow/mcp';
-import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply } from '@flow/shared';
+import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply, ComputerMailTask } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, dialog, shell, utilityProcess } from 'electron';
@@ -77,19 +78,20 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
     fixtureOwner: mode === 'replay' ? () => currentOwner ?? '' : undefined,
     thread: () => routes.thread(), remember: () => routes.remember(),
-    renewed: () => { tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
+    renewed: () => { personalMcp = false; tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   let questionThread: string | undefined;
   // The host request of the current chat turn: only its thread belongs to the open session.
   let chatTurn: string | undefined;
   let dispatchedQuestion: string | undefined;
+  let personalMcp = false;
   const routes = chatRoutes(home, chat, smoke ? undefined : conversations,
     () => closing || changingAuth || !account.available ? undefined : currentOwner,
     { begin: memory.startChat, containsSecret: text => redactor.containsSecret(text),
       redact: text => redactor.text(text), ready: () => !closing && !changingAuth && account.available,
       forget: async thread => (await invoke({ method: 'forget', thread }, 15_000)).type === 'ok',
       failed: () => logs.log('warn', 'session.forget', 'Codex пока не удалил тред удалённой сессии', { source: 'codex-host' }),
-      switched: () => late.terminals?.sync() });
+      external: () => personalMcp, switched: () => late.terminals?.sync() });
   memory.resetChat();
   const pending = new Map<string, Pending>();
   const terminals = late.terminals = createTerminals({ invoke: (command, timeoutMs) => invoke(command, timeoutMs), copies: identity => routes.copies(identity),
@@ -101,7 +103,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     accepted.set(thread, target);
   }
   type Scope = Pick<ToolSubject, 'role' | 'workflowId' | 'runId' | 'area' | 'externalContext' | 'profileSlot'>;
-  const contexts = new Map<string, { session: string; scope: Scope; turn: ToolTurn; access?: ReturnType<ToolAuthority['issue']> }>();
+  const contexts = new Map<string, { session: string; scope: Scope; turn: ToolTurn; access?: ReturnType<ToolAuthority['issue']>; verified?: boolean }>();
   function activeSubject(subject: ToolSubject) {
     return !!worker && !closing && !changingAuth && account.available && !smoke &&
       subject.session === hostSession && subject.account === currentOwner;
@@ -131,6 +133,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     if (changed || reset || (account.available && (!value.available || value.method !== account.method))) {
       tools?.clear();
       tools?.resetChats();
+      personalMcp = false;
       accepted.clear();
       chat.generation = ++generation;
       playback?.disconnected();
@@ -166,18 +169,33 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       if ((message.type === 'ok' || message.type === 'fault') && message.id) pending.get(message.id)?.(message);
       return;
     }
+    if (message.type === 'revokeTools') {
+      for (const [id, ctx] of contexts) {
+        if (ctx.session !== message.session || (message.threadId && message.threadId !== ctx.access?.lease.threadId)) continue;
+        ctx.verified = false;
+        ctx.access?.release();
+        contexts.delete(id);
+      }
+      if (!message.threadId && hostSession === message.session) hostSession = undefined;
+      return;
+    }
     if (message.type === 'bindTools') {
       const ctx = contexts.get(message.id);
       try {
         let lease;
-        if (ctx && !ctx.access && !smoke && endpoint && tools && message.session === ctx.session && message.session === hostSession) {
+        if (ctx && mode === 'live' && message.verified && !ctx.verified && ctx.access?.lease.threadId === message.threadId &&
+            message.session === ctx.session && message.session === hostSession) {
+          ctx.verified = true;
+          lease = ctx.access.lease;
+        } else if (ctx && !ctx.access && !message.verified && !smoke && endpoint && tools && message.session === ctx.session && message.session === hostSession) {
           const access = tools.issue(endpoint, { session: ctx.session, account: currentOwner, threadId: message.threadId, ...ctx.scope },
             // Outside the test profile the core itself notes what the calls did: the answer's links come from
             // here, never from the model. A conversation keeps its key, because its app-server reads it once.
-            mode === 'live' ? { stable: !ctx.scope.runId, completed: (name, args, result) => { noteReceipt(ctx.turn, name, args, result); } } : {});
+            mode === 'live' ? { stable: !ctx.scope.runId, verified: () => ctx.verified === true,
+              completed: (name, args, result) => { noteReceipt(ctx.turn, name, args, result); } } : {});
           ctx.access = access;
           lease = access.lease;
-          if (ctx.scope.role === 'chat' && accepted.has(message.threadId)) {
+          if (ctx.scope.role === 'chat' && !ctx.scope.area && accepted.has(message.threadId)) {
             lease = { ...lease, accepted: accepted.get(message.threadId) };
             accepted.delete(message.threadId);
           }
@@ -251,7 +269,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     });
   }
 
-  async function invoke(command: AgentCommand, timeoutMs = 35_000, onResume?: () => void, scope?: Scope, begun?: (id: string) => void): Promise<HostMessage> {
+  async function invoke(command: AgentCommand, timeoutMs = 35_000, onResume?: () => void, scope?: Scope,
+    mail?: { user: string; signal: AbortSignal; authorized: () => boolean }, begun?: (id: string) => void): Promise<HostMessage> {
     if (closing && command.method !== 'shutdown') return { type: 'fault', code: 'offline' };
     if (!closing) spawnHost();
     const child = worker;
@@ -276,7 +295,28 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
         resolve(links.length && (reply.type === 'answer' || reply.type === 'fault') ? { ...reply, links } : reply);
       }
       if (onResume) resumes.set(id, onResume);
-      pending.set(id, settle);
+      // The private port is the only place where the candidate model input meets the
+      // active vault redactor. Reply only once, without returning any of the checked text.
+      const epoch = generation;
+      let checked = false, allowed = false;
+      pending.set(id, reply => {
+        if (reply.type !== 'checkMail') {
+          if (reply.type === 'computerMail' && reply.answer.items.length && !allowed)
+            return settle({ type: 'fault', code: 'unauthorized' });
+          return settle(reply);
+        }
+        const { session, runId, threadId, nonce, rows } = reply;
+        try {
+          allowed = !checked && !!mail && mode === 'live' && worker === child && command.method === 'computerMail' &&
+            command.task.runId === runId && command.task.threadId === threadId && session === command.session &&
+            (!command.task.exchange || isDeepStrictEqual(rows, command.task.exchange.map(({ subject, preview }, i) =>
+              ({ id: String(i + 1), subject, preview })))) &&
+            session === hostSession && reply.owner === mail.user && owner(epoch) === mail.user && account.method === 'chatgpt' &&
+            !mail.signal.aborted && mail.authorized() && !redactor.containsSecret(JSON.stringify(rows));
+          checked = true;
+          child.postMessage(hostRequest.parse({ method: 'mailChecked', id, nonce, session, threadId, runId, allowed }));
+        } catch { settle({ type: 'fault', code: 'unauthorized' }); }
+      });
       try { child.postMessage(raw); } catch { settle({ type: 'fault', code: 'offline' }); }
     });
   }
@@ -357,6 +397,10 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   // A live chat with tools gets the time of a run, and the names of the company's connections as data.
   const turnTime = mode === 'live' ? 300_000 : 205_000;
   function purpose(kind?: string) {
+    if (kind === 'mcp') {
+      if (mode !== 'live' || !tools || !endpoint || !conversations?.kinds?.includes(kind)) throw new Error('Инструменты MCP недоступны.');
+      return { purpose: kind } as const;
+    }
     if (mode !== 'live' || (kind !== 'design' && kind !== 'watch' && kind !== 'assistant' && kind !== 'browser')) return {};
     if (!tools || !endpoint) throw new Error('Инструменты «Потока» недоступны.');
     const facts = conversations?.facts?.();
@@ -460,6 +504,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       ensureThread(threadId);
       if (expected !== generation || chat.busy || closing || !account.available) throw new Error('Чат недоступен.');
       if (enabled && chat.route?.kind !== 'personal') throw new Error('Браузер доступен в личном чате.');
+      // A page may ask the agent to carry what it has read elsewhere. The thread already holds data of the company's servers.
+      if (enabled && personalMcp) throw new Error('В этой сессии есть инструменты MCP. Для браузера начните новую.');
       // A session that worked in the browser stays without memory: the turns of its thread hold pages of sites.
       // A thread Codex already holds is switched off there too, as when the person turns memory off.
       if (enabled && chat.memoryEnabled && chat.memoryAvailable)
@@ -485,7 +531,18 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
         return null;
       }
       if (chat.route?.kind === 'question' && chat.route.project) throw new Error('Use the selected project');
-      if (!chat.messages.length) rebuild();
+      if (!chat.messages.length) {
+        rebuild();
+        // Never add tools to an existing personal thread. A reviewed catalog
+        // may still lose permissions through the gateway on any turn. A reopened
+        // session has messages, so it goes on without tools.
+        // A session that begins with the browser on gets the browser alone.
+        personalMcp = !chat.browser && mode === 'live' && chat.route?.kind === 'personal' && account.method === 'chatgpt' &&
+          !!currentOwner && conversations?.personalMcp?.(currentOwner) === true;
+        if (personalMcp) chat.mcp = true;
+        else delete chat.mcp;
+      }
+      if (personalMcp && (!endpoint || !tools)) throw new Error('Инструменты MCP недоступны.');
       questionThread = chat.route?.kind === 'question' ? routes.question(safe) : undefined;
       // S7-08: a personal session with the browser switched on gets the browser tools, and is not remembered:
       // pages of sites are an outside source.
@@ -493,7 +550,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       // The session keeps memory off after it, too: its thread holds the pages (saved with the session by record()).
       if (browsing) chat.memoryEnabled = false;
       const policy = memory.forChat();
-      const extra = purpose(browsing ? 'browser' : chat.route?.kind);
+      const extra = personalMcp ? { purpose: 'personal' as const } : purpose(browsing ? 'browser' : chat.route?.kind);
       if (chat.route?.kind === 'watch' && !routes.claimWatch(requestId, safe)) return null;
       noteMessage?.();
       chat.busy = true;
@@ -510,8 +567,10 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       const action = questionThread ?
         invoke({ method: 'question', session: hostSession, threadId: questionThread, text: safe }) :
         invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy, ...extra, ...past(), ...(chat.model && { choice: chat.model }) }, turnTime, undefined,
-          chat.route?.kind === 'design' ? { role: 'chat' } : chat.route?.kind === 'watch' ? { role: 'chat', area: 'watch' } :
-            browsing ? { role: 'chat', area: 'browser' } : undefined, request => { chatTurn = request; });
+          personalMcp ? { role: 'chat', area: 'mcp' } : chat.route?.kind === 'design' ? { role: 'chat' } :
+          chat.route?.kind === 'watch' || chat.route?.kind === 'mcp' ? { role: 'chat', area: chat.route.kind } :
+          browsing ? { role: 'chat', area: 'browser' } : undefined,
+          undefined, request => { chatTurn = request; });
       void action.then(settle,
         () => settle({ type: 'fault', code: 'offline' }));
       return null;
@@ -682,6 +741,25 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       return reply.answer;
     } finally { signal.removeEventListener('abort', abort); }
   }
+  /** S6-18. No chat, gateway or arbitrary text can be used to request the private mail turn. */
+  async function computerMail(task: ComputerMailTask, signal: AbortSignal, authorized: () => boolean) {
+    const user = owner(), session = hostSession;
+    if (mode !== 'live' || process.platform !== 'darwin' || !user || !session || account.method !== 'chatgpt' ||
+        redactor.containsSecret(JSON.stringify(task))) throw new Error('Mail unavailable');
+    signal.throwIfAborted();
+    const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000).catch(() => {}); };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      const reply = await invoke({ method: 'computerMail', task, session }, 660_000, undefined, undefined, { user, signal, authorized });
+      signal.throwIfAborted();
+      if (user !== owner() || session !== hostSession || reply.type !== 'computerMail' ||
+          redactor.containsSecret(JSON.stringify(reply.answer))) {
+        abort();
+        throw new Error('Mail check failed');
+      }
+      return reply.answer;
+    } finally { signal.removeEventListener('abort', abort); }
+  }
   async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string; memory?: boolean; area?: 'browser' }) {
     // Live graph threads run in the employee's Codex; codex-host seals any
     // thread whose scope does not name one repository without the perimeter flag.
@@ -731,5 +809,5 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   };
   // Text removed before the last exit goes now, without waiting for a sign-in.
   routes.sweep();
-  return { handlers, owner, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, computerCheck, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, computerCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

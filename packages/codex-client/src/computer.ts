@@ -6,6 +6,12 @@ import { CodexError, type RpcClient } from './rpc.js';
 const catalog = 'openai-bundled';
 const candidates = ['unified-computer-use', 'computer-use'] satisfies ComputerPluginName[];
 
+// The pinned app-server explicitly labels local plugin runtimes "local".
+// Older responses omit this field. Never accept a named remote environment.
+export function localRuntime(environmentId: string | null | undefined) {
+  return environmentId == null || environmentId === 'local';
+}
+
 export function marketplaceRoot(home: string) {
   return join(home, '.tmp', 'bundled-marketplaces', catalog);
 }
@@ -23,40 +29,49 @@ function catalogHomes(home: string) {
 export async function inspectComputerUse(rpc: RpcClient, home: string, cwd?: string, discover = true): Promise<ComputerPlugin> {
   const { marketplaces } = await rpc.call('plugin/installed', { installSuggestionPluginNames: candidates }, 8000);
   const homes = catalogHomes(home);
-  const official = marketplaces.find(item => item.name === catalog && homes.some(root => item.path === marketplaceFile(root)));
+  const markets = marketplaces.filter(item => item.name === catalog);
+  const [official] = markets;
   const none = { installed: false, enabled: false, blocked: false, mcpReady: false };
-  if (!official) return none;
+  if (!official || markets.length !== 1 || !homes.some(root => official.path === marketplaceFile(root))) return none;
   const plugins = candidates.map(name => official.plugins.find(item => item.name === name && item.id === name + '@' + catalog &&
     item.source.type === 'local' && homes.some(root => item.source.path === join(marketplaceRoot(root), 'plugins', name))));
   const match = plugins.find(item => item?.installed && item.enabled) ??
     plugins.find(item => item?.installed) ?? plugins.find(Boolean);
-  if (!match) return none;
+  if (!match || official.plugins.filter(item => item.name === match.name || item.id === match.id).length !== 1) return none;
   const name = computerPluginName.parse(match.name);
   const blocked = match.installPolicy === 'NOT_AVAILABLE' || match.availability !== 'AVAILABLE' || !!match.disabledReason;
   const current = { name, installed: match.installed, enabled: match.enabled, blocked, version: match.localVersion ?? undefined };
   if (!discover || !match.installed || !match.enabled || blocked) return { ...current, mcpReady: false };
   const serverName = name === 'computer-use' ? 'computer-use' : 'cua_repl';
-  // Only request discovery. Never issue any tool call or capture a screen.
-  async function connected() {
-    let { data } = await rpc.call('mcpServerStatus/list', { serverName }, 8000);
-    const candidates = data.filter(server => server.name === serverName && server.pluginId === match?.id);
-    if (cwd && candidates.some(server => server.runtimeStatus == null && server.authStatus !== 'notLoggedIn')) {
-      // A global list can be cached. Ask a fresh, ephemeral runtime for the
-      // connection state. It receives no turns and no user text.
-      const { thread } = await rpc.call('thread/start', {
-        cwd, ephemeral: true, approvalPolicy: 'never', sandbox: 'read-only',
-        config: { 'features.shell_tool': false, 'features.unified_exec': false, 'features.apps': false,
-          'features.memories': false, 'memories.generate_memories': false, 'memories.use_memories': false,
-          'web_search': 'disabled', 'features.hooks': false },
-      }, 8000);
-      try {
-        data = (await rpc.call('mcpServerStatus/list', { threadId: thread.id, serverName }, 8000)).data;
-      } finally { await rpc.call('thread/unsubscribe', { threadId: thread.id }, 2500).catch(() => {}); }
-    }
-    return data.some(server => server.name === serverName && server.pluginId === match?.id && !server.toolsError &&
-      server.runtimeStatus === 'connected' && server.authStatus !== 'notLoggedIn' && Object.keys(server.tools ?? {}).length > 0);
+  const pluginId = match.id;
+  // Both the global and per-thread result must identify one local server.
+  // A partial page could conceal another entry with the same tool namespace.
+  async function metadata(threadId?: string) {
+    const { data, nextCursor } = await rpc.call('mcpServerStatus/list', { serverName, ...(threadId && { threadId }) }, 8000);
+    const named = data.filter(server => server.name === serverName);
+    const [server] = named;
+    if (nextCursor || named.length !== 1 || !server || server.pluginId !== pluginId || !localRuntime(server.environmentId) ||
+        server.toolsError || server.authStatus === 'notLoggedIn') return;
+    return server;
   }
-  return { ...current, mcpReady: await connected().catch(() => false) };
+  async function discoverRuntime() {
+    const global = await metadata();
+    if (!cwd || !global || global.runtimeStatus != null) return global;
+    // A cached entry may have no runtime state. Ask an ephemeral thread for
+    // metadata only. Never send a turn, call a tool or change plugin settings.
+    const { thread } = await rpc.call('thread/start', {
+      cwd, ephemeral: true, approvalPolicy: 'never', sandbox: 'read-only',
+      config: { 'features.shell_tool': false, 'features.unified_exec': false, 'features.apps': false,
+        'features.memories': false, 'memories.generate_memories': false, 'memories.use_memories': false,
+        'web_search': 'disabled', 'features.hooks': false },
+    }, 8000);
+    try { return await metadata(thread.id); }
+    finally { await rpc.call('thread/unsubscribe', { threadId: thread.id }, 2500).catch(() => {}); }
+  }
+  const server = await discoverRuntime().catch(() => undefined);
+  const tool = serverName === 'cua_repl' ? 'js' : 'get_app_state';
+  const mcpReady = server?.runtimeStatus === 'connected' && !!server.tools?.[tool];
+  return { ...current, mcpReady, ...(server?.runtimeStatus === 'disabled' && { serverDisabled: true as const }) };
 }
 
 export interface ComputerAction {

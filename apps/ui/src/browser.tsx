@@ -165,8 +165,9 @@ export function BrowserPanel({ chat }: { chat?: ChatState }) {
   return <div className="browser">
     {chat?.route?.kind === 'personal' && <label className="browser-allow">
       <input className="flow-switch" type="checkbox" role="switch" aria-label="Агент работает в браузере" checked={!!chat.browser}
-        disabled={switching || chat.busy} onChange={event => void allow(event.target.checked)} />
-      <span>Агент работает в браузере<small>{chat.browser ? 'Сообщения этой сессии не запоминаются: страницы сайтов — внешний источник.' :
+        disabled={switching || chat.busy || chat.mcp} onChange={event => void allow(event.target.checked)} />
+      <span>Агент работает в браузере<small>{chat.mcp ? 'В этой сессии агент читает данные через MCP. Для работы в браузере начните новую.' :
+        chat.browser ? 'Сообщения этой сессии не запоминаются: страницы сайтов — внешний источник.' :
         'Включите, чтобы агент читал страницы разрешённых сайтов и заполнял поля.'}</small></span>
     </label>}
     {count > 0 && <div className="terminal-bar browser-tabs">

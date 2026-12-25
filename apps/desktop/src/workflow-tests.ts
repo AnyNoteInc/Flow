@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import { EngineTimeout, confirmLabStep, executeDraft, withLab, type N8nApi, type PerformStep, type Runtime } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
-  type Presets, type SourceKind, sameRevision, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
+  dailyMailId, isDailyMail, type Presets, type SourceKind, sameRevision, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
   type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation, type ServiceConnection,
 } from '@flow/shared';
 import { testedProfiles, expectedNode, localSummary, summaryFixture, TestFailure, type GraphAgent } from './summary';
 import type { RoleBindings } from './role-bindings';
 import { companySummary } from './company-summary';
-import { substituteData, substituteValidation } from './substitute';
+import { dailyMailFixture, dailyMailPreview, substituteData, substituteValidation } from './substitute';
 import type { MessageAreas } from './message-routing';
 import type { WorkflowCatalog } from './workflow-catalog';
 
@@ -51,6 +51,8 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
   let engine: { api: Pick<N8nApi, 'request'>; id: string } | undefined;
   let running = false;
   let failure: TestFailure | undefined;
+  const mail = isDailyMail(document.graph);
+  if (document.graph.id === dailyMailId && !mail) throw new TestFailure('forbidden');
   const delivery = document.graph.nodes.some(node=>node.type==='communicate') ? communicationPlan(document.graph,agent,presets,redactor,company && (company.area ?? (() => false))) : undefined;
   const summary = company ? substituteSummary(document, agent, company, presets) : localSummary(agent, undefined, presets);
   // A team approval waits for a person on the server. The test on recorded data has no
@@ -77,7 +79,7 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
       await confirmLabStep(engine.api, request.executionId, engine.id);
       execution = request.executionId;
       if (delivery) await delivery.apply(node,cancellation,undefined,request.response && {outcome:request.response});
-      else await summary.apply(node, cancellation, request.response);
+      else if (!mail) await summary.apply(node, cancellation, request.response);
       cancellation.throwIfAborted();
       steps.push(node.id);
       return { runId: request.runId, outcome: 'next' };
@@ -96,7 +98,7 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
       if (failure) throw failure;
       if (!running) passApprovals();
       if (id !== execution || running || steps.length !== document.graph.nodes.length) throw new TestFailure('unexpectedStep');
-      return { executionId: id, steps, ...(delivery ?? summary).result() };
+      return { executionId: id, steps, ...(mail ? dailyMailPreview : (delivery ?? summary).result()) };
     },
   };
 }
@@ -113,11 +115,13 @@ export function workflowTests(options: Options) {
   }
   function configuration(graph: WorkflowDocument) {
     const settings = options.presets?.();
+    // The fixed Apple Mail task has no repository, external tools or custom role files.
+    if (isDailyMail(graph)) return { presets: settings, revision: undefined };
     return options.bindings?.configuration(graph, settings) ?? { presets: settings, revision: undefined };
   }
   function checked(target: WorkflowTestTarget) {
     const saved = history.tested(target.id, target.version);
-    if (saved?.fixture !== fixtures.fixture) return null;
+    if (saved?.fixture !== (options.company && target.id === dailyMailId ? dailyMailFixture : fixtures.fixture)) return null;
     const { graph } = catalog.version(target.id, target.version.revision);
     try {
       const next = configuration(graph);
@@ -144,7 +148,8 @@ export function workflowTests(options: Options) {
       history.forgetTest(input.id, input.version);
       const { presets: snapshot, revision: profileRevision } = configuration(document.graph);
       const profiles = testedProfiles(document.graph, snapshot);
-      const agent = document.graph.nodes.some(node=>node.type==='communicate') ? options.agent : options.bindings?.forGraph(options.agent, document.graph, profileRevision) ?? options.agent;
+      const fixed = isDailyMail(document.graph) || document.graph.nodes.some(node => node.type === 'communicate');
+      const agent = fixed ? options.agent : options.bindings?.forGraph(options.agent, document.graph, profileRevision) ?? options.agent;
       const guard = testPlan(input, document, agent, signal, snapshot,options.redactor, options.company);
       plan = guard;
       const execution = await withLab(runtime, join(options.home, 'state', 'n8n'), signal,
@@ -155,7 +160,7 @@ export function workflowTests(options: Options) {
       if (profileRevision !== final.revision || !isDeepStrictEqual(profiles, testedProfiles(document.graph, final.presets)))
         throw new TestFailure('stale');
       const report = workflowTestReport.parse({ ok: true, profiles, ...(profileRevision && { profileRevision }), ...input, ...plan.finish(execution),
-        fixture: fixtures.fixture, finishedAt: new Date().toISOString() });
+        fixture: validation.fixture, finishedAt: new Date().toISOString() });
       check?.();
       history.recordTest(report);
       return report;

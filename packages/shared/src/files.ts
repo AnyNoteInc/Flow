@@ -34,10 +34,15 @@ export const agentHeader = z.strictObject({
 });
 
 const serverOptions = {
+  enabled: z.boolean().optional(),
+  startup_timeout_sec: z.number().positive().max(3600).optional(),
   enabled_tools: names.optional(),
   disabled_tools: names.optional(),
   flow: z.strictObject({
     token: secretRef.optional(),
+    desktop_only: z.literal(true).optional(),
+    header: z.literal('x-litellm-api-key').optional(),
+    header_scheme: z.enum(['raw', 'bearer']).optional(),
     ask: names.optional(),
     agents: names.optional(),
     projects: names.optional(),
@@ -50,7 +55,8 @@ const localServer = z.strictObject({
   command: text.refine(plain),
   args: z.array(z.string().refine(plain)).optional(),
   env: environment.optional(),
-});
+  cwd: z.literal('.').optional(),
+}).refine(value => !value.flow?.header && !value.flow?.header_scheme && (!value.cwd || value.flow?.desktop_only));
 const remoteServer = z.strictObject({
   ...serverOptions,
   url: z.httpUrl().refine(value => {
@@ -59,7 +65,8 @@ const remoteServer = z.strictObject({
       !url.username && !url.password &&
       ![...url.searchParams.keys()].some(key => sensitiveKey.test(key) || /^(key|auth|signature|access_token)$/i.test(key));
   }),
-});
+}).refine(({ flow }) => !flow?.desktop_only && (flow?.header || flow?.header_scheme
+  ? !!flow.header && !!flow.header_scheme && !!flow.token : true));
 
 // One server per file. Actual startup is gated by trust in the main process.
 export const serverFile = z.strictObject({
