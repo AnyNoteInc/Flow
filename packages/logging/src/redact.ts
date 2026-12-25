@@ -7,7 +7,8 @@ const privateKey = /cookie|screenshot|base64|^(?:frame|image|thumbnail|resumeUrl
 // exception narrow: a quoted value or an assignment is still sensitive.
 const pair = /(["']?\b([\w-]{1,160})["']?[ \t]*(?:=|:(?![ \t]*(?:string|number|boolean|unknown|never|any)(?:\[\])?[ \t]*(?:[;,})]|\r?\n|$)))[ \t]*)(?=\S)/gi;
 const auth = new RegExp(authPattern.source, 'gi');
-const headers = /\b((?:proxy-)?authorization|(?:set-)?cookie)\s*["']?\s*[:=]\s*[^\r\n]+/i;
+// The name and its separator share a line. Otherwise an underlined heading reads as a header.
+const headers = /\b((?:proxy-)?authorization|(?:set-)?cookie)[ \t]{0,64}["']?[ \t]{0,64}[:=]\s*[^\r\n]+/i;
 const global = (value: RegExp) => new RegExp(value.source, value.flags + 'g');
 
 // A Russian heading can end in the English word "cookies". Only exempt

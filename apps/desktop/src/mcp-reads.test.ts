@@ -118,6 +118,55 @@ it('drops a credential together with the code around it', () => {
   expect(result.untrustedText).not.toContain('example-value');
 });
 
+const code = '@@ -1 +1 @@\n-old()\n+secretSource()';
+const fenced = '~~~\nsecretSource()\n~~~\nИтог';
+it.each([
+  ['after a heading', 'Найдено: ' + JSON.stringify({ body: code })],
+  ['formatted after a heading', 'Найдено:\n' + JSON.stringify({ list: [{ body: code }] }, null, 2)],
+  ['formatted inside a string', JSON.stringify({ r: 'Найдено:\n' + JSON.stringify({ body: code }, null, 2) })],
+  ['cut off', JSON.stringify({ body: code + '\nend' }).slice(0, -3)],
+  ['after a byte order mark', '\uFEFF' + JSON.stringify({ body: code })],
+  ['in an event stream', 'data: ' + JSON.stringify({ body: code })],
+  ['after another document', '{"id":1}' + JSON.stringify({ body: code })],
+  ['after a stray quotation mark', 'Экран 5" и " ' + JSON.stringify({ body: code })],
+  ['as indented source that is valid JSON', JSON.stringify({ body: '    {"run":"secretSource()"}' })],
+])('removes code at the start of a value %s', (_, text) => {
+  expect(read(text).untrustedText).toContain('код скрыт');
+  expect(read(text).untrustedText).not.toContain('secretSource');
+});
+
+it('keeps the text after a fence and the hunk of a diff that spans parts', () => {
+  expect(read('Найдено: ' + JSON.stringify({ body: fenced })).untrustedText)
+    .toBe('Найдено: {"body":"[код скрыт: репозиторий не покидает периметр]\\nИтог"}');
+  expect(read('diff --git a/x b/x', ' "secretSource()"', '+secretSource()').untrustedText).not.toContain('secretSource');
+});
+
+it.each([
+  '{"line":"{\\"nano\\":1735128000123456789,\\"x\\":1.0,\\"x\\":1e400}"}',
+  '{"id":9007199254740993123}\n{"id":9007199254740993125}',
+  '{"arr":"[1.0, 2]","wiki":"[ 1 ]"}',
+  JSON.stringify({ pattern: '(\\r\\n|\\n1|2)\\t{2}', path: 'C:\\new\\table\\bin' }),
+  JSON.stringify({ art: '\\'.repeat(100) + ' конец' }),
+  JSON.stringify({ body: 'Intro\nAuthorization\n=============\nUsers sign in with SSO.' }),
+])('returns a result without code byte for byte (%#)', text => {
+  expect(read(text).untrustedText).toBe(text);
+});
+
+it('changes only the string with code', () => {
+  const text = 'Журнал C:\\new\\table, запрос {"n":12345678901234567890,"sql":"a\\n\\treturn x;\\nb"} конец';
+  expect(read(text).untrustedText).toBe(text.replace('\\treturn x;', '[код скрыт: репозиторий не покидает периметр]'));
+  expect(read('{"`a`":1,"`b`":2}').untrustedText).toBe('{"[код скрыт]":1,"[код скрыт]":2}');
+});
+
+it.each([
+  'x' + '`'.repeat(200_000) + 'a', 'x' + '\\u0060'.repeat(100_000) + 'a', ' '.repeat(400_000) + 'x', '['.repeat(300_000),
+  JSON.stringify({ a: 'cookie' + '\n'.repeat(200_000) + 'x' }), 'cookie' + ' '.repeat(400_000) + 'x', '"'.repeat(400_000),
+])('reads a large unusual answer in linear time (%#)', text => {
+  const start = performance.now();
+  try { read(text); } catch { /* A refusal is fine, a blocked process is not. */ }
+  expect(performance.now() - start).toBeLessThan(3000);
+});
+
 it('refuses text that is nested too deeply to inspect', () => {
   expect(read(wrapped('Текст', 3)).untrustedText).toContain('Текст');
   expect(() => read(wrapped('Текст', 9))).toThrow();

@@ -98,45 +98,70 @@ const escapes: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t:
 // Undoes one level of JSON escaping wherever it occurs, also outside a complete document.
 function unescaped(text: string) {
   return text.replace(/\\(?:u([\da-fA-F]{4})|(["\\/bfnrt]))/g, (_, code: string | undefined, mark: string) =>
-    code ? String.fromCharCode(parseInt(code, 16)) : escapes[mark] ?? mark).replaceAll('\r\n', '\n');
+    code ? String.fromCharCode(parseInt(code, 16)) : escapes[mark] ?? mark);
 }
 
-// Calls the visitor with every decoded form of a text. It may return a replacement to continue with.
-function decode(text: string, visit: (value: string) => string) {
-  let current = visit(text);
-  for (let depth = 0; ; depth++) {
-    const next = unescaped(current);
-    if (next === current) return;
-    if (depth === nesting) throw deny();
-    current = visit(next);
+// The end of the string which opens at a quotation mark. A raw line break ends an unfinished one.
+function stringEnd(text: string, start: number) {
+  let at = start + 1;
+  while (at < text.length && !'"\n\r'.includes(text[at]!)) at += text[at] === '\\' && !'\n\r'.includes(text[at + 1] ?? '\n') ? 2 : 1;
+  return at;
+}
+
+function decoded(raw: string) {
+  try { return JSON.parse('"' + raw + '"') as string; } catch { return unescaped(raw); }
+}
+
+// Changes only the JSON strings that contain code. Numbers, spacing and every other string stay as they were,
+// and a document is recognized after a heading, in a stream of lines or when its end is missing.
+function cleanStrings(text: string, depth: number) {
+  let out = '', from = 0;
+  for (let open = text.indexOf('"'); open >= 0; open = text.indexOf('"', open)) {
+    // A quotation mark after a letter or a digit does not open a string. This keeps 5" from shifting all others.
+    if (open && /[\p{L}\p{N}\\]/u.test(text[open - 1]!)) { open++; continue; }
+    const end = stringEnd(text, open);
+    const value = decoded(text.slice(open + 1, end));
+    const clean = excerpt(value, depth + 1);
+    if (clean !== value) {
+      out += text.slice(from, open + 1) + JSON.stringify(clean).slice(1, -1);
+      from = end;
+    }
+    open = end + 1;
   }
+  return out + text.slice(from);
+}
+
+// Indentation of a formatted document looks like source code. Join its lines without touching the values.
+function compact(text: string) {
+  if (!/^\s*[[{]/.test(text) || !text.trim().includes('\n')) return text;
+  try { JSON.parse(text); } catch { return text; }
+  let out = '';
+  for (let at = 0; at < text.length;) {
+    const end = text[at] === '"' ? stringEnd(text, at) + 1 : at + 1;
+    if (end > at + 1 || !/\s/.test(text[at]!)) out += text.slice(at, end);
+    at = end;
+  }
+  return out;
 }
 
 function excerpt(text: string, depth = 0): string {
-  const whole = nested(text, depth);
-  if (whole !== undefined) return whole;
-  // Remove visible code first: rewriting a line of a diff could end the diff early.
-  const lines = withoutCode(text).split('\n').map(line => nested(line, depth) ?? line).join('\n');
-  // Code can remain in a document which starts in the middle of a line. Return such a text decoded,
-  // because its escaped lines cannot be removed in place.
-  let clean = lines;
-  decode(lines, value => {
-    const safe = withoutCode(value);
-    if (safe !== value) clean = safe;
-    return safe;
-  });
-  return clean;
+  if (depth > nesting && text.includes('"')) throw deny();
+  // Compare line endings the way withoutCode returns them, so that they alone do not count as a change.
+  const plain = depth && !/^(?: {4}|\t)/.test(text) ? compact(text) : text;
+  const clean = withoutCode(cleanStrings(plain, depth));
+  return clean === plain.replaceAll('\r\n', '\n') ? text : clean;
 }
 
-function nested(text: string, depth: number) {
-  if (!/^\s*[[{"]/.test(text)) return;
-  let value: unknown;
-  try { value = JSON.parse(text); } catch { return; }
-  if (depth === nesting) throw deny();
-  const clean = (item: unknown): unknown => typeof item === 'string' ? excerpt(item, depth + 1) :
-    Array.isArray(item) ? item.map(clean) :
-    record(item) ? Object.fromEntries(Object.entries(item).map(([key, field]) => [excerpt(key, depth + 1), clean(field)])) : item;
-  return JSON.stringify(clean(value));
+// Checks every decoded form of a text. A long run of backslashes only shrinks here and hides nothing.
+function checkLevels(text: string, check: (value: string) => void) {
+  let current = text;
+  for (let level = 0; ; level++) {
+    check(current);
+    const next = unescaped(current);
+    if (next === current) return;
+    if (level === 12) throw deny();
+    current = next;
+  }
 }
 
 export function readResult(raw: unknown, sensitive: (value: string) => boolean) {
@@ -144,12 +169,12 @@ export function readResult(raw: unknown, sensitive: (value: string) => boolean) 
   const parts = raw.content.flatMap(item => record(item) && item.type === 'text' && typeof item.text === 'string' ? [item.text] : []);
   const check = (text: string) => {
     if (sensitive(text) || credentialLiteral(text) || text.includes('$' + '{secret:')) throw deny();
-    return text;
   };
-  const text = check(parts.join('\n'));
+  const text = parts.join('\n');
   if (!text) throw deny();
-  // A fence may open in one part and close in another. Reduce whole documents first, then read the parts together.
-  const clean = withoutCode(excerpt(parts.map(part => nested(part, 0) ?? part).join('\n')));
-  decode(clean, check);
+  check(text);
+  // A fence may open in one part and close in another, so the parts are read together.
+  const clean = excerpt(parts.map(part => compact(part.replace(/^\uFEFF/, ''))).join('\n')).replaceAll('\r\n', '\n');
+  checkLevels(clean, check);
   return { untrustedText: clean.slice(0, 32000), truncated: clean.length > 32000 };
 }

@@ -37,6 +37,25 @@ export const sealedNotice: Record<SealedReason, string> = {
 };
 
 const placeholder = '[код скрыт: репозиторий не покидает периметр]';
+// Hides from a run of backticks to the next run of that length, or to the nearest one.
+// Written as a scan because a pattern takes cubic time on a long run of backticks.
+function withoutInline(line: string) {
+  if (!line.includes('`')) return line;
+  const missing = new Set<number>();
+  let out = '', from = 0;
+  for (let open = line.indexOf('`'); open >= 0; open = line.indexOf('`', open)) {
+    let start = open;
+    while (line[start] === '`') start++;
+    const size = start - open;
+    let close = missing.has(size) ? -1 : line.indexOf('`'.repeat(size), start);
+    if (close < 0) { missing.add(size); close = line.indexOf('`', start); }
+    if (close < 0) break;
+    while (line[close] === '`') close++;
+    out += line.slice(from, open) + '[код скрыт]';
+    from = open = close;
+  }
+  return out + line.slice(from);
+}
 // Fenced blocks, unified diffs, source excerpts and inline `code` spans are
 // dropped from a sealed thread's text. A fence left open hides everything after it.
 export function withoutCode(text: string) {
@@ -55,10 +74,10 @@ export function withoutCode(text: string) {
     if (/^(?:diff --git |index [0-9a-f]+\.\.|@@ |\+\+\+ |--- (?:a\/|b\/|\/dev\/null))/.test(line)) { hunk = true; hide(); continue; }
     if (hunk && /^(?:[ +\\-]|$)/.test(line)) { hide(); continue; }
     hunk = false;
-    if (/^\s*>?\s*\d+\s*[|│]/.test(line) ||
+    if (/^\s*(?:>\s*)?\d+\s*[|│]/.test(line) ||
         /^(?: {4}|\t)\S/.test(line) && /[;{}]|\breturn\b|\bfunction\b|=>/.test(line)) { hide(); continue; }
     hidden = false;
-    out.push(line.replace(/(`+)(?:(?!\1)[^\n])+?\1/g, '[код скрыт]'));
+    out.push(withoutInline(line));
   }
   return out.join('\n');
 }
