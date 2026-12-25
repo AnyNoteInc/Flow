@@ -885,8 +885,8 @@ importers:
         specifier: 0.1008072.0
         version: 0.1008072.0
       sax:
-        specifier: 1.8.1
-        version: 1.8.1
+        specifier: 2.0.0
+        version: 2.0.0
       tdl:
         specifier: 8.1.0
         version: 8.1.0(supports-color@7.2.0)
@@ -3759,6 +3759,10 @@ packages:
   sax@1.8.1:
     resolution: {integrity: sha512-eeTfYeNqx5qwVmnVcjreqzKR0tI7o/eTIKSEUjD3Wwje1jnjM0tJSvt4uCgn3HuXbBe7gC58sGhMklF6uCSOpQ==}
     engines: {node: '>=11.0.0'}
+
+  sax@2.0.0:
+    resolution: {integrity: sha512-/uNnF3CshqWeVUk22AKAqN8GSYZL0zUX8dO1IB3GaR+cBHQjCMf41GoQWXX0HIKvUK4AxLhcsY6EYxOVxSzIfg==}
+    engines: {node: '>=22'}
 
   scheduler@0.28.0:
     resolution: {integrity: sha512-juorfCmIkIw8tT+p5BXSm6PJjQF/ycEYmKyzURCIt/RaZIhL+PulbQ9Yu2z1HdOJDdqDTlxA1+xKBmHXJsczAw==}
@@ -6884,6 +6888,8 @@ snapshots:
 
   sax@1.8.1: {}
 
+  sax@2.0.0: {}
+
   scheduler@0.28.0: {}
 
   section-matter@1.0.0:
@@ -7298,7 +7304,7 @@ snapshots:
 
   xml2js@0.6.2:
     dependencies:
-      sax: 1.8.1
+      sax: 2.0.0
       xmlbuilder: 11.0.1
 
   xmlbuilder@11.0.1: {}

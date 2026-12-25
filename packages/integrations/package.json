@@ -20,7 +20,7 @@
   "dependencies": {
     "@flow/shared": "workspace:*",
     "prebuilt-tdlib": "0.1008072.0",
-    "sax": "1.8.1",
+    "sax": "2.0.0",
     "tdl": "8.1.0",
     "zod": "4.6.7"
   },
