@@ -6,7 +6,7 @@ import {
   type ComputerMailAnswer, type ComputerMailTask, type ComputerUseStatus, type GraphNode, type PublicationCard, type RunSummary,
 } from '@flow/shared';
 import type { CommSession } from './comm-triage';
-import { proposeMailNotes } from './daily-mail-notes';
+import { knownMail, proposeMailNotes } from './daily-mail-notes';
 import type { ExchangeMail } from './exchange-mail';
 import type { ProcessMemories } from './process-memory';
 import { dailyMailOwner } from './publication';
@@ -131,34 +131,48 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
         return answer;
       }
       if (!exchange) throw new Error('Exchange unavailable');
-      const batch = await exchange.search(task, signal, authorized).catch(() => {
+      const batch = await exchange.search(task, signal, authorized, knownMail(memories)).catch(() => {
         warn(run.id, 'Не удалось прочитать «Входящие» Exchange. Проверьте подключение okno и доступ к сети.');
         throw new Error('Exchange unavailable');
       });
       check(signal);
       if (!batch.items.length) {
-        if (!batch.complete) {
+        if (!batch.complete && !batch.known) {
           warn(run.id, 'Поиск Exchange не вернул безопасных фрагментов для сводки. Часть писем пропущена.');
           throw new Error('Incomplete Exchange result');
         }
-        return { threadId: task.threadId, complete: true, items: [] };
+        return { threadId: task.threadId, complete: batch.complete, items: [] };
       }
       const answer = computerMailAnswer.parse(await read({ ...task, exchange: batch.items }, signal, authorized));
-      if (answer.items.length !== batch.items.length || answer.items.some(({ date, sender, subject }, i) => {
-        const row = batch.items[i]!;
-        return date !== row.date || sender !== row.sender || subject !== row.subject;
-      })) throw new Error('Unexpected Exchange result');
-      return { ...answer, complete: batch.complete };
+      // A summary can be missing, but each one belongs to a letter of the batch, in the same order.
+      let next = 0;
+      for (const { date, sender, subject } of answer.items) {
+        while (next < batch.items.length) {
+          const row = batch.items[next]!;
+          if (date === row.date && sender === row.sender && subject === row.subject) break;
+          next++;
+        }
+        if (next++ >= batch.items.length) throw new Error('Unexpected Exchange result');
+      }
+      return { ...answer, complete: batch.complete && answer.items.length === batch.items.length };
     }
     async function apply(node: GraphNode, signal: AbortSignal) {
       if (done || node.type !== 'agent' || node.id !== 'mail-summary') throw new Error('Unexpected mail step');
       const answer = await (okno ? collect(signal) : withScreen(signal, () => collect(signal)));
       check(signal);
-      const count = proposeMailNotes(memories, run.id, answer.items, okno);
+      // One unusable note must not cost the others. Exchange finds the letters without a note again tomorrow.
+      let count = 0, saved = 0;
+      let fault: unknown;
+      for (const item of answer.items) {
+        try { count += proposeMailNotes(memories, run.id, [item], okno); saved++; }
+        catch (error) { fault ??= error; }
+      }
+      if (fault && !saved) throw fault;
+      if (fault) warn(run.id, 'Часть сводок не попала во «Входящие». Проверьте, не накопились ли там неразобранные предложения.');
       done = true;
       // Only counts reach the run history, logs and n8n. Text is confined to the owner's candidates.
-      const summary = (answer.complete ? '' : 'Обработана часть писем. ') +
-        'Прочитанных писем за период — ' + answer.items.length + '. Новых сводок во «Входящих» — ' + count + '.';
+      const summary = (answer.complete && !fault ? '' : 'Обработана часть писем. ') +
+        (okno ? 'Новых прочитанных писем — ' : 'Прочитанных писем за период — ') + answer.items.length + '. Новых сводок во «Входящих» — ' + count + '.';
       return { model, threadId: answer.threadId, summary };
     }
     function result() {

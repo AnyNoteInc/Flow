@@ -7,25 +7,31 @@ import { searchReadInbox } from './okno-stdio';
 
 type Window = { since: string; until: string };
 type Sensitive = (value: string) => boolean;
+type Known = (letter: Pick<ExchangePreview, 'date' | 'sender' | 'subject'>) => boolean;
+const day = 86_400_000;
+// Letters read after their day was summarized, and days lost to a failed run, are looked up again for a week.
+const lookback = 6 * day;
 const moscow = (time: number) => new Date(time + 3 * 3_600_000).toISOString();
 const localDay = (time: number) => moscow(time).slice(0, 10);
 const clean = (value: string) => value.replace(/\s+/gu, ' ').trim();
 
 // The search has day precision. Recheck each timestamp, state and envelope
 // locally, including boundaries during catch-up. Never pass the raw response on.
-export function readPreviews(found: { messages: unknown[]; partial: boolean }, window: Window, sensitive: Sensitive) {
+// Letters with a summary are left out before the limit, so that they cannot displace new ones.
+export function readPreviews(found: { messages: unknown[]; partial: boolean }, window: Window, sensitive: Sensitive, isKnown: Known = () => false) {
   const since = Date.parse(window.since), until = Date.parse(window.until);
   const items: ExchangePreview[] = [];
   const seen = new Set<string>();
-  let complete = !found.partial;
-  for (const raw of found.messages) {
+  let complete = !found.partial, known = 0;
+  const rows = found.messages.flatMap(raw => {
     const row = readExchangeMessage.safeParse(raw);
-    if (!row.success) { complete = false; continue; }
-    const { id, received, from, subject, untrusted_preview: body } = row.data;
-    const time = Date.parse(received);
-    if (!Number.isFinite(time)) { complete = false; continue; }
+    const time = row.success ? Date.parse(row.data.received) : NaN;
+    if (row.success && Number.isFinite(time)) return [{ ...row.data, time }];
+    complete = false;
+    return [];
+  }).sort((a, b) => b.time - a.time);
+  for (const { id, time, from, subject, untrusted_preview: body } of rows) {
     if (time < since || time >= until || seen.has(id)) continue;
-    if (items.length >= 50) { complete = false; break; }
     const text = /^-----BEGIN UNTRUSTED DATA-----\r?\n([\s\S]+)\r?\n-----END UNTRUSTED DATA-----\s*$/.exec(body)?.[1];
     if (!text || /-----(?:BEGIN|END) UNTRUSTED DATA-----/.test(text) || sensitive(JSON.stringify([from, subject, text]))) {
       complete = false;
@@ -40,9 +46,11 @@ export function readPreviews(found: { messages: unknown[]; partial: boolean }, w
     });
     if (!item.success || sensitive(JSON.stringify(item.data))) { complete = false; continue; }
     seen.add(id);
+    if (isKnown(item.data)) { known++; continue; }
+    if (items.length >= 50) { complete = false; break; }
     items.push(item.data);
   }
-  return { complete, items };
+  return { complete, items, known };
 }
 
 // Never open okno's private config. File replacement or an in-place change
@@ -58,7 +66,7 @@ function stamp(path: string, executable: boolean, fd?: number) {
   return [s.dev, s.ino, s.birthtimeNs, s.ctimeNs, s.mtimeNs, s.size].join('.');
 }
 
-export function exchangeMail(home: string, sensitive: Sensitive, user = homedir()) {
+export function exchangeMail(home: string, sensitive: Sensitive, user = homedir(), find = searchReadInbox) {
   const verify = pinnedDirectory(home);
   const binary = join(user, '.local/bin/perry');
   const config = join(user, 'Library/Application Support/okno/config.toml');
@@ -82,16 +90,24 @@ export function exchangeMail(home: string, sensitive: Sensitive, user = homedir(
           cached = { stamp: file, digest: sourceDigest(bytes) };
         } finally { closeSync(fd); }
       }
-      return sourceDigest(JSON.stringify(['okno.search_mail.v1', source.fingerprint, cached, stamp(config, false)]));
+      // The version covers the interval too: a wider search needs a new publication.
+      return sourceDigest(JSON.stringify(['okno.search_mail.v2', source.fingerprint, cached, stamp(config, false)]));
     } catch { return; }
   }
-  async function search(window: Window, signal: AbortSignal, authorized: () => boolean) {
+  async function search(window: Window, signal: AbortSignal, authorized: () => boolean, isKnown?: Known) {
     const since = Date.parse(window.since), until = Date.parse(window.until);
     if (!(since < until) || signal.aborted || !authorized()) throw new Error('Mail unavailable');
-    const page = await searchReadInbox({ binary, config, home: user, signal, authorized,
-      after: localDay(since), before: localDay(until - 1 + 86_400_000) });
+    async function page(from: number, to: number) {
+      const found = await find({ binary, config, home: user, signal, authorized, after: localDay(from), before: localDay(to - 1 + day) });
+      if (signal.aborted || !authorized()) throw new Error('Mail access revoked');
+      return found;
+    }
+    const recent = await page(since, until);
+    // A long or failed search of the earlier days must not cost the summary of the last one.
+    const earlier = await page(since - lookback, since).catch(() => ({ messages: [], partial: true }));
     if (signal.aborted || !authorized()) throw new Error('Mail access revoked');
-    return readPreviews(page, window, sensitive);
+    return readPreviews({ messages: [...recent.messages, ...earlier.messages], partial: recent.partial || earlier.partial },
+      { since: new Date(since - lookback).toISOString(), until: window.until }, sensitive, isKnown);
   }
   return { fingerprint, search };
 }
