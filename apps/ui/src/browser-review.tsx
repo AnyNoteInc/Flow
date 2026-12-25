@@ -58,7 +58,7 @@ export function BrowserApproval({ card, generation, onResult }: { card: BrowserC
       onResult(decision === 'reject' ? (run ? 'Запрос отклонён, прогон отменён.' : 'Запрос отклонён.') : request.kind === 'site'
         ? 'Сайт разрешён агенту. ' + next : request.kind === 'signin' ? 'Вход отмечен. ' + next : 'Форма отправлена. ' + next)
     } catch {
-      onResult(request.kind === 'submit' ? 'Страница изменилась после запроса или вкладка закрыта. Форма не отправлена.' : 'Запрос устарел.')
+      onResult(request.kind === 'submit' ? 'Страница изменилась, закрыта или не ответила. Прежде чем отправлять форму снова, проверьте на сайте, не ушла ли она.' : 'Запрос устарел.')
     } finally { wait(false) }
   }
   const expires = new Date(review.expiresAt)
