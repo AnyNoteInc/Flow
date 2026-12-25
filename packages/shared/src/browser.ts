@@ -41,6 +41,8 @@ export const browserTab = z.strictObject({
   agent: z.literal(true).optional(),
   /** The agent stopped and waits for the person to sign in here. */
   waiting: z.literal('signin').optional(),
+  /** S7-09: the tab of a process run's browser step, and the process's name. */
+  run: z.strictObject({ id: z.uuid(), name: z.string().min(1).max(100) }).optional(),
 });
 export type BrowserTab = z.infer<typeof browserTab>;
 
@@ -133,12 +135,17 @@ export type BrowserForm = z.infer<typeof browserForm>;
 /** What the agent asks the person, in a card of the Inbox. */
 export const browserReview = z.strictObject({
   id: z.uuid(), version: z.literal(1), createdAt: z.iso.datetime(), expiresAt: z.iso.datetime(),
-  session: z.uuid(), threadId: z.uuid(), tabId: z.uuid(), site: browserSiteKey, url: plainUrl,
+  /** The chat session of the agent; a run's card has its run instead. */
+  session: z.uuid().optional(), threadId: z.uuid(), tabId: z.uuid(), site: browserSiteKey, url: plainUrl,
+  /** S7-09: the card of a process run's browser step. Rejecting it cancels the run. */
+  run: z.strictObject({ id: z.uuid(), name: z.string().min(1).max(100) }).optional(),
   request: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('site') }),
+    /** A run waits for the person to sign in in its tab (S7-09). */
+    z.strictObject({ kind: z.literal('signin') }),
     z.strictObject({ kind: z.literal('submit'), form: browserForm, screenshot: z.string().regex(/^[0-9a-f]{64}$/).optional() }),
   ]),
-});
+}).refine(review => !!review.session !== !!review.run && (review.request.kind !== 'signin' || !!review.run));
 export type BrowserReview = z.infer<typeof browserReview>;
 export const browserCard = z.strictObject({
   id: z.uuid(), version: z.literal(1), digest: z.string().regex(/^[0-9a-f]{64}$/), createdAt: z.iso.datetime(),

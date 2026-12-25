@@ -1,6 +1,7 @@
 import { rolePreset } from './preferences.ts';
 import { z } from 'zod';
 import { credentialLiteral, decodeEscapes, sensitiveKey } from './sensitive.ts';
+import { browserAddress } from './browser.ts';
 
 export const workflowKey = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)
   .refine(value => !credentialLiteral(value) && !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|constructor|prototype)$/.test(value));
@@ -62,6 +63,12 @@ export const workflowTrigger = z.discriminatedUnion('kind', [
 ]);
 export type WorkflowTrigger = z.infer<typeof workflowTrigger>;
 const coordinate = z.int().min(-20000).max(20000);
+/** Where a browser step starts: a site by https, or an address on this computer with its port. Sites follow the person's rules. */
+export const browserStepUrl = browserAddress.max(2048).refine(value => !credentialLiteral(value) &&
+  /^(?:https:\/\/[a-z0-9_-]+(?:\.[a-z0-9_-]+)+(?::[1-9]\d{0,4})?|https?:\/\/(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\]):[1-9]\d{0,4})(?:[/?][^\s#]*)?$/i.test(value));
+/** How a browser step signs in: the profile's saved sign-in, a service account from the settings, or the person each time. */
+export const browserSignin = z.enum(['saved', 'account', 'person']);
+export type BrowserSignin = z.infer<typeof browserSignin>;
 const common = { id: workflowKey, name: label, position: z.tuple([coordinate, coordinate]) };
 export const watchTarget = z.string().regex(/^[A-Za-z0-9][\w./!#-]{0,120}$/).refine(s => !s.includes('..') && !credentialLiteral(s));
 export const communicationTarget = z.discriminatedUnion('target',[
@@ -84,6 +91,10 @@ export const graphNode = z.discriminatedUnion('type', [
   })}),
   /** Team workflows only (S5-08): the run stops until a person decides in the team inbox. */
   z.strictObject({ ...common, type: z.literal('approval'), parameters: z.strictObject({}) }),
+  // S7-09: a task in the built-in browser. It stays last in this union: publication cards pick variants by index.
+  z.strictObject({ ...common, type: z.literal('browser'), parameters: z.strictObject({
+    url: browserStepUrl, task: plainInstruction, signin: browserSignin,
+  }) }),
 ]);
 export type GraphNode = z.infer<typeof graphNode>;
 const link = z.strictObject({ node: label, type: z.literal('main'), index: z.literal(0) });
@@ -119,6 +130,11 @@ export const workflowDocument = z.strictObject({
   // sidecar has no team inbox, so a local workflow cannot contain one.
   if (nodes.some((node, i) => node.type === 'approval' && (graph.deployment !== 'team' || nodes[i - 1]?.type !== 'agent')))
     return false;
+  // One browser step, on this computer: the team server has no built-in browser.
+  const browsing = nodes.filter(node => node.type === 'browser').length;
+  if (browsing > (graph.deployment === 'team' ? 0 : 1)) return false;
+  // The message template has its own fixed path (S6-17.5): no browser in it.
+  if (browsing && nodes.some(node => node.type === 'communicate' || node.type === 'awaitReply')) return false;
   return nodes.every((node, i) => {
     if ((node.type === 'draft' && i !== nodes.length - 1) || (node.type === 'collect' && i !== 0)) return false;
     const next = nodes[i + 1];
@@ -147,8 +163,8 @@ export const saveDraftInput = z.strictObject({ graph: workflowDocument, expected
 export const publishInput = z.strictObject({ id: editableWorkflowId, version: graphRevision,
   action: z.enum(['publish', 'unpublish', 'archive']) });
 export type VersionedWorkflow = z.infer<typeof versionedWorkflow>;
-export const graphStepLabels = { communicate:'Связь', collect: 'Сбор событий', agent: 'Агент Codex', compose: 'Черновик', wait: 'Ожидание ответа' };
-export const graphStep = z.enum(['collect', 'agent', 'compose', 'wait','communicate']);
+export const graphStepLabels = { communicate:'Связь', collect: 'Сбор событий', agent: 'Агент Codex', compose: 'Черновик', wait: 'Ожидание ответа', browser: 'Браузер' };
+export const graphStep = z.enum(['collect', 'agent', 'compose', 'wait','communicate', 'browser']);
 export function graphOperation(node: GraphNode) { return node.type === 'draft' ? 'compose' : node.type === 'awaitReply' ? 'wait' : node.type; }
 
 

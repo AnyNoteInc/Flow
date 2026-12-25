@@ -57,6 +57,10 @@ export async function withLab<T>(runtime: Runtime, root: string, signal: AbortSi
 
 // Project a strict domain graph into a fresh execution plan. No names, expressions,
 // secrets, instructions, URLs or credential references become executable n8n input.
+export function engineType(step: WorkflowDocument['nodes'][number]) {
+  return step.type === 'communicate' ? 'CUSTOM.flowMessage' : step.type === 'browser' ? 'CUSTOM.flowBrowser' :
+    graphOperation(step) === 'wait' ? 'CUSTOM.flowWait' : 'CUSTOM.flowStep';
+}
 export function graphNodes(value: WorkflowDocument, preview = false) {
   // A team approval becomes two n8n nodes: the wait for the team inbox and the step that
   // reads the decision. Only the approved branch continues; a rejection ends the execution.
@@ -66,8 +70,9 @@ export function graphNodes(value: WorkflowDocument, preview = false) {
     { id: step.id + '-decision', type: 'CUSTOM.flowStep', position: [step.position[0] + 120, step.position[1]] as [number, number],
       parameters: { operation: 'decision' } },
   ] : [{
-    id: step.id, type: step.type==='communicate' ? 'CUSTOM.flowMessage' : graphOperation(step) === 'wait' ? 'CUSTOM.flowWait' : 'CUSTOM.flowStep',
-    position: step.position, parameters: { operation: preview && (graphOperation(step) === 'wait' || step.type === 'communicate') ? 'preview' : graphOperation(step) },
+    id: step.id, type: engineType(step),
+    position: step.position, parameters: { operation: preview && ['wait', 'communicate', 'browser'].includes(graphOperation(step)) ?
+      'preview' : graphOperation(step) },
   }]).map((node, index) => ({ id: node.id, name: 'Step ' + (index + 1), type: node.type, typeVersion: 1,
     position: node.position, parameters: node.parameters }));
 }

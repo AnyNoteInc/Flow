@@ -2,7 +2,7 @@ import { createRequire } from 'node:module';
 import { expect, it } from 'vitest';
 
 const { createExecutionTransformer, resizeQueue } = createRequire(import.meta.url)('../runtime/launcher.cjs') as {
-  createExecutionTransformer: () => (input: string, write: boolean) => string;
+  createExecutionTransformer: () => ((input: string, write: boolean) => string) & { restore: (token: unknown) => boolean };
   resizeQueue: (queue: Queue, delta: number) => void;
 };
 
@@ -74,4 +74,17 @@ it('rejects copies in keys and values without registering the rejected token', (
     expect(() => transform(JSON.stringify([{ resumeToken: '1' }, token, copy]), true)).toThrow('Unexpected token copy');
     expect(transform(reference, false)).not.toContain(token);
   }
+});
+
+it('restores a token the core hands back after a restart and nothing else', () => {
+  const token = 'c'.repeat(64);
+  const saved = createExecutionTransformer()(JSON.stringify([{ resumeToken: '1' }, token]), true);
+  const restarted = createExecutionTransformer();
+  expect(restarted(saved, false)).not.toContain(token);
+  for (const wrong of ['C'.repeat(64), 'c'.repeat(63), 'd'.repeat(64) + 'c', 42, null]) expect(restarted.restore(wrong)).toBe(false);
+  expect(restarted(saved, false)).not.toContain(token);
+  expect(restarted.restore('d'.repeat(64))).toBe(true);
+  expect(restarted(saved, false)).not.toContain(token);
+  expect(restarted.restore(token)).toBe(true);
+  expect(JSON.parse(restarted(saved, false))[1]).toBe(token);
 });

@@ -204,6 +204,9 @@ it('does not hand the result of an earlier turn to the next one with the same ke
 it('gives the browser tools only to a personal chat session with the browser switched on, and nothing else there', async () => {
   const subjects: [ToolSubject, boolean][] = [
     [{ ...chat(), area: 'browser' }, true], [chat(), false], [{ ...chat(), area: 'watch' }, false],
+    // S7-09: the agent of a run's browser step, and not the other steps of a run.
+    [{ ...chat(), role: 'analyst', runId: randomUUID(), workflowId: 'this', area: 'browser' }, true],
+    [{ ...chat(), role: 'analyst', runId: randomUUID(), workflowId: 'this' }, false],
   ];
   for (const [subject, allowed] of subjects) {
     const { invoke, frame, tools, run } = setup(subject);
@@ -212,7 +215,13 @@ it('gives the browser tools only to a personal chat session with the browser swi
     const names = ((listed as { tools?: { name: string }[] }).tools ?? []).map(item => item.name);
     expect(names.includes('browser_read')).toBe(allowed);
     // The browser session sees no workflow tools.
-    if (subject.area === 'browser') expect(names).toEqual(['browser_read']);
+    if (subject.area === 'browser') {
+      tools.memory_search = { description: { name: 'memory_search', description: 'Test', inputSchema: { type: 'object' } }, parse: args => args, run };
+      const again = await invoke(frame());
+      expect(((again as { tools?: { name: string }[] }).tools ?? []).map(item => item.name)).toEqual(['browser_read']);
+      expect((await invoke(frame('memory_search', { query: 'x' }))).type).toBe('refused');
+      delete tools.memory_search;
+    }
     expect((await invoke(frame('browser_read', { tabId: randomUUID() }))).type).toBe(allowed ? 'output' : 'refused');
   }
 });

@@ -72,7 +72,7 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
       const node = expectedNode(document, input.version, steps.length, request);
       const previous = document.graph.nodes[steps.length - 1];
       const preview = previous?.type==='wait' || previous?.type==='awaitReply';
-      if ((node.type === 'wait' || node.type==='awaitReply' || node.type==='communicate') !== !!request.preview || request.resumeUrl ||
+      if ((node.type === 'wait' || node.type==='awaitReply' || node.type==='communicate' || node.type === 'browser') !== !!request.preview || request.resumeUrl ||
           request.response !== (preview ? 'reply' : undefined)) throw new TestFailure('unexpectedStep');
       await confirmLabStep(engine.api, request.executionId, engine.id);
       execution = request.executionId;

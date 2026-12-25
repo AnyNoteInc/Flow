@@ -3,12 +3,13 @@ import { z } from 'zod';
 import { graphOperation, graphStep, workflowDocument, workflowKey, type WorkflowDocument } from '@flow/shared';
 import type { Redactor } from '@flow/logging';
 import type { N8nApi } from './api.js';
+import { engineType as editorType } from './lab.js';
 
 const localId = z.string().regex(/^[\w-]{1,128}$/);
 const inactive = z.object({ id: localId, active: z.literal(false) });
 const graphFields = workflowDocument.shape;
 const node = z.strictObject({
-  id: workflowKey, type: z.enum(['CUSTOM.flowStep','CUSTOM.flowMessage','CUSTOM.flowWait']), typeVersion: z.literal(1),
+  id: workflowKey, type: z.enum(['CUSTOM.flowStep','CUSTOM.flowMessage','CUSTOM.flowWait','CUSTOM.flowBrowser']), typeVersion: z.literal(1),
   parameters: z.strictObject({ operation: graphStep.default('agent') }),
   name: graphFields.name, position: z.tuple([z.int(), z.int()]),
   disabled: z.literal(false).optional(),
@@ -19,9 +20,6 @@ const edit = z.object({
   pinData: z.strictObject({}).nullish(), staticData: z.null().optional(), activeVersionId: z.null().optional(),
 });
 
-function editorType(step:WorkflowDocument['nodes'][number]) {
-  return step.type==='communicate'?'CUSTOM.flowMessage':graphOperation(step)==='wait'?'CUSTOM.flowWait':'CUSTOM.flowStep';
-}
 
 export function editorGraph(graph: WorkflowDocument) {
   return { name: graph.name, settings: { executionOrder: 'v1' }, connections: graph.connections,

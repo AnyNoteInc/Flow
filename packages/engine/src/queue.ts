@@ -35,6 +35,12 @@ export interface RunOptions {
   cleanup?: (run: RunSummary) => Promise<void>;
   recoveryIds?: () => Promise<Set<string>>;
   validateCompletion?: (run: RunSummary, steps: RunStep[]) => boolean;
+  /**
+   * S7-09: a run whose n8n execution waits on a browser step goes on after a restart. `recoverable` keeps it from being
+   * interrupted; `reopen` gives the address that resumes it on the engine now running, or nothing to interrupt it.
+   */
+  recoverable?: (run: RunSummary) => boolean;
+  reopen?: (run: RunSummary, port: number) => Promise<string | undefined>;
 }
 const launched = z.object({ executionId });
 const history = z.object({ id: executionId, workflowId: z.string(), status: z.enum([
@@ -45,6 +51,7 @@ const stepLabels: Record<StepKind, string> = {
   review: 'Ревью', permission: 'Доступ к браузеру', verify: 'Проверка интерфейса', approval: 'Одобрение', decision: 'Решение',
   publish: 'Создание MR', draft: 'Черновик ответа', cleanup: 'Удаление рабочей копии',
 };
+const pausing = new Set<StepKind>(['communicate', 'approval', 'permission', 'wait', 'browser']);
 const outcomes = {
   queued: 'Прогон в очереди', running: 'Прогон запущен', waiting: 'Ожидаем решения во «Входящих»',
   interrupted: 'Связь с движком прервалась', completed: 'Прогон завершён', failed: 'Прогон завершён с ошибкой',
@@ -52,7 +59,7 @@ const outcomes = {
 };
 
 const transitions: Record<StepKind, readonly StepKind[]> = {
-  communicate: [], collect: [], agent: [], wait: [], compose: [],
+  communicate: [], collect: [], agent: [], wait: [], compose: [], browser: [],
   dispatch: ['checkout'], checkout: ['develop'], develop: ['review', 'approval'],
   review: ['develop', 'permission', 'verify'], permission: ['verify'], verify: ['approval'], approval: ['decision'],
   decision: ['develop', 'publish', 'cleanup'], publish: ['draft'], draft: ['cleanup'], cleanup: [],
@@ -95,6 +102,8 @@ export function createRunQueue(options: RunOptions) {
   const workflows = new Map<WorkflowId, InstalledWorkflow>();
   const cleaning = new Set<Promise<void>>();
   const draining = new Set<string>();
+  /** Runs a restart left waiting on a browser step: they are reopened once the engine is back. */
+  const kept = new Set<string>();
   let api: Client | undefined;
   let timer: NodeJS.Timeout | undefined;
   let closed = false;
@@ -236,7 +245,7 @@ export function createRunQueue(options: RunOptions) {
         binding.workflow !== lease.workflow.id || !sameRevision(run.version, lease.workflow.version) ||
         run.workflowId === 'engine-check') throw new Error('Unexpected step');
     if (request.preview || request.response !== lease.response) throw new Error('Unexpected response');
-    const pauses = request.kind === 'communicate' || request.kind === 'approval' || request.kind === 'permission' || request.kind === 'wait';
+    const pauses = pausing.has(request.kind);
     if (pauses && !request.resumeUrl?.startsWith(
       'http://127.0.0.1:' + api?.port + '/webhook-waiting/' + request.executionId + '?signature=')) {
       throw new Error('Invalid resume endpoint');
@@ -330,11 +339,55 @@ export function createRunQueue(options: RunOptions) {
     await Promise.all([...leases].map(([id, lease]) => check(id, lease, client)));
     await Promise.allSettled(cleaning);
   }
+  function keeps(run: RunSummary) {
+    const binding = store.binding(run.id);
+    return !!run.version && !!binding.executionId && !!binding.workflow && options.recoverable?.(run) === true;
+  }
+  // The execution is the one n8n still holds: its copy of the workflow is the one the run was bound to, not a new import.
+  async function reopen(client: Client) {
+    for (const id of [...kept]) {
+      kept.delete(id);
+      try {
+        const run = store.get(id);
+        const binding = store.binding(id);
+        if (!run.version || !binding.executionId || !binding.workflow) continue;
+        if (!['running', 'waiting'].includes(run.status)) {
+          // Cancelled while the engine was away: its execution still waits in n8n.
+          await stopConfirmed(client, binding.executionId, binding.workflow).catch(() => undefined);
+          continue;
+        }
+        const url = await options.reopen?.(run, client.port);
+        if (api !== client || closed) { kept.add(id); return; }
+        if (!['running', 'waiting'].includes(store.get(id).status)) {
+          await stopConfirmed(client, binding.executionId, binding.workflow).catch(() => undefined);
+          continue;
+        }
+        // A lease on the bound copy lets finish() stop the waiting execution when the run cannot go on.
+        leases.set(id, { workflow: { id: binding.workflow, path: '', name: run.workflowId, version: run.version },
+          controller: new AbortController(), failures: 0, dispatched: Promise.resolve() });
+        if (!url || !url.startsWith('http://127.0.0.1:' + client.port + '/webhook-waiting/' +
+            binding.executionId + '?signature=')) { finish(id, 'interrupted'); continue; }
+        leases.get(id)!.resumeUrl = url;
+        events.emit('log', { run: id, event: 'run.recovered', message: 'Прогон продолжен после перезапуска' });
+        changed(store.get(id));
+      } catch { finish(id, 'interrupted'); }
+    }
+    pump();
+  }
   function disconnect() {
     api = undefined;
     clearInterval(timer);
     for (const run of [...store.stranded(), ...store.unstarted()]) {
-      if (leases.has(run.id) || workflows.has(run.workflowId)) finish(run.id, 'interrupted');
+      if (!leases.has(run.id) && !workflows.has(run.workflowId)) continue;
+      // n8n keeps a browser step's execution waiting in its own database: the run goes on when the engine is back.
+      const lease = leases.get(run.id);
+      if (lease && !lease.handling && keeps(run)) {
+        leases.delete(run.id);
+        lease.controller.abort();
+        kept.add(run.id);
+        continue;
+      }
+      finish(run.id, 'interrupted');
     }
     workflows.clear();
     admissions.clear();
@@ -380,6 +433,7 @@ export function createRunQueue(options: RunOptions) {
       if (api) throw new Error('Already online');
       const stranded = new Set<string>();
       for (const run of [...store.stranded(), ...store.unstarted()]) if (run.version || allowed.includes(run.workflowId)) {
+        if (keeps(run)) { kept.add(run.id); continue; }
         stranded.add(run.id);
         finish(run.id, 'interrupted');
       }
@@ -404,6 +458,7 @@ export function createRunQueue(options: RunOptions) {
       timer = setInterval(() => { void reconcile(); }, options.interval ?? 400);
       timer.unref();
       pump();
+      void reopen(client);
     },
     async resize(limit: number, apply: () => Promise<void>) {
       if (closed || resizing) throw new Error('Cannot resize queue');
@@ -456,6 +511,8 @@ export function createRunQueue(options: RunOptions) {
       changed(store.get(id));
       pump();
     },
+    /** Whether the run waits for the engine to come back before it goes on (S7-09). */
+    recovering: (id: string) => kept.has(id),
     resume(id: string, commit?: () => RunStep) {
       if (!api || closed || !leases.get(id)?.resumeUrl || store.activeStep(id)?.kind === 'wait') throw new Error('Inactive approval');
       emitStep(commit ? commit() : store.resume(id));
@@ -463,6 +520,11 @@ export function createRunQueue(options: RunOptions) {
       pump();
     },
     cancel: (id: string) => cancel(id),
+    /** A step the core runs itself ended in an error (S7-09). */
+    fail(id: string) {
+      if (closed || !store.get(id).version) throw new Error('Inactive run');
+      finish(id, 'failed');
+    },
     async close() {
       closed = true;
       disconnect();

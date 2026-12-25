@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   defaultPresets, graphAgentAnswer, jiraChannel,
-  type GraphNode, type Presets, type ReplyOutcome, type RoutedEvent, type RunSummary, type ServiceConnection, type SourceKind,
+  type GraphNode, type Presets, type ReplyOutcome, type RoutedEvent, type RunStep, type RunSummary, type ServiceConnection, type SourceKind,
 } from '@flow/shared';
 import { TestFailure, type GraphAgent } from './summary';
 
@@ -69,6 +69,8 @@ export function companySummary({ agent, run, recent, connection, presets = defau
       } catch { throw new TestFailure('agent'); }
     }
     if (node.type === 'wait') return { summary: 'Ожидание события · ' + node.parameters.target };
+    // A test run on substitute data does not open sites (S7-09).
+    if (node.type === 'browser') return { summary: 'Пробный шаг «Браузер»: в тесте сайт не открывается' };
     if (node.type !== 'draft' || !report) throw new TestFailure('unexpectedStep');
     const prefix = response === 'timeout' ? 'Срок ожидания истёк' : response === 'reply' ? 'Получен ответ' : '';
     const body = prefix ? prefix + '\n' + report : report;
@@ -80,5 +82,9 @@ export function companySummary({ agent, run, recent, connection, presets = defau
   function result() {
     return { summary: report, drafts: drafts.length, ...(drafts[0] && { channel: drafts[0].channel }), events: collected.length, sent: 0 as const };
   }
-  return { apply, result };
+  /** After a restart on a browser step: the report the run kept; the collected events are not read again (S7-09). */
+  function restore(steps: RunStep[]) {
+    report = steps.filter(step => step.kind === 'agent' && step.status === 'completed').at(-1)?.summary ?? undefined;
+  }
+  return { apply, result, restore };
 }

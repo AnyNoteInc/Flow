@@ -34,6 +34,8 @@ import { startEngine } from './engine';
 import { startMcp } from './mcp';
 import { startAgent } from './agent';
 import { createSystemVault, memoryVault, type Vault } from './secrets';
+import { testVault } from './test-vault';
+import { authorizedBrowserStep } from './agent-scope';
 import { companyConnections } from './company-connections';
 import { authorizeCompanyDelivery } from './company-delivery';
 import { companyQueries, type CompanyQueries } from './company-queries';
@@ -268,7 +270,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     servers?.close();
     await upkeep?.drain();
     await finalize([
-      [() => config.close(), () => browserAgent?.close(), () => browser.close(), () => pendingBackup, () => company?.close(), () => queries?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
+      [() => config.close(), () => processes?.browserSteps?.close(), () => browserAgent?.close(), () => browser.close(), () => pendingBackup, () => company?.close(), () => queries?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
       [() => projects?.close(), () => vault.drain(), () => gateway?.close()],
       [() => activity?.close()],
       [() => logs.log('info', 'core.stop', 'Сеанс завершён')],
@@ -439,6 +441,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       sensitive: value => redactor.containsSecret(value),
       current(subject) {
         if (shutdown.exiting() || !agent?.activeSubject(subject) || (subject.profileSlot && !bindingsForRoles?.live(subject))) return false;
+        // S7-09: n8n waits while the core runs a browser step, so its run is waiting, not running.
+        if (subject.area === 'browser' && subject.runId) return !!authorizedBrowserStep(db, subject);
         if (subject.runId) {
           const run = db.runs.get(subject.runId);
           return !!run.version && run.status === 'running' && run.workflowId === subject.workflowId;
@@ -509,10 +513,15 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     });
     const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null),()=>processes?.runAccess()??[]);
     // S6-17.1: the test build keeps company secrets in memory only, like the team device token.
-    // S7-08: the agent's tools of the built-in browser. The test build keeps service-account passwords in memory only.
+    // S7-08: the agent's tools of the built-in browser. S7-09: the test build keeps service-account passwords, the seal
+    // of browser steps and the n8n credentials as safeStorage ciphers in a file of its FLOW_HOME, so that a run goes on
+    // after a restart; the OS keychain is not touched.
+    const stepVault = testBuild ? testVault(home, safeStorage, name => name.startsWith('browser.') || name.startsWith('n8n.'), redactor) : vault;
     browserAgent = browserTools({
       home, browser: browser.agent, store: db.browser, owner: generation => agent?.owner(generation),
-      vault: testBuild ? memoryVault(name => name.startsWith('browser.'), redactor) : vault,
+      vault: stepVault,
+      runStep: subject => authorizedBrowserStep(db, subject),
+      runCard: (run, card, kind, outcome) => processes?.browserSteps?.decided(run, card, kind, outcome),
       sensitive: text => redactor.containsSecret(text), changed: () => publish('browser.reviews', null),
       log: (event, data) => logs.log('info', 'browser.agent.' + event, {
         review: 'Агент ждёт решения во «Входящих»', signin: 'Агент ждёт входа человека', login: 'Вход служебной учётной записью',
@@ -582,11 +591,19 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         agent!.graphAgent(task, signal),
       () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories, bindingsForRoles,
       { vault: testBuild ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
-        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, channels, observed, browserAgent.tools);
+        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, channels, observed, browserAgent.tools,
+      // S7-09: the browser step's agent works without memory, with the browser tools of its run only, and outside every
+      // repository: it reads untrusted pages, so nothing of the code is in its folder or input.
+      { tools: browserAgent, vault: stepVault,
+        agent: (task, signal, job) => agent!.graphAgent({ ...task, ...(!replay && { scope: { code: false as const, reason: 'none' as const } }) }, signal, job),
+        restoreTokens: tokens => engine ? engine.restoreTokens(tokens) : Promise.reject(new Error('No engine')),
+        log: (level, event, message, run) => logs.log(level, event, message, { source: 'engine', run }) });
+    const steps = browserAgent;
+    browser.agent.onResume((tab, run) => steps.resumed(tab, run));
     if (shutdown.exiting()) return;
     upkeep.collect();
     engine = startEngine({
-      home, logs, vault, ...processes.engine,
+      home, logs, vault, ...processes.engine, ...(testBuild && { testVault: stepVault }),
       publish: status => publish('engine.changed', status),
     });
     const manager = processes;

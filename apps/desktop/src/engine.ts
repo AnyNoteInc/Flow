@@ -19,6 +19,11 @@ interface Options extends Pick<SidecarOptions, 'onReady' | 'onDisconnect' | 'bri
   home: string;
   slots: number;
   vault: Vault;
+  /**
+   * S7-09: the test build's file of safeStorage ciphers in FLOW_HOME (test-vault.ts). The n8n profile of the test build
+   * then outlasts a restart, as in the real one, so that a browser step goes on in the same execution.
+   */
+  testVault?: Vault;
   logs: SessionLogger;
   publish: (status: EngineStatus) => void;
 }
@@ -47,6 +52,7 @@ export function startEngine(options: Options) {
   const { home, slots, vault, logs, publish } = options;
   const root = join(home, 'state', 'n8n');
   const abort = new AbortController();
+  // Replay in a development run has no test vault: its n8n profile goes when the app closes, its secrets live in memory.
   const ephemeral = new Map<string, string>();
   let temporary: Awaited<ReturnType<typeof ephemeralProfile>> | undefined;
   let isolatedRuntime: Runtime | undefined;
@@ -111,15 +117,16 @@ export function startEngine(options: Options) {
     abort.signal.throwIfAborted();
     labRuntime = runtime;
     if (test) {
+      if (packaged && !options.testVault) throw new Error('No test vault');
       await cleanLabs(root);
-      temporary = await ephemeralProfile(root, 'replay');
+      if (!options.testVault) temporary = await ephemeralProfile(root, 'replay');
       isolatedRuntime = runtime;
     }
     abort.signal.throwIfAborted();
-    const storage = test ? {
+    const storage = test && !options.testVault ? {
       get: async (name: string) => ephemeral.get(name),
       put: async (name: string, value: string) => { ephemeral.set(name, value); },
-    } : systemAccess(vault);
+    } : systemAccess(test ? options.testVault! : vault);
     sidecar = startSidecar({
       runtime, slots, profile: temporary?.path ?? root, vault: storage, onStatus,
       onReady: options.onReady, onDisconnect: options.onDisconnect, bridge: options.bridge,
@@ -132,6 +139,12 @@ export function startEngine(options: Options) {
     testRuntime: () => abort.signal.aborted ? undefined : labRuntime,
     status: () => status,
     api: () => sidecar?.api(),
+    /** Hands n8n the resume tokens of waiting browser steps after a restart (S7-09). */
+    async restoreTokens(tokens: string[]) {
+      await startup;
+      if (!sidecar || abort.signal.aborted) throw new Error('Engine closed');
+      await sidecar.restoreTokens(tokens);
+    },
     restartTestEngine() {
       if (!isolatedRuntime || !sidecar || abort.signal.aborted) throw new Error('Unavailable');
       sidecar.restart();

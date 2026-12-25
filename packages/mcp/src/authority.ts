@@ -73,12 +73,13 @@ export function defaultPolicy(name: InternalTool): ToolPolicy {
 }
 
 function allowedFor(subject: Pick<ToolSubject, 'area' | 'runId' | 'role'>, name: InternalTool): ToolPolicy {
-  if (name === 'memory_search' || name === 'memory_propose') return subject.runId ? 'allow' : 'deny';
   // The built-in browser (S7-08): only a personal chat session with the browser switched on, not the design or watch
-  // chats. Steps of a run get it with the browser step (S7-09).
-  if (browserTool.safeParse(name).success) return subject.role === 'chat' && subject.area === 'browser' && !subject.runId ? 'allow' : 'deny';
-  // A personal chat with the browser switched on gets the browser and nothing else.
+  // chats, and the agent of a run's browser step (S7-09).
+  if (browserTool.safeParse(name).success) return subject.area === 'browser' &&
+    (subject.role === 'chat' ? !subject.runId : !!subject.runId) ? 'allow' : 'deny';
+  // An agent in the browser gets the browser and nothing else: no memory either, since pages are untrusted.
   if (subject.area === 'browser') return 'deny';
+  if (name === 'memory_search' || name === 'memory_propose') return subject.runId ? 'allow' : 'deny';
   // Reads of the company's Grafana, Elasticsearch and Jaeger (S6-12): for chat and for steps of a run,
   // not for observations or the assistant that builds workflows.
   if (observabilityTool.safeParse(name).success) return subject.area === 'watch' || subject.role === 'assistant' ? 'deny' : 'allow';

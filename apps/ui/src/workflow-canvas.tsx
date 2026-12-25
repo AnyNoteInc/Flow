@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { Background, Controls, Handle, MarkerType, Position, ReactFlow, useNodesState, useNodesInitialized, useReactFlow, type Node, type NodeProps } from '@xyflow/react'
 import type { RunDetail, TemplateTopology, WorkflowDocument } from '@flow/shared'
 import { recordedStep } from './workflow-status'
-import { Bot, Clock, MessageSquare, Science, ShieldCheck, Spline } from './icons'
+import { Bot, Clock, Compass, MessageSquare, Science, ShieldCheck, Spline } from './icons'
 import '@xyflow/react/dist/style.css'
 
 interface Props {
@@ -25,7 +25,7 @@ export const stateNames = { running: 'В работе', queued: 'В очеред
 function Step({ data }: NodeProps<Tile>) {
   const Icon = data.kind === 'agent' ? Bot : data.kind === 'collect' ? Science :
     data.kind === 'draft' ? MessageSquare : data.kind === 'wait' || data.kind==='awaitReply' ? Clock :
-    data.kind === 'approval' ? ShieldCheck : Spline
+    data.kind === 'approval' ? ShieldCheck : data.kind === 'browser' ? Compass : Spline
   return <div className="workflow-tile" data-selected={data.highlighted} data-state={data.state}>
     <Handle type="target" position={Position.Left} />
     <button className="nodrag" type="button" aria-pressed={data.highlighted} onClick={data.pick}>
@@ -36,7 +36,7 @@ function Step({ data }: NodeProps<Tile>) {
   </div>
 }
 const labels = { awaitReply:'Наблюдение', communicate:'Связь', collect: 'Источник', agent: 'Тред Codex', draft: 'Сообщение', wait: 'Наблюдение',
-  approval: 'Одобрение' }
+  approval: 'Одобрение', browser: 'Браузер' }
 
 function FitCanvas() {
   const ready = useNodesInitialized()

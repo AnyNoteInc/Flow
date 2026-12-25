@@ -24,7 +24,8 @@ export type McpEndpoint = z.infer<typeof mcpEndpoint>;
 const binding = z.strictObject({ session: z.uuid(), threadId: z.uuid() });
 export const toolSubject = binding.extend({
   profileSlot: z.uuid().optional(), externalContext: z.boolean().optional(), area: z.enum(['watch', 'browser']).optional(), account: key.optional(), role: toolRole, runId: z.uuid().optional(), workflowId: editableWorkflowId.optional(),
-}).refine(subject => !subject.area || (subject.role === 'chat' && !!subject.account))
+  // A chat area belongs to a chat; the browser is also a process run's browser step (S7-09).
+}).refine(subject => !subject.area || (!!subject.account && (subject.role === 'chat' || (subject.area === 'browser' && !!subject.runId))))
   .refine(subject => subject.role === 'chat' ? !subject.runId && !subject.workflowId :
   subject.role === 'assistant' ? !subject.runId && !!subject.workflowId : !!subject.runId && !!subject.workflowId);
 export type ToolSubject = z.infer<typeof toolSubject>;

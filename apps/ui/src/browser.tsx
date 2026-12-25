@@ -140,7 +140,8 @@ export function BrowserPanel({ chat }: { chat?: ChatState }) {
     setResuming(true)
     try {
       await api.browser.resume({ id: item.id })
-      if (chat && !chat.busy) await api.chat.send({ threadId: chat.threadId, generation: chat.generation, requestId: crypto.randomUUID(),
+      // A process's tab: its step goes on by itself (S7-09).
+      if (!item.run && chat && !chat.busy) await api.chat.send({ threadId: chat.threadId, generation: chat.generation, requestId: crypto.randomUUID(),
         text: signedIn })
     } catch { setFailed(true) } finally { setResuming(false) }
   }
@@ -173,7 +174,8 @@ export function BrowserPanel({ chat }: { chat?: ChatState }) {
         {state!.tabs.map(item => <span key={item.id} role="listitem" data-active={item.id === state!.active || undefined}>
           <button type="button" aria-pressed={item.id === state!.active} title={item.url}
             onClick={() => void window.flow?.browser.select({ id: item.id }).catch(() => setFailed(true))}>{tabLabel(item)}
-            {item.agent && <small className="browser-agent" title="Вкладку ведёт агент">агент</small>}</button>
+            {item.run ? <small className="browser-agent" title={'Вкладка процесса «' + item.run.name + '»'}>процесс</small> :
+              item.agent && <small className="browser-agent" title="Вкладку ведёт агент">агент</small>}</button>
           <Button variant="icon" aria-label={'Закрыть вкладку «' + tabLabel(item) + '»'} title="Закрыть вкладку"
             onClick={() => void window.flow?.browser.close({ id: item.id }).catch(() => setFailed(true))}><X size={16} /></Button>
         </span>)}
@@ -202,8 +204,10 @@ export function BrowserPanel({ chat }: { chat?: ChatState }) {
     {refused && <p role="alert">{refusals[refused]}</p>}
     {failed && <p role="alert">Браузер не ответил. Попробуйте ещё раз.</p>}
     {tab?.notice && <p role="status" className="browser-notice">{noticeText(tab)}</p>}
+    {tab?.run && tab.waiting !== 'signin' && <p className="browser-notice">Вкладка процесса «{tab.run.name}». Форму агент отправит только после вашего решения во «Входящих».</p>}
     {tab?.waiting === 'signin' && <div className="browser-waiting" role="status">
-      <p>Агент ждёт, пока вы войдёте на сайт в этой вкладке. Пароль агент не видит.</p>
+      <p>{tab.run ? 'Процесс «' + tab.run.name + '» ждёт, пока вы войдёте на сайт в этой вкладке. Пароль агент не видит.' :
+        'Агент ждёт, пока вы войдёте на сайт в этой вкладке. Пароль агент не видит.'}</p>
       <Button variant="primary" disabled={resuming} onClick={() => void resume(tab)}>Готово, продолжить</Button>
     </div>}
     {tab ? <div className="browser-page" ref={host} aria-label={'Страница «' + tabLabel(tab) + '»'} role="region">

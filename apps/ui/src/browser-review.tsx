@@ -47,22 +47,31 @@ function Picture({ card, generation }: { card: BrowserCard; generation: number }
 export function BrowserApproval({ card, generation, onResult }: { card: BrowserCard; generation: number; onResult: (result: string) => void }) {
   const [busy, wait] = useState(false)
   const { id, digest, version, browserRequest: review } = card
-  const { request } = review
+  const { request, run } = review
+  // S7-09: a card of a process's browser step. The run goes on by itself; rejecting it cancels the run.
+  const next = run ? 'Прогон продолжится.' : 'Напишите в чате, чтобы агент продолжил.'
   async function decide(decision: 'approve' | 'reject') {
     if (!window.flow || busy) return
     wait(true)
     try {
       await window.flow.inbox.decideBrowser({ generation, id, digest, version, decision })
-      onResult(decision === 'reject' ? 'Запрос отклонён.' : request.kind === 'site'
-        ? 'Сайт разрешён агенту. Напишите в чате, чтобы агент продолжил.' : 'Форма отправлена. Напишите в чате, чтобы агент продолжил.')
+      onResult(decision === 'reject' ? (run ? 'Запрос отклонён, прогон отменён.' : 'Запрос отклонён.') : request.kind === 'site'
+        ? 'Сайт разрешён агенту. ' + next : request.kind === 'signin' ? 'Вход отмечен. ' + next : 'Форма отправлена. ' + next)
     } catch {
-      onResult(request.kind === 'site' ? 'Запрос устарел.' : 'Страница изменилась после запроса или вкладка закрыта. Форма не отправлена.')
+      onResult(request.kind === 'submit' ? 'Страница изменилась после запроса или вкладка закрыта. Форма не отправлена.' : 'Запрос устарел.')
     } finally { wait(false) }
   }
-  const until = new Date(review.expiresAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
-  return <article className="decision-card" aria-label={request.kind === 'site' ? 'Разрешение сайта' : 'Отправка формы'}>
-    <header className="decision-source"><Chip>Встроенный браузер</Chip><span>Агент в чате</span></header>
-    {request.kind === 'site' ? <>
+  const expires = new Date(review.expiresAt)
+  const until = expires.toLocaleString('ru-RU', run ? { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' } :
+    { hour: '2-digit', minute: '2-digit' })
+  const label = request.kind === 'site' ? 'Разрешение сайта' : request.kind === 'signin' ? 'Вход на сайт' : 'Отправка формы'
+  return <article className="decision-card" aria-label={label}>
+    <header className="decision-source"><Chip>Встроенный браузер</Chip><span>{run ? 'Процесс «' + run.name + '»' : 'Агент в чате'}</span></header>
+    {request.kind === 'signin' ? <>
+      <h2>Войти на {review.site}?</h2>
+      <p>Процесс ждёт вашего входа. Откройте вкладку процесса в «Обзоре» → «Браузер», войдите и нажмите «Готово, продолжить» там или здесь.</p>
+      <p>Адрес · <code>{review.url}</code></p>
+    </> : request.kind === 'site' ? <>
       <h2>Разрешить агенту сайт {review.site}?</h2>
       <p>Агент будет читать страницы этого сайта, переходить по ним и заполнять поля. Отправка форм по-прежнему ждёт вашего решения.</p>
       <p>Адрес · <code>{review.url}</code></p>
@@ -75,10 +84,11 @@ export function BrowserApproval({ card, generation, onResult }: { card: BrowserC
       {request.screenshot && <Picture card={card} generation={generation} />}
       <p>Форма уйдёт один раз и только если страница не изменилась.</p>
     </>}
-    <p>Запрос действует до {until}.</p>
+    <p>Запрос действует до {until}.{run && ' Если не ответить, прогон отменится.'}</p>
     <footer>
-      <Button variant="primary" disabled={busy} onClick={() => void decide('approve')}>{request.kind === 'site' ? 'Разрешить сайт' : 'Отправить форму'}</Button>
-      <Button variant="text" disabled={busy} onClick={() => void decide('reject')}>Отклонить</Button>
+      <Button variant="primary" disabled={busy} onClick={() => void decide('approve')}>{request.kind === 'site' ? 'Разрешить сайт' :
+        request.kind === 'signin' ? 'Готово, продолжить' : 'Отправить форму'}</Button>
+      <Button variant="text" disabled={busy} onClick={() => void decide('reject')}>{run ? 'Отклонить и отменить прогон' : 'Отклонить'}</Button>
     </footer>
   </article>
 }

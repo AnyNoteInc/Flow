@@ -27,6 +27,8 @@ type Tab = {
   agent?: true;
   /** The agent stopped and waits for the person to sign in in this tab. */
   waiting?: 'signin';
+  /** S7-09: the tab of a process run's browser step. Only that step's agent uses it. */
+  run?: { id: string; name: string };
 };
 /** A page may keep this many of the tabs it opened. */
 const maxPopups = 3;
@@ -67,6 +69,7 @@ export function createBrowser(options: BrowserOptions) {
   let pending: NodeJS.Timeout | undefined;
   /** Whether the agent may take a page to this address; the browser tools set it (S7-08). */
   let siteGuard: (url: string) => boolean = () => false;
+  let resumed: ((tab: string, run: string) => void) | undefined;
   const strayed = (tab: Tab, url: string) => !!tab.agent && !siteGuard(url);
 
   // A persistent partition: Electron 45 keeps the cookies of a session from `session.fromPath` in memory only.
@@ -133,7 +136,7 @@ export function createBrowser(options: BrowserOptions) {
       id: tab.id, url: contents.getURL().slice(0, 8192), title: contents.getTitle().slice(0, 300), loading: contents.isLoading(),
       back: contents.navigationHistory.canGoBack(), forward: contents.navigationHistory.canGoForward(),
       ...(tab.notice && { notice: tab.notice }), ...(tab.detail && { detail: tab.detail }),
-      ...(tab.agent && { agent: true as const }), ...(tab.waiting && { waiting: tab.waiting }),
+      ...(tab.agent && { agent: true as const }), ...(tab.waiting && { waiting: tab.waiting }), ...(tab.run && { run: { ...tab.run } }),
     };
   }
   function state(): BrowserState {
@@ -289,7 +292,8 @@ export function createBrowser(options: BrowserOptions) {
     contents.once('destroyed', () => forget(tab));
   }
 
-  async function open(url?: string, opened: Set<string> = new Set(), opener?: string, agent = false): Promise<{ refused: BrowserRefusal } | { id: string }> {
+  async function open(url?: string, opened: Set<string> = new Set(), opener?: string, agent = false,
+    run?: Tab['run']): Promise<{ refused: BrowserRefusal } | { id: string }> {
     if (closed) throw new Error('Closed');
     const profile = await ready();
     if (tabs.length >= maxBrowserTabs) return { refused: 'full' };
@@ -304,8 +308,12 @@ export function createBrowser(options: BrowserOptions) {
     view.setBackgroundColor('#FFFFFF');
     view.webContents.setWebRTCIPHandlingPolicy('default_public_interface_only');
     // A window the page of an agent's tab opens is the agent's too: its sites stay as limited.
-    const driven = agent || !!tabs.find(item => item.id === opener)?.agent;
-    const tab: Tab = { id: randomUUID(), view, opened, starts: new Map(), ...(opener && { opener }), ...(driven && { agent: true as const }) };
+    const parent = tabs.find(item => item.id === opener);
+    const driven = agent || !!parent?.agent;
+    // A page of a run's tab opens windows of that run.
+    const owner = run ?? parent?.run;
+    const tab: Tab = { id: randomUUID(), view, opened, starts: new Map(), ...(opener && { opener }), ...(driven && { agent: true as const }),
+      ...(owner && { run: { ...owner } }) };
     tabs.push(tab);
     // A tab opened while the window is closed is as silent as the others.
     if (!options.window()) view.webContents.setAudioMuted(true);
@@ -374,10 +382,23 @@ export function createBrowser(options: BrowserOptions) {
   const agent = {
     tabs: () => state(),
     setGuard(guard: (url: string) => boolean) { siteGuard = guard; },
-    /** A new tab of the agent. `local` is an origin on this computer the person allowed the agent. */
-    async open(url: string, local?: string) {
-      return open(url, new Set(local ? [local] : []), undefined, true);
+    /** A new tab of the agent. `local` is an origin on this computer the person allowed the agent. `run` makes it a run's tab. */
+    async open(url: string, local?: string, run?: { id: string; name: string }) {
+      return open(url, new Set(local ? [local] : []), undefined, true, run);
     },
+    /** The person signed in: the tab no longer waits (S7-09). */
+    release(id: string) {
+      const tab = tabs.find(item => item.id === id);
+      if (!tab?.waiting) return;
+      tab.waiting = undefined;
+      changed();
+    },
+    /** The tabs of a run that ended (S7-09). */
+    closeRun(id: string) {
+      for (const tab of [...tabs]) if (tab.run?.id === id) forget(tab);
+    },
+    /** S7-09: the person said they signed in, in the tab of a run: its step goes on, not a chat. */
+    onResume(listener: (tab: string, run: string) => void) { resumed = listener; },
     navigate(id: string, url: string, local?: string) {
       const tab = find(id);
       tab.agent = true;
@@ -483,8 +504,10 @@ export function createBrowser(options: BrowserOptions) {
       },
       'browser.resume': ({ id }: { id: string }) => {
         const tab = find(id);
+        const waited = tab.waiting;
         tab.waiting = undefined;
         changed();
+        if (waited && tab.run) resumed?.(tab.id, tab.run.id);
         return null;
       },
       'browser.logins': logins,

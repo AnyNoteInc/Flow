@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdtemp, readFile, readdir, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 
-test('the engine follows the Electron lifecycle in an isolated replay profile', {
+test('the engine follows the Electron lifecycle in the test profile, which outlasts the app with its secrets sealed', {
   timeout: 125_000,
 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-engine-'));
@@ -49,8 +49,15 @@ test('the engine follows the Electron lifecycle in an isolated replay profile', 
     assert.equal((await page.evaluate(() => window.flow.runs.list())).length, 3);
     await page.setViewportSize({ width: 860, height: 600 });
     assert.equal(await page.locator('main').evaluate(main => main.scrollWidth <= main.clientWidth), true);
+    // S7-09: the test build keeps its n8n profile in FLOW_HOME, as the real one does, and n8n's secrets as safeStorage
+    // ciphers in the test vault: none of them in plain text.
     const path = join(home, 'state/n8n');
-    assert.ok((await readdir(path)).some(name => name.startsWith('replay-')));
+    assert.ok((await readdir(path)).includes('.n8n'));
+    assert.ok(!(await readdir(path)).some(name => name.startsWith('replay-')));
+    const sealed = join(home, 'state/test-vault.json');
+    assert.equal((await stat(sealed)).mode & 0o777, 0o600);
+    const ciphers = JSON.parse(await readFile(sealed, 'utf8'));
+    assert.ok(Object.keys(ciphers).some(name => name.startsWith('n8n.')));
     const stopped = once(desktop.process(), 'exit');
     await desktop.evaluate(({ app }) => {
       setImmediate(() => { app.quit(); app.quit(); });
@@ -58,7 +65,7 @@ test('the engine follows the Electron lifecycle in an isolated replay profile', 
     const [code] = await stopped;
     desktop = undefined;
     assert.equal(code, 0);
-    assert.deepEqual(await readdir(path), []);
+    assert.ok((await readdir(path)).includes('.n8n'));
     const sessions = join(home, 'logs/sessions');
     const [file] = await readdir(sessions);
     const lines = (await readFile(join(sessions, file), 'utf8')).trim().split('\n').map(line => JSON.parse(line));

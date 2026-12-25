@@ -61,6 +61,7 @@ import { memoryTools } from './memory-tools';
 import { observabilityTools, type ObservabilitySource } from './observability-tools';
 import type { RoleBindings } from './role-bindings';
 import type { ProcessMemories } from './process-memory';
+import { browserSteps, type BrowserStepOptions } from './browser-step';
 
 declare const QA_MAIL: MailFixture | null;
 declare const TEST_TRANSCRIPT: string;
@@ -75,7 +76,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   teamOptions?: { vault: Pick<Vault, 'put' | 'resolve' | 'remove'>; version: string; deviceName: string },
   company?: CompanySources, channels?: ChannelProcesses, observability?: ObservabilitySource,
   /** S7-08: the built-in browser's tools, so that the access settings show them with the rest. */
-  browser?: ToolCatalog) {
+  browser?: ToolCatalog,
+  /** S7-09: what the browser step of a process needs besides the runs. */
+  browserStep?: Omit<BrowserStepOptions, 'db' | 'queue'>) {
   const replay = db.runs.mode === 'replay';
   // S6-17.3a: outside the test profile, events come from the company connectors process.
   const live = replay ? undefined : company;
@@ -203,7 +206,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     watches.waits.register(ctx, node);
   }, id => profiles.get(id), db.access.enabled, bindings,communication,
   live && { recent: db.routing.recent, connection: name => db.companyConnections.get(name)?.connection,
-    comment: (run, body) => comments ? comments.propose(run, body) : undefined, area: area! });
+    comment: (run, body) => comments ? comments.propose(run, body) : undefined, area: area! }, () => steps);
   const mail = replay && catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
   function permitted(run: ReturnType<typeof db.runs.get>):boolean {
@@ -221,8 +224,13 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }
   const diagnostics = new Map<string, () => void>();
   const lessons = runLessons(db, memories, work.checkSession, graphAgent, redactor, logs);
+  // S7-09: the browser step; the test profile and the pilot run it on this computer, never the team server.
+  const steps = browserStep && (replay || live) ? browserSteps({ ...browserStep, db, queue: () => queue, presets }) : undefined;
   const queue: ReturnType<typeof createRunQueue> = createRunQueue({
     store: db.runs, slots, redactor, canRun: permitted, recoveryIds: work.recoveryIds,
+    // On the way out too: the run then goes on after the next start.
+    recoverable: run => !!steps && permitted(run) && steps.recoverable(run),
+    reopen: async (run, port) => steps && !shuttingDown && permitted(run) ? steps.reopen(run, port) : undefined,
     authorize: ctx => mail?.matches(ctx.run) ? mail.authorize(ctx) : ctx.run.version ? graph.authorize(ctx) :
       (ctx.request.kind !== 'checkout' || db.access.enabled('sentry')) && work.authorize(ctx),
     execute: ctx => mail?.matches(ctx.run) ? mail.execute(ctx) : (ctx.run.version ? graph : work).execute(ctx),
@@ -245,6 +253,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   queue.events.on('capacity', () => publish('runs.capacity', null));
   queue.events.on('changed', event => {
     if (event.finishedAt) {
+      steps?.ended(event);
       viewed.delete(event.id);
       sessions.finish(event.id);
       profiles.delete(event.id);
@@ -748,6 +757,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   };
   return {
     handlers, tools,runAccess,
+    /** S7-09: the browser steps of runs, for the decisions on their cards. */
+    browserSteps: steps,
     activeWorkflow: (id: string) => !!catalog?.list().some(row => row.state === 'active' && row.id === id),
     imported(groups: ImportGroup[], ruleIds: string[]) {
       if (groups.some(id => id === 'repos' || id === 'permissions' || id === 'connections')) accessUpdated(groups.includes('connections'));
@@ -845,6 +856,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     async close() {
       shuttingDown = true;
+      steps?.close();
       lessons.close();
       memories.onSettings();
       if (schedules) {

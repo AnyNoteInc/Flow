@@ -682,7 +682,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       return reply.answer;
     } finally { signal.removeEventListener('abort', abort); }
   }
-  async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string; memory?: boolean }) {
+  async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string; memory?: boolean; area?: 'browser' }) {
     // Live graph threads run in the employee's Codex; codex-host seals any
     // thread whose scope does not name one repository without the perimeter flag.
     if (mode === 'smoke' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Graph agent disabled');
@@ -693,6 +693,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       // A recorded test answer is quick; a live Codex gets the time of a run, test runs included (S6-17.3c).
       const reply = await invoke({ method: 'graphAgent', task }, mode === 'live' ? 300_000 : job ? 100_000 : 20_000, undefined, job && {
         workflowId: job.workflowId, runId: job.runId, role: task.role, profileSlot: task.binding?.slot, externalContext: task.context?.some(row => row.source.external !== 'no'),
+        // S7-09: the agent of a browser step gets the browser tools of its run and nothing else.
+        ...(job.area && { area: job.area }),
       });
       signal.throwIfAborted();
       if (reply.type !== 'graphAgent' || redactor.containsSecret(reply.answer.report)) { abort(); throw new Error('Graph agent failed'); }

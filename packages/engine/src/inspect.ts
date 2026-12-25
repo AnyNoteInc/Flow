@@ -12,6 +12,7 @@ const entries = [
   { id: 'verification', label: 'Проверка', type: 'CUSTOM.flowStep', operation: 'verify', editable: false },
   { id: 'communicate', label: 'Связь · Ответ после одобрения', type: 'CUSTOM.flowMessage', operation: 'communicate', editable: true },
   { id: 'wait', label: 'Ожидание ответа', type: 'CUSTOM.flowWait', operation: 'wait', editable: true },
+  { id: 'browser', label: 'Браузер', type: 'CUSTOM.flowBrowser', operation: 'browser', editable: true },
   { id: 'approval', label: 'Одобрение', type: 'CUSTOM.flowApproval', operation: 'approval', editable: false },
   { id: 'worktree', label: 'Рабочая копия Git', type: 'CUSTOM.flowWorktree', operation: 'checkout', editable: false },
   { id: 'webhook', label: 'Входное событие', type: 'n8n-nodes-base.webhook', operation: 'trigger', editable: false },
