@@ -116,18 +116,19 @@ export function processMemories(home: string, db: Storage, account: Account, red
       });
       // A power loss can leave the file committed but the index and receipt
       // unfinished. Reconcile only the exact approved contents.
+      let written: string | undefined;
       if (document.revision === card.fileRevision) {
         if (reconcileOnly || card.target && !targetValid(card)) {
           index.inbox.finish(card.id, false);
           return 'conflict';
         }
         if (!card.target && previous) throw new Error('Different entry');
-        library.change(scope, card.fileRevision, id, entry);
+        written = library.change(scope, card.fileRevision, id, entry);
       } else if (entry ? !previous || !isDeepStrictEqual(JSON.parse(JSON.stringify(previous)), JSON.parse(JSON.stringify(entry))) : !!previous) {
         index.inbox.finish(card.id, false);
         return 'conflict';
       } else library.refresh();
-      index.inbox.finish(card.id, true);
+      index.inbox.finish(card.id, true, written);
       return 'accepted';
     }
     function decide(command: MemoryDecision): MemoryOutcome {
@@ -147,19 +148,21 @@ export function processMemories(home: string, db: Storage, account: Account, red
       if (result === 'edit') return 'pending';
       return apply(index.inbox.get(card.id));
     }
-    function submit(input: MemoryProposal, reason: string, diagnosticRevision?: number): MemoryOutcome {
+    function submit(input: MemoryProposal, reason: string, diagnosticRevision?: number, sourceIdentity?: string): MemoryOutcome {
       const parsed = memoryProposal.parse(input);
       if (!available(parsed) || sensitive(reason)) throw new Error('Недопустимая заметка.');
       const file = snapshot(parsed.scope);
       if (file.entries.some(entry => entry.text === parsed.text)) return 'duplicate';
       if (!index.inbox.hasCapacity()) index.inbox.list().forEach(discardStale);
       const data = { proposal: parsed, reason: memoryText.parse(reason), fileRevision: file.revision };
-      const card = diagnosticRevision === undefined ? index.inbox.propose(data) : index.inbox.diagnostic(data, diagnosticRevision);
+      const card = diagnosticRevision === undefined ? index.inbox.propose(data, sourceIdentity) : index.inbox.diagnostic(data, diagnosticRevision);
       if (!card) return 'duplicate';
       try { return card.status === 'applying' ? apply(card) : 'pending'; }
       finally { changed(); }
     }
-    function propose(input: MemoryProposal, reason: string) { return submit(input, reason); }
+    function propose(input: MemoryProposal, reason: string, sourceIdentity?: string) {
+      return submit(input, reason, undefined, sourceIdentity);
+    }
     // Capture the current user and policy when the user starts the local
     // n8n diagnostic. Never derive a fact from a title, log or agent output.
     function observeDiagnostic(id: string) {

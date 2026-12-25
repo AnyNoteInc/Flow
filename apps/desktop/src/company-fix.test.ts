@@ -145,7 +145,7 @@ it.skipIf(process.platform !== 'darwin' || !existsSync(codex))('runs tests in th
     expect(existsSync(planted)).toBe(false);
     expect(existsSync(join(outside, 'x.txt'))).toBe(false);
   } finally { server.close(); rmSync(outside, { recursive: true, force: true }); }
-});
+}, 40_000); // Allow the sandbox's own 30 s deadline plus teardown, as in repo-commands.test.ts.
 
 it('builds an Inbox card of a reviewed change that names where an approval sends it', () => {
   const { fix } = setup();

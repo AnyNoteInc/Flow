@@ -26,6 +26,7 @@ export function assessComputerUse(input: Input): ComputerUseStatus {
     if (plugin.blocked) return 'blocked';
     if (!plugin.installed) return catalog ? 'missing' : 'catalog';
     if (!plugin.enabled) return 'disabled';
+    if (plugin.serverDisabled) return 'serverDisabled';
     if (!plugin.mcpReady) return 'server';
     if (platform === 'darwin' && (!screenRecording || !accessibility)) return 'permissions';
     return 'ready';
@@ -35,6 +36,6 @@ export function assessComputerUse(input: Input): ComputerUseStatus {
     platform, platformSupported, simulated, reason: result, screenRecording, accessibility,
     canInstall: result === 'server' || (catalog && (result === 'missing' || result === 'disabled')),
     pluginInstalled: !!plugin?.installed, pluginEnabled: !!plugin?.enabled, version: plugin?.version,
-    mcpReady: !!plugin?.mcpReady,
+    mcpReady: !!plugin?.mcpReady && !plugin.serverDisabled,
   };
 }

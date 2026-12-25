@@ -4,10 +4,19 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } from '@modelcontextprotocol/sdk/types.js';
-import { gatewayAnswer, gatewayFrame, mcpEndpoint, type GatewayFrame, type GatewayAnswer, type McpCall } from '@flow/shared';
+import {
+  externalToolName, gatewayAnswer, gatewayFrame, mcpEndpoint, type ExternalReadFailure,
+  type GatewayFrame, type GatewayAnswer, type McpCall,
+} from '@flow/shared';
 
 const limit = 64 * 1024;
 const host = '127.0.0.1';
+const readErrors: Record<ExternalReadFailure, string> = {
+  authorization: 'Сервис отклонил авторизацию. Проверьте данные для входа в сервис.',
+  credentialStore: 'Не удалось получить ключ из хранилища ОС. Проверьте системный запрос доступа для «Потока» и повторите чтение.',
+  quota: 'Квота запросов к сервису исчерпана.',
+  notIndexed: 'Макет ещё не проиндексирован. Синхронизируйте файл через плагин Figma MCP.',
+};
 
 export async function startGateway(denied: () => void, forward?: (frame: GatewayFrame) => Promise<GatewayAnswer>) {
   const token = randomBytes(32).toString('hex');
@@ -77,6 +86,10 @@ export async function startGateway(denied: () => void, forward?: (frame: Gateway
       const reply = await ask({ name: params.name, arguments: params.arguments ?? {} });
       if (reply?.type === 'output') return {
         content: [{ type: 'text', text: JSON.stringify(reply.data) }], structuredContent: reply.data,
+      };
+      if (reply?.type === 'refused' && reply.reason && externalToolName.safeParse(params.name).success &&
+          (reply.reason !== 'notIndexed' || params.name.startsWith('ext_figma__'))) return {
+        isError: true, content: [{ type: 'text', text: readErrors[reply.reason] }],
       };
       if (!reply) denied();
       throw new McpError(ErrorCode.MethodNotFound, 'Tool unavailable');

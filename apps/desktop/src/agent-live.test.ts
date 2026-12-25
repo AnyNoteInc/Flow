@@ -18,6 +18,7 @@ vi.mock('./computer', () => ({ monitorComputer: () => ({ handlers: {}, installin
 const user = '1'.repeat(64);
 let home: string, db: Storage, agent: ReturnType<typeof startAgent>, worker: EventEmitter & { kill(): void; postMessage(request: HostRequest): void };
 let config: ReturnType<typeof createConfigService>, logs: ReturnType<typeof createSessionLogger>;
+let redactor: ReturnType<typeof createRedactor>;
 const commands: HostRequest[] = [], disconnect = vi.fn(), before = process.resourcesPath;
 let session: string;
 const account = (owner = user) => ({ type: 'account', owner, method: 'chatgpt', pending: false, session });
@@ -30,7 +31,7 @@ beforeEach(async () => {
   for (const name of ['codex', 'codex.exe']) writeFileSync(join(home, 'app', 'codex', 'bin', name), '');
   Object.defineProperty(process, 'resourcesPath', { value: join(home, 'app'), configurable: true });
   config = createConfigService(home, vi.fn());
-  const redactor = createRedactor();
+  redactor = createRedactor();
   logs = createSessionLogger(home, { redactor });
   db = await openStorage(home, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
   commands.length = 0;
@@ -71,11 +72,45 @@ it('knows the signed-in employee as the owner, and nobody before sign-in or afte
   expect(agent.owner()).toBeUndefined();
 });
 
-it('keeps the training routes out of the chat outside the test profile', async () => {
+it('keeps routes not offered by the profile out of the live chat', async () => {
   await agent.status();
   const { generation } = chat();
-  for (const kind of ['question', 'design', 'watch'] as const)
+  for (const kind of ['question', 'design', 'watch', 'mcp'] as const)
     await expect(agent.handlers['chat.route']!({ threadId: 'main', generation, route: { kind } })).rejects.toThrow('Unavailable route');
   expect(await agent.personalNotes(generation)).toEqual([]);
   expect(commands.some(command => command.method === 'personalNotes')).toBe(false);
 });
+
+it.skipIf(process.platform !== 'darwin').each(['ok', 'exchange', 'replaced', 'secret', 'session', 'owner', 'thread', 'run', 'cancel', 'unchecked'])(
+  'checks private mail against the active vault and the pending job (%s)', async mode => {
+    await agent.status();
+    const preview = 'Уточнить поставку белых конвертов в четверг.';
+    const permitted = mode === 'ok' || mode === 'exchange';
+    const exchange = mode === 'exchange' || mode === 'replaced';
+    const task = { runId: randomUUID(), threadId: randomUUID(), model: 'default',
+      ...exchange && { exchange: [{ date: '2026-12-20 09:00', sender: 'Вера', subject: 'Поставка',
+        preview: mode === 'replaced' ? 'Проверить бумаги.' : preview }] },
+      since: '2026-12-20T06:00:00Z', until: '2026-12-21T06:00:00Z' };
+    const control = new AbortController();
+    const pending = agent.computerMail(task, control.signal, () => true);
+    const sent = commands.at(-1)!;
+    expect(sent.method).toBe('computerMail');
+    const nonce = randomUUID();
+    // This value has no lexical sign of being a secret and was only added after the request started.
+    if (mode === 'secret') redactor.protect('белых конвертов');
+    if (mode === 'cancel') control.abort();
+    if (mode === 'owner') worker.emit('message', account('2'.repeat(64)));
+    if (mode !== 'unchecked') {
+      worker.emit('message', { id: sent.id, type: 'checkMail', owner: user, nonce,
+        session: mode === 'session' ? randomUUID() : session, runId: mode === 'run' ? randomUUID() : task.runId,
+        threadId: mode === 'thread' ? randomUUID() : task.threadId, rows: [{ id: '1', subject: 'Поставка', preview }] });
+      expect(commands.at(-1)).toMatchObject({ method: 'mailChecked', nonce, id: sent.id, allowed: permitted });
+    }
+    worker.emit('message', { id: sent.id, type: 'computerMail', answer: { complete: false, threadId: randomUUID(),
+      items: [{ date: '2026-12-20 09:00', sender: 'Вера', subject: 'Поставка', summary: 'Сверить срок.' }] } });
+    if (permitted) await expect(pending).resolves.toMatchObject({ complete: false });
+    else await expect(pending).rejects.toThrow();
+    expect(JSON.stringify(commands.filter(c => !exchange || c.method !== 'computerMail'))).not.toContain('конвертов');
+    expect(JSON.stringify(chat())).not.toContain('конвертов');
+    for (const command of commands) if (command.method === 'cancel') worker.emit('message', { id: command.id, type: 'ok' });
+  });

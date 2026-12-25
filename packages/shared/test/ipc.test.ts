@@ -5,6 +5,16 @@ import {
 } from '../src/index.js';
 
 describe('renderer contract', () => {
+  it('binds MCP authentication to the Context7 file revision without accepting a credential or address', () => {
+    const schema = requests['mcp.authenticate'].args;
+    const login = { action: 'signIn', path: 'mcp/context7.toml', revision: 1, generation: 1, digest: 'c'.repeat(64) };
+    expect(schema.safeParse([login]).success).toBe(true);
+    for (const patch of [{ action: 'approve' }, { path: 'mcp/gitlab.toml' }, { bearer: 'example' },
+      { url: 'https://example.invalid' }, { generation: -1 }, { revision: 0 }]) {
+      expect(schema.safeParse([{ ...login, ...patch }]).success).toBe(false);
+    }
+  });
+
   it('derives method types, including nested namespaces, from the wire schemas', () => {
     expectTypeOf<FlowApi['auth']['status']>().toEqualTypeOf<() => Promise<AuthStatus>>();
     expectTypeOf<FlowApi['config']['report']>().toEqualTypeOf<() => Promise<ConfigReport>>();

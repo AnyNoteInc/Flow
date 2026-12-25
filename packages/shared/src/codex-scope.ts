@@ -37,9 +37,32 @@ export const sealedNotice: Record<SealedReason, string> = {
 };
 
 const placeholder = '[код скрыт: репозиторий не покидает периметр]';
+// Hides from a run of backticks to the next equal one, or to the longest shorter one that can close it.
+// Equals the pattern /(`+)(?:(?!\1).)+?\1/g, which takes cubic time on a long run of backticks.
+export function withoutInline(line: string) {
+  const runs = [...line.matchAll(/`+/g)].map(({ index, 0: { length } }) => ({ index, length }));
+  // The longest run after each one.
+  const longest = new Array<number>(runs.length).fill(0);
+  for (let i = runs.length - 2; i >= 0; i--) longest[i] = Math.max(longest[i + 1]!, runs[i + 1]!.length);
+  let out = '', from = 0;
+  for (let i = 0; i < runs.length && longest[i];) {
+    const { index, length } = runs[i]!;
+    const size = Math.min(length, longest[i]!);
+    const open = index + Math.max(0, length - (2 * size - 1));
+    do i++; while (runs[i]!.length < size);
+    const close = runs[i]!;
+    out += line.slice(from, open) + '[код скрыт]';
+    from = close.index + size;
+    // What is left of the closing run can open the next span.
+    close.index = from;
+    close.length -= size;
+    if (!close.length) i++;
+  }
+  return out + line.slice(from);
+}
 // Fenced blocks, unified diffs, source excerpts and inline `code` spans are
 // dropped from a sealed thread's text. A fence left open hides everything after it.
-export function withoutCode(text: string) {
+export function withoutCode(text: string, inline = withoutInline) {
   const out: string[] = [];
   let fence: string | undefined;
   let hunk = false;
@@ -55,10 +78,10 @@ export function withoutCode(text: string) {
     if (/^(?:diff --git |index [0-9a-f]+\.\.|@@ |\+\+\+ |--- (?:a\/|b\/|\/dev\/null))/.test(line)) { hunk = true; hide(); continue; }
     if (hunk && /^(?:[ +\\-]|$)/.test(line)) { hide(); continue; }
     hunk = false;
-    if (/^\s*>?\s*\d+\s*[|│]/.test(line) ||
+    if (/^\s*(?:>\s*)?\d+\s*[|│]/.test(line) ||
         /^(?: {4}|\t)\S/.test(line) && /[;{}]|\breturn\b|\bfunction\b|=>/.test(line)) { hide(); continue; }
     hidden = false;
-    out.push(line.replace(/(`+)(?:(?!\1)[^\n])+?\1/g, '[код скрыт]'));
+    out.push(inline(line));
   }
   return out.join('\n');
 }

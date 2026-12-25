@@ -66,7 +66,8 @@ export function ContextButton({ usage, open, toggle }: { usage?: ContextUsage; o
 }
 
 const abilities: Record<ChatRoute['kind'], string> = {
-  personal: 'Нет, только переписка',
+  personal: 'Переписка. В новой сессии с входом через ChatGPT также чтение через подтверждённые инструменты MCP',
+  mcp: 'Только чтение через подтверждённые инструменты MCP',
   design: 'Процессы «Потока»: просмотр, черновики и проверки. Публикация — через «Входящие»',
   watch: 'Наблюдения «Потока». Изменения — через «Входящие»',
   question: 'Чтение файлов выбранного проекта',

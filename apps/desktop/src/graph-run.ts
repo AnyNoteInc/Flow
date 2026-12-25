@@ -1,7 +1,8 @@
 import { communicationPlan,type CommunicationRuns } from './comm-workflow';
 import type { ReplyWaits } from './reply-wait';
 import type { RunOptions, StepContext } from '@flow/engine';
-import { graphOperation, type Presets, type RoutedEvent, type ServiceConnection, type SourceKind, type RunSummary, type VersionedWorkflow } from '@flow/shared';
+import { dailyMailId, graphOperation, isDailyMail, type Presets, type RoutedEvent, type ServiceConnection, type SourceKind, type RunSummary, type VersionedWorkflow } from '@flow/shared';
+import type { dailyMail } from './daily-mail';
 import type { RoleBindings } from './role-bindings';
 import type { WorkflowCatalog } from './workflow-catalog';
 import { expectedNode, localSummary, type GraphAgent } from './summary';
@@ -15,6 +16,7 @@ export interface CompanyData {
   comment: (run: RunSummary, body: string) => string | undefined;
   /** Where messages may start a process (S6-17.5c). */
   area: MessageAreas;
+  mail?: ReturnType<typeof dailyMail>;
 }
 
 // Keep the precise plan with a started run even when the deployment switches.
@@ -25,22 +27,25 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
   type Summary = Pick<ReturnType<typeof localSummary>, 'apply'> & { result(): { sent: 0 } };
   type Context = { delivery?:ReturnType<typeof communicationPlan>; plan: VersionedWorkflow; summary: Summary };
   const jobs = new Map<string, Context>();
+  function start(plan: VersionedWorkflow, run: RunSummary, message?: string): Context {
+    if (run.workflowId === dailyMailId) {
+      if (!company?.mail || !isDailyMail(plan.graph)) throw new Error('Mail unavailable');
+      return { plan, summary: company.mail.forRun(run) };
+    }
+    const target = bindings?.forGraph(agent, plan.graph) ?? agent;
+    const preset = profiles(run.id);
+    const atStart = bindings && (() => bindings.configuration(plan.graph, preset).presets);
+    const delivery = plan.graph.nodes.some(n=>n.type==='communicate') ? communicationPlan(plan.graph,agent,atStart?.() ?? preset,communication?.redactor,company?.area) : undefined;
+    const step: GraphAgent = (task, signal) =>
+      target(task, signal, { runId: run.id, workflowId: run.workflowId, memory: plan.graph.memory !== false });
+    return { plan,delivery, summary: company
+      ? companySummary({ agent: step, run, recent: company.recent, connection: company.connection, comment: body => company.comment(run, body), ...(preset && { presets: preset }), ...(atStart && { atStart }), ...(message && { message }) })
+      : localSummary(step, message, preset, atStart) };
+  }
   function resolve({ run, request, previous }: StepContext) {
     if (!run.version || !catalog || previous[0]?.kind !== 'dispatch') throw new Error('Missing graph version');
     const message = privateInput(run);
-    let job = jobs.get(run.id);
-    if (!job) {
-      const plan = catalog.version(run.workflowId, run.version.revision);
-      const target = bindings?.forGraph(agent, plan.graph) ?? agent;
-      const preset = profiles(run.id);
-      const atStart = bindings && (() => bindings.configuration(plan.graph, preset).presets);
-      const delivery = plan.graph.nodes.some(n=>n.type==='communicate') ? communicationPlan(plan.graph,agent,atStart?.() ?? preset,communication?.redactor,company?.area) : undefined;
-      const step: GraphAgent = (task, signal) =>
-        target(task, signal, { runId: run.id, workflowId: run.workflowId, memory: plan.graph.memory !== false });
-      job = { plan,delivery, summary: company
-        ? companySummary({ agent: step, run, recent: company.recent, connection: company.connection, comment: body => company.comment(run, body), ...(preset && { presets: preset }), ...(atStart && { atStart }), ...(message && { message }) })
-        : localSummary(step, message, preset, atStart) };
-    }
+    const job = jobs.get(run.id) ?? start(catalog.version(run.workflowId, run.version.revision), run, message);
     if (!jobs.has(run.id) && previous.length !== 1) throw new Error('Lost graph context');
     const node = expectedNode(job.plan, run.version, previous.length - 1, request);
     if ((node.type === 'collect' || node.type === 'wait') && !available(node.parameters.source)) throw new Error('Access revoked');

@@ -22,6 +22,7 @@ it.each<[Partial<Input>, ComputerUseStatus['reason'], boolean]>([
   [{ plugin: { ...plugin, enabled: false } }, 'disabled', true],
   [{ plugin: { ...plugin, blocked: true } }, 'blocked', false],
   [{ plugin: { ...plugin, mcpReady: false } }, 'server', true],
+  [{ plugin: { ...plugin, mcpReady: false, serverDisabled: true } }, 'serverDisabled', false],
   [{ accessibility: false }, 'permissions', false],
   [{ screenRecording: false }, 'permissions', false],
 ])('assesses platform, account, plugin and OS independently (%#)', (patch, reason, canInstall) => {

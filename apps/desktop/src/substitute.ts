@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
-  workflowDocument, type ProcessEvent, type RoutedEvent, type ServiceConnection, type SourceKind, type WorkflowDocument, type WorkflowValidation,
+  isDailyMail, workflowDocument, type ProcessEvent, type RoutedEvent, type ServiceConnection, type SourceKind, type WorkflowDocument, type WorkflowValidation,
 } from '@flow/shared';
 import type { MessageAreas } from './message-routing';
 import { companyWait } from './reply-wait';
@@ -15,6 +15,14 @@ import { firstDate } from './schedules';
  */
 export const substituteVersion = 'company-substitute-1';
 export const substituteFixture = createHash('sha256').update(JSON.stringify({ substitute: substituteVersion })).digest('hex');
+
+// A draft may never request a real computer turn, even in a live profile.
+export const dailyMailPreview = {
+  events: 1, sent: 0,
+  summary: 'Учебная сводка по вымышленному письму. 15 мая · Анна · План встречи. Согласовать повестку до 16 мая. ' +
+    'Проверили схему без обращения к почте, экрану и Codex. Память не менялась.',
+} as const;
+export const dailyMailFixture = createHash('sha256').update(JSON.stringify(dailyMailPreview)).digest('hex');
 
 const kinds: Record<SourceKind, { type: string; state: string; level?: ProcessEvent['level'] }> = {
   sentry: { type: 'issue.created', state: 'unresolved', level: 'error' },
@@ -54,6 +62,7 @@ export function substituteValidation(connection: (name: string) => ServiceConnec
     if (!parsed.success) return { ok: false, reason: 'forbidden' };
     const { nodes, trigger } = parsed.data;
     try { firstDate(trigger); } catch { return { ok: false, reason: 'forbidden' }; }
+    if (isDailyMail(parsed.data)) return { ok: true, fixture: dailyMailFixture };
     if (trigger.kind === 'message') {
       const outgoing = nodes.find(node => node.type === 'communicate');
       if (!outgoing || !area?.(trigger)) return { ok: false, reason: 'missingFixture' };

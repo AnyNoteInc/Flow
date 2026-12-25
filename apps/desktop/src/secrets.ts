@@ -22,53 +22,65 @@ export class SecretError extends Error {
 }
 
 export function createVault({ encryption, entry, redactor, platform = process.platform }: Options) {
-  // Serialize read/rotate/write operations so rotating a key cannot undo a concurrent edit.
-  let previous: Promise<unknown> = Promise.resolve();
+  // A read may rotate its ciphertext, so writes to the same entry must wait.
+  // An OS prompt for one MCP entry must not stall unrelated credentials.
+  const pending = new Map<string, Promise<void>>();
 
-  function operation<T>(name: string, action: (credential: Credential) => Promise<T>): Promise<T> {
+  function operation<T>(name: string, action: (credential: Credential) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    // MCP slots have canonical ASCII names. Preserve the existing ordering
+    // for other credentials, including platform-specific aliases.
+    const queue = /^live-mcp\.[0-9a-f]{64}$/i.test(name) ? name.toLowerCase() : 'default';
+    const previous = pending.get(queue) ?? Promise.resolve();
     const result = previous.then(async () => {
+      signal?.throwIfAborted();
       if (!secretName.safeParse(name).success) throw new SecretError('invalid');
       if (!await encryption.isAsyncEncryptionAvailable()) throw new SecretError('unavailable');
       if (platform === 'linux' && ['basic_text', 'unknown'].includes(encryption.getSelectedStorageBackend())) {
         throw new SecretError('unavailable');
       }
+      signal?.throwIfAborted();
       return action(entry(name));
     }).catch(error => {
       // The platform error can include service names or input. Never forward it.
       if (error instanceof SecretError) throw error;
       throw new SecretError('unavailable');
     });
-    previous = result.then(() => undefined, () => undefined);
+    const finish = () => { if (pending.get(queue) === tail) pending.delete(queue); };
+    const tail: Promise<void> = result.then(finish, finish);
+    pending.set(queue, tail);
     return result;
   }
 
-  async function write(credential: Credential, value: string) {
+  async function write(credential: Credential, value: string, signal?: AbortSignal) {
     if (!value.length) throw new SecretError('invalid');
     redactor.protect(value);
     const cipher = await encryption.encryptStringAsync(value);
     try {
+      signal?.throwIfAborted();
       if (!cipher.length) throw new SecretError('unavailable');
       await credential.setSecret(cipher);
     } finally { cipher.fill(0); }
   }
 
-  async function read(credential: Credential) {
+  async function read(credential: Credential, signal?: AbortSignal) {
     const raw = await credential.getSecret();
     if (!raw) throw new SecretError('missing');
     const cipher = Buffer.from(raw);
     raw.fill(0);
     try {
+      signal?.throwIfAborted();
       const { result, shouldReEncrypt } = await encryption.decryptStringAsync(cipher);
+      signal?.throwIfAborted();
       if (!result) throw new SecretError('unavailable');
       redactor.protect(result);
-      if (shouldReEncrypt) await write(credential, result);
+      if (shouldReEncrypt) await write(credential, result, signal);
       return result;
     } finally { cipher.fill(0); }
   }
 
   // Validate the entire request before accessing any credential. Snapshot the input
   // first so it cannot change while waiting for the operating system.
-  async function resolve(input: unknown, allowed: ReadonlySet<string>): Promise<unknown> {
+  async function resolve(input: unknown, allowed: ReadonlySet<string>, signal?: AbortSignal): Promise<unknown> {
     const lookups = new Map<string, string>();
     const unsafeFields = new Set(['command', 'args', 'url', 'enabled_tools', 'disabled_tools', 'agents', 'ask']);
     function visit(value: unknown, unsafe = false): unknown {
@@ -89,7 +101,9 @@ export function createVault({ encryption, entry, redactor, platform = process.pl
       return value;
     }
     const snapshot = visit(input);
-    for (const name of lookups.keys()) lookups.set(name, await operation(name, read));
+    for (const name of lookups.keys()) {
+      lookups.set(name, await operation(name, credential => read(credential, signal), signal));
+    }
     return visit(snapshot);
   }
 
@@ -98,7 +112,9 @@ export function createVault({ encryption, entry, redactor, platform = process.pl
       await operation(name, credential => write(credential, value));
       return '${secret:' + name + '}';
     },
-    drain: () => previous,
+    async drain() {
+      while (pending.size) await Promise.all(pending.values());
+    },
     remove: (name: string) => operation(name, credential => credential.deleteCredential()),
     resolve,
   };
