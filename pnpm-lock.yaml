@@ -369,8 +369,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/watch
       croner:
-        specifier: 9.1.0
-        version: 9.1.0
+        specifier: 11.2.0
+        version: 11.2.0
     devDependencies:
       '@electron/asar':
         specifier: 4.3.4
@@ -543,8 +543,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/shared
       croner:
-        specifier: 9.1.0
-        version: 9.1.0
+        specifier: 11.2.0
+        version: 11.2.0
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -2402,8 +2402,8 @@ packages:
   crelt@1.0.7:
     resolution: {integrity: sha512-aK6BbWfhf4U/wCcLHKPJl/xa6VkVstRaPywWtMKGwuOLc/wZTyQYuoxgvZnNsBvv7Kg3YTBQYYBCggcviQczuA==}
 
-  croner@9.1.0:
-    resolution: {integrity: sha512-p9nwwR4qyT5W996vBZhdvBCnMhicY5ytZkR4D1Xj0wuTDEiMnjwR57Q3RXYY/s0EpX6Ay3vgIcfaR+ewGHsi+g==}
+  croner@11.2.0:
+    resolution: {integrity: sha512-+Aq6/3KuXdJLKVS7sjykUMyqgfIOogCJwcaqhB/6QU/toTrOnEWNhr5EPblhms5Wx+rlOr63N9m7al6lQR0NrQ==}
     engines: {node: '>=18.0'}
 
   cross-dirname@0.1.0:
@@ -5511,7 +5511,7 @@ snapshots:
 
   crelt@1.0.7: {}
 
-  croner@9.1.0: {}
+  croner@11.2.0: {}
 
   cross-dirname@0.1.0:
     optional: true

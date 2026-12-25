@@ -22,7 +22,7 @@
     "@flow/engine": "workspace:*",
     "@flow/logging": "workspace:*",
     "@flow/shared": "workspace:*",
-    "croner": "9.1.0",
+    "croner": "11.2.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
