@@ -13,7 +13,8 @@ export function toolRules(db: Storage, tools: ToolCatalog, role: ToolRole, name:
   const selection = db.permissions.policy(role, name) ?? defaultPolicy(name);
   const subject = {
     role, runId: role === 'chat' || role === 'assistant' ? undefined : 'scope',
-    area: role === 'chat' && name.startsWith('watch_') ? 'watch' as const : undefined,
+    // The chat gets the browser only in a session with the browser switched on (S7-08).
+    area: role === 'chat' && name.startsWith('watch_') ? 'watch' as const : role === 'chat' && name.startsWith('browser_') ? 'browser' as const : undefined,
   };
   const resolve = (policy: typeof selection) => {
     const actual = effectivePolicy(subject, name, policy);

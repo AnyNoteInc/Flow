@@ -488,6 +488,15 @@
         { "name": "workflow_run", "arguments": { "id": "$workflow", "version": "$version",
           "input": { "title": "Разовая сводка для billing-api" } } }
       ]
-    }
+    },
+    {"input": "Заполни учебную форму во встроенном браузере", "answer": "Этот сайт мне ещё не разрешён. Разрешите его во «Входящих», и я продолжу.", "calls": [{"name": "browser_read", "arguments": {"tabId": "$tab"}}]},
+    {"input": "Сайт разрешён, заполни форму", "answer": "Заполнил имя. Пароль агенту недоступен, его вводите сами. Отправку формы подтвердите во «Входящих».", "calls": [{"name": "browser_read", "arguments": {"tabId": "$tab"}}, {"name": "browser_type", "arguments": {"tabId": "$tab", "ref": "$ref:Имя", "text": "Анна"}}, {"name": "browser_type", "arguments": {"tabId": "$tab", "ref": "$ref:Пароль", "text": "угадал"}}, {"name": "browser_click", "arguments": {"tabId": "$tab", "ref": "$ref:Отправить"}}, {"name": "browser_submit", "arguments": {"tabId": "$tab", "ref": "$ref:Отправить"}}]},
+    {"input": "Отправь форму ещё раз", "answer": "Подтвердите отправку во «Входящих».", "calls": [{"name": "browser_read", "arguments": {"tabId": "$tab"}}, {"name": "browser_submit", "arguments": {"tabId": "$tab", "ref": "$ref:Отправить"}}]},
+    {"input": "Открой https://example.test/", "answer": "Сайт example.test мне не разрешён. Разрешите его во «Входящих», если он нужен.", "calls": [{"name": "browser_open", "arguments": {"url": "https://example.test/"}}]},
+    {"input": "Перейди по ссылке «Пример»", "answer": "Ссылка ведёт на сайт, который мне не разрешён, поэтому страница не открылась.", "calls": [{"name": "browser_read", "arguments": {"tabId": "$tab"}}, {"name": "browser_click", "arguments": {"tabId": "$tab", "ref": "$ref:Пример"}}]},
+    {"input": "Войди на учебный сайт", "answer": "Войдите, пожалуйста, во вкладке и нажмите «Готово, продолжить».", "calls": [{"name": "browser_signin", "arguments": {"tabId": "$tab"}}]},
+    {"input": "Я выполнил вход. Продолжай.", "answer": "Вижу кабинет, продолжаю.", "calls": [{"name": "browser_read", "arguments": {"tabId": "$tab"}}]},
+    {"input": "Войди служебной учётной записью", "answer": "Вошёл служебной учётной записью.", "calls": [{"name": "browser_login", "arguments": {"tabId": "$tab"}}]},
+    {"input": "Сделай снимок страницы", "answer": "Снимок готов: на странице кабинет.", "calls": [{"name": "browser_screenshot", "arguments": {"tabId": "$tab"}}]}
   ]
 }

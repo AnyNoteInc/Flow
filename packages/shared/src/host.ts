@@ -93,7 +93,7 @@ export const computerCheckTask = z.strictObject({
 export type ComputerCheckTask = z.infer<typeof computerCheckTask>;
 export const computerCheckAnswer = z.strictObject({ threadId: z.uuid(), passed: z.boolean(), report: z.string().min(1).max(240) });
 export type ComputerCheckAnswer = z.infer<typeof computerCheckAnswer>;
-export const chatPurpose = z.enum(['design', 'watch', 'assistant']);
+export const chatPurpose = z.enum(['design', 'watch', 'assistant', 'browser']);
 /**
  * S7-06: a terminal of the person, started by a separate app-server with the user's rights. The core picks the folder,
  * the shell and its environment; the host only passes them on. Its output goes back to the core, not to a thread.

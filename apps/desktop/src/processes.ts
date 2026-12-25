@@ -1,3 +1,4 @@
+import type { ToolCatalog } from '@flow/mcp';
 import { localDispatch } from '@flow/integrations';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
 import { withTrigger, commChannel, companyArea, deploymentView, pollableConnection, sourceKind, type ChannelConnection, type ServiceConnection, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
@@ -72,7 +73,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   acceptedDraft: (thread: string, target: WorkflowTestTarget) => void,
   account: WatchAccount & CommSession & { computerCheck?: (task: ComputerCheckTask, signal: AbortSignal) => Promise<ComputerCheckAnswer> }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
   teamOptions?: { vault: Pick<Vault, 'put' | 'resolve' | 'remove'>; version: string; deviceName: string },
-  company?: CompanySources, channels?: ChannelProcesses, observability?: ObservabilitySource) {
+  company?: CompanySources, channels?: ChannelProcesses, observability?: ObservabilitySource,
+  /** S7-08: the built-in browser's tools, so that the access settings show them with the rest. */
+  browser?: ToolCatalog) {
   const replay = db.runs.mode === 'replay';
   // S6-17.3a: outside the test profile, events come from the company connectors process.
   const live = replay ? undefined : company;
@@ -491,7 +494,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const tools = catalog && tests && inspect && commands ?
     { ...memoryTools(home, db, memories), ...watches?.tools,
       // S6-17.6: Grafana, Elasticsearch and Jaeger of the saved connections.
-      ...(live && observability && observabilityTools(observability)), ...workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }),
+      ...(live && observability && observabilityTools(observability)), ...workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }), ...browser,
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && (replay ? !!sentry : builtin) && template.summary().state === 'active' }) } : {};
   function accessUpdated(sourcesChanged: boolean) {

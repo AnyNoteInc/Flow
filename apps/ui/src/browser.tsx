@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { Button, Field } from '@flow/design-system'
-import type { BrowserLogin, BrowserNotice, BrowserRefusal, BrowserState, BrowserTab } from '@flow/shared'
+import type { BrowserAccount, BrowserLogin, BrowserNotice, BrowserRefusal, BrowserSiteRule, BrowserState, BrowserTab, ChatState } from '@flow/shared'
 import { Add, ArrowBack, ArrowForward, RefreshCw, Trash2, X } from './icons'
 
 // S7-07: the browser built into the window. The page itself is drawn by the core on top of this panel,
@@ -14,6 +14,7 @@ const notices: Record<BrowserNotice, string> = {
   crashed: 'Страница перестала отвечать. Обновите её.',
   full: 'Сайт открыл новое окно, но все восемь вкладок заняты.',
   popups: 'Сайт открыл новое окно, но у страницы уже три открытые ею вкладки. Закройте одну из них.',
+  site: 'Вкладку ведёт агент, а этот сайт ему не разрешён. Чтобы перейти самому, введите адрес в строке.',
 }
 const refusals: Record<BrowserRefusal, string> = {
   address: 'Введите адрес сайта, например example.com.',
@@ -29,6 +30,9 @@ export function tabLabel(tab: BrowserTab) {
 export function noticeText(tab: BrowserTab) {
   return tab.notice === 'failed' ? notices.failed + (tab.detail ? ': ' + tab.detail + '.' : '.') : tab.notice ? notices[tab.notice] : ''
 }
+
+/** What the person says when they signed in where the agent asked. */
+export const signedIn = 'Я выполнил вход. Продолжай.'
 
 /** This load of the interface. After a reload the core ignores what the previous one still asks. */
 const page = crypto.randomUUID()
@@ -91,12 +95,13 @@ function usePlacement(host: RefObject<HTMLDivElement | null>, shown: boolean) {
   return hidden
 }
 
-export function BrowserPanel() {
+export function BrowserPanel({ chat }: { chat?: ChatState }) {
   const [state, setState] = useState<BrowserState>()
   const [address, setAddress] = useState('')
   const [editing, setEditing] = useState(false)
   const [refused, setRefused] = useState<BrowserRefusal | null>(null)
   const [failed, setFailed] = useState(false)
+  const [resuming, setResuming] = useState(false)
   const host = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLInputElement>(null)
   /** The address goes to a new tab rather than the open one. */
@@ -128,6 +133,17 @@ export function BrowserPanel() {
   function act(action: 'back' | 'forward' | 'reload' | 'stop') {
     if (tab) void window.flow?.browser.go({ id: tab.id, action }).catch(() => setFailed(true))
   }
+  /** The person signed in where the agent asked: the agent goes on in the chat, with a message of the person's own. */
+  async function resume(item: BrowserTab) {
+    const api = window.flow
+    if (!api || resuming) return
+    setResuming(true)
+    try {
+      await api.browser.resume({ id: item.id })
+      if (chat && !chat.busy) await api.chat.send({ threadId: chat.threadId, generation: chat.generation, requestId: crypto.randomUUID(),
+        text: signedIn })
+    } catch { setFailed(true) } finally { setResuming(false) }
+  }
   function newTab() {
     setRefused(null)
     setEditing(true)
@@ -136,13 +152,28 @@ export function BrowserPanel() {
     field.current?.focus()
   }
 
+  const [switching, setSwitching] = useState(false)
+  async function allow(enabled: boolean) {
+    const api = window.flow
+    if (!api || !chat || switching) return
+    setSwitching(true)
+    try { await api.chat.browser({ threadId: chat.threadId, generation: chat.generation, enabled }) } catch { setFailed(true) }
+    finally { setSwitching(false) }
+  }
   const count = state?.tabs.length ?? 0
   return <div className="browser">
+    {chat?.route?.kind === 'personal' && <label className="browser-allow">
+      <input className="flow-switch" type="checkbox" role="switch" aria-label="Агент работает в браузере" checked={!!chat.browser}
+        disabled={switching || chat.busy} onChange={event => void allow(event.target.checked)} />
+      <span>Агент работает в браузере<small>{chat.browser ? 'Сообщения этой сессии не запоминаются: страницы сайтов — внешний источник.' :
+        'Включите, чтобы агент читал страницы разрешённых сайтов и заполнял поля.'}</small></span>
+    </label>}
     {count > 0 && <div className="terminal-bar browser-tabs">
       <div className="terminal-tabs" role="list" aria-label="Вкладки браузера">
         {state!.tabs.map(item => <span key={item.id} role="listitem" data-active={item.id === state!.active || undefined}>
           <button type="button" aria-pressed={item.id === state!.active} title={item.url}
-            onClick={() => void window.flow?.browser.select({ id: item.id }).catch(() => setFailed(true))}>{tabLabel(item)}</button>
+            onClick={() => void window.flow?.browser.select({ id: item.id }).catch(() => setFailed(true))}>{tabLabel(item)}
+            {item.agent && <small className="browser-agent" title="Вкладку ведёт агент">агент</small>}</button>
           <Button variant="icon" aria-label={'Закрыть вкладку «' + tabLabel(item) + '»'} title="Закрыть вкладку"
             onClick={() => void window.flow?.browser.close({ id: item.id }).catch(() => setFailed(true))}><X size={16} /></Button>
         </span>)}
@@ -171,6 +202,10 @@ export function BrowserPanel() {
     {refused && <p role="alert">{refusals[refused]}</p>}
     {failed && <p role="alert">Браузер не ответил. Попробуйте ещё раз.</p>}
     {tab?.notice && <p role="status" className="browser-notice">{noticeText(tab)}</p>}
+    {tab?.waiting === 'signin' && <div className="browser-waiting" role="status">
+      <p>Агент ждёт, пока вы войдёте на сайт в этой вкладке. Пароль агент не видит.</p>
+      <Button variant="primary" disabled={resuming} onClick={() => void resume(tab)}>Готово, продолжить</Button>
+    </div>}
     {tab ? <div className="browser-page" ref={host} aria-label={'Страница «' + tabLabel(tab) + '»'} role="region">
       {hidden && <p>Страница скрыта, пока поверх неё открыто окно или список.</p>}
     </div> : state && <p className="changes-empty">Откройте сайт: адрес по https: или адрес на этом компьютере, который вы вводите сами.
@@ -211,5 +246,78 @@ export function BrowserLogins() {
       </li>)}
     </ul>}
     {list && <Button variant="text" disabled={busy} onClick={() => void forget(null)}>Очистить профиль браузера</Button>}
+  </section>
+}
+
+/** The sites the person allowed or forbade the agent (S7-08). */
+export function BrowserSites() {
+  const [list, setList] = useState<BrowserSiteRule[]>()
+  const [failed, setFailed] = useState(false)
+  const [site, setSite] = useState('')
+  async function load() {
+    try { setList(await window.flow!.browser.sites()); setFailed(false) } catch { setFailed(true) }
+  }
+  useEffect(() => { void load() }, [])
+  async function change(key: string, policy: 'allow' | 'deny' | null) {
+    try { await window.flow!.browser.setSite({ site: key, policy }); setSite('') } catch { setFailed(true) }
+    await load()
+  }
+  return <section className="browser-logins" aria-label="Сайты агента">
+    <h3>Сайты, где действует агент</h3>
+    <p className="changes-empty">Агент читает и заполняет страницы только разрешённых сайтов. О новом сайте он спрашивает во «Входящих». Отправка формы всегда ждёт вашего решения.</p>
+    {failed && <p role="alert">Не удалось сохранить. Сайт — имя по https, например mail.example.com, или адрес этого компьютера с портом, например http://127.0.0.1:8080.</p>}
+    {list && !list.length && <p className="changes-empty">Разрешённых сайтов нет.</p>}
+    {list && list.length > 0 && <ul>
+      {list.map(item => <li key={item.site}>
+        <span>{item.site}<small>{item.policy === 'allow' ? 'разрешён' : 'запрещён'}</small></span>
+        <Button variant="text" onClick={() => void change(item.site, item.policy === 'allow' ? 'deny' : 'allow')}>{item.policy === 'allow' ? 'Запретить' : 'Разрешить'}</Button>
+        <Button variant="icon" aria-label={'Убрать правило для ' + item.site} title="Убрать правило" onClick={() => void change(item.site, null)}><Trash2 size={20} /></Button>
+      </li>)}
+    </ul>}
+    <form className="browser-site-form" onSubmit={event => { event.preventDefault(); if (site.trim()) void change(site.trim().toLowerCase(), 'allow') }}>
+      <Field aria-label="Сайт для агента" placeholder="mail.example.com" value={site} onChange={event => setSite(event.target.value)} spellCheck={false} autoComplete="off" maxLength={253} />
+      <Button variant="text" type="submit" disabled={!site.trim()}>Разрешить сайт</Button>
+    </form>
+  </section>
+}
+
+/** Service accounts the core signs in with for the agent; the password goes to the keychain (S7-08). */
+export function BrowserAccounts() {
+  const [list, setList] = useState<BrowserAccount[]>()
+  const [failed, setFailed] = useState(false)
+  const [draft, setDraft] = useState({ site: '', username: '', password: '' })
+  async function load() {
+    try { setList(await window.flow!.browser.accounts()); setFailed(false) } catch { setFailed(true) }
+  }
+  useEffect(() => { void load() }, [])
+  async function save() {
+    const { site, username, password } = draft
+    try {
+      await window.flow!.browser.setAccount({ site: site.trim().toLowerCase(), account: { username: username.trim(), password } })
+      setDraft({ site: '', username: '', password: '' })
+    } catch { setFailed(true) }
+    await load()
+  }
+  async function remove(site: string) {
+    try { await window.flow!.browser.setAccount({ site, account: null }) } catch { setFailed(true) }
+    await load()
+  }
+  return <section className="browser-logins" aria-label="Служебные учётные записи">
+    <h3>Служебные учётные записи</h3>
+    <p className="changes-empty">С ними агент входит на разрешённый сайт сам. Пароль хранится в связке ключей системы, агент его не видит.</p>
+    {failed && <p role="alert">Не удалось сохранить учётную запись.</p>}
+    {list && !list.length && <p className="changes-empty">Служебных учётных записей нет.</p>}
+    {list && list.length > 0 && <ul>
+      {list.map(item => <li key={item.site}>
+        <span>{item.site}<small>{item.username}</small></span>
+        <Button variant="icon" aria-label={'Удалить учётную запись для ' + item.site} title="Удалить учётную запись" onClick={() => void remove(item.site)}><Trash2 size={20} /></Button>
+      </li>)}
+    </ul>}
+    <form className="browser-site-form" onSubmit={event => { event.preventDefault(); void save() }}>
+      <Field aria-label="Сайт учётной записи" placeholder="mail.example.com" value={draft.site} onChange={event => setDraft({ ...draft, site: event.target.value })} spellCheck={false} autoComplete="off" maxLength={253} />
+      <Field aria-label="Имя для входа" placeholder="Имя для входа" value={draft.username} onChange={event => setDraft({ ...draft, username: event.target.value })} spellCheck={false} autoComplete="off" maxLength={200} />
+      <Field aria-label="Пароль" type="password" placeholder="Пароль" value={draft.password} onChange={event => setDraft({ ...draft, password: event.target.value })} autoComplete="new-password" maxLength={1000} />
+      <Button variant="text" type="submit" disabled={!draft.site.trim() || !draft.username.trim() || !draft.password}>Сохранить</Button>
+    </form>
   </section>
 }

@@ -6,6 +6,7 @@ import {
   browserSite, maxBrowserLogins, maxBrowserTabs, type BrowserAction, type BrowserBounds, type BrowserPlace, type BrowserLogin, type BrowserNotice,
   type BrowserRefusal, type BrowserState, type BrowserTab,
 } from '@flow/shared';
+import { pageScript, pageWorld } from './browser-page';
 import {
   cookieSite, externalScheme, frameAllowed, localOrigin, navigationAllowed, originOf, plainUserAgent, readAddress, requestAllowed, type Asker,
 } from './browser-policy';
@@ -22,6 +23,10 @@ type Tab = {
   opener?: string;
   /** Where the current navigation of each frame started, by frame tree node: a redirect is judged against it. */
   starts: Map<number, string>;
+  /** S7-08: the agent acted here last. The page then goes only to sites the person allowed. */
+  agent?: true;
+  /** The agent stopped and waits for the person to sign in in this tab. */
+  waiting?: 'signin';
 };
 /** A page may keep this many of the tabs it opened. */
 const maxPopups = 3;
@@ -60,6 +65,9 @@ export function createBrowser(options: BrowserOptions) {
   let profile: Promise<Session> | undefined;
   let closed = false;
   let pending: NodeJS.Timeout | undefined;
+  /** Whether the agent may take a page to this address; the browser tools set it (S7-08). */
+  let siteGuard: (url: string) => boolean = () => false;
+  const strayed = (tab: Tab, url: string) => !!tab.agent && !siteGuard(url);
 
   // A persistent partition: Electron 45 keeps the cookies of a session from `session.fromPath` in memory only.
   // It lives in the folder Electron keeps its sessions in, `state/electron` of the Flow folder.
@@ -125,6 +133,7 @@ export function createBrowser(options: BrowserOptions) {
       id: tab.id, url: contents.getURL().slice(0, 8192), title: contents.getTitle().slice(0, 300), loading: contents.isLoading(),
       back: contents.navigationHistory.canGoBack(), forward: contents.navigationHistory.canGoForward(),
       ...(tab.notice && { notice: tab.notice }), ...(tab.detail && { detail: tab.detail }),
+      ...(tab.agent && { agent: true as const }), ...(tab.waiting && { waiting: tab.waiting }),
     };
   }
   function state(): BrowserState {
@@ -141,7 +150,7 @@ export function createBrowser(options: BrowserOptions) {
   function notice(contents: WebContents | null | undefined, kind: BrowserNotice, address = '') {
     const tab = contents && byContents.get(contents.id);
     // A page that keeps trying writes one line in ten seconds, not one a try.
-    const event = kind === 'full' || kind === 'popups' ? 'blocked' : kind;
+    const event = kind === 'full' || kind === 'popups' || kind === 'site' ? 'blocked' : kind;
     const now = Date.now();
     if (event !== 'failed' && now - (logged.get(event) ?? -quiet) >= quiet) {
       logged.set(event, now);
@@ -208,6 +217,7 @@ export function createBrowser(options: BrowserOptions) {
       const target = localOrigin(url);
       const opened = target && tab.opened.has(target) && initiator === target ? new Set([target]) : new Set<string>();
       if (url === 'about:blank' || !navigationAllowed(url, asker(opened, initiator))) notice(contents, externalScheme(url) ? 'external' : 'blocked', url);
+      else if (strayed(tab, url)) notice(contents, 'site');
       else if (tabs.length >= maxBrowserTabs) notice(contents, 'full');
       else if (tabs.filter(item => item.opener === tab.id).length >= maxPopups) notice(contents, 'popups');
       else void open(url, opened, tab.id);
@@ -215,18 +225,24 @@ export function createBrowser(options: BrowserOptions) {
     });
     contents.on('will-frame-navigate', event => {
       const allowed = (event.isMainFrame ? navigationAllowed : frameAllowed)(event.url, asker(tab.opened, event.initiator?.origin ?? 'null'));
-      if (allowed) return;
+      if (allowed && !(event.isMainFrame && strayed(tab, event.url))) return;
       event.preventDefault();
-      if (event.isMainFrame) notice(contents, externalScheme(event.url) ? 'external' : 'blocked', event.url);
+      if (event.isMainFrame) notice(contents, !allowed && externalScheme(event.url) ? 'external' : allowed ? 'site' : 'blocked', event.url);
     });
     // A redirect is judged against where the frame's navigation started. The request filter judges it too, but a
     // service worker of the target could answer the redirected step without a request the filter sees.
     contents.on('will-redirect', event => {
       const node = event.frame?.frameTreeNodeId;
       const first = (node !== undefined && tab.starts.get(node)) || 'null:';
-      if ((event.isMainFrame ? navigationAllowed : frameAllowed)(event.url, asker(tab.opened, event.initiator === null ? 'null' : event.initiator?.origin, first))) return;
+      const allowed = (event.isMainFrame ? navigationAllowed : frameAllowed)(event.url, asker(tab.opened, event.initiator === null ? 'null' : event.initiator?.origin, first));
+      if (allowed && !(event.isMainFrame && strayed(tab, event.url))) return;
       event.preventDefault();
-      if (event.isMainFrame) notice(contents, 'blocked');
+      if (event.isMainFrame) notice(contents, allowed ? 'site' : 'blocked');
+    });
+    // S7-08: the core's page script watches the fields from the start, so a password turned into text before the agent
+    // first looks is still known as one.
+    contents.on('dom-ready', () => {
+      contents.executeJavaScriptInIsolatedWorld(pageWorld, [{ code: pageScript({ op: 'watch' }) }]).catch(() => undefined);
     });
     contents.on('will-attach-webview', event => event.preventDefault());
     contents.on('will-prevent-unload', event => event.preventDefault());
@@ -243,9 +259,22 @@ export function createBrowser(options: BrowserOptions) {
         tab.starts.set(node, details.url);
       }
       if (!details.isMainFrame) return;
+      // Going back or forward in history passes no will-frame-navigate: the agent's tab is stopped here instead.
+      // Stopping inside the start of a navigation brings Electron down: it is stopped right after.
+      if (strayed(tab, details.url)) {
+        setImmediate(() => { if (!contents.isDestroyed() && contents.isLoading()) contents.stop(); });
+        notice(contents, 'site');
+        return;
+      }
       tab.notice = undefined;
       tab.detail = undefined;
       changed();
+    });
+    // A page from the back-forward cache can arrive without a start the guard saw: the agent then loses the tab.
+    contents.on('did-navigate', (_event, url) => {
+      if (!strayed(tab, url)) return;
+      tab.agent = undefined;
+      notice(contents, 'site');
     });
     contents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
       if (!isMainFrame || code === -3) return;
@@ -260,10 +289,10 @@ export function createBrowser(options: BrowserOptions) {
     contents.once('destroyed', () => forget(tab));
   }
 
-  async function open(url?: string, opened: Set<string> = new Set(), opener?: string): Promise<BrowserRefusal | null> {
+  async function open(url?: string, opened: Set<string> = new Set(), opener?: string, agent = false): Promise<{ refused: BrowserRefusal } | { id: string }> {
     if (closed) throw new Error('Closed');
     const profile = await ready();
-    if (tabs.length >= maxBrowserTabs) return 'full';
+    if (tabs.length >= maxBrowserTabs) return { refused: 'full' };
     const view = new WebContentsView({
       webPreferences: {
         session: profile, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
@@ -274,7 +303,9 @@ export function createBrowser(options: BrowserOptions) {
     });
     view.setBackgroundColor('#FFFFFF');
     view.webContents.setWebRTCIPHandlingPolicy('default_public_interface_only');
-    const tab: Tab = { id: randomUUID(), view, opened, starts: new Map(), ...(opener && { opener }) };
+    // A window the page of an agent's tab opens is the agent's too: its sites stay as limited.
+    const driven = agent || !!tabs.find(item => item.id === opener)?.agent;
+    const tab: Tab = { id: randomUUID(), view, opened, starts: new Map(), ...(opener && { opener }), ...(driven && { agent: true as const }) };
     tabs.push(tab);
     // A tab opened while the window is closed is as silent as the others.
     if (!options.window()) view.webContents.setAudioMuted(true);
@@ -283,7 +314,7 @@ export function createBrowser(options: BrowserOptions) {
     arrange();
     changed();
     if (url) view.webContents.loadURL(url).catch(() => { /* did-fail-load tells the tab why. */ });
-    return null;
+    return { id: tab.id };
   }
 
   /** What the person typed. Only this, never a page or an agent, lets a tab reach an origin on this computer. */
@@ -339,8 +370,52 @@ export function createBrowser(options: BrowserOptions) {
     }
   }
 
+  /** S7-08: the agent's way into the tabs. It never goes through what the person typed (`address`). */
+  const agent = {
+    tabs: () => state(),
+    setGuard(guard: (url: string) => boolean) { siteGuard = guard; },
+    /** A new tab of the agent. `local` is an origin on this computer the person allowed the agent. */
+    async open(url: string, local?: string) {
+      return open(url, new Set(local ? [local] : []), undefined, true);
+    },
+    navigate(id: string, url: string, local?: string) {
+      const tab = find(id);
+      tab.agent = true;
+      tab.waiting = undefined;
+      tab.opened = new Set(local ? [local] : []);
+      tab.notice = undefined;
+      tab.detail = undefined;
+      tab.view.webContents.loadURL(url).catch(() => { /* did-fail-load tells the tab why. */ });
+      changed();
+    },
+    contents: (id: string) => find(id).view.webContents,
+    drive(id: string) {
+      const tab = find(id);
+      if (tab.agent) return;
+      tab.agent = true;
+      changed();
+    },
+    /** The agent waits for the person to sign in: the person drives the tab until they say they are done. */
+    signin(id: string) {
+      const tab = find(id);
+      tab.waiting = 'signin';
+      tab.agent = undefined;
+      active = tab.id;
+      arrange();
+      changed();
+    },
+    /** What the person sees of the tab; nothing when the window does not show it. */
+    async capture(id: string) {
+      const tab = find(id);
+      if (shown?.view !== tab.view || shown.window.isDestroyed()) return undefined;
+      const image = await tab.view.webContents.capturePage();
+      return image.isEmpty() ? undefined : image;
+    },
+  };
+
   return {
     state,
+    agent,
     /** The hosts the system gives the Kerberos ticket to, as the core configured them. */
     setTickets(hosts: readonly string[]) {
       tickets = new Set(hosts.map(name => name.trim().toLowerCase().replace(/\.$/, '')).filter(Boolean));
@@ -363,7 +438,8 @@ export function createBrowser(options: BrowserOptions) {
       'browser.open': async ({ address: input }: { address: string }) => {
         const read = address(input);
         if ('refused' in read) return { refused: read.refused };
-        return { refused: await open(read.url, new Set(read.local ? [read.local] : [])) };
+        const result = await open(read.url, new Set(read.local ? [read.local] : []));
+        return { refused: 'refused' in result ? result.refused : null };
       },
       'browser.navigate': async ({ id, address: input }: { id: string; address: string }) => {
         const tab = find(id);
@@ -371,6 +447,9 @@ export function createBrowser(options: BrowserOptions) {
         if ('refused' in read) return { refused: read.refused };
         // The tab keeps only what the person typed last: a site they open next cannot walk the history back to the old one.
         tab.opened = new Set(read.local ? [read.local] : []);
+        // The person's own address takes the tab back from the agent.
+        tab.agent = undefined;
+        tab.waiting = undefined;
         tab.notice = undefined;
         tab.detail = undefined;
         tab.view.webContents.loadURL(read.url).catch(() => { /* did-fail-load tells the tab why. */ });
@@ -400,6 +479,12 @@ export function createBrowser(options: BrowserOptions) {
         placer = page;
         bounds = next;
         arrange();
+        return null;
+      },
+      'browser.resume': ({ id }: { id: string }) => {
+        const tab = find(id);
+        tab.waiting = undefined;
+        changed();
         return null;
       },
       'browser.logins': logins,

@@ -66,6 +66,8 @@ export function chatRoutes(home: string, chat: ChatState, services: ChatServices
   }
   function show(id: string, title?: string) {
     chat.session = conversation = id;
+    // The browser is switched on for one session only (S7-08).
+    delete chat.browser;
     if (title === undefined) delete chat.title;
     else chat.title = title;
     switched?.();

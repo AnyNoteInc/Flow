@@ -8,7 +8,7 @@ import { ProfileEditor } from './profile-editor'
 import { TeamSettings } from './team-settings'
 import { AccessPanel, accessGroups } from './access-settings'
 import { ObservationSettings, DataSettings } from './data-settings'
-import { BrowserLogins } from './browser'
+import { BrowserAccounts, BrowserLogins, BrowserSites } from './browser'
 import { GeneralSettings, RoleSettings } from './profile-settings'
 import { GroupActions, FileSources, GroupLinks } from './setting-details'
 import { groupsFor, directories, type SettingsSection } from './setting-groups'
@@ -200,7 +200,7 @@ export function Settings({ values, error, retry, account, initial, start, channe
           {section.id === 'connectors' && (account?.mode === 'replay' || account?.mode === 'live') && <ChannelSettings data={channels}/>}
           {section.id !== 'deployment' && accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} {...props} />}
           {section.id === 'watches' && <ObservationSettings value={values.watches} {...props} />}
-          {section.id === 'computerUse' && <BrowserLogins />}
+          {section.id === 'computerUse' && <><BrowserSites /><BrowserAccounts /><BrowserLogins /></>}
           {section.id === 'data' && <DataSettings value={values.data} {...props} />}
           {section.id !== 'deployment' && <>
             <GroupLinks group={section.id} />

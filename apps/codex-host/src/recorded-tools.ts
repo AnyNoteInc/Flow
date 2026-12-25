@@ -9,6 +9,8 @@ export type RecordedTurn = ToolTurn;
 export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: McpCall[], signal: AbortSignal,
   active: () => boolean) {
   let watch: { id: string; revision: number } | undefined;
+  /** The lines of the last page the browser read: a recorded `$ref:<name>` names an element there. */
+  let page: string[] | undefined;
   for (const call of calls) {
     if (!active()) throw new Error('Expired tool context');
     signal.throwIfAborted();
@@ -41,6 +43,20 @@ export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: Mcp
       if (!watch) throw new Error('Ambiguous observation');
       Object.assign(args, watch);
     }
+    if (call.name.startsWith('browser_')) {
+      if (args.tabId === '$tab') {
+        const listed = await callGateway(lease, { name: 'browser_tabs', arguments: {} }, signal);
+        const chosen = Array.isArray(listed.tabs) ? listed.tabs.find(item => item?.active) : undefined;
+        if (!chosen || typeof chosen.id !== 'string') throw new Error('No browser tab');
+        args.tabId = chosen.id;
+      }
+      if (typeof args.ref === 'string' && args.ref.startsWith('$ref:')) {
+        const label = JSON.stringify(args.ref.slice(5)) + ' [';
+        const found = /\[(e[0-9]{1,5})\]/.exec(page?.find(line => line.includes(label)) ?? '');
+        if (!found) throw new Error('No such element');
+        args.ref = found[1];
+      }
+    }
     if (call.name.startsWith('ext_')) {
       const catalog = await callGateway(lease, undefined, signal);
       if (!active() || !Array.isArray(catalog.tools) || !catalog.tools.some(row => row?.name === call.name))
@@ -49,6 +65,7 @@ export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: Mcp
     const result = await callGateway(lease, { name: call.name, arguments: args }, signal);
     signal.throwIfAborted();
     if (!active()) throw new Error('Expired tool context');
+    if (call.name === 'browser_read' && Array.isArray(result.lines)) page = result.lines.filter(line => typeof line === 'string');
     if (call.name.startsWith('ext_')) {
       const expected = call.name === 'ext_docs__search' && args.query === records.billing.id ? { items: [records.billing] } :
         call.name === 'ext_docs__add_comment' && args.target === records.billing.id ? { target: records.billing.id, simulated: true } : null;

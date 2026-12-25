@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cookieSite, externalScheme, frameAllowed, localOrigin, loopback, navigationAllowed, originOf, plainUserAgent, readAddress, requestAllowed } from './browser-policy';
+import { cookieSite, externalScheme, frameAllowed, localOrigin, loopback, navigationAllowed, originOf, plainUserAgent, readAddress, requestAllowed, siteKey } from './browser-policy';
 
 const host = (url: string) => new URL(url).hostname;
 
@@ -106,4 +106,14 @@ describe('browser policy', () => {
     expect(plainUserAgent('Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) flow/0.7.0 Chrome/142.0.0.0 Electron/45.8.2 Safari/537.36'))
       .toBe('Mozilla/5.0 (Macintosh) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36');
   });
+});
+
+it('names the site of an address for the agent', () => {
+  expect(siteKey('https://Mail.Example.com./inbox?x=1')).toBe('mail.example.com');
+  expect(siteKey('http://127.0.0.1:4100/form')).toBe('http://127.0.0.1:4100');
+  expect(siteKey('http://localhost/')).toBe('http://localhost:80');
+  expect(siteKey('https://[::1]:8443/')).toBe('https://[::1]:8443');
+  for (const address of ['http://example.com/', 'https://localhost.example/', 'https://anna:x@example.com/', 'file:///etc/hosts',
+    'about:blank', 'https://intranet/', 'http://0.0.0.0:80/', 'http://[::ffff:7f00:1]/'])
+    expect(siteKey(address), address).toBe(address === 'https://localhost.example/' ? 'localhost.example' : undefined);
 });

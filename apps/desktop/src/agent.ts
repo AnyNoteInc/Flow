@@ -357,10 +357,11 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   // A live chat with tools gets the time of a run, and the names of the company's connections as data.
   const turnTime = mode === 'live' ? 300_000 : 205_000;
   function purpose(kind?: string) {
-    if (mode !== 'live' || (kind !== 'design' && kind !== 'watch' && kind !== 'assistant')) return {};
+    if (mode !== 'live' || (kind !== 'design' && kind !== 'watch' && kind !== 'assistant' && kind !== 'browser')) return {};
     if (!tools || !endpoint) throw new Error('Инструменты «Потока» недоступны.');
     const facts = conversations?.facts?.();
-    return { purpose: kind, ...(facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) } as const;
+    // The browser needs no list of connections and projects: the sites are the person's to allow.
+    return { purpose: kind, ...(kind !== 'browser' && facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) } as const;
   }
   async function models() {
     if (smoke) return [];
@@ -455,6 +456,21 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       publish('chat.changed', chat);
       return chat;
     },
+    'chat.browser': async ({ threadId, generation: expected, enabled }) => {
+      ensureThread(threadId);
+      if (expected !== generation || chat.busy || closing || !account.available) throw new Error('Чат недоступен.');
+      if (enabled && chat.route?.kind !== 'personal') throw new Error('Браузер доступен в личном чате.');
+      // A session that worked in the browser stays without memory: the turns of its thread hold pages of sites.
+      // A thread Codex already holds is switched off there too, as when the person turns memory off.
+      if (enabled && chat.memoryEnabled && chat.memoryAvailable)
+        await memory.handlers['memory.codex.setForThread']!(threadId, false);
+      if (expected !== generation || chat.busy) throw new Error('Чат недоступен.');
+      if (enabled) { chat.browser = true; chat.memoryEnabled = false; }
+      else delete chat.browser;
+      logs.log('info', 'chat.browser', enabled ? 'Агенту дан встроенный браузер' : 'Агент больше не работает в браузере', { source: 'codex-host' });
+      publish('chat.changed', chat);
+      return chat;
+    },
     'chat.state': id => { ensureThread(id); accessChanged(); return chat; },
     'chat.send': ({ threadId, requestId, text, generation: expected }) => {
       ensureThread(threadId);
@@ -471,8 +487,13 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       if (chat.route?.kind === 'question' && chat.route.project) throw new Error('Use the selected project');
       if (!chat.messages.length) rebuild();
       questionThread = chat.route?.kind === 'question' ? routes.question(safe) : undefined;
+      // S7-08: a personal session with the browser switched on gets the browser tools, and is not remembered:
+      // pages of sites are an outside source.
+      const browsing = chat.route?.kind === 'personal' && !!chat.browser;
+      // The session keeps memory off after it, too: its thread holds the pages (saved with the session by record()).
+      if (browsing) chat.memoryEnabled = false;
       const policy = memory.forChat();
-      const extra = purpose(chat.route?.kind);
+      const extra = purpose(browsing ? 'browser' : chat.route?.kind);
       if (chat.route?.kind === 'watch' && !routes.claimWatch(requestId, safe)) return null;
       noteMessage?.();
       chat.busy = true;
@@ -489,7 +510,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       const action = questionThread ?
         invoke({ method: 'question', session: hostSession, threadId: questionThread, text: safe }) :
         invoke({ method: 'send', session: hostSession, threadId, text: safe, memory: policy, ...extra, ...past(), ...(chat.model && { choice: chat.model }) }, turnTime, undefined,
-          chat.route?.kind === 'design' ? { role: 'chat' } : chat.route?.kind === 'watch' ? { role: 'chat', area: 'watch' } : undefined, request => { chatTurn = request; });
+          chat.route?.kind === 'design' ? { role: 'chat' } : chat.route?.kind === 'watch' ? { role: 'chat', area: 'watch' } :
+            browsing ? { role: 'chat', area: 'browser' } : undefined, request => { chatTurn = request; });
       void action.then(settle,
         () => settle({ type: 'fault', code: 'offline' }));
       return null;

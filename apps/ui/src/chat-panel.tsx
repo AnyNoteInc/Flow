@@ -65,7 +65,7 @@ export function WorkPanel({ state, tab, choose, close, width, resize }: {
     </header>
     <div id="panel-body" role="tabpanel" aria-labelledby={'panel-tab-' + tab} data-tab={tab}>
       {tab === 'changes' ? <Changes state={state} /> : tab === 'terminal' ? <Terminals state={state} /> :
-        tab === 'browser' ? <BrowserPanel /> : <ContextView state={state} />}
+        tab === 'browser' ? <BrowserPanel chat={state} /> : <ContextView state={state} />}
     </div>
   </aside>
 }

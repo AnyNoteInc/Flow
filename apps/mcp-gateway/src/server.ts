@@ -76,7 +76,9 @@ export async function startGateway(denied: () => void, forward?: (frame: Gateway
     mcp.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       const reply = await ask({ name: params.name, arguments: params.arguments ?? {} });
       if (reply?.type === 'output') return {
-        content: [{ type: 'text', text: JSON.stringify(reply.data) }], structuredContent: reply.data,
+        content: [{ type: 'text' as const, text: JSON.stringify(reply.data) },
+          ...(reply.image ? [{ type: 'image' as const, data: reply.image.data, mimeType: reply.image.mimeType }] : [])],
+        structuredContent: reply.data,
       };
       if (!reply) denied();
       throw new McpError(ErrorCode.MethodNotFound, 'Tool unavailable');

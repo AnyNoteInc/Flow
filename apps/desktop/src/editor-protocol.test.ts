@@ -11,7 +11,7 @@ function fixture() {
   const route = editorProtocol({ editorAsset }, copy as unknown as EditorCopy);
   const path = editorOrigin + '/rest/workflows/copy';
   const patch = (body: string | ReadableStream<Uint8Array>) =>
-    route.serve(new Request(path, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body, duplex: 'half' }));
+    route.serve(new Request(path, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body, duplex: 'half' } as RequestInit));
   return { route, save, editorAsset, patch, graph };
 }
 

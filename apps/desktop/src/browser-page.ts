@@ -1,0 +1,348 @@
+/// <reference lib="dom" />
+// S7-08: what the core does inside a page of the built-in browser for the agent.
+//
+// The code below is fixed: the agent never sends script. It runs in an isolated world of the main frame, so the page
+// cannot see its state or replace the DOM methods it calls, and it acts on the element a ref names rather than on
+// whatever has focus. Password fields are never read or filled for the agent; only the core's sign-in fills them.
+
+/** The isolated world of the core's page script; Electron keeps 999 for its own. */
+export const pageWorld = 1001;
+
+export type PageOperation =
+  | { op: 'read'; limit: number }
+  | { op: 'click'; ref: string }
+  | { op: 'type'; ref: string; text: string }
+  | { op: 'select'; ref: string; value: string }
+  | { op: 'form'; ref: string }
+  /** Sends the form only if the page is still at `url` and describes the form exactly as `expected` (JSON of `form`). */
+  | { op: 'submit'; ref: string; url: string; expected: string }
+  | { op: 'text'; text: string }
+  | { op: 'secrets' }
+  /** Starts watching the document's fields; the core runs it when a page of a tab is ready, before anyone types. */
+  | { op: 'watch' }
+  /** Where the sign-in form of the page sends: the core checks the site before it gives the password. */
+  | { op: 'signin' }
+  /** Fills and sends the sign-in form only if the page and the form's address are still the ones `signin` gave. */
+  | { op: 'login'; url: string; action: string; username: string; password: string };
+
+export interface PageField { name: string; label: string; value: string; secret: boolean }
+export interface PageForm { action: string; method: 'get' | 'post' | 'dialog'; control: string; fields: PageField[] }
+export type PageAnswer =
+  | { ok: true; lines?: string[]; truncated?: boolean; form?: PageForm; found?: boolean; rects?: number[][]; width?: number;
+    url?: string; action?: string; typed?: string[] }
+  | { ok: false; error: PageError };
+export type PageError = 'ref' | 'secret' | 'kind' | 'submit' | 'form' | 'option' | 'disabled' | 'large' | 'changed' | 'signin';
+
+// The function is turned into text and called with its operation as a JSON literal.
+function page(input: PageOperation): PageAnswer {
+  // `secrets`: every field that was ever a password stays one, so a page that turns it into text ("show password")
+  // does not hand its value over. `values`: what was typed into such fields, so that a copy of it in another field or
+  // in the text of the page is not handed over either; it never leaves this world. `typed`: what the agent filled or
+  // pressed, which the core's sign-in never sends.
+  type Store = { refs: Map<string, WeakRef<Element>>; ids: WeakMap<Element, string>; next: number;
+    secrets: WeakSet<Element>; values: Set<string>; typed: WeakSet<Element>; watching?: true };
+  const scope = globalThis as unknown as { flowAgent?: Store };
+  const store: Store = scope.flowAgent ??= { refs: new Map(), ids: new WeakMap(), next: 1, secrets: new WeakSet(), values: new Set(), typed: new WeakSet() };
+  const clean = (text: string | null | undefined, max = 200) => (text ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const quote = (text: string) => JSON.stringify(text);
+  const secretTypes = /(?:^|\s)(?:current-password|new-password|one-time-code)(?:\s|$)/;
+  const masked = (node: Element) => {
+    const style = getComputedStyle(node) as CSSStyleDeclaration & { webkitTextSecurity?: string };
+    return !!style.webkitTextSecurity && style.webkitTextSecurity !== 'none';
+  };
+  const looksSecret = (node: Element) => (node instanceof HTMLInputElement &&
+    (node.type === 'password' || secretTypes.test(node.autocomplete || node.getAttribute('autocomplete') || ''))) ||
+    ((node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) && masked(node));
+  const remember = (value: string) => {
+    if (value.length < 4 || store.values.has(value)) return;
+    if (store.values.size >= 50) store.values.delete(store.values.values().next().value!);
+    store.values.add(value);
+  };
+  const mark = (item: Element) => {
+    if (!looksSecret(item) && !store.secrets.has(item)) return;
+    store.secrets.add(item);
+    remember((item as HTMLInputElement).value ?? '');
+  };
+  for (const item of document.querySelectorAll('input, textarea')) mark(item);
+  const known = (text: string) => text.length >= 4 && [...store.values].some(value => text.includes(value));
+  const secret = (node: Element) => store.secrets.has(node) || looksSecret(node) ||
+    ((node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) && known(node.value));
+  if (!store.watching) {
+    store.watching = true;
+    // A field is marked the moment it stops looking like a password, and what is typed into a password is kept.
+    new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type === 'attributes' && record.target instanceof Element) {
+          const old = (record.oldValue ?? '').toLowerCase();
+          if ((record.attributeName === 'type' && old === 'password') || (record.attributeName === 'autocomplete' && secretTypes.test(old)))
+            store.secrets.add(record.target);
+          mark(record.target);
+        } else for (const node of record.addedNodes)
+          if (node instanceof Element) for (const item of [node, ...node.querySelectorAll('input, textarea')]) mark(item);
+      }
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeOldValue: true,
+      attributeFilter: ['type', 'autocomplete', 'style', 'class'] });
+    const typedIn = (event: Event) => { if (event.target instanceof Element) mark(event.target); };
+    document.addEventListener('input', typedIn, true);
+    document.addEventListener('change', typedIn, true);
+  }
+  if (input.op === 'watch') return { ok: true };
+  // A form's own properties can be shadowed by a field named like them (`<input name="method">`): read the browser's.
+  const formGet = <T,>(form: HTMLFormElement, key: 'method' | 'action' | 'target' | 'elements'): T =>
+    Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, key)!.get!.call(form) as T;
+  const send = (form: HTMLFormElement, used?: HTMLElement | null) => HTMLFormElement.prototype.requestSubmit.call(form, used ?? undefined);
+  const shown = (node: Element) => {
+    if (node.closest('[aria-hidden="true"],[hidden],[inert]')) return false;
+    const style = getComputedStyle(node);
+    return style.visibility !== 'hidden' && style.display !== 'none' && node.getClientRects().length > 0;
+  };
+  const control = (node: Element) => node instanceof HTMLInputElement || node instanceof HTMLButtonElement ||
+    node instanceof HTMLSelectElement || node instanceof HTMLTextAreaElement;
+  const submits = (node: Element) =>
+    (node instanceof HTMLButtonElement && node.type === 'submit' && !!node.form) ||
+    (node instanceof HTMLInputElement && (node.type === 'submit' || node.type === 'image') && !!node.form);
+  function role(node: Element): string | undefined {
+    const explicit = node.getAttribute('role')?.split(/\s+/)[0];
+    if (explicit && ['button', 'link', 'checkbox', 'radio', 'tab', 'menuitem', 'option', 'switch', 'textbox', 'combobox', 'searchbox'].includes(explicit))
+      return explicit;
+    if (node instanceof HTMLAnchorElement && node.hasAttribute('href')) return 'link';
+    if (node instanceof HTMLButtonElement || node.tagName === 'SUMMARY') return 'button';
+    if (node instanceof HTMLSelectElement) return 'combobox';
+    if (node instanceof HTMLTextAreaElement) return 'textbox';
+    if (node instanceof HTMLInputElement) {
+      if (['submit', 'button', 'reset', 'image'].includes(node.type)) return 'button';
+      if (node.type === 'checkbox' || node.type === 'radio') return node.type;
+      if (node.type === 'hidden' || node.type === 'file') return undefined;
+      return 'textbox';
+    }
+    if (node instanceof HTMLElement && node.isContentEditable && node.getAttribute('contenteditable') !== null) return 'textbox';
+    return undefined;
+  }
+  function name(node: Element): string {
+    const label = node.getAttribute('aria-label');
+    if (label) return clean(label);
+    const by = node.getAttribute('aria-labelledby');
+    if (by) {
+      const text = by.split(/\s+/).map(id => document.getElementById(id)?.textContent ?? '').join(' ');
+      if (clean(text)) return clean(text);
+    }
+    const labels = (node as HTMLInputElement).labels;
+    if (labels && labels.length) return clean([...labels].map(item => item.textContent).join(' '));
+    if (node instanceof HTMLInputElement && ['submit', 'button', 'reset'].includes(node.type)) return clean(node.value);
+    if (node instanceof HTMLInputElement && node.type === 'image') return clean(node.alt);
+    const text = control(node) && !(node instanceof HTMLButtonElement) ? '' : clean((node as HTMLElement).innerText ?? node.textContent);
+    return text || clean(node.getAttribute('placeholder') || node.getAttribute('title') || node.getAttribute('alt'));
+  }
+  function ref(node: Element) {
+    let id = store.ids.get(node);
+    if (!id) {
+      id = 'e' + store.next++;
+      store.ids.set(node, id);
+      store.refs.set(id, new WeakRef(node));
+    }
+    return id;
+  }
+  function target(id: string) {
+    const node = store.refs.get(id)?.deref();
+    return node && node.isConnected && node.ownerDocument === document ? node : undefined;
+  }
+  function value(node: Element) {
+    if (secret(node)) return '';
+    if (node instanceof HTMLSelectElement) return clean(node.selectedOptions[0]?.textContent ?? '');
+    if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) return clean(node.value, 500);
+    return '';
+  }
+  function owner(node: Element) {
+    return node instanceof HTMLFormElement ? node : (node as HTMLInputElement).form ?? node.closest('form');
+  }
+  const elements = (form: HTMLFormElement) => [...formGet<HTMLFormControlsCollection>(form, 'elements')];
+  /** Where the form goes: without its own attribute a button's formAction is the page's address, not the form's. */
+  function destination(form: HTMLFormElement, used: Element | null) {
+    const method = used?.hasAttribute('formmethod') ? (used as HTMLButtonElement).formMethod : formGet<string>(form, 'method');
+    const action = used?.hasAttribute('formaction') ? (used as HTMLButtonElement).formAction : formGet<string>(form, 'action');
+    const target = used?.hasAttribute('formtarget') ? (used as HTMLButtonElement).formTarget : formGet<string>(form, 'target');
+    return { method: (method === 'post' || method === 'dialog' ? method : 'get') as PageForm['method'], action, target };
+  }
+  /** Exactly what the form would send: the entries of FormData, with the button, every selected option and dirname. */
+  const typedNames: string[] = [];
+  function describe(form: HTMLFormElement, used: Element | null): PageForm | 'large' {
+    const fields: PageField[] = [];
+    const owned = elements(form);
+    typedNames.length = 0;
+    for (const [key, entry] of new FormData(form, (used as HTMLElement | null) ?? undefined)) {
+      if (fields.length >= 60 || key.length > 200) return 'large';
+      const items = owned.filter(item => (item as HTMLInputElement).name === key);
+      const hidden = items.length > 0 && items.every(item => item instanceof HTMLInputElement && item.type === 'hidden');
+      // An entry of no plain field (a custom element, a formdata listener) may be a password the script cannot see.
+      const plain = (item: Element) => item instanceof HTMLInputElement || item instanceof HTMLSelectElement || item instanceof HTMLTextAreaElement;
+      const text = typeof entry === 'string' ? entry : 'файл ' + entry.name;
+      const covered = !items.length || items.some(item => secret(item) || !plain(item)) || known(text);
+      if (items.some(item => store.typed.has(item)) && !typedNames.includes(key)) typedNames.push(key);
+      if (!covered && text.length > 2000) return 'large';
+      const shownBy = items.find(item => (item as HTMLInputElement).checked) ?? items[0];
+      fields.push({ name: key, label: hidden || !shownBy ? '' : name(shownBy), secret: covered, value: covered ? '' : text });
+    }
+    const { method, action } = destination(form, used);
+    if (action.length > 2048) return 'large';
+    return { action, method, control: used ? name(used) : '', fields };
+  }
+  // The page's own setter would let it see the value before the events; the prototype of this world is the browser's.
+  function fill(node: HTMLInputElement | HTMLTextAreaElement, text: string) {
+    const prototype = node instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    node.focus();
+    store.typed.add(node);
+    Object.getOwnPropertyDescriptor(prototype, 'value')!.set!.call(node, text);
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+    node.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  if (input.op === 'read') {
+    const lines: string[] = [];
+    let size = 0;
+    let truncated = false;
+    const push = (line: string) => {
+      if (lines.length >= input.limit || size + line.length > 60_000) { truncated = true; return false; }
+      lines.push(line);
+      size += line.length + 1;
+      return true;
+    };
+    push('title ' + quote(clean(document.title, 300)));
+    const walker = document.createTreeWalker(document.body ?? document.documentElement, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let skip: Element | null = null;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (skip && skip.contains(node)) continue;
+      skip = null;
+      if (node.nodeType === Node.TEXT_NODE) {
+        const parent = node.parentElement;
+        const text = clean(node.textContent, 300);
+        if (!text || !parent || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(parent.tagName) || !shown(parent)) continue;
+        if (known(node.textContent ?? '')) { if (!push('text (скрыто: похоже на пароль)')) break; continue; }
+        if (!push('text ' + quote(text))) break;
+        continue;
+      }
+      const element = node as Element;
+      if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'IFRAME'].includes(element.tagName.toUpperCase())) {
+        if (element.tagName === 'IFRAME' && shown(element)) push('frame ' + quote(clean(element.getAttribute('title'))) + ' (не читается)');
+        skip = element;
+        continue;
+      }
+      if (/^H[1-6]$/.test(element.tagName) && shown(element)) {
+        if (!push('heading ' + quote(name(element)) + ' level=' + element.tagName[1])) break;
+        skip = element;
+        continue;
+      }
+      const kind = role(element);
+      if (!kind || !shown(element)) continue;
+      const parts = [kind, quote(name(element)), '[' + ref(element) + ']'];
+      if (secret(element)) parts.push('password');
+      else if (kind === 'textbox' || kind === 'combobox' || kind === 'searchbox') parts.push('value=' + quote(value(element)));
+      if ((element as HTMLInputElement).checked) parts.push('checked');
+      if ((element as HTMLInputElement).disabled) parts.push('disabled');
+      if (submits(element)) parts.push('submit');
+      if (element instanceof HTMLAnchorElement && element.href) parts.push('-> ' + element.href.slice(0, 300));
+      if (element instanceof HTMLSelectElement)
+        parts.push('options=' + quote([...element.options].slice(0, 30).map(option => clean(option.textContent, 80)).join(' | ')));
+      if (!push(parts.join(' '))) break;
+      if (kind !== 'textbox') skip = element;
+    }
+    return { ok: true, lines, truncated };
+  }
+  if (input.op === 'text') return { ok: true, found: (document.body?.innerText ?? '').includes(input.text) };
+  if (input.op === 'secrets') {
+    const rects = [...document.querySelectorAll('input, textarea')].filter(item => secret(item) && shown(item)).map(item => {
+      const box = item.getBoundingClientRect();
+      return [box.left, box.top, box.width, box.height];
+    });
+    return { ok: true, rects, width: window.innerWidth };
+  }
+  if (input.op === 'signin' || input.op === 'login') {
+    // A sign-in form: one shown password field that is not a new password, sent to this window, with nothing the
+    // agent filled. Anything else (a confirmation with a password, a form the agent prepared) goes through the Inbox.
+    const passwords = [...document.querySelectorAll('input')].filter(item => secret(item) && shown(item) && !item.disabled);
+    const password = passwords[0];
+    const form = password?.form;
+    if (passwords.length !== 1 || !form || /new-password/.test(password.autocomplete || '')) return { ok: false, error: 'signin' };
+    const owned = elements(form);
+    if (owned.some(item => store.typed.has(item)) || owned.filter(item => secret(item) && !(item as HTMLInputElement).disabled).length !== 1)
+      return { ok: false, error: 'signin' };
+    // A sign-in names the account: a form with a password only is a confirmation, and those go through the Inbox.
+    const fields = owned.filter((item): item is HTMLInputElement => item instanceof HTMLInputElement && shown(item) && !item.disabled);
+    const before = fields.slice(0, fields.indexOf(password)).reverse();
+    const user = before.find(item => ['text', 'email', 'tel', ''].includes(item.type) && !secret(item));
+    if (!user) return { ok: false, error: 'signin' };
+    // Everything else is as the page came: nothing ticked, chosen or prefilled since it loaded.
+    const changed = owned.some(item => item !== user && item !== password && (
+      (item instanceof HTMLInputElement && (item.checked !== item.defaultChecked || (item.type !== 'checkbox' && item.type !== 'radio' && item.value !== item.defaultValue))) ||
+      (item instanceof HTMLTextAreaElement && item.value !== item.defaultValue) ||
+      (item instanceof HTMLSelectElement && [...item.options].some(option => option.selected !== option.defaultSelected))));
+    const { method, action, target } = destination(form, null);
+    if (changed || method !== 'post' || (target && target !== '_self')) return { ok: false, error: 'signin' };
+    if (input.op === 'signin') return { ok: true, url: location.href, action };
+    if (location.href !== input.url || action !== input.action) return { ok: false, error: 'changed' };
+    fill(user, input.username);
+    fill(password, input.password);
+    store.secrets.add(password);
+    // fill() marks both fields as typed, so the same form is not signed in twice without the page loading anew.
+    send(form);
+    return { ok: true };
+  }
+
+  const node = target(input.ref);
+  if (!node) return { ok: false, error: 'ref' };
+  if ((node as HTMLInputElement).disabled) return { ok: false, error: 'disabled' };
+  if (input.op === 'form' || input.op === 'submit') {
+    const form = owner(node);
+    if (!form) return { ok: false, error: 'form' };
+    const used = submits(node) ? node : null;
+    const described = describe(form, used);
+    if (described === 'large') return { ok: false, error: 'large' };
+    if (input.op === 'form') return { ok: true, form: described, url: location.href, typed: [...typedNames] };
+    // The check and the send happen in this one run. The page's own formdata listeners do run inside it, as they run
+    // when the browser sends a form: what they change is outside what the core can hold (like a request a script sends).
+    if (location.href !== input.url || JSON.stringify(described) !== input.expected) return { ok: false, error: 'changed' };
+    send(form, used as HTMLElement | null);
+    return { ok: true };
+  }
+  if (secret(node)) return { ok: false, error: 'secret' };
+  node.scrollIntoView({ block: 'center', inline: 'nearest' });
+  if (input.op === 'click') {
+    // A form is sent only through the Inbox: also not by a label of its button or by an element inside the button.
+    const label = node.closest('label');
+    const button = node.closest('button, input[type=submit], input[type=image]');
+    if (submits(node) || (button && submits(button)) || (label?.control && submits(label.control))) return { ok: false, error: 'submit' };
+    store.typed.add(node);
+    if (label?.control) store.typed.add(label.control);
+    (node as HTMLElement).click();
+    return { ok: true };
+  }
+  if (input.op === 'type') {
+    if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+      if (node instanceof HTMLInputElement && ['checkbox', 'radio', 'submit', 'button', 'reset', 'image', 'file', 'hidden', 'range', 'color'].includes(node.type))
+        return { ok: false, error: 'kind' };
+      fill(node, input.text);
+      return { ok: true };
+    }
+    if (node instanceof HTMLElement && node.isContentEditable) {
+      node.focus();
+      store.typed.add(node);
+      node.textContent = input.text;
+      node.dispatchEvent(new InputEvent('input', { bubbles: true, data: input.text, inputType: 'insertText' }));
+      return { ok: true };
+    }
+    return { ok: false, error: 'kind' };
+  }
+  if (!(node instanceof HTMLSelectElement)) return { ok: false, error: 'kind' };
+  const wanted = input.value;
+  const option = [...node.options].find(item => item.value === wanted) ?? [...node.options].find(item => clean(item.textContent) === clean(wanted));
+  if (!option || option.disabled) return { ok: false, error: 'option' };
+  store.typed.add(node);
+  node.value = option.value;
+  node.dispatchEvent(new Event('input', { bubbles: true }));
+  node.dispatchEvent(new Event('change', { bubbles: true }));
+  return { ok: true };
+}
+
+/** The script that performs one operation. The operation is data: JSON is a literal in the script, never code. */
+export function pageScript(operation: PageOperation) {
+  return '(' + page.toString() + ')(' + JSON.stringify(operation).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029') + ')';
+}

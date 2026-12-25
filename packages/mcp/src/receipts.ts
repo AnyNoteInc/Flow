@@ -5,6 +5,14 @@ export interface ToolTurn { links: WorkflowChatLink[]; proposal?: boolean; obser
 
 /** Records a completed call. True when the turn now waits for a person or a run. */
 export function noteReceipt(turn: ToolTurn, name: string, args: Record<string, unknown>, result: Record<string, unknown>): boolean {
+  // S7-08: the browser waits for the person: a card to decide, or a sign-in to do.
+  if (name.startsWith('browser_')) {
+    if (result.cardId) {
+      turn.links.push(workflowChatLink.parse({ kind: 'decision', cardId: result.cardId }));
+      return true;
+    }
+    return result.waiting === 'signin';
+  }
   if (result.cardId && name.startsWith('watch_')) {
     turn.links.push(workflowChatLink.parse({ kind: 'decision', cardId: result.cardId }));
     turn.observation = true;
