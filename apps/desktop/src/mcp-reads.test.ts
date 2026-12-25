@@ -177,6 +177,12 @@ it.each([
     expect(read(text).untrustedText).not.toContain('secretSource');
 });
 
+it('cleans every document of an answer with several parts or lines', () => {
+  const lines = [JSON.stringify(['    return secretSource();']), '{"id":1}'];
+  for (const parts of [lines, [lines.join('\n')], [JSON.stringify([['12 | secretSource()']], null, 2), 'Итог'], [JSON.stringify({ r: lines.join('\n') })]])
+    expect(read(...parts).untrustedText).not.toContain('secretSource');
+});
+
 it('fits an answer with escaped letters into the limit', () => {
   const issues = Array.from({ length: 30 }, (_, key) => ({ key, text: 'Описание «задачи» '.repeat(20) }));
   const text = JSON.stringify(issues).replace(/[^\0-\x7f]/g, letter => '\\u' + letter.charCodeAt(0).toString(16).padStart(4, '0'));

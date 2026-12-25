@@ -162,8 +162,9 @@ function excerpt(text: string, depth = 0): string {
   if (depth > nesting && text.includes('"')) throw deny();
   const plain = depth && !/^(?: {4}|\t)/.test(text) ? compact(text) : text;
   const whole = isDocument(plain);
+  // Several parts or lines can each hold a document of their own.
   // Lines are judged as they came: replacing a string first could remove what marks a line as code.
-  const clean = withoutCode(plain, line => withoutInline(cleanStrings(line, depth, whole)));
+  const clean = withoutCode(plain, line => withoutInline(cleanStrings(line, depth, whole || isDocument(line))));
   // withoutCode normalizes line endings. That alone is not a change.
   return clean === plain.replaceAll('\r\n', '\n') ? text : clean;
 }
