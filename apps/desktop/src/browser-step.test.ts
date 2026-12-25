@@ -30,12 +30,13 @@ function world(phase = 'open') {
       get: (id: string) => rows.get(id),
       phase: (id: string, next: string) => {
         const row = rows.get(id);
-        if (row && !['sent', 'done'].includes(row.phase)) row.phase = next;
+        if (row && !['sent', 'done'].includes(row.phase) && (row.phase !== 'sending' || next === 'sent')) row.phase = next;
       },
+      unsent: (id: string) => { const row = rows.get(id)!; if (row.phase === 'sending') row.phase = 'working'; },
       retry: (id: string) => {
         const row = rows.get(id)!;
         row.attempts++;
-        if (row.phase !== 'sent') row.phase = 'open';
+        if (!['sending', 'sent'].includes(row.phase)) row.phase = 'open';
         return row;
       },
       stranded: () => [...rows.values()].filter(row => row.phase !== 'done'),
@@ -122,6 +123,60 @@ describe('browser step', () => {
     expect(w.queue.resume).toHaveBeenCalledOnce();
     expect(w.db.runs.resume).toHaveBeenCalledWith(runId, { summary: expect.stringContaining('до перезапуска') });
     expect(w.rows.get(stepId)!.phase).toBe('done');
+  });
+
+  it('does not do the task again when the application closed while the form was going', async () => {
+    const w = world();
+    const steps = w.make(() => new Promise(() => {}));
+    expect(steps.sending(runId, 'submit')).toBe(false);
+    await steps.start(w.context as never);
+    await settle();
+    expect(steps.sending(runId, 'submit')).toBe(true);
+    steps.close();
+    const again = vi.fn(async () => w.answer);
+    expect(await w.make(again).reopen(w.db.runs.get() as never, 4300)).toBeUndefined();
+    await settle();
+    expect(again).not.toHaveBeenCalled();
+    expect(w.queue.resume).not.toHaveBeenCalled();
+  });
+
+  it('prepares the form again after a restart when the page had answered that it did not go', async () => {
+    const w = world();
+    const steps = w.make(() => new Promise(() => {}));
+    await steps.start(w.context as never);
+    await settle();
+    steps.sending(runId, 'submit');
+    steps.decided(runId, 'submit', 'submit', 'stale');
+    steps.close();
+    expect(await w.make(async () => w.answer).reopen(w.db.runs.get() as never, 4300)).toContain('/webhook-waiting/41');
+  });
+
+  it.each<[RunCardOutcome, 'resume' | 'fail']>([['approve', 'resume'], ['unknown', 'fail']])(
+    'waits for a form on its way when the turn ends before the page answers: %s', async (outcome, ended) => {
+      const w = world();
+      const steps = w.make(async () => { steps.sending(runId, 'submit'); return w.answer; });
+      await steps.start(w.context as never);
+      await settle();
+      expect(w.queue.resume).not.toHaveBeenCalled();
+      expect(w.rows.get(stepId)!.phase).toBe('sending');
+      steps.decided(runId, 'submit', 'submit', outcome);
+      await settle();
+      expect(w.queue[ended].mock.calls[0]?.[0]).toBe(runId);
+      if (ended === 'fail') expect(w.queue.resume).not.toHaveBeenCalled();
+    });
+
+  it('keeps a form on its way when another card of the run goes stale', async () => {
+    const w = world();
+    const steps = w.make(() => new Promise(() => {}));
+    await steps.start(w.context as never);
+    await settle();
+    steps.sending(runId, 'first');
+    steps.decided(runId, 'second', 'submit', 'stale');
+    expect(w.rows.get(stepId)!.phase).toBe('sending');
+    steps.decided(runId, 'first', 'submit', 'unknown');
+    steps.decided(runId, 'third', 'submit', 'stale');
+    expect(w.rows.get(stepId)!.phase).toBe('sending');
+    steps.close();
   });
 
   it('gives the agent another turn when the approved form no longer matched the page', async () => {
