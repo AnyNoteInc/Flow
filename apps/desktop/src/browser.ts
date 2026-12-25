@@ -1,0 +1,422 @@
+import { randomUUID } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { app, session, WebContentsView, type BrowserWindow, type Certificate, type Session, type WebContents } from 'electron';
+import {
+  browserSite, maxBrowserLogins, maxBrowserTabs, type BrowserAction, type BrowserBounds, type BrowserPlace, type BrowserLogin, type BrowserNotice,
+  type BrowserRefusal, type BrowserState, type BrowserTab,
+} from '@flow/shared';
+import {
+  cookieSite, externalScheme, frameAllowed, localOrigin, navigationAllowed, originOf, plainUserAgent, readAddress, requestAllowed, type Asker,
+} from './browser-policy';
+
+// S7-07: the browser built into the window (architecture, «Computer use и браузер»).
+// Tabs live in the core and outlast the window: a process may use them while the window is closed (S7-09).
+// The window shows the chosen tab where the interface asks, and nothing when it asks for nothing.
+
+type Tab = {
+  id: string; view: WebContentsView; notice?: BrowserNotice; detail?: string;
+  /** Origins on this computer the person typed in this tab, or that a page of the same origin opened it at. */
+  opened: Set<string>;
+  /** The tab whose page opened this one. */
+  opener?: string;
+  /** Where the current navigation of each frame started, by frame tree node: a redirect is judged against it. */
+  starts: Map<number, string>;
+};
+/** A page may keep this many of the tabs it opened. */
+const maxPopups = 3;
+const quiet = 10_000;
+export type BrowserOptions = {
+  home: string;
+  /** A test profile: nothing but this computer is reachable. */
+  isolated: boolean;
+  window: () => BrowserWindow | undefined;
+  publish: (state: BrowserState) => void;
+  log: (event: 'blocked' | 'external' | 'download' | 'crashed', data?: Record<string, string>) => void;
+  /** Hosts the system sends the person's Kerberos ticket to without asking (Exchange with Negotiate). */
+};
+
+/** Chromium's network errors: the code only, never the address. */
+const errorCode = (description: string) => /^net::(ERR_[A-Z0-9_]{1,76})$/.exec(description)?.[1] ??
+  (/^ERR_[A-Z0-9_]{1,76}$/.test(description) ? description : undefined);
+
+export function createBrowser(options: BrowserOptions) {
+  const tabs: Tab[] = [];
+  const byContents = new Map<number, Tab>();
+  /** Every origin on this computer the person typed in this run: their sign-in is forgotten with the site. */
+  const typed = new Set<string>();
+  /** Where a redirected request started. Request ids only grow: an id at or below `evicted` lost its start. */
+  const starts = new Map<number, string>();
+  let evicted = 0;
+  /** Hosts the system sends the person's Kerberos ticket to without asking (Exchange with Negotiate). */
+  let tickets = new Set<string>();
+  const logged = new Map<string, number>();
+  let active: string | null = null;
+  let bounds: BrowserBounds = null;
+  /** The load of the interface that placed the page last, and loads that are gone: their late requests are ignored. */
+  let placer: string | undefined;
+  const retired = new Set<string>();
+  let shown: { view: WebContentsView; window: BrowserWindow } | undefined;
+  let profile: Promise<Session> | undefined;
+  let closed = false;
+  let pending: NodeJS.Timeout | undefined;
+
+  // A persistent partition: Electron 45 keeps the cookies of a session from `session.fromPath` in memory only.
+  // It lives in the folder Electron keeps its sessions in, `state/electron` of the Flow folder.
+  const partition = 'persist:browser';
+  const folder = () => join(app.getPath('sessionData'), 'Partitions', 'browser');
+
+  async function prepare() {
+    const profile = session.fromPartition(partition);
+    profile.setPermissionCheckHandler(() => false);
+    profile.setPermissionRequestHandler((contents, permission, reply, details) => {
+      reply(false);
+      if (permission === 'openExternal') notice(contents, 'external', ('externalURL' in details && details.externalURL) || '');
+    });
+    profile.setDevicePermissionHandler(() => false);
+    profile.setDisplayMediaRequestHandler((_request, reply) => reply({}));
+    profile.setSpellCheckerEnabled(false);
+    profile.setUserAgent(plainUserAgent(profile.getUserAgent()));
+    profile.on('will-download', (event, _item, contents) => {
+      event.preventDefault();
+      notice(contents, 'download');
+    });
+    profile.webRequest.onBeforeRequest(({ id, url, resourceType, webContents, initiatorOrigin }, reply) => {
+      // A start that was forgotten counts as nowhere: a redirect may not pretend to begin at a guarded address.
+      let first = starts.get(id);
+      if (first === undefined && id <= evicted) first = 'null:';
+      if (first === undefined) {
+        starts.set(id, url);
+        for (const [key] of starts) {
+          if (starts.size <= 4096) break;
+          starts.delete(key);
+          evicted = Math.max(evicted, key);
+        }
+      }
+      const tab = webContents && byContents.get(webContents.id);
+      // A service worker has no tab: it reaches only its own origin, if the person typed it somewhere.
+      const opened = tab ? tab.opened : new Set([...tabs.flatMap(item => [...item.opened])]);
+      const allowed = requestAllowed(url, asker(opened, initiatorOrigin, first));
+      reply({ cancel: !allowed });
+      if (!allowed && resourceType === 'mainFrame' && webContents) notice(webContents, 'blocked');
+    });
+    const finished = ({ id }: { id: number }) => { starts.delete(id); };
+    profile.webRequest.onCompleted(finished);
+    profile.webRequest.onErrorOccurred(finished);
+    // A test profile reaches only this computer: every other address goes to a port where nothing listens.
+    if (options.isolated) await profile.setProxy({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:1' });
+    return profile;
+  }
+  function asker(opened: ReadonlySet<string>, initiator?: string, first?: string): Asker {
+    return { opened, tickets, initiator, first };
+  }
+
+  const ready = () => profile ??= prepare().catch(error => { profile = undefined; throw error; });
+
+  function find(id: string) {
+    const tab = tabs.find(item => item.id === id);
+    if (!tab || tab.view.webContents.isDestroyed()) throw new Error('Unknown tab');
+    return tab;
+  }
+
+  function describe(tab: Tab): BrowserTab {
+    const contents = tab.view.webContents;
+    return {
+      id: tab.id, url: contents.getURL().slice(0, 8192), title: contents.getTitle().slice(0, 300), loading: contents.isLoading(),
+      back: contents.navigationHistory.canGoBack(), forward: contents.navigationHistory.canGoForward(),
+      ...(tab.notice && { notice: tab.notice }), ...(tab.detail && { detail: tab.detail }),
+    };
+  }
+  function state(): BrowserState {
+    return { tabs: tabs.filter(tab => !tab.view.webContents.isDestroyed()).map(describe), active };
+  }
+  function changed() {
+    if (closed) return;
+    pending ??= setTimeout(() => {
+      pending = undefined;
+      if (!closed) options.publish(state());
+    }, 30);
+  }
+
+  function notice(contents: WebContents | null | undefined, kind: BrowserNotice, address = '') {
+    const tab = contents && byContents.get(contents.id);
+    // A page that keeps trying writes one line in ten seconds, not one a try.
+    const event = kind === 'full' || kind === 'popups' ? 'blocked' : kind;
+    const now = Date.now();
+    if (event !== 'failed' && now - (logged.get(event) ?? -quiet) >= quiet) {
+      logged.set(event, now);
+      options.log(event, kind === 'external' ? { scheme: /^[a-z][a-z0-9+.-]{0,30}(?=:)/i.exec(address)?.[0] ?? '' } : undefined);
+    }
+    if (!tab) return;
+    tab.notice = kind;
+    tab.detail = undefined;
+    changed();
+  }
+
+  /** Take the page off the window; the keys go back to Flow if the page had them. */
+  function hide() {
+    if (!shown) return;
+    const { view, window } = shown;
+    shown = undefined;
+    if (window.isDestroyed()) return;
+    const focused = !view.webContents.isDestroyed() && view.webContents.isFocused();
+    window.contentView.removeChildView(view);
+    if (focused && !window.webContents.isDestroyed()) window.webContents.focus();
+  }
+
+  /** Show the chosen tab where the interface placed it; hide every other one. */
+  function arrange() {
+    const window = options.window();
+    if (shown && (shown.window.isDestroyed() || shown.window !== window || shown.view.webContents.isDestroyed() ||
+        !bounds || tabs.find(tab => tab.id === active)?.view !== shown.view)) hide();
+    const tab = tabs.find(item => item.id === active);
+    if (!window || window.isDestroyed() || !bounds || !tab || tab.view.webContents.isDestroyed()) return;
+    // The interface measures in its CSS pixels; the window places views in its own, which differ when it is zoomed.
+    const zoom = window.webContents.getZoomFactor();
+    const place = { x: Math.round(bounds.x * zoom), y: Math.round(bounds.y * zoom), width: Math.round(bounds.width * zoom), height: Math.round(bounds.height * zoom) };
+    const { width, height } = window.getContentBounds();
+    const x = Math.min(place.x, Math.max(0, width - 1));
+    const y = Math.min(place.y, Math.max(0, height - 1));
+    tab.view.setBounds({ x, y, width: Math.max(1, Math.min(place.width, width - x)), height: Math.max(1, Math.min(place.height, height - y)) });
+    for (const item of tabs) if (!item.view.webContents.isDestroyed() && item.view.webContents.isAudioMuted()) item.view.webContents.setAudioMuted(false);
+    if (!shown) {
+      window.contentView.addChildView(tab.view);
+      shown = { view: tab.view, window };
+    }
+  }
+
+  function forget(tab: Tab) {
+    const index = tabs.indexOf(tab);
+    if (index < 0) return;
+    tabs.splice(index, 1);
+    for (const [key, value] of byContents) if (value === tab) byContents.delete(key);
+    if (active === tab.id) active = (tabs[index] ?? tabs[index - 1])?.id ?? null;
+    if (shown?.view === tab.view) hide();
+    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false });
+    arrange();
+    changed();
+  }
+
+  function watch(tab: Tab) {
+    const contents = tab.view.webContents;
+    byContents.set(contents.id, tab);
+    // A window a page opens becomes a tab of its own, without a handle on the page that opened it.
+    // A guarded address opens only from a page of its own origin, and only when the frame that asks is that page too.
+    contents.setWindowOpenHandler(({ url, referrer }) => {
+      const from = originOf(referrer.url);
+      const initiator = from === originOf(contents.getURL()) ? from : 'null';
+      const target = localOrigin(url);
+      const opened = target && tab.opened.has(target) && initiator === target ? new Set([target]) : new Set<string>();
+      if (url === 'about:blank' || !navigationAllowed(url, asker(opened, initiator))) notice(contents, externalScheme(url) ? 'external' : 'blocked', url);
+      else if (tabs.length >= maxBrowserTabs) notice(contents, 'full');
+      else if (tabs.filter(item => item.opener === tab.id).length >= maxPopups) notice(contents, 'popups');
+      else void open(url, opened, tab.id);
+      return { action: 'deny' };
+    });
+    contents.on('will-frame-navigate', event => {
+      const allowed = (event.isMainFrame ? navigationAllowed : frameAllowed)(event.url, asker(tab.opened, event.initiator?.origin ?? 'null'));
+      if (allowed) return;
+      event.preventDefault();
+      if (event.isMainFrame) notice(contents, externalScheme(event.url) ? 'external' : 'blocked', event.url);
+    });
+    // A redirect is judged against where the frame's navigation started. The request filter judges it too, but a
+    // service worker of the target could answer the redirected step without a request the filter sees.
+    contents.on('will-redirect', event => {
+      const node = event.frame?.frameTreeNodeId;
+      const first = (node !== undefined && tab.starts.get(node)) || 'null:';
+      if ((event.isMainFrame ? navigationAllowed : frameAllowed)(event.url, asker(tab.opened, event.initiator === null ? 'null' : event.initiator?.origin, first))) return;
+      event.preventDefault();
+      if (event.isMainFrame) notice(contents, 'blocked');
+    });
+    contents.on('will-attach-webview', event => event.preventDefault());
+    contents.on('will-prevent-unload', event => event.preventDefault());
+    // Electron would hand the site the first client certificate in the store.
+    contents.on('select-client-certificate', (event, _url, _list, callback) => {
+      event.preventDefault();
+      (callback as (certificate?: Certificate) => void)();
+    });
+    contents.on('did-start-navigation', details => {
+      if (details.isSameDocument) return;
+      const node = details.frame?.frameTreeNodeId;
+      if (node !== undefined) {
+        if (tab.starts.size > 256) tab.starts.clear();
+        tab.starts.set(node, details.url);
+      }
+      if (!details.isMainFrame) return;
+      tab.notice = undefined;
+      tab.detail = undefined;
+      changed();
+    });
+    contents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+      if (!isMainFrame || code === -3) return;
+      if (code === -20) { if (tab.notice !== 'blocked') notice(contents, 'blocked'); return; }
+      tab.notice = 'failed';
+      tab.detail = errorCode(description);
+      changed();
+    });
+    contents.on('render-process-gone', () => notice(contents, 'crashed'));
+    for (const event of ['did-start-loading', 'did-stop-loading', 'did-navigate', 'did-navigate-in-page', 'page-title-updated'] as const)
+      contents.on(event as 'did-start-loading', changed);
+    contents.once('destroyed', () => forget(tab));
+  }
+
+  async function open(url?: string, opened: Set<string> = new Set(), opener?: string): Promise<BrowserRefusal | null> {
+    if (closed) throw new Error('Closed');
+    const profile = await ready();
+    if (tabs.length >= maxBrowserTabs) return 'full';
+    const view = new WebContentsView({
+      webPreferences: {
+        session: profile, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
+        nodeIntegrationInWorker: false, webviewTag: false, devTools: false, webSecurity: true, allowRunningInsecureContent: false,
+        experimentalFeatures: false, plugins: false, spellcheck: false, disableDialogs: true, navigateOnDragDrop: false,
+        safeDialogs: true, autoplayPolicy: 'document-user-activation-required',
+      },
+    });
+    view.setBackgroundColor('#FFFFFF');
+    view.webContents.setWebRTCIPHandlingPolicy('default_public_interface_only');
+    const tab: Tab = { id: randomUUID(), view, opened, starts: new Map(), ...(opener && { opener }) };
+    tabs.push(tab);
+    // A tab opened while the window is closed is as silent as the others.
+    if (!options.window()) view.webContents.setAudioMuted(true);
+    watch(tab);
+    active = tab.id;
+    arrange();
+    changed();
+    if (url) view.webContents.loadURL(url).catch(() => { /* did-fail-load tells the tab why. */ });
+    return null;
+  }
+
+  /** What the person typed. Only this, never a page or an agent, lets a tab reach an origin on this computer. */
+  function address(input: string) {
+    const read = readAddress(input);
+    if (!('refused' in read) && read.local) typed.add(read.local);
+    return read;
+  }
+
+  async function logins(): Promise<BrowserLogin[]> {
+    if (!profile && !(await lstat(folder()).then(stat => stat.isDirectory(), () => false))) return [];
+    const cookies = await (await ready()).cookies.get({});
+    const sites = new Map<string, number>();
+    for (const cookie of cookies) {
+      const site = cookie.domain && cookieSite(cookie.domain);
+      if (site && browserSite.safeParse(site).success) sites.set(site, (sites.get(site) ?? 0) + 1);
+    }
+    return [...sites].sort(([a], [b]) => a.localeCompare(b)).slice(0, maxBrowserLogins).map(([site, cookies]) => ({ site, cookies }));
+  }
+
+  async function forgetSite(site: string | null) {
+    if (!profile && !(await lstat(folder()).then(stat => stat.isDirectory(), () => false))) return;
+    const current = await ready();
+    const within = (name: string) => name === site || name.endsWith('.' + site);
+    if (site === null) {
+      await current.clearData();
+      await current.clearAuthCache();
+    } else {
+      // The site and its subdomains: cookies, then what pages of theirs keep, then the cache.
+      const hosts = new Set([site]);
+      for (const cookie of await current.cookies.get({})) {
+        const domain = cookie.domain && cookieSite(cookie.domain);
+        if (!domain || !within(domain)) continue;
+        hosts.add(domain);
+        await current.cookies.remove((cookie.secure ? 'https://' : 'http://') + domain + (cookie.path || '/'), cookie.name);
+      }
+      const origins = new Set([...hosts].flatMap(name => ['https://' + name, 'http://' + name]));
+      for (const origin of typed) if (within(new URL(origin).hostname)) origins.add(origin);
+      for (const tab of tabs) {
+        const origin = originOf(tab.view.webContents.getURL());
+        if (origin !== 'null' && within(new URL(origin).hostname)) origins.add(origin);
+      }
+      await current.clearData({ dataTypes: ['backgroundFetch', 'cache', 'cookies', 'downloads', 'fileSystems', 'indexedDB', 'localStorage', 'serviceWorkers', 'webSQL'], origins: [...origins] });
+      await current.clearAuthCache();
+    }
+    await current.cookies.flushStore();
+    // An open page of the site would keep it signed in from memory until it is loaded again.
+    for (const tab of tabs) {
+      const contents = tab.view.webContents;
+      if (contents.isDestroyed()) continue;
+      const origin = originOf(contents.getURL());
+      if (site === null || (origin !== 'null' && within(new URL(origin).hostname))) contents.reload();
+    }
+  }
+
+  return {
+    state,
+    /** The hosts the system gives the Kerberos ticket to, as the core configured them. */
+    setTickets(hosts: readonly string[]) {
+      tickets = new Set(hosts.map(name => name.trim().toLowerCase().replace(/\.$/, '')).filter(Boolean));
+    },
+    /** The window closed, or its page went away and the window stays: no tab is shown until the interface places one again. */
+    detach(window?: BrowserWindow) {
+      bounds = null;
+      // With the window closed nobody hears or sees the pages: they keep working for processes, silently.
+      if (!window) for (const tab of tabs) if (!tab.view.webContents.isDestroyed()) tab.view.webContents.setAudioMuted(true);
+      if (placer) {
+        if (retired.size > 256) retired.clear();
+        retired.add(placer);
+        placer = undefined;
+      }
+      if (window && shown?.window === window) hide();
+      shown = undefined;
+    },
+    handlers: {
+      'browser.state': () => state(),
+      'browser.open': async ({ address: input }: { address: string }) => {
+        const read = address(input);
+        if ('refused' in read) return { refused: read.refused };
+        return { refused: await open(read.url, new Set(read.local ? [read.local] : [])) };
+      },
+      'browser.navigate': async ({ id, address: input }: { id: string; address: string }) => {
+        const tab = find(id);
+        const read = address(input);
+        if ('refused' in read) return { refused: read.refused };
+        // The tab keeps only what the person typed last: a site they open next cannot walk the history back to the old one.
+        tab.opened = new Set(read.local ? [read.local] : []);
+        tab.notice = undefined;
+        tab.detail = undefined;
+        tab.view.webContents.loadURL(read.url).catch(() => { /* did-fail-load tells the tab why. */ });
+        changed();
+        return { refused: null };
+      },
+      'browser.go': ({ id, action }: { id: string; action: BrowserAction }) => {
+        const contents = find(id).view.webContents;
+        if (action === 'back' && contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack();
+        else if (action === 'forward' && contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward();
+        else if (action === 'reload') contents.reload();
+        else if (action === 'stop') contents.stop();
+        return null;
+      },
+      'browser.select': ({ id }: { id: string }) => {
+        active = find(id).id;
+        arrange();
+        changed();
+        return null;
+      },
+      'browser.close': ({ id }: { id: string }) => {
+        forget(find(id));
+        return null;
+      },
+      'browser.place': ({ page, bounds: next }: BrowserPlace) => {
+        if (retired.has(page)) return null;
+        placer = page;
+        bounds = next;
+        arrange();
+        return null;
+      },
+      'browser.logins': logins,
+      'browser.forget': async ({ site }: { site: string | null }) => {
+        await forgetSite(site);
+        return null;
+      },
+    },
+    async close() {
+      closed = true;
+      if (pending) clearTimeout(pending);
+      for (const tab of [...tabs]) forget(tab);
+      const current = await profile?.catch(() => undefined);
+      if (!current) return;
+      await current.cookies.flushStore();
+      current.flushStorageData();
+    },
+  };
+}
+export type Browser = ReturnType<typeof createBrowser>;

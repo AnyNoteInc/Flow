@@ -236,3 +236,20 @@
 .terminal .fc13 { color: var(--term-13); } .terminal .bc13 { background: var(--term-13); }
 .terminal .fc14 { color: var(--term-14); } .terminal .bc14 { background: var(--term-14); }
 .terminal .fc15 { color: var(--term-15); } .terminal .bc15 { background: var(--term-15); }
+
+/* S7-07: the built-in browser. The core draws the page over .browser-page; the panel only keeps its place. */
+.work-panel > [role=tabpanel][data-tab=browser] { display: flex; overflow: hidden; }
+.browser { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.browser > p { margin: 8px 16px 0; }
+.browser-bar { display: flex; align-items: center; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--border-light); }
+.browser-bar .flow-field { flex: 1; min-width: 0; height: 40px; margin-left: 4px; font: var(--body-medium); }
+.browser-notice { color: var(--secondary); font: var(--body-medium); }
+.browser-page { position: relative; flex: 1; min-height: 120px; margin-top: 8px; border-top: 1px solid var(--border-light); background: #fff; }
+.browser-page > p { margin: 0; padding: 24px 16px; color: var(--muted); font: var(--body-medium); text-align: center; }
+.browser-logins { display: grid; gap: 8px; margin-top: 16px; }
+.browser-logins h3 { margin: 0; font: var(--title-medium); }
+.browser-logins ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.browser-logins li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 4px 12px; border-radius: 8px; background: var(--md-sys-color-surface-container); }
+.browser-logins li > span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; font: var(--body-medium); }
+.browser-logins li small { color: var(--muted); font: var(--body-small); }
+.browser-logins > p { margin: 0; padding: 0; }

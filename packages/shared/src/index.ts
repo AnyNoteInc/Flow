@@ -24,6 +24,7 @@ export * from './schedules.js';
 
 export * from './conversations.js';
 export * from './terminal.js';
+export * from './browser.js';
 
 export * from './watches.js';
 
