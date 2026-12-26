@@ -57,8 +57,8 @@ function provider(origin, tokens) {
     if (pathname === '/token' && codes.get(form.get('code')) === createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url')) return give();
   };
 }
-/** `requests` collects what came, so that a test can see what a server was told and what it was not. */
-export async function httpServer({ key, signIn = false, port = 0, requests = [], ...options } = {}) {
+/** `requests` collects what came, so that a test can see what a server was told and what it was not. `lost`: the tool whose answer never arrives. */
+export async function httpServer({ key, signIn = false, lost, port = 0, requests = [], ...options } = {}) {
   const tokens = new Set();
   let origin = '', pages;
   const server = createServer((request, response) => {
@@ -79,6 +79,7 @@ export async function httpServer({ key, signIn = false, port = 0, requests = [],
       if (key && !Object.values(request.headers).some(value => value === key || value === 'Bearer ' + key)) { response.writeHead(401).end(); return; }
       const message = JSON.parse(Buffer.concat(chunks).toString());
       requests.push(message);
+      if (lost && message.params?.name === lost) { request.socket.destroy(); return; }
       if (message.id === undefined) { response.writeHead(202).end(); return; }
       response.setHeader('content-type', 'application/json').end(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: answer(message, options) }));
     });

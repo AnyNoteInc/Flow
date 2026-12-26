@@ -498,21 +498,28 @@ export function mcpServers(options: ServersOptions) {
     if (!upstream) throw new ExternalReadError('offline');
     const timeout = cut(1000 * (entry.source.value.tool_timeout_sec ?? 60), 1000, 85_000);
     return guarded(path, signal, async stopped => {
-      const send = () => upstream.request({ kind: 'call', connection: connectionId(user, entry), name: tool.wire, arguments: args, timeout }, { signal: stopped, check: verify });
+      let sent = false;
+      const send = () => {
+        sent = false;
+        return upstream.request({ kind: 'call', connection: connectionId(user, entry), name: tool.wire, arguments: args, timeout },
+          { signal: stopped, check() { verify(); sent = true; } });
+      };
       let answer: UpstreamAnswer;
       try {
         answer = await send();
         // Closed after a while without calls, or restarted: the call was not made.
         if (answer.type === 'cold') { await connect(user, entry, stopped); verify(); answer = await send(); }
       } catch (error) {
-        if (stopped.aborted || !(error instanceof Refused)) throw error instanceof ToolRefusal ? error : new ToolRefusal('cancelled');
+        if (stopped.aborted || !(error instanceof Refused)) throw sent ? new ExternalReadError('offline', true) : error instanceof ToolRefusal ? error : new ToolRefusal('cancelled');
         answer = { type: 'failed', reason: error.reason, detail: error.detail };
+        sent = false;
       }
       if (answer.type === 'result') { note(path, digest); return readResult(answer.data, sensitive); }
-      const failed = answer.type === 'failed' ? answer : { reason: 'protocol' as const, detail: undefined };
+      const failed = answer.type === 'failed' ? answer : { reason: 'protocol' as const, detail: undefined, dispatched: undefined };
       // One slow or large answer says nothing about the server.
       if (!['timeout', 'tooLarge', 'busy', 'stale'].includes(failed.reason)) note(path, digest, failed.reason, failed.detail);
-      throw new ExternalReadError(readFailures[failed.reason] ?? 'offline');
+      // The gateway says what left it. A connection closed meanwhile says nothing about a call on it.
+      throw new ExternalReadError(readFailures[failed.reason] ?? 'offline', sent && (!!failed.dispatched || failed.reason === 'stale' || failed.reason === 'gateway'));
     });
   }
 

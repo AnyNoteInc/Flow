@@ -1,27 +1,27 @@
-import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import { ToolRefusal, type ExternalOperation, type ToolContext } from '@flow/mcp';
 import {
-  externalLimit, maxToolRights, toolAlias, toolMatrix, toolReview, type EditExternalPermission, type ExternalPermission,
-  type ServerCard, type ToolCard, type ToolChoice, type ToolRole, type ToolSubject,
+  externalLimit, maxToolRights, toolAlias, toolMatrix, type EditExternalPermission, type ExternalPermission, type ServerCard,
+  type ToolRole, type ToolSubject,
 } from '@flow/shared';
 import type { Handlers } from './gateway';
 import type { McpServers } from './mcp-servers';
 import { readArguments } from './mcp-reads';
 import { toolSchema, type StoredTool } from './server-tools';
 import { authorizedStep } from './agent-scope';
+import { storedCalls, type Decided } from './stored-calls';
 
-type Waiting = { user: string; card: ToolCard; check(): void; finish(decision: 'approve' | 'reject' | 'expire'): boolean };
 interface Options {
   home: string; db: Storage; servers: Pick<McpServers, 'known' | 'active' | 'offered' | 'call'>; redactor: Redactor;
   owner: (generation?: number) => string | undefined;
   current: (subject: ToolSubject) => boolean;
   /** The team stand: a step gets the servers of its profile only. */
   permits?: (subject: ToolSubject, card: ServerCard) => boolean;
-  reviewed: (entry: { id: string; threadId: string; runId?: string; role: ToolRole },
-    status: 'approved' | 'rejected' | 'expired') => void;
+  reviewed: Parameters<typeof storedCalls>[0]['log'];
+  /** What became of a call that waited for the person (S8-06). */
+  decided: (result: Decided) => void;
   changed: () => void;
   permissionsChanged: () => void;
   now?: () => number;
@@ -33,8 +33,12 @@ const maxCatalog = 200 * 1024;
 export function externalTools(options: Options) {
   const { home, db, servers, owner, redactor, current, changed, permissionsChanged } = options;
   const now = options.now ?? Date.now;
-  const reviews = new Map<string, Waiting>();
-  for (const item of db.toolActions.recover()) options.reviewed(item, 'expired');
+  // The decision is about this call, not about the turn that asked for it: that one has ended.
+  const calls = storedCalls({ store: db.toolActions, servers, owner, now, changed, decided: options.decided, log: options.reviewed, sensitive: redactor.containsSecret,
+    allowed(subject, card, tool) {
+      const offer = subject.account && servers.offered(subject.account, card, tool.wire);
+      try { return !!offer && isDeepStrictEqual(offer.tool.schema, tool.schema) && access(subject, card, tool) !== 'deny'; } catch { return false; }
+    } });
 
   function user(generation: number) {
     const value = owner(generation);
@@ -70,7 +74,7 @@ export function externalTools(options: Options) {
       db.toolActions.set(actor, input.epoch, item.name, input.change.policy, item.role, item.path);
     }
     permissionsChanged();
-    refresh();
+    calls.refresh();
     return matrix(actor);
   }
 
@@ -86,9 +90,10 @@ export function externalTools(options: Options) {
     const overrides = new Set(items.flatMap(({ card }) => card.origin.kind === 'repo' && card.origin.key === project ? [card.name] : []));
     return items.filter(({ card }) => card.origin.kind === 'repo' ? card.origin.key === project : !overrides.has(card.name));
   }
-  function policy(subject: ToolSubject, card: ServerCard, tool: StoredTool) {
+  const policy = (subject: ToolSubject, card: ServerCard, tool: StoredTool) => current(subject) ? access(subject, card, tool) : 'deny';
+  function access(subject: ToolSubject, card: ServerCard, tool: StoredTool) {
     const actor = subject.account;
-    if (!actor || actor !== owner() || !current(subject)) return 'deny';
+    if (!actor || actor !== owner()) return 'deny';
     const id = project(subject);
     if (options.permits ? !options.permits(subject, card) : subject.profileSlot) return 'deny';
     const offer = servers.offered(actor, card, tool.wire);
@@ -98,53 +103,6 @@ export function externalTools(options: Options) {
     return entry(actor, card, subject.role, tool).effective;
   }
 
-  function consent(subject: ToolSubject, card: ServerCard, tool: StoredTool, args: Record<string, unknown>, context: ToolContext) {
-    const actor = subject.account!;
-    const { threadId, role, runId, workflowId } = subject;
-    const created = now();
-    const expiration = created + 60_000;
-    const review = toolReview.parse({
-      id: randomUUID(), version: 1, createdAt: new Date(created).toISOString(), expiresAt: new Date(expiration).toISOString(),
-      target: { path: card.path, revision: card.revision, digest: card.digest, tool: tool.name, name: toolAlias(card.name, tool.name), role },
-      endpoint: card.target, threadId, runId, workflow: workflowId, project: project(subject),
-      input: args, epoch: db.access.epoch(),
-    });
-    const check = () => {
-      context.check();
-      if (now() >= expiration || now() < created || db.access.epoch() !== review.epoch || context.signal.aborted ||
-          redactor.containsSecret(JSON.stringify(review)) || !isDeepStrictEqual(args, review.input) ||
-          policy(subject, card, tool) !== 'ask') throw new ToolRefusal('cancelled');
-    };
-    check();
-    if (reviews.size >= 80) throw new ToolRefusal('denied');
-    const visible = db.toolActions.create(actor, review);
-    return new Promise<() => void>((resolve, reject) => {
-      const expire = () => finish('expire');
-      const timer = setTimeout(expire, expiration - created);
-      function finish(choice: 'approve' | 'reject' | 'expire') {
-        if (!reviews.delete(review.id)) return false;
-        clearTimeout(timer);
-        context.signal.removeEventListener('abort', expire);
-        try {
-          db.toolActions.decide(actor, visible, choice);
-          options.reviewed({ id: review.id, threadId, runId, role },
-            choice === 'approve' ? 'approved' : choice === 'reject' ? 'rejected' : 'expired');
-          if (choice === 'approve') resolve(check);
-          else reject(new ToolRefusal(choice === 'reject' ? 'denied' : 'cancelled'));
-        } catch {
-          reject(new ToolRefusal('cancelled'));
-          changed();
-          return false;
-        }
-        changed();
-        return true;
-      }
-      reviews.set(review.id, { user: actor, card: visible, finish, check });
-      context.signal.addEventListener('abort', expire, { once: true });
-      if (context.signal.aborted) expire();
-      else changed();
-    });
-  }
   function operations(subject: ToolSubject): ExternalOperation[] {
     const actor = subject.account;
     const live = db.runs.mode !== 'replay';
@@ -159,12 +117,12 @@ export function externalTools(options: Options) {
     const short = found.reduce((size, { tool }) => size + tool.about.length + JSON.stringify(tool.schema).length, 0) > maxCatalog;
     return found.map(({ card, tool }) => {
       const allowed = () => policy(subject, card, tool);
-      const invoke = async (args: Record<string, unknown>, context: ToolContext) => {
-        if (!isDeepStrictEqual(context.subject, subject) || allowed() !== context.decision) throw new ToolRefusal('denied');
-        const permitted = context.decision === 'ask' ? await consent(subject, card, tool, structuredClone(args), context) : context.check;
+      const verify = (context: ToolContext) => { if (!isDeepStrictEqual(context.subject, subject) || allowed() !== context.decision) throw new ToolRefusal('denied'); };
+      const run = async (args: Record<string, unknown>, context: ToolContext) => {
+        verify(context);
         const sent = structuredClone(args);
         const check = () => {
-          permitted();
+          context.check();
           if (allowed() !== context.decision || !isDeepStrictEqual(sent, args) || redactor.containsSecret(JSON.stringify(sent))) throw new ToolRefusal('cancelled');
         };
         check();
@@ -174,35 +132,20 @@ export function externalTools(options: Options) {
       return {
         description: { name: toolAlias(card.name, tool.name), description: about.slice(0, short ? 200 : 1024),
           inputSchema: (short ? toolSchema(tool.schema, redactor.containsSecret, [0]) : tool.schema) ?? { type: 'object' } },
-        policy: allowed, parse: readArguments, run: invoke,
-        // S8-06: a live call never waits for a person inside the call.
-        ...(!live && { ask: invoke }),
+        policy: allowed, parse: readArguments, run,
+        ...(!subject.runId && { ask: (args: Record<string, unknown>, context: ToolContext) => { verify(context); context.check(); return calls.ask(subject, card, tool, args, project(subject)); } }),
       };
     });
-  }
-  function refresh() {
-    for (const item of reviews.values()) {
-      try { item.check(); } catch { item.finish('expire'); }
-    }
-  }
-  function decide(input: ToolChoice) {
-    const waiting = reviews.get(input.id);
-    if (!waiting || waiting.user !== user(input.generation) || waiting.card.digest !== input.digest ||
-        waiting.card.version !== input.version) throw new Error('Stale tool decision');
-    try { waiting.check(); }
-    catch (error) { waiting.finish('expire'); throw error; }
-    if (!waiting.finish(input.decision)) throw new Error('Decision not saved');
-    return null;
   }
   const handlers: Handlers = {
     'mcp.permissions': ({ generation }) => matrix(user(generation)),
     'mcp.setPermission': change,
     'inbox.tools': ({ generation }) => {
       const actor = user(generation);
-      refresh();
-      return [...reviews.values()].filter(item => item.user === actor).map(item => structuredClone(item.card));
+      calls.refresh();
+      return calls.list(actor);
     },
-    'inbox.decideTool': decide,
+    'inbox.decideTool': calls.decide,
   };
   function declarations(actor: string) {
     if (actor !== owner()) throw new ToolRefusal('denied');
@@ -224,6 +167,10 @@ export function externalTools(options: Options) {
     });
   }
 
-  return { handlers, operations, policies, declarations, refresh, close() { for (const item of reviews.values()) item.finish('expire'); } };
+  return { handlers, operations, policies, declarations, refresh: calls.refresh,
+    /** The person removed the session: nobody is left to hear about its cards. */
+    forget: (conversation: string) => calls.drop(subject => subject.conversation === conversation),
+    /** Another person signed in, or the application closes. */
+    reset: () => calls.drop() };
 }
 export type ExternalTools = ReturnType<typeof externalTools>;

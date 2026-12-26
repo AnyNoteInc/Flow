@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
 import { CommentReview, ProposeComment, useCommentCards } from './comment-review'
-import { ToolApproval, useToolCards } from './tool-review'
+import { ToolApproval, toolWaits, useToolCards } from './tool-review'
 import { BrowserApproval, useBrowserCards } from './browser-review'
 import { ComputerApproval, useComputerCards } from './computer-cards'
 import { PushApproval, usePushCards } from './push-review'
@@ -13,7 +13,7 @@ import { FollowIssue, ObservationCard, ObservationProposal } from './watch-inbox
 import { CommandReview } from './command-review'
 import { Publication } from './publication'
 import { TeamReview, useTeamCards } from './team-review'
-import { binaryFiles, changedFiles, visible, testOutcome, type CommandCard, type PublicationCard, type InboxDecision, type InboxItem, type RunSummary, type Verification } from '@flow/shared'
+import { binaryFiles, changedFiles, visible, testOutcome, type CommandCard, type PublicationCard, type ToolCard, type InboxDecision, type InboxItem, type RunSummary, type Verification } from '@flow/shared'
 import { Activity, ArrowRight, Check, CheckCircle2, CircleAlert, Clock, GitBranch, Inbox as InboxIcon, Logs,
   Monitor, SquarePen } from './icons'
 import { ConfigPanel } from './config'
@@ -34,7 +34,7 @@ const runNames = {
 const runLink = (runId: string) => '#/processes?run=' + encodeURIComponent(runId)
 
 // A comment Jira did not take stays with the person until it is sent or rejected.
-const undecided = ({ status }: { status: string }) => ['pending', 'applying', 'failed'].includes(status)
+const undecided = (item: { status: string } | ToolCard) => 'toolRequest' in item ? toolWaits(item) : ['pending', 'applying', 'failed'].includes(item.status)
 export function useInbox(live = false) {
   const watches = useWatches()
   const conversations = useCorrespondence(watches.generation,watches,live)

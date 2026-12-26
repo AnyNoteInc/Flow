@@ -199,6 +199,17 @@ it('ends a running call when the server is switched off, and removes a server wi
   expect(app.card().status).toBe('new');
 });
 
+it('tells a call that may have reached the server from one that never left', async () => {
+  const server = await website({ lost: 'add_comment' });
+  app.write(remote(server.url));
+  await app.act('connect');
+  const comment = { target: 'PAY-241', text: 'Проверить' };
+  await expect(call('add_comment', comment)).rejects.toMatchObject({ reason: 'offline', sent: true });
+  expect(server.requests.filter(item => item.method === 'tools/call')).toHaveLength(1);
+  await server.close();
+  await expect(call('add_comment', comment)).rejects.toMatchObject({ reason: 'offline', sent: false });
+});
+
 it('reads the tools again when the server or the person says so', async () => {
   const tools = testTools.slice(0, 2);
   const server = await website({ tools });

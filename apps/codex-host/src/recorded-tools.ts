@@ -65,7 +65,7 @@ export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: Mcp
     signal.throwIfAborted();
     if (!active()) throw new Error('Expired tool context');
     if (call.name === 'browser_read' && Array.isArray(result.lines)) page = result.lines.filter(line => typeof line === 'string');
-    if (call.name.startsWith('ext_')) {
+    if (call.name.startsWith('ext_') && !result.cardId) {
       // The recorded answer speaks of the record it asked for, so the server has to know that record.
       const asked = args.query ?? args.target;
       if (result.failed || typeof asked !== 'string' || !String(result.untrustedText).includes(asked)) throw new Error('Unexpected training response');

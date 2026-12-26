@@ -1,6 +1,6 @@
 import { commRequests,commRef } from './comms.ts';
 import { portableCollections, transferName, importPreview, importChoice, importReport } from './transfer.ts';
-import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool-access.ts';
+import { editExternalPermission, maxToolCards, toolCard, toolChoice, toolMatrix, toolOutcome } from './tool-access.ts';
 import { serverAction, serverAuthentication, serverDirectory, serverInspection, serverKeyInput, serverOutcome, serverSave, serverText } from './trust.ts';
 import { repositoryBranch, repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
 import { localFolderAdded, localFolderRef, localFolders, localNodeRef, localRepository } from './local-folders.ts';
@@ -393,8 +393,8 @@ export const requests = {
   'inbox.comments': { args: z.tuple([memorySession]), result: z.array(issueComment).max(100) },
   'inbox.proposeComment': { args: z.tuple([issueCommentRequest]), result: issueComment },
   'inbox.decideComment': { args: z.tuple([issueCommentDecision]), result: issueComment },
-  'inbox.tools': { args: z.tuple([memorySession]), result: z.array(toolCard).max(80) },
-  'inbox.decideTool': { args: z.tuple([toolChoice]), result: done },
+  'inbox.tools': { args: z.tuple([memorySession]), result: z.array(toolCard).max(maxToolCards * 2) },
+  'inbox.decideTool': { args: z.tuple([toolChoice]), result: toolOutcome },
   'inbox.browser': { args: z.tuple([memorySession]), result: z.array(browserCard).max(maxBrowserCards) },
   'inbox.decideBrowser': { args: z.tuple([browserChoice]), result: done },
   /** S8-08: what the agent waits for in the programs of this Mac. */

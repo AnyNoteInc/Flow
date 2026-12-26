@@ -14,7 +14,8 @@ export class ToolRefusal extends Error {
   constructor(readonly reason: 'denied' | 'cancelled') { super('Tool not executed'); }
 }
 export class ExternalReadError extends Error {
-  constructor(readonly reason: ExternalReadFailure) { super('External read failed'); }
+  /** `sent`: the call may have reached the server. */
+  constructor(readonly reason: ExternalReadFailure, readonly sent = false) { super('External read failed'); }
 }
 export interface ToolContext {
   subject: ToolSubject;
@@ -60,7 +61,7 @@ export interface IssueOptions {
   /** While app-server is starting its environment already has the lease, but no tools are available. */
   verified?: () => boolean;
   /** The core's own record of what a call did. The model's text is never the source of a link. */
-  completed?: (name: InternalTool, args: Output, result: Output) => void;
+  completed?: (name: string, args: Output, result: Output) => void;
   /** The conversation is about to hold what a site, a server or a run wrote (S8-07). */
   outside?: () => void;
   /** The time of this turn, when it is not the usual one. */
@@ -260,7 +261,8 @@ export function toolAuthority(options: Options) {
       const image = picture === undefined ? undefined : name === 'browser_screenshot' ? toolImage.safeParse(picture).data : undefined;
       if (picture !== undefined && !image) return refuse('failed');
       audit('completed');
-      if (name) try { grant.completed?.(name, args, result); } catch { /* A receipt never changes the outcome of the call. */ }
+      const called = name ?? alias;
+      if (called) try { grant.completed?.(called, args, result); } catch { /* A receipt never changes the outcome of the call. */ }
       return { type: 'output', ticket, data: Object.fromEntries(Object.entries(result)), ...(image && { image }) };
     } catch (error) {
       if (bound && error instanceof ExternalReadError) {

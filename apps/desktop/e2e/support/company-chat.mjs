@@ -12,12 +12,16 @@ export function companyChat({ home, args, send, record }) {
   const { FLOW_LEASE: lease, FLOW_LEASE_THREAD: thread, FLOW_LEASE_SESSION: session, FLOW_GATEWAY_TOKEN: token } = process.env;
   const asked = new Map(), stops = new Map();
 
-  async function tool(name, input) {
+  async function call(method, params) {
     const url = /^url = "(http:\/\/127\.0\.0\.1:\d+\/mcp)"$/m.exec(readFileSync(join(home, 'config.toml'), 'utf8'))[1];
-    const response = await fetch(url, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: input } }),
+    const response = await fetch(url, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25',
         'x-flow-lease': lease, 'x-flow-thread': thread, 'x-flow-session': session } });
-    const { result, error } = await response.json();
+    return response.json();
+  }
+  const names = async () => (await call('tools/list', {})).result.tools.map(item => item.name);
+  async function tool(name, input) {
+    const { result, error } = await call('tools/call', { name, arguments: input });
     record({ tool: name, output: error ? 'refused' : result.structuredContent });
     if (error) throw new Error('Refused');
     return result.structuredContent;
@@ -40,7 +44,7 @@ export function companyChat({ home, args, send, record }) {
         note('item/completed', { item });
         return allowed;
       },
-      tool,
+      tool, names,
     };
   }
   const plays = [
@@ -53,6 +57,14 @@ export function companyChat({ home, args, send, record }) {
     [/^Человек разрешил карточку .*Удалить 2 письма/, async ({ step }) => await step('Удаляю письма из перечня', 'press_key') ?
       '## Готово\n\n| Письмо | Итог |\n| --- | --- |\n| Счёт за ноябрь | удалено |\n| Скидки недели | удалено |\n\n```mermaid\ngraph LR\n  A[Входящие] --> B[Корзина]\n```' :
       'Доступ к Почте отозван, письма на месте.'],
+    // S8-06: a server of the person, switched on in this very session. Its tools are named by the alias in the catalog.
+    [/^Найди PAY-241/, async ({ tool, names }) => {
+      const name = part => names().then(all => all.find(item => item.startsWith('ext_') && item.endsWith('__' + part)));
+      const { untrustedText } = await tool(await name('search'), { query: 'PAY-241' });
+      const { status } = await tool(await name('add_comment'), { target: 'PAY-241', text: 'Проверить повторное нажатие' });
+      return (untrustedText.includes('PAY-241') ? 'Нашёл PAY-241. ' : 'Не нашёл. ') + (status === 'waiting' ? 'Комментарий ждёт вашего решения.' : 'Комментарий не создан.');
+    }],
+    [/^Человек разрешил карточку .*вызов выполнен/, async () => 'Комментарий к PAY-241 добавлен.'],
     [/^Подожди/, ({ step }) => step('Жду', 'get_app_state').then(() => 'Готово.')],
   ];
   return {

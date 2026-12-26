@@ -2,6 +2,7 @@ import { visibleLog } from './log-access';
 import { activityService } from './activity';
 import { settingsTransfer } from './settings-transfer';
 import { externalTools, type ExternalTools } from './tool-access';
+import { callNews } from './stored-calls';
 import { mcpServers, serverActive, type McpServers } from './mcp-servers';
 import { projectWorkspaces, type ProjectWorkspaces } from './project-workspaces';
 import { prepareWorkspace } from '@flow/engine';
@@ -289,7 +290,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     clearInterval(dailyBackup);
     clearTimeout(barRefresh);
     bar.close();
-    external?.close();
+    external?.reset();
     servers?.cancel();
     await updates?.close();
     await upkeep?.drain();
@@ -522,7 +523,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         }[event], { source: 'codex-host', data });
       } });
     agent = startAgent({ home, logs, publish, redactor, vault, config,
-      watchSession: () => { servers?.cancel(); processes?.watchSession(); }, noteMessage: activity?.message,
+      watchSession: () => { servers?.cancel(); external?.reset(); processes?.watchSession(); }, noteMessage: activity?.message,
       conversations: { history: db.chats, projects, repo: () => replay && db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
         ...(!replay && { kinds: ['personal', 'process', 'branch'] as const, facts: () => companyFacts(db) }),
         disconnect: () => processes?.closeSessionRuns(),
@@ -537,7 +538,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         branch: id => branches.chat(id),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) },
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint, programs, application: db.access.application,
-      removed: conversation => browserAgent?.forget(conversation),
+      removed: conversation => { browserAgent?.forget(conversation); external?.forget(conversation); },
       audit: action => db.trackProcessMemory(action, 'codex-runs') });
     if (replay) teams = teamPackages(home, db, agent.owner, redactor, () => {
       servers?.refresh();
@@ -576,9 +577,15 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       permits: bindingsForRoles?.permits,
       home, db, servers, owner: agent.owner, redactor,
       current: subject => !!agent?.activeSubject(subject) && !!gateway?.available() && !shutdown.exiting(),
-      reviewed: ({ id, threadId, runId, role }, status) => logs.log('info', 'mcp.review.' + status, {
-        approved: 'Разрешён один вызов', rejected: 'Вызов отклонён', expired: 'Запрос на вызов отменён',
-      }[status], { source: 'mcp-gateway', thread: threadId, run: runId, data: { id, role } }),
+      reviewed(status, { id, threadId, runId, role, reason }) {
+        if (status === 'pending') attention('Агент ждёт решения о вызове на сервере.', '#/inbox');
+        logs.log(status === 'failed' || status === 'unknown' ? 'warn' : 'info', 'mcp.review.' + status, {
+          pending: 'Вызов ждёт решения человека', approved: 'Разрешён один вызов', rejected: 'Вызов отклонён', expired: 'Карточка вызова больше не действует',
+          done: 'Разрешённый вызов выполнен', failed: 'Разрешённый вызов не удался', unknown: 'Неизвестно, выполнен ли разрешённый вызов',
+        }[status], { source: 'mcp-gateway', thread: threadId, run: runId, data: { id, role, ...(reason && { reason }) } });
+      },
+      // S8-06: an approved call has been made, or will never be. The chat that asked for it goes on with the result.
+      decided(result) { if (result.subject.conversation) agent?.decided(result.subject.conversation, callNews(result)); },
       changed: () => publish('tools.changed', null),
       permissionsChanged: () => { tools?.refresh(); publish('mcp.changed', null); publish('settings.accessChanged', null); },
     });

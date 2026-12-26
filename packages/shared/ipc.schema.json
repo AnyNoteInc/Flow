@@ -2550,7 +2550,20 @@
               "maxItems": 1
             },
             "result": {
-              "$ref": "#/$defs/__schema7"
+              "type": "object",
+              "properties": {
+                "result": {
+                  "type": "string",
+                  "enum": [
+                    "applied",
+                    "gone"
+                  ]
+                }
+              },
+              "required": [
+                "result"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -14533,7 +14546,15 @@
         },
         "status": {
           "type": "string",
-          "const": "pending"
+          "enum": [
+            "pending",
+            "applying",
+            "done",
+            "failed",
+            "unknown",
+            "rejected",
+            "expired"
+          ]
         },
         "toolRequest": {
           "type": "object",
@@ -14589,6 +14610,11 @@
               ],
               "additionalProperties": false
             },
+            "server": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
             "endpoint": {
               "type": "string",
               "maxLength": 4096
@@ -14603,16 +14629,16 @@
               "format": "uuid",
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
+            "conversation": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
             "project": {
               "$ref": "#/$defs/__schema123"
             },
             "workflow": {
               "$ref": "#/$defs/__schema123"
-            },
-            "epoch": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
             },
             "input": {
               "type": "object",
@@ -14630,11 +14656,35 @@
             "createdAt",
             "expiresAt",
             "target",
+            "server",
             "endpoint",
             "threadId",
-            "epoch",
             "input"
           ],
+          "additionalProperties": false
+        },
+        "outcome": {
+          "type": "object",
+          "properties": {
+            "reason": {
+              "type": "string",
+              "enum": [
+                "authorization",
+                "credentialStore",
+                "offline",
+                "timeout",
+                "tooLarge",
+                "withheld",
+                "refused",
+                "changed",
+                "elapsed"
+              ]
+            },
+            "text": {
+              "type": "string",
+              "maxLength": 4000
+            }
+          },
           "additionalProperties": false
         }
       },

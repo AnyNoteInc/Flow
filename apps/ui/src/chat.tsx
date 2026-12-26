@@ -10,6 +10,7 @@ import { Progress } from './chat-progress'
 import { ComputerApproval } from './computer-cards'
 import { useComputer } from './computer-use'
 import { BrowserApproval } from './browser-review'
+import { ToolApproval } from './tool-review'
 import type { InboxData } from './inbox'
 import { ArrowUp, Bot, MessageSquare, PanelOpen, RightPanel, Square, SquarePen } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
@@ -34,6 +35,7 @@ const liveExamples = ['Что ты умеешь?', mailExample, 'Какие у �
 /** The cards the agent of this session waits with. They are in the Inbox as well. */
 function sessionCards(cards: InboxData['pending'], session?: string) {
   return !session ? [] : cards.filter(card => 'computerRequest' in card ? card.computerRequest.conversation === session :
+    'toolRequest' in card ? card.toolRequest.conversation === session :
     'browserRequest' in card && card.browserRequest.session === session).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
@@ -310,7 +312,8 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
         {error === 'change' && <p role="alert">Не удалось изменить настройки чата. Повторите попытку.</p>}
         {state.busy && <Progress key={'progress-' + state.generation} state={state} />}
         {waiting.map(card => 'computerRequest' in card ?
-          <ComputerApproval key={card.id} card={card} generation={state.generation} onResult={tell} /> : 'browserRequest' in card &&
+          <ComputerApproval key={card.id} card={card} generation={state.generation} onResult={tell} /> : 'toolRequest' in card ?
+          <ToolApproval key={card.id} card={card} generation={state.generation} onResult={tell} /> : 'browserRequest' in card &&
           <BrowserApproval key={card.id} card={card} generation={state.generation} onResult={tell} />)}
         {outcome && <p className="waiting" role="status">{outcome}</p>}
         {state?.error && <p role="alert">{replay && state.error === 'failed' ?

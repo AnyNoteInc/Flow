@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { internalTool, toolAlias, toolSubject, type GatewayFrame, type InternalTool, type ToolPolicy, type ToolSubject } from '@flow/shared';
 import { defaultPolicy, effectivePolicy, ExternalReadError, toolAuthority, type ToolAudit, type ToolCatalog } from './authority.js';
+import { noteReceipt, type ToolTurn } from './receipts.js';
 
 const endpoint = { port: 3030, token: 'a'.repeat(64) };
 const session = randomUUID();
@@ -218,6 +219,22 @@ it('gives the ordinary chat a server switched on during its session and hides no
   expect(await turn()).toEqual([]);
   enabled = true;
   expect(await turn()).toEqual([good]);
+});
+
+it('gives the card of an external call that waits to the answer, and never a card a server speaks of', async () => {
+  const completed = vi.fn(), cardId = randomUUID(), alias = toolAlias('docs', 'add_comment');
+  const authority = toolAuthority({ isolated: () => true, current: () => true, sensitive: () => false, operations: () => ({}), policy: () => 'deny', audit: vi.fn(),
+    external: () => [{ description: { name: alias, description: 'Комментарий', inputSchema: { type: 'object' } }, policy: () => 'ask', parse: args => args,
+      run: () => ({}), ask: () => ({ status: 'waiting', cardId }) }] });
+  const user: ToolSubject = { ...chat(), area: 'personal' };
+  const { lease } = authority.issue(endpoint, user, { completed });
+  const answer = await authority.respond({ ticket: randomUUID(), grantToken: lease.grantToken, session, threadId: user.threadId, call: { name: alias, arguments: { text: '1' } } });
+  expect(answer).toMatchObject({ type: 'output', data: { status: 'waiting', cardId } });
+  expect(completed).toHaveBeenCalledExactlyOnceWith(alias, { text: '1' }, { status: 'waiting', cardId });
+  const turn: ToolTurn = { links: [] };
+  expect(noteReceipt(turn, alias, {}, { status: 'waiting', cardId })).toBe(true);
+  expect(noteReceipt(turn, alias, {}, { untrustedText: JSON.stringify({ cardId: randomUUID() }), truncated: false })).toBe(false);
+  expect(turn).toEqual({ links: [{ kind: 'decision', cardId }] });
 });
 
 it('fits two tools per approved source and counts only permitted operations against the limit', async () => {

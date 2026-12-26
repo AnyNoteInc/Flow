@@ -4,11 +4,12 @@ import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest';
 import type { Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { toolAuthority, type ToolAudit } from '@flow/mcp';
+import { ExternalReadError, toolAuthority, type ToolAudit } from '@flow/mcp';
 import { summaryGraph, toolAlias, type EditExternalPermission, type ToolCard, type ToolSubject } from '@flow/shared';
 import { localProject } from './access';
 import { httpServer, programFile, serverFixture, testTools, type ServerFixture } from './mcp-fixture';
 import type { McpServers } from './mcp-servers';
+import { callNews, type Decided } from './stored-calls';
 import { externalTools, type ExternalTools } from './tool-access';
 import { workflowCatalog } from './workflow-catalog';
 
@@ -18,6 +19,9 @@ let app: ServerFixture, home: string, db: Storage, handler: ExternalTools, call:
 let time = Date.now();
 let authority: ReturnType<typeof toolAuthority>;
 const reviewed = vi.fn();
+const decided = vi.fn<(result: Decided) => void>();
+const chat = { area: 'personal' as const, conversation: randomUUID() };
+const answered = () => vi.waitFor(() => { expect(decided).toHaveBeenCalled(); return decided.mock.calls.at(-1)![0]; });
 const events: ToolAudit[] = [];
 const generation = 7;
 const session = randomUUID();
@@ -53,18 +57,19 @@ async function open(mode?: 'replay' | 'live') {
   await approve();
   call = vi.spyOn(app.servers, 'call');
   const current = (subject: ToolSubject) => subject.account === app.state.user && subject.session === session;
-  handler = externalTools({ reviewed, home, db, redactor: app.redactor, current, servers: app.servers, now: () => time, changed: vi.fn(),
+  handler = externalTools({ reviewed, decided, home, db, redactor: app.redactor, current, servers: app.servers, now: () => time, changed: vi.fn(),
     owner: id => !id || id === generation ? app.state.user : undefined, permissionsChanged: () => authority.refresh() });
   authority = toolAuthority({ operations: () => ({}), external: handler.operations, isolated: () => true,
     policy: () => 'deny', sensitive: app.redactor.containsSecret, now: () => time, current,
     audit: entry => { db.permissions.audit(entry); events.push(entry); } });
 }
 async function shut() {
-  authority.clear(); handler.close();
+  authority.clear(); handler.reset();
   await app.close();
 }
 beforeEach(async () => {
   reviewed.mockClear();
+  decided.mockClear();
   events.length = 0;
   await open();
 });
@@ -99,114 +104,161 @@ it('enforces role, active step, project and domain without querying a peer on de
   expect(call).toHaveBeenCalledOnce();
 });
 
-it('runs exactly the reviewed recipient and text once and records matching audit and log events', async () => {
+it('asks without waiting and makes exactly the reviewed call once, with matching audit and log events', async () => {
   await expect(policy('add_comment', { kind: 'policy', policy: 'allow' })).rejects.toThrow();
-  const { frame, subject } = connect();
+  const { frame, subject, release } = connect(chat);
   expect(await frame('add_comment', { ...comment, text: 'protected-control' })).toMatchObject({ type: 'refused' });
-  const result = frame('add_comment', comment);
+  const asked = await frame('add_comment', comment);
   const [card] = await cards();
-  expect(card?.toolRequest.input).toEqual(comment);
+  expect(asked).toMatchObject({ type: 'output', data: { status: 'waiting', cardId: card!.id } });
+  // The turn is over before the person answers.
+  release();
+  expect(card).toMatchObject({ status: 'pending', toolRequest: { input: comment, server: 'docs', conversation: chat.conversation } });
+  expect(decide({ ...card!, digest: 'f'.repeat(64) })).toEqual({ result: 'gone' });
   expect(call).not.toHaveBeenCalled();
-  expect(() => decide({ ...card!, digest: 'f'.repeat(64) })).toThrow();
   card!.toolRequest.input.text = 'Edited in the view';
-  await decide(card!);
-  expect(() => decide(card!)).toThrow();
-  expect(await result).toMatchObject({ type: 'output' });
+  expect(decide(card!)).toEqual({ result: 'applied' });
+  expect(decide(card!)).toEqual({ result: 'gone' });
+  expect((await cards())[0]).toMatchObject({ status: 'applying' });
+  const news = await answered();
+  expect(news).toMatchObject({ status: 'done', subject, card: { id: card!.id, status: 'done', outcome: { text: expect.stringContaining('PAY-241') } }, result: { truncated: false } });
+  expect(callNews(news)).toMatchObject({ go: true, text: expect.stringContaining('вызов выполнен'), shown: 'Выполнено: «add_comment» на сервере «docs».' });
   expect(call).toHaveBeenCalledOnce();
   expect(call).toHaveBeenCalledWith(app.user(), expect.anything(), expect.objectContaining({ wire: 'add_comment' }), comment, expect.anything());
+  expect((await cards())[0]).toMatchObject({ status: 'done' });
+  expect(reviewed.mock.calls.map(([status]) => status)).toEqual(['pending', 'approved', 'done']);
   const audit = new Database(join(home, 'state/runtime.db'), { readonly: true });
   try {
-    const rows = audit.prepare("SELECT action,fields FROM audit_log WHERE actor='thread' AND action LIKE 'mcp.%' ORDER BY id").all() as { action: string; fields: string }[];
-    expect(reviewed).toHaveBeenCalledWith(expect.objectContaining({ id: card!.id, threadId: subject.threadId }), 'approved');
-    expect(audit.prepare("SELECT target FROM audit_log WHERE action='mcp.review.approved'").pluck().get()).toBe(card!.id);
-    expect(rows.map(row => row.action)).toEqual(events.map(event => 'mcp.' + event.status));
-    expect(rows.every(row => JSON.parse(row.fields)[0] === subject.threadId)).toBe(true);
+    const rows = audit.prepare("SELECT action FROM audit_log WHERE actor='thread' AND action LIKE 'mcp.%' ORDER BY id").pluck().all();
+    expect(rows).toEqual(events.map(event => 'mcp.' + event.status));
+    expect(audit.prepare("SELECT action,target FROM audit_log WHERE action LIKE 'mcp.review.%' ORDER BY id").all())
+      .toEqual([{ action: 'mcp.review.approved', target: card!.id }, { action: 'mcp.review.done', target: card!.id }]);
     expect(audit.prepare('SELECT digest FROM approvals WHERE item_id=?').pluck().get(card!.id)).toBe(card!.digest);
+    expect(audit.prepare("SELECT json_extract(content,'$.outcome') FROM inbox_items").pluck().all()).toEqual(['done']);
     expect(JSON.stringify(audit.prepare('SELECT * FROM inbox_items').all())).not.toContain(comment.text);
   } finally { audit.close(); }
 });
 
-it('expires pending requests on edits, owner changes, timeout, grant loss, reject and policy revocation', async () => {
-  await policy('search', { kind: 'policy', policy: 'ask' });
-  for (const flag of ['reject', 'elapsed', 'disconnect', 'changed', 'owner', 'deny']) {
-    const { frame } = connect();
-    const result = frame('search', search);
-    const [card] = await cards();
-    expect(card).toBeDefined();
-    if (flag === 'reject') await decide(card!, 'reject');
-    if (flag === 'elapsed') time += 61_000;
-    if (flag === 'disconnect') authority.clear();
+it('keeps one card for equal requests and leaves places for others', async () => {
+  const { frame } = connect(chat);
+  const ask = async (text: string, by = frame) => (await by('add_comment', { ...comment, text }) as { data: Record<string, unknown> }).data;
+  const { cardId } = await ask('1');
+  expect(await ask('1')).toEqual({ status: 'waiting', cardId });
+  for (const text of ['2', '3', '4', '5']) expect(await ask(text)).toMatchObject({ status: 'waiting' });
+  expect(await ask('6')).toMatchObject({ error: 'busy' });
+  const other = connect({ area: 'personal', conversation: randomUUID() });
+  expect(await ask('1', other.frame)).toMatchObject({ status: 'waiting' });
+  expect(await cards()).toHaveLength(6);
+  handler.forget(chat.conversation);
+  expect((await cards()).map(card => card.toolRequest.conversation)).toEqual([other.subject.conversation]);
+  expect(decided).not.toHaveBeenCalled();
+});
+
+it('ends a card on a refusal, a late answer, a changed server, another owner and a withdrawn right', async () => {
+  for (const flag of ['reject', 'elapsed', 'changed', 'owner', 'deny', 'domain', 'removed']) {
+    decided.mockClear();
+    const { frame } = connect(chat);
+    await frame('add_comment', comment);
+    const card = (await cards()).find(item => item.status === 'pending')!;
+    expect(card, flag).toBeDefined();
+    // The end of a turn, a new Codex session and an unrelated right are nothing to the card.
+    authority.clear();
+    db.access.change({ kind: 'tool', epoch: db.access.epoch(), role: 'chat', name: 'watch_list', policy: 'ask' }, localProject);
+    handler.refresh();
+    expect((await cards()).find(item => item.id === card.id)).toMatchObject({ status: 'pending' });
+    if (flag === 'reject') expect(decide(card, 'reject')).toEqual({ result: 'applied' });
+    if (flag === 'elapsed') time += 61 * 60_000;
     if (flag === 'changed') { app.write(programFile('docs', '--collection', 'catalog') + flow); app.servers.refresh(); }
     if (flag === 'owner') app.state.user = 'c'.repeat(64);
-    if (flag === 'deny') await policy('search', { kind: 'policy', policy: 'deny' });
-    expect(() => decide(card!)).toThrow();
-    handler.refresh();
-    expect(await result).toMatchObject({ type: 'refused' });
-    expect(await cards()).toEqual([]);
-    if (flag === 'owner') app.state.user = 'a'.repeat(64);
-    if (flag === 'changed') { app.write(demo); await approve(); }
+    if (flag === 'deny') await policy('add_comment', { kind: 'policy', policy: 'deny' });
+    if (flag === 'domain') await policy('add_comment', { kind: 'domain', policy: 'deny' });
+    if (flag === 'removed') expect(await app.act('disable')).toMatchObject({ ok: true });
+    expect(decide(card), flag).toEqual({ result: 'gone' });
+    if (flag === 'owner') { handler.reset(); expect(decided).not.toHaveBeenCalled(); app.state.user = 'a'.repeat(64); }
+    else {
+      const news = decided.mock.calls[0]![0];
+      expect(news, flag).toMatchObject(flag === 'reject' ? { status: 'rejected' } :
+        { status: 'expired', card: { outcome: { reason: flag === 'elapsed' ? 'elapsed' : 'changed' } } });
+      expect(callNews(news).go).toBeUndefined();
+    }
+    if (flag === 'deny') await policy('add_comment', { kind: 'policy', policy: 'ask' });
+    if (flag === 'domain') await policy('add_comment', { kind: 'domain', policy: 'allow' });
+    if (flag === 'changed' || flag === 'removed') { app.write(demo); app.servers.refresh(); await approve(); }
   }
   expect(call).not.toHaveBeenCalled();
-  expect(events.some(entry => entry.status === 'cancelled')).toBe(true);
 });
 
-it('applies a stricter domain policy and rechecks the deadline after the user accepts', async () => {
-  const updated = await policy('search', { kind: 'domain', policy: 'ask' });
-  expect(updated.entries.find(item => item.role === 'chat' && item.tool === 'search')).toMatchObject({ selected: 'allow', effective: 'ask' });
-  const { frame } = connect();
-  const result = frame('search', search);
-  const [card] = await cards();
-  time += 59_000;
-  decide(card!);
-  time += 2000;
-  expect(await result).toMatchObject({ type: 'refused' });
-  expect(call).not.toHaveBeenCalled();
-  const denied = await policy('search', { kind: 'policy', policy: 'deny' });
-  expect(denied.entries.find(item => item.role === 'chat' && item.tool === 'search')).toMatchObject({ effective: 'deny' });
+it('checks the right again just before the call leaves and never repeats a call nobody confirmed', async () => {
+  const ask = async () => {
+    decided.mockClear();
+    await connect(chat).frame('add_comment', { ...comment, text: randomUUID() });
+    return (await cards()).findLast(item => item.status === 'pending')!;
+  };
+  const first = await ask();
+  const original = call.getMockImplementation();
+  call.mockImplementationOnce(async (...args) => {
+    await policy('add_comment', { kind: 'policy', policy: 'deny' });
+    args[4].check();
+    throw new Error('Sent');
+  });
+  decide(first);
+  expect(await answered()).toMatchObject({ status: 'failed', card: { outcome: { reason: 'changed' } } });
+  await policy('add_comment', { kind: 'policy', policy: 'ask' });
+  for (const [error, status, text] of [
+    [new ExternalReadError('timeout', true), 'unknown', 'Он мог выполниться'], [new ExternalReadError('authorization'), 'failed', 'не удался'],
+    [new ExternalReadError('withheld'), 'done', 'Ответ не показан'],
+  ] as const) {
+    call.mockRejectedValueOnce(error);
+    decide(await ask());
+    const news = await answered();
+    expect(news).toMatchObject({ status, card: { outcome: { reason: error.reason } } });
+    expect(callNews(news).text).toContain(text);
+  }
+  expect(call).toHaveBeenCalledTimes(4);
+  expect(original).toBe(call.getMockImplementation());
 });
 
-it('does not confirm a decision to either side when the SQLite write fails', async () => {
-  const result = connect().frame('add_comment', comment);
-  const [card] = await cards();
+it('keeps the card when the decision was not saved and ends what a closed application left', async () => {
+  await connect(chat).frame('add_comment', comment);
+  await connect(chat).frame('add_comment', { ...comment, text: 'Второй' });
+  const [card, second] = await cards();
   const write = vi.spyOn(db.toolActions, 'decide').mockImplementationOnce(() => { throw new Error('Write failed'); });
-  expect(() => decide(card!)).toThrow('Decision not saved');
-  expect(await result).toMatchObject({ type: 'refused' });
-  expect(call).not.toHaveBeenCalled();
+  expect(() => decide(card!)).toThrow('Write failed');
+  expect((await cards())[0]).toMatchObject({ status: 'pending' });
   write.mockRestore();
-  const reopen = () => externalTools({ reviewed, home, db, servers: app.servers, owner: app.user, current: () => true, redactor: createRedactor(),
-    changed: vi.fn(), permissionsChanged: vi.fn() }).close();
+  // The application closes while the call is being made: its result is never known.
+  vi.spyOn(db.toolActions, 'settle').mockImplementationOnce(() => { throw new Error('Closed'); });
+  decide(card!);
+  await answered();
+  reviewed.mockClear();
+  const reopen = () => externalTools({ reviewed, decided, home, db, servers: app.servers, owner: app.user, current: () => true, redactor: createRedactor(),
+    changed: vi.fn(), permissionsChanged: vi.fn() });
   reopen(); reopen();
-  expect(reviewed).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ id: card!.id, threadId: card!.toolRequest.threadId }), 'expired');
-  const audit = new Database(join(home, 'state/runtime.db'), { readonly: true });
-  try {
-    const rows = audit.prepare("SELECT fields FROM audit_log WHERE action='mcp.review.expired'").pluck().all();
-    expect(rows).toEqual([JSON.stringify([card!.toolRequest.threadId, 'chat', null, card!.digest])]);
-    expect(JSON.stringify(audit.prepare('SELECT * FROM inbox_items').all())).not.toContain(comment.text);
-  } finally { audit.close(); }
-  expect(() => decide(card!)).toThrow();
+  expect(reviewed.mock.calls).toEqual([['unknown', expect.objectContaining({ id: card!.id })], ['expired', expect.objectContaining({ id: second!.id, threadId: second!.toolRequest.threadId })]]);
+  expect(decide(second!)).toEqual({ result: 'gone' });
+  expect(call).toHaveBeenCalledOnce();
 });
 
-it('gives a live chat the tools it may use at once, with their own parameters, and none that would wait for a person', async () => {
+it('gives a live chat every tool of its servers with their own parameters', async () => {
   await shut();
   await open('live');
   app.write(programFile('Трекер'), 'tracker.toml');
   expect(await app.act('connect', {}, app.card('mcp/tracker.toml'))).toMatchObject({ ok: true });
   const { name } = app.card('mcp/tracker.toml');
   const names = async (scope: Partial<ToolSubject>) => ((await connect(scope).frame()) as { tools: { name: string }[] }).tools.map(tool => tool.name).sort();
-  expect(await names({ area: 'personal' })).toEqual([toolAlias('docs', 'search'), toolAlias(name, 'search')].sort());
+  expect(await names({ area: 'personal' })).toEqual([toolAlias('docs', 'add_comment'), toolAlias('docs', 'search'), ...['add_comment', 'get_issue', 'search'].map(tool => toolAlias(name, tool))].sort());
   const { tools } = await connect({ area: 'personal' }).frame() as { tools: { description: string; inputSchema: object }[] };
   expect(tools[0]).toMatchObject({ description: 'Сервер «docs». Поиск учебного обращения', inputSchema: (testTools[0] as { inputSchema: object }).inputSchema });
   // The assistant of the process editor and a chat about processes have tools of their own.
   expect(await names({})).toEqual([]);
   expect(await connect({ area: 'personal' }).frame('search', search)).toMatchObject({ type: 'output', data: { untrustedText: expect.stringContaining('PAY-241') } });
-  expect(await connect({ area: 'personal' }).frame('add_comment', comment)).toMatchObject({ type: 'refused' });
+  expect(await connect({ area: 'personal' }).frame('add_comment', comment)).toMatchObject({ type: 'output', data: { status: 'waiting' } });
+  handler.reset();
   // The person lets a tool that says nothing about itself work without questions.
   const { epoch, entries } = await handler.handlers['mcp.permissions']!({ generation });
   const { role, path, revision, digest, tool, name: alias, selected } = entries.find(entry => entry.role === 'chat' && entry.tool === 'get_issue')!;
   expect(selected).toBe('ask');
   await handler.handlers['mcp.setPermission']!({ generation, epoch, tool, role, name: alias, path, revision, digest, change: { kind: 'policy', policy: 'allow' } });
-  expect(await names({ area: 'personal' })).toContain(alias);
   expect(await connect({ area: 'personal' }, name).frame('get_issue', { issueKey: 'PAY-241' })).toMatchObject({ type: 'output' });
   expect(await cards()).toEqual([]);
 });

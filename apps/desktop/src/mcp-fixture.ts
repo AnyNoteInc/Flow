@@ -10,7 +10,7 @@ import { mcpServers, type McpServers, type ServerQuestion, type ServersOptions }
 import { memoryVault, type Vault } from './secrets';
 
 type Message = { id?: number; method: string; params?: { name?: string } };
-type HttpOptions = { key?: string; signIn?: boolean; port?: number; requests?: Message[]; tools?: object[]; collection?: 'catalog' };
+type HttpOptions = { key?: string; signIn?: boolean; lost?: string; port?: number; requests?: Message[]; tools?: object[]; collection?: 'catalog' };
 type HttpServer = { url: string; requests: Message[]; tokens: Set<string>; close(): Promise<void> };
 export const { httpServer, programFile, tools: testTools } = await import(join(import.meta.dirname, '../e2e/support/mcp-server.mjs')) as {
   httpServer(options?: HttpOptions): Promise<HttpServer>; programFile(name: string, ...args: string[]): string; tools: object[];
