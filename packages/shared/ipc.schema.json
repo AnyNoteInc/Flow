@@ -13523,7 +13523,8 @@
         "rejected",
         "draft",
         "duplicate",
-        "conflict"
+        "conflict",
+        "closed"
       ]
     },
     "__schema126": {

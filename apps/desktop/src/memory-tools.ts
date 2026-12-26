@@ -25,8 +25,9 @@ export function memoryTools(home: string, db: Storage, memory: ProcessMemories) 
     const flow = memory.session();
     if (!subject.account || subject.account !== flow.owner || !flow.current() ||
         !memory.authorized(subject.session)) throw new ToolRefusal('denied');
-    const task = { role: subject.role, repo: graph.project, workflow: run.workflowId, now: Date.now() };
-    return { flow, task, run, graph, step };
+    const repo = memory.repositoryOf(run.workflowId, graph.project);
+    const task = { role: subject.role, repo: repo ?? undefined, workflow: run.workflowId, now: Date.now() };
+    return { flow, task, run, graph, step, closed: repo === null };
   }
   add('memory_search', 'Найти проверенные заметки для текущего шага', ({ query, kind, limit = 5 }, ctx) => {
     const { flow, run, task } = authorized(ctx);
@@ -49,11 +50,13 @@ export function memoryTools(home: string, db: Storage, memory: ProcessMemories) 
     return { items, count: items.length };
   });
   add('memory_propose', 'Предложить заметку на проверку во «Входящих»', ({ kind, category, text, reason }, ctx) => {
-    const { flow, task, run, graph, step } = authorized(ctx);
+    const { flow, task, run, graph, step, closed } = authorized(ctx);
+    const key = kind === 'agent' ? task.role : kind === 'repo' ? task.repo : task.workflow;
+    // Depends on the settings of the process only, so it tells the agent nothing about existing notes.
+    if (closed || !key) return { status: 'refused', reason: 'repository' };
     // A full queue must be indistinguishable even on the request immediately
     // after a duplicate. The local audit records the capacity failure.
     if (!flow.index.inbox.hasCapacity(ctx.subject.threadId)) return { status: 'received' };
-    const key = kind === 'agent' ? task.role : kind === 'repo' ? task.repo : task.workflow;
     const external = ctx.external || !['manual', 'schedule'].includes(run.event.source) ||
       graph.nodes.some(node => ['collect', 'wait'].includes(node.type)) ? 'yes' : 'unknown';
     ctx.check();

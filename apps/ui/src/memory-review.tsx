@@ -9,6 +9,7 @@ export const memoryFeedback = {
   pending: 'Проверьте предложение во «Входящих».', accepted: 'Заметка сохранена.',
   rejected: 'Предложение отклонено.', draft: 'Подготовлен черновик MR.',
   duplicate: 'Заметка уже есть или была рассмотрена.', conflict: 'Файл изменился. Сверьте предложение ещё раз.',
+  closed: 'Репозиторий этого процесса закрыт для Codex, поэтому заметки о нём не сохраняются.',
 }
 export function useMemoryCards(generation?: number) {
   const [data, set] = useState<{ generation: number; cards: MemoryCard[]; drafts: MemoryProposal[]; error?: boolean }>()

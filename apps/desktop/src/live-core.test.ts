@@ -9,7 +9,7 @@ import { openStorage, type Storage } from '@flow/db';
 import type { N8nApi } from '@flow/engine';
 import { normalizeChange, normalizeIssue, readObservability, recordedObservability } from '@flow/integrations';
 import { createRedactor, createSessionLogger } from '@flow/logging';
-import { companySummaryGraph, defaultObservabilityLimits, reviewPayload, type AccessSettings, type CompanyCommit, type CompanyMergeRequest, type RoutedEvent, type ServiceConnection, type SourceKind, type StepKind, type WorkflowTask } from '@flow/shared';
+import { companySummaryGraph, defaultObservabilityLimits, reviewPayload, type AccessSettings, type CompanyCommit, type CompanyMergeRequest, type MemoryPacket, type RoutedEvent, type ServiceConnection, type SourceKind, type StepKind, type WorkflowTask } from '@flow/shared';
 import { localProject } from './access';
 import { authorizedStep } from './agent-scope';
 import { authorizeCompanyDelivery } from './company-delivery';
@@ -459,6 +459,64 @@ it('gives a running step its notes, without code when its thread is sealed', asy
   db.repos.save({ ...item, workflows: ['digest'] }, stored, db.access.epoch());
   expect(JSON.stringify(await call('memory_search', { query: 'сумма' }, subject))).toContain('reduce');
   await expect(call('memory_search', { query: 'сумма' }, { ...subject, role: 'reviewer' })).rejects.toThrow();
+});
+
+// S8-09: the event of a company process names a project of Sentry or Jira, never a repository.
+async function analysing() {
+  const graph = companySummaryGraph('digest', 'sentry', 'checkout');
+  const { revision, digest } = await call('workflow_create', { graph }, chatting) as { revision: number; digest: string };
+  db.graphs.apply('digest', { revision, digest }, 'active');
+  const { run } = db.runs.enqueue('digest', { source: 'manual', project: 'payments', title: 'Проверка оплаты', time: new Date().toISOString(), key: randomUUID() }, 0, { revision, digest });
+  db.runs.claim(2, ['digest']);
+  return { run, step: db.runs.begin(run.id, 'agent', 'analyst'), subject: { role: 'analyst', workflowId: 'digest', runId: run.id } };
+}
+function linked(patch: { perimeter?: boolean } = {}) {
+  repository(patch);
+  const { revision, ...item } = db.repos.list()[0]!;
+  db.repos.save({ ...item, workflows: ['digest'] }, revision, db.access.epoch());
+}
+const lesson = { kind: 'workflow', category: 'lesson', text: 'Ошибки оплаты приходят парами.', reason: 'Видно по двум событиям.' };
+function fromStep(run: string, step: string, text: string) {
+  db.runs.complete(step, { summary: text });
+  return memories.session().suggest({ generation: 1, origin: { kind: 'step', run, step }, text });
+}
+
+it('keeps notes of a run whose event names no repository', async () => {
+  const { run, step, subject } = await analysing();
+  expect(await call('memory_propose', lesson, subject, 'ask')).toEqual({ status: 'received' });
+  expect(await call('memory_propose', { ...lesson, kind: 'repo' }, subject, 'ask')).toEqual({ status: 'refused', reason: 'repository' });
+  expect(await fromStep(run.id, step.id, 'Оплата падает на пустой сумме.')).toBe('pending');
+  const cards = memories.session().cards().map(({ proposal }) => proposal);
+  expect(cards.map(({ text }) => text).sort()).toEqual(['Оплата падает на пустой сумме.', lesson.text]);
+  for (const { scope, source } of cards) expect([scope, source.repo]).toEqual([{ kind: 'workflow', key: 'digest' }, undefined]);
+});
+
+it('marks a note with the repository linked to the process, and keeps none while its code stays here', async () => {
+  const { run, step, subject } = await analysing();
+  linked();
+  expect(await call('memory_propose', { ...lesson, kind: 'repo' }, subject, 'ask')).toEqual({ status: 'received' });
+  expect(memories.session().cards()[0]!.proposal).toMatchObject({ scope: { kind: 'repo', key: 'checkout' }, source: { repo: 'checkout' } });
+  linked({ perimeter: true });
+  expect(await call('memory_propose', { ...lesson, text: 'Другой вывод.' }, subject, 'ask')).toEqual({ status: 'refused', reason: 'repository' });
+  expect(await fromStep(run.id, step.id, 'Оплата падает на пустой сумме.')).toBe('closed');
+  expect(memories.session().cards()).toEqual([]);
+});
+
+it('gives a run the notes of the repository linked to its process, until its code stays here', async () => {
+  const { run } = await analysing();
+  linked();
+  const scope = { kind: 'repo', key: 'checkout' } as const, { library } = memories.session();
+  library.change(scope, null, 'm-tests', { id: 'm-tests', scope, category: 'fact', by: 'user', text: 'Тесты оплаты запускает `pnpm test:pay`.',
+    source: { kind: 'chat', id: 'manual', internal: false, external: 'unknown' }, pinned: false, expiresAt: null, confirmedAt: '2026-12-01T00:00:00.000Z', confirmedBy: 'user' });
+  const work = vi.fn<(notes?: MemoryPacket) => Promise<{ threadId: string }>>(async () => ({ threadId: randomUUID() }));
+  await memories.execute(run.id, 'analyst', work);
+  expect(work.mock.calls[0]![0]?.map(note => note.id)).toEqual(['m-tests']);
+  await expect(memories.execute(run.id, 'analyst', async () => {
+    linked({ perimeter: true });
+    return { threadId: randomUUID() };
+  })).rejects.toThrow('Memory access expired');
+  await memories.execute(run.id, 'analyst', work);
+  expect(work).toHaveBeenLastCalledWith();
 });
 
 it('stops the tools of a step once its source is switched off', async () => {

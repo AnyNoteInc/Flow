@@ -11,7 +11,7 @@ import type { Redactor, SessionLogger } from '@flow/logging';
 import { trainingFiles } from '@flow/config';
 import { checkedRoot } from './project-workspaces';
 import { localProject } from './access';
-import { repoAvailability, repositoryTargets } from './repositories';
+import { processScope, repoAvailability, repositoryTargets } from './repositories';
 import type { Handlers } from './gateway';
 
 type Account = { personalNotes?(generation: number): Promise<string[]>; owner(expected?: number): string | undefined; sessionId(): string | undefined };
@@ -36,6 +36,19 @@ export function processMemories(home: string, db: Storage, account: Account, red
     if (key === localProject.id) return db.access.repo(key);
     const item = db.repos.get(key);
     return !!item && !!checkedRoot(home, db, item);
+  }
+  /**
+   * The repository whose notes a run may read and leave (S8-09). Outside the test profile an event names a project of
+   * Sentry or Jira, so only the repository linked to the process counts. `null`: there is one, but it is closed.
+   */
+  function repositoryOf(workflowId: string, named: string): string | null | undefined {
+    if (db.runs.mode !== 'replay') {
+      const scope = processScope(db, workflowId);
+      return scope.code ? scope.repository : scope.reason === 'none' ? undefined : null;
+    }
+    const key = workflowId === 'sentry-fix' ? localProject.id :
+      workflowId === 'engine-check' || (workflowId === 'mail-digest' && named === 'mail') ? undefined : named;
+    return key && !project(key) ? null : key;
   }
   function teams() {
     const teams = new Map<string, string>();
@@ -184,7 +197,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
         'Встроенная проверка завершилась успешно. Участвовал только локальный движок.', revision);
       };
     }
-    async function suggest({ origin, text, generation }: SuggestMemory) {
+    async function suggest({ origin, text, generation }: SuggestMemory): Promise<MemoryOutcome> {
       if (origin.kind === 'codex') {
         const notes = await account.personalNotes?.(generation);
         if (!notes?.includes(text) || account.owner(generation) !== owner) throw new Error('Список записей изменился.');
@@ -216,8 +229,8 @@ export function processMemories(home: string, db: Storage, account: Account, red
         if (!line || line.session !== origin.session || line.seq !== origin.seq || line.run !== run.id ||
           normalize(line.msg) !== text || account.owner(generation) !== owner || !db.runs.visible(origin.run,access())) throw new Error('Unknown log line');
       }
-      const repo = run.workflowId === 'sentry-fix' ? localProject.id :
-        run.workflowId === 'engine-check' || (run.workflowId === 'mail-digest' && run.event.project === 'mail') ? undefined : run.event.project;
+      const repo = repositoryOf(run.workflowId, run.event.project);
+      if (repo === null) return 'closed';
       return propose({ text, by: 'user', category: 'lesson', scope: { kind: 'workflow', key: run.workflowId },
         source: { kind: origin.kind, id: origin.run, external: 'yes', internal: false, repo,
           ...(origin.kind === 'step' ? { step: origin.step } : origin.kind === 'log' ? { seq: origin.seq, session: origin.session } : {}) } },
@@ -284,16 +297,15 @@ export function processMemories(home: string, db: Storage, account: Account, red
     if (!sessionId || !owner || !db.memory(owner).bound()) return work();
     const flow = session();
     if (run.event.source === 'chat') db.chats.input(runId, owner);
-    // A company event often names a Sentry or Jira project that is no repository: notes of the process still apply.
-    const repo = db.runs.mode !== 'replay' ? project(run.event.project) ? run.event.project : undefined : run.workflowId === 'mail-digest' && run.event.project === 'mail' ? undefined : run.workflowId === 'sentry-fix' ? localProject.id : run.event.project;
-    if (repo && !project(repo)) return work();
+    // The notes of a closed repository stay out; those of the process, the role and the person still apply.
+    const repo = repositoryOf(run.workflowId, run.event.project) ?? undefined;
     const context = selectContext(flow.library.list().items, {
       role, repo, workflow: run.workflowId, title: run.event.title, now: Date.now(), budget: flow.index.settings().budget,
     });
     if (!context.length) return work();
     const record = flow.index.capture(context.map(({ id, revision }) => ({ id, revision })));
     const result = await work(context);
-    if (!flow.current() || (repo && !project(repo)) || account.sessionId() !== sessionId || db.access.epoch() !== rights)
+    if (!flow.current() || (repo && repositoryOf(run.workflowId, run.event.project) !== repo) || account.sessionId() !== sessionId || db.access.epoch() !== rights)
       throw new Error('Memory access expired');
     record(runId, result.threadId);
     changed();
@@ -327,6 +339,6 @@ export function processMemories(home: string, db: Storage, account: Account, red
       finally { changed(); }
     },
   };
-  return { handlers, session, safe, execute, onSettings(fn?: () => void) { onSettingsChange = fn; }, authorized: (id: string) => !!id && account.sessionId() === id };
+  return { handlers, session, safe, execute, repositoryOf, onSettings(fn?: () => void) { onSettingsChange = fn; }, authorized: (id: string) => !!id && account.sessionId() === id };
 }
 export type ProcessMemories = ReturnType<typeof processMemories>;

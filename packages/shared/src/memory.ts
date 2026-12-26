@@ -113,7 +113,8 @@ export const memoryDecision = z.strictObject({
   id: z.uuid(), version: z.int().positive(), digest,
   decision: z.enum(['approve', 'reject', 'edit']), text: memoryText.optional(),
 }).refine(value => (value.decision === 'edit') === (value.text !== undefined));
-export const memoryOutcome = z.enum(['pending', 'accepted', 'rejected', 'draft', 'duplicate', 'conflict']);
+// `closed`: the repository of the process does not lend its code to Codex, so its notes are not kept either.
+export const memoryOutcome = z.enum(['pending', 'accepted', 'rejected', 'draft', 'duplicate', 'conflict', 'closed']);
 export type SuggestMemory = z.infer<typeof suggestMemory>;
 export type MemoryCard = z.infer<typeof memoryCard>;
 export type MemoryDecision = z.infer<typeof memoryDecision>;
