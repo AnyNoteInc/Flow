@@ -84,8 +84,8 @@ function Computer({ state, busy, save, api, live }: Props & Pick<SettingProps, '
   return <>
     <div className="preference-row"><span>Computer Use{!live && <small>Профиль браузера · state/browser/</small>}</span>
       <Chip>{!state.application ? 'Запрещено' : status?.reason === 'ready' ? 'Готово' : 'Ограниченный режим'}</Chip></div>
-    <Switch label={live ? 'Проверка приложений и чтение почты через Computer Use' : 'Окно тестового магазина'}
-      hint={live ? 'Каждая проверка требует решения во «Входящих». Доступ к Apple Mail для сводок нужно подтвердить при публикации процесса.' :
+    <Switch label={live ? 'Проверка приложений во встроенном браузере и чтение почты через Computer Use' : 'Окно тестового магазина'}
+      hint={live ? 'Каждая проверка требует решения во «Входящих». Computer Use не управляет самим «Потоком». Доступ к Apple Mail для сводок нужно подтвердить при публикации процесса.' :
         'Перед открытием каждого окна нужно подтверждение во «Входящих». При отзыве доступа текущая проверка остановится.'}
       disabled={busy} checked={state.application} onChange={enabled => save({ kind: 'application', enabled, epoch: state.epoch })} />
   </>

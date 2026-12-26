@@ -25,25 +25,66 @@ export function terminalEnvironment(env: Record<string, string>): Record<string,
  */
 const processes = () => new Promise<string>(resolve =>
   execFile('/bin/ps', ['-axo', 'pid=,ppid=,pgid=,tty='], { timeout: 3000 }, (_error, stdout) => resolve(stdout ?? '')));
-export async function hangUp(server: number | undefined, list = processes, signal: (group: number) => void = group => { process.kill(-group, 'SIGHUP'); }) {
-  if (!server || process.platform === 'win32') return;
-  const listing = await list();
-  const rows = listing.split('\n').map(line => line.trim().split(/\s+/)).filter(row => row.length === 4)
-    .map(([pid, parent, group, tty]) => ({ pid: Number(pid), parent: Number(parent), group: Number(group), tty: tty! }));
+const hangSignal = (group: number) => { process.kill(-group, 'SIGHUP'); };
+type Row = { pid: number; parent: number; group: number; tty: string };
+const rowsOf = (listing: string): Row[] => listing.split('\n').map(line => line.trim().split(/\s+/)).filter(row => row.length === 4)
+  .map(([pid, parent, group, tty]) => ({ pid: Number(pid), parent: Number(parent), group: Number(group), tty: tty! }));
+/** The shells `server` started: leaders of their own group on a PTY that is not the terminal Flow itself runs on. */
+function shells(rows: Row[], server: number) {
   const own = new Set(rows.filter(row => row.pid === server || row.pid === process.pid).map(row => row.tty));
-  const ttys = new Set(rows.filter(row => row.parent === server && row.pid === row.group && /^(tty|pts)/.test(row.tty) && !own.has(row.tty))
-    .map(row => row.tty));
-  const groups = new Set(rows.filter(row => ttys.has(row.tty) && row.group > 1 && row.group !== process.pid).map(row => row.group));
-  for (const group of groups) try { signal(group); } catch { /* Already gone. */ }
+  return rows.filter(row => row.parent === server && row.pid === row.group && /^(tty|pts)/.test(row.tty) && !own.has(row.tty));
+}
+function signalAll(groups: Set<number>, signal: (group: number) => void) {
+  for (const group of groups) if (group > 1 && group !== process.pid) try { signal(group); } catch { /* Already gone. */ }
+}
+export async function hangUp(server: number | undefined, list = processes, signal: (group: number) => void = hangSignal) {
+  if (!server || process.platform === 'win32') return;
+  const rows = rowsOf(await list());
+  const ttys = new Set(shells(rows, server).map(row => row.tty));
+  signalAll(new Set(rows.filter(row => ttys.has(row.tty)).map(row => row.group)), signal);
+}
+/** The shell of a terminal while its app-server runs, to be found again once that app-server is gone. */
+export async function shellOf(server: number | undefined, list = processes): Promise<{ pid: number; tty: string } | undefined> {
+  if (!server || process.platform === 'win32') return undefined;
+  const [shell] = shells(rowsOf(await list()), server);
+  return shell && { pid: shell.pid, tty: shell.tty };
+}
+/**
+ * The app-server of a terminal went away without closing it: its shell's groups get SIGHUP all the same. Only processes
+ * on the shell's PTY that descend from the shell or were left to launchd by it: the PTY may already serve another terminal.
+ */
+export async function hangUpLeft(shell: { pid: number; tty: string } | undefined, list = processes, signal: (group: number) => void = hangSignal) {
+  if (!shell || process.platform === 'win32') return;
+  const rows = rowsOf(await list()).filter(row => row.tty === shell.tty);
+  const parents = new Map(rows.map(row => [row.pid, row.parent]));
+  const ours = (pid: number) => {
+    for (let at: number | undefined = pid, steps = 0; at !== undefined && steps < 64; at = parents.get(at), steps++) {
+      if (at === shell.pid) return true;
+      const parent = parents.get(at);
+      if (parent === 1) return true;
+      if (parent === undefined) return false;
+    }
+    return false;
+  };
+  signalAll(new Set(rows.filter(row => ours(row.pid)).map(row => row.group)), signal);
 }
 
 /**
  * S7-06: the person's terminals, each a `command/exec` with a PTY in an app-server of its own. That app-server holds no
  * thread and no gateway token, and stops with its shell. Closing a terminal or the host ends the shell and its commands.
  */
-export function createTerminals(transport: () => Transport, events: TerminalEvents, limit = 4) {
-  const running = new Map<string, { rpc: RpcClient; pid?: number }>();
+export function createTerminals(transport: () => Transport, events: TerminalEvents, limit = 4,
+  system: { list?: () => Promise<string>; signal?: (group: number) => void } = {}) {
+  const running = new Map<string, { rpc: RpcClient; pid?: number; shell?: Promise<{ pid: number; tty: string } | undefined>; stopping?: true }>();
   let closed = false;
+  /** The connection ended or the exec failed without a close of ours: the shell's jobs are hung up from what was recorded. */
+  function lost(terminal: string, rpc: RpcClient) {
+    const entry = running.get(terminal);
+    if (entry?.rpc !== rpc) return;
+    const shell = entry.stopping ? undefined : entry.shell;
+    end(terminal, null);
+    void shell?.then(found => hangUpLeft(found, system.list, system.signal)).catch(() => {});
+  }
   function end(terminal: string, code: number | null) {
     const entry = running.get(terminal);
     if (!entry) return;
@@ -59,7 +100,8 @@ export function createTerminals(transport: () => Transport, events: TerminalEven
   async function stop(terminal: string) {
     const entry = running.get(terminal);
     if (!entry) return;
-    await hangUp(entry.pid);
+    entry.stopping = true;
+    await hangUp(entry.pid, system.list, system.signal);
     await entry.rpc.call('command/exec/terminate', { processId: terminal }, 5000).catch(() => {});
     end(terminal, null);
   }
@@ -69,13 +111,16 @@ export function createTerminals(transport: () => Transport, events: TerminalEven
       if (running.has(terminal) || running.size >= limit) throw new CodexError('busy');
       const channel = transport();
       const rpc = new RpcClient(channel, message => {
+        const entry = running.get(terminal);
         if (message.method !== 'command/exec/outputDelta' || message.params.processId !== terminal || !message.params.deltaBase64 ||
-            running.get(terminal)?.rpc !== rpc) return;
+            entry?.rpc !== rpc) return;
+        // The shell is running once it prints (its prompt): where it is is noted for the case its app-server goes.
+        entry.shell ??= shellOf(entry.pid, system.list).catch(() => undefined);
         // A large chunk goes on in pieces, each within the host message limit.
         const bytes = Buffer.from(message.params.deltaBase64, 'base64');
         for (let start = 0; start < bytes.length; start += 196_608)
           events.output(terminal, bytes.subarray(start, start + 196_608).toString('base64'));
-      }, () => { if (running.get(terminal)?.rpc === rpc) end(terminal, null); });
+      }, () => lost(terminal, rpc));
       running.set(terminal, { rpc, pid: channel.pid });
       try { await rpc.initialize(); } catch (error) {
         if (running.get(terminal)?.rpc === rpc) running.delete(terminal);
@@ -91,7 +136,7 @@ export function createTerminals(transport: () => Transport, events: TerminalEven
         command: start.command, cwd: start.cwd, processId: terminal, tty: true, size: start.size,
         sandboxPolicy: { type: 'dangerFullAccess' }, disableTimeout: true, disableOutputCap: true,
         env: terminalEnvironment(start.env),
-      }, 2 ** 31 - 1).then(result => end(terminal, result.exitCode), () => end(terminal, null));
+      }, 2 ** 31 - 1).then(result => end(terminal, result.exitCode), () => lost(terminal, rpc));
     },
     async write(terminal: string, base64: string) {
       await rpcOf(terminal).call('command/exec/write', { processId: terminal, deltaBase64: base64 });

@@ -22,7 +22,6 @@ import { companyFix } from './company-fix';
 import { companyCheck } from './company-check';
 import { dailyMail, type MailReader } from './daily-mail';
 import { exchangeMail } from './exchange-mail';
-import { checkWindow } from './check-window';
 import { repositoryCommands } from './repo-commands';
 import type { Runtime } from '@flow/engine';
 import type { GraphAgent } from './summary';
@@ -40,7 +39,7 @@ import type { Redactor, SessionLogger } from '@flow/logging';
 import { createVerification } from './verification';
 import { companyIssueMatches, replayTarget } from '@flow/integrations';
 import type { CompanySources } from './company-sources';
-import { dailyMailId, sameRevision, requests, type ComputerUseStatus, type ComputerCheckTask, type ComputerCheckAnswer, type EventChannel, type FlowEvents } from '@flow/shared';
+import { dailyMailId, sameRevision, requests, type ComputerUseStatus, type InterfaceCheckTask, type InterfaceCheckAnswer, type ToolSubject, type EventChannel, type FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
 import { companyDelivery } from './company-delivery';
 import { issueComments } from './issue-comments';
@@ -74,7 +73,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void,
   assist: (input: AssistantRequest) => Promise<AssistantReply>,
   acceptedDraft: (thread: string, target: WorkflowTestTarget) => void,
-  account: WatchAccount & CommSession & { computerMail?: MailReader; computerCheck?: (task: ComputerCheckTask, signal: AbortSignal) => Promise<ComputerCheckAnswer> }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
+  account: WatchAccount & CommSession & { computerMail?: MailReader; interfaceCheck?: (task: InterfaceCheckTask, signal: AbortSignal, job: { workflowId: string }) => Promise<InterfaceCheckAnswer> }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
   teamOptions?: { vault: Pick<Vault, 'put' | 'resolve' | 'remove'>; version: string; deviceName: string },
   company?: CompanySources, channels?: ChannelProcesses, observability?: ObservabilitySource,
   /** S7-08: the built-in browser's tools, so that the access settings show them with the rest. */
@@ -110,9 +109,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const fix = live && companyFix({ home, db, redactor, gitlab: () => live.gitlab(),
     commands: repositoryCommands({ codexHome: join(home, 'state', 'codex'), codex: codexBinary(),
       closed: () => closedFolders(db.folders.list().map(folder => folder.path)) }) });
-  // S6-17.3d3: outside the test profile Computer Use checks the started application after the person approved it.
-  const liveCheck = fix && account.computerCheck && companyCheck({ home, db, fix, owner: account.owner, status: computer,
-    window: checkWindow, check: account.computerCheck });
+  // S6-17.3d3: outside the test profile Codex checks the started application after the person approved it.
+  // S7-13: in a tab of the built-in browser with the browser tools, never with computer use in a window of Flow.
+  const checkTabs = browserStep?.tools;
+  const liveCheck = fix && account.interfaceCheck && checkTabs && companyCheck({ home, db, fix, owner: account.owner,
+    tab: (run, address, signal) => checkTabs.checkTab(run, address, signal), check: account.interfaceCheck });
   // S6-17.3e1: the built-in «Разбор ошибок» runs on recorded errors in the test profile and on company errors outside it.
   const builtin = automated || !!fix;
   const work = rehearsal({
@@ -772,6 +773,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     handlers, tools,runAccess,
     /** S7-09: the browser steps of runs, for the decisions on their cards. */
     browserSteps: steps,
+    /** S7-13: the running interface check a gateway subject belongs to, for the browser tools of its tab. */
+    checkSubject: (subject: ToolSubject) => liveCheck ? liveCheck.subject(subject) : undefined,
     activeWorkflow: (id: string) => !!catalog?.list().some(row => row.state === 'active' && row.id === id),
     /** S7-12: the draft and published graphs, read only, for who uses an extension. A damaged record is skipped. */
     graphs() {

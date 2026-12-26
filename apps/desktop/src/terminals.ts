@@ -106,12 +106,16 @@ export function createTerminals(options: TerminalOptions) {
       // Ended terminals stay to be read until there is no room; live ones are never pushed out.
       const all = [...open.values()];
       if (all.filter(terminal => !terminal.ended).length >= maxTerminals) throw new Error('Открыто слишком много терминалов.');
+      // The saved session as it was when the copies were looked up. `still()` compares thread and generation only, which
+      // a switch of sessions keeps: a switch during the await would record a copy of the old session under the new one.
+      const session = options.chat().session;
       const { found, current: still } = await options.copies(input);
+      if (options.chat().session !== session) throw new Error('Чат недоступен.');
       const copy = found.find(item => item.id === input.copy);
       if (!copy || !registered(copy.copy)) throw new Error('Рабочая папка недоступна.');
       for (const old of all.filter(terminal => terminal.ended)) if (open.size >= maxTerminals) open.delete(old.id);
       const terminal: Terminal = { id: randomUUID(), copy: copy.id, title: copy.title,
-        session: { threadId: input.threadId, generation: input.generation, session: options.chat().session },
+        session: { threadId: input.threadId, generation: input.generation, session },
         chunks: [], length: 0, end: 0, decoder: new TextDecoder() };
       open.set(terminal.id, terminal);
       try {

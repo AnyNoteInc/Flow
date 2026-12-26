@@ -6,11 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { close, inPage, listen } from './support/browser-site.mjs';
 import { launch } from './support/launch.mjs';
 
 const shots = process.env.FLOW_E2E_SHOTS;
-const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
-const close = server => new Promise(resolve => server.close(() => resolve()));
 
 /** Training pages on this computer: a sign-in, a page that probes what it may do, links out and a file to save. */
 function trainingSite(other, file) {
@@ -64,11 +63,6 @@ function trainingSite(other, file) {
   return { server, reports };
 }
 
-const inPage = (app, origin, script) => app.evaluate(async ({ webContents }, { origin, script }) => {
-  const contents = webContents.getAllWebContents().find(item => item.getURL().startsWith(origin));
-  if (!contents) throw new Error('No page');
-  return contents.executeJavaScript(script, true);
-}, { origin, script });
 // The page is drawn by the window itself, so the window gets the size, not an emulated viewport.
 const resize = app => app.evaluate(({ BrowserWindow }) => {
   const window = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('flow://'));

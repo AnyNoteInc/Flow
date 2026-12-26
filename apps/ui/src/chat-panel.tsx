@@ -124,12 +124,16 @@ function Changes({ state }: { state: ChatState }) {
     {copies?.map(copy => <section key={copy.id} aria-label={copy.title}>
       <h3>{copy.title}<small>{sum(copy.files)}</small></h3>
       {copy.files.length ? <ul>{copy.files.map(file => <li key={file.path}>
-        <button type="button" onClick={() => open({ copy: copy.id, path: file.path })}
+        {file.nested ? <span className="changes-nested">
+          <span className="file-status" data-status={file.status} aria-hidden>{statusNames[file.status][0]}</span>
+          <code>{file.path}</code>
+          <small>вложенный репозиторий · не будет закоммичен</small>
+        </span> : <button type="button" onClick={() => open({ copy: copy.id, path: file.path })}
           aria-label={file.path + ' · ' + statusNames[file.status][1] + (file.added !== undefined ? ' · +' + file.added + ' −' + file.removed : '')}>
           <span className="file-status" data-status={file.status} aria-hidden>{statusNames[file.status][0]}</span>
           <code>{file.path}</code>
           <small aria-hidden>{file.binary ? 'двоичный' : file.large ? 'большой' : <><span data-sign="+">+{file.added}</span> <span data-sign="-">−{file.removed}</span></>}</small>
-        </button>
+        </button>}
       </li>)}</ul> : <p className="changes-empty">Рабочая копия совпадает с исходной версией.</p>}
       {copy.truncated && <p className="changes-empty">Показаны первые {copy.files.length} файлов.</p>}
     </section>)}

@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute, relative } from 'node:path';
-import type { RolePreset, ThreadMemory } from '@flow/shared';
+import { computerServer, deniedApps, type RolePreset, type ThreadMemory } from '@flow/shared';
 import { CodexError, type RpcClient } from './rpc.js';
 
 export type OutputField = { type: 'string'; enum?: string[] } | { type: 'boolean' } | {
@@ -26,8 +26,10 @@ export interface WorkflowProfile {
   repository?: string;
   // The final answer of a live thread is JSON of this shape; a recorded one answers as it was recorded.
   output?: Record<string, OutputField>;
-  // S6-17.3d3 / S6-18: explicit computer use only, no shell, read-only, an empty folder.
+  // S6-18: explicit computer use only, no shell, read-only, an empty folder.
   computer?: true;
+  // S7-13: the bundle ids of the running build, denied to computer use. Without a valid one both ids Flow may run under.
+  ownApps?: readonly string[];
   // One sensitive turn. No saved transcript or memory. Only the Flow profile may supply instructions.
   ephemeral?: true;
 }
@@ -52,6 +54,17 @@ async function ensureNoSummary(rpc: RpcClient, threadId: string) {
   if (summary !== null) throw new CodexError('failed', true);
 }
 
+async function assertNoComputer(rpc: RpcClient, threadId: string) {
+  let cursor: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const { data, nextCursor } = await rpc.call('mcpServerStatus/list', { threadId, ...(cursor && { cursor }) }, 8000);
+    if (data.some(computerServer)) throw new CodexError('unauthorized');
+    if (!nextCursor) return;
+    cursor = nextCursor;
+  }
+  throw new CodexError('unauthorized');
+}
+
 // A workflow may never inherit the user's chat setting. Apply overrides before
 // loading context, then explicitly disable learning before admitting any turn.
 export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
@@ -68,6 +81,7 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
   const external = kind === 'workflow' && enabled;
   const files = worker && profile?.access ? profile.files : undefined;
   if (resume && kind !== 'chat' && !code) throw new CodexError('unauthorized');
+  const computer = kind === 'workflow' && profile?.computer === true && !profile.access;
   const config = {
     ...(files && { default_permissions: files.profile, permissions: { [files.profile]: { filesystem: files.rules } } }),
     // A repository may carry .codex/config.toml with programs to start as MCP servers. Codex reads it only
@@ -81,8 +95,10 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
     // The profile starts agents' shells with an empty environment. A thread that works on code gets
     // PATH alone, to run the repository's own tools (S6-17.7).
     ...(worker && profile?.access && process.env.PATH ? { 'shell_environment_policy.set': { PATH: process.env.PATH, ...files?.environment } } : {}),
-    'features.computer_use': kind === 'workflow' && profile?.computer === true && !profile.access,
-    'features.plugins': kind === 'workflow' && profile?.computer === true && !profile.access,
+    'features.computer_use': computer,
+    'features.plugins': computer,
+    // S7-13: the profile denies Flow too; a thread with computer use says it again, in case its profile was changed.
+    ...(computer && { 'computer_use.macos.bundle_ids': Object.fromEntries(deniedApps(profile.ownApps).map(id => [id, 'deny'])) }),
     'features.memories': enabled,
     'memories.use_memories': enabled,
     'memories.generate_memories': enabled,
@@ -112,6 +128,9 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
           relative(realpathSync(profile.instructionRoot), realpathSync(path)) !== 'AGENTS.md')) ||
         (profile?.instructionRoot && !result.instructionSources.every(path => within(profile.instructionRoot!, path))))
       throw new CodexError('failed');
+    // S7-13: only a thread whose profile asks for computer use has it. The thread's own config turns the plugins off;
+    // the servers Codex started for the thread show whether it did: a process thread in state/codex may see plugins.
+    if (!computer) await assertNoComputer(rpc, threadId);
     // Ephemeral threads reject all metadata writes, including memoryMode/set.
     if (ephemeral) await ensureNoSummary(rpc, threadId);
     else await setThreadMemory(rpc, threadId, enabled);

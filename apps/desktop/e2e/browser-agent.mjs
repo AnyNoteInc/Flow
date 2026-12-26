@@ -6,11 +6,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pageScript } from '../src/browser-page.ts';
+import { close, inPage, listen } from './support/browser-site.mjs';
 import { launch } from './support/launch.mjs';
 import { until } from './support/workflow.mjs';
 
-const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
-const close = server => new Promise(resolve => server.close(() => resolve()));
 const password = 'Robot-Pa55-' + Math.random().toString(36).slice(2, 10);
 
 /** Training pages on this computer: a form to send, a sign-in, an account page. */
@@ -61,11 +60,6 @@ function trainingSite() {
   return { server, posts, held };
 }
 
-const inPage = (app, origin, script) => app.evaluate(async ({ webContents }, { origin, script }) => {
-  const contents = webContents.getAllWebContents().find(item => item.getURL().startsWith(origin));
-  if (!contents) throw new Error('No page');
-  return contents.executeJavaScript(script, true);
-}, { origin, script });
 
 // S7-08: the agent's tools of the built-in browser, played from a recording on training pages of this computer.
 test('the agent reads and fills pages of allowed sites only, sends a form once after approval and never touches a password', { timeout: 180_000 }, async () => {
@@ -246,6 +240,19 @@ test('the agent reads and fills pages of allowed sites only, sends a form once a
     // A value longer than the card shows is refused, not cut.
     assert.deepEqual(await core({ op: 'type', ref: refOf(read.lines, 'Заметка'), text: 'а'.repeat(2500) }), { ok: true });
     assert.deepEqual(await core({ op: 'form', ref: sendRef }), { ok: false, error: 'large' });
+    // A form whose answer opens in another window or frame is not sent for the agent, also when <base> decides that.
+    assert.deepEqual(await core({ op: 'type', ref: refOf(read.lines, 'Заметка'), text: 'ок' }), { ok: true });
+    await inPage(app, origin, `document.forms[0].target = '_blank'`);
+    assert.deepEqual(await core({ op: 'form', ref: sendRef }), { ok: false, error: 'target' });
+    await inPage(app, origin, `document.forms[0].removeAttribute('target'); const base = document.createElement('base'); base.target = 'side'; document.head.append(base)`);
+    assert.deepEqual(await core({ op: 'form', ref: sendRef }), { ok: false, error: 'target' });
+    // In the top document `_top` and `_parent` are this tab; a named frame is not.
+    for (const name of ['_top', '_PARENT', '_self']) {
+      await inPage(app, origin, `document.querySelector('base').target = ${JSON.stringify(name)}`);
+      assert.equal((await core({ op: 'form', ref: sendRef })).ok, true, name);
+    }
+    await inPage(app, origin, `document.querySelector('base').remove()`);
+    assert.equal((await core({ op: 'form', ref: sendRef })).ok, true);
     // The sign-in of the core does not send a form the agent filled.
     assert.deepEqual(await core({ op: 'signin' }), { ok: false, error: 'signin' });
     assert.equal(site.posts.filter(post => post.path === '/send').length, 1);

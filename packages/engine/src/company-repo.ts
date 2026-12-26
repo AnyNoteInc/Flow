@@ -164,8 +164,14 @@ export async function companyWorktree(options: CompanyRepoOptions & { run: strin
     await check();
     // S6-15: git runs `status` inside a repository nested in the worktree, with that repository's own
     // settings, and those may name a program. The submodules of the base are left alone, and a new nested
-    // repository is refused before git looks at it a second time.
-    const foreign = async () => { if ((await nested()).some(name => !known.includes(name))) throw new CompanyRepoError('files'); };
+    // repository is refused before git looks at it a second time. `add` has staged it already: it leaves the index, so
+    // that a plain `git status` in the worktree later does not go into it either.
+    const foreign = async () => {
+      const added = (await nested()).filter(name => !known.includes(name));
+      if (!added.length) return;
+      await git(path, ['reset', '-q', '--', ...added.map(name => ':(literal)' + name)]).catch(() => undefined);
+      throw new CompanyRepoError('files');
+    };
     await foreign();
     await git(path, ['add', '--all', '--', '.', ...known.map(name => ':(exclude,literal)' + name)]);
     await foreign();

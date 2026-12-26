@@ -44,6 +44,8 @@ export function replayTransport(home: string, version: string, fixture: unknown,
   let installed = false;
   const spent = new Map<string, number>();
   const workflows = new Set<string>();
+  /** Threads opened with computer use: only they, and no thread at all, see the plugin's server. */
+  const computer = new Set<string>();
   const pending = new Map<string, NodeJS.Timeout[]>();
   const requests = new Map<string, AbortController>();
   function stop(id: string) {
@@ -82,7 +84,7 @@ export function replayTransport(home: string, version: string, fixture: unknown,
         }] });
         case 'marketplace/add': return respond({ marketplaceName: 'openai-bundled', installedRoot: marketplaceRoot(home) });
         case 'plugin/install': installed = true; return respond({ authPolicy: 'ON_INSTALL' });
-        case 'mcpServerStatus/list': return respond({ data: installed ? [{
+        case 'mcpServerStatus/list': return respond({ data: installed && (params.threadId === undefined || computer.has(String(params.threadId))) ? [{
           name: 'computer-use', pluginId: 'computer-use@openai-bundled', runtimeStatus: 'connected', tools: { get_app_state: {} },
         }] : [] });
         case 'model/list': return respond({ data: [
@@ -95,6 +97,8 @@ export function replayTransport(home: string, version: string, fixture: unknown,
           const id = method === 'thread/resume' ? String(params.threadId) : randomUUID();
           preferences.start(id, method === 'thread/resume' ? { ...params, ephemeral: false } : params);
           if (params.developerInstructions) workflows.add(id);
+          const options = z.looseObject({ config: z.looseObject({ 'features.computer_use': z.boolean().optional() }).default({}) }).parse(params);
+          if (options.config['features.computer_use'] === true) computer.add(id);
           const { config } = z.looseObject({ config: z.looseObject({ default_permissions: z.string().optional(),
             permissions: z.record(z.string(), z.object({ filesystem: z.record(z.string(), z.union([z.string(), z.record(z.string(), z.string())])) })).optional() }).default({}) }).parse(params);
           const active = config.default_permissions, rules = active && config.permissions?.[active]?.filesystem[':workspace_roots'];

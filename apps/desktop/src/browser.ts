@@ -29,6 +29,11 @@ type Tab = {
   waiting?: 'signin';
   /** S7-09: the tab of a process run's browser step. Only that step's agent uses it. */
   run?: { id: string; name: string };
+  /**
+   * S7-13: the tab of a run's interface check. It has a profile of its own, in memory, and its pages reach this origin
+   * only: the application on this computer the person approved starting. It opens no other tab.
+   */
+  check?: { origin: string; profile: Session };
   /** Something was typed in the page the tab shows now; `early`: before the core's page script could watch it. */
   keyed?: true;
   early?: true;
@@ -73,7 +78,7 @@ export function createBrowser(options: BrowserOptions) {
   /** Whether the agent may take a page to this address; the browser tools set it (S7-08). */
   let siteGuard: (url: string) => boolean = () => false;
   let resumed: ((tab: string, run: string) => void) | undefined;
-  const strayed = (tab: Tab, url: string) => !!tab.agent && !siteGuard(url);
+  const strayed = (tab: Tab, url: string) => tab.check ? originOf(url) !== tab.check.origin : !!tab.agent && !siteGuard(url);
 
   // A persistent partition: Electron 45 keeps the cookies of a session from `session.fromPath` in memory only.
   // It lives in the folder Electron keeps its sessions in, `state/electron` of the Flow folder.
@@ -208,6 +213,7 @@ export function createBrowser(options: BrowserOptions) {
     if (active === tab.id) active = (tabs[index] ?? tabs[index - 1])?.id ?? null;
     if (shown?.view === tab.view) hide();
     if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false });
+    if (tab.check) void tab.check.profile.clearStorageData().catch(() => undefined);
     arrange();
     changed();
   }
@@ -218,6 +224,11 @@ export function createBrowser(options: BrowserOptions) {
     // A window a page opens becomes a tab of its own, without a handle on the page that opened it.
     // A guarded address opens only from a page of its own origin, and only when the frame that asks is that page too.
     contents.setWindowOpenHandler(({ url, referrer }) => {
+      // A check's tab keeps to its own profile: a window of its page would open in the person's.
+      if (tab.check) {
+        notice(contents, 'popups');
+        return { action: 'deny' };
+      }
       const from = originOf(referrer.url);
       const initiator = from === originOf(contents.getURL()) ? from : 'null';
       const target = localOrigin(url);
@@ -308,10 +319,33 @@ export function createBrowser(options: BrowserOptions) {
     contents.once('destroyed', () => forget(tab));
   }
 
+  /** S7-13: a profile for one interface check, in memory: no cookies of the person, no permissions, only `origin`. */
+  function checkProfile(origin: string) {
+    const profile = session.fromPartition('flow-check-' + randomUUID(), { cache: false });
+    profile.setPermissionCheckHandler(() => false);
+    profile.setPermissionRequestHandler((_contents, _permission, reply) => reply(false));
+    profile.setDevicePermissionHandler(() => false);
+    profile.setDisplayMediaRequestHandler((_request, reply) => reply({}));
+    profile.setSpellCheckerEnabled(false);
+    profile.setUserAgent(plainUserAgent(profile.getUserAgent()));
+    profile.on('will-download', (event, _item, contents) => {
+      event.preventDefault();
+      notice(contents, 'download');
+    });
+    profile.webRequest.onBeforeRequest(({ url, resourceType, webContents }, reply) => {
+      const allowed = originOf(url) === origin || url.startsWith('data:') || url.startsWith('blob:' + origin + '/');
+      reply({ cancel: !allowed });
+      if (!allowed && resourceType === 'mainFrame' && webContents) notice(webContents, 'blocked');
+    });
+    return profile;
+  }
+
   async function open(url?: string, opened: Set<string> = new Set(), opener?: string, agent = false,
-    run?: Tab['run']): Promise<{ refused: BrowserRefusal } | { id: string }> {
+    run?: Tab['run'], check?: string): Promise<{ refused: BrowserRefusal } | { id: string }> {
     if (closed) throw new Error('Closed');
-    const profile = await ready();
+    if (check && tabs.length >= maxBrowserTabs) return { refused: 'full' };
+    const own = check ? checkProfile(check) : undefined;
+    const profile = own ?? await ready();
     if (tabs.length >= maxBrowserTabs) return { refused: 'full' };
     const view = new WebContentsView({
       webPreferences: {
@@ -329,7 +363,7 @@ export function createBrowser(options: BrowserOptions) {
     // A page of a run's tab opens windows of that run.
     const owner = run ?? parent?.run;
     const tab: Tab = { id: randomUUID(), view, opened, starts: new Map(), ...(opener && { opener }), ...(driven && { agent: true as const }),
-      ...(owner && { run: { ...owner } }) };
+      ...(owner && { run: { ...owner } }), ...(check && own && { check: { origin: check, profile: own } }) };
     tabs.push(tab);
     // A tab opened while the window is closed is as silent as the others.
     if (!options.window()) view.webContents.setAudioMuted(true);
@@ -402,6 +436,22 @@ export function createBrowser(options: BrowserOptions) {
     async open(url: string, local?: string, run?: { id: string; name: string }) {
       return open(url, new Set(local ? [local] : []), undefined, true, run);
     },
+    /**
+     * S7-13: the tab of a run's interface check, on the address of the application the person approved starting.
+     * Its profile is its own and lives in memory; its pages reach that application only.
+     */
+    async openCheck(url: string, run: { id: string; name: string }) {
+      const origin = localOrigin(url);
+      if (!origin || originOf(url) !== origin) return { refused: 'address' as const };
+      return open(url, new Set([origin]), undefined, true, run, origin);
+    },
+    /** A tab the core opened for a run, once its work is done. */
+    close(id: string) {
+      const tab = tabs.find(item => item.id === id);
+      if (tab) forget(tab);
+    },
+    /** The origin a check's tab keeps to; undefined for every other tab. */
+    checkOrigin: (id: string) => tabs.find(item => item.id === id)?.check?.origin,
     /** The person signed in: the tab no longer waits (S7-09). */
     release(id: string) {
       const tab = tabs.find(item => item.id === id);

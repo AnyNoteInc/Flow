@@ -1,45 +1,15 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
-import { mkdtemp, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { connectSteps, summaryGraph } from '@flow/shared';
 import { launch } from './support/launch.mjs';
 import { prepareSummary, until } from './support/workflow.mjs';
 import { checkStorage } from './support/check-storage.mjs';
+import { close, journal, journalGraph, leaked, listen } from './support/browser-site.mjs';
 
-const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
-const close = server => new Promise(resolve => server.close(() => resolve()));
 const password = 'Robot-Pa55-' + Math.random().toString(36).slice(2, 10);
 const typed = 'Три ошибки billing-api: две из-за повторной оплаты, одна при подтверждении.';
-
-/** A training journal on this computer: a sign-in on the page itself, then a form to record the summary. */
-function journal() {
-  const posts = [];
-  const page = (title, body) => '<!doctype html><meta charset="utf-8"><title>' + title + '</title><body>' + body;
-  const server = createServer((request, response) => {
-    const url = new URL(request.url, 'http://127.0.0.1');
-    const send = (status, html, headers = {}) => { response.writeHead(status, { 'content-type': 'text/html; charset=utf-8', ...headers }); response.end(html); };
-    const signed = /(?:^|;\s*)sid=1(?:;|$)/.test(request.headers.cookie ?? '');
-    if (request.method === 'POST') {
-      let body = '';
-      request.on('data', chunk => { body += chunk; });
-      request.on('end', () => {
-        posts.push({ path: url.pathname, fields: Object.fromEntries(new URLSearchParams(body)) });
-        if (url.pathname === '/signin') send(303, '', { location: '/journal', 'set-cookie': 'sid=1; Path=/; HttpOnly; Max-Age=86400' });
-        else send(200, page('Записано', '<h1>Записано</h1>'));
-      });
-      return;
-    }
-    if (url.pathname === '/journal' && !signed) return send(200, page('Вход', `<form method="post" action="/signin">
-      <label>Логин <input name="user"></label><label>Пароль <input type="password" name="password"></label><button>Войти</button></form>`));
-    if (url.pathname === '/journal') return send(200, page('Журнал', `<h1>Учебный журнал</h1>
-      <form method="post" action="/journal"><label>Сводка <textarea name="summary"></textarea></label><button>Записать</button></form>`));
-    send(404, page('Нет страницы', ''));
-  });
-  return { server, posts };
-}
 
 async function publish(page, graph) {
   return page.evaluate(async graph => {
@@ -54,17 +24,6 @@ async function publish(page, graph) {
     if (decided.status !== 'approved') throw new Error('Synthetic approval failed');
     return target;
   }, graph);
-}
-
-/** Every file of the profile, as bytes: the password of the service account is in none of them. */
-async function leaked(home, text) {
-  for (const name of await readdir(home, { recursive: true })) {
-    const path = join(home, name);
-    const info = await stat(path).catch(() => undefined);
-    if (!info?.isFile() || info.size > 64 * 1024 * 1024) continue;
-    if ((await readFile(path)).includes(text)) return name;
-  }
-  return undefined;
 }
 
 // S7-09: a process works on a training site of this computer in the built-in browser: it signs in as its step says,
@@ -101,13 +60,7 @@ test('a browser step signs in, waits for the person across a restart and sends t
   const parked = id => until(page, async id => { const value = await window.flow.runs.get(id);
     if (value.finishedAt) throw new Error('Run ended: ' + value.status); return value.status === 'waiting' && value; }, id, 30_000);
   const restart = async () => { await app.close(); app = undefined; await open(); };
-  const step = (id, signin, position) => ({ id, name: 'Журнал', type: 'browser', position,
-    parameters: { url: origin + '/journal', task: 'Запиши сводку в учебный журнал.', signin } });
-  const graph = (id, signin) => {
-    const base = summaryGraph(id, 'billing-api', 'billing');
-    const nodes = [base.nodes[0], base.nodes[1], step('journal', signin, [500, 0]), { ...base.nodes[2], position: [750, 0] }];
-    return { ...base, nodes, connections: connectSteps(nodes) };
-  };
+  const graph = (id, signin) => journalGraph(origin, id, signin);
   try {
     await open();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(item => item.webContents.getURL().startsWith('flow://')).setContentSize(1440, 900));
@@ -181,6 +134,8 @@ test('a browser step signs in, waits for the person across a restart and sends t
     assert.equal((await finished(third)).status, 'completed');
     assert.ok(form.id);
     assert.equal(site.posts.filter(post => post.path === '/journal').length, 2);
+    // Every record went with the session of a sign-in: the journal refuses others.
+    assert.deepEqual(site.refused, []);
     assert.equal(await leaked(home, password), undefined, 'Service account password on disk');
     await checkStorage(home);
   } finally {

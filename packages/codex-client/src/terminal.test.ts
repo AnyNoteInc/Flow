@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { Transport } from './rpc.js';
-import { createTerminals, hangUp, replayTerminalTransport } from './terminal.js';
+import { createTerminals, hangUp, hangUpLeft, replayTerminalTransport, shellOf } from './terminal.js';
 
 let folder: string;
 beforeEach(() => { folder = realpathSync(mkdtempSync(join(tmpdir(), 'flow-terminal-'))); });
@@ -122,4 +122,53 @@ it('hangs up every process group on the terminal of the shell, and nothing else'
   hung.length = 0;
   await hangUp(undefined, async () => listing, group => { hung.push(group); });
   expect(hung).toEqual([]);
+});
+
+it('hangs up the groups a shell left on its terminal when its app-server is gone, and none of another terminal there', async () => {
+  const before = [
+    '  100     1   100 ??       ', // the app-server
+    '  200   100   200 ttys004  ', // its shell
+    '  202   200   202 ttys004  ', // a background job
+  ].join('\n');
+  const after = [
+    '  200     1   200 ttys004  ', // the shell, left to launchd
+    '  202   200   202 ttys004  ',
+    '  203   202   202 ttys004  ', // a child of the job
+    '  210     1   210 ttys004  ', // a job its shell no longer holds
+    '  300   299   300 ttys004  ', // a login of another terminal that took the same PTY
+    '  301   300   301 ttys004  ',
+    '  400     1   400 ttys005  ', // another terminal
+  ].join('\n');
+  const hung: number[] = [];
+  const shell = await shellOf(100, async () => before);
+  expect(shell).toEqual({ pid: 200, tty: 'ttys004' });
+  await hangUpLeft(shell, async () => after, group => { hung.push(group); });
+  expect(hung.sort()).toEqual([200, 202, 210]);
+  hung.length = 0;
+  await hangUpLeft(undefined, async () => after, group => { hung.push(group); });
+  expect(hung).toEqual([]);
+
+  // A terminal whose app-server's connection closed: what its shell printed first told where the shell was.
+  let receive: (message: unknown) => void = () => {};
+  let disconnected: () => void = () => {};
+  let listing = before;
+  const fake: Transport = {
+    pid: 100,
+    start(listener, closed) { receive = listener; disconnected = closed; },
+    send(message) {
+      const request = message as { id?: number; method: string };
+      if (request.method === 'initialize') receive({ id: request.id, result: { userAgent: 'flow/0', codexHome: '/h' } });
+    },
+    async close() {},
+  };
+  const seen = collector();
+  const terminals = createTerminals(() => fake, seen.events, 4, { list: async () => listing, signal: group => { hung.push(group); } });
+  await terminals.open(terminal, { cwd: folder, command: ['/bin/sh'], env: {}, size: { cols: 80, rows: 24 } });
+  receive({ method: 'command/exec/outputDelta', params: { processId: terminal, stream: 'stdout', capReached: false, deltaBase64: b64('$ ') } });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  listing = after;
+  disconnected();
+  await until(() => hung.length === 3);
+  expect(hung.sort()).toEqual([200, 202, 210]);
+  expect(seen.exits.get(terminal)).toBeNull();
 });

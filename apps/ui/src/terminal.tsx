@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { Terminal, type IBufferCell, type IBufferLine } from '@xterm/headless'
 import { Button, Menu } from '@flow/design-system'
-import type { ChatState, TerminalInfo, TerminalSize, WorkingCopyChanges } from '@flow/shared'
+import { maxTerminals, type ChatState, type TerminalInfo, type TerminalSize, type WorkingCopyChanges } from '@flow/shared'
 import { TerminalAdd, X } from './icons'
 
 type Key = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey'>
@@ -86,6 +86,7 @@ export function lineRuns(line: IBufferLine | undefined, cols: number, cell: IBuf
   return runs
 }
 
+const limitHint = 'Открыто четыре терминала. Закройте один, чтобы открыть новый.'
 /** The «Терминал» tab: the person's shells in the working copies of the session. */
 export function Terminals({ state }: { state: ChatState }) {
   const { threadId, generation } = state
@@ -106,14 +107,25 @@ export function Terminals({ state }: { state: ChatState }) {
   }, [threadId, generation, links])
   useEffect(() => window.flow?.on('terminal.exit', ({ id, code }) =>
     setList(items => items.map(item => item.id === id ? { ...item, ended: { code } } : item))), [])
+  // The core's reason does not cross IPC (every refusal arrives as INTERNAL_ERROR), so the limit is counted here.
+  const full = (items: TerminalInfo[]) => items.filter(item => !item.ended).length >= maxTerminals
   async function start(copy: string) {
     setError('')
+    if (full(list)) {
+      // A terminal may have ended without its event reaching this list: the core's list decides.
+      const now = await window.flow?.terminal.list({ threadId, generation }).catch(() => undefined)
+      if (now) setList(now)
+      if (!now || full(now)) return setError(limitHint)
+    }
     try {
       const info = await window.flow!.terminal.open({ threadId, generation, copy, size: { cols: 80, rows: 24 } })
       setList(items => [...items, info])
       setActive(info.id)
-    } catch (reason) {
-      setError(reason instanceof Error && /много/.test(reason.message) ? 'Открыто четыре терминала. Закройте один, чтобы открыть новый.' : 'Не удалось открыть терминал.')
+    } catch {
+      // The list may be behind the core's: it is read again to tell the limit from another refusal.
+      const now = await window.flow?.terminal.list({ threadId, generation }).catch(() => undefined)
+      if (now) setList(now)
+      setError(now && full(now) ? limitHint : 'Не удалось открыть терминал.')
     }
   }
   async function close(id: string) {

@@ -259,6 +259,8 @@ export function browserSteps(options: BrowserStepOptions) {
       if (!signal.aborted && !closed) {
         const run = db.runs.get(runId);
         if (['running', 'waiting'].includes(run.status)) stop(runId, 'fail', 'Шаг «Браузер» завершился ошибкой');
+        // The step is over for good: its sealed resume address goes. A closing app keeps it for the restart.
+        if (!['running', 'waiting'].includes(db.runs.get(runId).status)) db.browserSteps.finishRun(runId);
       }
     } finally {
       if (running.get(runId) === controller) {
@@ -292,10 +294,12 @@ export function browserSteps(options: BrowserStepOptions) {
       if (!record || closed) return undefined;
       if (record.attempts >= attempts) {
         options.log('warn', 'browser.step.failed', 'Шаг «Браузер» прерван после трёх перезапусков', run.id);
+        db.browserSteps.finishRun(record.runId);
         return undefined;
       }
       if (record.phase === 'sending') {
         options.log('warn', 'browser.step.failed', 'Приложение закрылось во время отправки формы, и она могла уйти: проверьте сайт', run.id);
+        db.browserSteps.finishRun(record.runId);
         return undefined;
       }
       const token = await unseal(record.resumeCipher, record.runId, record.stepId);
@@ -335,6 +339,7 @@ export function browserSteps(options: BrowserStepOptions) {
       for (const [id, item] of [...outcomes]) if (item.run === run.id) outcomes.delete(id);
       for (const [id, owner] of [...flying]) if (owner === run.id) flying.delete(id);
       tools.endRun(run.id);
+      db.browserSteps.finishRun(run.id);
     },
     close() {
       closed = true;

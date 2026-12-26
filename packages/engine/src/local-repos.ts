@@ -302,6 +302,25 @@ export function shownRemote(url: string) {
   }
   return shown.length > 512 || credentialLiteral(shown) ? null : shown;
 }
+/**
+ * Only the host of a remote, for an address whose path cannot be shown (it looks like a token): `https://host/…`,
+ * `host:…`. Null when even the host cannot be shown.
+ */
+export function remoteHost(url: string) {
+  const value = url.trim();
+  if (!value || value.length > 2048 || [...value].some(char => char.charCodeAt(0) < 32)) return null;
+  let shown: string | undefined;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      shown = parsed.host ? parsed.protocol + '//' + parsed.host + '/…' : undefined;
+    } catch { return null; }
+  } else {
+    const scp = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(value);
+    if (scp) shown = scp[1] + ':…';
+  }
+  return !shown || shown.length > 300 || credentialLiteral(shown) ? null : shown;
+}
 
 const languages: Record<string, string> = {
   ts: 'TypeScript', tsx: 'TypeScript', mts: 'TypeScript', cts: 'TypeScript', js: 'JavaScript', jsx: 'JavaScript', mjs: 'JavaScript', cjs: 'JavaScript',

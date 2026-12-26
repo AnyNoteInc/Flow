@@ -57,6 +57,14 @@ export function browserStepStore(db: Database.Database, mode: string) {
     done(stepId: string) {
       db.prepare(`UPDATE runtime.browser_steps SET phase='done', resume_cipher=X'', updated_at=? WHERE step_id=?`).run(Date.now(), runId.parse(stepId));
     },
+    /**
+     * Every step of a run that ended in any way (cancelled, failed, given up after restarts): its sealed resume address
+     * is erased with it, not only when a step succeeds.
+     */
+    finishRun(run: string) {
+      db.prepare(`UPDATE runtime.browser_steps SET phase='done', resume_cipher=X'', updated_at=? WHERE run_id=? AND
+        (phase<>'done' OR length(resume_cipher)>0)`).run(Date.now(), runId.parse(run));
+    },
   };
 }
 export type BrowserStepStore = ReturnType<typeof browserStepStore>;

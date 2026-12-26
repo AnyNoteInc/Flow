@@ -170,7 +170,7 @@ export function localBranchHandlers(options: Options) {
       db.branches.createPush(who, {
         id: randomUUID(), branch: branch.id, repository: repo.name, name: branch.name, base: branch.base, remote: person.remote.shown,
         commit: state.head, commits: outgoing.commits, files: outgoing.files, total: outgoing.total, createdAt: new Date().toISOString(),
-      });
+      }, person.remote.digest);
       options.changed();
       return view(input);
     });
@@ -193,11 +193,13 @@ export function localBranchHandlers(options: Options) {
       const copy = await branchCopy(home, row.id, branch.id);
       const state = copy && await branchState(home, copy, branch.base).catch(() => undefined);
       if (!state || state.head !== card.push.commit) return stale(who, card);
-      // The remote is read again from the person's repository: the card named it, and it may have changed since.
+      // The remote is read again from the person's repository: the card named it, and it may have changed since. The
+      // shown form leaves out a sign-in and may be only the host, so the exact address is compared by its digest.
       const place = await options.folders.at(row.folder, row.place);
       const person = place && await options.folders.inspection(() => personBranches(home, place.root, place.place, options.local));
       const remote = person && person.ok ? person.remote : undefined;
-      if (!place || !remote || remote.shown !== card.push.remote) return stale(who, card);
+      const target = db.branches.pushTarget(who, card.id);
+      if (!place || !remote || !target || remote.digest !== target || remote.shown !== card.push.remote) return stale(who, card);
       if (!db.branches.decidePush(who, card.id, card.version, card.digest, 'approve')) return { state: 'stale' };
       options.changed();
       const pushed = await pushBranch(home, row.id, remote.url, branch.name, card.push.commit, place.user, options.local);

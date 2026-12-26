@@ -13,7 +13,7 @@ const seen: { method?: string; url?: string; auth?: string; body: string }[] = [
 
 beforeAll(async () => {
   // Through cat: on Linux Node gives a child sockets, and those cannot be opened as /dev/stdout.
-  const pem = execFileSync('sh', ['-c', 'openssl "$@" | cat', 'sh', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes',
+  const pem = execFileSync('sh', ['-c', 'openssl "$@" | cat', 'sh', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-pkeyopt', 'ec_param_enc:named_curve', '-nodes',
     '-keyout', '/dev/stdout', '-out', '/dev/stdout', '-subj', '/CN=127.0.0.1', '-addext', 'subjectAltName=IP:127.0.0.1', '-days', '1'],
   { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
   const block = (kind: string) => pem.match(new RegExp(`-----BEGIN ${kind}-----[\\s\\S]+?-----END ${kind}-----\\n`))![0];
