@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Button, Field, NavigationLink } from '@flow/design-system'
 import { Search, Menu, Account, Download, Science, X } from './icons'
-import { shortcutDefaults, type SettingsValues, type AuthStatus } from '@flow/shared'
+import { releaseName, shortcutDefaults, type SettingsValues, type AuthStatus } from '@flow/shared'
 import { findRoutes, groups, inbox, sectionTabs, settings, type Route } from './routes'
-import { releaseName, useUpdates } from './updates'
+import { useUpdates } from './updates'
 
 export function Sidebar({ route, collapsed = false, toggle, count, account, shortcuts }: {
   route: Route; collapsed?: boolean; toggle?: () => void; count?: number

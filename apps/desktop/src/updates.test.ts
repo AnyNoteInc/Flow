@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { UpdatesStatus } from '@flow/shared';
 import { currentBuild, newer, newestRelease, readTag, releasesRepository, updateService, type UpdateOptions } from './updates';
 
 const bytes = Buffer.from('a new installer');
@@ -22,7 +21,7 @@ beforeEach(async () => { folder = join(await mkdtemp(join(tmpdir(), 'flow-update
 afterEach(async () => { vi.useRealTimers(); await rm(join(folder, '..'), { recursive: true, force: true }); });
 
 function service(list: unknown[], over: Partial<UpdateOptions> = {}, file: () => Response = () => new Response(bytes)) {
-  const settings = { channel: 'pilot' as UpdatesStatus['channel'], check: true, download: false };
+  const settings: ReturnType<UpdateOptions['settings']> = { check: true, download: false };
   const requests: string[] = [];
   const network = vi.fn(async (input: string) => {
     requests.push(input);
@@ -94,10 +93,12 @@ it('refuses a file that differs from the digest, on arrival and right before the
 
 it('looks by itself after the start and every six hours, and only when allowed', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'] });
-  const { updates, network, settings } = service([]);
+  const { updates, network, settings, call } = service([]);
   updates.start();
   await vi.advanceTimersByTimeAsync(21_000);
   expect(network).toHaveBeenCalledTimes(1);
+  // The check also looks into the folder, which takes real time.
+  await vi.waitFor(async () => expect(await call('status')).toMatchObject({ state: 'idle' }));
   await vi.advanceTimersByTimeAsync(6 * 3_600_000);
   expect(network).toHaveBeenCalledTimes(2);
   settings.check = false;
@@ -117,6 +118,51 @@ it('downloads by itself when asked to, keeps the file after a restart and drops 
   expect(again.requests).toHaveLength(1);
   const later = service([release('pilot-v0.1.0-5')], { build: '4' });
   expect(await later.call('check')).toMatchObject({ state: 'idle', latest: { build: 5 } });
+  expect(await readdir(folder)).toEqual([]);
+});
+
+it('removes the installer once its version runs, with and without an answer of GitHub', async () => {
+  const names = ['pilot-v0.1.0-4.dmg', 'pilot-v0.1.0-5.dmg.part', 'pilot-v0.1.0-6.dmg'];
+  await mkdir(folder);
+  for (const name of names) await writeFile(join(folder, name), 'installer');
+  const offline = service([], { build: '4' });
+  offline.settings.check = false;
+  offline.updates.start();
+  // A newer one may still be installed.
+  await vi.waitFor(async () => expect(await readdir(folder)).toEqual(['pilot-v0.1.0-6.dmg']));
+  expect(offline.network).not.toHaveBeenCalled();
+  await offline.updates.close();
+  expect(await service([release('pilot-v0.1.0-4')], { build: '4' }).call('check')).not.toHaveProperty('latest');
+  expect(await readdir(folder)).toEqual([]);
+});
+
+it('looks for the kind of version that runs until the person chooses', async () => {
+  const list = [release('pilot-v0.2.0-1'), release('v0.1.1')];
+  expect(await service(list).call('check')).toMatchObject({ channel: 'pilot', latest: { version: '0.2.0' } });
+  const full = service(list, { build: '' });
+  expect(await full.call('check')).toMatchObject({ channel: 'stable', latest: { version: '0.1.1' } });
+  expect(full.updates.available()).toBe('0.1.1');
+  full.settings.channel = 'pilot';
+  await full.updates.configured({ updateChannel: 'pilot' });
+  expect(await full.call('status')).toMatchObject({ channel: 'pilot', latest: { version: '0.2.0', build: 1 } });
+  expect(full.updates.available()).toBe('0.2.0 · сборка 1');
+});
+
+it('names the disk when the file cannot be written, and the network when it breaks off', async () => {
+  await writeFile(folder, 'not a folder');
+  const blocked = service([release('pilot-v0.1.0-4')]);
+  await blocked.call('check');
+  await blocked.call('download');
+  expect(await blocked.settled()).toMatchObject({ state: 'idle', failure: 'disk' });
+  await rm(folder);
+  await mkdir(folder, { mode: 0o500 });
+  await blocked.call('download');
+  expect(await blocked.settled()).toMatchObject({ state: 'idle', failure: 'disk' });
+  await chmod(folder, 0o700);
+  const broken = service([release('pilot-v0.1.0-4')], {}, () => new Response(new ReadableStream({ start(controller) { controller.error(new TypeError('terminated')); } })));
+  await broken.call('check');
+  await broken.call('download');
+  expect(await broken.settled()).toMatchObject({ state: 'idle', failure: 'offline' });
   expect(await readdir(folder)).toEqual([]);
 });
 
