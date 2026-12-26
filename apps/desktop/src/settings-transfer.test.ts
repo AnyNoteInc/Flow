@@ -289,6 +289,17 @@ it('rejects a protected old value at preview and again before confirmation, incl
   expect(f.confirm).not.toHaveBeenCalled();
   await expect(async () => f.review()).rejects.toThrow();
 });
+it('names the update settings in words and keeps a chosen channel the file does not name', async () => {
+  const f = prepare();
+  expect(portableSnapshot(db, owner).updates).toEqual({ updateCheck: true, updateDownload: true });
+  f.write({ ...f.value, updates: { updateCheck: false, updateDownload: false } });
+  db.setSettings('updates', { updateChannel: 'stable' });
+  const updates = async () => (await f.review() as ImportPreview).changes.filter(row => row.group === 'updates').map(({ label, before, after }) => [label, before, after]);
+  expect(await updates()).toEqual([['Проверка новых версий', 'Да', 'Нет'], ['Скачивание заранее', 'Да', 'Нет']]);
+  f.write({ ...f.value, updates: { updateChannel: 'pilot', updateCheck: true, updateDownload: true } });
+  expect(await updates()).toEqual([['Какие версии предлагать', 'Только основные', 'Пробные и основные']]);
+});
+
 it('notifies only about changed rules and excludes local text filters from previews', async () => {
   const f = prepare();
   db.routing.save({ ...paymentRuleFor('billing'), id: 'private', revision: 0, contains: 'Частная строка' });

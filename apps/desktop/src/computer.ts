@@ -80,6 +80,12 @@ export function computerStatus({ account, refreshAccount, enabled, runtime, star
     },
   };
   return { handlers, status, close() { closed = true; },
+    /** It did not start in the thread of a chat: it is not ready any more, whatever the check said. */
+    lost() {
+      if (!started) return;
+      started = { ...started, ready: false, at: now() };
+      void read().catch(() => {});
+    },
     /** The application whose Computer Use a message may use now. */
     usable: async () => (await read()).bundle };
 }

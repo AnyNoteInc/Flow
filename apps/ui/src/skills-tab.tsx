@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Button, Card } from '@flow/design-system'
+import { Button, Card, Empty } from '@flow/design-system'
 import type { AuthStatus, ProfileRow } from '@flow/shared'
 import { DetailBlock, ExtensionLayout, UsageList, pickItem, useChosen, useExtensionUsage, type ExtensionItem } from './extension-layout'
 import { useOwnerGeneration } from './owner'
@@ -42,7 +42,7 @@ export function SkillsTab({ account }: { account?: AuthStatus }) {
       <header><h2>Скиллы</h2><small>skills/</small></header>
       <ExtensionLayout label="Скиллы" items={items} selected={item?.id} actions={actions}
         choose={id => { if (id !== item?.id) browser.pick(id) }}
-        empty={<p>{usage || browser.list ? 'Скиллов пока нет. Они загружаются из папки skills/.' : 'Загружаем скиллы…'}</p>}>
+        empty={<Empty>{usage || browser.list ? 'Скиллов пока нет. Они загружаются из папки skills/.' : 'Загружаем скиллы…'}</Empty>}>
         {browser.draft ? <div className="profile-editor"><ProfileBody browser={browser} /></div> : item ? <div className="profile-editor">
           <header><h3>{item.name}</h3></header>
           <DetailBlock title="Состояние">

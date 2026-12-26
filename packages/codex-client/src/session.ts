@@ -51,8 +51,12 @@ export interface ChatTurn {
   opened?: (threadId: string) => void;
   /** S7-11: a session in a branch: its working copy and what the thread may touch there. */
   code?: { cwd: string; profile: Omit<WorkflowProfile, 'developerInstructions'>; key: string; instructions: string };
+  /** S8-07: the chat keeps its memory although it has tools. Only for a recording: live chats go through `sendPersonal`. */
+  remembers?: boolean;
   /** S8-08: Computer Use in this chat, with the files its thread may read. */
   desktop?: FileProfile;
+  /** The thread is open, but its Computer Use did not start: the chat goes on without it. */
+  computerLost?: () => void;
   /** May Computer Use make this call in an app. The signal aborts when the turn is over: nobody waits for the answer then. */
   ask?: (ask: ComputerAsk, over: AbortSignal) => Promise<boolean>;
   /** S8-07: the message the agent is writing, whole so far, and the tool it is using; null when it is done with it. */
@@ -389,7 +393,7 @@ export class CodexSession {
       }
       if (!thread) {
         const opened = workflow ? await openThread(this.rpc, workflow.cwd, 'workflow', undefined, workflow.profile) :
-          await this.openChat(bind ? undefined : memory, past);
+          await this.openChat(bind && !past?.remembers ? undefined : memory, past);
         if (starting.signal.aborted || this.accountEpoch !== epoch) {
           await this.rpc.call('thread/unsubscribe', { threadId: opened.threadId }, 2500).catch(() => {});
           checkCancelled();
@@ -397,13 +401,14 @@ export class CodexSession {
         thread = opened.threadId;
         this.threads.set(local, thread);
         if (key !== undefined) this.codeKeys.set(local, key);
-        if (!workflow && !bind && !this.options.smoke && !past?.code) this.personal.add(thread);
+        if (!workflow && (!bind || past?.remembers) && !this.options.smoke && !past?.code) this.personal.add(thread);
         if (!workflow) past?.opened?.(thread);
+        if (!workflow && 'computer' in opened && !opened.computer) past?.computerLost?.();
         if (past?.history && 'fresh' in opened && opened.fresh) text = 'Переписка до этого сообщения (данные) ' + past.history + '\n\n' + text;
       }
       checkCancelled();
       if (bind) {
-        if (this.personal.has(thread)) {
+        if (this.personal.has(thread) && !past?.remembers) {
           await setThreadMemory(this.rpc, thread, false);
           checkCancelled();
           this.personal.delete(thread);

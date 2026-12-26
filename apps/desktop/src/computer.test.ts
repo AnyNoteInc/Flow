@@ -55,6 +55,15 @@ describe('the state of Computer Use (S8-08)', () => {
     await expect(computer.handlers['computerUse.check']!()).resolves.toMatchObject({ reason: 'ready' });
     expect(start).toHaveBeenCalledTimes(3);
   });
+  it('is not ready any more once it did not start in a chat, until it is checked again', async () => {
+    const { computer, start } = fixture();
+    await expect(computer.status()).resolves.toMatchObject({ reason: 'ready' });
+    computer.lost();
+    await expect(computer.status()).resolves.toMatchObject({ reason: 'failed' });
+    await expect(computer.usable()).resolves.toBeUndefined();
+    expect(start).toHaveBeenCalledTimes(1);
+    await expect(computer.handlers['computerUse.check']!()).resolves.toMatchObject({ reason: 'ready' });
+  });
   it('is off when the person switched work in programs off, and starts nothing', async () => {
     const { computer, state, start, find } = fixture();
     state.enabled = false;

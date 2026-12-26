@@ -35,8 +35,8 @@ export function ComputerApproval({ card, generation, onResult }: { card: Compute
     if (!window.flow || busy) return
     wait(true)
     try {
-      const { result } = await window.flow.inbox.decideComputer({ generation, id, version, digest, decision })
-      onResult(result === 'gone' ? gone : decision === 'reject' ? 'Отклонено.' : request.kind === 'action' ? 'Разрешено. Агент продолжит в чате.' : 'Доступ разрешён до конца ответа.')
+      const { result, later } = await window.flow.inbox.decideComputer({ generation, id, version, digest, decision })
+      onResult(result === 'gone' ? gone : decision === 'reject' ? 'Отклонено.' : request.kind === 'action' ? later ? 'Разрешено. Агент продолжит, когда вы откроете эту сессию в чате.' : 'Разрешено. Агент продолжит в чате.' : 'Доступ разрешён до конца ответа.')
     } catch { onResult('Не удалось сохранить решение. Повторите попытку.') }
     finally { wait(false) }
   }
@@ -50,12 +50,15 @@ export function ComputerApproval({ card, generation, onResult }: { card: Compute
       {request.purpose && <p>Агент пишет: «{request.purpose}»</p>}
       {request.risk && <p role="note">{risks[request.risk]}</p>}
       <p className="decision-hint">{request.wants === 'look' ? '«Разрешить» — смотреть и нажимать, ' : 'Разрешение действует '}до конца этого ответа.
+        {request.wants === 'look' && '«Только смотреть» — видеть окно и прокручивать: открыть другое письмо агент не сможет. '}
         «Поток» видит программу, но не отдельные нажатия. Перед удалением и отправкой агент должен показать вам перечень.</p>
     </> : <>
       <h2>{request.title}</h2>
       {program && <p>Программа · {program}</p>}
       <ol className="decision-list">{request.items.map((item, index) => <li key={index}>{item}</li>)}</ol>
-      <p className="decision-hint">Агент должен сделать только это. Отменить потом может не получиться.</p>
+      {request.risk && <p role="note">{risks[request.risk]}</p>}
+      <p className="decision-hint">Агент должен сделать только это. Отменить потом может не получиться.
+        {request.app && ' До конца следующего ответа он сможет действовать в этой программе, а «Поток» не видит отдельных нажатий.'}</p>
     </>}
     <footer>
       <Button variant="primary" disabled={busy} onClick={() => void decide('approve')}>Разрешить</Button>

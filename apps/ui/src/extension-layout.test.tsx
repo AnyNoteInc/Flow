@@ -35,14 +35,14 @@ it('lays out a keyboard list and the details region with the chosen item selecte
     { id: 'docs', name: 'docs', state: 'Подтверждён', detail: 'Ваш файл', users: usage.roles[0]!.users },
     { id: 'tracker', name: 'tracker', users: [] },
   ]}><DetailBlock title="Права"><p>Только чтение</p></DetailBlock></ExtensionLayout>)
-  expect(html).toContain('<nav class="extension-list" aria-label="Серверы">')
+  expect(html).toContain('<nav class="flow-list" aria-label="Серверы">')
   expect(html).toContain('role="listbox" aria-label="Серверы"')
   expect(html.match(/role="option"/g)).toHaveLength(2)
   expect(html).toMatch(/role="option" aria-selected="true" data-item="docs" tabindex="0"/)
   expect(html).toMatch(/role="option" aria-selected="false" data-item="tracker" tabindex="-1"/)
   expect(html).toContain('Ваш файл · 2 процесса')
   expect(html).toContain('Без процессов')
-  expect(html).toContain('<section class="extension-detail" aria-label="Сведения">')
+  expect(html).toContain('<section class="flow-detail" aria-label="Сведения">')
   expect(html).toContain('<section class="extension-block" aria-label="Права"><h4>Права</h4>')
 })
 

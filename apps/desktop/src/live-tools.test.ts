@@ -603,16 +603,21 @@ it('never sends a message stopped while Computer Use is being checked', async ()
 
 it('goes on by itself after an approved list, once, and may then act in that program', async () => {
   usable.mockResolvedValue('/Applications/ChatGPT.app');
-  db.computer.met('com.apple.mail', 'Почта');
+  // The agent has looked first: a list for a program it has not been in says nothing.
+  script = [{ ask: 'get_app_state' }];
+  const looked = say('Посмотри почту');
+  await vi.waitFor(() => expect(cards()).toHaveLength(1));
+  await decide('look');
+  await looked;
   script = [{ name: 'confirm_action', arguments: { title: 'Удалить 2 письма', items: ['Счёт', 'Отчёт'], app: 'com.apple.mail' } }];
   expect(await say('Удали лишнее')).toMatchObject({ links: [{ kind: 'decision', cardId: cards()[0]!.id }] });
   script = [{ ask: 'press_key' }];
   await expect(decide('approve')).resolves.toEqual({ result: 'applied' });
-  await vi.waitFor(() => expect(leased()[0]!.outputs).toHaveLength(2));
+  await vi.waitFor(() => expect(leased()[0]!.outputs).toHaveLength(3));
   await vi.waitFor(() => expect(chat().busy).toBe(false));
-  expect(leased()[0]!.outputs[1]).toBe('accept');
+  expect(leased()[0]!.outputs[2]).toBe('accept');
   expect(users().at(-1)).toMatchObject({ decision: true, text: expect.stringContaining('- Счёт') });
-  expect(leased()[0]!.sent.filter(item => item.method === 'turn/start')).toHaveLength(2);
+  expect(leased()[0]!.sent.filter(item => item.method === 'turn/start')).toHaveLength(3);
   expect(cards()).toEqual([]);
   expect(db.chats.archive(agent.owner()!, chat().session!).messages.filter(message => message.decision)).toHaveLength(1);
 });
@@ -621,24 +626,25 @@ it('carries a refusal with the next message, and an approval waits until its ses
   const list = (title: string) => [{ name: 'confirm_action', arguments: { title, items: ['Письмо'] } }];
   script = list('Удалить письмо');
   await say('Удали');
+  const { id } = cards()[0]!;
   await decide('reject');
   const turns = () => leased().flatMap(server => server.sent).filter(item => item.method === 'turn/start');
   expect(turns()).toHaveLength(1);
   script = list('Отправить письмо');
   await say('Тогда отправь');
-  expect(users().slice(-2)).toMatchObject([{ decision: true, text: 'Человек отклонил: «Удалить письмо». Не делай этого.' }, { text: 'Тогда отправь' }]);
-  expect(turns()[1]!.params!.input).toMatchObject([{ text: 'Человек отклонил: «Удалить письмо». Не делай этого.\n\nТогда отправь' }]);
+  expect(users().slice(-2)).toMatchObject([{ decision: true, text: 'Отклонено: «Удалить письмо».' }, { text: 'Тогда отправь' }]);
+  expect(turns()[1]!.params!.input).toMatchObject([{ text: 'Человек отклонил карточку ' + id + '. Не делай того, что в ней.\n\nТогда отправь' }]);
   const session = chat().session!;
   await agent.handlers['chat.new']!();
   script = [];
-  await decide('approve');
+  await expect(decide('approve')).resolves.toEqual({ result: 'applied', later: true });
   await new Promise(resolve => setTimeout(resolve, 30));
   expect(turns()).toHaveLength(2);
   expect(chat().messages).toEqual([]);
   await agent.handlers['chat.open']!({ threadId: 'main', generation: chat().generation, id: session });
   await vi.waitFor(() => expect(turns()).toHaveLength(3));
   await vi.waitFor(() => expect(chat().busy).toBe(false));
-  expect(users().at(-1)).toMatchObject({ decision: true, text: expect.stringContaining('Человек разрешил: «Отправить письмо»') });
+  expect(users().at(-1)).toMatchObject({ decision: true, text: expect.stringContaining('Разрешено: «Отправить письмо».') });
 });
 
 it('shows the answer while it is written, without a half of a secret', async () => {

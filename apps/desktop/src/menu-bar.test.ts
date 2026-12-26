@@ -68,6 +68,20 @@ describe('menu bar (S6-04)', () => {
     expect(labels(tray!.menu)).toContain('Ждут решения: 2');
   });
 
+  it('names a new version and opens the place where it is installed', () => {
+    const h = host();
+    h.bar.configure(true);
+    h.status.update = '0.1.0 · сборка 7';
+    h.bar.refresh();
+    const [tray] = h.trays;
+    expect(tray!.tooltip).toBe('Поток · Прогонов нет · Решений не ждёт · Есть новая версия 0.1.0 · сборка 7');
+    const item = tray!.menu.find(item => 'label' in item && item.label === 'Есть новая версия 0.1.0 · сборка 7');
+    if (item && 'click' in item) item.click?.();
+    expect(h.actions.open).toHaveBeenCalledExactlyOnceWith('#/settings?group=updates');
+    // The number beside the icon still counts decisions only.
+    expect(tray!.title).toBe('');
+  });
+
   it('hides the Dock icon only while the window is closed and the icon is on', () => {
     const h = host();
     h.close();

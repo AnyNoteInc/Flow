@@ -21,7 +21,7 @@ import { defaultPolicy, toolAuthority } from '@flow/mcp';
 import { lstat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, protocol, safeStorage, session, shell, Tray, utilityProcess } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, Notification, protocol, safeStorage, session, shell, Tray, utilityProcess } from 'electron';
 import { closedFolders, createConfigService, smokeHome } from '@flow/config';
 import { supportArchive } from './support';
 import { localNetwork } from '@flow/integrations';
@@ -29,7 +29,7 @@ import { createScreenLock } from '@flow/screen';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { authorizeReplayDelivery } from '@flow/integrations';
 import { openStorage, type Storage } from '@flow/db';
-import { events, ipcFailure, observabilityConnection, type EventChannel, type FlowEvents } from '@flow/shared';
+import { events, ipcFailure, observabilityConnection, releaseName, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
 import { createProcesses } from './processes';
 import { companyFacts, processScope } from './repositories';
@@ -78,7 +78,8 @@ const home = !app.isPackaged && process.env.FLOW_CODEX_MODE === 'smoke' ? smokeH
 const enrollment = process.argv.includes('--store-api-key');
 app.enableSandbox();
 // The built-in browser keeps cookies encrypted with a key from the system keychain. A test profile does not touch the keychain.
-if (testBuild && process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain');
+const training = testBuild || !app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay';
+if (training && process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain');
 if (!acquireProfile(app, home, enrollment)) {
   app.exit(0);
 } else {
@@ -154,17 +155,32 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     buildMenu: items => Menu.buildFromTemplate(items),
     dock: process.platform === 'darwin' ? app.dock : undefined,
     windowOpen: () => mainWindow !== undefined,
-    open: () => {
-      if (!mainWindow) openWindow();
-      else { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
-    },
+    open: showWindow,
     quit: () => app.quit(),
     status: () => {
       try {
-        return { running: storage?.runs.overview().totals.running ?? 0, pending: storage?.inbox.list({ status: 'pending' }).length ?? 0 };
+        const update = updates?.available();
+        return { running: storage?.runs.overview().totals.running ?? 0, pending: (storage?.inbox.list({ status: 'pending' }, { owner: agent?.owner() }).length ?? 0) + (programs?.waiting() ?? 0) + (browserAgent?.waiting() ?? 0), ...(update && { update }) };
       } catch { return { running: 0, pending: 0 }; }
     },
   });
+  function showWindow(address?: string) {
+    if (!mainWindow) { openWindow(address); return; }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+    if (address) void mainWindow.loadURL(uiUrl + address).catch(() => {});
+  }
+  // S8-08: the agent waits, and the person may be in another program. The words never name what is on the card.
+  const shownNotices = new Set<Notification>();
+  function attention(text: string, address: string) {
+    if (!system.notify('inbox') || isolated || mainWindow?.isFocused() || !Notification.isSupported()) return;
+    const notice = new Notification({ title: 'Поток', body: text });
+    shownNotices.add(notice);
+    const forget = () => shownNotices.delete(notice);
+    notice.on('click', () => { forget(); showWindow(address); }).on('close', forget).on('failed', forget);
+    if (shownNotices.size > 20) shownNotices.delete(shownNotices.values().next().value!);
+    notice.show();
+  }
   let barRefresh: NodeJS.Timeout | undefined;
   const refreshBar = () => {
     barRefresh ??= setTimeout(() => { barRefresh = undefined; bar.refresh(); }, 300);
@@ -186,7 +202,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     log: (event, data) => logs.log('warn', 'browser.' + event, browserLogs[event], data && { data }),
   });
   function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
-    if (['runs.changed', 'inbox.changed', 'inbox.new', 'inbox.publication', 'inbox.command'].includes(channel)) refreshBar();
+    if (['runs.changed', 'inbox.changed', 'inbox.new', 'inbox.publication', 'inbox.command', 'updates.changed', 'computer.reviews', 'browser.reviews'].includes(channel)) refreshBar();
     if (channel === 'settings.accessChanged') agent?.accessChanged();
     if (channel === 'agent.screen') activity?.screen(payload as FlowEvents['agent.screen']);
     if (['runs.changed', 'run.step', 'runs.capacity', 'settings.changed', 'settings.accessChanged', 'schedules.changed',
@@ -348,7 +364,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     };
   }
 
-  function openWindow() {
+  function openWindow(address = '') {
     if (shutdown.exiting() || mainWindow) return;
     const window = new BrowserWindow({
       title: 'Поток',
@@ -386,7 +402,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       window.show();
       logs.log('info', 'window.ready', 'Главное окно открыто');
     });
-    void window.loadURL(uiUrl).catch(() => {
+    void window.loadURL(uiUrl + address).catch(() => {
       // Closing the window while it loads fails the load too (ERR_FAILED), a moment before the
       // window is gone. Only a window that is still there means the interface itself is broken.
       setTimeout(() => {
@@ -500,11 +516,14 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     const withScreen = createScreenLock();
     programs = computerAccess({ store: db.computer, owner: generation => agent?.owner(generation), own: ownBundleIds(), enabled: db.access.application,
       redact: redactor.text, withScreen, changed: () => publish('computer.reviews', null),
-      decided: (conversation, text, go) => agent?.decided(conversation, text, go),
-      log: (event, data) => logs.log('info', 'computer.' + event, {
+      decided: (...decision) => agent?.decided(...decision) ?? false,
+      log: (event, data) => {
+        if (event === 'review') attention('Агент в чате ждёт вашего решения.', '#/overview');
+        logs.log('info', 'computer.' + event, {
         review: 'Агент ждёт решения о программе', approve: 'Человек разрешил работу в программе', look: 'Человек разрешил только смотреть', reject: 'Человек отказал',
         expire: 'Карточка истекла', refused: 'Агента не пустили в программу', acts: 'Агент работает в программе', looks: 'Агент смотрит программу',
-      }[event], { source: 'codex-host', data }) });
+        }[event], { source: 'codex-host', data });
+      } });
     agent = startAgent({ home, logs, publish, redactor, vault, config,
       watchSession: () => { servers?.cancel(); imports?.cancel(); processes?.watchSession(); }, noteMessage: activity?.message,
       conversations: { history: db.chats, projects, repo: () => replay && db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
@@ -521,6 +540,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         branch: id => branches.chat(id),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) },
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint, programs, application: db.access.application,
+      removed: conversation => browserAgent?.forget(conversation),
       audit: action => db.trackProcessMemory(action, 'codex-runs') });
     if (!isolated) imports = liveMcp({
       home, db, redactor, vault, owner: agent.owner,
@@ -566,7 +586,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     // S7-08: the agent's tools of the built-in browser. S7-09: the test build keeps service-account passwords, the seal
     // of browser steps, the n8n credentials and the secrets of connections as safeStorage ciphers in a file of its FLOW_HOME, so that a run goes on
     // after a restart; the OS keychain is not touched.
-    const stepVault = testBuild ? testVault(home, testEncryption(home, safeStorage), name => /^(?:browser|n8n|company|telegram-db)\./.test(name), redactor) : vault;
+    const stepVault = training ? testVault(home, testEncryption(home, safeStorage), name => /^(?:browser|n8n|company|telegram-db)\./.test(name), redactor) : vault;
     browserAgent = browserTools({
       home, browser: browser.agent, store: db.browser, owner: generation => agent?.owner(generation),
       vault: stepVault,
@@ -574,12 +594,15 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       runCheck: subject => processes?.checkSubject(subject),
       runSending: (run, card) => !!processes?.browserSteps?.sending(run, card),
       runCard: (run, card, kind, outcome) => processes?.browserSteps?.decided(run, card, kind, outcome),
-      decided: (conversation, text, go) => agent?.decided(conversation, text, go),
+      decided: (conversation, text, go) => { agent?.decided(conversation, { text, go }); },
       sensitive: text => redactor.containsSecret(text), changed: () => publish('browser.reviews', null),
-      log: (event, data) => logs.log('info', 'browser.agent.' + event, {
+      log: (event, data) => {
+        if (event === 'review' || event === 'signin') attention('Агент ждёт вашего решения.', '#/inbox');
+        logs.log('info', 'browser.agent.' + event, {
         review: 'Агент ждёт решения во «Входящих»', signin: 'Агент ждёт входа человека', login: 'Вход служебной учётной записью',
         stale: 'Страница изменилась: форма не отправлена', submitted: 'Форма отправлена после одобрения', failed: 'Форму не удалось отправить',
-      }[event] ?? 'Браузер агента', { source: 'mcp-gateway', ...(data && { data }) }),
+        }[event] ?? 'Браузер агента', { source: 'mcp-gateway', ...(data && { data }) });
+      },
     });
     // S6-17.2: the connectors process of the company systems. The test profile reaches loopback only.
     const connectors = (serviceName: string, mode: 'company' | 'queries') => () => utilityProcess.fork(join(__dirname, 'company-connectors.cjs'), [], {
@@ -617,7 +640,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           ...(!replay && { scope: processScope(db, job.workflowId), ...(job.memory && { memory: true as const }) }) }, signal, job)) :
         agent!.graphAgent(task, signal),
       () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, { ...agent, withScreen }, () => tools?.clear(), memories, bindingsForRoles,
-      { vault: testBuild ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
+      { vault: training ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
         deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, observed, browserAgent.tools,
       // S7-09: the browser step's agent works without memory, with the browser tools of its run only, and outside every
       // repository: it reads untrusted pages, so nothing of the code is in its folder or input.
@@ -699,7 +722,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       network: app.isPackaged && !isolated ? updateNetwork(session.fromPartition('flow-updates', { cache: false })) : undefined,
       settings() {
         const { updateChannel, updateCheck, updateDownload } = db.getSettings('updates');
-        return { channel: updateChannel ?? 'pilot', check: updateCheck ?? true, download: updateDownload ?? true };
+        return { channel: updateChannel, check: updateCheck ?? true, download: updateDownload ?? true };
       },
       changed: status => publish('updates.changed', status), found: () => system.notify('update'),
       log: (event, message, data) => logs.log(event === 'update.failed' ? 'warn' : 'info', event, message, data && { data }),
@@ -708,7 +731,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         if (!mainWindow || shutdown.exiting()) throw new Error('Window closed');
         const active = db.runs.overview().totals.running;
         const { response } = await dialog.showMessageBox(mainWindow, {
-          type: 'info', message: 'Установить «Поток» ' + next.version + (next.build ? ' · сборка ' + next.build : '') + '?',
+          type: 'info', message: 'Установить «Поток» ' + releaseName(next) + '?',
           detail: 'Откроется окно с новой версией: перетащите «Поток» в «Программы», согласитесь на замену и запустите его снова. ' +
             'Сейчас приложение закроется.' + (active ? ' Идёт прогонов: ' + active + '. Они прервутся.' : '') + ' Данные в папке «Потока» сохранятся.',
           buttons: ['Позже', 'Закрыть и установить'], defaultId: 1, cancelId: 0,

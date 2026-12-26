@@ -24,7 +24,8 @@ const captions: Record<string, string> = {
   automatic: 'Автопринятие', budget: 'Лимит контекста', cleanup: 'Уборка', weekday: 'День недели', hour: 'Час',
   watchLimits: 'Лимиты', days: 'Дни', minutes: 'Интервал в минутах', maximum: 'Количество', semantic: 'Проверка моделью',
   location: 'Расположение', logLevel: 'Уровень журнала', logRetentionDays: 'Хранение журналов в днях',
-  runRetentionDays: 'Хранение истории в днях', updateChannel: 'Канал обновления', browser: 'Доступ к браузеру',
+  runRetentionDays: 'Хранение истории в днях', updateChannel: 'Какие версии предлагать', updateCheck: 'Проверка новых версий',
+  updateDownload: 'Скачивание заранее', browser: 'Доступ к браузеру',
   remote: 'Адрес', default_branch: 'Ветка', source: 'Источник', enabled: 'Включено', perimeter: 'Код внутри периметра',
   setup: 'Установка', test: 'Тесты', agents: 'Агенты', workflows: 'Процессы', links: 'Связи',
   sentry_project: 'Проект Sentry', jira_project: 'Проект Jira', mattermost_channel: 'Канал Mattermost',
@@ -34,7 +35,7 @@ const captions: Record<string, string> = {
 const values: Record<string, string> = {
   true: 'Да', false: 'Нет', allow: 'Разрешить', ask: 'Спрашивать', deny: 'Запретить', dark: 'Тёмная',
   light: 'Светлая', system: 'Системная', auto: 'Автоматически', expanded: 'Развёрнутая', compact: 'Компактная',
-  clone: 'Клон', local: 'Локальная копия', direct: 'Напрямую', workflow: 'Процессы', agent: 'Роли', repo: 'Репозитории',
+  pilot: 'Пробные и основные', stable: 'Только основные', clone: 'Клон', local: 'Локальная копия', direct: 'Напрямую', workflow: 'Процессы', agent: 'Роли', repo: 'Репозитории',
 };
 function display(value: unknown): string {
   if (value === undefined || value === '') return '—';
@@ -67,8 +68,10 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
     }
   }
   for (const group of simple) {
-    if (isDeepStrictEqual(before[group], value[group])) continue;
-    compare(group, '', before[group], value[group]);
+    // What the file does not name stays as it is.
+    const next = { ...before[group], ...value[group] };
+    if (isDeepStrictEqual(before[group], next)) continue;
+    compare(group, '', before[group], next);
     if (group === 'processes') {
       const index = db.memory(owner);
       const { revision } = index.preferences();

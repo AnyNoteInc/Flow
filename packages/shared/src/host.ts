@@ -184,7 +184,9 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('question'), slot: repositorySlot.optional(), threadId: z.uuid(), session: z.uuid(), text: plainInstruction }),
   z.strictObject({ id, method: z.literal('send'), focus: workflowTestTarget.optional(), tools: z.literal(true).optional(),
     // S6-17.3e4: what a live chat with tools is for, and the names it may use there: connections, projects, repositories.
-    purpose: chatPurpose.optional(), facts: z.string().max(16_000).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional(),
+    purpose: chatPurpose.optional(), facts: z.string().max(16_000).optional(), session: z.uuid(), threadId: id,
+    /** What the person wrote, after the decisions made meanwhile, which are never cut. */
+    text: z.string().min(1).max(96_000), memory: threadMemory.optional(),
     // S7-03: the Codex thread a reopened session continues, and its last messages if that thread is gone.
     resume: id.optional(), history: z.string().max(16_000).optional(),
     // S8-08: the verified application whose Computer Use this chat may use. Without it the chat has none.
@@ -239,6 +241,8 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('answer'), id, links: workflowLinks.optional(), text: z.string().min(1).max(256_000) }),
   /** S8-08: the runtime started and gave its tools. */
   z.strictObject({ type: z.literal('computer'), id, ready: z.boolean() }),
+  /** S8-08: the runtime was ready before, but not in the thread of this turn, which goes on without it. */
+  z.strictObject({ type: z.literal('computerLost'), id }),
   /** S8-08: Computer Use asks before each call in an app; nothing happens there until the core answers with the nonce. */
   z.strictObject({ type: z.literal('askComputer'), id, nonce: z.uuid(), ask: computerAsk }),
   /** The question is over without an answer: the turn ended or was stopped. */

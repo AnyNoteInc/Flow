@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Chip } from '@flow/design-system'
+import { Button, Chip, Switch } from '@flow/design-system'
 import { dailyMailGraph, isDailyMail, isExchangeMail, sameRevision, usesRemovedSteps, withoutRemovedSteps, workflowDocument, type EditorResult, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
   type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
 import { ArrowRight, Check } from './icons'
@@ -12,7 +12,6 @@ import { WorkflowTest } from './workflow-test'
 import { WorkflowSteps } from './workflow-steps'
 import { Versions, WorkflowRuns } from './workflow-history'
 import { workflowLink } from './routes'
-import { Switch } from './profile-settings'
 
 export function revisionOf(value: GraphRevision): GraphRevision {
   return { revision: value.revision, digest: value.digest }

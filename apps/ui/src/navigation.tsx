@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { Button, Field, NavigationLink } from '@flow/design-system'
-import { Search, Menu, Account, Download, Science, X } from './icons'
-import { shortcutDefaults, type SettingsValues, type AuthStatus } from '@flow/shared'
+import { Button, Field, NavigationLink, Tabs } from '@flow/design-system'
+import { Search, Menu, Account, Download, X } from './icons'
+import { releaseName, shortcutDefaults, type SettingsValues, type AuthStatus } from '@flow/shared'
 import { findRoutes, groups, inbox, sectionTabs, settings, type Route } from './routes'
-import { releaseName, useUpdates } from './updates'
+import { useUpdates } from './updates'
 
 export function Sidebar({ route, collapsed = false, toggle, count, account, shortcuts }: {
   route: Route; collapsed?: boolean; toggle?: () => void; count?: number
@@ -48,8 +48,8 @@ export function Sidebar({ route, collapsed = false, toggle, count, account, shor
       </div>
       <div className="rail-footer">
         <NewVersion />
-        {link(settings)}
         <CodexState account={account} />
+        {link(settings)}
       </div>
     </nav>
   )
@@ -59,20 +59,18 @@ export function Sidebar({ route, collapsed = false, toggle, count, account, shor
 function NewVersion() {
   const status = useUpdates()
   if (!status?.latest) return null
-  const text = status.state === 'ready' ? 'Установить обновление' : 'Есть новая версия'
-  return <a href="#/settings?group=updates" className="profile new-version" aria-label={text + ' ' + releaseName(status.latest)} title={'Версия ' + releaseName(status.latest)}>
+  const text = status.state === 'ready' ? 'Обновить «Поток»' : 'Есть новая версия'
+  return <a href="#/settings?group=updates" className="rail-note" aria-label={text + ' ' + releaseName(status.latest)} title={'Версия ' + releaseName(status.latest)}>
     <Download size={20} /><span className="flow-nav-label">{text}</span>
   </a>
 }
 
+/** S8-14: only while Codex needs the person. Without it neither the chat nor the agents work. */
 function CodexState({ account }: { account?: AuthStatus }) {
-  const replay = account?.mode === 'replay'
-  const text = !window.flow ? 'Предпросмотр' : !account ? 'Проверка Codex' :
-    replay ? 'Тестовый режим' : !account.available ? 'Войти в Codex' :
-    account.mode === 'smoke' ? 'Разовый сеанс' : 'Codex подключён'
-  return <a href="#/extensions/connections" className="profile" data-mode={account?.mode} aria-label={text}
-    title="Состояние Codex и вход">
-    {replay ? <Science size={20} /> : <Account size={20} />}<span className="flow-nav-label">{text}</span>
+  if (!account || account.available) return null
+  const text = !account.online ? 'Codex не отвечает' : account.pending ? 'Завершите вход' : 'Войти в Codex'
+  return <a href="#/extensions/connections" className="rail-note" data-kind="warning" aria-label={text} title="Состояние Codex и вход">
+    <Account size={20} /><span className="flow-nav-label">{text}</span>
   </a>
 }
 
@@ -80,9 +78,8 @@ function CodexState({ account }: { account?: AuthStatus }) {
 export function SectionTabs({ route }: { route: Route }) {
   const section = route.parent ?? route
   const tabs = sectionTabs.get(section)
-  return tabs && <nav className="section-tabs" aria-label={'Раздел «' + section.label + '»'}>
-    {tabs.map(tab => <a key={tab.route.id} href={'#/' + tab.route.id} aria-current={tab.route === route ? 'page' : undefined}>{tab.label}</a>)}
-  </nav>
+  return tabs && <Tabs label={'Раздел «' + section.label + '»'} selected={route.id}
+    items={tabs.map(tab => ({ id: tab.route.id, label: tab.label, href: '#/' + tab.route.id }))} />
 }
 
 export function QuickJump({ shortcuts = shortcutDefaults }: { shortcuts?: SettingsValues['shortcuts'] }) {

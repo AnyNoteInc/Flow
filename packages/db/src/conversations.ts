@@ -17,6 +17,7 @@ const values = ({ memory, external, model, context }: SessionSettings) => {
 };
 /** S8-07: one chat took the place of these kinds; their sessions go on in it. */
 const former = "json_extract(threads.route,'$.kind') IN ('design','watch','mcp') AND json_extract(excluded.route,'$.kind')='personal'";
+const plain = (text: string) => text.toLocaleLowerCase('ru').replaceAll('ё', 'е');
 const firstLine = (text: string) => text.slice(0, 140);
 function summary(row: Thread) {
   const title = row.title ?? firstLine(chatMessage.parse(JSON.parse(row.first)).text);
@@ -27,6 +28,8 @@ function summary(row: Thread) {
 export function conversationStore(db: Database.Database, mode: ExecutionMode) {
   // Deleted text is overwritten in the database file; purge() also empties its write-ahead log.
   db.pragma('secure_delete = ON');
+  // SQLite compares only Latin letters without case.
+  db.function('flow_has', { deterministic: true }, (text: unknown, query: unknown) => Number(plain(String(text ?? '')).includes(String(query))));
   function route(owner: string): ChatRoute {
     const row = db.prepare('SELECT route FROM chat_routes WHERE owner=? AND mode=?').pluck().get(digest.parse(owner), mode);
     return row ? chatRoute.parse(JSON.parse(String(row))) : { kind: 'personal' };
@@ -59,20 +62,12 @@ export function conversationStore(db: Database.Database, mode: ExecutionMode) {
     }).immediate();
   }
   function list(owner: string, filter: HistoryFilter = {}) {
-    const rows = db.prepare<[string, string], Thread>(select + ` AND archived_at IS ${filter.archived ? 'NOT NULL' : 'NULL'}
-      ORDER BY pinned_at IS NULL,updated_at DESC,rowid DESC LIMIT ${filter.query ? 1000 : 200}`).all(digest.parse(owner), mode);
-    if (!filter.query) return rows.map(summary);
-    // SQLite compares only Latin letters without case, so the search runs here.
-    const query = filter.query.toLocaleLowerCase('ru');
-    const texts = db.prepare<[string], string>("SELECT json_extract(content,'$.text') FROM runtime.messages WHERE thread_id=?").pluck();
-    const found = [];
-    for (const row of rows) {
-      const item = summary(row);
-      const has = (text: string) => text.toLocaleLowerCase('ru').includes(query);
-      if (has(item.title) || texts.all(row.id).some(has)) found.push(item);
-      if (found.length === 200) break;
-    }
-    return found;
+    // Every session is searched, the newest first, until the list is full.
+    const query = filter.query && plain(filter.query);
+    const found = query ? ` AND (flow_has(title,@query) OR EXISTS (SELECT 1 FROM runtime.messages m
+      WHERE m.thread_id=t.id AND flow_has(json_extract(m.content,'$.text'),@query)))` : '';
+    return db.prepare<unknown[], Thread>(select + ` AND archived_at IS ${filter.archived ? 'NOT NULL' : 'NULL'}${found}
+      ORDER BY pinned_at IS NULL,updated_at DESC,rowid DESC LIMIT 200`).all(digest.parse(owner), mode, ...(query ? [{ query }] : [])).map(summary);
   }
   function find(owner: string, id: string) {
     const row = db.prepare<[string, string, string], Thread>(select + ' AND id=?').get(digest.parse(owner), mode, runId.parse(id));

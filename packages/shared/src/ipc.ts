@@ -119,8 +119,8 @@ export const portableSettings = z.strictObject({
   memory: patches.memory.required(), processes: processMemorySettings,
   data: patches.data.omit({ workspace: true }).required(),
   watches: patches.watches.required(),
-  // S8-01: a file written before the switches appeared has only the channel.
-  updates: patches.updates.required().extend({ updateCheck: z.boolean().default(true), updateDownload: z.boolean().default(true) }),
+  // S8-01: a file written before the switches appeared has only the channel, and one without a chosen channel does not name it.
+  updates: patches.updates.extend({ updateCheck: z.boolean().default(true), updateDownload: z.boolean().default(true) }),
   ...portableCollections.shape,
 });
 export type PortableSettings = z.infer<typeof portableSettings>;
@@ -142,7 +142,8 @@ export const settingsDefaults = {
   data: { logLevel: 'info', logRetentionDays: 30, workspace: 'workspace', runRetentionDays: 30 },
   // The personal prototype excludes external tool data from all memory generation.
   memory: { memoryEnabled: true, memoryDisableOnExternalContext: true, memoryMinRemaining: 30 },
-  updates: { updateChannel: 'pilot', updateCheck: true, updateDownload: true },
+  // The channel comes from the running build until the person chooses one (S8-14).
+  updates: { updateCheck: true, updateDownload: true },
 } satisfies Partial<Record<z.infer<typeof settingsGroup>, z.infer<typeof settingsValues>>>;
 
 

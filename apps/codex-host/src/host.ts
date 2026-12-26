@@ -704,7 +704,7 @@ export function createHost(options: HostOptions) {
     return { resume: request.resume, history: request.history, choice: request.choice, code: branchCode(request.code),
       opened: (thread: string) => send({ type: 'thread', id, thread }), usage: (context: ContextUsage) => send({ type: 'usage', id, context }),
       ...(progress && { progress: progress.push }),
-      ...(computer && { desktop: chatFiles(computer, options.cwd), ask: (ask: ComputerAsk, over: AbortSignal) => askComputer(id, ask, over) }) };
+      ...(computer && { desktop: chatFiles(computer, options.cwd), computerLost: () => send({ type: 'computerLost', id }), ask: (ask: ComputerAsk, over: AbortSignal) => askComputer(id, ask, over) }) };
   }
   async function toolTurn(id: string, request: Extract<HostRequest, { method: 'send' }>, progress: ReturnType<typeof progressOf>) {
     const local = request.threadId;
@@ -982,7 +982,7 @@ export function createHost(options: HostOptions) {
               turn.target = request.focus ?? grant.accepted ?? targets.get(thread);
               turns.set(thread, turn);
             } : undefined;
-            const text = await client.send(request.threadId, request.text, request.memory, undefined, bind, past(id, request, progress));
+            const text = await client.send(request.threadId, request.text, request.memory, undefined, bind, { ...past(id, request, progress), remembers: request.purpose === 'personal' });
             if (request.session !== client.accountRevision) throw new CodexError('unauthorized');
             const message = turn.observation ? 'Запрос на изменение наблюдения ждёт вашего решения во «Входящих».' : turn.started ? 'Передал запрос в очередь. Состояние доступно в прогоне.' : turn.proposal ? 'Отправил предложение правки во «Входящие». Проверить граф можно после вашего решения.' : text;
             return send({ id, type: 'answer', text: message, ...(turn.links.length && { links: turn.links }) });

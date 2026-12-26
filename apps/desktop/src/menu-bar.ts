@@ -3,7 +3,8 @@
 // hides while the window is closed. Quitting from the menu stops n8n, Codex and the watches
 // through the usual shutdown.
 
-export interface MenuBarStatus { running: number; pending: number }
+/** `update`: the name of a version that waits to be installed. */
+export interface MenuBarStatus { running: number; pending: number; update?: string }
 export type MenuItem = { label: string; enabled?: boolean; click?: () => void } | { type: 'separator' };
 
 export interface TrayIcon {
@@ -18,7 +19,8 @@ export interface MenuBarHost {
   /** macOS only: the Dock icon. */
   dock?: { hide(): void; show(): unknown; isVisible(): boolean };
   windowOpen(): boolean;
-  open(): void;
+  /** `address`: a place in the window, such as `#/inbox`. */
+  open(address?: string): void;
   quit(): void;
   status(): MenuBarStatus;
 }
@@ -29,10 +31,11 @@ const plural = (count: number, one: string, few: string, many: string) => {
   return tens >= 11 && tens <= 14 ? many : units === 1 ? one : units >= 2 && units <= 4 ? few : many;
 };
 
-export function menuBarText({ running, pending }: MenuBarStatus) {
+export function menuBarText({ running, pending, update }: MenuBarStatus) {
   const runs = running ? `Идёт ${running} ${plural(running, 'прогон', 'прогона', 'прогонов')}` : 'Прогонов нет';
   const decisions = pending ? `Ждут решения: ${pending}` : 'Решений не ждёт';
-  return { tooltip: `Поток · ${runs} · ${decisions}`, title: pending ? String(pending) : '', lines: [runs, decisions] };
+  const version = update && 'Есть новая версия ' + update;
+  return { tooltip: ['Поток', runs, decisions, version].filter(Boolean).join(' · '), title: pending ? String(pending) : '', lines: [runs, decisions], version };
 }
 
 export function menuBar(host: MenuBarHost) {
@@ -49,7 +52,8 @@ export function menuBar(host: MenuBarHost) {
     tray.setToolTip(text.tooltip);
     tray.setTitle(text.title);
     tray.setContextMenu(host.buildMenu([
-      { label: 'Открыть «Поток»', click: host.open },
+      { label: 'Открыть «Поток»', click: () => host.open() },
+      ...(text.version ? [{ label: text.version, click: () => host.open('#/settings?group=updates') }] : []),
       { type: 'separator' },
       ...text.lines.map(label => ({ label, enabled: false })),
       { type: 'separator' },

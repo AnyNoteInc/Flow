@@ -20,6 +20,7 @@ export const updatesStatus = z.strictObject({
 });
 export type UpdatesStatus = z.infer<typeof updatesStatus>;
 export type UpdateFailure = z.infer<typeof updateFailure>;
+export const releaseName = ({ version, build }: { version: string; build: number | null }) => version + (build ? ' · сборка ' + build : '');
 
 /** What the core reads from the list of releases; everything else in the answer of GitHub is left out. */
 export const githubReleases = z.array(z.object({

@@ -81,8 +81,9 @@ export function computerSettings(bundle: DesktopBundle, home: string, binary: st
   };
   return ['-c', 'mcp_servers.' + computerServerName + '={command=' + text(join(root, node)) + ',args=[' + text(join(root, server)) +
     '],enabled_tools=["js","js_reset","turn_ended"]' +
-    // A call waits while the person decides about an app: the card lives a quarter of an hour.
-    ',startup_timeout_sec=60,tool_timeout_sec=1800,default_tools_approval_mode="approve"' +
+    // A call waits while the person decides about an app: the card lives a quarter of an hour. A runtime that does not
+    // start must give up before Flow stops waiting for the servers of the thread (45 s), so that the chat goes on without it.
+    ',startup_timeout_sec=20,tool_timeout_sec=1800,default_tools_approval_mode="approve"' +
     ',env={' + Object.entries(environment).map(([key, value]) => key + '=' + text(value)).join(',') + '}}'];
 }
 

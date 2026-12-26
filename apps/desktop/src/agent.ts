@@ -2,6 +2,7 @@ import { chatRoutes, type BranchChat, type ChatServices } from './conversations'
 import { noteReceipt, type ToolAuthority, type ToolTurn } from '@flow/mcp';
 import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply, ComputerMailTask } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -14,7 +15,7 @@ import { hostMessage, hostRequest, plainText, sampleQuestion, smokePrompt, type 
   type AuthStatus, type ChatMessage, type ChatState, type ChatStep, type WorkflowTask, type GraphAgentTask, type InterfaceCheckTask, type McpEndpoint, type DesktopBundle, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
 import { codexBinary, rehearsalCodex } from './codex-binary';
 import { computerStatus } from './computer';
-import type { ComputerAccess } from './computer-access';
+import type { ComputerAccess, Decision } from './computer-access';
 import { manageMemory, type AgentCommand } from './agent-memory';
 import type { Handlers } from './gateway';
 import { loginUrl } from './oauth';
@@ -28,6 +29,11 @@ declare const QA_REPLAY: boolean;
 type Pending = (reply: HostMessage) => void;
 /** S8-07: an answer of the person's chat with its tools. The host ends it earlier when nothing happens for ten minutes. */
 const chatTime = 61 * 60_000;
+/** S8-08: one note about a card, and all of them in one message. A decision is never cut: what does not fit goes next. */
+const noteLimit = 16_000, notesLimit = 64_000;
+const outdated = 'Срок разрешения, которое дал человек, вышел. Ничего по нему не делай. Если это ещё нужно, составь перечень заново.';
+/** A message does not wait longer for the check of Computer Use: it goes without it. */
+const checkTime = 20_000;
 /** The text so far, as the window may show it: the last word may be half of a secret, and so may an unfinished key. */
 export function writtenSoFar(text: string, redact: (text: string) => string) {
   const key = text.lastIndexOf('-----BEGIN');
@@ -42,8 +48,10 @@ interface Options {
   tools?: ToolAuthority;
   conversations?: ChatServices;
   /** S8-08: what the agent may do in programs, and the person's switch for it. */
-  programs?: Pick<ComputerAccess, 'begin' | 'reset'>;
+  programs?: Pick<ComputerAccess, 'begin' | 'reset' | 'forget'>;
   application?: () => boolean;
+  /** The person removed a session: its cards in the browser go too. */
+  removed?: (conversation: string) => void;
   watchSession?: () => void;
   noteMessage?: () => void;
   audit?: (action: 'memory.processes.login' | 'memory.processes.logout' | 'memory.processes.reset') => void;
@@ -53,7 +61,7 @@ interface Options {
   publish: <E extends EventChannel>(channel: E, data: FlowEvents[E]) => void;
 }
 
-export function startAgent({ home, vault, logs, redactor, publish: deliver, config, readMemory, endpoint, tools, conversations, programs, application, watchSession, noteMessage, audit }: Options) {
+export function startAgent({ home, vault, logs, redactor, publish: deliver, config, readMemory, endpoint, tools, conversations, programs, application, watchSession, noteMessage, audit, removed }: Options) {
   // A session that leaves the chat takes its terminals along (S7-06).
   const publish: Options['publish'] = (channel, data) => {
     deliver(channel, data);
@@ -94,7 +102,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
     fixtureOwner: mode === 'replay' ? () => currentOwner ?? '' : undefined,
     thread: () => routes.thread(), remember: () => routes.remember(),
-    renewed: () => { leaving = undefined; tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
+    renewed: () => { leaving = undefined; showed = false; tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   let questionThread: string | undefined;
   // A message that waits for a branch's working copy (S7-11) or for the check of Computer Use, not yet sent to Codex.
@@ -106,9 +114,11 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   const asked = new Map<string, AbortController>();
   // S8-07: what the open answer has written, before anything is hidden in it.
   let written: { text?: string; step?: ChatStep; screen?: boolean } = {};
-  // S8-07: what the person decided since the agent's last answer, by session. Nothing of it outlives the application:
-  // neither do the cards.
-  const notes = new Map<string, { texts: string[]; go: boolean }>();
+  // S8-07: what became of the cards since the agent's last answer, by session. Nothing of it outlives the application:
+  // neither do the cards. `told`: the chat shows it already.
+  const notes = new Map<string, (Decision & { told?: boolean })[]>();
+  /** Which turn of the chat runs: a late answer of a stopped one ends nothing. */
+  let turnSerial = 0;
   // The host request of the current chat turn: only its thread belongs to the open session.
   let chatTurn: string | undefined;
   let dispatchedQuestion: string | undefined;
@@ -181,7 +191,15 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     if (changed || reset) watchSession?.();
     publish('auth.changed', account);
   }
+  /** What a broken answer had written stays in the session (S8-07). */
+  function keepWritten() {
+    const text = written.text && writtenSoFar(written.text, value => redactor.text(value, 250_000)).trim();
+    if (text) chat.messages.push({ role: 'assistant', text: '_Ответ не закончен._\n\n' + text });
+    return !!text;
+  }
   function disconnect() {
+    // The account goes with the connection, and the chat with the account: saved while there is still an owner.
+    if (chat.busy && keepWritten()) try { routes.record(); } catch { /* The question is saved already. */ }
     playback?.disconnected();
     for (const settle of [...pending.values()]) settle({ type: 'fault', code: 'offline' });
     updateAccount(offline);
@@ -255,6 +273,10 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     if (message.type === 'progress') {
       if (chatTurn === message.id && chat.busy) progress({ ...(message.text !== undefined && { text: message.text }),
         ...(message.step !== undefined && { step: message.step ?? undefined }) });
+      return;
+    }
+    if (message.type === 'computerLost') {
+      if (message.id === chatTurn) computer.lost();
       return;
     }
     if (message.type === 'usage') {
@@ -395,6 +417,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     desk?.end();
     desk = undefined;
     written = {};
+    showed = false;
     delete chat.progress;
   }
   /** The conversation now holds what a site, a server or a program showed: Codex does not remember it (S8-07). */
@@ -407,17 +430,35 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     try { routes.remember(); } catch { /* The next record of the session keeps it. */ }
     publish('chat.changed', chat);
   }
-  /** The person decided on a card of a conversation. An approval lets the agent go on, a refusal waits for the next message. */
-  function decided(conversation: string, text: string, go: boolean) {
-    if (closing || mode !== 'live') return;
-    const kept = notes.get(conversation);
-    if (!kept && notes.size >= 50) notes.delete(notes.keys().next().value!);
-    notes.set(conversation, { texts: [...kept?.texts ?? [], redactor.text(text, 16_000)].slice(-10), go: go || !!kept?.go });
+  /**
+   * What became of a card of a conversation. An approval lets the agent go on, the rest waits for the next message and is
+   * shown at once. Returns whether the conversation is open: a closed one hears it when the person opens it.
+   */
+  function decided(conversation: string, { text, shown, ...decision }: Decision) {
+    if (closing || mode !== 'live') return false;
+    if (!notes.has(conversation) && notes.size >= 50) notes.delete(notes.keys().next().value!);
+    notes.set(conversation, [...notes.get(conversation) ?? [], { ...decision, text: redactor.text(text, noteLimit),
+      ...(shown && { shown: redactor.text(shown, noteLimit * 3) }) }]);
+    tell();
     proceed();
+    return chat.session === conversation && chat.route?.kind === 'personal';
+  }
+  const stale = (note: Decision) => note.until !== undefined && note.until <= Date.now();
+  const free = () => !!chat.session && chat.route?.kind === 'personal' && !!hostSession && !closing && !changingAuth && !chat.busy &&
+    !memory.changing() && account.available;
+  const shownNote = (note: Decision): ChatMessage => stale(note) ? { role: 'user', text: outdated, notice: true } :
+    { role: 'user', text: note.shown ?? note.text, ...(note.notice ? { notice: true } : { decision: true }) };
+  /** Shows in the open chat what lets nobody go on. The agent gets it with the next message. */
+  function tell() {
+    const quiet = free() ? notes.get(chat.session!)?.filter(note => !note.told && (!note.go || stale(note))) : undefined;
+    if (!quiet?.length) return;
+    chat.messages = [...chat.messages, ...quiet.map(shownNote)].slice(-100);
+    for (const note of quiet) note.told = true;
+    try { routes.record(); } catch { /* The next record of the session keeps it. */ }
+    publish('chat.changed', chat);
   }
   function proceed() {
-    if (!chat.session || !notes.get(chat.session)?.go || chat.route?.kind !== 'personal' || !hostSession || closing || changingAuth ||
-        chat.busy || memory.changing() || !account.available) return;
+    if (!free() || !notes.get(chat.session!)?.some(note => note.go && !stale(note))) return;
     noteMessage?.();
     try { say(); } catch { logs.log('warn', 'turn.failed', 'Не удалось продолжить чат после решения', { source: 'codex-host' }); }
   }
@@ -426,10 +467,12 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     const live = mode === 'live';
     // S8-07: one chat with every tool. An API key has no owner, and tools belong to somebody.
     const personal = chat.route?.kind === 'personal' && !smoke && !!tools && !!endpoint && !!currentOwner;
-    const kept = chat.route?.kind === 'personal' && chat.session ? notes.get(chat.session) : undefined;
-    const rows: ChatMessage[] = [...(kept?.texts ?? []).map(note => ({ role: 'user' as const, text: note, decision: true as const })),
-      ...(text === undefined ? [] : [{ role: 'user' as const, text }])];
-    if (!rows.length) return;
+    // Whole decisions, oldest first, as many as fit. The rest goes with the next turn.
+    const waiting = chat.route?.kind === 'personal' && chat.session ? notes.get(chat.session) ?? [] : [];
+    let room = notesLimit;
+    const over = waiting.findIndex(note => (room -= note.text.length + 2) < 0), kept = over < 0 ? waiting : waiting.slice(0, over);
+    const rows: ChatMessage[] = [...kept.filter(note => !note.told).map(shownNote), ...(text === undefined ? [] : [{ role: 'user' as const, text }])];
+    if (!kept.length && text === undefined) return;
     // A session in a branch is not remembered: its thread holds the code.
     if (branch !== undefined) chat.memoryEnabled = false;
     const policy = memory.forChat();
@@ -441,22 +484,26 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     // The session is saved with the question already, so that a crash leaves it in the list with its thread.
     try { if (!questionThread) routes.record(); }
     catch (error) { chat.busy = false; chat.messages = before; throw error; }
-    if (kept) notes.delete(chat.session!);
+    if (waiting.length > kept.length) notes.set(chat.session!, waiting.slice(kept.length));
+    else if (kept.length) notes.delete(chat.session!);
+    // An approval opens its program to the answer that carries it out. If that answer cannot work there, it is spent.
+    const granted = kept.flatMap(note => note.app && !stale(note) ? [note.app] : []);
+    const input = [...kept.map(note => stale(note) ? outdated : note.text), ...(text === undefined ? [] : [text])].join('\n\n');
     publish('chat.changed', chat);
     logs.log('info', 'turn.start', 'Сообщение передано Codex', { source: 'codex-host' });
     const started = generation, session = hostSession!, conversation = chat.session;
-    const settle = (reply: HostMessage) => { if (generation === started) finish(reply); };
-    const input = rows.map(row => row.text).join('\n\n').slice(-16_000);
+    const mine = ++turnSerial;
+    const settle = (reply: HostMessage) => { if (generation === started && turnSerial === mine) finish(reply); };
     const facts = live && personal ? conversations?.facts?.() : undefined;
     const scope: Scope | undefined = personal ? { role: 'chat', area: 'personal', conversation } :
       chat.route?.kind === 'design' ? { role: 'chat' } : chat.route?.kind === 'watch' ? { role: 'chat', area: 'watch' } : undefined;
     const ask = (work: { code?: BranchChat['code']; computer?: DesktopBundle }) => {
-      if (work.computer && conversation) desk = programs?.begin(conversation, {
+      if (work.computer && conversation) desk = programs?.begin(conversation, granted, {
         waiting: screen => { if (chat.busy) progress({ screen }); },
         used: () => { if (chatTurn) outside(chatTurn); },
       });
       return invoke({ method: 'send', session, threadId: chat.threadId, text: input, memory: policy, ...past(),
-        ...(live && personal && { purpose: 'personal' as const, ...(facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) }),
+        ...(personal && { purpose: 'personal' as const, ...(facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) }),
         ...(work.code && { code: work.code }), ...(work.computer && desk && { computer: work.computer }), ...(chat.model && { choice: chat.model }) },
       live && personal ? chatTime : turnTime, undefined, scope, undefined, request => { chatTurn = request; });
     };
@@ -465,7 +512,9 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       const found = await conversations?.branch?.(branch);
       if (!found || found.perimeter) throw new Error('Ветка недоступна.');
       return { code: found.code };
-    } : live && personal && programs ? async () => ({ computer: await computer.usable().catch(() => undefined) }) : undefined;
+    } : live && personal && programs ? async () => ({
+      computer: await Promise.race([computer.usable().catch(() => undefined), delay(checkTime, undefined, { ref: false })]),
+    }) : undefined;
     const action = questionThread ? invoke({ method: 'question', session, threadId: questionThread, text: input }) :
       !prepare ? ask({}) : (() => {
         const turn = leaving = { cancelled: false };
@@ -486,6 +535,9 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     chat.busy = false;
     chatTurn = undefined;
     leaving = undefined;
+    turnSerial++;
+    const forgets = showed;
+    if (reply.type === 'fault') keepWritten();
     finishWork();
     questionThread = undefined;
     if (reply.type === 'question' && chat.route?.kind === 'question' && routes.readable(chat.route, commit)) {
@@ -505,9 +557,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     try { routes.record(); } catch { chat.error = 'failed'; }
     publish('chat.changed', chat);
     // Codex stops learning from such a thread by itself; its mode says so too, before the next message.
-    if (showed) void invoke({ method: 'memory', threadId: chat.threadId, enabled: false, thread: routes.thread() }, 10_000).catch(() => {});
-    showed = false;
-    setImmediate(proceed);
+    if (forgets) void invoke({ method: 'memory', threadId: chat.threadId, enabled: false, thread: routes.thread() }, 10_000).catch(() => {});
+    setImmediate(() => { tell(); proceed(); });
   }
 
   const computer = computerStatus({
@@ -621,8 +672,16 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     ...terminals.handlers,
     'chat.open': async input => {
       await routes.handlers['chat.open']!(input);
+      tell();
       proceed();
       return chat;
+    },
+    'chat.remove': async input => {
+      const result = await routes.handlers['chat.remove']!(input);
+      notes.delete(input.id);
+      programs?.forget(input.id);
+      removed?.(input.id);
+      return result;
     },
     'auth.status': status,
     'auth.signIn': ({ method }) => changeAuth(async () => {
@@ -697,9 +756,12 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     },
     'chat.cancel': async id => {
       ensureThread(id);
+      // Stopped is stopped: what the person has approved so far waits for their next message, and its program asks again.
+      if (chat.busy) for (const note of notes.get(chat.session ?? '') ?? []) { delete note.go; delete note.app; }
       if (chat.busy && leaving) {
         // Not in Codex yet: it never goes there.
         leaving.cancelled = true;
+        finish({ type: 'fault', code: 'interrupted' });
         return null;
       }
       if (chat.busy) {
@@ -728,6 +790,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   };
 
   async function close() {
+    if (chat.busy && keepWritten()) try { routes.record(); } catch { /* The question is saved already. */ }
+    written = {};
     closing = true;
     account = offline;
     hostSession = undefined;
