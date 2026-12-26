@@ -666,7 +666,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     processes = await createProcesses(db, logs, publish, redactor, home,
       (task, signal) => {
         // S6-17.3d2: outside the test profile the core already scoped the task to the company repository.
-        if (!replay) return agent!.workflow({ ...task, closed: closedFolders(db.folders.list().map(folder => folder.path)) }, signal);
+        if (!replay) return memories.execute(task.runId, task.role, context =>
+          agent!.workflow({ ...task, context, closed: closedFolders(db.folders.list().map(folder => folder.path)) }, signal));
         if (!bindingsForRoles) throw new Error('Local roles unavailable');
         return bindingsForRoles.withRole(task.role, localProject.id, task.threadId, '', { workflow: 'sentry-fix', run: task.runId },
           binding => memories.execute(task.runId, task.role, context => agent!.workflow({ ...task, binding, context }, signal)));

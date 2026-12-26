@@ -127,7 +127,7 @@ beforeEach(async () => {
   const company = { start: (next: typeof accept, _validate: unknown, status: typeof online) => { accept = next; online = status; }, gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x', commit, mergeRequest }),
     jira: () => db.companyConnections.get('jira') && { connection: jira, comment: post },
     polled: () => ['sentry'], enable: vi.fn(), disable: vi.fn(), interval: vi.fn() } as unknown as CompanySources;
-  const agent = async (task: WorkflowTask) => {
+  const fix = async (task: WorkflowTask) => {
     develop(task);
     const answer = { threadId: randomUUID(), model: task.model! };
     if (task.role === 'reviewer') return { ...answer, outcome: 'accept' as const, report: 'Причина устранена.',
@@ -136,6 +136,7 @@ beforeEach(async () => {
       'export const total = (items: number[]) => items.reduce((a, b) => a + b, 0);\n');
     return { ...answer, outcome: 'fix' as const, report: 'Сумма начиналась без нуля.' };
   };
+  const agent = (task: WorkflowTask) => memories.execute(task.runId, task.role, context => fix({ ...task, context }));
   core = await createProcesses(db, logs, vi.fn(), redactor, home, agent, quiet, quiet as never, quiet, () => undefined, vi.fn(), quiet, vi.fn(),
     account as never, vi.fn(), memories, undefined, undefined, company, undefined,
     { connections: () => db.companyConnections.list().flatMap(({ connection }) => connection.kind === 'jaeger' ? [connection] : []),
@@ -176,9 +177,13 @@ it('takes a company error through the developer, the reviewer and the approval c
   const [run] = core.handlers['runs.list']!() as { id: string; workflowId: string }[];
   expect(run?.workflowId).toBe('sentry-fix');
   const id = run!.id;
+  for (const target of [{ kind: 'repo' as const, key: 'checkout' }, { kind: 'topic' as const, title: 'Оплата' }])
+    expect(memories.handlers['memory.add']!({ generation: 1, target, text: 'Скидку считает только total.ts.' })).toMatchObject({ ok: true });
   for (const kind of ['checkout', 'develop', 'review'] as const) expect(await step(id, kind)).toMatchObject({ outcome: 'next' });
   expect(develop.mock.calls.map(([task]) => [task.role, task.scope.repository, task.issue.shortId]))
     .toEqual([['developer', 'checkout', 'CHECKOUT-7'], ['reviewer', 'checkout', 'CHECKOUT-7']]);
+  // Both read the notes of their repository, and nothing of the person's own matters (S8-09).
+  expect(develop.mock.calls.map(([task]) => (task as WorkflowTask).context?.map(({ scope }) => scope))).toEqual(Array(2).fill([{ kind: 'repo', key: 'checkout' }]));
   // Computer use is not ready here, so the interface check is skipped.
   expect(await step(id, 'permission')).toMatchObject({ outcome: 'skipped' });
   expect(await step(id, 'verify')).toMatchObject({ outcome: 'skipped' });
