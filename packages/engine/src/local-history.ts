@@ -290,10 +290,8 @@ export async function readStats(repository: OpenRepository): Promise<RepositoryS
   const { git, settings } = repository;
   const late = () => undefined;
   const head = await commitOf(repository, 'HEAD');
-  const [kept, shallow] = await Promise.all([git(['count-objects', '-v']).catch(late), git(['rev-parse', '--is-shallow-repository'])]);
-  const size = (name: string) => Number(new RegExp(`^${name}: (\\d+)$`, 'm').exec(kept!.text)?.[1] ?? 0) * 1024;
-  const about = { stored: kept ? size('size') + size('size-pack') : null, shallow: shallow.text.trim() === 'true' };
-  if (!head) return { commits: 0, files: 0, bytes: 0, lines: 0, people: 0, authors: [], languages: [], ...about };
+  const shallow = (await git(['rev-parse', '--is-shallow-repository'])).text.trim() === 'true';
+  if (!head) return { commits: 0, files: 0, bytes: 0, lines: 0, people: 0, authors: [], languages: [], shallow };
   const [commits, authors, tree, changed] = await Promise.all([
     git(['rev-list', '--count', head, '--'], undefined, 30_000).catch(late), git(['shortlog', '-s', '-n', head, '--'], widest, 30_000).catch(late),
     git(['ls-tree', '-r', '-l', '-z', '--full-tree', head], widest, 30_000).catch(late), git([...diffFlags, '--numstat', '-z', settings.tree, head, '--'], widest, 60_000).catch(late)]);
@@ -315,7 +313,7 @@ export async function readStats(repository: OpenRepository): Promise<RepositoryS
     commits: commits ? Number(commits.text) : null, files: tree ? files : null, bytes: tree ? bytes : null,
     lines: changed ? changed.text.split('\0').reduce((sum, row) => sum + (Number(/^(\d+)\t/.exec(row)?.[1]) || 0), 0) : null,
     people: authors ? counts.size : null, authors: people(counts),
-    languages: [...languages].map(([name, size]) => ({ name, bytes: size })).sort((a, b) => b.bytes - a.bytes).slice(0, 12), ...about,
+    languages: [...languages].map(([name, size]) => ({ name, bytes: size })).sort((a, b) => b.bytes - a.bytes).slice(0, 12), shallow,
   };
 }
 
@@ -326,19 +324,18 @@ export async function readActivity(repository: OpenRepository, now = new Date(),
   const first = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 370);
   const answer = { from: day(first), to: day(now) };
   const { head, tips } = await readTips(repository);
-  if (!head && !tips.length) return { ...answer, days: [], authors: [], total: 0, truncated: false };
-  const out = (await repository.git(['log', '-z', '--no-show-signature', '--no-mailmap', '--encoding=UTF-8', '--since=' + first.toISOString(), '--max-count=' + (limit + 1),
-    '--format=%ct%x00%an', ...head ? ['HEAD'] : [], '--branches', '--remotes', '--'], widest, 30_000)).text.split('\0');
-  const days = new Map<string, number>(), authors = new Map<string, number>();
+  if (!head && !tips.length) return { ...answer, days: [], total: 0, truncated: false };
+  const out = (await repository.git(['log', '--no-show-signature', '--since=' + first.toISOString(), '--max-count=' + (limit + 1),
+    '--format=%ct', ...head ? ['HEAD'] : [], '--branches', '--remotes', '--'], widest, 30_000)).text.split('\n').filter(Boolean);
+  const days = new Map<string, number>();
   let total = 0;
-  for (let at = 0; at + 1 < Math.min(out.length, limit * 2); at += 2) {
-    const date = new Date(Number(out[at]) * 1000), name = words(out[at + 1], 200);
+  for (const seconds of out.slice(0, limit)) {
+    const date = new Date(Number(seconds) * 1000);
     // A clock that was wrong: a commit of tomorrow belongs to no day shown.
     if (date < first || day(date) > answer.to) continue;
     total++;
     days.set(day(date), (days.get(day(date)) ?? 0) + 1);
-    authors.set(name, (authors.get(name) ?? 0) + 1);
   }
-  return { ...answer, total, truncated: out.length > limit * 2, authors: people(authors),
+  return { ...answer, total, truncated: out.length > limit,
     days: [...days].map(([date, commits]) => ({ date, commits })).sort((a, b) => a.date.localeCompare(b.date)) };
 }

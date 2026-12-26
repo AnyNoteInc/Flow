@@ -39,7 +39,6 @@ export const localFolderAdded = localFolders.extend({
 export const localFolderRef = memorySession.extend({ folder: localFolderId });
 export const localNodeRef = localFolderRef.extend({ node: localNodeId });
 
-export const repositoryLanguage = z.strictObject({ name: z.string().min(1).max(40), share: z.number().min(0).max(1) });
 /** SHA-1, or SHA-256 for a repository made with `--object-format=sha256`. */
 export const localCommitId = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
 export const localCommit = z.strictObject({
@@ -59,7 +58,6 @@ export const localRepository = z.discriminatedUnion('state', [
     changes: z.strictObject({ files: z.array(changedFile).max(500), truncated: z.boolean() }),
     /** The address of `origin` (or of the first remote) without a user name or password. */
     remote: z.string().min(1).max(512).nullable(),
-    languages: z.array(repositoryLanguage).max(5),
   }),
   /** missing: gone from the folder; git: git could not read it; foreign: its Git data is outside the picked folder. */
   z.strictObject({ state: z.literal('unavailable'), name, reason: z.enum(['missing', 'git', 'foreign']) }),
@@ -70,4 +68,3 @@ export type LocalFolders = z.infer<typeof localFolders>;
 export type LocalFolderAdded = z.infer<typeof localFolderAdded>;
 export type FolderRefusal = z.infer<typeof folderRefusal>;
 export type LocalRepository = z.infer<typeof localRepository>;
-export type RepositoryLanguage = z.infer<typeof repositoryLanguage>;

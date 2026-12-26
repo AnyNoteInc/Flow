@@ -260,11 +260,10 @@ it('counts the repository and its year, and leaves the repository as it was', as
   const stats = repositoryStats.parse(await readStats(repository));
   expect(stats).toMatchObject({ commits: 3, files: 4, lines: 4, bytes: 8 + 2 + 100 + 2, people: 2, shallow: false,
     authors: [{ name: 'Анна', commits: 2 }, { name: 'Борис', commits: 1 }], languages: [{ name: 'TypeScript', bytes: 8 }, { name: 'Go', bytes: 2 }] });
-  expect(stats.stored).toBeGreaterThan(0);
   const now = new Date(2026, 5, 1, 12);
   const year = repositoryActivity.parse(await readActivity(repository, now));
   // Commits of every branch, the ones on no branch of the folder's own too.
-  expect(year).toMatchObject({ total: 4, truncated: false, to: '2026-06-01', from: '2025-05-27', authors: [{ name: 'Анна', commits: 3 }, { name: 'Борис', commits: 1 }] });
+  expect(year).toMatchObject({ total: 4, truncated: false, to: '2026-06-01', from: '2025-05-27' });
   expect(year.days.reduce((sum, day) => sum + day.commits, 0)).toBe(4);
   expect(await readActivity(repository, now, 2)).toMatchObject({ total: 2, truncated: true });
   expect((await readActivity(repository, new Date(2028, 0, 1))).total).toBe(0);

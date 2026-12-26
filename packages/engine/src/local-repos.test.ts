@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { findGit, folderIdentity, gitSandbox, localRepository as seen, nodeId, personRepository, repositoryLanguages, shownRemote, walkFolder } from './local-repos.js';
+import { findGit, folderIdentity, gitSandbox, localRepository as seen, nodeId, personRepository, shownRemote, walkFolder } from './local-repos.js';
 
 // Real git in a sandbox: a busy computer needs more than the usual five seconds.
 vi.setConfig({ testTimeout: 30_000 });
@@ -70,7 +70,7 @@ it('tells a folder from a link or another folder put in its place', async () => 
   expect((await folderIdentity(root))?.digest).not.toBe(before?.digest);
 });
 
-it('reads the branch, last commit, changes, remote and languages as git does', async () => {
+it('reads the branch, last commit, changes and remote as git does', async () => {
   const path = join(root, 'pay-api');
   repository(path, { 'src/Refund.java': 'class Refund {}\n', 'src/Pay.java': 'class Pay {}\n', 'web/app.ts': 'export {}\n',
     'node_modules/x/index.js': '1\n', 'Old notes.md': 'удалить\n' });
@@ -87,8 +87,6 @@ it('reads the branch, last commit, changes, remote and languages as git does', a
   expect(info.changes.files.map(file => [file.path, file.status]).sort()).toEqual([
     ['Old notes.md', 'deleted'], ['src/Refund.java', 'modified'], ['Новый.java', 'added']]);
   expect(info.remote).toBe('https://gitlab.example.com/pay/pay-api.git');
-  expect(info.languages[0]).toEqual({ name: 'Java', share: 0.667 });
-  expect(info.languages.map(item => item.name)).toEqual(['Java', 'TypeScript']);
   // Detached HEAD and a repository without a commit.
   git(path, 'checkout', '-q', '--detach');
   expect(await localRepository(root, 'pay-api', quiet, '~/code/pay-api')).toMatchObject({ branch: null });
@@ -332,10 +330,4 @@ it('shows a remote without a user name, password or token', () => {
   expect(shownRemote('/Users/me/mirrors/app.git')).toBe('/Users/me/mirrors/app.git');
   expect(shownRemote('https://gitlab.example.com/glpat-abcdefghijklmnopqrst/x')).toBeNull();
   expect(shownRemote('bad\nurl')).toBeNull();
-});
-
-it('names the languages by tracked files, without generated or vendored ones', () => {
-  expect(repositoryLanguages(['a.py', 'b.py', 'c.ts', 'vendor/x.go', 'dist/app.js', 'web/app.min.js', 'README.md']))
-    .toEqual([{ name: 'Python', share: 0.667 }, { name: 'TypeScript', share: 0.333 }]);
-  expect(repositoryLanguages([])).toEqual([]);
 });

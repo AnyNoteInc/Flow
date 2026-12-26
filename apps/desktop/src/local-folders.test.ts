@@ -54,7 +54,7 @@ it('adds a folder only from the system window and shows its repositories as a tr
   expect((await h['repos.addFolder']({ generation: 4 })).refused).toBe('duplicate');
   const api = folder!.nodes.find(node => node.name === 'api')!;
   expect(await h['repos.local']({ generation: 4, folder: folder!.id, node: api.id }))
-    .toMatchObject({ state: 'ready', branch: 'main', place: '~/code/team/api', languages: [{ name: 'Go', share: 1 }] });
+    .toMatchObject({ state: 'ready', branch: 'main', place: '~/code/team/api' });
   const team = folder!.nodes.find(node => node.name === 'team')!;
   expect(await h['repos.local']({ generation: 4, folder: folder!.id, node: team.id })).toMatchObject({ state: 'unavailable', reason: 'missing' });
   expect(await h['repos.local']({ generation: 4, folder: folder!.id, node: 'f'.repeat(32) })).toMatchObject({ state: 'unavailable' });

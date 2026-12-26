@@ -99,8 +99,6 @@ const known = count.nullable();
 /** About the current commit of the folder. null: git could not count it in time. */
 export const repositoryStats = z.strictObject({
   commits: known, files: known, bytes: known, lines: known,
-  /** What Git itself keeps on disk, in bytes. */
-  stored: known,
   /** How many people made the commits, by name, and the first ones by commits. */
   people: known, authors: z.array(z.strictObject({ name: person, commits: z.int().positive() })).max(10),
   languages: z.array(z.strictObject({ name: z.string().min(1).max(40), bytes: count })).max(12),
@@ -111,7 +109,6 @@ export const repositoryStats = z.strictObject({
 export const repositoryActivity = z.strictObject({
   from: z.iso.date(), to: z.iso.date(),
   days: z.array(z.strictObject({ date: z.iso.date(), commits: z.int().positive() })).max(372),
-  authors: z.array(z.strictObject({ name: person, commits: z.int().positive() })).max(10),
   total: count,
   /** There were more commits than were read: the oldest days are not complete. */
   truncated: z.boolean(),

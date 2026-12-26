@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import {
-  credentialLiteral, maxLocalNodes, type ChangedFile, type LocalNode, type LocalRepository, type RepositoryLanguage,
+  credentialLiteral, maxLocalNodes, type ChangedFile, type LocalNode, type LocalRepository,
 } from '@flow/shared';
 
 // S7-10: a folder of the person's own repositories, outside Flow's folder. The walk never follows a link, does not
@@ -354,19 +354,6 @@ export function languageOf(path: string) {
   const extension = /\.([a-z0-9+]+)$/i.exec(path)?.[1]?.toLowerCase();
   return extension && Object.hasOwn(languages, extension) ? languages[extension] : undefined;
 }
-/** The main languages of the repository, by how many of its tracked files are written in each. */
-export function repositoryLanguages(paths: readonly string[]): RepositoryLanguage[] {
-  const counts = new Map<string, number>();
-  let total = 0;
-  for (const path of paths) {
-    const language = languageOf(path);
-    if (!language) continue;
-    counts.set(language, (counts.get(language) ?? 0) + 1);
-    total++;
-  }
-  return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5)
-    .map(([name, count]) => ({ name, share: Math.round(count / total * 1000) / 1000 })).filter(item => item.share >= 0.01);
-}
 /** Names and subjects are a stranger's text: no control character and none that hides or turns it around (an emoji's joiner stays). */
 export const words = (value: string | undefined, max: number) => (value ?? '').replace(/(?:[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf})+/gu, ' ').trim().slice(0, max);
 /** When a commit says it was made, in seconds. It may say anything: a time outside the calendar becomes its edge. */
@@ -433,7 +420,7 @@ async function upstreamOf(git: Git, branch: string) {
   const [ref = '', state] = (await read('%(upstream:track,nobracket)', 4000).catch(() => read('?'))).text.replace(/\n$/, '').split('\0');
   return ref ? { name: shortRef(ref), gone: state === 'gone', track: state === '?' ? null : distance(state ?? '') } : null;
 }
-/** What the person sees of a repository of the folder: its branch, last commit, changes, remote and languages. */
+/** What the person sees of a repository of the folder: its branch, last commit, changes and remote. */
 export async function localRepository(found: FoundRepository, shown: string): Promise<LocalRepository> {
   const { name } = found;
   if (!found.ok) return { state: 'unavailable', name, reason: found.reason };
@@ -441,7 +428,7 @@ export async function localRepository(found: FoundRepository, shown: string): Pr
   const status = (untracked: string, timeout?: number) =>
     git(['status', '--porcelain=v1', '-z', '--untracked-files=' + untracked, '--ignore-submodules=all', '--no-renames'], 4_194_304, timeout);
   try {
-    const [on, head, changed, tracked] = await Promise.all([
+    const [on, head, changed] = await Promise.all([
       (async () => {
         const { code, text } = await git(['symbolic-ref', '-q', 'HEAD']);
         const branch = code === 0 && text.trim() ? shortRef(text.trim()) : null;
@@ -456,13 +443,11 @@ export async function localRepository(found: FoundRepository, shown: string): Pr
       status('all', 6000).then(({ text }) => changes(text, true), () => status('normal').then(({ text }) => changes(text, false)))
         // Changes git could not list are not shown as none.
         .catch(() => ({ files: [], truncated: true })),
-      git(['ls-files', '-z'], 8_388_608).catch(() => ({ text: '' })),
     ]);
     const origin = remotesOf(values)[0];
     return {
       state: 'ready', name, place: shown, ...on, head, changes: changed,
       remote: origin ? shownRemote(origin.url) : null,
-      languages: repositoryLanguages(tracked.text.split('\0').filter(Boolean).slice(0, 100_000)),
     };
   } catch { return { state: 'unavailable', name, reason: 'git' }; }
 }
