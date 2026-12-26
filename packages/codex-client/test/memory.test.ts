@@ -272,6 +272,29 @@ it('replays an agreement only after closing a personal thread and honours owner,
 });
 
 // S6-15: without the permission profile a thread that works on code could read the whole disk.
+it('keeps the memory of the ordinary chat beside its tools, and gives none to another chat with tools', async () => {
+  const cwd = process.cwd();
+  const session = new CodexSession(replayTransport(cwd, 'test', { turns: [
+    { input: 'remember', answer: 'ok', memory: { action: 'remember', remaining: 50 } },
+    { input: 'check', answer: 'unset', memory: { action: 'recall', answer: 'saved' } },
+  ] }, async () => {}, { index: 0 }), { cwd, version: 'test', home: cwd });
+  await session.initialize();
+  const bind = vi.fn(async () => {});
+  const ask = async (input: string, personal: boolean) => {
+    const answer = await session.send('main', input, { minimumRemaining: 0, enabled: true, disableOnExternalContext: true }, undefined, bind, { remembers: personal });
+    await session.release('main');
+    return answer;
+  };
+  try {
+    await ask('remember', false);
+    expect(await ask('check', true)).toBe('unset');
+    await ask('remember', true);
+    expect(await ask('check', false)).toBe('unset');
+    expect(await ask('check', true)).toBe('saved');
+    expect(bind).toHaveBeenCalledTimes(5);
+  } finally { await session.close(); }
+});
+
 it('opens a thread with code only under the permission profile it asked for', async () => {
   const { cwd, transport } = fixture();
   let applied = true;

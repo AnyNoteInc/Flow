@@ -74,7 +74,7 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
         for (const doc of documents) for (const entry of doc.entries) {
           const row = insert.run(owner, mode, entry.id, scopeName(doc.scope), doc.revision, JSON.stringify(entry), stamp(entry));
           const { scope } = doc;
-          index.run(row.lastInsertRowid, searchable([memoryAreaNames[scope.kind], 'key' in scope ? scope.key : '', entry.text].join(' ')));
+          index.run(row.lastInsertRowid, searchable([memoryAreaNames[scope.kind], 'key' in scope ? scope.key : '', doc.title, entry.text].join(' ')));
         }
       }).immediate();
     }
@@ -138,6 +138,10 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
       db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user',?,?,?)")
         .run(Date.now(), 'memory.' + action, id, JSON.stringify([revision]));
     }
+    /** The person's own notes, written in the same moment: no request to answer, one line per note in the history. */
+    function added(ids: string[], revision: string) {
+      db.transaction(() => { for (const id of ids) audit('added', memoryId.parse(id), digest.parse(revision)); }).immediate();
+    }
     function beginChange(action: 'update' | 'forget', id: string, scope: MemoryScope, previous: string, expected: string) {
       db.transaction(() => {
         db.prepare('INSERT INTO runtime.memory_changes VALUES(?,?,?,?,?,?,?)')
@@ -195,6 +199,6 @@ export function processMemoryStore(db: Database.Database, mode: ExecutionMode) {
         return count;
       }).immediate();
     }
-    return { beginChange, recoverChanges, inbox, cleanupDue, completeCleanup, bound, claim, preferences, settings, configure, rebuild, get, list, capture, record, used, usedEntries };
+    return { added, beginChange, recoverChanges, inbox, cleanupDue, completeCleanup, bound, claim, preferences, settings, configure, rebuild, get, list, capture, record, used, usedEntries };
   };
 }

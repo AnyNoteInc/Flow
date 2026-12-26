@@ -11,7 +11,7 @@ import {
 import { mailCard, mailDecision, mailState } from './mail.ts';
 import { profileQuery, profileRead, profileAction, profileSave, profileDirectory, profileCard, profileRow } from './profiles.ts';
 import { teamList, teamAction, material } from './packages.ts';
-import { processMemorySettings, memoryPreferences, configureMemory, memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
+import { processMemorySettings, memoryPreferences, configureMemory, memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, addMemory, memoryAreas, memoryBatchCard, memoryBatchDecision, memoryBatchResult, memoryChange, memoryPlace, codexFileRef, codexFiles, codexFileText, codexHits, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { backupList, backupRef, standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
 import { codexModels, presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
@@ -380,6 +380,8 @@ export const requests = {
   'memory.suggest': { args: z.tuple([suggestMemory]), result: memoryOutcome },
   'inbox.memory': { args: z.tuple([memorySession]), result: z.array(memoryCard).max(150) },
   'inbox.decideMemory': { args: z.tuple([memorySession.extend({ input: memoryDecision })]), result: memoryOutcome },
+  'inbox.memoryBatches': { args: z.tuple([memorySession]), result: z.array(memoryBatchCard).max(150) },
+  'inbox.decideMemoryBatch': { args: z.tuple([memorySession.extend({ input: memoryBatchDecision })]), result: memoryBatchResult },
   'inbox.memoryDrafts': { args: z.tuple([memorySession]), result: z.array(memoryProposal).max(100) },
   'memory.used': { args: z.tuple([memorySession.extend({ run: z.uuid() })]), result: z.array(indexedMemory).max(100) },
   'memory.codex.notes': { args: z.tuple([memorySession]), result: z.array(memoryText).max(100) },
@@ -415,7 +417,12 @@ export const requests = {
   'memory.codex.status': { args: none, result: memoryStatus },
   'memory.codex.setForThread': { args: z.tuple([id, z.boolean()]), result: done },
   'memory.codex.reset': { args: none, result: done },
-  'memory.codex.openFolder': { args: none, result: done },
+  'memory.codex.files': { args: z.tuple([memorySession]), result: codexFiles },
+  'memory.codex.read': { args: z.tuple([codexFileRef]), result: codexFileText },
+  'memory.codex.search': { args: z.tuple([memorySession.extend({ text: text.max(240) })]), result: codexHits },
+  'memory.openFolder': { args: z.tuple([memoryPlace]), result: done },
+  'memory.areas': { args: z.tuple([memorySession]), result: memoryAreas },
+  'memory.add': { args: z.tuple([addMemory]), result: memoryChange },
   // S6-14: Codex memory of process runs in state/codex-runs, apart from the chat.
   'memory.processes.status': { args: none, result: z.strictObject({ account: processMemoryAccount }) },
   'memory.processes.login': { args: none, result: done },
@@ -423,8 +430,8 @@ export const requests = {
   'memory.processes.reset': { args: none, result: done },
   'memory.list': { args: z.tuple([memoryQuery]), result: memoryPage },
   'memory.search': { args: z.tuple([memoryQuery.extend({ text: text.max(240) })]), result: memoryPage },
-  'memory.update': { args: z.tuple([memorySession.extend({ input: memoryUpdate })]), result: done },
-  'memory.forget': { args: z.tuple([memorySession.extend({ input: memoryRef })]), result: done },
+  'memory.update': { args: z.tuple([memorySession.extend({ input: memoryUpdate })]), result: memoryChange },
+  'memory.forget': { args: z.tuple([memorySession.extend({ input: memoryRef })]), result: memoryChange },
   'activity.day': { args: z.tuple([dayQuery]), result: dayReport },
   'activity.query': { args: z.tuple([activityQuery]), result: activityReport },
   'logs.list': { args: z.tuple([logListFilter.optional()]), result: z.array(logSource) },

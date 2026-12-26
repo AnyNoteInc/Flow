@@ -46,3 +46,11 @@ export function firstMatch(text: string, terms: readonly SearchTerm[]) {
   }
   return -1;
 }
+
+/** The part of a long text around the first found word. */
+export function excerptOf(text: string, query: string, size = 236) {
+  if (text.length <= size + 4) return text;
+  const start = Math.max(0, Math.min(text.length - size, firstMatch(text, searchTerms(query)) - 65));
+  const fragment = text.slice(start, start + size).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, '');
+  return (start ? '…' : '') + fragment + (start + fragment.length < text.length ? '…' : '');
+}

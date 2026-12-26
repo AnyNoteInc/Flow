@@ -101,8 +101,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   let hostSession: string | undefined;
   let generation = 0;
   const chat: ChatState = { threadId: 'main', generation, busy: false, messages: [], memoryEnabled: false, memoryAvailable: false };
-  const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
-    fixtureOwner: mode === 'replay' ? () => currentOwner ?? '' : undefined,
+  const memory = manageMemory({ smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
     thread: () => routes.thread(), remember: () => routes.remember(),
     renewed: () => { leaving = undefined; showed = false; tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });

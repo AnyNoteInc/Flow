@@ -64,7 +64,10 @@ export function Settings({ values, error, retry, account, initial, start }: Retu
     }
   }
   const change = (...args: Update) => perform(() => api.settings.set(...args))
-  const memoryAction = (method: 'openFolder' | 'reset') => perform(() => api.memory.codex[method](), true)
+  const memoryAction = (method: 'openFolder' | 'reset') => perform(async () => {
+    if (method === 'reset') return api.memory.codex.reset()
+    return api.memory.openFolder({ generation: (await api.chat.state('main')).generation, place: 'chat' })
+  }, true)
   const retention = values.data.logRetentionDays ?? 30
   const reserve = values.memory.memoryMinRemaining ?? 30
   const props = { busy, change, system, api, account }

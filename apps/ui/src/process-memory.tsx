@@ -8,7 +8,7 @@ import './process-memory.css'
 
 type Area = MemoryScope['kind']
 const names: Record<Area, string> = {
-  user: 'Мои предпочтения', workflow: 'Процессы', agent: 'Роли', repo: 'Репозитории', people: 'Люди и каналы', team: 'Команда',
+  user: 'Мои предпочтения', workflow: 'Процессы', agent: 'Роли', repo: 'Репозитории', people: 'Люди и каналы', team: 'Команда', topic: 'Дела',
 }
 const categories = { fact: 'Факт', lesson: 'Урок', preference: 'Предпочтение' }
 const formatDate = (value: string) => new Date(value).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -43,12 +43,13 @@ function Entry({ row, generation, notify }: {
     wait(true)
     fail(false)
     try {
-      if (action === 'forget') await window.flow.memory.forget({ generation, input: { id, revision } })
-      else await window.flow.memory.update({ generation, input: {
+      const result = action === 'forget' ? await window.flow.memory.forget({ generation, input: { id, revision } }) :
+        await window.flow.memory.update({ generation, input: {
         id, revision, text: action === 'edit' ? text.trim() : entry.text,
         pinned: action === 'pin' ? !entry.pinned : entry.pinned,
         expiresAt: action === 'edit' && until !== (expiresAt?.slice(0, 10) ?? '') ? (until ? until + 'T23:59:59.999Z' : null) : expiresAt,
       } })
+      if (!result.ok) { fail(true); return }
       set('view')
       notify(action === 'forget' ? 'Запись удалена из файла и поиска.' : 'Изменения сохранены.')
     } catch { fail(true) }
@@ -102,7 +103,7 @@ function NewNote({ generation, notify }: { generation: number; notify: (value: s
   }
   return <div className="note-fields">
     <label>Область заметки<Select value={kind} onChange={next => area(next as Area)}>
-      {Object.entries(names).map(([id, name]) => <Option key={id} value={id}>{name}</Option>)}</Select></label>
+      {Object.entries(names).filter(([id]) => id !== 'topic').map(([id, name]) => <Option key={id} value={id}>{name}</Option>)}</Select></label>
     {keyed && <label>Идентификатор<Field maxLength={40} placeholder={kind === 'agent' ? 'developer' :
       kind === 'workflow' ? 'sentry-fix' : 'billing-api'} value={key} onChange={event => name(event.target.value)} /></label>}
     <label>Новая заметка<textarea maxLength={1200} rows={3} placeholder="Что пригодится в следующем прогоне?"
@@ -163,7 +164,7 @@ function Library({ generation, target }: { generation: number; target: string | 
       {target && <a href="#/memory?tab=processes">Все заметки процесса</a>}
       {adding && <NewNote generation={generation} notify={done} />}
       {message && <p role="status">{message}</p>}
-      {!!page?.errors.length && <p role="alert">Проверьте файлы памяти. Ошибки в областях {page.errors.join(', ')}.</p>}
+      {!!page?.problems.length && <p role="alert">Проверьте файлы памяти: {[...new Set(page.problems.map(item => item.file))].join(', ')}.</p>}
       {failed ? <p role="alert">Память недоступна. Проверьте профиль и обновите список.</p> :
         !page ? <p>Читаем записи…</p> : items.length === 0 ? <div className="note-empty">
           <h2>{query || target ? 'Запись не найдена' : 'Здесь появятся заметки'}</h2>

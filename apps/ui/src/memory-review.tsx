@@ -3,7 +3,7 @@ import { Button, Chip } from '@flow/design-system'
 import type { MemoryCard, MemoryDecision, MemoryScope, MemoryProposal, SuggestMemory } from '@flow/shared'
 
 const scopes = { user: 'Мои предпочтения', people: 'Люди и каналы', agent: 'Роль', repo: 'Репозиторий',
-  workflow: 'Процесс', team: 'Команда' }
+  workflow: 'Процесс', team: 'Команда', topic: 'Дело' }
 export const scopeLabel = (area: MemoryScope) => scopes[area.kind] + ('key' in area ? ' · ' + area.key : '')
 export const memoryFeedback = {
   pending: 'Проверьте предложение во «Входящих».', accepted: 'Заметка сохранена.',

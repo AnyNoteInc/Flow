@@ -1,5 +1,5 @@
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -99,6 +99,15 @@ it('builds the process CODEX_HOME from the same sources, with memory on and with
   expect(processMemoryFolder(home)).toBe(join(runs.home, 'memories_v2'));
   expect(memoryFolder(home).startsWith(chat.home + '/')).toBe(true);
   expect(() => prepareCodexRuns(home, { smoke: true })).toThrow();
+});
+
+it('opens the folder Codex writes its memory to, and an older one only while it is the only one', () => {
+  mkdirSync(join(home, 'state/codex'), { recursive: true });
+  const codex = realpathSync(join(home, 'state/codex'));
+  mkdirSync(join(codex, 'memories'));
+  expect(memoryFolder(realpathSync(home))).toBe(join(codex, 'memories'));
+  mkdirSync(join(codex, 'memories_v2'));
+  expect(memoryFolder(realpathSync(home))).toBe(join(codex, 'memories_v2'));
 });
 
 it('denies computer use the running build and both ids of Flow in both CODEX_HOMEs, also without a readable id', () => {
