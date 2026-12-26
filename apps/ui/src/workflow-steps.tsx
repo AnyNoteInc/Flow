@@ -1,5 +1,5 @@
 import { Button, Card, Chip, Field, Option, Select } from '@flow/design-system'
-import { connectSteps, jiraChannel, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
+import { closedAgentText, connectSteps, jiraChannel, mailSource, resultPlace, stepCatalog, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
 import { ArrowUp, Bot, Clock, Compass, ShieldCheck, Trash2 } from './icons'
 import { roleNames } from './setting-groups'
 import { channelNames } from './comm-data'
@@ -27,7 +27,8 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
   function update(next: GraphNode) {
     change(nodes.map(node => node.id === next.id ? next : node))
   }
-  const first = nodes[0]?.type === 'collect' ? 1 : 0
+  const letters = !!graph && !!mailSource(graph)
+  const first = nodes[0]?.type === 'collect' || nodes[0]?.type === 'letters' ? 1 : 0
   const waiting = nodes.some(node => node.type === 'wait' || node.type==='awaitReply')
   const lastIndex = nodes.length - (nodes.at(-1)?.type === 'draft' ? 2 : 1) - Number(waiting)
   function reorder(to: number) {
@@ -108,6 +109,18 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
             onChange={event => update({ ...step, parameters: { ...step.parameters, model: event.target.value } })} /></label>
           <label>Инструкция<textarea rows={4} value={step.parameters.prompt} maxLength={2000} readOnly={!edit}
             onChange={event => update({ ...step, parameters: { ...step.parameters, prompt: event.target.value } })} /></label>
+          {letters && <p>{closedAgentText}</p>}
+        </>}
+        {step.type === 'letters' && <>
+          <p>{stepCatalog.letters.does}</p>
+          <label>Почта<Select className="flow-field" value={step.parameters.source} disabled={!edit}
+            onChange={next => update({ ...step, parameters: { ...step.parameters, source: next as typeof step.parameters.source } })}>
+            <Option value="apple">Apple Mail</Option><Option value="okno">Exchange через okno</Option>
+          </Select></label>
+          <label>Срок<Select className="flow-field" value={step.parameters.since} disabled={!edit}
+            onChange={next => update({ ...step, parameters: { ...step.parameters, since: next as typeof step.parameters.since } })}>
+            <Option value="run">С прошлого прогона</Option><Option value="day">Последние сутки</Option>
+          </Select></label>
         </>}
         {step.type === 'collect' && <>
           <label>Проект<Field value={graph.project} readOnly={!edit} onChange={event => edit?.({ ...graph, project: event.target.value })} /></label>
@@ -128,9 +141,13 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
         {step.type === 'draft' && <>
           {messaging && graph.trigger.kind === 'message' ?
             <p>Канал напоминания · {channelNames[graph.trigger.source]}. Изменить его можно в разделе «Способ запуска».</p> :
+            resultPlace.safeParse(step.parameters.channel).success ? <label>Куда положить итог<Select className="flow-field" value={step.parameters.channel} disabled={!edit}
+              onChange={channel => update({ ...step, parameters: { ...step.parameters, channel } })}>
+              <Option value="run">Показать в прогоне</Option><Option value="memory">Предложить в память процесса</Option>
+            </Select></label> :
             <label>Канал<Field readOnly={!edit} value={step.parameters.channel}
               onChange={event => update({ ...step, parameters: { ...step.parameters, channel: event.target.value } })} /></label>}
-          <p>{step.parameters.channel === jiraChannel ? 'Если процесс запустило событие задачи Jira, во «Входящих» появится комментарий к ней. Отправка требует отдельного решения.' :
+          <p>{resultPlace.safeParse(step.parameters.channel).success ? stepCatalog.draft.does + ' ' + stepCatalog.draft.asks : step.parameters.channel === jiraChannel ? 'Если процесс запустило событие задачи Jira, во «Входящих» появится комментарий к ней. Отправка требует отдельного решения.' :
             'Сообщение останется в черновиках. Отправка требует отдельного решения. Канал jira готовит комментарий к задаче Jira, с которой начался процесс.'}</p>
         </>}
         {step.type==='awaitReply' && <>
@@ -181,11 +198,11 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
           }}><Trash2 size={18} />Удалить ожидание</Button>}
         </>}
         {edit && !messaging && <Button variant="tonal" disabled={nodes.length >= 24} onClick={() => insert()}><Bot size={20} />Добавить проверку</Button>}
-        {edit && !messaging && graph.deployment !== 'team' && !browsing && <Button variant="tonal" disabled={nodes.length >= 24}
+        {edit && !messaging && !letters && graph.deployment !== 'team' && !browsing && <Button variant="tonal" disabled={nodes.length >= 24}
           onClick={browse}><Compass size={18} />Добавить шаг «Браузер»</Button>}
         {edit && graph.deployment === 'team' && step.type === 'agent' && <Button variant="tonal"
           disabled={nodes.length >= 24 || nodes[index + 1]?.type === 'approval'} onClick={approve}><ShieldCheck size={18} />Добавить одобрение</Button>}
-        {edit && !messaging && !waiting && nodes.at(-1)?.type === 'draft' && <Button variant="tonal"
+        {edit && !messaging && !letters && !waiting && nodes.at(-1)?.type === 'draft' && <Button variant="tonal"
           disabled={nodes.length >= 24 || nodes.some(node => node.id === 'response' || node.name === 'Ожидание ответа')}
           onClick={() => insert(true)}><Clock size={18} />Добавить ожидание ответа</Button>}
       </> : <p>Выберите шаг на схеме.</p>}

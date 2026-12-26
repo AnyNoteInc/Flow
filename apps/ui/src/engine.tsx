@@ -197,6 +197,7 @@ export function Processes({ conversations,replay, live = false, selected, log, s
             <div><strong>{detail.workflowId === 'mail-digest' && step.nodeId === 'save' ? 'Запись в память' :
               detail.workflowId === 'mail-digest' && step.nodeId === 'move' ? 'Перенос в корзину' : names[step.kind]}</strong>
               {step.summary && <p>{step.summary}</p>}
+              {step.status === 'completed' && step.summary && <FullResult run={detail.id} step={step.id} summary={step.summary} />}
               {(replay || live) && step.status === 'completed' && step.summary && <Remember origin={{ kind: 'step', step: step.id, run: detail.id }} text={step.summary} />}
             </div>
             <time dateTime={step.startedAt}>{time(step.startedAt)}</time>
@@ -214,6 +215,20 @@ export function Processes({ conversations,replay, live = false, selected, log, s
   </>
 }
 
+
+/** S8-11: the run keeps the first 500 characters of an answer, and the core hands out the whole on request. */
+function FullResult({ run, step, summary }: { run: string; step: string; summary: string }) {
+  const [text, setText] = useState<string | null>()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let active = true
+    setFailed(false)
+    window.flow?.runs.output({ runId: run, stepId: step }).then(value => { if (active) setText(value) }, () => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [run, step])
+  if (failed) return <p role="alert">Не удалось прочитать результат целиком.</p>
+  return text && text !== summary ? <details><summary>Результат целиком</summary><p className="step-output">{text}</p></details> : null
+}
 
 const stages: { label: string; group: StepKind[] }[] = [
   { label: 'Sentry', group: ['dispatch', 'checkout'] },

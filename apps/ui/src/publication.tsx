@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
 import {
-  dailyMailId, isExchangeMail, sameRevision, type PublicationCard, type PublishInput, type WorkflowActor, type WorkflowRecord, type WorkflowTestReport,
+  dailyMailId, isExchangeMail, readsMailbox, sameRevision, type PublicationCard, type PublishInput, type WorkflowActor, type WorkflowRecord, type WorkflowTestReport,
 } from '@flow/shared'
 import { Check, Inbox as InboxIcon } from './icons'
 import { workflowLink } from './routes'
@@ -93,12 +93,12 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
       </details>)}
     </div>
     {content.report && <TestReport value={content.report} fromMessage={content.trigger.kind === 'message'} />}
-    <p className="decision-hint">{content.workflowId === dailyMailId
+    <p className="decision-hint">{readsMailbox(content)
       ? content.action === 'publish' ? <>Проверка использовала вымышленное письмо. После публикации Codex получит{' '}
-        {content.connections.includes('okno') ? 'темы и фрагменты прочитанных писем из Exchange через okno.' :
+        {content.mailbox === 'okno' || content.connections.includes('okno') ? 'темы и фрагменты прочитанных писем из Exchange через okno.' :
           'данные из видимых строк списка в Apple Mail.'}</>
-        : 'Новые запуски прекратятся. Уже сохранённые сводки останутся в памяти процессов.'
-      : 'Только локальные тестовые данные. Права доступа не изменятся. Внешних отправок нет.'}</p>
+        : 'Новые запуски прекратятся.' + (content.workflowId === dailyMailId ? ' Уже сохранённые сводки останутся в памяти процессов.' : '')
+      : 'Проверка прошла на учебных данных. Публикация не меняет права доступа и сама ничего не отправляет.'}</p>
     {error && <p role="alert">Не удалось сохранить решение. Обновите «Входящие».</p>}
     <footer>
       {pending && <>
