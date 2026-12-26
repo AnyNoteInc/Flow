@@ -55,6 +55,27 @@ it('isolates the index, settings and usage by trusted account and mode, includin
   expect(isolated.bound()).toBe(false);
   expect(isolated.list()).toEqual([]);
 });
+it('orders notes by what the query says about them, otherwise pinned and newest first', async () => {
+  const index = (await open()).memory(owner);
+  const note = (id: string, day: string, text: string, patch: object = {}) => ({ ...entry, id: 'm-' + id, text, confirmedAt: '2026-12-' + day + 'T09:00:00.000Z', ...patch });
+  const analyst = { kind: 'agent', key: 'analyst' };
+  index.rebuild([
+    memoryDocument.parse({ scope: analyst, revision: other, entries: [note('role', '20', 'Сверяй отчёт с задачей.', { scope: analyst })] }),
+    memoryDocument.parse({ scope, revision: owner, entries: [note('old', '01', 'Проект Альфа: начали.'), note('first', '18', 'Проект Альфа: согласован отчёт.'),
+      note('second', '18', 'Проект Альфа: ждём ответ.'), note('beta', '19', 'Проект Бета: пауза.'), note('kept', '02', 'Сроки идут первыми.', { pinned: true })] }),
+  ]);
+  const ids = (query?: string, area?: Parameters<typeof index.list>[1]) => index.list(query, area).map(row => row.entry.id.slice(2));
+  expect(ids()).toEqual(['kept', 'role', 'beta', 'first', 'second', 'old']);
+  expect(ids('какой прогресс по проекту Альфа')).toEqual(['first', 'second', 'old', 'beta']);
+  expect(ids('отчеты')).toEqual(['role', 'first']);
+  // The area and its key are words of the note as well.
+  expect(ids('роли')).toEqual(['role']);
+  expect(ids('digest', { kind: 'agent' })).toEqual([]);
+  expect(ids('отчёт', { kind: 'workflow', key: 'digest' })).toEqual(['first']);
+  expect(ids(undefined, { kind: 'workflow', key: 'other' })).toEqual([]);
+  expect(ids('PAY-1')).toEqual([]);
+  expect(ids('«»')).toEqual([]);
+});
 it('upgrades a stage two profile without assigning old rows or losing chat, run, rights or audit', async () => {
   const old = join(home, 'old');
   cpSync(migrationsFolder, old, { recursive: true });

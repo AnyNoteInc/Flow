@@ -89,7 +89,10 @@ export type ProcessMemorySettings = z.infer<typeof processMemorySettings>;
 export function scopeName(scope: MemoryScope): string {
   return 'key' in scope ? scope.kind + ':' + scope.key : scope.kind;
 }
-
+/** What the person calls an area. The search knows an area by the same word. */
+export const memoryAreaNames: Record<MemoryScope['kind'], string> = {
+  user: 'Предпочтения', workflow: 'Процессы', agent: 'Роли', repo: 'Репозитории', people: 'Люди', team: 'Команда',
+};
 
 export const memorySession = z.strictObject({ generation: z.int().nonnegative() });
 export const memoryPreferences = z.strictObject({
@@ -131,6 +134,8 @@ export type MemoryPacket = z.infer<typeof memoryPacket>;
 
 export const memoryQuery = memorySession.extend({
   kind: z.enum(['user', 'repo', 'team', 'agent', 'workflow', 'people']).optional(),
+  // One area of the kind: a process, a role or a repository.
+  key: workflowKey.optional(),
   id: memoryId.optional(), offset: z.int().nonnegative().max(1_000_000).optional(),
 });
 export type MemoryQuery = z.infer<typeof memoryQuery>;

@@ -12,6 +12,7 @@ import { parseMarkdown } from './markdown.js';
 
 export { parseMarkdown };
 
+export interface MemoryArea { kind?: MemoryScope['kind']; key?: string }
 interface LibraryOptions {
   home: string;
   current(): boolean;
@@ -23,7 +24,7 @@ interface LibraryOptions {
   index: {
     bound(): boolean;
     rebuild(documents: MemoryDocument[]): void;
-    list(query?: string): IndexedMemory[];
+    list(query?: string, area?: MemoryArea): IndexedMemory[];
   };
 }
 const maximum = 1_048_576;
@@ -136,9 +137,9 @@ export function memoryLibrary(options: LibraryOptions) {
     const { document } = load(scope);
     return { ...document, entries: document.entries.filter(visible) };
   }
-  function list(query?: string) {
+  function list(query?: string, area?: MemoryArea) {
     const errors = refresh();
-    return { errors, items: options.index.list(query).filter(row => visible(row.entry)) };
+    return { errors, items: options.index.list(query, area).filter(row => visible(row.entry)) };
   }
   function change(raw: MemoryScope, revision: string | null, key: string, input: MemoryEntry | null, prepare?: (revision: string) => void) {
     const scope = memoryScope.parse(raw);

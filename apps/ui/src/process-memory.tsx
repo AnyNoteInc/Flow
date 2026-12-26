@@ -139,7 +139,7 @@ function Library({ generation, target }: { generation: number; target: string | 
     return () => { serial++; clearTimeout(timer); stops.forEach(stop => stop()) }
   }, [generation, query, version, kind, target, offset])
   const items = page?.items.filter(({ entry }) => (!target || entry.id === target) &&
-    (kind === 'all' || entry.scope.kind === kind)).sort((a, b) => Number(b.entry.pinned) - Number(a.entry.pinned)) ?? []
+    (kind === 'all' || entry.scope.kind === kind)) ?? []
   function done(result: string) { notify(result); add(false) }
   return <div className="process-notes">
     <Card className="note-areas">

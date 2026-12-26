@@ -1,4 +1,4 @@
-import { memoryToolInputs, withoutCode, type IndexedMemory } from '@flow/shared';
+import { firstMatch, memoryToolInputs, searchTerms, withoutCode, type IndexedMemory } from '@flow/shared';
 import { processScope } from './repositories';
 import type { Storage } from '@flow/db';
 import { visibleToTask } from '@flow/memory';
@@ -9,8 +9,7 @@ import { toolCatalog } from './tool-catalog';
 
 function excerpt(text: string, query: string) {
   if (text.length <= 240) return text;
-  const term = query.match(/[\p{L}\p{N}]+/u)![0].toLowerCase();
-  const position = text.toLowerCase().indexOf(term);
+  const position = firstMatch(text, searchTerms(query));
   const start = Math.max(0, Math.min(text.length - 236, position - 65));
   const fragment = text.slice(start, start + 236).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, '');
   return (start ? '…' : '') + fragment + (start + fragment.length < text.length ? '…' : '');
@@ -36,8 +35,8 @@ export function memoryTools(home: string, db: Storage, memory: ProcessMemories) 
     const used: { id: string; revision: string }[] = [];
     // A thread that may not see code (S6-13) gets its notes without code too, as in its starting context.
     const sealed = db.runs.mode !== 'replay' && !processScope(db, run.workflowId).code;
-    for (const { entry, revision } of flow.library.list(query).items) {
-      if (!visibleToTask(entry, task) || (kind && kind !== entry.scope.kind)) continue;
+    for (const { entry, revision } of flow.library.list(query, { kind }).items) {
+      if (!visibleToTask(entry, task)) continue;
       const row = { id: entry.id, kind: entry.scope.kind, fragment: excerpt(sealed ? withoutCode(entry.text) : entry.text, query) };
       if (JSON.stringify([...items, row]).length > budget) continue;
       if (entry.source.external === 'yes') ctx.markExternal?.();

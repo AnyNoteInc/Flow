@@ -253,10 +253,9 @@ export function processMemories(home: string, db: Storage, account: Account, red
         return false;
       });
     }
-    function page({ kind, id, offset = 0 }: MemoryQuery, query?: string) {
-      const { items, errors } = library.list(query);
-      const rows = items.filter(row => (!kind || row.entry.scope.kind === kind) && (!id || row.entry.id === id))
-        .sort((a, b) => Number(b.entry.pinned) - Number(a.entry.pinned));
+    function page({ kind, key, id, offset = 0 }: MemoryQuery, query?: string) {
+      const { items, errors } = library.list(query, { kind, key });
+      const rows = items.filter(row => !id || row.entry.id === id);
       return { items: rows.slice(offset, offset + 500), total: rows.length, errors: errors.slice(0, 200), pending: cards().length };
     }
     const recover = () => index.recoverChanges(scope => library.snapshot(scope).revision);
