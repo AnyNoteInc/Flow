@@ -27,6 +27,7 @@ const refusals: Record<FolderRefusal, string> = {
   limit: 'В списке уже 20 папок. Уберите лишнюю, чтобы добавить новую.',
   unreadable: 'Папку не удалось прочитать.',
   branches: 'В папке есть ветки «Потока». Удалите их на вкладке «Ветки» или уберите папку вместе с ними.',
+  different: 'Это другая папка. Укажите ту, что лежит по прежнему пути, или добавьте эту как новую.',
 }
 const repositoryTabs = [['overview', 'Обзор'], ['branches', 'Ветки'], ['files', 'Файлы'], ['options', 'Параметры']] as const
 type RepositoryTab = typeof repositoryTabs[number][0]
@@ -132,6 +133,16 @@ function Repositories({ generation, registry }: { generation: number; registry: 
     // A folder that came back opens as a newly added one does.
     else if (root && before?.state === 'missing') setOpen(previous => new Set([...previous, folder + ':' + root.id]))
   })
+  // The core opens the window and takes only the folder at the same path; its branches and place in the list stay.
+  const confirm = (folder: string) => act(async () => {
+    const result = await api().repos.confirmFolder({ generation, folder })
+    setFolders(result.folders)
+    if (result.refused) return setNotice(refusals[result.refused])
+    const after = result.folders.find(item => item.id === folder)
+    const root = after?.nodes.find(node => node.parent === null)
+    if (root) setOpen(previous => new Set([...previous, folder + ':' + root.id]))
+    if (result.confirmed) setNotice(confirmedNotice(after))
+  })
   // A folder with Flow's branches stays until the person agrees to remove them with it.
   const [held, hold] = useState<string>()
   const remove = (folder: string, branches = false) => act(async () => {
@@ -181,7 +192,7 @@ function Repositories({ generation, registry }: { generation: number; registry: 
     event.preventDefault()
   }
 
-  const care = folder && { busy, scan: () => scan(folder.id), remove: () => void remove(folder.id), held: held === folder.id, release: () => hold(undefined), removeAll: () => void remove(folder.id, true) }
+  const care = folder && { busy, scan: () => scan(folder.id), confirm: () => void confirm(folder.id), remove: () => void remove(folder.id), held: held === folder.id, release: () => hold(undefined), removeAll: () => void remove(folder.id, true) }
   return <div className="repos-layout">
     <nav className="repos-tree" aria-label="Репозитории и папки">
       <header>
@@ -220,7 +231,7 @@ function Repositories({ generation, registry }: { generation: number; registry: 
 }
 
 /** What the person may do with a folder they added, whatever stands in its place now. */
-interface FolderCare { busy: boolean; scan: () => Promise<void>; remove: () => void; held: boolean; release: () => void; removeAll: () => void }
+interface FolderCare { busy: boolean; scan: () => Promise<void>; confirm: () => void; remove: () => void; held: boolean; release: () => void; removeAll: () => void }
 function FolderActions({ busy, scan, remove, held, removeAll }: FolderCare) {
   return <>
     <div className="repos-actions">
@@ -235,12 +246,22 @@ function FolderActions({ busy, scan, remove, held, removeAll }: FolderCare) {
   </>
 }
 
-function MissingFolder({ folder, care }: { folder: LocalFolder; care: FolderCare }) {
+/** What the person learns once the folder is theirs again. */
+export function confirmedNotice(folder: LocalFolder | undefined) {
+  return (folder?.state === 'ready' ? 'Папка снова узнана, ветки «Потока» сохранены.' : 'Папка подтверждена, но пока не отвечает. Нажмите «Обновить» позже.') +
+    ' Флаг «Код не покидает периметр» включён у всех её репозиториев: по этому пути может лежать уже другой репозиторий. Проверьте их и снимите флаг в «Параметрах», где он не нужен.'
+}
+
+export function MissingFolder({ folder, care }: { folder: LocalFolder; care: FolderCare }) {
   return <div className="repos-view">
     <header><h2>{folder.name}</h2><Chip>Папка не найдена</Chip></header>
     <p className="repos-place"><code>{folder.place}</code></p>
-    <p>Папки нет на месте, диск не отвечает или на её месте другая папка. Верните её и нажмите «Обновить» или уберите из списка.</p>
-    <p className="repos-quiet">Если папка на месте, а «Поток» её не узнаёт, например после переподключения диска, уберите её из списка и добавьте снова.</p>
+    <p>Папки нет на месте, диск не отвечает или на её месте другая папка. Верните её и нажмите «Обновить».</p>
+    <p>Если папка на месте, а «Поток» её не узнаёт, например после переподключения диска или восстановления из копии, укажите её заново. Ветки «Потока» и их неотправленные коммиты сохранятся.</p>
+    <div className="repos-actions">
+      <Button variant="primary" disabled={care.busy} onClick={care.confirm}><FolderOpen size={20} />Указать папку заново</Button>
+    </div>
+    <p className="repos-quiet">«Поток» примет только папку по этому же пути и включит флаг «Код не покидает периметр» у всех её репозиториев.</p>
     <FolderActions {...care} />
   </div>
 }

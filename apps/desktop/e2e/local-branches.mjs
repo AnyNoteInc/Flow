@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -150,10 +150,32 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
     assert.deepEqual(await page.evaluate(() => window.cspViolations ?? []), []);
     assert.deepEqual(violations, []);
 
-    // The person's folder is gone while Flow still has a branch of it: it leaves the list only together with the branch.
-    await rename(code, code + '-away');
+    // The folder is restored from a copy, and Flow no longer knows it. Pointed at again, it keeps the branch with a commit
+    // that was never sent; its code goes to Codex only after a new consent.
+    git(copy, '-c', 'user.name=Тест', '-c', 'user.email=t@t.invalid', 'commit', '-q', '--allow-empty', '-m', 'Не отправлен');
+    const unsent = git(copy, 'rev-parse', 'HEAD').trim();
+    await cp(code, code + '-new', { recursive: true, preserveTimestamps: true });
+    await rm(code, { recursive: true });
+    await rename(code + '-new', code);
     await page.getByRole('link', { name: 'Репозитории', exact: true }).click();
     await tree.getByRole('treeitem', { name: 'code', exact: true }).click();
+    await detail.getByText('Папка не найдена').waitFor();
+    await detail.getByRole('button', { name: 'Указать папку заново' }).click();
+    await page.getByRole('status').filter({ hasText: 'Папка снова узнана, ветки «Потока» сохранены.' }).waitFor();
+    await tree.getByRole('treeitem', { name: 'pay-api', exact: true }).click();
+    await detail.getByRole('tab', { name: 'Параметры' }).click();
+    await detail.getByText('Код этого репозитория не передаётся в Codex').waitFor();
+    assert.equal(await detail.getByRole('checkbox', { name: 'Код не покидает периметр' }).isChecked(), true);
+    await detail.getByRole('tab', { name: 'Ветки' }).click();
+    await detail.getByText('fix/refund', { exact: true }).waitFor();
+    // The session in the branch renewed the generation.
+    const kept = await page.evaluate(async ref => window.flow.repos.branches({ ...ref, generation: (await window.flow.chat.state('main')).generation }), ref);
+    assert.deepEqual([kept.perimeter, kept.branches.map(item => [item.id, item.head, item.state])], [true, [[branch.id, unsent, 'ready']]]);
+
+    // The person's folder is gone while Flow still has a branch of it: it leaves the list only together with the branch.
+    await rename(code, code + '-away');
+    await tree.getByRole('treeitem', { name: 'code', exact: true }).click();
+    await detail.getByRole('button', { name: 'Обновить' }).click();
     await detail.getByText('Папка не найдена').waitFor();
     await detail.getByRole('button', { name: 'Убрать из списка' }).click();
     await page.getByRole('status').filter({ hasText: 'В папке есть ветки «Потока». Их неотправленные' }).waitFor();

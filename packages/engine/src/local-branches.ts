@@ -47,6 +47,25 @@ async function plainFolder(path: string) {
   return !!info?.isDirectory() && await realpath(path).catch(() => '') === path;
 }
 
+/** The first commits of the branches, by first parents: a merged-in history of another project does not count. */
+const roots = async (git: Git, ...refs: string[]) =>
+  (await git(['rev-list', '--max-parents=0', '--first-parent', ...refs])).text.split('\n').filter(line => commit.test(line));
+/**
+ * S7-10: whether the person's repository is the one Flow's clone was made of: a common branch tip, or else a common
+ * first commit. The folder may have been confirmed anew, or the repository replaced in it, with another one at the same
+ * place: its branches must not take the place of the old ones, and the old code must not go to its remote. This tells
+ * apart repositories that were mixed up; one made on purpose to look like the other is not found out.
+ */
+async function sameHistory(person: Git, clone: Git, heads: Iterable<string>, known: ReadonlySet<string>) {
+  // A branch may name a commit the repository does not have: such a name proves nothing.
+  const common = [...heads].find(id => known.has(id));
+  if (common && (await person(['rev-parse', '-q', '--verify', common + '^{commit}'])).code === 0) return true;
+  const ours = new Set(await roots(clone, '--branches', '--remotes=local'));
+  return (await roots(person, '--branches')).some(id => ours.has(id));
+}
+const localTips = async (git: Git) =>
+  new Set((await git(['for-each-ref', '--format=%(objectname)', 'refs/remotes/local'])).text.split('\n').filter(line => commit.test(line)));
+
 /** The person's repository and Flow's clone of it, up to date with every branch of the person's one. */
 export async function syncClone(home: BranchHome, root: string, place: string, repository: string, local = false) {
   const clone = localClone(home, repository);
@@ -69,12 +88,12 @@ export async function syncClone(home: BranchHome, root: string, place: string, r
       await writeFile(join(target, '.git', 'info', 'attributes'), '* !working-tree-encoding !ident !diff !filter !merge\n', { mode: 0o600 });
     }
     const git = await own(home, target, join(target, '.git'));
-    // What the clone has already: the bundle carries only what is new.
     const heads = new Map((await person.git(['for-each-ref', '--format=%(objectname) %(refname:lstrip=2)', 'refs/heads'], 1_048_576)).text.split('\n')
       .flatMap(line => { const [id, name] = [line.slice(0, line.indexOf(' ')), line.slice(line.indexOf(' ') + 1)];
         return commit.test(id) && repositoryBranch.safeParse(name).success ? [[name, id] as const] : []; }));
     // What the clone has already: the bundle carries only what is new, and nothing when nothing is.
-    const known = new Set((await git(['for-each-ref', '--format=%(objectname)', 'refs/remotes/local'])).text.split('\n').filter(line => commit.test(line)));
+    const known = await localTips(git);
+    if (!fresh && !await sameHistory(person.slow, git, heads.values(), known)) return { ok: false as const, reason: 'other' as const };
     const bundle = join(target, '.git', 'flow-sync.bundle');
     const write = (not: string[]) => person.slow(['bundle', 'create', bundle, ...[...heads.keys()].map(name => 'refs/heads/' + name),
       ...not.length ? ['--not', ...not] : []], 262_144);
@@ -112,14 +131,24 @@ export async function syncClone(home: BranchHome, root: string, place: string, r
   }
 }
 
-/** What the person's repository offers without a clone: its branches, where a push goes and whose name a commit takes. */
-export async function personBranches(home: BranchHome, root: string, place: string, local = false) {
+/**
+ * What the person's repository offers without a clone: its branches, where a push goes and whose name a commit takes.
+ * `repository`: also whether it is still the one Flow's clone was made of.
+ */
+export async function personBranches(home: BranchHome, root: string, place: string, local = false, repository?: string) {
   const person = await personRepository(root, place, home.quiet, home.flow);
   if (!person.ok) return { ok: false as const, reason: person.reason };
   try {
     const bases = (await person.git(['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads'], 1_048_576)).text.split('\n')
       .filter(name => repositoryBranch.safeParse(name).success).sort().slice(0, 500);
-    return { ok: true as const, bases, remote: pushTarget(person.settings.values, local), author: authorOf(person.settings.values) };
+    let same = true;
+    if (repository !== undefined) {
+      const clone = localClone(home, repository);
+      const heads = (await person.git(['for-each-ref', '--format=%(objectname)', 'refs/heads'], 1_048_576)).text.split('\n').filter(line => commit.test(line));
+      const git = await own(home, clone, join(clone, '.git'));
+      same = await sameHistory(person.slow, git, heads, await localTips(git));
+    }
+    return { ok: true as const, same, bases, remote: pushTarget(person.settings.values, local), author: authorOf(person.settings.values) };
   } catch { return { ok: false as const, reason: 'git' as const }; }
 }
 

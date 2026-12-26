@@ -32,9 +32,18 @@ export const localFolder = z.strictObject({
 export const localFolders = z.strictObject({ folders: z.array(localFolder).max(maxLocalFolders) });
 /** Why a folder was not added: a system folder or the disk, Flow's own folder, one already there, too many folders. */
 /** branches: Flow has branches of the folder's repositories (S7-11), removed first. */
-export const folderRefusal = z.enum(['system', 'flow', 'duplicate', 'limit', 'unreadable', 'branches']);
+/** different: the folder picked to confirm a missing one is at another place. */
+export const folderRefusal = z.enum(['system', 'flow', 'duplicate', 'limit', 'unreadable', 'branches', 'different']);
 export const localFolderAdded = localFolders.extend({
   added: localFolderId.optional(), refused: folderRefusal.optional(),
+});
+/**
+ * The person picked a missing folder again. confirmed: another folder at the same path is now theirs, and the perimeter
+ * flag of every repository in it is on again. Without it and without a refusal nothing changed: the window was
+ * cancelled, or the very folder they had picked first was back.
+ */
+export const localFolderConfirmed = localFolders.extend({
+  confirmed: z.literal(true).optional(), refused: folderRefusal.optional(),
 });
 export const localFolderRef = memorySession.extend({ folder: localFolderId });
 export const localNodeRef = localFolderRef.extend({ node: localNodeId });
@@ -64,6 +73,7 @@ export type LocalNode = z.infer<typeof localNode>;
 export type LocalFolder = z.infer<typeof localFolder>;
 export type LocalFolders = z.infer<typeof localFolders>;
 export type LocalFolderAdded = z.infer<typeof localFolderAdded>;
+export type LocalFolderConfirmed = z.infer<typeof localFolderConfirmed>;
 export type FolderRefusal = z.infer<typeof folderRefusal>;
 export type LocalRepository = z.infer<typeof localRepository>;
 export type RepositoryLanguage = z.infer<typeof repositoryLanguage>;

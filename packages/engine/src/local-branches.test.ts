@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { runWorkingCopy, workingChanges } from './changes.js';
 import {
-  branchCopy, branchOutgoing, branchState, branchWorktree, commitBranch, createBranch, listFolder, localClone, pushBranch, pushTarget, pushable,
+  branchCopy, branchOutgoing, branchState, branchWorktree, commitBranch, createBranch, listFolder, localClone, personBranches, pushBranch, pushTarget, pushable,
   readBranchFile, removeBranch, syncClone, writeBranchFile, type BranchHome,
 } from './local-branches.js';
 
@@ -154,3 +154,57 @@ it('pushes only over https or ssh, and never to an address that could be an opti
   expect(pushTarget(new Map([['remote.origin.url', 'https://x/a.git'], ['remote.origin.pushurl', 'git@x:a.git']]))?.url).toBe('git@x:a.git');
   expect(pushTarget(new Map([['remote.origin.url', 'ext::sh']]))).toBeUndefined();
 });
+
+// Many git processes: under the load of the whole suite they take longer than the usual five seconds.
+it('knows another repository at the same place by its history and leaves the clone as it was', async () => {
+  const person = join(root, 'pay-api');
+  await syncClone(home, root, 'pay-api', repository, true);
+  const clone = localClone(home, repository);
+  const branch = randomUUID();
+  await createBranch(home, repository, branch, 'fix/refund', 'main');
+  const same = async () => { const read = await personBranches(home, root, 'pay-api', true, repository); return read.ok && read.same; };
+  expect(await same()).toBe(true);
+
+  // The same repository from an older copy, gone its own way since: no common tip, the first commit is common.
+  cpSync(person, join(base, 'copy'), { recursive: true });
+  writeFileSync(join(person, 'src', 'a.txt'), 'two\n');
+  git(person, '-c', 'filter.evil.clean=cat', 'commit', '-q', '-am', 'Второй');
+  git(person, 'branch', '-D', 'feature/refund');
+  expect(await syncClone(home, root, 'pay-api', repository, true)).toMatchObject({ ok: true });
+  rmSync(person, { recursive: true });
+  cpSync(join(base, 'copy'), person, { recursive: true });
+  writeFileSync(join(person, 'src', 'a.txt'), 'three\n');
+  git(person, '-c', 'filter.evil.clean=cat', 'commit', '-q', '-am', 'Третий');
+  git(person, 'branch', '-D', 'feature/refund');
+  expect(await same()).toBe(true);
+  expect(await syncClone(home, root, 'pay-api', repository, true)).toMatchObject({ ok: true, bases: ['main'] });
+
+  const before = git(clone, 'for-each-ref');
+  const replace = (...init: string[]) => {
+    rmSync(person, { recursive: true });
+    mkdirSync(person);
+    git(person, 'init', '-q', '-b', 'main', ...init);
+  };
+  // Another one, one with the old history merged in from the side, an empty one, one of another object format.
+  replace();
+  writeFileSync(join(person, 'other.txt'), 'x\n');
+  git(person, 'add', '.');
+  git(person, 'commit', '-q', '-m', 'Другой');
+  expect(await same()).toBe(false);
+  expect(await syncClone(home, root, 'pay-api', repository, true)).toEqual({ ok: false, reason: 'other' });
+  // A branch that names the old commit without having it proves nothing.
+  writeFileSync(join(person, '.git', 'refs', 'heads', 'named'), git(clone, 'rev-parse', 'refs/remotes/local/main'));
+  expect((await syncClone(home, root, 'pay-api', repository, true)).ok).toBe(false);
+  expect(await same()).toBe(false);
+  rmSync(join(person, '.git', 'refs', 'heads', 'named'));
+  git(person, '-c', 'protocol.file.allow=always', 'fetch', '-q', join(base, 'copy'), 'main');
+  git(person, 'merge', '-q', '--allow-unrelated-histories', '-m', 'Вобрать', 'FETCH_HEAD');
+  expect(await same()).toBe(false);
+  replace();
+  expect(await syncClone(home, root, 'pay-api', repository, true)).toEqual({ ok: false, reason: 'other' });
+  replace('--object-format=sha256');
+  git(person, 'commit', '-q', '--allow-empty', '-m', 'Другой');
+  expect(await syncClone(home, root, 'pay-api', repository, true)).toEqual({ ok: false, reason: 'other' });
+  expect(git(clone, 'for-each-ref')).toBe(before);
+  expect(await branchState(home, (await branchCopy(home, repository, branch))!, 'main')).toMatchObject({ changes: 0 });
+}, 30_000);

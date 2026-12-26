@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -8,7 +8,7 @@ import { localBranchHandlers } from './local-branches';
 import { localFolderHandlers } from './local-folders';
 
 const owner = 'a'.repeat(64);
-let base: string, home: string, db: Storage, code: string, remote: string, changes: number;
+let base: string, home: string, db: Storage, code: string, remote: string, changes: number, sealed: string[];
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t.invalid',
   GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t.invalid' };
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
@@ -30,20 +30,21 @@ beforeEach(async () => {
   git(base, 'init', '-q', '--bare', remote);
   git(api, 'remote', 'add', 'origin', 'file://' + remote);
   changes = 0;
+  sealed = [];
 });
 afterEach(() => { db.close(); rmSync(base, { recursive: true, force: true }); });
 
-async function setup(local = true) {
+async function setup(local = true, patience?: number) {
   const window = {} as never;
   const folders = localFolderHandlers({
     db, home, owner: generation => generation === 4 ? owner : undefined, window: () => window, user: base,
     dialog: () => ({ showOpenDialog: async () => ({ canceled: false, filePaths: [code] }) }) as never,
   });
-  const branches = localBranchHandlers({ db, home, folders, owner: generation => generation === 4 ? owner : undefined, local,
-    changed: () => { changes++; }, sensitive: text => text.includes('token') });
+  const branches = localBranchHandlers({ db, home, folders, owner: generation => generation === 4 ? owner : undefined, local, patience,
+    changed: () => { changes++; }, sensitive: text => text.includes('token'), sealed: repository => { sealed.push(repository); } });
   const { folders: [folder] } = await folders.handlers['repos.addFolder']({ generation: 4 });
   const node = folder!.nodes.find(item => item.name === 'api')!;
-  return { folders: folders.handlers, h: branches.handlers, session: branches.session, ref: { generation: 4, folder: folder!.id, node: node.id } };
+  return { core: folders, folders: folders.handlers, h: branches.handlers, session: branches.session, ref: { generation: 4, folder: folder!.id, node: node.id } };
 }
 
 it('makes a branch in Flow\'s own copy, edits and commits there, and pushes only the approved commit', async () => {
@@ -179,4 +180,178 @@ it('removes a branch asked twice at once only once, and keeps the clone for the 
   await Promise.all([h['repos.removeBranch']({ ...ref, branch: first }), h['repos.removeBranch']({ ...ref, branch: first })].map(item => item.catch(() => undefined)));
   expect((await h['repos.branches'](ref)).branches).toMatchObject([{ name: 'fix/two', state: 'ready' }]);
   expect(readdirSync(join(home, 'workspace', 'repos'))).toHaveLength(1);
+});
+
+const author = { name: 'Виктор', email: 'v@example.invalid' };
+/** A branch with a commit that was never sent, a card that waits to push it and the perimeter off. */
+async function working(patience?: number) {
+  const all = await setup(true, patience);
+  const { h, ref } = all;
+  const id = (await h['repos.createBranch']({ ...ref, name: 'fix/one', base: 'main' })).created!;
+  const branch = { ...ref, branch: id };
+  await h['repos.write']({ ...branch, path: 'new.txt', text: 'x\n', version: null });
+  const commit = (await h['repos.commit']({ ...branch, message: 'Новый', author })).committed!;
+  await h['repos.push'](branch);
+  expect((await h['repos.perimeter']({ ...ref, perimeter: false })).perimeter).toBe(false);
+  const [card] = h['inbox.pushes']({ generation: 4 });
+  const approve = () => h['inbox.decidePush']({ generation: 4, id: card!.id, version: card!.version, digest: card!.digest, decision: 'approve' });
+  return { ...all, id, branch, commit, approve, row: () => db.branches.find(ref.folder, 'api')! };
+}
+const copyOf = (id: string) => join(home, 'workspace', 'worktrees', id);
+const sent = () => { try { return git(remote, 'rev-parse', '-q', '--verify', 'refs/heads/fix/one').trim(); } catch { return undefined; } };
+
+it('gives a restored folder back with its branches and unsent commits, and its code to Codex only after a new consent', async () => {
+  const { h, ref, id, commit, approve, row } = await working();
+  const repository = row().id;
+  cpSync(code, join(base, 'restored'), { recursive: true });
+  rmSync(code, { recursive: true });
+  renameSync(join(base, 'restored'), code);
+  expect((await h['repos.confirmFolder']({ generation: 4, folder: ref.folder }))).toMatchObject({ confirmed: true, folders: [{ id: ref.folder, state: 'ready' }] });
+  expect(row()).toMatchObject({ id: repository, perimeter: true });
+  expect(sealed).toEqual([repository]);
+  expect(await h['repos.branches'](ref)).toMatchObject({ perimeter: true, branches: [{ id, name: 'fix/one', head: commit, ahead: 1, state: 'ready', pending: true }] });
+  expect(git(copyOf(id), 'rev-parse', 'HEAD').trim()).toBe(commit);
+  // The same repository: a new branch, the push that waited and a new consent work as before.
+  expect((await h['repos.createBranch']({ ...ref, name: 'fix/two', base: 'main' })).created).toBeDefined();
+  expect(await approve()).toEqual({ state: 'pushed' });
+  expect(sent()).toBe(commit);
+  expect((await h['repos.perimeter']({ ...ref, perimeter: false })).perimeter).toBe(false);
+});
+
+it('keeps the old branches apart from another repository at the same place', async () => {
+  const { h, ref, id, branch, commit, approve, row } = await working();
+  rmSync(code, { recursive: true });
+  const api = join(code, 'api');
+  mkdirSync(api, { recursive: true });
+  git(api, 'init', '-q', '-b', 'main');
+  writeFileSync(join(api, 'other.txt'), 'other\n');
+  git(api, 'add', '.');
+  git(api, 'commit', '-q', '-m', 'Другой');
+  // The very same remote: only the history tells the repositories apart.
+  git(api, 'remote', 'add', 'origin', 'file://' + remote);
+  // Not confirmed yet: closed as before.
+  await expect(h['repos.branches'](ref)).rejects.toThrow();
+  expect((await h['repos.confirmFolder']({ generation: 4, folder: ref.folder })).confirmed).toBe(true);
+  expect(row().perimeter).toBe(true);
+  expect(await approve()).toEqual({ state: 'stale' });
+  expect((await h['repos.push'](branch)).refused).toBe('other');
+  expect(sent()).toBeUndefined();
+  expect((await h['repos.createBranch']({ ...ref, name: 'fix/two', base: 'main' })).refused).toBe('other');
+  // The flag would open the old code, not that of the repository the person sees.
+  expect(await h['repos.perimeter']({ ...ref, perimeter: false })).toMatchObject({ refused: 'other', perimeter: true });
+  expect(await h['repos.branches'](ref)).toMatchObject({ bases: ['main'], branches: [{ id, head: commit, ahead: 1, state: 'ready' }] });
+  expect(git(copyOf(id), 'log', '--format=%s').trim().split('\n')).toEqual(['Новый', 'Начало']);
+  // Without the old branches the place is the new repository's.
+  await h['repos.removeBranch'](branch);
+  expect(readFileSync(join(api, 'other.txt'), 'utf8')).toBe('other\n');
+  const made = await h['repos.createBranch']({ ...ref, name: 'fix/two', base: 'main' });
+  expect((await h['repos.tree']({ ...ref, branch: made.created!, dir: '' })).entries).toEqual([{ name: 'other.txt', kind: 'file' }]);
+  expect((await h['repos.perimeter']({ ...ref, perimeter: false })).perimeter).toBe(false);
+});
+
+it('keeps the branches of a repository that is not in the confirmed folder until it is back', async () => {
+  const { folders, h, ref, id, branch, commit, approve, row } = await working();
+  renameSync(code, join(base, 'away'));
+  mkdirSync(code);
+  expect(await h['repos.confirmFolder']({ generation: 4, folder: ref.folder })).toMatchObject({ confirmed: true, folders: [{ repositories: 0 }] });
+  expect(row().perimeter).toBe(true);
+  for (const call of [() => h['repos.branches'](ref), () => h['repos.push'](branch), () => h['repos.createBranch']({ ...ref, name: 'fix/two', base: 'main' })])
+    await expect(call()).rejects.toThrow('Unknown repository');
+  expect(await approve()).toEqual({ state: 'stale' });
+  expect(sent()).toBeUndefined();
+  expect((await h['repos.removeFolder']({ generation: 4, folder: ref.folder })).refused).toBe('branches');
+  expect(git(copyOf(id), 'rev-parse', 'HEAD').trim()).toBe(commit);
+  // The repository is back in the folder: its branch is there with the commit.
+  renameSync(join(base, 'away', 'api'), join(code, 'api'));
+  await folders['repos.scanFolder']({ generation: 4, folder: ref.folder });
+  expect((await h['repos.branches'](ref)).branches).toMatchObject([{ id, head: commit, ahead: 1 }]);
+  await h['repos.removeBranch'](branch);
+  expect(readdirSync(join(home, 'workspace', 'repos'))).toEqual([]);
+});
+
+it('does not turn the perimeter off by a consent given before the folder was confirmed anew', async () => {
+  const { core, h, ref, row } = await working();
+  await h['repos.perimeter']({ ...ref, perimeter: true });
+  const folder = db.folders.get(ref.folder)!;
+  // The folder gets a new identity while the repository is still being looked at.
+  const { inspection } = core;
+  core.inspection = async work => { const read = await inspection(work); db.folders.confirm(folder, 'c'.repeat(64)); return read; };
+  await expect(h['repos.perimeter']({ ...ref, perimeter: false })).rejects.toThrow('Folder changed');
+  expect(row().perimeter).toBe(true);
+});
+
+/** Another repository in the place of the old one; the folder the person added stays the same. */
+function replaceApi() {
+  const api = join(code, 'api');
+  rmSync(api, { recursive: true });
+  mkdirSync(api);
+  git(api, 'init', '-q', '-b', 'main');
+  writeFileSync(join(api, 'other.txt'), 'other\n');
+  git(api, 'add', '.');
+  git(api, 'commit', '-q', '-m', 'Другой');
+}
+
+it.each([true, false])('does not carry the consent over to another repository put in the place inside the folder (noticed before: %s)', async noticed => {
+  const { h, ref, branch, row } = await working();
+  replaceApi();
+  if (noticed) expect(await h['repos.createBranch']({ ...ref, name: 'fix/two', base: 'main' })).toMatchObject({ refused: 'other', perimeter: true });
+  await h['repos.removeBranch'](branch);
+  expect(sealed).toEqual([row().id]);
+  expect(await h['repos.createBranch']({ ...ref, name: 'fix/two', base: 'main' })).toMatchObject({ perimeter: true, branches: [{ name: 'fix/two' }] });
+});
+
+it('keeps the consent when the last branch of the same repository is removed', async () => {
+  const { h, branch, row } = await working();
+  await h['repos.removeBranch'](branch);
+  expect(row().perimeter).toBe(false);
+  expect(sealed).toEqual([]);
+});
+
+it.each(['before', 'after'])('takes nothing from a folder put in the place of the picked one %s its repository is copied', async when => {
+  const { core, h, ref } = await setup();
+  await h['repos.perimeter']({ ...ref, perimeter: false });
+  const { inspection } = core;
+  const swap = () => { renameSync(code, join(base, 'away')); mkdirSync(join(code, 'api'), { recursive: true }); replaceApi(); };
+  core.inspection = async work => {
+    core.inspection = inspection;
+    if (when === 'before') swap();
+    const done = await inspection(work);
+    swap();
+    return done;
+  };
+  await expect(h['repos.createBranch']({ ...ref, name: 'fix/one', base: 'main' })).rejects.toThrow('Unknown repository');
+  expect(db.branches.inFolder(ref.folder)).toBe(0);
+  const clones = join(home, 'workspace', 'repos');
+  expect(existsSync(clones) ? readdirSync(clones) : []).toEqual([]);
+});
+
+it.each(['gone', 'elsewhere'])('asks for the consent anew when the clone of the old branches is %s', async clone => {
+  const { h, ref, id, row } = await working();
+  replaceApi();
+  if (clone === 'gone') rmSync(join(home, 'workspace', 'repos'), { recursive: true });
+  else db.setSettings('data', { ...db.getSettings('data'), workspace: 'workspace-alt' });
+  const made = await h['repos.createBranch']({ ...ref, name: 'fix/two', base: 'main' });
+  expect(made).toMatchObject({ perimeter: true, created: expect.any(String) });
+  expect(sealed).toEqual([row().id]);
+  if (clone === 'elsewhere') expect(existsSync(copyOf(id))).toBe(true);
+});
+
+it('keeps the consent when the last branch is removed twice at once, and closes it when it asks again over another repository', async () => {
+  const { h, ref, branch, row } = await working();
+  await Promise.all([h['repos.removeBranch'](branch), h['repos.removeBranch'](branch).catch(() => undefined)]);
+  expect(row().perimeter).toBe(false);
+  await h['repos.createBranch']({ ...ref, name: 'fix/two', base: 'main' });
+  replaceApi();
+  expect(await h['repos.perimeter']({ ...ref, perimeter: false })).toMatchObject({ refused: 'other', perimeter: true });
+  expect(sealed).toEqual([row().id]);
+});
+
+it('removes the last branch of a folder that is gone or does not answer, and says the code is closed', async () => {
+  const { core, h, ref, branch, row } = await working(200);
+  const { at } = core;
+  core.at = () => new Promise(() => {});
+  renameSync(code, join(base, 'away'));
+  expect(await h['repos.removeBranch'](branch)).toMatchObject({ perimeter: true, branches: [] });
+  expect([row().perimeter, db.branches.inFolder(ref.folder)]).toEqual([true, 0]);
+  core.at = at;
 });

@@ -25,7 +25,7 @@ type BranchRef = NodeRef & { branch: string };
 interface Options {
   db: Pick<Storage, 'branches' | 'getSettings' | 'folders'>;
   home: string;
-  folders: Pick<Folders, 'locate' | 'inspection' | 'at' | 'handlers'>;
+  folders: Pick<Folders, 'locate' | 'inspection' | 'at' | 'confirm' | 'handlers'>;
   owner: (generation: number) => string | undefined;
   /** Training and tests: a remote may be a folder of this computer. */
   local: boolean;
@@ -35,6 +35,8 @@ interface Options {
   sensitive: (text: string) => boolean;
   /** The perimeter of the repository was turned on: a turn of a session in its branch stops. */
   sealed?: (repository: string) => void;
+  /** How long a removal waits for the person's disk, in ms. */
+  patience?: number;
 }
 
 export function localBranchHandlers(options: Options) {
@@ -99,6 +101,12 @@ export function localBranchHandlers(options: Options) {
     });
   }
   const refused = (input: NodeRef, reason: BranchRefusal) => view(input, { refused: reason });
+  /** Another repository stands at the place, or it cannot be told: the consent was for the one before it. */
+  function seal(repository: string) {
+    if (db.branches.get(repository)?.perimeter !== false) return;
+    db.branches.setPerimeter(repository, true, 'system');
+    options.sealed?.(repository);
+  }
 
   async function create(input: NodeRef & { name: string; base: string }) {
     const repo = await located(input);
@@ -107,15 +115,23 @@ export function localBranchHandlers(options: Options) {
       const added = db.branches.addBranch(row.id, input.name, input.base);
       if ('refused' in added) return refused(input, added.refused);
       const home = await branchHome();
-      const made = await options.folders.inspection(() => syncClone(home, repo.root, repo.place, row.id, options.local))
-        .then(async (synced): Promise<{ ok: true } | { ok: false; reason: string }> =>
-          synced.ok ? createBranch(home, row.id, added.id, input.name, input.base) : synced)
+      // Branches without their clone (it is gone, or the working folder was changed): a new clone has nothing to tell the
+      // repository by, so the consent does not go over to it.
+      if (db.branches.branches(row.id).some(item => item.id !== added.id) && !await lstat(localClone(home, row.id)).catch(() => undefined)) seal(row.id);
+      // The folder may be put aside while this waits or copies: it is looked at again on both sides of the copy.
+      const made = await options.folders.inspection(async () => { await located(input); return syncClone(home, repo.root, repo.place, row.id, options.local); })
+        .then(async (synced): Promise<{ ok: true } | { ok: false; reason: string }> => {
+          if (!synced.ok) return synced;
+          await located(input);
+          return createBranch(home, row.id, added.id, input.name, input.base);
+        })
         .catch(() => ({ ok: false as const, reason: 'git' }));
       if (!made.ok) {
         db.branches.removeBranch(added.id);
         // The first branch did not come: the clone made for it goes too, nothing of the person's code stays behind.
         if (!db.branches.branches(row.id).length) await rm(localClone(home, row.id), { recursive: true, force: true });
-        return refused(input, made.reason === 'base' || made.reason === 'exists' ? made.reason : made.reason === 'missing' ? 'missing' : 'git');
+        if (made.reason === 'other') seal(row.id);
+        return refused(input, made.reason === 'base' || made.reason === 'exists' || made.reason === 'other' ? made.reason : made.reason === 'missing' ? 'missing' : 'git');
       }
       return view(input, { created: added.id });
     });
@@ -128,10 +144,28 @@ export function localBranchHandlers(options: Options) {
     if (!branch || !row || row.folder !== input.folder) throw new Error('Unknown branch');
     const home = await branchHome();
     return queued(row.id, async () => {
+      // The clone goes with its last branch, and with it the means to tell the repository the consent was given for.
+      const all = db.branches.branches(row.id);
+      if (all.length === 1 && all[0]!.id === branch.id && !await sameThere(home, row)) seal(row.id);
       await drop(home, row.id, branch);
       options.changed();
-      return view(input).catch(() => localBranchesResult.parse({ perimeter: row.perimeter, bases: [], branches: [], remote: null, author: null }));
+      return view(input).catch(() => localBranchesResult.parse({ perimeter: db.branches.get(row.id)?.perimeter ?? true, bases: [], branches: [], remote: null, author: null }));
     });
+  }
+  /**
+   * Whether the repository Flow's clone was made of is still at its place; a repository that is closed anyway is not
+   * read. A disk that does not answer in time counts as another repository: the removal does not wait for it.
+   */
+  async function sameThere(home: BranchHome, row: { id: string; folder: string; place: string }) {
+    if (db.branches.get(row.id)?.perimeter !== false) return true;
+    const read = async () => {
+      const place = await options.folders.at(row.folder, row.place);
+      const person = place && await options.folders.inspection(() => personBranches(home, place.root, place.place, options.local, row.id));
+      return !!person && person.ok && person.same;
+    };
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>(done => { timer = setTimeout(done, options.patience ?? 15_000, false); });
+    return Promise.race([read().catch(() => false), late]).finally(() => clearTimeout(timer));
   }
   async function drop(home: BranchHome, repository: string, branch: { id: string; name: string }) {
     // Read again inside the queue: a repeated removal finds the branch gone and leaves the clone to the others.
@@ -164,7 +198,12 @@ export function localBranchHandlers(options: Options) {
       if (db.branches.pending(branch.id)) return refused(input, 'pending');
       const state = await branchState(home, copy, branch.base);
       if (!state.head || state.ahead === 0 || state.head === branch.pushedCommit) return refused(input, 'nothing');
-      const person = await options.folders.inspection(() => personBranches(home, repo.root, repo.place, options.local));
+      const person = await options.folders.inspection(() => personBranches(home, repo.root, repo.place, options.local, row.id));
+      // Another repository at the same place: its remote is not where this branch goes.
+      if (person.ok && !person.same) {
+        seal(row.id);
+        return refused(input, 'other');
+      }
       if (!person.ok || !person.remote) return refused(input, 'remote');
       const outgoing = await branchOutgoing(home, copy, branch.base, state.head);
       db.branches.createPush(who, {
@@ -195,8 +234,9 @@ export function localBranchHandlers(options: Options) {
       if (!state || state.head !== card.push.commit) return stale(who, card);
       // The remote is read again from the person's repository: the card named it, and it may have changed since.
       const place = await options.folders.at(row.folder, row.place);
-      const person = place && await options.folders.inspection(() => personBranches(home, place.root, place.place, options.local));
-      const remote = person && person.ok ? person.remote : undefined;
+      const person = place && await options.folders.inspection(() => personBranches(home, place.root, place.place, options.local, row.id));
+      if (person && person.ok && !person.same) seal(row.id);
+      const remote = person && person.ok && person.same ? person.remote : undefined;
       if (!place || !remote || remote.shown !== card.push.remote) return stale(who, card);
       if (!db.branches.decidePush(who, card.id, card.version, card.digest, 'approve')) return { state: 'stale' };
       options.changed();
@@ -241,10 +281,26 @@ export function localBranchHandlers(options: Options) {
         if (input.branches) await removeAll(input.folder);
         return options.folders.handlers['repos.removeFolder']({ generation: input.generation, folder: input.folder });
       },
+      // S7-10: the folder is the person's again, with its branches; Codex loses their code until the person allows it anew.
+      'repos.confirmFolder': (input: Session & { folder: string }) =>
+        options.folders.confirm(input, repositories => { for (const id of repositories) options.sealed?.(id); }),
       'repos.branches': (input: NodeRef) => view(input),
       'repos.perimeter': async (input: NodeRef & { perimeter: boolean }) => {
         const repo = await located(input);
         const row = db.branches.ensure(repo.folder, repo.place);
+        // The flag opens the code of Flow's branches. They may be of the repository that stood here before: the person
+        // sees another one now, and their consent is not about the old code.
+        if (!input.perimeter && db.branches.branches(row.id).length) {
+          const home = await branchHome();
+          const person = await options.folders.inspection(() => personBranches(home, repo.root, repo.place, options.local, row.id));
+          if (!person.ok) return refused(input, 'git');
+          if (!person.same) {
+            seal(row.id);
+            return refused(input, 'other');
+          }
+        }
+        // The folder was confirmed anew meanwhile: that turned the flag on, and this consent was given before it.
+        if (!input.perimeter && db.folders.get(repo.folder)?.identity !== repo.identity) throw new Error('Folder changed');
         db.branches.setPerimeter(row.id, input.perimeter);
         if (input.perimeter) options.sealed?.(row.id);
         return view(input);
