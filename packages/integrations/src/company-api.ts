@@ -13,7 +13,7 @@ export interface ApiRequest {
 export interface ApiResponse { status: number; headers: Record<string, string | undefined>; body: unknown }
 export type ApiTransport = (request: ApiRequest) => Promise<ApiResponse>;
 
-/** What went wrong, in the terms of «Настройки → Подключения». */
+/** What went wrong, in terms a person can act on. */
 export type ApiFailureKind = 'credentials' | 'permissions' | 'address' | 'certificate' | 'unreachable' | 'unavailable' |
   'incompatible' | 'conflict' | 'unconfirmed';
 export class ApiFailure extends Error {

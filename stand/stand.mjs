@@ -932,7 +932,7 @@ async function up() {
   checkSecrets();
   reportEgress(counting);
   say(`Готово. relay: https://127.0.0.1:${ports.relay}, ядро команды: https://127.0.0.1:${ports.team}. ` +
-    'n8n доступен только внутри стенда. Код для устройства: pnpm stand enroll <имя>, адрес в настройках «Режим развёртывания»: ' +
+    'n8n доступен только внутри стенда. Код для устройства: pnpm stand enroll <имя>, адрес для window.flow.team.enroll: ' +
     `https://127.0.0.1:${ports.team}. Кэш Turborepo: https://127.0.0.1:${ports.cache}, сборка с ним: pnpm stand turbo run build. Остановка: pnpm stand down`);
 }
 

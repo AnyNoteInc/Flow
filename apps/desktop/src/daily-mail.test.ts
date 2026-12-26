@@ -237,7 +237,7 @@ it.each<Partial<ComputerUseStatus>>([
   status.mockResolvedValueOnce({ ...ready, ...state });
   await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Mail unavailable');
   expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('Computer Use'));
-  if (state.reason === 'server') expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('сервер MCP'));
+  if (state.reason === 'server') expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('«Расширения → Codex»'));
   if (state.reason === 'serverDisabled') expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('выключен'));
   expect(read).not.toHaveBeenCalled();
 });

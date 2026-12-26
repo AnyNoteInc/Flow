@@ -36,7 +36,7 @@ export async function enrollApiKey(vault: Vault, signal?: AbortSignal) {
     });
     if (!/^sk-[A-Za-z0-9_-]{16,}$/.test(key)) throw new Error('Формат ключа не распознан.');
     await vault.put('openai', key);
-    process.stdout.write('Ключ сохранён в хранилище ОС. В «Подключениях» выберите сохранённый ключ API.\n');
+    process.stdout.write('Ключ сохранён в хранилище ОС. Откройте «Расширения → Codex» и нажмите «Использовать сохранённый ключ API».\n');
   } finally {
     tty.pause();
     tty.setRawMode(wasRaw);

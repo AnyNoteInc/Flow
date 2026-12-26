@@ -35,8 +35,8 @@ function unavailable(state: ComputerUseStatus) {
   if (state.reason === 'serverDisabled')
     return 'Codex сообщает, что сервер MCP плагина Computer Use выключен. Почта не открывалась.';
   if (state.reason === 'server')
-    return 'Сервер Computer Use не предоставил инструменты Codex. Почта не открывалась. Проверьте сервер MCP в «Подключениях».';
-  return 'Для сводки нужен Computer Use на Mac. Проверьте подключение и разрешения в настройках.';
+    return 'Сервер Computer Use не предоставил инструменты Codex. Почта не открывалась. Проверьте Computer Use в «Расширения → Codex».';
+  return 'Для сводки нужен Computer Use на Mac. Проверьте плагин и разрешения в «Расширения → Codex».';
 }
 
 // A missed deadline is delivered once, with its original timestamp. Include the
