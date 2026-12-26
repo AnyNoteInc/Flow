@@ -131,7 +131,7 @@ export function localBranchHandlers(options: Options) {
         // The first branch did not come: the clone made for it goes too, nothing of the person's code stays behind.
         if (!db.branches.branches(row.id).length) await rm(localClone(home, row.id), { recursive: true, force: true });
         if (made.reason === 'other') seal(row.id);
-        return refused(input, made.reason === 'base' || made.reason === 'exists' || made.reason === 'other' ? made.reason : made.reason === 'missing' ? 'missing' : 'git');
+        return refused(input, (['base', 'exists', 'other', 'missing'] as const).find(reason => reason === made.reason) ?? 'git');
       }
       return view(input, { created: added.id });
     });
@@ -235,8 +235,8 @@ export function localBranchHandlers(options: Options) {
       // The remote is read again from the person's repository: the card named it, and it may have changed since.
       const place = await options.folders.at(row.folder, row.place);
       const person = place && await options.folders.inspection(() => personBranches(home, place.root, place.place, options.local, row.id));
-      if (person && person.ok && !person.same) seal(row.id);
-      const remote = person && person.ok && person.same ? person.remote : undefined;
+      if (person?.ok && !person.same) seal(row.id);
+      const remote = person?.ok && person.same ? person.remote : undefined;
       if (!place || !remote || remote.shown !== card.push.remote) return stale(who, card);
       if (!db.branches.decidePush(who, card.id, card.version, card.digest, 'approve')) return { state: 'stale' };
       options.changed();

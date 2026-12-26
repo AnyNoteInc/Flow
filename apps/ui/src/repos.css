@@ -20,7 +20,7 @@
 .repos-view { display: grid; align-content: start; gap: 12px; padding: 16px 20px 20px; }
 .repos-view > header { display: flex; align-items: center; gap: 12px; }
 .repos-view > header h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; font: var(--title-large); }
-.repos-view p { margin: 0; font: var(--body-medium); }
+.repos-view p, .repos-view output { margin: 0; font: var(--body-medium); }
 .repos-place code, .repos-facts code { font: 13px/20px var(--font-code); overflow-wrap: anywhere; }
 .repos-quiet { color: var(--secondary); }
 .repos-actions { display: flex; flex-wrap: wrap; gap: 8px; }

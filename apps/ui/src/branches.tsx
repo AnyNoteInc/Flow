@@ -173,7 +173,7 @@ export function OptionsTab({ branches, where }: { branches: Branches; where: str
         onChange={event => void change(event.target.checked)} />
       <span>Код не покидает периметр</span>
     </label>
-    {notice && <p role="status">{notice}</p>}
+    {notice && <output>{notice}</output>}
     <p>{data?.perimeter ?? true
       ? 'Код этого репозитория не передаётся в Codex: «Поток» показывает сведения о нём, а в ветках вы работаете сами.'
       : 'В сессии чата в ветке Codex читает и меняет файлы её рабочей копии и запускает команды без сети. Коммит и отправка остаются за вами.'}</p>

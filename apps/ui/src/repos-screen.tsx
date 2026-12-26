@@ -231,8 +231,9 @@ function Repositories({ generation, registry }: { generation: number; registry: 
 }
 
 /** What the person may do with a folder they added, whatever stands in its place now. */
-interface FolderCare { busy: boolean; scan: () => Promise<void>; confirm: () => void; remove: () => void; held: boolean; release: () => void; removeAll: () => void }
-function FolderActions({ busy, scan, remove, held, removeAll }: FolderCare) {
+interface FolderActionsProps { busy: boolean; scan: () => Promise<void>; remove: () => void; held: boolean; removeAll: () => void }
+interface FolderCare extends FolderActionsProps { confirm: () => void; release: () => void }
+function FolderActions({ busy, scan, remove, held, removeAll }: Readonly<FolderActionsProps>) {
   return <>
     <div className="repos-actions">
       <Button variant="tonal" disabled={busy} onClick={() => void scan()}><RefreshCw size={20} />Обновить</Button>
@@ -252,7 +253,7 @@ export function confirmedNotice(folder: LocalFolder | undefined) {
     ' Флаг «Код не покидает периметр» включён у всех её репозиториев: по этому пути может лежать уже другой репозиторий. Проверьте их и снимите флаг в «Параметрах», где он не нужен.'
 }
 
-export function MissingFolder({ folder, care }: { folder: LocalFolder; care: FolderCare }) {
+export function MissingFolder({ folder, care }: Readonly<{ folder: LocalFolder; care: FolderCare }>) {
   return <div className="repos-view">
     <header><h2>{folder.name}</h2><Chip>Папка не найдена</Chip></header>
     <p className="repos-place"><code>{folder.place}</code></p>
