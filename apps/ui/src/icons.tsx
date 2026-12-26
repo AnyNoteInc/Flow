@@ -11,8 +11,6 @@ import EyeSvg from '@material-symbols/svg-400/rounded/visibility.svg?raw'
 import EyeFillSvg from '@material-symbols/svg-400/rounded/visibility-fill.svg?raw'
 import GitBranchSvg from '@material-symbols/svg-400/rounded/fork_right.svg?raw'
 import GitBranchFillSvg from '@material-symbols/svg-400/rounded/fork_right-fill.svg?raw'
-import HouseSvg from '@material-symbols/svg-400/rounded/home.svg?raw'
-import HouseFillSvg from '@material-symbols/svg-400/rounded/home-fill.svg?raw'
 import InboxSvg from '@material-symbols/svg-400/rounded/inbox.svg?raw'
 import InboxFillSvg from '@material-symbols/svg-400/rounded/inbox-fill.svg?raw'
 import TuneSvg from '@material-symbols/svg-400/rounded/tune.svg?raw'
@@ -110,7 +108,6 @@ export const CalendarDays = symbol(CalendarDaysSvg, CalendarDaysFillSvg)
 export const Compass = symbol(CompassSvg, CompassFillSvg)
 export const Eye = symbol(EyeSvg, EyeFillSvg)
 export const GitBranch = symbol(GitBranchSvg, GitBranchFillSvg)
-export const House = symbol(HouseSvg, HouseFillSvg)
 export const Inbox = symbol(InboxSvg, InboxFillSvg)
 export const Logs = symbol(LogsSvg, LogsFillSvg)
 export const Tune = symbol(TuneSvg)

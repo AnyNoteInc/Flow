@@ -17,7 +17,7 @@ test('watch a Jira transition through chat and edit the same watch in the Materi
     const nav = name => page.getByRole('link', { name, exact: true }).click();
     const click = name => page.getByRole('button', { name, exact: true }).click();
     const ask = () => click('Следи за PAY-241 до Done');
-    await nav('Обзор');
+    await nav('Чат');
     await ask();
     await click('Отправить сообщение');
     await nav('Открыть наблюдение');
@@ -53,7 +53,7 @@ test('watch a Jira transition through chat and edit the same watch in the Materi
     await click('Начать наблюдение');
     await click('Снять');
     await page.getByText('Наблюдение снято.').waitFor();
-    await nav('Обзор');
+    await nav('Чат');
     await click('Новая сессия');
     await ask();
     await click('Отправить сообщение');
@@ -155,7 +155,7 @@ test('a draft on expiry needs a separate decision, and editing the deadline pres
     page.setDefaultTimeout(9000);
     const nav = name => page.getByRole('link', { name, exact: true }).click();
     const click = name => page.getByRole('button', { name, exact: true }).click();
-    await nav('Обзор');
+    await nav('Чат');
     await choose(page.getByLabel('Маршрут чата'), 'watch');
     await click('Подготовь напоминание по PAY-241');
     await click('Отправить сообщение');

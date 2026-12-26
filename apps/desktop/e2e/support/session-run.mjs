@@ -14,7 +14,7 @@ export const fixCard = page => until(page, async () => {
  * recorded chat starts the fix. Then the Overview opens it. Returns the list of sessions.
  */
 export async function runSession(page, home, runId, title = 'Исправление PAY-241') {
-  await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+  await page.getByRole('link', { name: 'Чат', exact: true }).click();
   await page.getByRole('button', { name: 'Проверка связи', exact: true }).click();
   await page.getByRole('button', { name: 'Отправить сообщение' }).click();
   await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 2);

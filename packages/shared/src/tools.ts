@@ -23,9 +23,12 @@ export const mcpEndpoint = z.strictObject({ port: z.int().min(1).max(65535), tok
 export type McpEndpoint = z.infer<typeof mcpEndpoint>;
 const binding = z.strictObject({ session: z.uuid(), threadId: z.uuid() });
 export const toolSubject = binding.extend({
-  profileSlot: z.uuid().optional(), externalContext: z.boolean().optional(), area: z.enum(['watch', 'mcp', 'browser']).optional(), account: key.optional(), role: toolRole, runId: z.uuid().optional(), workflowId: editableWorkflowId.optional(),
+  profileSlot: z.uuid().optional(), externalContext: z.boolean().optional(), area: z.enum(['watch', 'mcp', 'browser', 'personal']).optional(), account: key.optional(), role: toolRole, runId: z.uuid().optional(), workflowId: editableWorkflowId.optional(),
+  // S8-07: the saved session of an ordinary chat, set by the core. Its notes and decisions link back to it.
+  conversation: z.uuid().optional(),
   // A chat area belongs to a chat; the browser is also a process run's browser step (S7-09).
 }).refine(subject => !subject.area || (!!subject.account && (subject.role === 'chat' || (subject.area === 'browser' && !!subject.runId))))
+  .refine(subject => !subject.conversation || subject.area === 'personal')
   .refine(subject => subject.role === 'chat' ? !subject.runId && !subject.workflowId :
   subject.role === 'assistant' ? !subject.runId && !!subject.workflowId : !!subject.runId && !!subject.workflowId);
 export type ToolSubject = z.infer<typeof toolSubject>;

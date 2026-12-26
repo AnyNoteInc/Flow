@@ -26,7 +26,7 @@ test('reports simulated Computer Use changes without restarting or changing OS g
       assert.equal((await page.evaluate(() => window.flow.computerUse.status())).mcpReady, true);
       // An address of the earlier menu still opens, now with the chat.
       await page.evaluate(() => { location.hash = '#/browser'; });
-      await page.getByRole('heading', { name: 'Обзор', level: 1 }).waitFor();
+      await page.getByRole('heading', { name: 'Чат', level: 1 }).waitFor();
       await page.evaluate(() => { location.hash = '#/connections'; });
       await page.getByText(/Проверки Computer Use пройдены/).waitFor();
     } else {

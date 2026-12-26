@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
 import { Sidebar } from './navigation'
-import { findRoutes, inbox, resolveRoute, routes, sectionTabs } from './routes'
+import { findRoutes, groups, inbox, resolveRoute, routes, sectionTabs } from './routes'
 
 it('keeps every hash route inside the current document', () => {
   vi.stubGlobal('window', {})
@@ -26,7 +26,12 @@ it('opens links to the sections of the earlier menu, with their parameters', () 
   expect(resolveRoute('#/toString')).toBe(inbox)
 })
 
+it('starts the menu with the inbox and the chat', () => {
+  expect(groups[0]!.slice(0, 2).map(route => route.label)).toEqual(['Входящие', 'Чат'])
+})
+
 it('finds a section by its former name after the sections named so', () => {
+  expect(findRoutes('обзор').map(route => route.id)).toEqual(['overview'])
   expect(findRoutes('чат').map(route => route.id)).toEqual(['overview'])
   expect(findRoutes('агент').map(route => route.id)).toEqual(['extensions'])
   expect(findRoutes('РАСПИС').map(route => route.id)).toEqual(['processes/schedule'])

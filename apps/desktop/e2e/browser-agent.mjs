@@ -89,7 +89,7 @@ test('the agent reads and fills pages of allowed sites only, sends a form once a
     };
     const panel = page.getByRole('complementary', { name: 'Рабочая панель' });
     const openPanel = async () => {
-      await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+      await page.getByRole('link', { name: 'Чат', exact: true }).click();
       if (!await panel.isVisible()) await page.getByRole('button', { name: 'Рабочая панель' }).click();
       await panel.getByRole('tab', { name: 'Браузер' }).click();
     };

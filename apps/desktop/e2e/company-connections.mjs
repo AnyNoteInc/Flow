@@ -140,7 +140,7 @@ testProfiles('company connections are checked through the connectors process, on
       auth: { scheme: 'ntlm', user: 'COMPANY\\anna', password: '${secret:company.mail.password}' } } })).ok, true);
     await panel.getByRole('button', { name: 'Добавить подключение' }).click();
     await panel.getByRole('button', { name: 'Отмена' }).click();
-    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+    await page.getByRole('link', { name: 'Чат', exact: true }).click();
     await page.getByRole('link', { name: 'Настройки', exact: true }).click();
     await page.getByRole('button', { name: 'Подключения', exact: true }).click();
     const mail = panel.getByRole('article', { name: 'mail', exact: true });

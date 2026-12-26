@@ -74,7 +74,7 @@ export function BrowserApproval({ card, generation, onResult }: { card: BrowserC
     <header className="decision-source"><Chip>Встроенный браузер</Chip><span>{run ? 'Процесс «' + run.name + '»' : 'Агент в чате'}</span></header>
     {request.kind === 'signin' ? <>
       <h2>Войти на {review.site}?</h2>
-      <p>Процесс ждёт вашего входа. Откройте вкладку процесса в «Обзоре» → «Браузер», войдите и нажмите «Готово, продолжить» там или здесь.</p>
+      <p>Процесс ждёт вашего входа. Откройте вкладку процесса в «Чате» → «Браузер», войдите и нажмите «Готово, продолжить» там или здесь.</p>
       <p>Адрес · <code>{review.url}</code></p>
     </> : request.kind === 'site' ? <>
       <h2>Разрешить агенту сайт {review.site}?</h2>

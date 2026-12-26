@@ -20,7 +20,7 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
       page = await desktop.firstWindow();
       page.setDefaultTimeout(8000);
       await page.setViewportSize({ width: 1440, height: 900 });
-      await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+      await page.getByRole('link', { name: 'Чат', exact: true }).click();
       await page.getByRole('combobox', { name: 'Маршрут чата' }).waitFor();
     };
     const shot = async name => { if (shots) await page.screenshot({ path: join(shots, name + '.png'), scale: 'css' }); };

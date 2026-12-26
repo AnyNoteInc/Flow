@@ -82,6 +82,9 @@ export function defaultPolicy(name: InternalTool): ToolPolicy {
 function allowedFor(subject: Pick<ToolSubject, 'area' | 'runId' | 'role'>, name: InternalTool): ToolPolicy {
   // The read-only MCP conversation can only use its reviewed external catalog.
   if (subject.area === 'mcp') return 'deny';
+  // S8-07: the ordinary chat has every tool of the application. What cannot be undone stays a decision of the person,
+  // and a note is kept through memory_save, never proposed like a step of a run does.
+  if (subject.area === 'personal') return name === 'memory_propose' ? 'deny' : 'allow';
   // The built-in browser (S7-08): only a personal chat session with the browser switched on, not the design or watch
   // chats, and the agent of a run's browser step (S7-09).
   if (browserTool.safeParse(name).success) return subject.area === 'browser' &&

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
-import { internalTool, toolAlias, type GatewayFrame, type InternalTool, type ToolPolicy, type ToolSubject } from '@flow/shared';
+import { internalTool, toolAlias, toolSubject, type GatewayFrame, type InternalTool, type ToolPolicy, type ToolSubject } from '@flow/shared';
 import { defaultPolicy, effectivePolicy, ExternalReadError, toolAuthority, type ToolAudit, type ToolCatalog } from './authority.js';
 
 const endpoint = { port: 3030, token: 'a'.repeat(64) };
@@ -275,4 +275,19 @@ it('gives the browser tools only to a personal chat session with the browser swi
     }
     expect((await invoke(frame('browser_read', { tabId: randomUUID() }))).type).toBe(allowed ? 'output' : 'refused');
   }
+});
+
+// S8-07: one chat works with everything the application has; what cannot be undone still asks.
+it('gives the ordinary chat every internal tool, asks for decisions and binds only a chat to a saved session', () => {
+  const personal = { role: 'chat', area: 'personal' } as const;
+  for (const name of internalTool.options) {
+    const expected = name === 'memory_propose' ? 'deny' : defaultPolicy(name);
+    expect(effectivePolicy(personal, name, defaultPolicy(name)), name).toBe(expected);
+    expect(effectivePolicy(personal, name, 'deny'), name).toBe('deny');
+  }
+  expect(effectivePolicy(personal, 'workflow_publish', 'allow')).toBe('ask');
+  const subject = { ...chat(), area: 'personal' as const, conversation: randomUUID() };
+  expect(toolSubject.safeParse(subject).success).toBe(true);
+  expect(toolSubject.safeParse({ ...subject, area: 'watch' }).success).toBe(false);
+  expect(toolSubject.safeParse({ ...subject, role: 'analyst', runId: randomUUID(), workflowId: 'this' }).success).toBe(false);
 });

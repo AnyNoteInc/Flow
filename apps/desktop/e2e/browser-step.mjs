@@ -78,7 +78,7 @@ test('a browser step signs in, waits for the person across a restart and sends t
     assert.equal(before.browserRequest.request.form.fields.find(field => field.name === 'summary')?.value, typed);
     await parked(first);
     // The person sees the process's page in the Overview, next to the chat.
-    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+    await page.getByRole('link', { name: 'Чат', exact: true }).click();
     const panel = page.getByRole('complementary', { name: 'Рабочая панель' });
     if (!await panel.isVisible()) await page.getByRole('button', { name: 'Рабочая панель' }).click();
     await panel.getByRole('tab', { name: 'Браузер' }).click();
@@ -119,7 +119,7 @@ test('a browser step signs in, waits for the person across a restart and sends t
     await parked(third);
     const again = await card(third, 'signin');
     assert.notEqual(again.id, ask.id);
-    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+    await page.getByRole('link', { name: 'Чат', exact: true }).click();
     const view = page.getByRole('complementary', { name: 'Рабочая панель' });
     if (!await view.isVisible()) await page.getByRole('button', { name: 'Рабочая панель' }).click();
     await view.getByRole('tab', { name: 'Браузер' }).click();

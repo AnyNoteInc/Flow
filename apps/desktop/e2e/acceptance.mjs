@@ -61,7 +61,7 @@ async function prepareAccount(page, migrated) {
   await press('Codex и модели');
   await choose(page.getByRole('combobox', { name: 'Число слотов' }), '2');
   await until(page, async () => (await window.flow.engine.status()).slots === 2);
-  await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+  await page.getByRole('link', { name: 'Чат', exact: true }).click();
   async function ask(prompt, answer) {
     await press(prompt);
     await press('Отправить сообщение');

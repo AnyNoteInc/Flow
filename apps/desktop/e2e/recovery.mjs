@@ -65,7 +65,7 @@ test('UI prefers fresh notifications, scopes errors to the matching request and 
       assert.equal(await page.locator('.connection-notice').getAttribute('data-ready'), 'true');
       assert.equal(await page.locator('.computer-card [role=alert]').count(), 0);
     }
-    await go('Обзор');
+    await go('Чат');
     await page.getByText(/Не удалось открыть чат/).waitFor();
     await notify('chat.changed', { ...state.chat, busy: true });
     await page.getByRole('button', { name: 'Остановить' }).click();

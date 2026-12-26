@@ -12,12 +12,12 @@ stageFourProfiles('replay chat stays offline, preserves a thread across navigati
     desktop = await launchDesktop(home);
     const page = await desktop.firstWindow();
     page.setDefaultTimeout(8000);
-    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+    await page.getByRole('link', { name: 'Чат', exact: true }).click();
     await page.getByRole('button', { name: 'Проверка связи', exact: true }).click();
     await page.getByRole('button', { name: 'Отправить сообщение' }).click();
     await page.getByText('Связь с тестовым тредом установлена.').waitFor();
     await page.getByRole('link', { name: 'Входящие', exact: true }).click();
-    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
+    await page.getByRole('link', { name: 'Чат', exact: true }).click();
     await page.getByText('Связь с тестовым тредом установлена.').waitFor();
     await page.getByRole('textbox', { name: 'Сообщение', exact: true }).fill('Продолжить проверку');
     await page.keyboard.press('Enter');
