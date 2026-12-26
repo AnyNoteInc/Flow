@@ -2,10 +2,7 @@ import { visibleLog } from './log-access';
 import { activityService } from './activity';
 import { settingsTransfer } from './settings-transfer';
 import { externalTools, type ExternalTools } from './tool-access';
-import { serverPeer, trainingSecrets } from './server-peer';
-import { liveMcp } from './live-mcp';
-import { importedServers } from './imported-servers';
-import { serverTrust, type ServerTrust } from './server-trust';
+import { mcpServers, serverActive, type McpServers } from './mcp-servers';
 import { projectWorkspaces, type ProjectWorkspaces } from './project-workspaces';
 import { prepareWorkspace } from '@flow/engine';
 import { authorizeLocalRestore, maintenance } from './maintenance';
@@ -121,8 +118,7 @@ function startEnrollment(vault: Vault) {
 
 function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>, bindings: string) {
   let storage: Storage | undefined;
-  let servers: ServerTrust | undefined;
-  let imports: ReturnType<typeof liveMcp> | undefined;
+  let servers: McpServers | undefined;
   let teams: TeamPackages | undefined;
   let profiles: ProfileService | undefined;
   let bindingsForRoles: RoleBindings | undefined;
@@ -225,9 +221,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   function configReport() {
     const report = config.report();
     const owner = agent?.owner();
-    const registry = servers ?? imports;
-    if (!owner || !registry) return report;
-    const confirmed = new Set(registry.scan(owner).items.filter(item => item.status === 'approved').map(item => item.path));
+    if (!owner || !servers) return report;
+    const confirmed = new Set(servers.scan(owner).items.filter(serverActive).map(item => item.path));
     for (const team of teams?.collect(owner).teams ?? [])
       if (!team.damaged && team.state === 'approved') confirmed.add('packages/' + team.name);
     if (profiles) {
@@ -260,10 +255,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       report.errors.push({ path: 'state/codex', message: 'Не удалось обновить профиль Codex.' });
     }
     try { servers?.refresh(); } catch { logs.log('warn', 'mcp.refresh.failed', 'Не удалось обновить список серверов'); }
-    imports?.refresh();
     processes?.configChanged();
     publish('config.changed', report);
-    if (!replay) publish('mcp.changed', null);
     logs.log(report.errors.length ? 'warn' : 'info', 'config.changed', 'Файлы настроек изменились', {
       data: { loaded: report.loaded.length, pending: report.pending.length, errors: report.errors.length },
     });
@@ -297,13 +290,12 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     clearTimeout(barRefresh);
     bar.close();
     external?.close();
-    servers?.close();
-    imports?.cancel();
+    servers?.cancel();
     await updates?.close();
     await upkeep?.drain();
     await finalize([
       [() => config.close(), () => processes?.browserSteps?.close(), () => browserAgent?.close(), () => browser.close(), () => pendingBackup, () => company?.close(), () => queries?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
-      [() => projects?.close(), async () => { await imports?.drain(); await vault.drain(); }, () => gateway?.close()],
+      [() => projects?.close(), () => vault.drain(), () => gateway?.close()],
       [() => activity?.close()],
       [() => logs.log('info', 'core.stop', 'Сеанс завершён')],
       [() => logs.close()],
@@ -485,7 +477,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
       operations: () => ({ ...processes?.tools, ...browserAgent?.tools, ...programs?.tools }),
       isolated: () => !!gateway?.available() && !shutdown.exiting(),
-      external: subject => external?.operations(subject) ?? imports?.operations(subject) ?? [],
+      external: subject => external?.operations(subject) ?? [],
       audit(entry) {
         db.permissions.audit(entry);
         const { status, name, subject } = entry;
@@ -499,7 +491,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     if (app.isPackaged || process.env.FLOW_CODEX_MODE !== 'smoke') {
       gateway = await startMcp(home, logs, redactor, () => {
         try { agent?.gatewayLost(); } catch { logs.log('error', 'profile.failed', 'Не удалось отключить шлюз'); }
-      }, tools, replay);
+      }, tools, { loopback: isolated, session: (connection, session) => { servers?.renewed(connection, session); },
+        changed: connection => { void servers?.listed(connection).catch(() => logs.log('warn', 'mcp.refresh.failed', 'Не удалось обновить список инструментов')); } });
     }
     if (shutdown.exiting()) return;
     const found = await toolPath;
@@ -529,7 +522,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         }[event], { source: 'codex-host', data });
       } });
     agent = startAgent({ home, logs, publish, redactor, vault, config,
-      watchSession: () => { servers?.cancel(); imports?.cancel(); processes?.watchSession(); }, noteMessage: activity?.message,
+      watchSession: () => { servers?.cancel(); processes?.watchSession(); }, noteMessage: activity?.message,
       conversations: { history: db.chats, projects, repo: () => replay && db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
         ...(!replay && { kinds: ['personal', 'process', 'branch'] as const, facts: () => companyFacts(db) }),
         disconnect: () => processes?.closeSessionRuns(),
@@ -546,16 +539,6 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint, programs, application: db.access.application,
       removed: conversation => browserAgent?.forget(conversation),
       audit: action => db.trackProcessMemory(action, 'codex-runs') });
-    if (!isolated) imports = liveMcp({
-      home, db, redactor, vault, owner: agent.owner,
-      open: url => shell.openExternal(url),
-      online: () => !shutdown.exiting() && !!gateway?.available(),
-      changed() {
-        tools?.refresh();
-        publish('mcp.changed', null);
-        publish('config.changed', configReport());
-      },
-    });
     if (replay) teams = teamPackages(home, db, agent.owner, redactor, () => {
       servers?.refresh();
       processes?.profilesChanged();
@@ -564,19 +547,32 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       if (!processes) throw new Error('Workflows not ready');
       return processes.stageWorkflow(graph);
     });
-    if (replay) servers = serverTrust(home, db, agent.owner, redactor, () => {
-      tools?.refresh();
-      external?.refresh();
-      publish('mcp.changed', null);
-      publish('config.changed', configReport());
-    }, gateway?.endpoint ? serverPeer(gateway.upstream, redactor, trainingSecrets) : undefined, teams);
+    // S8-06: one registry of MCP servers for every build. A test profile keeps their keys in memory and gives programs its own folder.
+    servers = mcpServers({
+      home, db, redactor, teams, owner: agent.owner, upstream: gateway?.endpoint && gateway.upstream,
+      vault: isolated ? memoryVault(name => name.startsWith('live-mcp.'), redactor) : vault,
+      person: { home: isolated ? home : homedir(), env: process.env },
+      online: () => !shutdown.exiting() && !!gateway?.available(),
+      open: url => shell.openExternal(url),
+      async confirm({ message, detail, button }) {
+        if (!mainWindow || shutdown.exiting()) return false;
+        const { response } = await dialog.showMessageBox(mainWindow, { type: 'question', message, detail, buttons: ['Отмена', button], defaultId: 0, cancelId: 0 });
+        return response === 1 && !shutdown.exiting();
+      },
+      changed() {
+        tools?.refresh();
+        external?.refresh();
+        publish('mcp.changed', null);
+        publish('config.changed', configReport());
+      },
+    });
     if (teams) profiles = profileService(home, db, agent.owner, teams, redactor, () => {
       processes?.profilesChanged();
       tools?.refresh();
       publish('config.changed', configReport());
     });
-    if (profiles && servers) bindingsForRoles = roleBindings(home, db, profiles, servers, redactor);
-    if (servers) external = externalTools({
+    if (profiles) bindingsForRoles = roleBindings(home, db, profiles, servers, redactor);
+    external = externalTools({
       permits: bindingsForRoles?.permits,
       home, db, servers, owner: agent.owner, redactor,
       current: subject => !!agent?.activeSubject(subject) && !!gateway?.available() && !shutdown.exiting(),
@@ -778,7 +774,6 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     });
     updates.start();
     const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...branches.handlers, ...telegram.handlers, ...browser.handlers, ...browserAgent.handlers, ...programs.handlers,
-      ...(!replay && { 'mcp.imports': importedServers(home, agent.owner, redactor.containsSecret) }),
       'company.connections.check': (name: string) => checks.check(name, () => {
         const connection = db.companyConnections.get(name)?.connection;
         return connection?.kind === 'exchange' || connection?.kind === 'telegram' ? channels[connection.kind].check(connection) :
@@ -789,7 +784,6 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       'extensions.usage': async ({ generation }: { generation: number }) => {
         const user = agent?.owner(generation);
         if (!user) throw new Error('Extensions unavailable');
-        const registry = servers ?? imports;
         // The subscriptions of «Связь» are read through their own handler, with its owner check.
         const accounts = await (async () => manager.handlers['comms.accounts']?.({ generation }) ?? [])().catch(() => []);
         return extensionUsageOf({
@@ -799,14 +793,14 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
             .flatMap(({ row, details }) => [{ kind: row.kind, name: row.name, ready: row.status === 'builtin' || row.status === 'approved',
               skills: details?.kind === 'profile' ? details.skills : [], mcp: details?.kind === 'profile' ? details.mcp : [] }]) }),
           loadedSkills: () => loadedSkillNames(configReport().loaded),
-          servers: () => { try { return registry?.scan(user).items.map(item => item.server) ?? []; } catch { return []; } },
+          servers: () => { try { return servers?.scan(user).items ?? []; } catch { return []; } },
           chat: replay ? [] : ['personal'],
           serverless: replay ? [] : ['daily-mail'],
           connections: () => db.companyConnections.list().map(view => view.connection.name),
           comms: () => accounts,
           checks: checks.results,
         });
-      }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...imports?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+      }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
     // Monotonic timers stop while a laptop sleeps: check hourly and run once
     // per calendar day instead of after 24 hours of uptime.
     let upkeepDay = new Date().toDateString();

@@ -1,5 +1,5 @@
 import {
-  agentRoles, extensionUsage, usageRef, workflowKey, type AgentRole, type CommChannel, type ExtensionUsage, type ServerSnapshot, type ServiceCheck,
+  agentRoles, extensionUsage, usageRef, workflowKey, type AgentRole, type CommChannel, type ExtensionUsage, type ServerCard, type ServiceCheck,
   type UsageRef, type WorkflowDocument,
 } from '@flow/shared';
 import { graphReferences } from './publication';
@@ -17,7 +17,7 @@ export type UsageSources = {
   profiles?: (project?: string) => Declared[];
   /** Skill names loaded in Codex from `skills/` of FLOW_HOME. */
   loadedSkills: () => string[];
-  servers: () => Pick<ServerSnapshot, 'origin' | 'name' | 'roles' | 'projects' | 'workflows'>[];
+  servers: () => Pick<ServerCard, 'origin' | 'name' | 'roles' | 'projects' | 'workflows'>[];
   /** The chat routes that get a chat server with no project or workflow restriction (live only). */
   chat: readonly ('personal' | 'mcp')[];
   /** Processes whose runs never get external servers (the daily mail in the live build). */

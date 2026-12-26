@@ -447,9 +447,10 @@ it('lists and calls an approved external read through live MCP chat and a separa
   authority.refresh();
   await say('Попробуй ещё раз');
   expect(chatServer.outputs.at(-1)).toBe('refused');
+  // S8-06: what the person allows again works from the next message, in the same chat.
   allowed = true;
   await say('Повтори поиск');
-  expect(chatServer.outputs.at(-1)).toBe('refused');
+  expect(chatServer.outputs.at(-1)).toEqual({ title: 'example', role: 'chat' });
   await agent.handlers['chat.new']!();
   await say('Новый поиск');
   expect(leased().at(-1)!.outputs).toEqual([{ title: 'example', role: 'chat' }]);

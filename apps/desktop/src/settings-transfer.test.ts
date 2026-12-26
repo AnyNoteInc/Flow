@@ -45,7 +45,7 @@ it('writes stable portable values and named references with no session details, 
   seed();
   const redactor = createRedactor();
   redactor.protect('Не разглашать эту фразу');
-  const external = { policies: () => [{ origin: { kind: 'user' as const }, endpoint: 'stdio/flow-search', role: 'chat' as const, name: 'ext_docs__search', policy: 'deny' as const, domain: 'ask' as const }] };
+  const external = { policies: () => [{ origin: { kind: 'user' as const }, endpoint: 'stdio/docs', role: 'chat' as const, name: 'ext_docs__search', policy: 'deny' as const, domain: 'ask' as const }] };
   const save = settingsTransfer({ home, db, account, redactor, external }).handlers['settings.export']!;
   expect(requests['settings.export'].args.safeParse(['elsewhere'])).toEqual(expect.objectContaining({ success: false }));
   expect(await save()).toBe('flow.export.toml');

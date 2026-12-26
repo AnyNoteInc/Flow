@@ -4,17 +4,17 @@ import { upstreamClient, type ToolAuthority } from '@flow/mcp';
 import { gatewayDelivery, gatewayMessage, type McpEndpoint } from '@flow/shared';
 import type { Redactor, SessionLogger } from '@flow/logging';
 
-export async function startMcp(home: string, logs: SessionLogger, redactor: Redactor, lost: () => void, tools?: ToolAuthority,
-  // The recorded MCP servers of the training scenarios exist only in the test profile.
-  training = false) {
+export async function startMcp(home: string, logs: SessionLogger, redactor: Redactor, lost: () => void, tools: ToolAuthority,
+  // S8-06: the gateway holds the connections to the person's MCP servers; a test build reaches this computer only.
+  { loopback, ...news }: { loopback: boolean; session: (connection: string, session: string) => void; changed: (connection: string) => void }) {
   const worker = utilityProcess.fork(join(__dirname, 'mcp-gateway.cjs'), [], {
     serviceName: 'Flow MCP', cwd: home, stdio: 'ignore',
-    env: { FLOW_MCP_TRAINING: training ? '1' : '0', HOME: home, USERPROFILE: home, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+    env: { ...(loopback && { FLOW_MCP_LOOPBACK: '1' }), HOME: home, USERPROFILE: home, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
   });
   const upstream = upstreamClient(frame => {
-    if (!online || stopping || !tools) throw new Error('Unavailable');
+    if (!online || stopping) throw new Error('Unavailable');
     worker.postMessage(frame);
-  });
+  }, news);
   let stopping = false;
   let online = false;
   const source = 'mcp-gateway';
@@ -28,7 +28,7 @@ export async function startMcp(home: string, logs: SessionLogger, redactor: Reda
     worker.once('exit', () => {
       upstream.close();
       clearTimeout(timer);
-      tools?.clear();
+      tools.clear();
       if (!stopping && online) {
         logs.log('warn', 'gateway.exit', 'Шлюз MCP остановлен', { source });
         lost();
@@ -47,19 +47,14 @@ export async function startMcp(home: string, logs: SessionLogger, redactor: Reda
             if (!online || stopping) return;
             try { worker.postMessage({ correlation, answer: { type: 'refused', ticket: frame.ticket } }); } catch { /* Child exited. */ }
           };
-          if (tools) void tools.respond(frame).then(reply => {
+          void tools.respond(frame).then(reply => {
             if (online && !stopping) worker.postMessage(gatewayDelivery.parse({ correlation, answer: reply }));
           }).catch(refused);
-          else refused();
         }
         return;
       }
       if (result.data.type === 'denied') {
-        if (tools) {
-          try { tools.denied(); } catch { logs.log('error', 'gateway.audit', 'Не удалось записать отказ инструмента', { source }); }
-          return;
-        }
-        logs.log('warn', 'gateway.denied', 'Вызов инструмента отклонён', { source });
+        try { tools.denied(); } catch { logs.log('error', 'gateway.audit', 'Не удалось записать отказ инструмента', { source }); }
         return;
       }
       if (online) return;
@@ -72,14 +67,15 @@ export async function startMcp(home: string, logs: SessionLogger, redactor: Reda
   });
   if (!endpoint) logs.log('warn', 'gateway.offline', 'Шлюз MCP недоступен', { source });
   return {
-    endpoint, upstream: upstream.request, available: () => online && !stopping,
+    endpoint, upstream, available: () => online && !stopping,
     async close() {
       stopping = true;
       upstream.close();
-      tools?.clear();
+      tools.clear();
       if (!online) return;
       await new Promise<void>(resolve => {
-        const timer = setTimeout(() => { worker.kill(); resolve(); }, 2000);
+        // Programs of the servers get a moment to end by themselves.
+        const timer = setTimeout(() => { worker.kill(); resolve(); }, 4000);
         worker.once('exit', () => { clearTimeout(timer); resolve(); });
         try { worker.postMessage('close'); } catch { worker.kill(); }
       });

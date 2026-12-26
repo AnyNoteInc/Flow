@@ -10,12 +10,13 @@ import { summaryGraph } from '@flow/shared';
 import { createConfigService, threadSkills } from '@flow/config';
 import { profileService } from './profiles';
 import { teamPackages } from './team-packages';
-import { serverTrust } from './server-trust';
+import { mcpServers } from './mcp-servers';
 import { roleBindings } from './role-bindings';
 import { examples, localLocation } from './repositories';
 import { projectWorkspaces } from './project-workspaces';
 import { workflowTests } from './workflow-tests';
 import { workflowCatalog } from './workflow-catalog';
+import { memoryVault } from './secrets';
 import { summaryFixture, testedProfiles } from './summary';
 
 let db: Storage, home: string, profiles: ReturnType<typeof profileService>, binding: ReturnType<typeof roleBindings>;
@@ -27,7 +28,8 @@ beforeEach(async () => {
   db = await openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
   const teams = teamPackages(home, db, user, redactor, vi.fn(), vi.fn());
   profiles = profileService(home, db, user, teams, redactor, vi.fn());
-  const servers = serverTrust(home, db, user, redactor, vi.fn(), undefined, teams);
+  const servers = mcpServers({ home, db, redactor, teams, vault: memoryVault([], redactor), person: { home, env: {} }, owner: user, online: () => false,
+    confirm: () => Promise.resolve(false), open: () => Promise.resolve(), changed: vi.fn() });
   binding = roleBindings(home, db, profiles, servers, redactor);
 });
 afterEach(() => { db.close(); rmSync(home, { recursive: true, force: true }); });

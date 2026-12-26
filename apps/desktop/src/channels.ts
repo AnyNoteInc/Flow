@@ -210,10 +210,14 @@ export const requestChannels = [
   'repos.branches', 'repos.perimeter', 'repos.createBranch', 'repos.removeBranch', 'repos.tree', 'repos.read', 'repos.write', 'repos.commit', 'repos.push',
   'inbox.pushes', 'inbox.decidePush',
   'repos.ask',
-  'mcp.imports',
   'mcp.list',
-  'mcp.review',
+  'mcp.inspect',
+  'mcp.save',
+  'mcp.connect',
+  'mcp.disable',
+  'mcp.setKey',
   'mcp.authenticate',
+  'mcp.remove',
   'extensions.usage',
 ] as const;
 

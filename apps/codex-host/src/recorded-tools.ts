@@ -1,5 +1,4 @@
-import { isDeepStrictEqual } from 'node:util';
-import { callGateway, noteReceipt, records, type ToolTurn } from '@flow/mcp';
+import { callGateway, noteReceipt, type ToolTurn } from '@flow/mcp';
 import { watchRef, type McpCall, type ToolLease } from '@flow/shared';
 
 export type RecordedTurn = ToolTurn;
@@ -67,9 +66,9 @@ export async function playTools(lease: ToolLease, turn: RecordedTurn, calls: Mcp
     if (!active()) throw new Error('Expired tool context');
     if (call.name === 'browser_read' && Array.isArray(result.lines)) page = result.lines.filter(line => typeof line === 'string');
     if (call.name.startsWith('ext_')) {
-      const expected = call.name === 'ext_docs__search' && args.query === records.billing.id ? { items: [records.billing] } :
-        call.name === 'ext_docs__add_comment' && args.target === records.billing.id ? { target: records.billing.id, simulated: true } : null;
-      if (!expected || !isDeepStrictEqual(expected, result)) throw new Error('Unexpected training response');
+      // The recorded answer speaks of the record it asked for, so the server has to know that record.
+      const asked = args.query ?? args.target;
+      if (result.failed || typeof asked !== 'string' || !String(result.untrustedText).includes(asked)) throw new Error('Unexpected training response');
       continue;
     }
     if (!result.cardId && call.name === 'watch_list') {
