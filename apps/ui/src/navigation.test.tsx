@@ -26,6 +26,13 @@ it('opens links to the sections of the earlier menu, with their parameters', () 
   expect(resolveRoute('#/toString')).toBe(inbox)
 })
 
+it('leads the addresses of removed settings sections to their new places', () => {
+  const targets = { connectors: 'extensions/connections', connections: 'extensions/connections', repos: 'repos', packages: 'settings', deployment: 'settings',
+    permissions: 'settings', toString: 'settings' }
+  for (const [group, to] of Object.entries(targets)) expect(resolveRoute('#/settings?group=' + group).id).toBe(to)
+  expect(resolveRoute('#/settings').id).toBe('settings')
+})
+
 it('starts the menu with the inbox and the chat', () => {
   expect(groups[0]!.slice(0, 2).map(route => route.label)).toEqual(['Входящие', 'Чат'])
 })
@@ -33,6 +40,7 @@ it('starts the menu with the inbox and the chat', () => {
 it('finds a section by its former name after the sections named so', () => {
   expect(findRoutes('обзор').map(route => route.id)).toEqual(['overview'])
   expect(findRoutes('чат').map(route => route.id)).toEqual(['overview'])
+  expect(findRoutes('подключения').map(route => route.id)).toEqual(['extensions/connections'])
   expect(findRoutes('агент').map(route => route.id)).toEqual(['extensions'])
   expect(findRoutes('РАСПИС').map(route => route.id)).toEqual(['processes/schedule'])
 })
@@ -40,7 +48,7 @@ it('finds a section by its former name after the sections named so', () => {
 it('puts the four tabs of «Расширения» under the section, skills last', () => {
   const extensions = routes.find(route => route.id === 'extensions')!
   expect(sectionTabs.get(extensions)!.map(tab => [tab.route.id, tab.label])).toEqual([
-    ['extensions', 'Агенты'], ['extensions/connections', 'Подключения'], ['extensions/mcp', 'MCP-серверы'], ['extensions/skills', 'Скиллы']])
+    ['extensions', 'Агенты'], ['extensions/connections', 'Codex'], ['extensions/mcp', 'MCP-серверы'], ['extensions/skills', 'Скиллы']])
   expect(resolveRoute('#/extensions/skills?id=skill%2Fchecklist').parent).toBe(extensions)
   expect(findRoutes('скилл').map(route => route.id)).toEqual(['extensions/skills', 'extensions'])
 })

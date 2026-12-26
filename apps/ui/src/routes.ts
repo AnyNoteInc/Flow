@@ -19,7 +19,7 @@ const processes: Route = { id: 'processes', label: 'Процессы', icon: Spl
 const runs: Route = { id: 'processes/runs', label: 'Прогоны', icon: Activity, parent: processes, terms: 'очередь' }
 const schedule: Route = { id: 'processes/schedule', label: 'Расписание', icon: CalendarDays, parent: processes }
 const extensions: Route = { id: 'extensions', label: 'Расширения', icon: Puzzle, terms: 'агенты скиллы роли' }
-const connections: Route = { id: 'extensions/connections', label: 'Подключения', icon: Plug, parent: extensions, terms: 'вход codex computer use' }
+const connections: Route = { id: 'extensions/connections', label: 'Codex', icon: Plug, parent: extensions, terms: 'подключения вход chatgpt computer use' }
 const servers: Route = { id: 'extensions/mcp', label: 'MCP-серверы', icon: Puzzle, parent: extensions, terms: 'инструменты' }
 const skills: Route = { id: 'extensions/skills', label: 'Скиллы', icon: Sparkle, parent: extensions, terms: 'навыки skills' }
 export const settings: Route = { id: 'settings', label: 'Настройки', icon: Settings }
@@ -44,9 +44,13 @@ export const routes = [...groups.flat(), settings, runs, schedule, connections, 
 
 // Sections of the earlier menu: links to them live in saved notes and in people's memory.
 const moved: Record<string, Route> = { chat, browser: chat, schedule, agents: extensions, connections }
+// S8-05: settings sections that left the settings, and the routes their links lead to now.
+const movedSections: Record<string, string> = { connectors: connections.id, connections: connections.id, repos: 'repos' }
 
 export function resolveRoute(hash: string): Route {
-  const id = hash.split('?')[0]!.replace(/^#\//, '')
+  const [path = '', query] = hash.split('?')
+  const section = path === '#/settings' && new URLSearchParams(query).get('group')
+  const id = section && Object.hasOwn(movedSections, section) ? movedSections[section]! : path.replace(/^#\//, '')
   return routes.find(route => route.id === id) ?? (Object.hasOwn(moved, id) ? moved[id]! : inbox)
 }
 

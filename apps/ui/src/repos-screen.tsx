@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Button, Chip } from '@flow/design-system'
 import type { FolderRefusal, LocalFolder, LocalFolders, LocalNode, LocalRepository } from '@flow/shared'
 import { BranchesTab, FilesTab, OptionsTab, useBranches } from './branches'
@@ -15,10 +15,10 @@ function api() {
   return flow
 }
 
-// S7-10: «Репозитории». On the left the repositories Flow works in and the person's own folders as a tree; on the
-// right what the chosen one holds. The core keeps the paths: the screen only names folders by their ids.
+// S7-10: «Репозитории». On the left the person's own folders as a tree; on the right what the chosen one holds.
+// The core keeps the paths: the screen only names folders by their ids.
 
-type Selection = { kind: 'registry' } | { kind: 'node'; folder: string; node: string }
+type Selection = { folder: string; node: string } | undefined
 type Row = { id: string; folder: string; node?: LocalNode; level: number; label: string; branch: boolean; repository: boolean }
 const refusals: Record<FolderRefusal, string> = {
   system: 'Системную папку или диск целиком добавить нельзя. Выберите папку с репозиториями.',
@@ -59,23 +59,23 @@ export function rows(folders: LocalFolder[], open: Set<string>): Row[] {
   return result
 }
 
-/** What is chosen now. A folder that went missing, or whose chosen node did, is chosen as a whole: it can still be managed. */
-export function chosen(folders: LocalFolder[], selected: Selection): { row: string; folder?: LocalFolder; node?: LocalNode } {
-  const folder = selected.kind === 'node' ? folders.find(item => item.id === selected.folder) : undefined
-  if (selected.kind === 'registry' || !folder) return { row: 'registry' }
-  const node = folder.nodes.find(item => item.id === selected.node) ?? folder.nodes.find(item => item.parent === null)
+/** What is chosen now, the first folder at the start. A folder that went missing, or whose chosen node did, is chosen as a whole: it can still be managed. */
+export function chosen(folders: LocalFolder[], selected: Selection) {
+  const folder = folders.find(item => item.id === selected?.folder) ?? folders[0]
+  if (!folder) return undefined
+  const node = folder.nodes.find(item => item.id === selected?.node) ?? folder.nodes.find(item => item.parent === null)
   return { row: folder.id + ':' + (node?.id ?? 'root'), folder, node }
 }
 
-export function RepositoriesScreen({ registry }: { registry: ReactNode }) {
+export function RepositoriesScreen() {
   const generation = useOwnerGeneration()
   if (generation === undefined) return <p className="repos-signin">Чтобы увидеть репозитории, войдите в Codex.</p>
-  return <Repositories key={generation} generation={generation} registry={registry} />
+  return <Repositories key={generation} generation={generation} />
 }
 
-function Repositories({ generation, registry }: { generation: number; registry: ReactNode }) {
+function Repositories({ generation }: { generation: number }) {
   const [folders, setFolders] = useState<LocalFolders['folders']>()
-  const [selected, setSelected] = useState<Selection>({ kind: 'registry' })
+  const [selected, setSelected] = useState<Selection>()
   const [open, setOpen] = useState<Set<string>>(() => new Set())
   const [notice, setNotice] = useState<string>()
   const [busy, setBusy] = useState(false)
@@ -90,7 +90,7 @@ function Repositories({ generation, registry }: { generation: number; registry: 
     return () => { live = false }
   }, [generation])
   const shown = useMemo(() => rows(folders ?? [], open), [folders, open])
-  const { row: current, folder, node } = chosen(folders ?? [], selected)
+  const current = chosen(folders ?? [], selected)
 
   // The pressed button was disabled or went away with its view: once the result shows, the keyboard goes on from the
   // chosen row.
@@ -118,7 +118,7 @@ function Repositories({ generation, registry }: { generation: number; registry: 
     const root = added?.nodes.find(node => node.parent === null)
     if (added && root) {
       setOpen(previous => new Set([...previous, added.id + ':' + root.id]))
-      setSelected({ kind: 'node', folder: added.id, node: root.id })
+      setSelected({ folder: added.id, node: root.id })
       if (!added.repositories) setNotice('В папке не нашлось репозиториев Git.')
     }
   })
@@ -145,12 +145,10 @@ function Repositories({ generation, registry }: { generation: number; registry: 
       return
     }
     hold(undefined)
-    // The person may have chosen something else meanwhile.
-    setSelected(now => now.kind === 'node' && now.folder === folder ? { kind: 'registry' } : now)
   })
-  function choose(row: Row | 'registry') {
+  function choose(row: Row) {
     hold(undefined)
-    setSelected(row === 'registry' ? { kind: 'registry' } : { kind: 'node', folder: row.folder, node: row.node?.id ?? '' })
+    setSelected({ folder: row.folder, node: row.node?.id ?? '' })
   }
   function toggle(id: string, value?: boolean) {
     setOpen(previous => {
@@ -160,28 +158,35 @@ function Repositories({ generation, registry }: { generation: number; registry: 
     })
   }
   function keys(event: KeyboardEvent) {
-    const ids = ['registry', ...shown.map(row => row.id)]
-    const index = ids.indexOf(current)
-    const row = shown.find(item => item.id === current)
-    const focus = (id: string) => {
-      const next = shown.find(item => item.id === id)
-      choose(next ?? 'registry')
-      requestAnimationFrame(() => tree.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`)?.focus())
+    const index = shown.findIndex(item => item.id === current?.row)
+    const row = shown[index]
+    const focus = (next: Row | undefined) => {
+      if (!next) return
+      choose(next)
+      requestAnimationFrame(() => tree.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(next.id)}"]`)?.focus())
     }
-    if (event.key === 'ArrowDown' && index < ids.length - 1) focus(ids[index + 1]!)
-    else if (event.key === 'ArrowUp' && index > 0) focus(ids[index - 1]!)
-    else if (event.key === 'Home') focus(ids[0]!)
-    else if (event.key === 'End') focus(ids.at(-1)!)
+    if (event.key === 'ArrowDown') focus(shown[index + 1])
+    else if (event.key === 'ArrowUp') focus(shown[index - 1])
+    else if (event.key === 'Home') focus(shown[0])
+    else if (event.key === 'End') focus(shown.at(-1))
     else if (event.key === 'ArrowRight' && row?.branch) {
-      if (!open.has(row.id)) toggle(row.id, true); else if (ids[index + 1]) focus(ids[index + 1]!)
+      if (!open.has(row.id)) toggle(row.id, true); else focus(shown[index + 1])
     } else if (event.key === 'ArrowLeft' && row) {
       if (row.branch && open.has(row.id)) toggle(row.id, false)
-      else if (row.node?.parent) focus(row.folder + ':' + row.node.parent)
+      else if (row.node?.parent) focus(shown.find(item => item.id === row.folder + ':' + row.node!.parent))
     } else return
     event.preventDefault()
   }
 
-  const care = folder && { busy, scan: () => scan(folder.id), remove: () => void remove(folder.id), held: held === folder.id, release: () => hold(undefined), removeAll: () => void remove(folder.id, true) }
+  const message = notice && <p className="repos-notice" role="status">{notice}</p>
+  if (!folders) return message || <p className="repos-quiet">Читаем папки…</p>
+  if (!current) return <div className="repos-empty">
+    <p>Добавьте папку, где лежат ваши репозитории: «Поток» покажет их деревом.</p>
+    <Button variant="tonal" disabled={busy} onClick={add}><FolderOpen size={20} />Добавить папку</Button>
+    {message}
+  </div>
+  const { folder, node } = current
+  const care = { busy, scan: () => scan(folder.id), remove: () => void remove(folder.id), held: held === folder.id, release: () => hold(undefined), removeAll: () => void remove(folder.id, true) }
   return <div className="repos-layout">
     <nav className="repos-tree" aria-label="Репозитории и папки">
       <header>
@@ -189,12 +194,8 @@ function Repositories({ generation, registry }: { generation: number; registry: 
         <Button variant="icon" aria-label="Добавить папку" title="Добавить папку" disabled={busy} onClick={add}><FolderOpen size={20} /></Button>
       </header>
       <ul role="tree" aria-label="Репозитории и папки" ref={tree} onKeyDown={keys}>
-        <li role="treeitem" aria-level={1} aria-selected={current === 'registry'} tabIndex={current === 'registry' ? 0 : -1} data-row="registry"
-          onClick={() => choose('registry')}>
-          <span className="repos-row"><span className="repos-toggle" /><GitBranch size={20} /><span>Подключённые</span></span>
-        </li>
-        {shown.map(row => <li key={row.id} role="treeitem" aria-level={row.level} aria-selected={row.id === current}
-          aria-expanded={row.branch ? open.has(row.id) : undefined} tabIndex={row.id === current ? 0 : -1} data-row={row.id}
+        {shown.map(row => <li key={row.id} role="treeitem" aria-level={row.level} aria-selected={row.id === current.row}
+          aria-expanded={row.branch ? open.has(row.id) : undefined} tabIndex={row.id === current.row ? 0 : -1} data-row={row.id}
           data-kind={row.repository ? 'repository' : 'folder'} onClick={() => choose(row)}>
           <span className="repos-row" style={{ paddingInlineStart: (row.level - 1) * 16 }}>
             <span className="repos-toggle" onClick={event => { if (row.branch) { event.stopPropagation(); toggle(row.id) } }}>
@@ -205,14 +206,10 @@ function Repositories({ generation, registry }: { generation: number; registry: 
           </span>
         </li>)}
       </ul>
-      {folders && !folders.length && <div className="repos-empty">
-        <p>Добавьте папку, где лежат ваши репозитории: «Поток» покажет их деревом.</p>
-        <Button variant="tonal" disabled={busy} onClick={add}><FolderOpen size={20} />Добавить папку</Button>
-      </div>}
-      {notice && <p className="repos-notice" role="status">{notice}</p>}
+      {message}
     </nav>
     <section className="repos-detail" aria-label="Сведения">
-      {!folder || !care ? registry : !node ? <MissingFolder folder={folder} care={care} /> :
+      {!node ? <MissingFolder folder={folder} care={care} /> :
         node.kind === 'repository' ? <RepositoryView key={folder.id + node.id} generation={generation} folder={folder} node={node} care={care} /> :
           <FolderView folder={folder} node={node} care={care} />}
     </section>

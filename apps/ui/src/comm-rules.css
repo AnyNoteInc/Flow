@@ -13,7 +13,5 @@
 .comm-rules input[type=checkbox] { accent-color: var(--primary); flex-shrink: 0; width: 18px; height: 18px; }
 .comm-rules .flow-button { white-space: normal; height: auto; min-height: 40px; padding: 8px; }
 .comm-rules .comm-daily a { color: var(--accent-text); }
-.channel-settings .comm-rules { background: var(--fill); padding: 16px; border-radius: var(--radius-medium); }
-.channel-settings .comm-rules details > div { max-width: 440px; }
 .comm-later { padding: 10px 14px; border-radius: 16px; background: var(--fill); }
 .comm-later details footer { align-items: end; margin-top: 10px; }

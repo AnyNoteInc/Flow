@@ -13,7 +13,7 @@ const levels = {
 const groups = { session: 'Прошлые сеансы', run: 'Прогоны', thread: 'Треды Codex', process: 'Служебные процессы' }
 const emitters = {
   core: 'Ядро', engine: 'Движок', 'codex-host': 'Codex', n8n: 'n8n',
-  connectors: 'Подключения', 'mcp-gateway': 'Сервер MCP',
+  connectors: 'Источники событий', 'mcp-gateway': 'Сервер MCP',
 }
 
 function dateTime(ts: string) {

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@flow/design-system'
-import { internalTool, type ConfigReport, type FileArea, type FlowApi, type SettingsGroup } from '@flow/shared'
+import { internalTool, type ConfigReport, type FileArea, type FlowApi } from '@flow/shared'
 import { Download, FolderOpen } from './icons'
-import { directories } from './setting-groups'
+import { directories, type SettingsSection } from './setting-groups'
 
-export function FileSources({ group, api }: { group: SettingsGroup; api: FlowApi }) {
+export function FileSources({ group, api }: { group: SettingsSection; api: FlowApi }) {
   const [report, set] = useState<ConfigReport>()
   const [error, fail] = useState(false)
   useEffect(() => {
@@ -30,7 +30,7 @@ export function FileSources({ group, api }: { group: SettingsGroup; api: FlowApi
   </>
 }
 
-export function GroupActions({ group, api }: { group: SettingsGroup; api: FlowApi }) {
+export function GroupActions({ group, api }: { group: SettingsSection; api: FlowApi }) {
   const [path, saved] = useState('')
   const [error, fail] = useState(false)
   const [busy, pending] = useState(false)
@@ -43,15 +43,13 @@ export function GroupActions({ group, api }: { group: SettingsGroup; api: FlowAp
       else saved(await api.settings.exportGroup(group))
     } catch { fail(true) } finally { pending(false) }
   }
-  const exportable = group !== 'packages'
   const areas = directories[group] ?? []
-  if (!areas.length && !exportable) return null
   return <div className="settings-tools">
     <div className="preference-actions">
       {areas.map(area => <Button key={area} variant="text" disabled={busy} onClick={() => void run(area)}>
         <FolderOpen size={18} />Открыть в папке · {area}/</Button>)}
-      {exportable && <Button variant="text" disabled={busy} onClick={() => void run()}>
-        <Download size={18} />Экспорт группы</Button>}
+      <Button variant="text" disabled={busy} onClick={() => void run()}>
+        <Download size={18} />Экспорт группы</Button>
     </div>
     {path && <p role="status">Экспорт сохранён · <code>{path}</code>
       <Button variant="text" disabled={busy} onClick={() => void run('exports')}>Открыть папку экспорта</Button></p>}
@@ -59,14 +57,11 @@ export function GroupActions({ group, api }: { group: SettingsGroup; api: FlowAp
   </div>
 }
 
-export function GroupLinks({ group }: { group: SettingsGroup }) {
+export function GroupLinks({ group }: { group: SettingsSection }) {
   switch (group) {
     case 'codex': return <a href="#/processes">Перейти к процессам</a>
     case 'agents': return <a href="#/processes">Выбрать роль в схеме процесса</a>
-    case 'computerUse': return <><p>Для проверки доступно отдельное учебное окно. Рабочий стол исключён.</p>
-      <a href="#/extensions/connections">Проверить готовность и разрешения</a></>
-    case 'repos': return <><p>Учебные копии хранятся в профиле «Потока». Удалённые серверы Git не подключены.</p>
-      <a href="#/overview">Задать вопрос в чате</a></>
+    case 'computerUse': return <a href="#/extensions/connections">Проверить готовность и разрешения</a>
     case 'workflows': return <><p>Условия запуска и правила поступления во «Входящие» задаются в процессах. Изменения расписания требуют одобрения.</p>
       <div className="preference-actions"><a href="#/processes">Процессы и правила</a><a href="#/processes/schedule">Расписание</a>
         <a href="#/overview">Маршрут чата</a><a href="#/inbox">Входящие</a></div></>
@@ -74,8 +69,6 @@ export function GroupLinks({ group }: { group: SettingsGroup }) {
     case 'permissions': return <><p>Публикация процесса, работа в чужом приложении и отправка сообщений требуют вашего решения.</p>
       <a href="#/inbox">Перейти во «Входящие»</a></>
     case 'data': return <a href="#/logs">Открыть журналы</a>
-    case 'connectors': return <><p>Используются тестовые события Sentry, Jira и GitLab. Почта, Mattermost и Telegram запланированы на этап 4.</p>
-      <a href="#/extensions/connections">Открыть подключения</a></>
     case 'watches': return <a href="#/watches">Открыть наблюдения</a>
     default: return null
   }

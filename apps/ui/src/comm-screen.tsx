@@ -155,13 +155,12 @@ function ThreadLink({ row, current, open, live }: { row: CommRow; current?: stri
 }
 
 function Sources({ data }: { data: CommData }) {
-  return <aside className="comm-sources" aria-label="Условия разбора и подключения">
+  return <aside className="comm-sources" aria-label="Условия разбора и каналы">
     <MessageRules data={data}/>
     <section>
       <h3><MessagesSquare size={21}/>{data.live ? 'Каналы' : 'Учебные каналы'}</h3>
-      {data.accounts.filter(a => a.purpose === 'personal').map(account => <ChannelControl compact live={data.live}
+      {data.accounts.filter(a => a.purpose === 'personal').map(account => <ChannelControl live={data.live}
         key={account.connection} generation={data.generation!} account={account}/>)}
-      <a href="#/extensions/connections">Управлять подключениями</a>
     </section>
   </aside>
 }

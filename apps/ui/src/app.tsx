@@ -9,7 +9,6 @@ import { Inbox, useInbox } from './inbox'
 import { SectionTabs, Sidebar } from './navigation'
 import { inbox, inboxHistory, messages, resolveRoute, type Route } from './routes'
 import { sectionId } from './setting-groups'
-import { DeploymentBanner } from './deployment'
 
 const Chat = lazy(() => import('./chat').then(module => ({ default: module.Chat })))
 const Connections = lazy(() => import('./connections').then(module => ({ default: module.Connections })))
@@ -121,7 +120,6 @@ export function App() {
         account={account.account} shortcuts={preferences.values?.general.shortcuts} />
       <main ref={content}>
         <Notice refused={refused} />
-        <DeploymentBanner />
         <div className="page" key={(route.parent ?? route).id}>
           {!(route.id === 'processes' && workflow && !test) &&
             <h1>{(route.parent ?? route).label}</h1>}
@@ -162,18 +160,18 @@ export function App() {
             </Memory>
           </Suspense>}
           {route.id === 'repos' && <Suspense fallback={<p>Читаем репозитории…</p>}>
-            <RepositoriesScreen registry={<Settings {...preferences} key="repos" channels={decisions.conversations} account={account.account} initial="repos" />} />
+            <RepositoriesScreen />
           </Suspense>}
           {(route.id === 'settings' || route.id === 'extensions' || route.id === 'extensions/mcp') &&
             <Suspense fallback={<p>Загружаем настройки…</p>}>
-              <Settings {...preferences} key={route.id + (params.get('group') ?? '')} start={sectionId(params.get('group'))} channels={decisions.conversations} account={account.account} initial={standalone[route.id]} />
+              <Settings {...preferences} key={route.id + (params.get('group') ?? '')} start={sectionId(params.get('group'))} account={account.account} initial={standalone[route.id]} />
               {route.id === 'extensions' && <ConfigPanel />}
             </Suspense>}
           {route.id === 'extensions/skills' && <Suspense fallback={<p>Загружаем скиллы…</p>}>
             <SkillsTab account={account.account} />
           </Suspense>}
-          {route.id === 'extensions/connections' && <Suspense fallback={<p>Проверяем подключения…</p>}>
-            <Connections {...account} channels={decisions.conversations} />
+          {route.id === 'extensions/connections' && <Suspense fallback={<p>Проверяем Codex…</p>}>
+            <Connections {...account} />
           </Suspense>}
           </SectionBoundary>
         </div>

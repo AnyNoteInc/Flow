@@ -1,25 +1,22 @@
 import { useRef, useState } from 'react'
-import { Button, Card, Chip } from '@flow/design-system'
+import { Button } from '@flow/design-system'
 import type { ChannelFailure, CommAccount } from '@flow/shared'
-import { MessageRules } from './comm-rules'
 import { RefreshCw } from './icons'
-import { channelNames, type CommData } from './comm-data'
+import { channelNames } from './comm-data'
 import './comm-controls.css'
 
 const reasons: Record<ChannelFailure, string> = {
   address: 'По адресу подключения отвечает не эта система.', certificate: 'macOS не доверяет сертификату сервера.',
   credentials: 'Сервер не принял имя или пароль. Проверьте подключение.', permissions: 'Недостаточно прав на почтовый ящик.',
   unreachable: 'Сервер недоступен. «Поток» повторит попытку сам.', incompatible: 'Сервер ответил в неизвестном формате.',
-  signin: 'Войдите в Telegram: «Подключения компании» → «Вход и чаты».', account: 'В Telegram вошли под другой учётной записью. Подключите канал заново.',
+  signin: 'Telegram просит войти заново.', account: 'В Telegram вошли под другой учётной записью. Подключите канал заново.',
   keychain: 'Хранилище ключей macOS недоступно.',
 }
 const messenger: Partial<Record<ChannelFailure, string>> = {
-  credentials: 'Проверьте api_id и api_hash в «Подключениях компании».', unreachable: 'Telegram недоступен. «Поток» повторит попытку сам.',
+  credentials: 'Telegram не принял api_id и api_hash.', unreachable: 'Telegram недоступен. «Поток» повторит попытку сам.',
   incompatible: 'Telegram сейчас недоступен в этой сборке или ответил в неизвестном формате.',
 }
-export function ChannelControl({ account, generation, compact = false, live = false }: {
-  account: CommAccount; generation: number; compact?: boolean; live?: boolean
-}) {
+export function ChannelControl({ account, generation, live = false }: { account: CommAccount; generation: number; live?: boolean }) {
   const request = useRef(0)
   const [busy,wait] = useState(false)
   const [failed,fail] = useState(false)
@@ -44,7 +41,7 @@ export function ChannelControl({ account, generation, compact = false, live = fa
     } catch { if (request.current === ticket) fail(true) } finally { if (request.current === ticket) wait(false) }
   }
   const disabled = busy || state === 'syncing'
-  return <section className="comm-control" data-compact={compact} aria-label={name}>
+  return <section className="comm-control" aria-label={name}>
     <div className="comm-state"><strong>{name}</strong>
       <small data-ready={state==='ready'}>{status}</small></div>
     <div className="comm-meta">
@@ -59,9 +56,9 @@ export function ChannelControl({ account, generation, compact = false, live = fa
         {enabled && <RefreshCw size={18}/>}
         {busy ? 'Подождите…' : action}
       </Button>}
-      {!live && !compact && !enabled && personal && <Button variant="text" disabled={disabled} onClick={()=>apply('prepare')}>
+      {!live && !enabled && personal && <Button variant="text" disabled={disabled} onClick={()=>apply('prepare')}>
         Подключить без загрузки</Button>}
-      {!compact && enabled && <>
+      {enabled && <>
         {personal && <Button variant="text" disabled={disabled} onClick={() => apply('access')}>
           {allowReply ? 'Только чтение' : 'Разрешить ответы'}
         </Button>}
@@ -72,20 +69,4 @@ export function ChannelControl({ account, generation, compact = false, live = fa
         'Не удалось получить сообщения. Повторите попытку.'}</span>}
     </div>
   </section>
-}
-
-export function ChannelSettings({data}: {data?: CommData}) {
-  if (!data || data.generation === undefined) return null
-  return <Card className="channel-settings" aria-label="Каналы связи">
-    <header><h2>Каналы связи</h2>{!data.live && <Chip>Учебный режим</Chip>}</header>
-    <p>{data.live ? 'Включённый канал читают «Поток» и Codex: сообщение и последние реплики беседы уходят в Codex для разбора и черновика. ' +
-      'Старые сообщения не загружаются. Для каждого ответа нужно решение во «Входящих».' :
-      'Все сообщения вымышлены. Подключение открывает доступ к указанным беседам. Для каждого ответа нужно решение во «Входящих».'}</p>
-    {data.live && !data.failed && !data.accounts.length && <p>Почта и Telegram появятся здесь, когда вы сохраните подключение Exchange или Telegram в <a href="#/settings?group=connectors">«Подключениях компании»</a>.</p>}
-    {data.failed ? <Button onClick={data.reload}>Повторить загрузку</Button> :
-      <div>{data.accounts.map(account => <ChannelControl live={data.live} key={data.generation + account.connection}
-        account={account} generation={data.generation!}/>)}</div>}
-    <MessageRules data={data}/>
-    <a href="#/inbox/messages">Открыть сообщения</a>
-  </Card>
 }
