@@ -93,8 +93,12 @@ test('a human reviews exactly one local publication with a verified report and n
     await desktop.close();
     desktop = undefined;
     await open();
+    // The other request outlives the restart, although the account is known only a moment after the start.
+    const waiting = await page.evaluate(async id => (await window.flow.inbox.publications()).find(item => item.id === id)?.status, second.id);
+    assert.ok(waiting === undefined || waiting === 'pending', waiting);
     await processes();
     await page.getByRole('button', { name: 'Запустить версию 1' }).waitFor({ timeout: 75_000 });
+    assert.equal(await page.evaluate(async id => (await window.flow.inbox.publications()).find(item => item.id === id)?.status, second.id), 'pending');
     // S8-11: settings the process does not use leave it running, those of its own role ask for a new decision.
     const deny = role => page.evaluate(async role => {
       const { settings, workflows } = window.flow;
@@ -109,7 +113,7 @@ test('a human reviews exactly one local publication with a verified report and n
     await page.getByText('Права процесса изменились. Подтвердите его ещё раз.').waitFor();
     assert.equal(await page.getByRole('button', { name: 'На согласование' }).count(), 0);
     await click('Подтвердить ещё раз');
-    await card.getByText(/Настройки доступа, которыми пользуется процесс, изменились/).waitFor();
+    await page.getByText(/Настройки доступа, которыми пользуется процесс, изменились/).waitFor();
     await click('Опубликовать');
     await page.getByText(/Решение принято/).waitFor();
     await processes();

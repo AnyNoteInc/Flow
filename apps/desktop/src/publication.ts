@@ -117,10 +117,10 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
       return describe({ id: content.workflowId, action: content.action, version: content.version }, content.requester);
     } catch { return null; }
   }
-  // At startup the catalogue is scanned before the app-server returns its account.
-  // Keep the request private until the owner can be checked. Never defer decide().
+  // At startup the catalogue is scanned before the app-server returns its account, and the check of an agent depends on
+  // whose profile it was. Keep the request private until the owner can be checked. Never defer decide().
   function waitingForAccount({ content }: PublicationCard) {
-    return content.workflowId === dailyMailId && content.action === 'publish' && !owner?.();
+    return content.action === 'publish' && (content.workflowId === dailyMailId || content.agents.length > 0) && !!owner && !owner();
   }
   function refresh(id?: string) {
     for (const card of store.list(true)) {

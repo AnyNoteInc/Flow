@@ -181,6 +181,20 @@ it('approves the running version again while its draft is already another one', 
   await deploy.close();
 });
 
+it('keeps a request until the account is known after a start', () => {
+  const command = pending();
+  let owner = '';
+  // Without the account the profile of the agent, and with it the check, cannot be confirmed.
+  const starting = publicationService(catalog, { validate: fixtures.validate,
+    checked: input => owner ? db.graphs.tested(input.id, input.version) : null }, db, vi.fn(), undefined, () => owner || undefined);
+  starting.refresh();
+  expect(starting.list()).toEqual([]);
+  expect(db.publications.get(command.id).status).toBe('pending');
+  owner = 'a'.repeat(64);
+  expect(starting.list().map(card => [card.id, card.status])).toEqual([[command.id, 'pending']]);
+  expect(starting.decide(command).status).toBe('approved');
+});
+
 it('starts a process stopped at the start of the application once its settings fit again', async () => {
   service.decide(pending());
   const { api, create, queue } = setupEngine();
