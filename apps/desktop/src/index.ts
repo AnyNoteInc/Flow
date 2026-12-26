@@ -504,7 +504,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     const withScreen = createScreenLock();
     programs = computerAccess({ store: db.computer, owner: generation => agent?.owner(generation), own: ownBundleIds(), enabled: db.access.application,
       redact: redactor.text, withScreen, changed: () => publish('computer.reviews', null),
-      decided: (conversation, text, go) => agent?.decided(conversation, text, go),
+      decided: (...decision) => agent?.decided(...decision),
       log: (event, data) => logs.log('info', 'computer.' + event, {
         review: 'Агент ждёт решения о программе', approve: 'Человек разрешил работу в программе', look: 'Человек разрешил только смотреть', reject: 'Человек отказал',
         expire: 'Карточка истекла', refused: 'Агента не пустили в программу', acts: 'Агент работает в программе', looks: 'Агент смотрит программу',

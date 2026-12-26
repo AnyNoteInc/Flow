@@ -64,13 +64,15 @@ export function localRuntime(environmentId: string | null | undefined) {
 export function ownRuntime(server: Result<'mcpServerStatus/list'>['data'][number]) {
   return server.name === computerServerName && !server.pluginId && localRuntime(server.environmentId);
 }
+/** Whether Flow's own runtime works in the thread. Any other server that controls the computer ends it. */
 async function assertComputer(rpc: RpcClient, threadId: string, expected: boolean) {
-  let cursor: string | undefined;
+  let cursor: string | undefined, works = false;
   for (let page = 0; page < 10; page++) {
     // The list waits for the servers of the thread to start: the runtime needs longer than the gateway.
     const { data, nextCursor } = await rpc.call('mcpServerStatus/list', { threadId, ...(cursor && { cursor }) }, expected ? 45_000 : 8000);
     if (data.some(server => computerServer(server) && !(expected && ownRuntime(server)))) throw new CodexError('unauthorized');
-    if (!nextCursor) return;
+    works ||= data.some(server => ownRuntime(server) && server.runtimeStatus === 'connected' && !server.toolsError && 'js' in (server.tools ?? {}));
+    if (!nextCursor) return works;
     cursor = nextCursor;
   }
   throw new CodexError('unauthorized');
@@ -144,11 +146,11 @@ export async function openThread(rpc: RpcClient, cwd: string, kind: ThreadKind,
       throw new CodexError('failed');
     // S7-13, S8-08: only a thread whose profile asks for it has Computer Use, and only the runtime Flow started.
     // The servers Codex started for the thread show whether its settings held.
-    await assertComputer(rpc, threadId, !!desktop);
+    const computer = await assertComputer(rpc, threadId, !!desktop);
     // Ephemeral threads reject all metadata writes, including memoryMode/set.
     if (ephemeral) await ensureNoSummary(rpc, threadId);
     else await setThreadMemory(rpc, threadId, enabled);
-    return { threadId, instructionSources: result.instructionSources };
+    return { threadId, instructionSources: result.instructionSources, ...(desktop && { computer }) };
   } catch (error) {
     await rpc.call('thread/unsubscribe', { threadId }, 2500).catch(() => {});
     throw error;

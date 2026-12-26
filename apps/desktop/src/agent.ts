@@ -2,6 +2,7 @@ import { chatRoutes, type BranchChat, type ChatServices } from './conversations'
 import { noteReceipt, type ToolAuthority, type ToolTurn } from '@flow/mcp';
 import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply, ComputerMailTask } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -28,6 +29,10 @@ declare const QA_REPLAY: boolean;
 type Pending = (reply: HostMessage) => void;
 /** S8-07: an answer of the person's chat with its tools. The host ends it earlier when nothing happens for ten minutes. */
 const chatTime = 61 * 60_000;
+/** S8-08: how long an approved list keeps its program open for the answer that will carry it out. */
+const permitTime = 60 * 60_000;
+/** A message does not wait longer for the check of Computer Use: it goes without it. */
+const checkTime = 20_000;
 /** The text so far, as the window may show it: the last word may be half of a secret, and so may an unfinished key. */
 export function writtenSoFar(text: string, redact: (text: string) => string) {
   const key = text.lastIndexOf('-----BEGIN');
@@ -108,7 +113,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   let written: { text?: string; step?: ChatStep; screen?: boolean } = {};
   // S8-07: what the person decided since the agent's last answer, by session. Nothing of it outlives the application:
   // neither do the cards.
-  const notes = new Map<string, { texts: string[]; go: boolean }>();
+  const notes = new Map<string, { texts: string[]; go: boolean; apps: { app: string; until: number }[] }>();
   // The host request of the current chat turn: only its thread belongs to the open session.
   let chatTurn: string | undefined;
   let dispatchedQuestion: string | undefined;
@@ -255,6 +260,10 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     if (message.type === 'progress') {
       if (chatTurn === message.id && chat.busy) progress({ ...(message.text !== undefined && { text: message.text }),
         ...(message.step !== undefined && { step: message.step ?? undefined }) });
+      return;
+    }
+    if (message.type === 'computerLost') {
+      if (message.id === chatTurn) computer.lost();
       return;
     }
     if (message.type === 'usage') {
@@ -408,11 +417,12 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     publish('chat.changed', chat);
   }
   /** The person decided on a card of a conversation. An approval lets the agent go on, a refusal waits for the next message. */
-  function decided(conversation: string, text: string, go: boolean) {
+  function decided(conversation: string, text: string, go: boolean, app?: string) {
     if (closing || mode !== 'live') return;
     const kept = notes.get(conversation);
     if (!kept && notes.size >= 50) notes.delete(notes.keys().next().value!);
-    notes.set(conversation, { texts: [...kept?.texts ?? [], redactor.text(text, 16_000)].slice(-10), go: go || !!kept?.go });
+    notes.set(conversation, { texts: [...kept?.texts ?? [], redactor.text(text, 16_000)].slice(-10), go: go || !!kept?.go,
+      apps: [...kept?.apps ?? [], ...(app ? [{ app, until: Date.now() + permitTime }] : [])] });
     proceed();
   }
   function proceed() {
@@ -442,6 +452,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     try { if (!questionThread) routes.record(); }
     catch (error) { chat.busy = false; chat.messages = before; throw error; }
     if (kept) notes.delete(chat.session!);
+    // An approval opens its program to the answer that carries it out. If that answer cannot work there, it is spent.
+    const granted = (kept?.apps ?? []).filter(item => item.until > Date.now()).map(item => item.app);
     publish('chat.changed', chat);
     logs.log('info', 'turn.start', 'Сообщение передано Codex', { source: 'codex-host' });
     const started = generation, session = hostSession!, conversation = chat.session;
@@ -451,7 +463,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     const scope: Scope | undefined = personal ? { role: 'chat', area: 'personal', conversation } :
       chat.route?.kind === 'design' ? { role: 'chat' } : chat.route?.kind === 'watch' ? { role: 'chat', area: 'watch' } : undefined;
     const ask = (work: { code?: BranchChat['code']; computer?: DesktopBundle }) => {
-      if (work.computer && conversation) desk = programs?.begin(conversation, {
+      if (work.computer && conversation) desk = programs?.begin(conversation, granted, {
         waiting: screen => { if (chat.busy) progress({ screen }); },
         used: () => { if (chatTurn) outside(chatTurn); },
       });
@@ -465,7 +477,9 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       const found = await conversations?.branch?.(branch);
       if (!found || found.perimeter) throw new Error('Ветка недоступна.');
       return { code: found.code };
-    } : live && personal && programs ? async () => ({ computer: await computer.usable().catch(() => undefined) }) : undefined;
+    } : live && personal && programs ? async () => ({
+      computer: await Promise.race([computer.usable().catch(() => undefined), delay(checkTime, undefined, { ref: false })]),
+    }) : undefined;
     const action = questionThread ? invoke({ method: 'question', session, threadId: questionThread, text: input }) :
       !prepare ? ask({}) : (() => {
         const turn = leaving = { cancelled: false };

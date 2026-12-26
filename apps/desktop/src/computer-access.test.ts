@@ -30,7 +30,7 @@ function fixture() {
   const cards = () => access.handlers['inbox.computer']!({ generation: 1 }) as ComputerCard[];
   const answer = (card: ComputerCard, decision: ComputerChoice['decision']) =>
     access.handlers['inbox.decideComputer']!({ generation: 1, id: card.id, version: 1, digest: card.digest, decision });
-  const turn = () => access.begin(conversation, { used, waiting })!;
+  const turn = (...granted: string[]) => access.begin(conversation, granted, { used, waiting })!;
   const context = (change: Partial<ToolContext['subject']> = {}): ToolContext => ({ decision: 'allow', signal: never, check() {},
     subject: { account: owner, session: conversation, threadId: conversation, role: 'chat', area: 'personal', conversation, ...change } });
   const confirm = (args: Record<string, unknown>, ctx = context()) => access.tools.confirm_action!.run(access.tools.confirm_action!.parse(args), ctx);
@@ -188,8 +188,8 @@ describe('a list the person confirms (S8-08)', () => {
     expect(shown.computerRequest.request).toEqual({ kind: 'action', title: 'Удалить 2 письма', app: 'com.apple.mail', name: 'Mail',
       items: ['Счёт · Вера, пароль [скрыто]', 'Отчёт · Олег'] });
     expect(answer(shown, 'approve')).toEqual({ result: 'applied' });
-    expect(decided).toHaveBeenCalledExactlyOnceWith(conversation, expect.stringContaining('- Отчёт · Олег'), true);
-    const next = turn();
+    expect(decided).toHaveBeenCalledExactlyOnceWith(conversation, expect.stringContaining('- Отчёт · Олег'), true, 'com.apple.mail');
+    const next = turn('com.apple.mail');
     await expect(next.ask({ ...mail, call: 'press_key' }, never)).resolves.toBe(true);
     next.end();
     const later = turn();
@@ -197,6 +197,23 @@ describe('a list the person confirms (S8-08)', () => {
     await card(cards);
     later.end();
     await expect(again).resolves.toBe(false);
+  });
+  it('gives an approval to no other answer than the one that received the decision', async () => {
+    const { confirm, cards, answer, turn } = fixture();
+    db.computer.met('com.apple.mail', 'Mail');
+    await confirm(list);
+    answer(await card(cards), 'approve');
+    const other = turn();
+    const asked = other.ask({ ...mail, call: 'press_key' }, never);
+    await card(cards);
+    other.end();
+    await expect(asked).resolves.toBe(false);
+  });
+  it('refuses once when every place for a card is taken, and leaves the others to the person', async () => {
+    const { confirm, cards, turn } = fixture();
+    for (let index = 0; index < 40; index++) await confirm({ title: 'Удалить письмо ' + index, items: ['Письмо'] });
+    await expect(turn().ask(mail, never)).resolves.toBe(false);
+    expect(cards()).toHaveLength(40);
   });
   it('tells the conversation about a refusal without letting the agent go on', async () => {
     const { confirm, cards, answer, decided } = fixture();

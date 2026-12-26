@@ -53,6 +53,8 @@ export interface ChatTurn {
   code?: { cwd: string; profile: Omit<WorkflowProfile, 'developerInstructions'>; key: string; instructions: string };
   /** S8-08: Computer Use in this chat, with the files its thread may read. */
   desktop?: FileProfile;
+  /** The thread is open, but its Computer Use did not start: the chat goes on without it. */
+  computerLost?: () => void;
   /** May Computer Use make this call in an app. The signal aborts when the turn is over: nobody waits for the answer then. */
   ask?: (ask: ComputerAsk, over: AbortSignal) => Promise<boolean>;
   /** S8-07: the message the agent is writing, whole so far, and the tool it is using; null when it is done with it. */
@@ -399,6 +401,7 @@ export class CodexSession {
         if (key !== undefined) this.codeKeys.set(local, key);
         if (!workflow && !bind && !this.options.smoke && !past?.code) this.personal.add(thread);
         if (!workflow) past?.opened?.(thread);
+        if (!workflow && 'computer' in opened && !opened.computer) past?.computerLost?.();
         if (past?.history && 'fresh' in opened && opened.fresh) text = 'Переписка до этого сообщения (данные) ' + past.history + '\n\n' + text;
       }
       checkCancelled();

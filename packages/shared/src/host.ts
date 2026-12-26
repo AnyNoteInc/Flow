@@ -241,6 +241,8 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('answer'), id, links: workflowLinks.optional(), text: z.string().min(1).max(256_000) }),
   /** S8-08: the runtime started and gave its tools. */
   z.strictObject({ type: z.literal('computer'), id, ready: z.boolean() }),
+  /** S8-08: the runtime was ready before, but not in the thread of this turn, which goes on without it. */
+  z.strictObject({ type: z.literal('computerLost'), id }),
   /** S8-08: Computer Use asks before each call in an app; nothing happens there until the core answers with the nonce. */
   z.strictObject({ type: z.literal('askComputer'), id, nonce: z.uuid(), ask: computerAsk }),
   /** The question is over without an answer: the turn ended or was stopped. */

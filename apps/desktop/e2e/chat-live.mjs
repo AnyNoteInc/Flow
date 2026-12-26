@@ -60,7 +60,7 @@ test('the agent sorts the mail with Computer Use: it enters a program and delete
     await log().getByText('Ваше решение').waitFor();
     await log().getByRole('heading', { name: 'Готово' }).waitFor();
     assert.equal(await log().getByRole('table').getByRole('row').count(), 3);
-    await log().locator('.markdown img').waitFor();
+    await log().getByRole('img', { name: 'Блок-схема' }).first().waitFor();
     assert.deepEqual((await codex()).filter(row => row.asked).at(-1), { asked: 'press_key', allowed: true });
     assert.equal(await log().getByRole('article', { name: 'Подтверждение действия' }).count(), 0);
 

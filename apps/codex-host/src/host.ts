@@ -721,7 +721,7 @@ export function createHost(options: HostOptions) {
     return { resume: request.resume, history: request.history, choice: request.choice, code: branchCode(request.code),
       opened: (thread: string) => send({ type: 'thread', id, thread }), usage: (context: ContextUsage) => send({ type: 'usage', id, context }),
       ...(progress && { progress: progress.push }),
-      ...(computer && { desktop: chatFiles(computer, options.cwd), ask: (ask: ComputerAsk, over: AbortSignal) => askComputer(id, ask, over) }) };
+      ...(computer && { desktop: chatFiles(computer, options.cwd), computerLost: () => send({ type: 'computerLost', id }), ask: (ask: ComputerAsk, over: AbortSignal) => askComputer(id, ask, over) }) };
   }
   async function toolTurn(id: string, request: Extract<HostRequest, { method: 'send' }>, progress: ReturnType<typeof progressOf>) {
     const local = request.threadId;
