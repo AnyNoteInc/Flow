@@ -105,7 +105,7 @@ it('returns only typed failure categories for authorized external reads and drop
   const name = toolAlias('docs', 'search');
   const audit: ToolAudit[] = [];
   let granted = true;
-  let failure: Error = Object.assign(new ExternalReadError('quota'), { message: 'private-data' });
+  let failure: Error = Object.assign(new ExternalReadError('offline'), { message: 'private-data' });
   const authority = toolAuthority({ isolated: () => true, current: () => true, sensitive: () => false,
     operations: () => ({}), policy: () => 'deny', audit: event => audit.push(event), external: () => [{
       description: { name, description: 'Search', inputSchema: { type: 'object' } },
@@ -116,10 +116,10 @@ it('returns only typed failure categories for authorized external reads and drop
   const invoke = (ticket: string) => authority.respond({ ticket, session, threadId: lease.threadId,
     grantToken: lease.grantToken, call: { name, arguments: {} } });
   const first = randomUUID();
-  expect(await invoke(first)).toStrictEqual({ type: 'refused', ticket: first, reason: 'quota' });
+  expect(await invoke(first)).toStrictEqual({ type: 'refused', ticket: first, reason: 'offline' });
   expect(audit.at(-1)?.status).toBe('failed');
   for (failure of [
-    Object.assign(new Error('private-data'), { reason: 'quota' }),
+    Object.assign(new Error('private-data'), { reason: 'offline' }),
     Object.assign(new ExternalReadError('authorization'), { reason: 'private-data' }),
   ]) {
     const ticket = randomUUID();
@@ -131,12 +131,12 @@ it('returns only typed failure categories for authorized external reads and drop
   granted = false;
   expect(await pending).toStrictEqual({ type: 'refused', ticket: last });
   expect(audit.at(-1)?.status).toBe('cancelled');
-  expect(JSON.stringify(audit)).not.toMatch(/quota|authorization|reason|private-data/);
+  expect(JSON.stringify(audit)).not.toMatch(/offline|authorization|reason|private-data/);
 });
 
 it('keeps internal failures opaque even when they use an external error type', async () => {
   const { invoke, frame, tools } = setup();
-  tools.workflow_get!.run = () => { throw new ExternalReadError('notIndexed'); };
+  tools.workflow_get!.run = () => { throw new ExternalReadError('timeout'); };
   const call = frame('workflow_get');
   expect(await invoke(call)).toStrictEqual({ type: 'refused', ticket: call.ticket });
 });
@@ -198,14 +198,36 @@ it.each([undefined, 'mcp'] as const)('does not add or restore a remote capabilit
   expect(await turn({ ...chat(), area })).toEqual([name]);
 });
 
+it('gives the ordinary chat a server switched on during its session and hides nothing behind a broken tool', async () => {
+  const good = toolAlias('docs', 'search');
+  let enabled = false;
+  const operation = (name: string, inputSchema: object) => ({ description: { name, description: 'Search', inputSchema: inputSchema as { type: 'object' } },
+    parse: () => ({}), run: () => ({}), policy: () => enabled ? 'allow' as const : 'deny' as const });
+  const catalog = toolAuthority({ current: () => true, sensitive: text => text.includes('private-data'), isolated: () => true,
+    operations: () => ({}), policy: () => 'deny', audit: vi.fn(), external: () => [
+      operation(toolAlias('docs', 'no_schema'), { type: 'array' }), operation(toolAlias('docs', 'secret'), { type: 'object', title: 'private-data' }),
+      operation('ext_docs__Bad', { type: 'object' }), operation(good, { type: 'object' }), operation(good, { type: 'object' }),
+      { ...operation(toolAlias('docs', 'throws'), { type: 'object' }), policy() { throw new Error('No policy'); } }] });
+  const subject = { ...chat(), area: 'personal' as const };
+  async function turn() {
+    const { lease, release } = catalog.issue(endpoint, subject, { stable: true });
+    const result = await catalog.respond({ session, threadId: subject.threadId, grantToken: lease.grantToken, ticket: randomUUID() });
+    release();
+    return result.type === 'list' && result.tools.map(tool => tool.name);
+  }
+  expect(await turn()).toEqual([]);
+  enabled = true;
+  expect(await turn()).toEqual([good]);
+});
+
 it('fits two tools per approved source and counts only permitted operations against the limit', async () => {
   const { externalLimit, gatewayAnswer } = await import('@flow/shared');
   const catalog = toolAuthority({ current: () => true, sensitive: () => false, isolated: () => true,
     operations: () => ({}), policy: () => 'deny', audit: vi.fn(), external: () =>
-      Array.from({ length: 129 }, (_, index) => ({
+      Array.from({ length: externalLimit + 1 }, (_, index) => ({
         description: { name: toolAlias('docs' + Math.floor(index / 2), index % 2 ? 'add_comment' : 'search'),
           description: 'Test', inputSchema: { type: 'object' } },
-        parse: () => ({}), run: () => ({}), policy: () => index === 128 ? 'deny' : 'allow',
+        parse: () => ({}), run: () => ({}), policy: () => index === externalLimit ? 'deny' : 'allow',
       })) });
   const { lease } = catalog.issue(endpoint, chat());
   const result = await catalog.respond({ session, threadId: lease.threadId, grantToken: lease.grantToken, ticket: randomUUID() });

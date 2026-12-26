@@ -444,12 +444,6 @@ importers:
 
   apps/mcp-gateway:
     dependencies:
-      '@flow/logging':
-        specifier: workspace:*
-        version: link:../../packages/logging
-      '@flow/mcp':
-        specifier: workspace:*
-        version: link:../../packages/mcp
       '@flow/shared':
         specifier: workspace:*
         version: link:../../packages/shared

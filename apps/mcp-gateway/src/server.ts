@@ -11,11 +11,14 @@ import {
 
 const limit = 64 * 1024;
 const host = '127.0.0.1';
+const servers = '«Расширения» → «MCP-серверы»';
 const readErrors: Record<ExternalReadFailure, string> = {
-  authorization: 'Сервис отклонил авторизацию. Проверьте данные для входа в сервис.',
+  authorization: 'Сервер не принял ключ или вход. Обновите их: ' + servers + '.',
   credentialStore: 'Не удалось получить ключ из хранилища ОС. Проверьте системный запрос доступа для «Потока» и повторите чтение.',
-  quota: 'Квота запросов к сервису исчерпана.',
-  notIndexed: 'Макет ещё не проиндексирован. Синхронизируйте файл через плагин Figma MCP.',
+  offline: 'Сервер не отвечает. Проверьте его: ' + servers + '.',
+  timeout: 'Сервер не ответил вовремя. Повторите запрос или сузьте его.',
+  tooLarge: 'Ответ сервера слишком большой. Уточните запрос.',
+  withheld: 'В ответе сервера есть ключи или пароли, поэтому «Поток» его не передал.',
 };
 
 export async function startGateway(denied: () => void, forward?: (frame: GatewayFrame) => Promise<GatewayAnswer>) {
@@ -89,8 +92,7 @@ export async function startGateway(denied: () => void, forward?: (frame: Gateway
           ...(reply.image ? [{ type: 'image' as const, data: reply.image.data, mimeType: reply.image.mimeType }] : [])],
         structuredContent: reply.data,
       };
-      if (reply?.type === 'refused' && reply.reason && externalToolName.safeParse(params.name).success &&
-          (reply.reason !== 'notIndexed' || params.name.startsWith('ext_figma__'))) return {
+      if (reply?.type === 'refused' && reply.reason && externalToolName.safeParse(params.name).success) return {
         isError: true, content: [{ type: 'text', text: readErrors[reply.reason] }],
       };
       if (!reply) denied();

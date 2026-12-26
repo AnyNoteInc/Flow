@@ -137,7 +137,7 @@ export function toolAuthority(options: Options) {
   const now = options.now ?? Date.now;
   const grants = new Map<string, Grant>();
   // A lease lasts one turn. The maximum externally visible catalog belongs
-  // to the conversation and may only lose capabilities between turns.
+  // to the conversation and may only lose capabilities between turns, except in the ordinary chat.
   const conversations = new Map<string, Grant['external']>();
   const keys = new Map<string, string>();
   const lifetime = options.lifetime ?? 205_000;
@@ -170,19 +170,19 @@ export function toolAuthority(options: Options) {
   function bind(subject: ToolSubject) {
     const map = new Map<string, BoundTool>();
     if (!options.external || !subject.account || subject.area === 'watch' || subject.area === 'browser') return map;
-    try {
-      if (!options.isolated?.()) return map;
-      for (const operation of options.external(subject)) {
-        const descriptor = externalDescription.parse(operation.description);
+    let operations: ExternalOperation[] = [];
+    try { if (options.isolated?.()) operations = options.external(subject); } catch { /* No servers, but every other tool. */ }
+    for (const operation of operations) {
+      if (map.size >= externalLimit) break;
+      // S8-06: one tool that cannot be offered never hides the others.
+      try {
+        const description = structuredClone(externalDescription.parse(operation.description));
         const access = operation.policy();
-        if (access === 'allow' || (access === 'ask' && operation.ask)) {
-          if (map.size >= externalLimit || map.has(descriptor.name) || !safe(descriptor, options.sensitive)) throw new Error('Bad catalog');
-          const { run, ask, parse, policy } = operation;
-          const description = structuredClone(descriptor);
-          map.set(description.name, { operation: { run, ask, parse, policy, description }, controller: new AbortController(), access });
-        }
-      }
-    } catch { map.clear(); }
+        if (access === 'deny' || (access === 'ask' && !operation.ask) || map.has(description.name) || !safe(description, options.sensitive)) continue;
+        const { run, ask, parse, policy } = operation;
+        map.set(description.name, { operation: { run, ask, parse, policy, description }, controller: new AbortController(), access });
+      } catch { /* The next one. */ }
+    }
     return map;
   }
   function issue(endpoint: McpEndpoint, raw: ToolSubject, { stable, completed, verified, outside, lifetime: own = lifetime }: IssueOptions = {}) {
@@ -198,9 +198,11 @@ export function toolAuthority(options: Options) {
       if (keys.size >= 128) keys.delete(keys.keys().next().value!);
       keys.set(identity, key);
     }
-    const catalog = chat ? conversations.get(identity) : undefined;
-    const external = catalog ?? (chat && conversations.size >= 128 ? new Map<string, BoundTool>() : bind(subject));
-    if (chat && !catalog && conversations.size < 128) conversations.set(identity, external);
+    // S8-06: the ordinary chat reads its servers anew every turn, so that a server switched on during a session is in the next one.
+    const kept = chat && subject.area !== 'personal';
+    const catalog = kept ? conversations.get(identity) : undefined;
+    const external = catalog ?? (kept && conversations.size >= 128 ? new Map<string, BoundTool>() : bind(subject));
+    if (kept && !catalog && conversations.size < 128) conversations.set(identity, external);
     const grant: Grant = { subject, verified, issued: now(), externalRead: subject.externalContext, external, tickets: new Set(), controller: new AbortController(), completed, outside, lifetime: own };
     grants.set(key, grant);
     const lease = toolLease.parse({ endpoint, grantToken: key, session: subject.session, threadId: subject.threadId });
