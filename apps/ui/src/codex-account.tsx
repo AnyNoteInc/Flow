@@ -30,7 +30,7 @@ export function CodexAccount({ account, failed, working, run }: AccountControl) 
             <span>{replay ? 'Пример диалога' : account.mode === 'smoke' ? 'Разовый сеанс' : 'Отдельный профиль «Потока»'}</span>
             <p>{replay ? 'Чат использует тестовые записи. Сообщения остаются на этом компьютере.' :
               account.mode === 'smoke' ? 'После закрытия проверочного сеанса потребуется войти снова.' :
-              'Ваши личные настройки Codex не меняются. Доступны текстовые запросы без файлов и снимков.'}</p>
+              'Ваши личные настройки Codex не меняются.'}</p>
             {account.memoryAccess === 'ready' && <a href="#/memory">Настройки памяти</a>}
           </div>}
           <div className="account-actions">
@@ -49,7 +49,7 @@ export function CodexAccount({ account, failed, working, run }: AccountControl) 
           </div>
           {!connected && !pending && account?.mode === 'live' && account.online && <details>
             <summary>Как сохранить ключ API</summary>
-            <p>Закройте приложение и запустите <code>pnpm --filter @flow/desktop run set-api-key</code> в терминале проекта с тем же FLOW_HOME. Ввод ключа скрыт. После сохранения откройте «Поток» снова.</p>
+            <p>Закройте «Поток» и выполните в программе «Терминал» <code>/Applications/Поток.app/Contents/MacOS/Поток --store-api-key</code>. Ввод ключа скрыт. Затем снова откройте «Поток».</p>
           </details>}
           {account?.loginError && !connected && <p role="alert">{account.loginError === 'credentials'
             ? 'Вход подтверждён, но система не сохранила его. Проверьте доступ к хранилищу ключей и повторите вход.'

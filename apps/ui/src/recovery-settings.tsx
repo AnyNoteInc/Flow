@@ -34,10 +34,11 @@ function Copies({ api, generation, disabled }: { api: FlowApi; generation: numbe
       if (!result.confirmed) lock(false)
     } catch { fail(true); lock(false) }
   }
+  if (!data?.available && !error) return null
   return <div className="preference-note recovery-settings">
     <strong>Восстановление при закрытии</strong>
-    {data && <p>Храним последние {data.daily} ежедневных копий. Ручные копии и снимки перед изменениями хранятся отдельно.</p>}
-    {data?.available ? <>
+    {data && <>
+      <p>Храним последние {data.daily} ежедневных копий. Ручные копии и снимки перед изменениями хранятся отдельно.</p>
       <p>Показываем только проверенные копии профиля. Права, доверие, настройки памяти, подключения, наблюдения, правила и расписания сохранятся. Изменившиеся проекты потребуют проверки.</p>
       {selected ? <>
         <label>Копия настроек
@@ -48,7 +49,7 @@ function Copies({ api, generation, disabled }: { api: FlowApi; generation: numbe
         <small>{selected.path}</small>
         <Button disabled={busy || disabled} onClick={() => void restore()}>Восстановить из копии</Button>
       </> : <p>Нет проверенных копий. Создайте первую кнопкой выше.</p>}
-    </> : data && <p>Восстановление доступно в отдельном временном учебном профиле.</p>}
+    </>}
     {error && <p role="alert">Не удалось подтвердить копию. Проверьте целостность файла и профиль.</p>}
     {message && <p role="status">{message}</p>}
   </div>

@@ -86,6 +86,6 @@ function Rules({ generation }: { generation: number }) {
 
 export function MemorySettings() {
   const generation = useOwnerGeneration()
-  return generation === undefined ? <p>Правила памяти процессов доступны после входа в учебный профиль.</p> :
+  return generation === undefined ? <p>Войдите в Codex, чтобы настроить память процессов.</p> :
     <Rules key={generation} generation={generation} />
 }

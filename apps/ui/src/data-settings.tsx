@@ -71,43 +71,45 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
     } catch { fail(true) }
     finally { set(false) }
   }
-  const locked = busy || pending || !system?.simulated
+  const locked = busy || pending
   return <>
-    <label className="preference-row"><span>Рабочая папка прогонов<small>Для новых рабочих копий в папке «Потока».</small></span>
-      <Select disabled={locked} aria-label="Рабочая папка прогонов" value={value.workspace}
-        onChange={next => void change('data', { workspace: next === 'workspace-alt' ? 'workspace-alt' : 'workspace' })}>
-        <Option value="workspace">workspace/</Option><Option value="workspace-alt">workspace-alt/</Option>
-      </Select>
-    </label>
-    <label className="preference-row"><span>Хранение истории прогонов<small>Скрываем завершённые прогоны, удаляем сводки шагов и проверенные снимки. Решения, события и статистика сохраняются.</small></span>
-      <Select disabled={locked} aria-label="Хранение истории прогонов" value={value.runRetentionDays}
-        onChange={next => void change('data', { runRetentionDays: Number(next) })}>
-        {numbers([1, 7, 14, 30, 60, 90, 180, 365], value.runRetentionDays ?? 30, ' дн.')}
-      </Select>
-    </label>
-    <h3>Перенос настроек</h3>
-    <div className="preference-row">
-      <span>flow.export.toml<small>Снимок в папке «Потока». Включает настройки, проекты, права и ссылки на подключения. Пароли, доверие, тексты заметок и история остаются на этом устройстве.</small></span>
-      <Button variant="tonal" disabled={locked} onClick={() => void run('export')}>Экспорт всех настроек</Button>
-    </div>
-    <ImportSettings api={api} disabled={locked} refresh={() => { tell(''); refresh(count => count + 1) }} />
+    {/* The core refuses these four outside the training profile. */}
+    {system?.simulated && <>
+      <label className="preference-row"><span>Рабочая папка прогонов<small>Для новых рабочих копий в папке «Потока».</small></span>
+        <Select disabled={locked} aria-label="Рабочая папка прогонов" value={value.workspace}
+          onChange={next => void change('data', { workspace: next === 'workspace-alt' ? 'workspace-alt' : 'workspace' })}>
+          <Option value="workspace">workspace/</Option><Option value="workspace-alt">workspace-alt/</Option>
+        </Select>
+      </label>
+      <label className="preference-row"><span>Хранение истории прогонов<small>Скрываем завершённые прогоны, удаляем сводки шагов и проверенные снимки. Решения, события и статистика сохраняются.</small></span>
+        <Select disabled={locked} aria-label="Хранение истории прогонов" value={value.runRetentionDays}
+          onChange={next => void change('data', { runRetentionDays: Number(next) })}>
+          {numbers([1, 7, 14, 30, 60, 90, 180, 365], value.runRetentionDays ?? 30, ' дн.')}
+        </Select>
+      </label>
+      <h3>Перенос настроек</h3>
+      <div className="preference-row">
+        <span>flow.export.toml<small>Снимок в папке «Потока». Включает настройки, проекты, права и ссылки на подключения. Пароли, доверие, тексты заметок и история остаются на этом устройстве.</small></span>
+        <Button variant="tonal" disabled={locked} onClick={() => void run('export')}>Экспорт всех настроек</Button>
+      </div>
+      <ImportSettings api={api} disabled={locked} refresh={() => { tell(''); refresh(count => count + 1) }} />
+      <p className="preference-caption">Для переноса одной группы используйте отдельный экспорт ниже.</p>
+    </>}
     <h3>Резервное копирование</h3>
     <div className="preference-row">
       <span>Настройки flow.db<small>{!info?.lastBackup ? 'Копии сохраняются в backups/.' :
         'Последняя копия · ' + new Date(info.lastBackup).toLocaleString('ru-RU') + ' · Всего ' + info.backups}</small></span>
-      <Button disabled={busy || pending} variant="tonal" onClick={() => void run('backup')}><Database size={17} />Создать копию</Button>
+      <Button disabled={locked} variant="tonal" onClick={() => void run('backup')}><Database size={17} />Создать копию</Button>
     </div>
-    <RecoverySettings key={attempt} api={api} disabled={busy || pending} />
-    <div className="preference-note">
+    <RecoverySettings key={attempt} api={api} disabled={locked} />
+    {info?.resetAvailable && <div className="preference-note">
       <strong>Сброс временного состояния</strong>
-      <p>{info?.resetAvailable ? 'После подтверждения проверим копию настроек и закроем приложение. Удалятся прогоны, чаты, переписка, квитанции, учебная почта, память Codex, кандидаты и статистика использования. Учебный Telegram потребуется подключить заново. Заметки Markdown, настройки, файлы процессов и журналы сохранятся.' :
-        'Сброс доступен только в отдельном временном тестовом профиле.'}</p>
-      <Button className="reset-state" disabled={!info?.resetAvailable || busy || pending} variant="text"
+      <p>После подтверждения проверим копию настроек и закроем приложение. Удалятся прогоны, чаты, переписка, квитанции, учебная почта, память Codex, кандидаты и статистика использования. Учебный Telegram потребуется подключить заново. Заметки Markdown, настройки, файлы процессов и журналы сохранятся.</p>
+      <Button className="reset-state" disabled={locked} variant="text"
         onClick={() => void run('reset')}><Trash2 size={17} />Сбросить состояние</Button>
-    </div>
+    </div>}
     {pending && <p role="status">Выполняем операцию…</p>}
     {error && <p role="alert">Не удалось завершить операцию. Проверьте профиль и доступ к файлам.</p>}
     {note && <p role="status" className="storage-result">{note}</p>}
-    <p className="preference-caption">Для переноса одной группы используйте отдельный экспорт ниже.</p>
   </>
 }
