@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Field, Option, Select } from '@flow/design-system'
-import { scheduleTrigger, type MessageArea, type ScheduleTrigger, type VersionedWorkflow, type WorkflowTrigger } from '@flow/shared'
-import { channelNames } from './comm-data'
+import { scheduleTrigger, type ScheduleTrigger, type VersionedWorkflow, type WorkflowTrigger } from '@flow/shared'
 import { schedulePresets } from './trigger-text'
 
 const local = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -14,16 +13,7 @@ export function showTime(date: string, timeZone: string) {
 export function TriggerForm({ draft, initial, saved, cancel }: {
   draft: VersionedWorkflow; initial: WorkflowTrigger; saved: (result: VersionedWorkflow) => void; cancel: () => void
 }) {
-  const conversationOnly = draft.graph.nodes.some(node => node.type === 'communicate')
-  const [areas, setAreas] = useState<MessageArea[]>([])
-  useEffect(() => {
-    let current = true
-    void window.flow?.comms.areas().then(items=>{ if (current) setAreas(items) },()=>{})
-    return ()=>{ current=false }
-  },[])
-  const [trigger, edit] = useState<WorkflowTrigger>(conversationOnly ? draft.graph.trigger : initial)
-  const areaIndex = trigger.kind === 'message' ? areas.findIndex(({ trigger: area }) =>
-    area.source === trigger.source && area.connection === trigger.connection && area.scope === trigger.scope) : -1
+  const [trigger, edit] = useState<WorkflowTrigger>(initial)
   const [calculated, setPreview] = useState<{ source: ScheduleTrigger; dates: string[] }>()
   const preview = calculated?.source === trigger ? calculated.dates : undefined
   const [busy, wait] = useState(false)
@@ -39,7 +29,7 @@ export function TriggerForm({ draft, initial, saved, cancel }: {
     }, 160)
     return () => { current = false; clearTimeout(timer) }
   }, [trigger])
-  const disabled = busy || (trigger.kind === 'schedule' && !preview?.length) || (trigger.kind === 'message' && areaIndex < 0)
+  const disabled = busy || (trigger.kind === 'schedule' && !preview?.length)
   async function save() {
     if (!window.flow || disabled) return
     wait(true)
@@ -51,35 +41,18 @@ export function TriggerForm({ draft, initial, saved, cancel }: {
     finally { wait(false) }
   }
   return <form className="trigger-form" onSubmit={e => { e.preventDefault(); void save() }}>
-    <label>Способ запуска<Select className="flow-field" disabled={busy || conversationOnly} value={trigger.kind} onChange={next => {
+    <label>Способ запуска<Select className="flow-field" disabled={busy} value={trigger.kind} onChange={next => {
       fail(false)
       switch (next) {
-        case 'message': if (areas[0]) edit(areas[0].trigger); break
         case 'schedule': edit(defaultSchedule); break
         case 'manual': edit({ kind: 'manual' }); break
         case 'chat': edit({ kind: 'chat' }); break
         case 'event': edit({ kind: 'event', source: 'sentry', event: 'issue.created' })
       }
     }}>
-      {!conversationOnly && <>
-        <Option value="manual">Вручную</Option><Option value="schedule">По расписанию</Option>
-        <Option value="event">По событию</Option><Option value="chat">Из чата</Option>
-      </>}
-      {(areas.length > 0 || trigger.kind === 'message') && <Option value="message">Новое сообщение</Option>}
+      <Option value="manual">Вручную</Option><Option value="schedule">По расписанию</Option>
+      <Option value="event">По событию</Option><Option value="chat">Из чата</Option>
     </Select></label>
-    {trigger.kind === 'message' && <>
-      <label>Канал, подключение и область<Select className="flow-field" disabled={busy || !areas.length}
-        value={areaIndex} onChange={next => {
-          const area = areas[Number(next)]
-          if (area) { fail(false); edit(area.trigger) }
-        }}>
-        {areaIndex < 0 && <Option value={-1} disabled>Выберите доступный канал</Option>}
-        {areas.map((area, i) => <Option key={i} value={i}>{channelNames[area.trigger.source]} · {area.trigger.connection} · {area.title ?? area.trigger.scope}</Option>)}
-      </Select></label>
-      {draft.graph.nodes.some(node => node.type === 'awaitReply') &&
-        <p>Вопрос и напоминание всегда относятся к одной беседе. Запуск по расписанию недоступен.</p>}
-      <p>Процесс получит только новое сообщение из выбранной области после публикации. Отправку нужно одобрить отдельно.</p>
-    </>}
     {trigger.kind === 'event' && <>
       <label>Источник<Select className="flow-field" disabled={busy} value={trigger.source} onChange={next =>
         edit({ ...trigger, source: next as typeof trigger.source })}>

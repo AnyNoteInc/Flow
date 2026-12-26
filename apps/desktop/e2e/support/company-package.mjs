@@ -3,7 +3,6 @@ import { join, resolve } from 'node:path';
 import { bundle } from '../../scripts/bundle.mjs';
 import { installKeyring } from '../../scripts/keyring.mjs';
 import { installSqlite } from '../../scripts/sqlite.mjs';
-import { installTdlib } from '../../scripts/tdlib.mjs';
 
 /**
  * S6-17.7: the application as a company runs it, with recordings left out: company systems, git over
@@ -17,6 +16,6 @@ export async function companyPackage() {
   await Promise.all([app, native].map(folder => mkdir(folder, { recursive: true })));
   await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'flow-rehearsal', version: '0.0.0', main: 'dist/index.cjs', private: true }));
   await bundle(join(app, 'dist'), { rehearsalCodex: resolve('e2e/support/company-codex.mjs') });
-  await Promise.all([installKeyring(join(native, 'keyring.node')), installSqlite(false, join(native, 'better_sqlite3.node')), installTdlib(native)]);
+  await Promise.all([installKeyring(join(native, 'keyring.node')), installSqlite(false, join(native, 'better_sqlite3.node'))]);
   return app;
 }

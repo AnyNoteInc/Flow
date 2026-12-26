@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Card, Chip } from '@flow/design-system'
-import { channelNames } from './comm-data'
-import { commChannel, instructionPresets, sameRevision, type VersionedWorkflow, type WorkflowTestFailure, type WorkflowTestReport, type WorkflowDocument } from '@flow/shared'
+import { instructionPresets, sameRevision, type VersionedWorkflow, type WorkflowTestFailure, type WorkflowTestReport, type WorkflowDocument } from '@flow/shared'
 import { CheckCircle2, Science, Square } from './icons'
 import './workflow.css'
 
@@ -16,16 +15,15 @@ const reasons: Record<WorkflowTestFailure, string> = {
   engine: 'Не удалось выполнить проверку в n8n.',
   agent: 'Codex не ответил на шаг процесса.',
   busy: 'Другая проверка ещё выполняется.',
+  removed: 'В процессе есть шаги каналов связи, которых больше нет.',
 }
 
-export function TestReport({ value, fromMessage }: { value: WorkflowTestReport; fromMessage?: boolean }) {
-  const destination = fromMessage && commChannel.safeParse(value.channel)
+export function TestReport({ value }: { value: WorkflowTestReport }) {
   return <Card className="workflow-report" aria-label="Отчёт о проверке">
     <h3><CheckCircle2 size={20} />Проверка пройдена · Версия {value.version.revision}</h3>
     <p>{value.summary}</p>
     <div className="workflow-actions"><Chip>Событий — {value.events}</Chip>
-      <Chip>Шагов — {value.steps.length}</Chip>{value.channel && <Chip>{destination && destination.success ?
-        'Черновик · ' + channelNames[destination.data] : 'Черновик для #' + value.channel}</Chip>}
+      <Chip>Шагов — {value.steps.length}</Chip>{value.channel && <Chip>Черновик для #{value.channel}</Chip>}
       <Chip>Отправлено — {value.sent}</Chip>
     </div>
     {value.profiles?.map(profile => <p key={profile.id}>
@@ -97,6 +95,6 @@ export function WorkflowTest({ draft, graph, dirty, changed }: {
         <Button variant="secondary" onClick={() => void run()}><Science size={18} />{dirty ? 'Проверить структуру' :
           report ? 'Проверить снова' : 'Протестировать'}</Button>}
     </div>
-    {report && !pending && !dirty && <TestReport value={report} fromMessage={graph.trigger.kind === 'message'} />}
+    {report && !pending && !dirty && <TestReport value={report} />}
   </>
 }

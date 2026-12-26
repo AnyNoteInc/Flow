@@ -7,7 +7,7 @@ const folders = [
   ...sources, 'memory', 'memory/repos', 'memory/agents', 'memory/workflows',
   'logs', 'logs/sessions', 'logs/runs', 'logs/codex', 'logs/processes', 'logs/archive',
   'backups', 'workspace', 'workspace/repos', 'workspace/worktrees',
-  'state', 'state/codex', 'state/n8n', 'state/runs', 'state/browser', 'state/telegram', 'state/electron',
+  'state', 'state/codex', 'state/n8n', 'state/runs', 'state/browser', 'state/electron',
 ];
 
 function seed(file: string, content: string) {

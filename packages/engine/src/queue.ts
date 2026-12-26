@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { createRedactor, type Redactor } from '@flow/logging';
 import type { RunOrigin, RunStore } from '@flow/db';
 import {
-  commChannel, queueControl, type QueueControl, graphStepLabels, sameRevision, type GraphRevision, executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
+  queueControl, type QueueControl, graphStepLabels, sameRevision, type GraphRevision, executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
   type ReplyOutcome, type RunStep, type RunSummary, type StepKind, type WorkflowId,
 } from '@flow/shared';
 import type { N8nApi } from './api.js';
@@ -51,7 +51,7 @@ const stepLabels: Record<StepKind, string> = {
   review: 'Ревью', permission: 'Доступ к браузеру', verify: 'Проверка интерфейса', approval: 'Одобрение', decision: 'Решение',
   publish: 'Создание MR', draft: 'Черновик ответа', cleanup: 'Удаление рабочей копии',
 };
-const pausing = new Set<StepKind>(['communicate', 'approval', 'permission', 'wait', 'browser']);
+const pausing = new Set<StepKind>(['approval', 'permission', 'wait', 'browser']);
 const outcomes = {
   queued: 'Прогон в очереди', running: 'Прогон запущен', waiting: 'Ожидаем решения во «Входящих»',
   interrupted: 'Связь с движком прервалась', completed: 'Прогон завершён', failed: 'Прогон завершён с ошибкой',
@@ -85,7 +85,6 @@ interface Lease {
   dispatched: Promise<void>;
   handling?: Promise<unknown>;
   resumeUrl?: string;
-  messageAck?: {step:string;node:string;outcome:NodeResult['outcome']};
   response?: ReplyOutcome;
   checking?: boolean;
   failures: number;
@@ -115,8 +114,7 @@ export function createRunQueue(options: RunOptions) {
   function changed(run: RunSummary) {
     events.emit('changed', run);
     const reply = run.status === 'waiting' && store.activeStep(run.id)?.kind === 'wait';
-    events.emit('log', { run: run.id, event: 'run.' + run.status, message: reply ?
-      (commChannel.safeParse(run.event.source).success ? 'Ожидаем ответа в беседе' : 'Ожидаем ответа в MR') : outcomes[run.status] });
+    events.emit('log', { run: run.id, event: 'run.' + run.status, message: reply ? 'Ожидаем ответа в MR' : outcomes[run.status] });
   }
   function emitStep(step: RunStep) {
     events.emit('step', step);
@@ -176,7 +174,6 @@ export function createRunQueue(options: RunOptions) {
       if (!lease.resumeUrl || binding.workflow !== installed.id) throw new Error('Lost resume state');
       const url = lease.resumeUrl;
       lease.resumeUrl = undefined;
-      lease.messageAck = undefined;
       const response = lease.response;
       if (response) await client.resume(binding.executionId, url, id, response);
       else await client.resume(binding.executionId, url, id);
@@ -231,16 +228,6 @@ export function createRunQueue(options: RunOptions) {
     lease.controller.signal.throwIfAborted();
     const run = store.get(id);
     const binding = store.binding(id);
-    if (request.kind==='communicate' && lease.messageAck) {
-      const active=store.activeStep(id),ack=lease.messageAck;
-      if (request.preview || request.response || !lease.resumeUrl || request.resumeUrl!==lease.resumeUrl ||
-          request.nodeId!==ack.node || active?.id!==ack.step || active.nodeId!==ack.node ||
-          active.kind!=='communicate' || !['running','waiting'].includes(run.status) ||
-          request.executionId!==binding.executionId || binding.workflow!==lease.workflow.id ||
-          !sameRevision(run.version,lease.workflow.version) || options.canRun?.(run)!==true)
-        throw new Error('Expired message request');
-      return {runId:id,outcome:ack.outcome};
-    }
     if (lease.handling || run.status !== 'running' || binding.executionId !== request.executionId ||
         binding.workflow !== lease.workflow.id || !sameRevision(run.version, lease.workflow.version) ||
         run.workflowId === 'engine-check') throw new Error('Unexpected step');
@@ -272,10 +259,6 @@ export function createRunQueue(options: RunOptions) {
       if (output.report) output.report = redactor.text(output.report);
       if (id !== output.runId) throw new Error('Run mismatch');
       lease.response = undefined;
-      if (request.kind==='communicate') {
-        if (output.report || output.diff || output.outcome!=='next') throw new Error('Unexpected message response');
-        lease.messageAck={step:step.id,node:request.nodeId!,outcome:output.outcome};
-      }
       if (pauses && !(request.kind === 'permission' && output.outcome === 'skipped')) lease.resumeUrl = request.resumeUrl;
       else emitStep(store.complete(step.id, {
         model: meta?.model && redactor.text(meta.model, 256), threadId: meta?.threadId && redactor.text(meta.threadId, 256),
@@ -394,9 +377,8 @@ export function createRunQueue(options: RunOptions) {
   }
   return {
     events, perform, reconcile,
-    overview(scope?:Parameters<RunStore['overview']>[1]) {
-      const count=scope ? [...draining].filter(id=>store.visible(id,scope)).length : draining.size;
-      return { ...store.overview(undefined,scope), slots, draining:count + reserved };
+    overview() {
+      return { ...store.overview(), slots, draining: draining.size + reserved };
     },
     reserveMaintenance() {
       if (closed || resizing) return;

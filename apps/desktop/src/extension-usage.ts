@@ -1,5 +1,5 @@
 import {
-  agentRoles, extensionUsage, usageRef, workflowKey, type AgentRole, type CommChannel, type ExtensionUsage, type ServerSnapshot, type ServiceCheck,
+  agentRoles, extensionUsage, usageRef, workflowKey, type AgentRole, type ExtensionUsage, type ServerSnapshot, type ServiceCheck,
   type UsageRef, type WorkflowDocument,
 } from '@flow/shared';
 import { graphReferences } from './publication';
@@ -23,7 +23,6 @@ export type UsageSources = {
   /** Processes whose runs never get external servers (the daily mail in the live build). */
   serverless?: readonly string[];
   connections: () => string[];
-  comms: () => { channel: CommChannel; connection: string; enabled: boolean }[];
   checks: ReadonlyMap<string, ServiceCheck>;
 };
 
@@ -121,13 +120,11 @@ export function extensionUsageOf(sources: UsageSources): ExtensionUsage {
     return { name, users: users.items };
   });
 
-  const comms = sources.comms().filter(account => account.enabled);
   const connectionNames = [...new Set([...sources.connections(), ...graphs.flatMap(({ draft, published }) =>
     [draft, published].flatMap(graph => graph ? refs(graph).connections : []))])];
   const connections = connectionNames.map(name => {
     const users = collect();
     users.add(...workflowUsers(graphs, graph => refs(graph).connections.includes(name)));
-    users.add(...comms.filter(account => account.connection === name).map(account => ({ kind: 'comms' as const, channel: account.channel })));
     const lastCheck = sources.checks.get(name);
     return { name, users: users.items, ...lastCheck && { lastCheck } };
   });

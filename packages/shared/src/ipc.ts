@@ -1,4 +1,3 @@
-import { commRequests,commRef } from './comms.ts';
 import { portableCollections, transferName, importPreview, importChoice, importReport } from './transfer.ts';
 import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool-access.ts';
 import { serverAuthentication, serverDecision, serverDirectory, serverImports } from './trust.ts';
@@ -25,7 +24,6 @@ import { processMemoryAccount } from './codex-profiles.ts';
 import { serviceCheck } from './services.ts';
 import { extensionUsage } from './extensions.ts';
 import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
-import { telegramChatList, telegramLeft, telegramSession, telegramSubmit } from './company-comms.ts';
 import { z } from 'zod';
 import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
@@ -203,7 +201,7 @@ export const runSummary = z.strictObject({
   id: runId, workflowId, version: graphRevision.optional(), retryOf: runId.optional(), priority: runPriority, status: runStatus, event: processEvent,
   createdAt: timestamp, startedAt: timestamp.nullable(), finishedAt: timestamp.nullable(),
 }).refine(run => ['sentry-fix', 'engine-check'].includes(run.workflowId) === (run.version === undefined));
-export const runDetail = runSummary.safeExtend({ conversationId:runId.optional(), controlRevision: z.int().nonnegative(), steps: z.array(runStep).max(100), delivery: delivery.optional() });
+export const runDetail = runSummary.safeExtend({ controlRevision: z.int().nonnegative(), steps: z.array(runStep).max(100), delivery: delivery.optional() });
 export type ProcessEvent = z.infer<typeof processEvent>;
 export type RunStatus = z.infer<typeof runStatus>;
 export type WorkflowId = z.infer<typeof workflowId>;
@@ -355,11 +353,6 @@ export const requests = {
   'company.connections.remove': { args: z.tuple([companyConnectionRemove]), result: companyConnectionRemoveResult },
   // S6-17.2: through the connectors process, to the connection's own address.
   'company.connections.check': { args: z.tuple([referenceName]), result: serviceCheck },
-  // S6-17.5b: signing in to Telegram. The phone, the code and the password go to TDLib and never come back.
-  'company.telegram.session': { args: z.tuple([referenceName]), result: telegramSession },
-  'company.telegram.answer': { args: z.tuple([telegramSubmit]), result: telegramSession },
-  'company.telegram.chats': { args: z.tuple([referenceName]), result: telegramChatList },
-  'company.telegram.logOut': { args: z.tuple([referenceName]), result: telegramLeft },
   'settings.storage': { args: none, result: storageSummary },
   'settings.backup': { args: none, result: backupFile },
   'settings.backups': { args: z.tuple([memorySession]), result: backupList },
@@ -524,7 +517,7 @@ export const requests = {
   'inbox.decideWatch': { args: z.tuple([watchSession.extend({ input: watchDecision })]), result: watchCard },
   'watches.list': { args: z.tuple([watchSession]), result: z.array(watchView) },
   'watches.hits': { args: z.tuple([watchSession]), result: z.array(watchHit) },
-  'watches.create': { args: z.tuple([watchSession.extend({ input: watchInput, runId: z.uuid().optional(),message:commRef.optional() })]), result: watchView },
+  'watches.create': { args: z.tuple([watchSession.extend({ input: watchInput, runId: z.uuid().optional() })]), result: watchView },
   'watches.update': { args: z.tuple([watchSession.extend({ id: z.uuid(), patch: watchPatch })]), result: watchView },
   'watches.cancel': { args: z.tuple([watchSession.extend(watchRef.shape)]), result: done },
   'repos.list': { args: z.tuple([memorySession]), result: repositoryRegistry },
@@ -564,12 +557,9 @@ export const requests = {
   'team.decide': { args: z.tuple([teamDecision]), result: teamDecisionResult },
   /** The team server's slots and runs (S5-10); null outside team mode or before the first answer. */
   'team.overview': { args: none, result: teamOverview.nullable() },
-  ...commRequests,
 };
 
 export const events = {
-  'comms.status': z.null(),
-  'comms.changed': z.null(),
   'engine.changed': engineStatus,
   'auth.changed': authStatus,
   'computerUse.changed': computerUseStatus,

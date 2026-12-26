@@ -17,10 +17,10 @@ const sourceNames = { message:'Правка ответа',run: 'Прогон', s
 
 function Source({ row }: { row: IndexedMemory }) {
   const { source } = row.entry
-  const target = ['message','step', 'run', 'log'].includes(source.kind) ||
+  const target = ['step', 'run', 'log'].includes(source.kind) ||
     (source.kind === 'mail' && runId.safeParse(source.id).success) ||
     (source.kind === 'chat' && !['manual', 'personal'].includes(source.id))
-  const link = source.kind==='message' ? '#/inbox/messages?item='+source.id : source.seq ? '#/logs?session=' + source.session + '&seq=' + source.seq :
+  const link = source.seq ? '#/logs?session=' + source.session + '&seq=' + source.seq :
     '#/processes?run=' + source.id + (source.step ? '&step=' + source.step : '')
   const label = source.id === 'manual' ? 'Вручную' : source.id === 'personal' ? 'Память Codex' :
     sourceNames[source.kind] + ' · ' + source.id.slice(0, 8)

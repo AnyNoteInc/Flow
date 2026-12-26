@@ -2,7 +2,7 @@ import type { Storage } from '@flow/db';
 import type { ToolContext } from '@flow/mcp';
 import { graphDigest } from '@flow/config';
 import {
-  describeGraphChanges, sameRevision, type CommandCard, type CommandContent, type CommandDecision, type InternalTool,
+  describeGraphChanges, sameRevision, usesRemovedSteps, type CommandCard, type CommandContent, type CommandDecision, type InternalTool,
   type VersionedWorkflow, type WorkflowDocument, type GraphRevision, type WorkflowTestTarget,
 } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
@@ -25,7 +25,7 @@ export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (i
     }
     let record;
     try { record = catalog.get(workflowId); } catch { return false; }
-    return action.kind === 'draft' && (command.tool !== 'workflow_triggers' ||
+    return action.kind === 'draft' && !usesRemovedSteps(action.graph) && (command.tool !== 'workflow_triggers' ||
       action.bindings === db.publications.bindings(workflowId)) && action.graph.id === workflowId && sameRevision(action.expected, record.draft) &&
       sameRevision(command.current, record.applied) && command.current?.status === record.applied?.status &&
       !record.conflict && !record.damagedDraft && record.applied?.status !== 'archived' &&

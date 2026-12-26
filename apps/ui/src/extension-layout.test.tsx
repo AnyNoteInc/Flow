@@ -14,7 +14,7 @@ const usage: ExtensionUsage = extensionUsage.parse({
   ] }],
   skills: [{ name: 'checklist', users: [{ kind: 'profile', name: 'reviewer' }] }],
   servers: [{ name: 'docs', users: [{ kind: 'chat', route: 'personal' }, { kind: 'chat', route: 'mcp' }] }],
-  connections: [{ name: 'mail', users: [{ kind: 'comms', channel: 'mail' }] }],
+  connections: [{ name: 'jira', users: [{ kind: 'chat', route: 'personal' }] }],
 })
 
 it('keeps the chosen item in the hash next to the other parameters', () => {
@@ -47,7 +47,7 @@ it('lays out a keyboard list and the details region with the chosen item selecte
 })
 
 it('links every user to its place and shows no addresses', () => {
-  const all = [...usage.roles[0]!.users, ...usage.skills[0]!.users, ...usage.servers[0]!.users, ...usage.connections[0]!.users]
+  const all = [...usage.roles[0]!.users, ...usage.skills[0]!.users, ...usage.servers[0]!.users]
   const html = renderToStaticMarkup(<UsageList users={all} />)
   expect(html).toContain('href="#/processes?workflow=triage">Разбор ошибок</a><span class="flow-chip ">Опубликован')
   expect(html).toContain('href="#/processes?workflow=draft-flow">Черновик разбора</a><span class="flow-chip ">Черновик')
@@ -55,7 +55,6 @@ it('links every user to its place and shows no addresses', () => {
   expect(html).toContain('href="#/extensions?id=profile%2Freviewer">reviewer')
   expect(html).toContain('>Личные чаты<')
   expect(html).toContain('>Чат с MCP<')
-  expect(html).toContain('href="#/inbox/messages">Почта')
   expect(html).not.toContain('://')
   expect(html.match(/href="(?!#\/)/g)).toBeNull()
   expect(renderToStaticMarkup(<UsageList users={[]} none="Никто" />)).toContain('>Никто<')
@@ -73,7 +72,7 @@ it('rereads the usage on the changes it follows and publishes only the latest an
   const publish = vi.fn()
   const close = observeUsage({ on: ((event: string, receive: () => void) => { listeners.set(event, receive); return stop }) as unknown as FlowApi['on'],
     extensions: { usage: read } }, 4, publish)
-  expect([...listeners.keys()]).toEqual(['workflows.changed', 'config.changed', 'mcp.changed', 'comms.changed', 'settings.accessChanged'])
+  expect([...listeners.keys()]).toEqual(['workflows.changed', 'config.changed', 'mcp.changed', 'settings.accessChanged'])
   listeners.get('workflows.changed')!()
   first({ roles: [], skills: [], servers: [], connections: [] })
   await Promise.resolve(); await Promise.resolve()
@@ -82,7 +81,7 @@ it('rereads the usage on the changes it follows and publishes only the latest an
   await Promise.resolve(); await Promise.resolve()
   expect(publish.mock.calls.at(-1)).toEqual(['error'])
   close()
-  expect(stop).toHaveBeenCalledTimes(5)
+  expect(stop).toHaveBeenCalledTimes(4)
   expect(read.mock.calls.every(([session]) => session.generation === 4)).toBe(true)
 })
 

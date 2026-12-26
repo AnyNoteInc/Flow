@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { secretRef } from './files.ts';
 import { referenceName } from './workflows.ts';
 
-// Company systems of the stage 6 pilot (S6-02): GitLab, Sentry and Jira are polled, Exchange
-// carries mail, Grafana, Elasticsearch and Jaeger are read by agents through Flow's own MCP
+// Company systems of the stage 6 pilot (S6-02): GitLab, Sentry and Jira are polled,
+// Grafana, Elasticsearch and Jaeger are read by agents through Flow's own MCP
 // servers. Addresses come from settings; tokens and passwords are ${secret:…} references only.
 // In the pilot the desktop core reads them (S6-R); the team core can read the same schemas later.
 
@@ -56,33 +56,6 @@ export const jiraConnection = z.strictObject({
   ]),
 });
 
-/** Exchange Server on premises over EWS (question 6, S6-10). */
-export const exchangeUser = z.string().max(256).regex(/^(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\[A-Za-z0-9][A-Za-z0-9._-]{0,103}|[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190})$/,
-  'Expected DOMAIN\\user or user@domain');
-export const mailboxAddress = z.email().max(254);
-// Chromium checks the server's certificate against the macOS store, so there is no CA of its own here.
-export const exchangeConnection = z.strictObject({
-  kind: z.literal('exchange'), name: referenceName,
-  ews: z.string().max(256).refine(value => {
-    if (!URL.canParse(value)) return false;
-    const url = new URL(value);
-    return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash &&
-      url.pathname.toLowerCase() === '/ews/exchange.asmx' && value === url.href;
-  }, 'Expected https://<server>/EWS/Exchange.asmx'),
-  mailbox: mailboxAddress,
-  // Chromium's network stack signs in (S6-10). NTLM and Basic take the password from the keychain;
-  // Negotiate uses the Kerberos ticket of the Mac and keeps no password at all.
-  auth: z.discriminatedUnion('scheme', [
-    z.strictObject({ scheme: z.enum(['ntlm', 'basic']), user: exchangeUser, password: secretRef }),
-    z.strictObject({ scheme: z.literal('negotiate') }),
-  ]),
-});
-/**
- * Where the mailbox reader stands: the EWS sync state of the inbox. `b:` while the first pass
- * only records what is already there, `s:` once new letters are read.
- */
-export const ewsCursor = z.string().max(32770).regex(/^[bs]:(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/);
-
 /** Every observability read is bounded: time, rows and bytes (S6-12). */
 export const observabilityLimits = z.strictObject({
   timeoutSeconds: z.int().min(1).max(60), maxResults: z.int().min(1).max(1000),
@@ -109,24 +82,12 @@ export const jaegerConnection = z.strictObject({
   services: z.array(jaegerService).max(50).refine(unique, 'Duplicate entry'), limits: observabilityLimits,
 });
 
-/**
- * Telegram under the user's own account through TDLib (S6-11). The application's api_id and
- * api_hash come from my.telegram.org; the hash is a secret. Only the chosen chats are read.
- */
-export const telegramConnection = z.strictObject({
-  kind: z.literal('telegram'), name: referenceName, apiId: z.int().min(1).max(2147483647), apiHash: secretRef,
-  chats: z.array(z.string().regex(/^-?[1-9][0-9]{0,18}$/)).max(100).refine(unique, 'Duplicate entry'),
-  /** What the chosen chats were called when they were picked: for the person only. */
-  titles: z.record(z.string().regex(/^-?[1-9][0-9]{0,18}$/), z.string().min(1).max(180)).optional(),
-}).refine(value => Object.keys(value.titles ?? {}).every(id => value.chats.includes(id)), 'Unknown chat');
-
 export const pollableConnection = z.discriminatedUnion('kind', [sentryConnection, gitlabConnection, jiraConnection]);
 export const observabilityConnection = z.discriminatedUnion('kind', [grafanaConnection, elasticsearchConnection, jaegerConnection]);
 export const serviceConnection = z.discriminatedUnion('kind', [
-  sentryConnection, gitlabConnection, jiraConnection, exchangeConnection, grafanaConnection, elasticsearchConnection, jaegerConnection,
-  telegramConnection,
+  sentryConnection, gitlabConnection, jiraConnection, grafanaConnection, elasticsearchConnection, jaegerConnection,
 ]);
-export const serviceKind = z.enum(['sentry', 'gitlab', 'jira', 'exchange', 'grafana', 'elasticsearch', 'jaeger', 'telegram']);
+export const serviceKind = z.enum(['sentry', 'gitlab', 'jira', 'grafana', 'elasticsearch', 'jaeger']);
 /** Connection names are unique across kinds: a workflow node names one without its kind. */
 export const serviceConnections = z.array(serviceConnection).max(64)
   .refine(items => unique(items.map(item => item.name)), 'Duplicate connection name');
@@ -162,12 +123,9 @@ export const jiraIssueSummary = z.strictObject({
 export type ServiceConnection = z.infer<typeof serviceConnection>;
 export type PollableConnection = z.infer<typeof pollableConnection>;
 export type ObservabilityConnection = z.infer<typeof observabilityConnection>;
-export type ExchangeConnection = z.infer<typeof exchangeConnection>;
 export type ObservabilityLimits = z.infer<typeof observabilityLimits>;
 export type ServiceKind = z.infer<typeof serviceKind>;
 export type ServiceCheck = z.infer<typeof serviceCheck>;
-export type EwsCursor = z.infer<typeof ewsCursor>;
-export type TelegramConnection = z.infer<typeof telegramConnection>;
 export type GrafanaConnection = z.infer<typeof grafanaConnection>;
 export type ElasticsearchConnection = z.infer<typeof elasticsearchConnection>;
 export type JaegerConnection = z.infer<typeof jaegerConnection>;

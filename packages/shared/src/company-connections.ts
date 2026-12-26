@@ -6,10 +6,14 @@ import { referenceName } from './workflows.ts';
 // secrets; tokens and passwords live in the OS keychain under names the core gives them,
 // so the renderer can neither read a secret nor point a connection at another one.
 
-export const connectionSecretSlot = z.enum(['token', 'password', 'key', 'apiHash']);
+export const connectionSecretSlot = z.enum(['token', 'password', 'key']);
 export type ConnectionSecretSlot = z.infer<typeof connectionSecretSlot>;
 
-export const connectionSecretName = (name: string, slot: ConnectionSecretSlot) => `company.${name}.${slot}`;
+/** Connections «Поток» no longer has (S8-03), and the slots their secrets are still under in the keychain of an old profile. */
+export const retiredConnections = { exchange: ['password'], telegram: ['apiHash'] } as const;
+export type RetiredKind = keyof typeof retiredConnections;
+
+export const connectionSecretName = (name: string, slot: ConnectionSecretSlot | typeof retiredConnections[RetiredKind][number]) => `company.${name}.${slot}`;
 export const connectionSecretRef = (name: string, slot: ConnectionSecretSlot) => '${secret:' + connectionSecretName(name, slot) + '}';
 
 /** The secrets a connection uses, by slot, read from its own fields. */
@@ -18,21 +22,17 @@ export function connectionSecretRefs(connection: ServiceConnection): Partial<Rec
     case 'sentry': case 'gitlab': case 'grafana': return { token: connection.token };
     case 'jaeger': return connection.token ? { token: connection.token } : {};
     case 'jira': return connection.auth.scheme === 'bearer' ? { token: connection.auth.token } : { password: connection.auth.password };
-    case 'exchange': return connection.auth.scheme === 'negotiate' ? {} : { password: connection.auth.password };
     case 'elasticsearch': return connection.auth.scheme === 'apiKey' ? { key: connection.auth.key } : { password: connection.auth.password };
-    case 'telegram': return { apiHash: connection.apiHash };
   }
 }
 
 /** Where a connection sends its credentials: a changed address or CA asks for every secret again. */
 export function connectionEndpoint(connection: ServiceConnection) {
-  if (connection.kind === 'telegram') return 'telegram';
-  if (connection.kind === 'exchange') return JSON.stringify([connection.kind, connection.ews]);
   return JSON.stringify([connection.kind, connection.origin, connection.ca ?? null]);
 }
 
-/** Systems the app polls or signs in to: one connection of each. */
-export const singleConnectionKinds = ['sentry', 'gitlab', 'jira', 'exchange', 'telegram'] as const;
+/** Systems the app polls: one connection of each. */
+export const singleConnectionKinds = ['sentry', 'gitlab', 'jira'] as const;
 
 /** What a poll reads: another server or other projects start the cursor over. */
 export function pollingIdentity(connection: ServiceConnection) {
@@ -58,7 +58,7 @@ export const companyConnectionSave = z.strictObject({
   expected: z.int().positive().nullable(),
   secrets: z.strictObject({
     token: connectionSecretValue.optional(), password: connectionSecretValue.optional(),
-    key: connectionSecretValue.optional(), apiHash: connectionSecretValue.optional(),
+    key: connectionSecretValue.optional(),
   }),
 }).superRefine((value, context) => {
   const used = connectionSecretRefs(value.connection);
@@ -78,7 +78,7 @@ export const companyConnectionProblem = z.enum([
   'secretRequired',
   // The name belongs to a connection of another kind.
   'nameTaken',
-  // Sentry, GitLab, Jira, Exchange and Telegram have one connection each: the app polls or signs in to it.
+  // Sentry, GitLab and Jira have one connection each: the app polls it.
   'kindTaken',
   'limit',
   // The OS keychain refused or is unavailable.
@@ -92,8 +92,7 @@ export const companyConnectionSaveResult = z.discriminatedUnion('ok', [
 ]);
 export const companyConnectionRemove = z.strictObject({ name: referenceName, expected: z.int().positive() });
 export const companyConnectionRemoveResult = z.discriminatedUnion('ok', [
-  /** `session: 'left'`: Telegram did not confirm the end of its session, so it is still listed on the person's devices. */
-  z.strictObject({ ok: z.literal(true), session: z.literal('left').optional() }),
+  z.strictObject({ ok: z.literal(true) }),
   z.strictObject({ ok: z.literal(false), problem: z.enum(['stale', 'keychain']) }),
 ]);
 

@@ -3,7 +3,7 @@ import { credentialLiteral } from './sensitive.ts';
 import { serviceCheck } from './services.ts';
 import { agentRoles } from './preferences.ts';
 import { externalServerName } from './tools.ts';
-import { commChannel, editableWorkflowId, referenceName, workflowKey } from './workflows.ts';
+import { editableWorkflowId, referenceName, workflowKey } from './workflows.ts';
 
 // S7-12: who uses a role, a skill, an MCP server or a connection. Only ids and names leave the core:
 // never a prompt, a path, an address or a secret.
@@ -16,7 +16,6 @@ export const usageRef = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('profile'), name: workflowKey }),
   /** The chat routes that get the server by the access rule, not by the history of sessions. */
   z.strictObject({ kind: z.literal('chat'), route: z.enum(['personal', 'mcp']) }),
-  z.strictObject({ kind: z.literal('comms'), channel: commChannel }),
 ]);
 export type UsageRef = z.infer<typeof usageRef>;
 const users = z.array(usageRef).max(200);

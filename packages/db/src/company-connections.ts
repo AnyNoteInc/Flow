@@ -1,8 +1,10 @@
 import type Database from 'better-sqlite3';
-import { companyConnection, companyConnectionView, referenceName, type CompanyConnectionView, type ServiceConnection } from '@flow/shared';
+import { companyConnection, companyConnectionView, referenceName, retiredConnections, type CompanyConnectionView, type RetiredKind, type ServiceConnection } from '@flow/shared';
 
 type Row = { name: string; kind: string; document: string; revision: number; updated_at: number };
 
+/** Kinds «Поток» no longer has (S8-03). Their rows are never parsed: they wait for retired-connections.ts of the core to clear their secrets. */
+const retired = "('" + Object.keys(retiredConnections).join("','") + "')";
 // S6-17.1: documents of company connections. They hold only ${secret:company.…} references;
 // the core keeps the values in the OS keychain.
 export function companyConnectionStore(db: Database.Database) {
@@ -13,11 +15,11 @@ export function companyConnectionStore(db: Database.Database) {
     return companyConnectionView.parse({ connection, revision: row.revision, updatedAt: new Date(row.updated_at).toISOString() });
   }
   function list() {
-    return db.prepare<[], Row>('SELECT * FROM company_connections ORDER BY name').all().map(parse);
+    return db.prepare<[], Row>('SELECT * FROM company_connections WHERE kind NOT IN ' + retired + ' ORDER BY name').all().map(parse);
   }
   function get(name: string) {
     if (!referenceName.safeParse(name).success) return;
-    const row = db.prepare<[string], Row>('SELECT * FROM company_connections WHERE name=?').get(name);
+    const row = db.prepare<[string], Row>('SELECT * FROM company_connections WHERE name=? AND kind NOT IN ' + retired).get(name);
     return row && parse(row);
   }
   function save(input: ServiceConnection, expected: number | null) {
@@ -46,5 +48,15 @@ export function companyConnectionStore(db: Database.Database) {
       return current;
     }).immediate();
   }
-  return { list, get, save, remove };
+  return {
+    list, get, save, remove,
+    retired: () => db.prepare<[], { name: string; kind: RetiredKind }>('SELECT name,kind FROM company_connections WHERE kind IN ' + retired + ' ORDER BY name').all(),
+    /** Only after the keychain has let the secrets of this connection go: the row is the one place that names them. */
+    retire(name: string) {
+      db.transaction(() => {
+        if (db.prepare('DELETE FROM company_connections WHERE name=? AND kind IN ' + retired).run(name).changes)
+          db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'system','company.connection.retire',?,'[]')").run(Date.now(), name);
+      }).immediate();
+    },
+  };
 }

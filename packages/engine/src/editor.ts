@@ -9,7 +9,7 @@ const localId = z.string().regex(/^[\w-]{1,128}$/);
 const inactive = z.object({ id: localId, active: z.literal(false) });
 const graphFields = workflowDocument.shape;
 const node = z.strictObject({
-  id: workflowKey, type: z.enum(['CUSTOM.flowStep','CUSTOM.flowMessage','CUSTOM.flowWait','CUSTOM.flowBrowser']), typeVersion: z.literal(1),
+  id: workflowKey, type: z.enum(['CUSTOM.flowStep','CUSTOM.flowWait','CUSTOM.flowBrowser']), typeVersion: z.literal(1),
   parameters: z.strictObject({ operation: graphStep.default('agent') }),
   name: graphFields.name, position: z.tuple([z.int(), z.int()]),
   disabled: z.literal(false).optional(),

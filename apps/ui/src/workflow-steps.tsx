@@ -2,7 +2,6 @@ import { Button, Card, Chip, Field, Option, Select } from '@flow/design-system'
 import { connectSteps, jiraChannel, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
 import { ArrowUp, Bot, Clock, Compass, ShieldCheck, Trash2 } from './icons'
 import { roleNames } from './setting-groups'
-import { channelNames } from './comm-data'
 import { WorkflowCanvas } from './workflow-canvas'
 
 type Props = {
@@ -18,7 +17,6 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
   const nodes = graph?.nodes ?? []
   const index = nodes.findIndex(node => node.id === selected)
   const step = nodes[index]
-  const messaging = nodes.some(n=>n.type==='communicate')
   const builtin = template?.find(item => item.id === selected)
   const agents = nodes.filter(node => node.type === 'agent')
   function change(sequence: GraphNode[]) {
@@ -28,7 +26,7 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
     change(nodes.map(node => node.id === next.id ? next : node))
   }
   const first = nodes[0]?.type === 'collect' ? 1 : 0
-  const waiting = nodes.some(node => node.type === 'wait' || node.type==='awaitReply')
+  const waiting = nodes.some(node => node.type === 'wait')
   const lastIndex = nodes.length - (nodes.at(-1)?.type === 'draft' ? 2 : 1) - Number(waiting)
   function reorder(to: number) {
     if (!step || to < first || to > lastIndex) return
@@ -88,7 +86,7 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
           {template?.find(step => step.id === id)?.name}</Button>)}
       </> : step && graph ? <>
         <div className="workflow-actions"><Chip>Шаг {index + 1} из {nodes.length}</Chip>
-          {edit && !messaging && step.type === 'agent' && <>
+          {edit && step.type === 'agent' && <>
             <Button variant="icon" aria-label="На шаг раньше" disabled={index <= first} onClick={() => reorder(index - 1)}><ArrowUp /></Button>
             <Button variant="icon" aria-label="На шаг позже" disabled={index >= lastIndex} onClick={() => reorder(index + 1)}>
               <span className="workflow-down"><ArrowUp /></span></Button>
@@ -100,7 +98,7 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
         </div>
         <h3>{step.name}</h3>
         {step.type === 'agent' && <>
-          <label>Роль<Select className="flow-field" value={step.parameters.role} disabled={!edit || messaging}
+          <label>Роль<Select className="flow-field" value={step.parameters.role} disabled={!edit}
             onChange={next => update({ ...step, parameters: { ...step.parameters, role: next as keyof typeof roleNames } })}>
             {Object.entries(roleNames).map(([role, name]) => <Option key={role} value={role}>{name}</Option>)}
           </Select></label>
@@ -113,33 +111,13 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
           <label>Проект<Field value={graph.project} readOnly={!edit} onChange={event => edit?.({ ...graph, project: event.target.value })} /></label>
           <p>Подключение · {step.parameters.connection}</p>
         </>}
-        {step.type==='communicate' && graph.trigger.kind==='message' && <>
-          <p>{channelNames[graph.trigger.source]} · {graph.trigger.connection} · {graph.trigger.scope}</p>
-          <label>Получатель<Select className="flow-field" disabled={!edit} value={step.parameters.target}
-            onChange={next => update({...step,parameters:next==='notice' ?
-              {target:'notice',connection:'mm-notices',room:'pay-dev'} : {target:'origin'}})}>
-            <Option value="origin">Исходная беседа</Option>
-            <Option value="notice" disabled={waiting}>Бот Mattermost · #pay-dev</Option>
-          </Select></label>
-          <p>{step.parameters.target==='origin' ? 'Аналитик получит фрагмент вопроса без доступа к памяти и инструментам.' :
-            'Бот попросит уточнить срок. Текст личной переписки останется в исходной беседе.'}</p>
-          <p>Каждая отправка требует решения во «Входящих». Пробный прогон только проверяет шаги.</p>
-        </>}
+        {(step.type === 'communicate' || step.type === 'awaitReply') &&
+          <p>Каналов связи в «Потоке» больше нет. Этот шаг не выполняется.</p>}
         {step.type === 'draft' && <>
-          {messaging && graph.trigger.kind === 'message' ?
-            <p>Канал напоминания · {channelNames[graph.trigger.source]}. Изменить его можно в разделе «Способ запуска».</p> :
-            <label>Канал<Field readOnly={!edit} value={step.parameters.channel}
-              onChange={event => update({ ...step, parameters: { ...step.parameters, channel: event.target.value } })} /></label>}
+          <label>Канал<Field readOnly={!edit} value={step.parameters.channel}
+            onChange={event => update({ ...step, parameters: { ...step.parameters, channel: event.target.value } })} /></label>
           <p>{step.parameters.channel === jiraChannel ? 'Если процесс запустило событие задачи Jira, во «Входящих» появится комментарий к ней. Отправка требует отдельного решения.' :
             'Сообщение останется в черновиках. Отправка требует отдельного решения. Канал jira готовит комментарий к задаче Jira, с которой начался процесс.'}</p>
-        </>}
-        {step.type==='awaitReply' && <>
-          <p>Следим за ответом собеседника после подтверждённой доставки. Ожидание освободит слот.</p>
-          <label>Срок в секундах<Field type="number" min={1} max={31536000} value={step.parameters.timeoutSeconds||''}
-            readOnly={!edit} onChange={e=>update({...step,parameters:{timeoutSeconds:Number(e.target.value)}})}/></label>
-          <p>Ответ останется в беседе. При истечении срока предложим напоминание. Тест имитирует ответ.</p>
-          {edit && <Button variant="text" onClick={()=>{change(nodes.slice(0,2));pick(nodes[1]!.id)}}>
-            <Trash2 size={18}/>Убрать ожидание и напоминание</Button>}
         </>}
         {step.type === 'browser' && <>
           <label>Адрес<Field type="url" value={step.parameters.url} maxLength={2048} readOnly={!edit} placeholder="https://portal.example.ru/"
@@ -180,12 +158,12 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
             pick(nodes[index - 1]?.id ?? nodes[index + 1]!.id)
           }}><Trash2 size={18} />Удалить ожидание</Button>}
         </>}
-        {edit && !messaging && <Button variant="tonal" disabled={nodes.length >= 24} onClick={() => insert()}><Bot size={20} />Добавить проверку</Button>}
-        {edit && !messaging && graph.deployment !== 'team' && !browsing && <Button variant="tonal" disabled={nodes.length >= 24}
+        {edit && <Button variant="tonal" disabled={nodes.length >= 24} onClick={() => insert()}><Bot size={20} />Добавить проверку</Button>}
+        {edit && graph.deployment !== 'team' && !browsing && <Button variant="tonal" disabled={nodes.length >= 24}
           onClick={browse}><Compass size={18} />Добавить шаг «Браузер»</Button>}
         {edit && graph.deployment === 'team' && step.type === 'agent' && <Button variant="tonal"
           disabled={nodes.length >= 24 || nodes[index + 1]?.type === 'approval'} onClick={approve}><ShieldCheck size={18} />Добавить одобрение</Button>}
-        {edit && !messaging && !waiting && nodes.at(-1)?.type === 'draft' && <Button variant="tonal"
+        {edit && !waiting && nodes.at(-1)?.type === 'draft' && <Button variant="tonal"
           disabled={nodes.length >= 24 || nodes.some(node => node.id === 'response' || node.name === 'Ожидание ответа')}
           onClick={() => insert(true)}><Clock size={18} />Добавить ожидание ответа</Button>}
       </> : <p>Выберите шаг на схеме.</p>}

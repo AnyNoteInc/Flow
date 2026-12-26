@@ -2,7 +2,7 @@ import { graphDigest, graphFiles } from '@flow/config';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import {
-  editableWorkflowId, sameRevision, saveDraftInput, workflowRecord, type GraphRevision,
+  editableWorkflowId, sameRevision, saveDraftInput, usesRemovedSteps, workflowRecord, type GraphRevision,
   type VersionedWorkflow, type WorkflowActor, type WorkflowDocument, type WorkflowSummary,
 } from '@flow/shared';
 
@@ -53,6 +53,7 @@ export function workflowCatalog(home: string, history: Storage['graphs'], redact
   function get(id: string) { return read(id).record; }
   function save(raw: { graph: WorkflowDocument; expected: GraphRevision | null }, actor: WorkflowActor = { by: 'user', tool: 'edit' }, damaged?: string) {
     const { graph, expected } = saveDraftInput.parse(raw);
+    if (usesRemovedSteps(graph)) throw new Error('Removed steps');
     if (mailTemplate && graph.id === 'mail-digest') throw new Error('Reserved template');
     safe(graph);
     const { record, hash } = read(graph.id);

@@ -101,7 +101,6 @@ const origin = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('codex') }),
   z.strictObject({ kind: z.literal('chat'), run: z.uuid() }),
   z.strictObject({ kind: z.literal('manual'), scope: memoryScope }),
-  z.strictObject({ kind:z.literal('message'),id:z.uuid(),decision:z.uuid(),version:z.int().positive(),digest }),
   z.strictObject({ kind: z.literal('step'), run: z.uuid(), step: z.uuid() }),
   z.strictObject({ kind: z.literal('log'), run: z.uuid(), session: z.uuid(), seq: z.int().positive() }),
 ]);

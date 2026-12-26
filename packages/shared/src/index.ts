@@ -57,7 +57,6 @@ export * from './profiles.js';
 
 export * from './transfer.js';
 
-export * from './comms.js';
 
 export * from './team.js';
 export * from './names.js';
@@ -67,4 +66,3 @@ export * from './company-connections.js';
 export * from './company-watches.js';
 export * from './observability.js';
 export * from './turbo-cache.js';
-export * from './company-comms.js';

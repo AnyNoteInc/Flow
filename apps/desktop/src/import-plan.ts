@@ -1,4 +1,3 @@
-import { communicationDirectory } from '@flow/integrations';
 import { isDeepStrictEqual } from 'node:util';
 import { sourceDigest } from '@flow/config';
 import type { Storage } from '@flow/db';
@@ -86,17 +85,7 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
       }
     }
   }
-  for (const requested of value.communications ?? []) {
-    const profile = communicationDirectory.find(p => p.channel === requested.channel && p.purpose === requested.purpose);
-    if (!profile) throw new Error('Unknown profile');
-    const { channel,connection } = profile;
-    if (db.comms(owner).registered(profile)) continue;
-    const label = profile.purpose === 'notices' ? 'Бот Mattermost' :
-      { mail:'Почта',mattermost:'Mattermost',telegram:'Telegram' }[channel];
-    warnings.add('Для подключения канала «' + label + '» потребуется отдельное разрешение.');
-    add('connections',label,'Не настроено','Шаблон без доступа','access');
-    steps.push(() => db.comms(owner).suggest({ channel,connection }));
-  }
+  if (value.communications?.length) warnings.add('Каналов связи в «Потоке» больше нет: их настройки пропущены.');
   for (const source of sourceKind.options) {
     const old = before.connections[source], requested = value.connections[source];
     const needsCredential = !!requested.reference && requested.reference !== old.reference;

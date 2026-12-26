@@ -24,25 +24,7 @@ test('the demo uses a dedicated replay profile even in a shell configured for a 
   assert.equal(base.FLOW_CODEX_MODE, 'live');
 });
 
-test('communications demo keeps prior decisions and starts a separate profile on --fresh', () => {
-  const base = { PATH: 'test', FLOW_HOME: '/real', FLOW_TEST_SENTRY: '1', FLOW_CODEX_MODE: 'live',
-    OPENAI_API_KEY: 'synthetic', CODEX_HOME: '/personal', ELECTRON_RUN_AS_NODE: '1' };
-  const launch = (fresh = false) => demoOptions(base, { communications: true, fresh });
-  const { cwd, env } = launch();
-  assert.deepEqual(env, {
-    PATH: 'test', HOME: env.FLOW_HOME, USERPROFILE: env.FLOW_HOME, FLOW_HOME: resolve(cwd, '../../.flow-dev/home/comms'),
-    FLOW_CODEX_MODE: 'replay', FLOW_TEST_SENTRY: '0', FLOW_TEST_ENGINE: '1',
-  });
-  assert.deepEqual(launch().env, env);
-  const first = launch(true).env, second = launch(true).env;
-  assert.notEqual(first.FLOW_HOME, second.FLOW_HOME);
-  for (const copy of [first, second]) {
-    assert.ok(copy.FLOW_HOME.startsWith(env.FLOW_HOME + '-'));
-    assert.deepEqual(copy, { ...env, FLOW_HOME: copy.FLOW_HOME, HOME: copy.FLOW_HOME, USERPROFILE: copy.FLOW_HOME });
-  }
-});
-
-test('macOS launchers choose the local toolchain, default demo and isolated communications profiles',
+test('the macOS launcher chooses the local toolchain and starts the demo',
   { skip: process.platform !== 'darwin' }, async () => {
     const outer = await mkdtemp(resolve(await realpath(tmpdir()), 'flow-launch-'));
     const root = resolve(outer, 'Учебный Поток');
@@ -51,22 +33,13 @@ test('macOS launchers choose the local toolchain, default demo and isolated comm
       await mkdir(bin, { recursive: true });
       await Promise.all([
         mkdir(resolve(root, 'node_modules')),
-        ...['Поток.command', 'Связь.command'].map(file =>
-          copyFile(resolve(import.meta.dirname, '../../../..', file), resolve(root, file))),
+        copyFile(resolve(import.meta.dirname, '../../../..', 'Поток.command'), resolve(root, 'Поток.command')),
         writeFile(resolve(bin, 'node'), '#!/bin/zsh\nexit 89\n', { mode: 0o755 }),
         writeFile(resolve(bin, 'pnpm'), '#!/bin/zsh\nprintf "%s\\n" "$PWD" "$@"\n', { mode: 0o755 }),
       ]);
-      const run = (file, args) => promisify(execFile)(resolve(root, file), args, {
+      const { stdout } = await promisify(execFile)(resolve(root, 'Поток.command'), {
         cwd: outer, env: { PATH: '/usr/bin:/bin', HOME: outer, ZDOTDIR: outer }, timeout: 5000,
       });
-      for (const [name, args, expected] of [
-        ['Поток.command', [], ['demo']],
-        ['Связь.command', [], ['demo:comms']],
-        ['Связь.command', ['--fresh'], ['demo:comms', '--fresh']],
-      ]) {
-        const { stdout } = await run(name, args);
-        assert.deepEqual(stdout.trim().split('\n'), [root, ...expected]);
-      }
-      await assert.rejects(run('Связь.command', ['--fresh', '--unknown']), { code: 2 });
+      assert.deepEqual(stdout.trim().split('\n'), [root, 'demo']);
     } finally { await rm(outer, { recursive: true, force: true }); }
   });

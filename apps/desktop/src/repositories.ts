@@ -12,9 +12,9 @@ import type { Handlers } from './gateway';
 // local roots and external links. No remote client runs during configuration.
 export const examples: RepositoryTarget[] = [
   { id: 'catalog-api', remote: 'https://gitlab.invalid/store/catalog-api.git', branches: ['main', 'develop'],
-    links: { sentryProject: 'catalog', jiraProject: 'CAT', mattermostChannel: 'catalog-dev' } },
+    links: { sentryProject: 'catalog', jiraProject: 'CAT' } },
   { id: 'shipping-api', remote: 'https://gitlab.invalid/store/shipping-api.git', branches: ['main', 'develop'],
-    links: { sentryProject: 'shipping', jiraProject: 'SHIP', mattermostChannel: 'shipping-dev' } },
+    links: { sentryProject: 'shipping', jiraProject: 'SHIP' } },
 ];
 export function localLocation(item: RepositoryConfig, location: WorkspaceLocation = 'workspace') {
   return location + '/repos/' + (item.source === 'local' ? 'source-' : '') + item.id;
@@ -57,7 +57,8 @@ export function validTarget(item: RepositoryConfig, targets: readonly Repository
   return !!target && target.branches.includes(item.defaultBranch) && !item.launch && !item.address &&
     ['', 'pnpm install', 'pnpm install --frozen-lockfile', 'npm ci'].includes(item.setup) &&
     ['', 'pnpm test', 'pnpm test --check', 'pnpm test --run', 'npm test'].includes(item.test) &&
-    Object.entries(item.links).every(([key, ref]) => target.links[key as keyof typeof item.links] === ref);
+    // A training profile of an older «Поток» still names a channel there; nothing reads it (S8-03).
+    Object.entries(item.links).every(([key, ref]) => key === 'mattermostChannel' || target.links[key as keyof typeof item.links] === ref);
 }
 export function repoAvailability(item: RepositoryRecord, targets: readonly RepositoryTarget[] = examples) {
   if (!item.enabled) return 'disabled' as const;

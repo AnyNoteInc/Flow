@@ -1,6 +1,5 @@
-import { commProfile } from './comms.ts';
 import { z } from 'zod';
-import { sourceKind, workflowKey, editableWorkflowId, digest } from './workflows.ts';
+import { commChannel, sourceKind, workflowKey, editableWorkflowId, digest } from './workflows.ts';
 import { scheduleTrigger } from './schedules.ts';
 import { pollMinutes } from './access.ts';
 import { externalToolName, internalTool, toolRole, toolPolicy } from './tools.ts';
@@ -65,10 +64,9 @@ function unique(items: { name: string; role: string }[]) {
   return new Set(items.map(row => row.role + ':' + row.name)).size === items.length;
 }
 export const portableCollections = z.strictObject({
-  // Format 1 files from before messaging remain valid. These are suggestions,
-  // with no connection name, endpoint, authority, cursor, or service user.
-  communications: z.array(commProfile).max(4)
-    .refine(rows => new Set(rows.map(row => row.channel + '/' + row.purpose)).size === rows.length).optional(),
+  // Files written before S8-03 may name the channels. They are accepted and left out.
+  communications: z.array(z.strictObject({ channel: commChannel, purpose: z.enum(['personal', 'notices']) })
+    .refine(item => item.purpose === 'personal' || item.channel === 'mattermost')).max(4).optional(),
   repos: z.record(workflowKey, portableProject).refine(items => Object.keys(items).length <= 101 &&
     new Set(Object.values(items).map(row => row.remote.toLowerCase())).size === Object.keys(items).length),
   connections: z.record(sourceKind, connection).refine(items => sourceKind.options.every(source =>

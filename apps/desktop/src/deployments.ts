@@ -34,7 +34,7 @@ export function memorySwitch(before: Pick<WorkflowDocument, 'memory'> | undefine
 
 export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'validate' | 'checked'>,
   queue: Pick<RunQueue, 'attach' | 'detach' | 'enqueue'>, notify: (item: WorkflowSummary, state: WorkflowDeployment) => void,
-  grant?:(graph:WorkflowDocument)=>string, team?: () => TeamPublisher | undefined,
+  team?: () => TeamPublisher | undefined,
   mailReady?: (card: PublicationCard) => boolean) {
   const registry = db.publications;
   const uncertain = new Map<string, InstalledWorkflow>();
@@ -87,11 +87,6 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
     }
     if ((!completed || !indexed) && content.bindings && content.bindings !== registry.bindings(id)) throw new InvalidApproval();
     if (!completed || !indexed) {
-      if (action==='publish' && graph.graph.trigger.kind==='message') {
-        let current:string|undefined;
-        try { current=grant?.(graph.graph); } catch { throw new InvalidApproval(); }
-        if (!current || content.commGrant!==current) throw new InvalidApproval();
-      }
       const record = catalog.get(id);
       if (record.damagedDraft || !sameRevision(record.draft, content.draft) || registry.rights(id) !== content.rights ||
           JSON.stringify(tests.checked({ id, version })) !== JSON.stringify(report)) throw new InvalidApproval();
@@ -274,8 +269,7 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
     // the published version directly supplies no input. Reject tools and rules.
     if (id === dailyMailId && input && (input.source !== 'schedule' || !origin?.canStart || origin.retryOf ||
         input.key !== 'schedule.' + latest.card.id + '.' + Date.parse(input.time))) throw new Error('Unexpected mail trigger');
-    if (graph.trigger.kind === 'message' && (!origin?.sourceEventId || !origin.canStart ||
-        input?.source !== graph.trigger.source || input.externalId !== origin.sourceEventId)) throw new Error('Source event required');
+    if (graph.trigger.kind === 'message') throw new Error('Removed channel');
     if (input && input.project !== graph.project) throw new Error('Wrong scope');
     return queue.enqueue(id, input ?? {
       source: 'manual', key: randomUUID(), project: graph.project, title: graph.name, time: new Date().toISOString(),

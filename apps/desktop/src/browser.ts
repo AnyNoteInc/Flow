@@ -48,7 +48,6 @@ export type BrowserOptions = {
   window: () => BrowserWindow | undefined;
   publish: (state: BrowserState) => void;
   log: (event: 'blocked' | 'external' | 'download' | 'crashed', data?: Record<string, string>) => void;
-  /** Hosts the system sends the person's Kerberos ticket to without asking (Exchange with Negotiate). */
 };
 
 /** Chromium's network errors: the code only, never the address. */
@@ -63,8 +62,6 @@ export function createBrowser(options: BrowserOptions) {
   /** Where a redirected request started. Request ids only grow: an id at or below `evicted` lost its start. */
   const starts = new Map<number, string>();
   let evicted = 0;
-  /** Hosts the system sends the person's Kerberos ticket to without asking (Exchange with Negotiate). */
-  let tickets = new Set<string>();
   const logged = new Map<string, number>();
   let active: string | null = null;
   let bounds: BrowserBounds = null;
@@ -127,7 +124,7 @@ export function createBrowser(options: BrowserOptions) {
     return profile;
   }
   function asker(opened: ReadonlySet<string>, initiator?: string, first?: string): Asker {
-    return { opened, tickets, initiator, first };
+    return { opened, initiator, first };
   }
 
   const ready = () => profile ??= prepare().catch(error => { profile = undefined; throw error; });
@@ -506,10 +503,6 @@ export function createBrowser(options: BrowserOptions) {
   return {
     state,
     agent,
-    /** The hosts the system gives the Kerberos ticket to, as the core configured them. */
-    setTickets(hosts: readonly string[]) {
-      tickets = new Set(hosts.map(name => name.trim().toLowerCase().replace(/\.$/, '')).filter(Boolean));
-    },
     /** The window closed, or its page went away and the window stays: no tab is shown until the interface places one again. */
     detach(window?: BrowserWindow) {
       bounds = null;

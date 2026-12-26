@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Field, Option, Select } from '@flow/design-system'
-import { messageWatch,type CommRow, type PollableConnection, standardLimits, sameRevision, typedReference, watchSource, type SourceExample, type WatchAction, type WatchCondition, type WatchInput, type WatchView } from '@flow/shared'
+import { type PollableConnection, standardLimits, sameRevision, typedReference, usesRemovedSteps, watchSource, type SourceExample, type WatchAction, type WatchCondition, type WatchInput, type WatchView } from '@flow/shared'
 import { X } from './icons'
 import { CompanyWatchFields, companyTarget, draftOf } from './company-watch-fields'
 import { actionLabels, watchSources } from './watch-data'
@@ -38,14 +38,14 @@ export function scenarioFor(item: WatchView) {
 const localTime = (time: Date) => new Date(time.getTime() - time.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
 type Destination = Extract<WatchAction, { kind: 'run' }>
 
-export function WatchForm({ item, message, generation, finish, connections }: {
+export function WatchForm({ item, generation, finish, connections }: {
   /** Outside the test profile: the company systems whose objects can be watched. */
-  connections?: readonly PollableConnection[]; item?: WatchView; message?:CommRow; generation: number; finish: (saved?: WatchView) => void
+  connections?: readonly PollableConnection[]; item?: WatchView; generation: number; finish: (saved?: WatchView) => void
 }) {
   const form = useRef<HTMLDialogElement>(null)
   const [scenario, choose] = useState(() => item ? scenarioFor(item) : scenarios[0])
   const [draft, setDraft] = useState(() => draftOf(item, connections ?? []))
-  const company = connections && !message ? companyTarget(draft, connections) : undefined
+  const company = connections ? companyTarget(draft, connections) : undefined
   const [question, ask] = useState(item?.condition.meaning ?? '')
   const [expires, until] = useState(item ? localTime(new Date(item.expiresAt)) : '')
   const [repeat, recurring] = useState(item?.repeat ?? false)
@@ -69,9 +69,8 @@ export function WatchForm({ item, message, generation, finish, connections }: {
   const [target, change] = useState(item?.action.kind === 'run' ? item.action.id : '')
   const [failed, fail] = useState(false)
   const [saving, save] = useState(false)
-  const [mention,onlyMention]=useState(item?.condition.event==='mattermost.mention')
-  const matchLabel=message ? 'Указан срок или время' : 'Ответили про кэш'
-  const comment = !!message || (connections ? ['comment', 'reply'].includes(draft.choice) : scenario?.condition.event.endsWith('.comment'))
+  const matchLabel = 'Ответили про кэш'
+  const comment = connections ? ['comment', 'reply'].includes(draft.choice) : scenario?.condition.event.endsWith('.comment')
   const filters = comment || (item && scenario === scenarioFor(item) && (item.condition.author || item.condition.contains))
   useEffect(() => {
     const dialog = form.current!
@@ -81,7 +80,7 @@ export function WatchForm({ item, message, generation, finish, connections }: {
     void api.workflows.list().then(async rows => {
       const result = await Promise.all(rows.filter(row => row.state === 'active' && row.id !== 'sentry-fix').map(async row => {
         const { published } = await api.workflows.get(row.id)
-        if (!published || published.graph.trigger.kind==='message') return
+        if (!published || usesRemovedSteps(published.graph)) return
         const { revision, digest } = published
         return { kind: 'run' as const, id: row.id, version: { revision, digest } }
       }))
@@ -91,12 +90,12 @@ export function WatchForm({ item, message, generation, finish, connections }: {
   }, [])
   const destination = targets.find(row => row.id === target)
   async function submit() {
-    if (saving || !(connections ? company : scenario) && !message || !window.flow) return
+    if (saving || !(connections ? company : scenario) || !window.flow) return
     save(true)
     fail(false)
     try {
       const condition = {
-        ...(message ? mention ? {event:'mattermost.mention' as const} : messageWatch(message.channel,message.id).condition : company?.condition ?? scenario!.condition),
+        ...(company?.condition ?? scenario!.condition),
         ...(filters && author && { author: connections ? typedReference(author) ?? '' : author }), ...(filters && contains.trim() && { contains: contains.trim() }),
         ...(comment && meaning && { meaning: connections ? question.trim() : item?.condition.meaning ?? matchLabel }),
       }
@@ -104,8 +103,8 @@ export function WatchForm({ item, message, generation, finish, connections }: {
       if (!action) throw new Error('Missing target')
       const input = { condition, repeat, action, onExpiry: expiry, ...(expires && { expiresAt: new Date(expires).toISOString() }) }
       const result = item ? await window.flow.watches.update({ generation, id: item.id, patch: { revision: item.revision, ...input } }) :
-        await window.flow.watches.create({ generation, ...message && {message:{id:message.id,version:message.version,digest:message.digest},
-          runId:message.runId},input: { ...input, source: watchSource(condition.event), project: message?'messages':company?.project??'billing', target: message?.id??company?.target??scenario!.target } })
+        await window.flow.watches.create({ generation,
+          input: { ...input, source: watchSource(condition.event), project: company?.project ?? 'billing', target: company?.target ?? scenario!.target } })
       finish(result)
     } catch { fail(true); save(false) }
   }
@@ -115,12 +114,7 @@ export function WatchForm({ item, message, generation, finish, connections }: {
       <header><h2 id="watch-title">{item ? 'Изменить наблюдение' : 'Новое наблюдение'}</h2>
         <Button variant="icon" type="button" disabled={saving} aria-label="Закрыть" onClick={() => finish()}><X size={21} /></Button>
       </header>
-      {message ? <>
-        <strong>{watchSources[message.channel]} · {message.subject}</strong>
-        <p>Новый ответ от {message.author} в этой беседе. Старые сообщения и правки пропускаются.</p>
-        {message.channel==='mattermost' && <label className="watch-toggle">Только упоминания
-          <input type="checkbox" className="flow-switch" role="switch" checked={mention} onChange={e=>onlyMention(e.target.checked)}/></label>}
-      </> : connections ? <CompanyWatchFields connections={connections} draft={draft} locked={!!item}
+      {connections ? <CompanyWatchFields connections={connections} draft={draft} locked={!!item}
         change={next => { setDraft(next); if (next.choice !== draft.choice) { semantic(false); select(''); match('') } }} /> : <>
       <label>Источник и объект
         <Select className="flow-field" value={scenario?.target ?? ''} disabled={!!item} onChange={next => {
@@ -138,8 +132,8 @@ export function WatchForm({ item, message, generation, finish, connections }: {
       </label>
       </>}
       {filters && <div className="watch-pair">
-          {!message && connections && <label>Автор ответа<Field value={author} maxLength={80} placeholder="Любой автор" onChange={e => select(e.target.value)} /></label>}
-          {!message && !connections && <label>Автор ответа<Select className="flow-field" value={author} onChange={next => select(next)}>
+          {connections && <label>Автор ответа<Field value={author} maxLength={80} placeholder="Любой автор" onChange={e => select(e.target.value)} /></label>}
+          {!connections && <label>Автор ответа<Select className="flow-field" value={author} onChange={next => select(next)}>
             <Option value="">Все, кроме меня</Option><Option value="ivan">Иван</Option>
             {author && author !== 'ivan' && <Option value={author}>{author}</Option>}
           </Select></label>}
@@ -174,7 +168,6 @@ export function WatchForm({ item, message, generation, finish, connections }: {
           min={localTime(new Date())} onChange={e => until(e.target.value)} /></label>
         <label>Если срок истёк<Select className="flow-field" value={expiry} onChange={next => onExpiry(next as WatchInput['onExpiry'])}>
           <Option value="notify">Уведомить</Option><Option value="draft">Создать черновик</Option>
-          {message && <Option value="escalate">Эскалация во «Входящих»</Option>}
         </Select></label>
       </div>
       {!expires && <small>По умолчанию — {limits.days} дн.</small>}
@@ -182,7 +175,7 @@ export function WatchForm({ item, message, generation, finish, connections }: {
         <input type="checkbox" className="flow-switch" role="switch" checked={repeat} onChange={e => recurring(e.target.checked)} /></label>
       {failed && <p role="alert">Не удалось сохранить. Проверьте срок, права, лимит и текущую версию.</p>}
       <footer><Button type="button" variant="text" disabled={saving} onClick={() => finish()}>Отмена</Button>
-        <Button type="submit" variant="primary" disabled={saving || !(connections ? company : scenario) && !message || (kind === 'run' && !destination)}>
+        <Button type="submit" variant="primary" disabled={saving || !(connections ? company : scenario) || (kind === 'run' && !destination)}>
           {item ? 'Сохранить изменения' : 'Начать наблюдение'}</Button></footer>
     </form>
   </dialog>

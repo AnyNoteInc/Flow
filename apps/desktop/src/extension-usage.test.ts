@@ -1,11 +1,8 @@
 import { expect, it } from 'vitest';
-import { sampleArea } from '@flow/integrations';
-import { communicationGraph, connectSteps, summaryGraph, workflowDocument, type ServiceCheck, type WorkflowDocument } from '@flow/shared';
+import { connectSteps, summaryGraph, workflowDocument, type ServiceCheck, type WorkflowDocument } from '@flow/shared';
 import { connectionChecks, extensionUsageOf, loadedSkillNames, type UsageSources } from './extension-usage';
 
-const { trigger } = sampleArea('mattermost');
 const summary = summaryGraph('morning', 'billing-api', 'billing');
-const notice = communicationGraph('notice', 'billing-api', trigger, { target: 'notice', connection: 'mm-notices', room: 'pay-dev' });
 function withReviewer(graph: WorkflowDocument): WorkflowDocument {
   const nodes = [...graph.nodes];
   nodes.splice(2, 0, { id: 'review', name: 'Ревью', type: 'agent', position: [400, 0],
@@ -19,7 +16,6 @@ function sources(patch: Partial<UsageSources> = {}): UsageSources {
   return {
     graphs: () => [
       { id: 'morning', draft: null, published: summary },
-      { id: 'notice', draft: notice, published: null },
       // Only the draft adds the reviewer: the published version is still a plain summary.
       { id: 'reviewed', draft: reviewed, published: summaryGraph('reviewed', 'shop', 'billing') },
     ],
@@ -36,11 +32,7 @@ function sources(patch: Partial<UsageSources> = {}): UsageSources {
       { origin: { kind: 'user' }, name: 'search', roles: ['chat'], projects: [], workflows: [] },
     ],
     chat: [],
-    connections: () => ['sentry', 'mm-notices', 'jira'],
-    comms: () => [
-      { channel: 'mattermost', connection: trigger.connection, enabled: true },
-      { channel: 'mail', connection: 'jira', enabled: false },
-    ],
+    connections: () => ['sentry', 'jira'],
     checks: new Map([['sentry', check]]),
     ...patch,
   };
@@ -51,7 +43,6 @@ it('finds the workflows, repositories and profiles of each role, skill, server a
   const users = <T extends { users: unknown[] }>(items: T[], pick: (item: T) => boolean) => items.find(pick)?.users;
   expect(users(usage.roles, item => item.role === 'analyst')).toEqual([
     { kind: 'workflow', id: 'morning', name: 'Утренняя сводка', state: 'published' },
-    { kind: 'workflow', id: 'notice', name: 'Уточнить срок', state: 'draft' },
     { kind: 'workflow', id: 'reviewed', name: 'Утренняя сводка', state: 'published' },
   ]);
   const reviewer = [
@@ -75,15 +66,11 @@ it('finds the workflows, repositories and profiles of each role, skill, server a
       { kind: 'workflow', id: 'morning', name: 'Утренняя сводка', state: 'published' },
       { kind: 'workflow', id: 'reviewed', name: 'Утренняя сводка', state: 'published' },
     ] },
-    { name: 'mm-notices', users: [{ kind: 'workflow', id: 'notice', name: 'Уточнить срок', state: 'draft' }] },
-    // A switched off subscription does not use its connection.
     { name: 'jira', users: [] },
-    { name: trigger.connection, users: [{ kind: 'workflow', id: 'notice', name: 'Уточнить срок', state: 'draft' },
-      { kind: 'comms', channel: 'mattermost' }] },
   ]);
-  // Only ids and names: no prompt, room, path or address of a graph or a server.
+  // Only ids and names: no prompt, path or address of a graph or a server.
   const text = JSON.stringify(usage);
-  for (const leak of ['Сгруппируй', 'Проверь', 'pay-dev', 'billing-api', '://', '/', 'SKILL']) expect(text).not.toContain(leak);
+  for (const leak of ['Сгруппируй', 'Проверь', 'billing-api', '://', '/', 'SKILL']) expect(text).not.toContain(leak);
 });
 
 it('shows the live build its loaded skills and chat servers without any profile', () => {

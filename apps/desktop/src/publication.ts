@@ -12,12 +12,10 @@ import type { WorkflowTests } from './workflow-tests';
  * so a step that reaches a connection cannot be shown in one and missed in the other.
  */
 export function graphReferences(graph: WorkflowDocument, exchange = isDailyMail(graph) && isExchangeMail(graph)) {
-  const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
-  const delivery = graph.nodes.find(node => node.type === 'communicate')?.parameters;
   return {
     roles: graph.nodes.flatMap(node => node.type === 'agent' ? [node.parameters.role] : []),
-    connections: [...exchange ? ['okno'] : [], ...message ? [message.connection] : [], ...delivery?.target === 'notice' ? [delivery.connection] : [],
-      ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] : node.type === 'wait' ? [node.parameters.source] : [])],
+    connections: [...exchange ? ['okno'] : [], ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] :
+      node.type === 'wait' ? [node.parameters.source] : [])],
   };
 }
 
@@ -29,7 +27,7 @@ export function dailyMailOwner(owner: string | undefined, source: string | undef
 }
 
 export function publicationService(catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'checked' | 'validate'>,
-  db: Storage, changed: (card: PublicationCard) => void, grant?: (graph:WorkflowDocument)=>string, owner?: () => string | undefined,
+  db: Storage, changed: (card: PublicationCard) => void, owner?: () => string | undefined,
   exchangeSource?: () => string | undefined) {
   const store = db.publications;
   function describe(input: PublishInput, requester: WorkflowActor) {
@@ -41,11 +39,10 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     if (!selected || !sameRevision(version, selected)) throw new Error('Unrelated version');
     const { graph } = selected;
     const report = tests.checked(input);
-    const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
     const mail = action === 'publish' && isDailyMail(graph);
     const exchange = mail && isExchangeMail(graph);
     const source = exchange ? exchangeSource?.() : 'com.apple.mail';
-    const commGrant = mail ? source && dailyMailOwner(owner?.(), source) : message && action === 'publish' ? grant?.(graph) : undefined;
+    const commGrant = mail ? source && dailyMailOwner(owner?.(), source) : undefined;
     if (exchange && (!commGrant || db.runs.mode !== 'live')) throw new Error('Exchange unavailable');
     if (mail && !exchange && (!commGrant || db.runs.mode !== 'live' || !db.access.application()))
       throw new Error('Apple Mail access unavailable');
@@ -73,15 +70,6 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
       'За запуск отберём до 50 видимых писем за последние сутки. После сна учтём пропущенное время. Письма вне видимого списка в сводку не попадут.',
       'Сводки появятся во «Входящих». Для сохранения в памяти «Потока» нужно отдельное подтверждение.',
     );
-    if (message && action === 'publish') changes.push('Запуск по новому сообщению · ' + message.source + ' · ' +
-      message.connection + ' · ' + message.scope + '. Каждый ответ требует отдельного одобрения.');
-    const delivery = graph.nodes.find(n=>n.type==='communicate')?.parameters;
-    if (delivery && action==='publish') changes.push(delivery.target==='notice' ?
-      'Бот Mattermost · уведомление в #' + delivery.room + ' после одобрения. Текст беседы в канал не копируется.' :
-      'Один фрагмент сообщения получит аналитик без инструментов и памяти. Ответ в исходной беседе после одобрения.');
-    const reply = graph.nodes.find(node=>node.type==='awaitReply');
-    if (reply && action==='publish') changes.push('В исходной беседе ждём ответ до ' + reply.parameters.timeoutSeconds +
-      ' с. Если ответа нет, подготовим черновик напоминания. Для отправки потребуется новое решение.');
     // A team copy, or the withdrawal of one, is approved for the server enrolled now and no other (S5-14).
     const team = graph.deployment === 'team' || (!!applied && catalog.version(id, applied.revision).graph.deployment === 'team');
     const settings = db.team.get();
@@ -100,8 +88,7 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
           'приоритет ' + rule.priority, rule.inbox === 'ask' ? 'через «Входящие»' : 'в очередь'].filter(Boolean).join(' · ')),
       rights: store.rights(id), agents: graph.nodes.filter(node => node.type === 'agent'),
       connections: graphReferences(graph, exchange).connections,
-      channels: graph.nodes.flatMap(node => node.type === 'communicate' && message ?
-        [node.parameters.target==='origin'?message.source:node.parameters.room] : node.type === 'draft' && !delivery ? [node.parameters.channel] : []),
+      channels: graph.nodes.flatMap(node => node.type === 'draft' ? [node.parameters.channel] : []),
       // No network, repository or Code node is representable in the current allowlist.
       addresses: [], repositories: [], codeNodes: [],
       ...team && { server: settings.device!.server },

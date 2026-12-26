@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { summaryGraph } from '@flow/shared';
+import { summaryGraph, withoutRemovedSteps } from '@flow/shared';
+import { graphDigest } from '@flow/config';
+import { oldConversation } from './test-conversation';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 
 const migrationsFolder = join(import.meta.dirname, '../../../packages/db/migrations');
@@ -132,4 +134,17 @@ it('keeps a process memory switch in the draft file and its history (S6-14)', as
   await open();
   expect(catalog.version(id, off.revision).graph.memory).toBe(false);
   expect(catalog.version(id, first.revision).graph).not.toHaveProperty('memory');
+});
+
+// S8-03: a process of the removed channels opens and explains itself; only the version without them can be saved.
+it('reads an old conversation process from its file, refuses to save it and accepts it without the removed steps', () => {
+  const old = oldConversation();
+  const revision = { revision: 1, digest: graphDigest(old) };
+  db.graphs.remember({ ...revision, graph: old }, { by: 'user', tool: 'edit' }, () => catalog.files.write(old, false, null));
+  db.graphs.apply(old.id, revision, 'active');
+  expect(catalog.get(old.id)).toMatchObject({ published: { graph: old }, applied: { status: 'active' }, conflict: false });
+  expect(() => catalog.save({ graph: { ...old, name: 'Другое имя' }, expected: null })).toThrow('Removed steps');
+  expect(() => catalog.restore({ id: old.id, revision: 1, expected: null })).toThrow('Removed steps');
+  const repaired = catalog.save({ graph: withoutRemovedSteps(old), expected: null });
+  expect(catalog.get(old.id)).toMatchObject({ draft: repaired, published: { graph: old } });
 });

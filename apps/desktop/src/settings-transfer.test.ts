@@ -35,7 +35,8 @@ function seed() {
   db.permissions.set('chat', 'workflow_list', 'deny');
   db.routing.save({ ...paymentRuleFor('billing'), revision: 0, contains: 'Не разглашать эту фразу' });
   const { id, remote, links } = examples[0]!;
-  db.repos.save({ id, remote, source: 'clone', links, enabled: true, defaultBranch: 'main', perimeter: true,
+  // The channel is what a repository of an older «Поток» still names.
+  db.repos.save({ id, remote, source: 'clone', links: { ...links, mattermostChannel: 'catalog-dev' }, enabled: true, defaultBranch: 'main', perimeter: true,
     agents: ['reviewer', 'developer'], workflows: ['sentry-fix'], setup: 'pnpm install', test: 'pnpm test' }, null, db.access.epoch());
   writeFileSync(join(home, 'memory/user.md'), 'Личная заметка');
   writeFileSync(join(home, 'mcp/docs.toml'), 'Содержимое сервера');
@@ -308,38 +309,16 @@ it('refuses to apply a snapshot if its verified database backup is replaced duri
   expect(db.getSettings('general').theme).toBe('light');
 });
 
-it('imports only a disabled personal or bot template, accepts the old format and never reinstates a revoked grant', async () => {
+// S8-03: a file of an older «Поток» may still list channels: it is read, they are named as skipped, and nothing is stored.
+it('accepts a file with channels, warns that they are gone and writes none of them back', async () => {
   const f = prepare();
-  const legacy = { ...f.value };
-  delete legacy.communications;
-  f.write(legacy);
-  expect(transferFile(home,() => false).read().value.communications).toBeUndefined();
-  const mails = { channel:'mail',connection:'training-mail' } as const;
-  const tg = { channel:'telegram',connection:'tg-personal' } as const;
-  const bot = { channel:'mattermost',connection:'mm-notices' } as const;
-  const store = db.comms(owner);
-  store.configure({ ...store.access(mails), enabled:true,allowReply:true });
-  const old = store.access(mails);
-  const snapshot = portableSnapshot(db,owner);
-  expect(snapshot.communications).toEqual([{channel:'mail',purpose:'personal'}]);
-  store.configure({ ...old,enabled:false,allowReply:false });
-  f.value.communications = [...snapshot.communications!, { channel:'telegram',purpose:'personal' },{ channel:'mattermost',purpose:'notices' }];
+  f.value.communications = [{ channel: 'telegram', purpose: 'personal' }, { channel: 'mattermost', purpose: 'notices' }];
   f.write();
-  const text = readFileSync(path,'utf8');
-  for (const privateField of [owner,session,mails.connection,'allowReply','@example.invalid','revision','comm_settings'])
-    expect(text).not.toContain(privateField);
   const review = await f.review();
-  expect(review.changes.filter(row=>row.after==='Шаблон без доступа')).toHaveLength(2);
+  expect(review.warnings).toContain('Каналов связи в «Потоке» больше нет: их настройки пропущены.');
+  expect(JSON.stringify(review.changes)).not.toMatch(/telegram|mattermost/);
   expect((await f.apply(review)).confirmed).toBe(true);
-  expect(store.access(mails)).toMatchObject({ enabled:false,allowReply:false,revision:2 });
-  expect(() => store.configure(old)).toThrow('Stale permissions');
-  for (const p of [tg,bot]) {
-    expect(store.registered(p)).toBe(true);
-    expect(store.access(p)).toMatchObject({ enabled:false,allowReply:false,revision:0 });
-    expect(db.comms('c'.repeat(64)).registered(p)).toBe(false);
-  }
-  for (const profile of [{channel:'mail',purpose:'notices'},{channel:'telegram',purpose:'personal',enabled:true},
-    {channel:'telegram',purpose:'personal',connection:'other'}]) {
-    expect(() => f.write({ ...f.value,communications:[profile] } as PortableSettings)).toThrow();
-  }
+  expect(portableSnapshot(db, owner)).not.toHaveProperty('communications');
+  for (const profile of [{ channel: 'mail', purpose: 'other' }, { channel: 'telegram', purpose: 'personal', enabled: true }])
+    expect(() => f.write({ ...f.value, communications: [profile] } as PortableSettings)).toThrow();
 });

@@ -10,13 +10,14 @@ import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { publicationService } from './publication';
 import { summaryFixture, testedProfiles } from './summary';
 import { testPlan, workflowTests } from './workflow-tests';
+import { oldConversation } from './test-conversation';
 
 const graph = summaryGraph('sample', 'billing-api', 'billing');
 const version = { revision: 1, digest: 'a'.repeat(64) };
 const input = { id: graph.id, version, testId: randomUUID() };
 const agent = vi.fn(async ({ model }: GraphAgentTask) => ({ model, threadId: randomUUID(), report: '3 ошибки' }));
 const request = (i: number): NodeRequest => ({ runId: input.testId, executionId: '2', nodeId: graph.nodes[i]!.id,
-  kind: graphOperation(graph.nodes[i]!) });
+  kind: graphOperation(graph.nodes[i]!) as NodeRequest['kind'] });
 function plan(workflowId = 'demo') {
   const value = testPlan(input, { ...version, graph }, agent, new AbortController().signal);
   value.bind({ request: async () => ({ id: '2', status: 'running', workflowId }) }, 'demo');
@@ -128,4 +129,10 @@ it('invalidates a pending publication only when an effective profile used in the
   expect(tests.checked(target)).toBeNull();
   expect(service.decide({ id, version: card.version, digest: card.digest, decision: 'approve' }).status).toBe('expired');
   expect(() => service.request({ ...target, action: 'publish' })).toThrow('Fresh test');
+});
+
+it('names the removed channels as the reason a process cannot be tested, in the training build and with company data', () => {
+  const options = { home: '', catalog: {} as never, history: {} as never, runtime: () => undefined, agent, transcript: '' };
+  for (const company of [undefined, { connection: () => undefined }])
+    expect(workflowTests({ ...options, ...(company && { company }) }).validate(oldConversation())).toEqual({ ok: false, reason: 'removed' });
 });

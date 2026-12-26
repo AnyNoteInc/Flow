@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import { dailyMailGraph, isDailyMail, isExchangeMail, sameRevision, workflowDocument, type EditorResult, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
+import { dailyMailGraph, isDailyMail, isExchangeMail, sameRevision, usesRemovedSteps, withoutRemovedSteps, workflowDocument, type EditorResult, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
   type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
 import { ArrowRight, Check } from './icons'
 import { Deployment, PublicationRequest } from './publication'
@@ -18,7 +18,7 @@ export function revisionOf(value: GraphRevision): GraphRevision {
   return { revision: value.revision, digest: value.digest }
 }
 type View = { template?: TemplateTopology; record?: WorkflowRecord; version?: VersionedWorkflow; detail?: RunDetail }
-type Props = { id: string; run: string | null; scope:string; live?: boolean }
+type Props = { id: string; run: string | null; scope?: number; live?: boolean }
 
 async function loadView(api: NonNullable<Window['flow']>, id: string, run: string | null): Promise<View> {
   const detail = run ? await api.runs.get(run) : undefined
@@ -61,7 +61,8 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
   const mail = graph && isDailyMail(graph)
   const exchange = mail && isExchangeMail(graph)
   const testable = !!record && !record.damagedDraft && record.applied?.status !== 'archived'
-  const editable = testable && !mail
+  const retired = !!graph && usesRemovedSteps(graph)
+  const editable = testable && !mail && !retired
   useEffect(() => {
     const api = window.flow
     if (!api) return
@@ -114,6 +115,10 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
     setBusy(true)
     try {
       if (typeof change === 'number') {
+        if (usesRemovedSteps((await api.workflows.version({ id, revision: change })).graph)) {
+          setMessage('В этой версии есть шаги каналов связи. Её можно посмотреть, но нельзя восстановить.')
+          return
+        }
         await api.workflows.restore({ id, revision: change, expected, damagedDraft: record.damagedDraft })
       } else {
         const parsed = workflowDocument.safeParse(change ?? graph)
@@ -170,8 +175,13 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
         во <a href="#/inbox">«Входящих»</a>, чтобы найти их в <a href="#/memory?tab=processes">памяти процессов</a>.</p>}
       {mail && live && testable && !record.conflict && <p>Смена источника создаёт черновик. Для перехода протестируйте его
         и подтвердите публикацию во <a href="#/inbox">«Входящих»</a>.</p>}
-      {graph?.trigger.kind === 'message' && record?.draft && !sameRevision(record.applied, record.draft) &&
-        <p className="workflow-cadence">Источник черновика · {triggerText(graph.trigger)}</p>}
+      {retired && record && <div className="workflow-external">
+        <p>Этот процесс работал с каналами связи. Их в «Потоке» больше нет, поэтому он не запускается.</p>
+        {testable && !record.conflict && record.deployment !== 'applying' && <>
+          <p>Можно убрать шаги связи и проверить черновик заново или отправить процесс в архив.</p>
+          <Button variant="tonal" disabled={busy} onClick={() => void save(withoutRemovedSteps(graph))}>Убрать шаги связи</Button>
+        </>}
+      </div>}
       {template && detail && <p>Для этого прогона версия шаблона не записана. Показана текущая схема.
         Статусы относятся к выполненным шагам. <a href={'#/processes?run=' + detail.id}>Открыть шаги прогона</a></p>}
       {trigger && record?.draft && editable && !dirty && !busy && <div className="workflow-external">
@@ -200,10 +210,10 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
               onClick={() => setTab(key)}>{tabs[key]}</Button> : null)}
         </nav>
         {record?.draft && editable && !dirty && !busy && <WorkflowAssistant live={live} draft={record.draft} busy={helping}
-          canRun={record.draft.graph.trigger.kind !== 'message' && record.deployment === 'ready' && sameRevision(record.applied, record.draft)}
+          canRun={record.deployment === 'ready' && sameRevision(record.applied, record.draft)}
           setBusy={setHelping} refreshed={() => { reloadTest(n => n + 1); refresh(n => n + 1) }} />}
       </div>
-      {record?.draft && testable && !helping && !busy && graph && record.deployment !== 'applying' && <WorkflowTest key={record.draft.revision + '-' + testRefresh} draft={record.draft} graph={graph}
+      {record?.draft && testable && !retired && !helping && !busy && graph && record.deployment !== 'applying' && <WorkflowTest key={record.draft.revision + '-' + testRefresh} draft={record.draft} graph={graph}
         dirty={dirty} changed={tested} />}
       {record && !helping && !busy && <PublicationRequest record={record} report={report} dirty={dirty} />}
       {tab === 'graph' && (graph || template ? <WorkflowSteps {...{ graph, template, run: detail, selected, pick }}

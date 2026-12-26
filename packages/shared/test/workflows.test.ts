@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { dailyMailGraph, editableWorkflowId, graphRevision, incomingEvent, isDailyMail, isExchangeMail, requests, runStep, runSummary, nodeRequest, summaryGraph, workflowDocument } from '../src/index.js';
+import conversation from './fixtures/conversation.json' with { type: 'json' };
+import { connectSteps, dailyMailGraph, editableWorkflowId, graphRevision, incomingEvent, isDailyMail, isExchangeMail, requests, runStep, runSummary, nodeRequest, summaryGraph, usesRemovedSteps, withoutRemovedSteps, withTrigger, workflowDocument } from '../src/index.js';
 
 const graph = () => summaryGraph('billing-digest', 'billing-api', 'billing');
 
@@ -140,4 +141,22 @@ it('allows one browser step on this computer with its own address field, outside
   expect(toolSubject.safeParse({ ...step7, area: 'browser' }).success).toBe(true);
   expect(toolSubject.safeParse({ ...step7, area: 'watch' }).success).toBe(false);
   expect(toolSubject.safeParse({ ...step7, area: 'browser', account: undefined }).success).toBe(false);
+});
+
+// S8-03: a process saved by an older «Поток» still opens; what is left of it without the channels is an ordinary draft.
+it('reads both shapes of an old conversation process and takes the removed steps out', () => {
+  const long = workflowDocument.parse(conversation);
+  const nodes = long.nodes.slice(0, 2);
+  const short = workflowDocument.parse({ ...long, nodes, connections: connectSteps(nodes) });
+  expect([long, short].map(usesRemovedSteps)).toEqual([true, true]);
+  expect(usesRemovedSteps(graph())).toBe(false);
+  expect(usesRemovedSteps(dailyMailGraph())).toBe(false);
+  for (const [old, left] of [[long, ['question', 'result']], [short, ['question']]] as const) {
+    const repaired = withoutRemovedSteps(old);
+    expect(usesRemovedSteps(repaired)).toBe(false);
+    expect(repaired).toMatchObject({ schemaVersion: 1, id: old.id, name: old.name, project: old.project, trigger: { kind: 'manual' } });
+    expect(repaired.nodes.map(node => node.id)).toEqual(left);
+    expect(workflowDocument.parse(JSON.parse(JSON.stringify(repaired)))).toEqual(repaired);
+    expect(() => withTrigger(old, { kind: 'manual' })).toThrow();
+  }
 });

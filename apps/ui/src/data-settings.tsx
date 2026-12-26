@@ -104,7 +104,7 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
     <RecoverySettings key={attempt} api={api} disabled={locked} />
     {info?.resetAvailable && <div className="preference-note">
       <strong>Сброс временного состояния</strong>
-      <p>После подтверждения проверим копию настроек и закроем приложение. Удалятся прогоны, чаты, переписка, квитанции, учебная почта, память Codex, кандидаты и статистика использования. Учебный Telegram потребуется подключить заново. Заметки Markdown, настройки, файлы процессов и журналы сохранятся.</p>
+      <p>После подтверждения проверим копию настроек и закроем приложение. Удалятся прогоны, чаты, учебная почта, память Codex, кандидаты и статистика использования. Заметки Markdown, настройки, файлы процессов и журналы сохранятся.</p>
       <Button className="reset-state" disabled={locked} variant="text"
         onClick={() => void run('reset')}><Trash2 size={17} />Сбросить состояние</Button>
     </div>}

@@ -39,7 +39,7 @@ function describe(event: RunSummary['event']) {
 // the company connectors process already delivered for the run's project in the last day: no
 // step opens a connection of its own. An agent gets the run's event, the collected events and
 // the previous report as data. A draft stays in the run, except for the channel «jira»: it becomes a
-// comment card in the Inbox for the issue the run started from. Messages to people come with S6-17.5.
+// comment card in the Inbox for the issue the run started from.
 export function companySummary({ agent, run, recent, connection, presets = defaultPresets, atStart, message, comment, now = Date.now }: Options) {
   const collected: string[] = [];
   let report: string | undefined;

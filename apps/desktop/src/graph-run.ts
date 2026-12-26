@@ -1,13 +1,11 @@
-import { communicationPlan,type CommunicationRuns } from './comm-workflow';
 import type { ReplyWaits } from './reply-wait';
 import type { RunOptions, StepContext } from '@flow/engine';
-import { dailyMailId, graphOperation, isDailyMail, type Presets, type RoutedEvent, type ServiceConnection, type SourceKind, type RunSummary, type VersionedWorkflow } from '@flow/shared';
+import { dailyMailId, graphOperation, isDailyMail, usesRemovedSteps, type Presets, type RoutedEvent, type ServiceConnection, type SourceKind, type RunSummary, type VersionedWorkflow } from '@flow/shared';
 import type { dailyMail } from './daily-mail';
 import type { RoleBindings } from './role-bindings';
 import type { WorkflowCatalog } from './workflow-catalog';
 import { expectedNode, localSummary, type GraphAgent } from './summary';
 import { companySummary } from './company-summary';
-import type { MessageAreas } from './message-routing';
 import type { BrowserSteps } from './browser-step';
 
 /** S6-17.3b: outside the test profile, steps read company events and saved connections. */
@@ -15,8 +13,6 @@ export interface CompanyData {
   recent: (source: SourceKind, project: string, since: number) => RoutedEvent[];
   connection: (name: string) => ServiceConnection | undefined;
   comment: (run: RunSummary, body: string) => string | undefined;
-  /** Where messages may start a process (S6-17.5c). */
-  area: MessageAreas;
   mail?: ReturnType<typeof dailyMail>;
 }
 
@@ -24,27 +20,27 @@ export interface CompanyData {
 // The execution ID and installed n8n workflow are independently bound by the queue.
 export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgent, privateInput: (run: RunSummary) => string | undefined,
   registerWait: ReplyWaits['register'], profiles: (run: string) => Presets | undefined, available: (source: SourceKind) => boolean,
-  bindings?: RoleBindings,communication?:CommunicationRuns, company?: CompanyData, browser?: () => BrowserSteps | undefined) {
+  bindings?: RoleBindings, company?: CompanyData, browser?: () => BrowserSteps | undefined) {
   type Summary = Pick<ReturnType<typeof localSummary>, 'apply'> & Partial<Pick<ReturnType<typeof localSummary>, 'restore'>> & { result(): { sent: 0 } };
-  type Context = { delivery?:ReturnType<typeof communicationPlan>; plan: VersionedWorkflow; summary: Summary };
+  type Context = { plan: VersionedWorkflow; summary: Summary };
   const jobs = new Map<string, Context>();
   function start(plan: VersionedWorkflow, run: RunSummary, message?: string): Context {
     if (run.workflowId === dailyMailId) {
       if (!company?.mail || !isDailyMail(plan.graph)) throw new Error('Mail unavailable');
       return { plan, summary: company.mail.forRun(run) };
     }
+    if (usesRemovedSteps(plan.graph)) throw new Error('Removed steps');
     const target = bindings?.forGraph(agent, plan.graph) ?? agent;
     const preset = profiles(run.id);
     const atStart = bindings && (() => bindings.configuration(plan.graph, preset).presets);
-    const delivery = plan.graph.nodes.some(n=>n.type==='communicate') ? communicationPlan(plan.graph,agent,atStart?.() ?? preset,communication?.redactor,company?.area) : undefined;
     const step: GraphAgent = (task, signal) =>
       target(task, signal, { runId: run.id, workflowId: run.workflowId, memory: plan.graph.memory !== false });
-    return { plan,delivery, summary: company
+    return { plan, summary: company
       ? companySummary({ agent: step, run, recent: company.recent, connection: company.connection, comment: body => company.comment(run, body), ...(preset && { presets: preset }), ...(atStart && { atStart }), ...(message && { message }) })
       : localSummary(step, message, preset, atStart) };
   }
   function restore(job: Context, steps: StepContext['previous']) {
-    if (job.delivery || !job.summary.restore || !steps.some(step => step.kind === 'browser' && step.status === 'completed'))
+    if (!job.summary.restore || !steps.some(step => step.kind === 'browser' && step.status === 'completed'))
       throw new Error('Lost graph context');
     job.summary.restore(steps);
   }
@@ -66,19 +62,6 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
     async execute(ctx) {
       const { job, node } = resolve(ctx);
       jobs.set(ctx.run.id, job);
-      if (job.delivery) {
-        if (!communication) throw new Error('No communication service');
-        const source = communication.source(ctx);
-        const reply=node.type==='draft' ? communication.response(ctx) : undefined;
-        const meta = await job.delivery.apply(node,ctx.signal,source.post,reply);
-        ctx.signal.throwIfAborted();
-        communication.source(ctx);
-        if (node.type==='communicate') communication.request(ctx,job.delivery);
-        if (node.type==='awaitReply') communication.register(ctx,node);
-        if (reply?.outcome==='timeout' && !communication.remind(ctx))
-          meta.summary='Срок истёк. В беседе появились изменения, напоминание не добавлено.';
-        return {result:{runId:ctx.run.id,outcome:'next'},meta};
-      }
       if (node.type === 'browser') {
         const steps = browser?.();
         if (!steps || ctx.request.preview) throw new Error('No browser');
@@ -100,7 +83,6 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
       if (!job || steps.length !== job.plan.graph.nodes.length + 1 || !job.plan.graph.nodes.every((node, i) =>
         steps[i + 1]?.nodeId === node.id && steps[i + 1]?.kind === graphOperation(node) && steps[i + 1]?.status === 'completed'))
         return false;
-      if (job.delivery) return job.delivery.complete() && communication?.delivered(run)===true;
       try { return job.summary.result().sent === 0; } catch { return false; }
     },
     async cleanup(run) { jobs.delete(run.id); },

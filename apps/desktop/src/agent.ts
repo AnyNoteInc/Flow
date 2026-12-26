@@ -830,33 +830,6 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       return reply.verdict;
     } finally { signal.removeEventListener('abort', abort); }
   }
-  // A separate read-only question in a verified training worktree. It never
-  // borrows a personal chat, its history, or an inbound message as a prompt.
-  async function communicationQuestion(revision: number, current: () => boolean, signal: AbortSignal) {
-    const user = owner(), session = hostSession, projects = conversations?.projects;
-    if (mode !== 'replay' || !user || !session || !projects || closing) throw new Error('Unavailable');
-    const active = () => !closing && !signal.aborted && user === owner() && session === hostSession && current();
-    const project = 'catalog-api';
-    const result = await projects.run(project,revision,active,async lease => {
-      const threadId = randomUUID();
-      const abort = () => { void invoke({ method:'cancel', threadId },4000).catch(() => {}); };
-      signal.addEventListener('abort',abort,{ once:true });
-      try {
-        lease.verify();
-        if (!active()) throw new Error('Profile changed');
-        const reply = await invoke({ method:'question', session,threadId,slot:lease.slot,text:sampleQuestion });
-        if (!active() || reply.type !== 'question' || redactor.containsSecret(JSON.stringify(reply.answer)))
-          throw new Error('Question failed');
-        const citation = reply.answer.references[0]!;
-        if (citation.file !== 'src/RefundService.ts' || citation.line !== 4) throw new Error('Unrelated reference');
-        trainingExcerpt(project,citation);
-        return { project,revision,commit:lease.slot.commit,citation,explanation:reply.answer.text,workspace:lease.slot.workspace };
-      } finally { signal.removeEventListener('abort',abort); }
-    });
-    const { workspace,...proof } = result;
-    if (!active() || !projects.allowed({ id:project,revision,workspace },proof.commit)) throw new Error('Stale reference');
-    return proof;
-  }
   /**
    * S6-17.3d3, S7-13: the live interface check after the person approved starting the application. Its thread gets
    * the browser tools of its run's check tab through the gateway, and nothing else: no computer use.
@@ -945,5 +918,5 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   };
   // Text removed before the last exit goes now, without waiting for a sign-in.
   routes.sweep();
-  return { handlers, owner, decided, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, decided, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

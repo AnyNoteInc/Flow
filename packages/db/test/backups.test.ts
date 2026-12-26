@@ -180,23 +180,6 @@ it('honours revocation while the application is closing without replacing the cu
   expect(db.getSettings('general').theme).toBe('dark');
 });
 
-it('keeps a messaging revocation made after a backup, including its higher decision revision', async () => {
-  const profile = { channel:'telegram',connection:'training' } as const;
-  const store = db.comms(owner);
-  store.configure({ ...store.access(profile),enabled:true,allowReply:true });
-  const enabled = store.access(profile);
-  const chosen = entry(await db.snapshot('manual'));
-  const safety = await db.snapshot('before-restore');
-  const restore = db.prepareRestore(chosen,safety);
-  store.configure({ ...enabled,enabled:false,allowReply:false });
-  const revoked = store.access(profile);
-  db.close();
-  restore();
-  db = await open();
-  expect(db.comms(owner).access(profile)).toEqual(revoked);
-  expect(() => db.comms(owner).configure(enabled)).toThrow('Stale permissions');
-});
-
 // S6-15: the keychain keeps the current token, so an old address must not come back with a backup.
 it('keeps the current company addresses when an older copy is restored', async () => {
   const gitlab = { kind: 'gitlab', name: 'gitlab', origin: 'https://old.company.test/', projects: ['shop/checkout'], token: '${secret:company.gitlab.token}' } as const;

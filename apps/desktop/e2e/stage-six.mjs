@@ -94,7 +94,7 @@ test('stage 6: errors before, during and after sleep are handled once with the w
       // The comment in Jira needs a decision of its own.
       // The approval opened the page of the run.
       await inbox.getByRole('link', { name: /^Входящие/ }).first().click();
-      await inbox.getByRole('link', { name: 'Сообщения', exact: true }).click();
+      await inbox.getByRole('link', { name: 'Черновики', exact: true }).click();
       await inbox.getByLabel('Ключ задачи Jira').fill('PAY-12');
       await inbox.getByRole('button', { name: 'Подготовить комментарий' }).click();
       const comment = inbox.getByRole('article', { name: 'Комментарий в Jira · PAY-12' });

@@ -6,7 +6,7 @@ import {
   memoryEntry, memoryProposal, memoryText, type MemoryQuery, type MemoryRef, type MemoryUpdate, type MemoryPacket, type MemoryCard, type MemoryDecision, type MemoryOutcome,
   type MemoryProposal, type MemoryScope, type SuggestMemory,
 } from '@flow/shared';
-import type { RunAccess, Storage } from '@flow/db';
+import type { Storage } from '@flow/db';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { trainingFiles } from '@flow/config';
 import { checkedRoot } from './project-workspaces';
@@ -24,7 +24,7 @@ function emptyLibrary(home: string) {
     return lstatSync(folder).isDirectory() && !readdirSync(folder).some(file => /\.md$/i.test(file));
   });
 }
-export function processMemories(home: string, db: Storage, account: Account, redactor: Redactor, logs: Pick<SessionLogger, 'query'>, changed: () => void,access:()=>RunAccess=()=>[]) {
+export function processMemories(home: string, db: Storage, account: Account, redactor: Redactor, logs: Pick<SessionLogger, 'query'>, changed: () => void) {
   let active: ReturnType<typeof create> | undefined;
   const sensitive = (text: string) => redactor.containsSecret(text);
   function project(key: string) {
@@ -70,24 +70,11 @@ export function processMemories(home: string, db: Storage, account: Account, red
         isDeepStrictEqual(item.entry.scope, proposal.scope) && item.entry.source.repo === proposal.source.repo &&
         target.keep?.id === keep?.entry.id && target.keep?.text === keep?.entry.text);
     }
-    function sourceStatus({source}:MemoryProposal) {
-      try {
-        if (source.kind==='message') {
-          const store=db.comms(owner), {target}=store.get(source.id);
-          if (!source.decision || !store.editProof(source.id,source.decision)) return 'stale';
-          return access().some(g=>g.owner===owner && g.channel===target.channel &&
-            g.connection===target.connection && g.enabled)?'valid':'unavailable';
-        }
-        if (source.kind==='step' || source.kind==='log') {
-          if (db.runs.visible(source.id,access())) return 'valid';
-          const {event}=db.runs.get(source.id);
-          const original=event.externalId && db.comms(owner).events.read(event.externalId);
-          if (!original) return 'stale';
-          const grant=db.comms(owner).access(original.post.target);
-          return grant.enabled && grant.revision===original.revision?'unavailable':'stale';
-        }
-        return 'valid';
-      } catch { return 'stale'; }
+    // A proposal from a removed channel has lost its source, so its card closes by itself (S8-03).
+    function sourceStatus({ source }: MemoryProposal) {
+      if (source.kind === 'message') return 'stale';
+      if (source.kind !== 'step' && source.kind !== 'log') return 'valid';
+      try { return db.runs.visible(source.id) ? 'valid' : 'stale'; } catch { return 'stale'; }
     }
     function available(input:MemoryProposal) {
       return current() && safe(input) && sourceStatus(input)==='valid';
@@ -193,15 +180,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
       }
       if (origin.kind === 'manual') return propose({ text, by: 'user', category: 'lesson', scope: origin.scope,
         source: { kind: 'chat', id: 'manual', internal: false, external: 'unknown' } }, 'Вы предложили сохранить эту заметку.');
-      if (origin.kind==='message') {
-        const store=db.comms(owner),item=store.get(origin.id);
-        if (item.digest!==origin.digest || item.version!==origin.version || sensitive(JSON.stringify(item)))
-          throw new Error('Беседа изменилась.');
-        return propose({text,by:'user',category:'preference',scope:{kind:'people'},
-          source:{kind:'message',id:item.id,decision:origin.decision,external:'yes',internal:false}},
-          'Рабочее правило из вашей правки ответа. Исходная переписка в заметку не включена.');
-      }
-      if (!db.runs.visible(origin.run,access())) throw new Error('Unknown source');
+      if (!db.runs.visible(origin.run)) throw new Error('Unknown source');
       const run = db.runs.detail(origin.run);
       const normalize = (value?: string | null) => value?.trim().replace(/\s+/g, ' ');
       if (run.event.source === 'chat') {
@@ -214,7 +193,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
       } else if (origin.kind === 'log') {
         const [line] = await logs.query({ source: origin.session, run: run.id, seq: origin.seq });
         if (!line || line.session !== origin.session || line.seq !== origin.seq || line.run !== run.id ||
-          normalize(line.msg) !== text || account.owner(generation) !== owner || !db.runs.visible(origin.run,access())) throw new Error('Unknown log line');
+          normalize(line.msg) !== text || account.owner(generation) !== owner || !db.runs.visible(origin.run)) throw new Error('Unknown log line');
       }
       const repo = run.workflowId === 'sentry-fix' ? localProject.id :
         run.workflowId === 'engine-check' || (run.workflowId === 'mail-digest' && run.event.project === 'mail') ? undefined : run.event.project;

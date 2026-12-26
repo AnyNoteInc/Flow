@@ -45,30 +45,19 @@ export function readAddress(input: string): Address {
 }
 
 /**
- * Who asks for a request. Origins on this computer and hosts that get the person's Kerberos ticket are guarded:
+ * Who asks for a request. Origins on this computer are guarded:
  * only a request from the same origin, or a navigation of the person's own in a tab where they typed the address,
  * reaches them, and a redirect may not lead there from anywhere else.
  */
 export type Asker = {
   /** Origins on this computer the person typed in the tab that asks. */
   opened: ReadonlySet<string>;
-  /** Hosts the system sends the person's Kerberos ticket to without asking. */
-  tickets: ReadonlySet<string>;
   /** The origin of the page or frame behind the request; absent for a navigation of the person's own. */
   initiator?: string;
   /** The address the request started from, when it was redirected. */
   first?: string;
 };
 
-/** Chromium matches its Kerberos allowlist by the end of the name: an entry covers every host that ends with it. */
-export function ticketed(name: string, tickets: ReadonlySet<string>) {
-  for (const entry of tickets) if (entry && name.endsWith(entry)) return true;
-  return false;
-}
-
-function host(address: string | undefined) {
-  return address === undefined ? undefined : parse(address)?.hostname;
-}
 function start(url: URL, asker: Asker) {
   return asker.first === undefined ? url : parse(asker.first);
 }
@@ -85,15 +74,10 @@ export function requestAllowed(address: string, asker: Asker) {
       if (!loopback(url.hostname)) return false;
     // falls through
     case 'https:': case 'wss:': {
-      if (loopback(url.hostname)) {
-        const target = origin(url);
-        return asker.opened.has(target) && !!first && origin(first) === target &&
-          (asker.initiator === undefined || asker.initiator === target);
-      }
-      const name = url.hostname.replace(/\.$/, '');
-      if (!ticketed(name, asker.tickets)) return true;
-      return !!first && first.hostname.replace(/\.$/, '') === name &&
-        (asker.initiator === undefined || host(asker.initiator)?.replace(/\.$/, '') === name);
+      if (!loopback(url.hostname)) return true;
+      const target = origin(url);
+      return asker.opened.has(target) && !!first && origin(first) === target &&
+        (asker.initiator === undefined || asker.initiator === target);
     }
     default: return false;
   }

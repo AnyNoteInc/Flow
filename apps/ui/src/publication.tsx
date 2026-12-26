@@ -1,12 +1,11 @@
 import { useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
 import {
-  dailyMailId, isExchangeMail, sameRevision, type PublicationCard, type PublishInput, type WorkflowActor, type WorkflowRecord, type WorkflowTestReport,
+  dailyMailId, isExchangeMail, sameRevision, usesRemovedSteps, type PublicationCard, type PublishInput, type WorkflowActor, type WorkflowRecord, type WorkflowTestReport,
 } from '@flow/shared'
 import { Check, Inbox as InboxIcon } from './icons'
 import { workflowLink } from './routes'
 import { TestReport } from './workflow-test'
-import { channelNames } from './comm-data'
 import { triggerText } from './trigger-text'
 
 const titles = { publish: 'Публикация', unpublish: 'Снятие с публикации', archive: 'Архивация' }
@@ -80,8 +79,7 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
       {content.changes.length ? <ul>{content.changes.map((line, i) => <li key={i}>{line}</li>)}</ul> : <p>Повторная активация</p>}
       <dl>{[
         ['Автор', actor(content.author)], ['Инициатор', actor(content.requester)],
-        ['Подключения', content.connections.join(', ')], ['Каналы', content.channels.map(value => content.trigger.kind === 'message' && value === content.trigger.source ?
-          channelNames[content.trigger.source] : '#' + value).join(', ')],
+        ['Подключения', content.connections.join(', ')], ['Каналы', content.channels.map(value => '#' + value).join(', ')],
         ['Внешние адреса', content.addresses.join(', ')], ['Репозитории', content.repositories.join(', ')],
         ['Узлы Code', content.codeNodes.join(', ')],
       ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Нет'}</dd></div>)}</dl>
@@ -91,7 +89,7 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
         <summary>{roles[node.parameters.role]} · {node.parameters.model}</summary><p>{node.parameters.prompt}</p>
       </details>)}
     </div>
-    {content.report && <TestReport value={content.report} fromMessage={content.trigger.kind === 'message'} />}
+    {content.report && <TestReport value={content.report} />}
     <p className="decision-hint">{content.workflowId === dailyMailId
       ? content.action === 'publish' ? <>Проверка использовала вымышленное письмо. После публикации Codex получит{' '}
         {content.connections.includes('okno') ? 'темы и фрагменты прочитанных писем из Exchange через okno.' :
@@ -132,17 +130,15 @@ export function Deployment({ record, disabled }: { record: WorkflowRecord; disab
       deployment === 'failed' ? <>
         <p role="alert">Не удалось применить решение в n8n. Повторите после завершения активных прогонов.</p>
         <Button onClick={() => void act(true)} disabled={busy || disabled}>Повторить применение</Button>
-      </> : deployment === 'blocked' ? <p role="alert">Подтверждение устарело. Нужна повторная проверка.</p> :
+      </> : deployment === 'blocked' && published && usesRemovedSteps(published.graph) ? <Chip>Не запускается</Chip> :
+        deployment === 'blocked' ? <p role="alert">Подтверждение устарело. Нужна повторная проверка.</p> :
         applied?.status === 'archived' ? <Chip>В архиве</Chip> :
           applied?.status === 'inactive' ? <Chip>Снят с публикации</Chip> :
             published && applied?.status === 'active' && (deployment === 'ready' ? <>
               <Chip>Активна версия {published.revision}</Chip>
               {record.id === dailyMailId && <span>{isExchangeMail(published.graph) ? 'Exchange через okno' : 'Apple Mail'}</span>}
-              {published.graph.trigger.kind === 'message' ? <>
-                <span>Запуск по новому сообщению · {channelNames[published.graph.trigger.source]}</span>
-                <a className="run-link" href="#/inbox/messages">Открыть сообщения</a>
-              </> : <Button variant="primary" disabled={busy || disabled} onClick={() => void act(false)}>
-                Запустить версию {published.revision}</Button>}
+              <Button variant="primary" disabled={busy || disabled} onClick={() => void act(false)}>
+                Запустить версию {published.revision}</Button>
             </> : <Chip>Ожидаем подключения n8n</Chip>)}
     {error && <p role="alert">Не удалось выполнить действие. Проверьте актуальную версию.</p>}
   </div>

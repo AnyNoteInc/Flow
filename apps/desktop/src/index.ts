@@ -28,7 +28,7 @@ import { localNetwork } from '@flow/integrations';
 import { createScreenLock } from '@flow/screen';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { authorizeReplayDelivery } from '@flow/integrations';
-import { audiences, openStorage, type Storage } from '@flow/db';
+import { openStorage, type Storage } from '@flow/db';
 import { events, ipcFailure, observabilityConnection, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
 import { createProcesses } from './processes';
@@ -47,8 +47,7 @@ import { companyConnections } from './company-connections';
 import { authorizeCompanyDelivery } from './company-delivery';
 import { companyQueries, type CompanyQueries } from './company-queries';
 import { companySources } from './company-sources';
-import { channelProcess, exchangeSignIn, negotiateServers, telegramSecrets, ticketAllowlist } from './channel-process';
-import { telegramSessions } from './telegram-sign-in';
+import { clearRetiredConnections } from './retired-connections';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
 import { rehearsalCodex } from './codex-binary';
@@ -191,7 +190,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     if (channel === 'settings.accessChanged') agent?.accessChanged();
     if (channel === 'agent.screen') activity?.screen(payload as FlowEvents['agent.screen']);
     if (['runs.changed', 'run.step', 'runs.capacity', 'settings.changed', 'settings.accessChanged', 'schedules.changed',
-      'comms.changed','agent.screen', 'inbox.changed', 'inbox.publication', 'inbox.command', 'watches.changed', 'chat.changed'].includes(channel)) activity?.schedule();
+      'agent.screen', 'inbox.changed', 'inbox.publication', 'inbox.command', 'watches.changed', 'chat.changed'].includes(channel)) activity?.schedule();
     const contents = mainWindow?.webContents;
     if (!contents || contents.isDestroyed() || !isUiDocument(contents.getURL())) return;
     const update = events[channel].safeParse(payload);
@@ -252,8 +251,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       data: { loaded: report.loaded.length, pending: report.pending.length, errors: report.errors.length },
     });
   }, redactor.containsSecret);
-  const grants=()=>processes?.runAccess()??[];
-  const canShow=(line:FlowEvents['log.append'])=>visibleLog(storage,grants,line);
+  const canShow = (line: FlowEvents['log.append']) => visibleLog(storage, line);
   const logs = createSessionLogger(home, {
     redactor,
     deferRetention: true,
@@ -309,8 +307,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       'logs.list': async filter => {
         const rows=await logs.list(filter);
         if (filter?.kind!=='run') return rows;
-        const access=grants();
-        return rows.filter(row=>db.runs.visible(row.id,access));
+        return rows.filter(row => db.runs.visible(row.id));
       },
       'logs.query': async filter => (await logs.query(filter,canShow)).filter(canShow),
       'logs.exportForSupport': session => supportArchive(home, logs, session,db),
@@ -424,7 +421,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       if (shutdown.exiting() || !mainWindow) return false;
       const { response } = await dialog.showMessageBox(mainWindow, {
         type: 'warning', message: 'Сбросить временное состояние «Потока»?',
-        detail: 'Остановим прогоны и закроем приложение. Удалятся история чатов, прогоны, предложения, решения, учебная почта, переписка, квитанции, сессия Telegram, снимки и память Codex. Настройки, Markdown в memory/, процессы, журналы и резервная копия сохранятся.',
+        detail: 'Остановим прогоны и закроем приложение. Удалятся история чатов, прогоны, предложения, решения, учебная почта, снимки и память Codex. Настройки, Markdown в memory/, процессы, журналы и резервная копия сохранятся.',
         buttons: ['Отмена', 'Сбросить и закрыть'], defaultId: 0, cancelId: 0,
       });
       return response === 1 && !shutdown.exiting();
@@ -448,8 +445,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     logs.configure(db.getSettings('data'));
     logs.attachIndex(db.logs);
     logs.log('info', 'storage.ready', 'Базы данных готовы');
-    activity = activityService(db, logs, () => publish('activity.changed', null),
-      ()=>audiences(db.runs.mode,grants()));
+    activity = activityService(db, logs, () => publish('activity.changed', null));
     await activity.start();
     const tools = toolAuthority({
       // A live Codex works longer than a recorded one (S6-17.3e4).
@@ -566,12 +562,11 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       changed: () => publish('tools.changed', null),
       permissionsChanged: () => { tools?.refresh(); publish('mcp.changed', null); publish('settings.accessChanged', null); },
     });
-    const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null),()=>processes?.runAccess()??[]);
-    // S6-17.1: the test build keeps company secrets in memory only, like the team device token.
+    const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null));
     // S7-08: the agent's tools of the built-in browser. S7-09: the test build keeps service-account passwords, the seal
-    // of browser steps and the n8n credentials as safeStorage ciphers in a file of its FLOW_HOME, so that a run goes on
+    // of browser steps, the n8n credentials and the secrets of connections as safeStorage ciphers in a file of its FLOW_HOME, so that a run goes on
     // after a restart; the OS keychain is not touched.
-    const stepVault = testBuild ? testVault(home, testEncryption(home, safeStorage), name => name.startsWith('browser.') || name.startsWith('n8n.'), redactor) : vault;
+    const stepVault = testBuild ? testVault(home, testEncryption(home, safeStorage), name => /^(?:browser|n8n|company|telegram-db)\./.test(name), redactor) : vault;
     browserAgent = browserTools({
       home, browser: browser.agent, store: db.browser, owner: generation => agent?.owner(generation),
       vault: stepVault,
@@ -586,51 +581,25 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         stale: 'Страница изменилась: форма не отправлена', submitted: 'Форма отправлена после одобрения', failed: 'Форму не удалось отправить',
       }[event] ?? 'Браузер агента', { source: 'mcp-gateway', ...(data && { data }) }),
     });
-    const companyVault = testBuild ? memoryVault(name => name.startsWith('company.') || name.startsWith('telegram-db.'), redactor) : vault;
     // S6-17.2: the connectors process of the company systems. The test profile reaches loopback only.
     const connectors = (serviceName: string, mode: 'company' | 'queries') => () => utilityProcess.fork(join(__dirname, 'company-connectors.cjs'), [], {
         serviceName, cwd: home, stdio: 'ignore',
         env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: mode, ...(isolated && { FLOW_CONNECTOR_LOOPBACK: '1' }),
           ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
       });
-    const polled = companySources({ db, vault: companyVault, logs, fork: connectors('Flow Company Connectors', 'company'),
+    const polled = companySources({ db, vault: stepVault, logs, fork: connectors('Flow Company Connectors', 'company'),
       status: (id, online) => publish('connector.status', { id, status: online ? 'online' : 'offline' }) });
     company = polled;
     // S6-17.6: Grafana, Elasticsearch and Jaeger for agents, in a process of its own.
-    queries = companyQueries({ db, vault: companyVault, logs, fork: connectors('Flow Company Queries', 'queries') });
+    queries = companyQueries({ db, vault: stepVault, logs, fork: connectors('Flow Company Queries', 'queries') });
     const observed = queries;
-    // S6-17.5: mail and messengers run in a process of their own, outside the test profile. In it the
-    // process serves «Проверить подключение» only, and reaches loopback only.
-    const channel = (serviceName: string, mail: boolean, env: Record<string, string> = {}) => () =>
-      utilityProcess.fork(join(__dirname, 'company-channel.cjs'), [], {
-        serviceName, cwd: home, stdio: 'ignore', respondToAuthRequestsFromMainProcess: mail,
-        env: { HOME: home, USERPROFILE: home, FLOW_CONNECTOR_MODE: 'channel', ...(isolated && { FLOW_CONNECTOR_LOOPBACK: '1' }), ...env,
-          ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
-      });
-    const channels = {
-      exchange: channelProcess({ fork: channel('Flow Company Mail', true) }),
-      // TDLib is native code from this application's own bundle (S6-17.5b), never from FLOW_HOME.
-      telegram: channelProcess({ fork: channel('Flow Telegram', false, { FLOW_CONNECTOR_HOME: home, FLOW_TDLIB: bindings }),
-        secrets: telegramSecrets(companyVault) }),
-    };
-    const telegram = telegramSessions({ home, channel: channels.telegram, vault: companyVault,
-      connection: name => db.companyConnections.get(name)?.connection,
-      changed: (connection, state) => processes?.sessionChanged(connection, state) });
-    await telegram.sweep(db.companyConnections.list().flatMap(({ connection }) => connection.kind === 'telegram' ? [connection.name] : []))
-      .catch(() => logs.log('warn', 'telegram.sweep.failed', 'Не удалось удалить сессию Telegram без подключения', { source: 'connectors' }));
-    const signIn = exchangeSignIn({ channel: channels.exchange, vault: companyVault });
-    app.on('login', (event, contents, details, info, callback) => {
-      event.preventDefault();
-      void signIn(contents, details, info).then(answer => answer ? callback(answer.user, answer.password) : callback(), () => callback());
-    });
-    // The ticket allowlist is the network service's, not one session's: the built-in browser would send the ticket too,
-    // so it guards these hosts from other sites.
-    const ticketServers = () => {
-      const servers = negotiateServers(db.companyConnections.list().map(view => view.connection));
-      session.defaultSession.allowNTLMCredentialsForDomains(ticketAllowlist(servers));
-      browser.setTickets(servers ? servers.split(',') : []);
-    };
-    ticketServers();
+    // S8-03: the secrets of the channels leave the keychain once; the start does not wait for it.
+    void clearRetiredConnections({ home, store: db.companyConnections, vault: stepVault }).then(left => {
+      if (left) logs.log('warn', 'connections.retired', 'Не удалось удалить данные входа убранных подключений. Повторим при следующем запуске.', { data: { left } });
+    }, () => logs.log('warn', 'connections.retired', 'Не удалось удалить файлы убранных подключений. Повторим при следующем запуске.'));
+    // Chromium's NTLM and Kerberos allowlist. An empty list is no list to it: on Windows it then sends the person's
+    // domain credentials to every host of the Local intranet zone. A name that never resolves stands for none.
+    session.defaultSession.allowNTLMCredentialsForDomains('flow.invalid');
     powerMonitor.on('suspend', polled.suspend);
     powerMonitor.on('suspend', observed.stop);
     powerMonitor.on('resume', polled.resume);
@@ -649,7 +618,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         agent!.graphAgent(task, signal),
       () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, { ...agent, withScreen }, () => tools?.clear(), memories, bindingsForRoles,
       { vault: testBuild ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
-        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, channels, observed, browserAgent.tools,
+        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, observed, browserAgent.tools,
       // S7-09: the browser step's agent works without memory, with the browser tools of its run only, and outside every
       // repository: it reads untrusted pages, so nothing of the code is in its folder or input.
       { tools: browserAgent, vault: stepVault,
@@ -719,13 +688,11 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     } });
     // S7-12: the last check of each connection, in memory only.
     const checks = connectionChecks(name => db.companyConnections.get(name)?.revision);
-    const connections = companyConnections({ store: db.companyConnections, vault: companyVault,
+    const connections = companyConnections({ store: db.companyConnections, vault: stepVault,
       changed: (before, after) => {
         checks.forget(before?.name, after?.name);
         polled.changed(before, after); observed.changed(before, after); processes?.configureSources();
-        ticketServers(); processes?.connectionChanged(before, after);
-      },
-      leave: connection => connection.kind === 'telegram' ? telegram.leave(connection) : Promise.resolve({ remote: true }) });
+      } });
     // S8-01: only an installed build looks for a new version, in a network session of its own.
     updates = updateService({
       version: app.getVersion(), build: APP_BUILD, folder: join(home, 'state/updates'),
@@ -754,21 +721,18 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
     });
     updates.start();
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...branches.handlers, ...telegram.handlers, ...browser.handlers, ...browserAgent.handlers, ...programs.handlers,
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...branches.handlers, ...browser.handlers, ...browserAgent.handlers, ...programs.handlers,
       ...(!replay && { 'mcp.imports': importedServers(home, agent.owner, redactor.containsSecret) }),
       'company.connections.check': (name: string) => checks.check(name, () => {
         const connection = db.companyConnections.get(name)?.connection;
-        return connection?.kind === 'exchange' || connection?.kind === 'telegram' ? channels[connection.kind].check(connection) :
-          observabilityConnection.safeParse(connection).success ? observed.check(name) : polled.check(name);
+        return observabilityConnection.safeParse(connection).success ? observed.check(name) : polled.check(name);
       }),
       // S7-12: read only, in the live and the training build. Profiles exist in the training build only:
       // the live build shows the skills loaded in Codex and changes nothing of what Codex gets.
-      'extensions.usage': async ({ generation }: { generation: number }) => {
+      'extensions.usage': ({ generation }: { generation: number }) => {
         const user = agent?.owner(generation);
         if (!user) throw new Error('Extensions unavailable');
         const registry = servers ?? imports;
-        // The subscriptions of «Связь» are read through their own handler, with its owner check.
-        const accounts = await (async () => manager.handlers['comms.accounts']?.({ generation }) ?? [])().catch(() => []);
         return extensionUsageOf({
           graphs: () => manager.graphs(),
           repositories: () => db.repos.list(),
@@ -780,7 +744,6 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           chat: replay ? [] : ['personal'],
           serverless: replay ? [] : ['daily-mail'],
           connections: () => db.companyConnections.list().map(view => view.connection.name),
-          comms: () => accounts,
           checks: checks.results,
         });
       }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...imports?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };

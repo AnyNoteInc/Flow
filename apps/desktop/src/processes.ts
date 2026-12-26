@@ -1,13 +1,10 @@
 import type { ToolCatalog } from '@flow/mcp';
-import { localDispatch } from '@flow/integrations';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
-import { withTrigger, commChannel, companyArea, deploymentView, pollableConnection, sourceKind, type ChannelConnection, type ServiceConnection, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
+import { withTrigger, commChannel, deploymentView, pollableConnection, sourceKind, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
 import { sessionRuns } from './session-runs';
 import { watchService, type WatchAccount } from './watch-service';
 import { workflowEditor } from './editor';
 import { firstDate, nextDates, scheduleRunner } from './schedules';
-import { communicationRuns } from './comm-workflow';
-import { messageRouting, messageGrant, type MessageAreas } from './message-routing';
 import { eventRouting } from './routing';
 import { executionTools } from './execution-tools';
 import { commandReview } from './command-review';
@@ -16,11 +13,10 @@ import type { Presets, ChatRouteOption, WorkflowTestTarget, AssistantRequest, As
 import { randomUUID } from 'node:crypto';
 import { powerMonitor, powerSaveBlocker, shell } from 'electron';
 import { join } from 'node:path';
-import { companyComms, type ChannelProcesses } from './company-comms';
 import { codexBinary } from './codex-binary';
 import { companyFix } from './company-fix';
 import { companyCheck } from './company-check';
-import { dailyMail, type MailReader } from './daily-mail';
+import { dailyMail, type MailReader, type MailSession } from './daily-mail';
 import { exchangeMail } from './exchange-mail';
 import { repositoryCommands } from './repo-commands';
 import type { Runtime } from '@flow/engine';
@@ -43,9 +39,6 @@ import { dailyMailId, sameRevision, requests, type ComputerUseStatus, type Inter
 import { replayDelivery } from './delivery';
 import { companyDelivery } from './company-delivery';
 import { issueComments } from './issue-comments';
-import { telegramRecording } from './telegram-session';
-import type { CommSession } from './comm-triage';
-import { commService } from './comm-service';
 import { startSources } from './sources';
 import { relaySource } from './relay-source';
 import { teamMode, type TeamMode } from './team-mode';
@@ -73,11 +66,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void,
   assist: (input: AssistantRequest) => Promise<AssistantReply>,
   acceptedDraft: (thread: string, target: WorkflowTestTarget) => void,
-  account: WatchAccount & CommSession & { computerMail?: MailReader; interfaceCheck?: (task: InterfaceCheckTask, signal: AbortSignal, job: { workflowId: string }) => Promise<InterfaceCheckAnswer>;
+  account: WatchAccount & MailSession & { computerMail?: MailReader; interfaceCheck?: (task: InterfaceCheckTask, signal: AbortSignal, job: { workflowId: string }) => Promise<InterfaceCheckAnswer>;
     /** One screen for the chat, the interface checks and the mail summary. */
     withScreen?: ReturnType<typeof createScreenLock> }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
   teamOptions?: { vault: Pick<Vault, 'put' | 'resolve' | 'remove'>; version: string; deviceName: string },
-  company?: CompanySources, channels?: ChannelProcesses, observability?: ObservabilitySource,
+  company?: CompanySources, observability?: ObservabilitySource,
   /** S7-08: the built-in browser's tools, so that the access settings show them with the rest. */
   browser?: ToolCatalog,
   /** S7-09: what the browser step of a process needs besides the runs. */
@@ -89,8 +82,6 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     const found = db.companyConnections.list().find(item => item.connection.kind === 'sentry')?.connection;
     return found?.kind === 'sentry' ? found : undefined;
   }
-  // S6-17.5c: the mailbox and the chosen chats of the saved connections.
-  const area: MessageAreas | undefined = live && ((trigger, post) => companyArea(db.companyConnections.list().map(view => view.connection), trigger, post));
   const slots = db.getSettings('codex').slots ?? 1;
   const automated = replay && process.env.FLOW_TEST_SENTRY !== '0';
   let sentry: { sample: () => Promise<string> } | undefined;
@@ -200,41 +191,29 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const profiles = new Map<string, Presets>();
   const presets = () => db.getSettings('codex').presets;
   let watches: ReturnType<typeof watchService> | undefined = undefined;
-  let comms: (Omit<ReturnType<typeof commService>, 'handlers'> & { handlers: Handlers }) | undefined = undefined;
-  let companyChannels: ReturnType<typeof companyComms> | undefined = undefined;
-  const runAccess=()=>comms?.grants()??[];
-  function readable(id:string) {
-    return db.runs.visible(id,runAccess());
-  }
-  const communication = communicationRuns({db,redactor,account,queue:()=>queue,routes:()=>routing?.messages,waits:()=>watches?.waits,
-    changed:()=>publish('comms.changed',null)});
+  const readable = (id: string) => db.runs.visible(id);
   const comments = live && issueComments({ db, account, jira: () => live.jira(), redactor, logs, changed: () => publish('comments.changed', null) });
   const graph = graphRuns(catalog, graphAgent, run => {
     const { id,event } = run;
-    if (commChannel.safeParse(event.source).success && !routing?.messages?.forStep(run)) throw new Error('Missing message grant');
+    if (commChannel.safeParse(event.source).success) throw new Error('Removed channel');
     if (event.source === 'watch') sessions.owner(id);
     if (event.source === 'chat') return db.chats.input(id, sessions.owner(id));
   }, (ctx, node) => {
     if (!watches) throw new Error('Watch unavailable');
     watches.waits.register(ctx, node);
-  }, id => profiles.get(id), db.access.enabled, bindings,communication,
+  }, id => profiles.get(id), db.access.enabled, bindings,
   live && { mail: digest, recent: db.routing.recent, connection: name => db.companyConnections.get(name)?.connection,
-    comment: (run, body) => comments ? comments.propose(run, body) : undefined, area: area! }, () => steps);
+    comment: (run, body) => comments ? comments.propose(run, body) : undefined }, () => steps);
   const mail = replay && catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
   function permitted(run: ReturnType<typeof db.runs.get>):boolean {
     if (run.workflowId === dailyMailId) return !!digest?.permitted(run);
     if (mail?.matches(run)) return mail.permitted(run);
     if (fix && run.workflowId === 'sentry-fix' && !fix.repository(run)) return false;
-    return (!commChannel.safeParse(run.event.source).success || !!routing?.messages?.permitted(run)) && runPermitted(db,run);
+    return !commChannel.safeParse(run.event.source).success && runPermitted(db, run);
   }
   function cancelForbidden() {
     for (const run of [...db.runs.stranded(), ...db.runs.unstarted()]) if (!permitted(run)) queue.cancel(run.id);
-  }
-  function checkMessageRuns() {
-    for (const run of [...db.runs.stranded(),...db.runs.unstarted()]) {
-      if (commChannel.safeParse(run.event.source).success && !permitted(run)) queue.cancel(run.id);
-    }
   }
   const diagnostics = new Map<string, () => void>();
   const lessons = runLessons(db, memories, work.checkSession, graphAgent, redactor, logs);
@@ -261,7 +240,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       finally { await work.cleanup(run); }
     },
     validateCompletion: (run, steps) => mail?.matches(run) ? mail.complete(run, steps.length) :
-      (!commChannel.safeParse(run.event.source).success || permitted(run)) && (run.version ? graph : work).validateCompletion(run, steps),
+      (run.version ? graph : work).validateCompletion(run, steps),
   });
   const power = keepRunsAwake(powerSaveBlocker, () => logs.log('warn', 'power.failed', 'Не удалось изменить запрет сна'));
   queue.events.on('capacity', () => publish('runs.capacity', null));
@@ -276,10 +255,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (snapshot) profiles.set(event.id, snapshot);
     }
     mail?.changed(event);
-    communication.transition(event);
     watches?.waits.changed(event);
     power.changed(event);
-    if (!commChannel.safeParse(event.event.source).success || readable(event.id)) publish('runs.changed', event);
+    if (readable(event.id)) publish('runs.changed', event);
     if (event.status === 'waiting') {
       const [item] = db.inbox.list({ runId: event.id, status: 'pending' });
       if (item && db.inbox.visible(item.id,account.owner())) {
@@ -300,13 +278,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     if (readable(runId)) publish('run.step', { runId, stepId: id, status });
   });
   queue.events.on('log', ({ run, event, message, thread, stepId, model }) => {
-    if (commChannel.safeParse(db.runs.get(run).event.source).success) {
-      // The general journal must not reveal a reply, the deadline branch, or
-      // content extracted from correspondence. Details have a scoped reader.
-      if (readable(run)) logs.log('info','run.progress','Изменилось состояние процесса',
-        {source:'engine',run,data:stepId?{stepId}:undefined});
-      return;
-    }
+    // A run of the removed channels may quote a private conversation: the general journal must not repeat it.
+    if (!readable(run)) return;
     const level = event.endsWith('.failed') ? 'error' : event.endsWith('.interrupted') ? 'warn' : 'info';
     const fields = { ...(stepId ? { stepId } : {}), ...(model ? { model } : {}) };
     logs.log(level, event, message, { source: 'engine', ...context(run, fields), thread });
@@ -334,8 +307,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
   });
   const editor = catalog && workflowEditor(home, runtime, catalog, redactor);
-  const tests = catalog && workflowTests({ home, redactor, catalog, history: db.graphs, runtime, presets, bindings, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT,
-    ...(live && { company: { connection: (name: string) => db.companyConnections.get(name)?.connection, area } }) });
+  const tests = catalog && workflowTests({ home, catalog, history: db.graphs, runtime, presets, bindings, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT,
+    ...(live && { company: { connection: (name: string) => db.companyConnections.get(name)?.connection } }) });
   let team = undefined as TeamMode | undefined;
   const deploy = catalog && tests && workflowDeployments(db, catalog, tests, queue, (item, stage) => {
     publish('workflows.changed', item);
@@ -343,7 +316,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       ready: 'Версия процесса запущена', inactive: 'Новые запуски отключены', failed: 'Не удалось применить решение',
       blocked: 'Нужно новое согласование', applying: 'Применяем решение', offline: 'Движок отключён',
     }[stage], { data: { workflowId: item.id } });
-  },graph=>messageGrant(db,account,graph,area),
+  },
   // The team publisher exists only in team mode with an enrolled device (S5-09).
   () => team?.publisher(), digest?.ready);
   const cleanup = weeklyMemoryCleanup({
@@ -353,14 +326,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     changed: () => publish('memory.changed', null),
     failed: () => logs.log('warn', 'memory.cleanup.skipped', 'Не удалось проверить заметки. Проверка повторится позже.'),
   });
-  let commMaintenance: ((now:number) => number | undefined) | undefined;
-  const schedules = deploy && scheduleRunner({ db, deploy, mailReady: digest?.scheduleReady, maintenance: now => {
-      let next: number | undefined;
-      try { next = commMaintenance?.(now); }
-      catch { logs.log('warn','comm.schedule.failed','Не удалось проверить напоминания.'); }
-      const memory = cleanup.tick(now);
-      return next === undefined ? memory : Math.min(next,memory ?? Infinity);
-    },
+  const schedules = deploy && scheduleRunner({ db, deploy, mailReady: digest?.scheduleReady, maintenance: now => cleanup.tick(now),
     changed: () => publish('schedules.changed', null),
     failed: workflowId => logs.log('warn', 'schedule.failed', 'Не удалось запустить расписание', { data: { workflowId } }),
   });
@@ -375,7 +341,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     logs.log('info', 'publication.' + item.status, 'Обновлено согласование процесса', {
       data: { workflowId: item.content.workflowId, itemId: item.id, revision: item.content.version.revision, action: item.content.action },
     });
-  },graph=>messageGrant(db,account,graph,area), account.owner, exchange?.fingerprint);
+  }, account.owner, exchange?.fingerprint);
   function publications() {
     if (!reviews || shuttingDown) throw new Error('Approvals unavailable');
     return reviews;
@@ -423,11 +389,6 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }
   const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved, acceptedDraft);
   const routing = commands && deploy && catalog && eventRouting({
-    messages: messageRouting({db,account,catalog,deploy,sessions,area,observe:(event,owner)=>watches?.engine.message(owner,event.id),checked:report=>{
-      const current=tests?.checked({id:report.id,version:report.version});
-      return !!current && current.profileRevision===report.profileRevision &&
-        JSON.stringify(current.profiles)===JSON.stringify(report.profiles);
-    },connected:channel=>!shuttingDown && !!comms?.connected(channel)}),
     db, redactor, commands, queue, deploy, catalog, observe: id=>watches?.engine.observe(id), builtinReady: () => !shuttingDown && builtin &&
       ['active', 'lastValid'].includes(template.summary().state), notify: item => publish('inbox.command', item),
     ...(live && { issues: (event: RoutedEvent) => companyIssueMatches(event, sentryConnection()) }),
@@ -475,26 +436,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     powerMonitor.on('resume', relay.resume);
     relay.start();
   }
-  comms = companyChannels = live && channels ? companyComms({ db, auth: account, redactor, logs, processes: channels,
-    jobs: { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() },
-    changed: () => publish('comms.changed', null), statusChanged: () => publish('comms.status', null), reschedule: () => schedules?.tick(),
-    accessChanged: () => { checkMessageRuns(); watches?.engine.permissions(); reviews?.refresh(); },
-    messages: routing?.messages, workflow: communication }) : undefined;
-  comms ??= sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
-    { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
-    () => publish('comms.status',null), () => schedules?.tick(),routing?.messages, () => { checkMessageRuns(); watches?.engine.permissions(); reviews?.refresh(); },communication);
   watches = (replay || live) && catalog && deploy ? watchService(db,account,publish,logs,redactor,catalog,deploy,sessions.start,queue,
-    channel=>!shuttingDown && !!comms?.connected(channel), live && (() => db.companyConnections.list().flatMap(({ connection }) => {
+    live && (() => db.companyConnections.list().flatMap(({ connection }) => {
       const item = pollableConnection.safeParse(connection);
       return item.success ? [item.data] : [];
     }))) : undefined;
-  if (comms) {
-    commMaintenance = comms.tick;
-    powerMonitor.on('suspend', comms.suspend);
-    powerMonitor.on('resume', comms.wake);
-    queue.events.on('capacity', comms.kick);
-    comms.resume(); schedules?.tick();
-  }
   routing?.recover();
   function configureSources() {
     if (!feed || shuttingDown) return;
@@ -521,7 +467,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && (replay ? !!sentry : builtin) && template.summary().state === 'active' }) } : {};
   function accessUpdated(sourcesChanged: boolean) {
-    comms?.revoke(); comms?.resume(); revokeTools(); lessons.revoke(); cleanup.revoke();
+    revokeTools(); lessons.revoke(); cleanup.revoke();
     if (sourcesChanged) {
       configureSources();
       tests?.accessChanged();
@@ -535,12 +481,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const handlers: Handlers = {
     ...catalog && repositoryHandlers(db, account.owner, redactor,
       () => ['sentry-fix', ...catalog.list().filter(row => row.state === 'active').map(row => row.id)].slice(0, 100),
-      () => { comms?.abortPreviews(); revokeTools(); if (live) cancelForbidden(); reviews?.refresh(); publish('settings.accessChanged', null); publish('memory.changed', null); }),
+      () => { revokeTools(); if (live) cancelForbidden(); reviews?.refresh(); publish('settings.accessChanged', null); publish('memory.changed', null); }),
     ...access && { 'settings.access': access.read, 'settings.editAccess': access.edit },
     ...watches?.handlers,
     ...(comments ? comments.handlers : {}),
     ...mail?.handlers,
-    ...comms?.handlers,
     // Without the connectors profile the desktop stays in Solo and shows that.
     ...!team && {
       'team.status': () => deploymentView.parse({ mode: 'solo', server: null, enrolled: false, problem: null,
@@ -622,7 +567,6 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       const item = publications().decide(command);
       if (item.status === 'approved') {
         if (item.content.workflowId === dailyMailId) cancelForbidden();
-        checkMessageRuns();
         await deploy.apply(item.content.workflowId);
         schedules?.tick();
         publish('schedules.changed', null);
@@ -713,7 +657,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if ((!replay && !live) || shuttingDown) throw new Error('Disabled workflow');
       const runId = playback.heldBy();
       const state = runId && playback.status(runId)?.state;
-      return { ...queue.overview(runAccess()), screen: runId && state && !['done', 'stopped'].includes(state)
+      return { ...queue.overview(), screen: runId && state && !['done', 'stopped'].includes(state)
         ? { runId, manual: state === 'paused' || state === 'resuming' } : null };
     },
     'runs.control': input => {
@@ -723,20 +667,16 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (input.kind === 'priority') publish('runs.changed', db.runs.get(input.runId));
       if (input.kind === 'pause') logs.log('info', input.paused ? 'queue.paused' : 'queue.resumed',
         input.paused ? 'Запуск очереди приостановлен' : 'Запуск очереди возобновлён');
-      else if (!commChannel.safeParse(db.runs.get(input.runId).event.source).success)
-        logs.log('info', 'queue.' + input.kind, input.kind === 'cancel' ? 'Прогон отменён вручную' : 'Приоритет изменён',
+      else logs.log('info', 'queue.' + input.kind, input.kind === 'cancel' ? 'Прогон отменён вручную' : 'Приоритет изменён',
         context(input.runId, input.kind === 'priority' ? { priority: input.priority } : {}));
       return null;
     },
-    'runs.list': () => replay || live ? db.runs.list(runAccess()) : [],
+    'runs.list': () => replay || live ? db.runs.list() : [],
     'runs.get': id => {
       if (!replay && !live) throw new Error('Disabled workflow');
       if (!readable(id)) throw new Error('Unknown run');
       const owner=account.owner();
       const detail = { ...db.runs.detail(id), delivery: db.deliveries.read(id,owner) };
-      if (owner && commChannel.safeParse(detail.event.source).success && detail.event.externalId) {
-        detail.conversationId=db.comms(owner).events.read(detail.event.externalId)?.thread;
-      }
       if (!detail.finishedAt) viewed.set(id, detail.controlRevision);
       return detail;
     },
@@ -772,7 +712,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
   };
   return {
-    handlers, tools,runAccess,
+    handlers, tools,
     /** S7-09: the browser steps of runs, for the decisions on their cards. */
     browserSteps: steps,
     /** S7-13: the running interface check a gateway subject belongs to, for the browser tools of its tab. */
@@ -805,7 +745,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       return saved(drafts().save({ graph, expected: null }, { by: 'file', tool: 'import' }));
     },
     watchSession() {
-      if (!shuttingDown) { comms?.resume(); watches?.session(); schedules?.tick(); }
+      if (!shuttingDown) { watches?.session(); schedules?.tick(); }
     },
     targets(): ChatRouteOption[] {
       if (!catalog || !deploy || shuttingDown) return [];
@@ -820,7 +760,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     closeSessionRuns() {
       if (shuttingDown) return;
       for (const run of [...db.runs.stranded(), ...db.runs.unstarted()]) if (run.workflowId === dailyMailId) queue.cancel(run.id);
-      comms?.revoke(); viewed.clear(); diagnostics.clear(); lessons.revoke(); cleanup.revoke(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
+      viewed.clear(); diagnostics.clear(); lessons.revoke(); cleanup.revoke(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
       for (const id of work.expiredSessions()) queue.cancel(id);
     },
     dispatchMessage({ id, version }: Pick<ChatRouteOption, 'id' | 'version'>, runId: string, current: () => string | undefined) {
@@ -832,13 +772,6 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }, 0, { id: runId, canStart }).run.id);
     },
     resize: queue.resize,
-    /** Someone signed in to a messenger or left it (S6-17.5b). */
-    sessionChanged(connection: ChannelConnection, state: 'ready' | 'left') {
-      if (!shuttingDown) companyChannels?.sessionChanged(connection, state);
-    },
-    connectionChanged(before?: ServiceConnection, after?: ServiceConnection) {
-      if (!shuttingDown) companyChannels?.connectionChanged(before, after);
-    },
     profilesChanged() { reviews?.refresh(); },
     configureSources,
     configChanged() {
@@ -894,12 +827,6 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         schedules.close();
       }
       template.disconnect();
-      if (comms) {
-        powerMonitor.off('suspend', comms.suspend);
-        powerMonitor.off('resume', comms.wake);
-        queue.events.off('capacity', comms.kick);
-        await comms.close();
-      }
       if (relay) {
         powerMonitor.off('suspend', relay.suspend);
         powerMonitor.off('resume', relay.resume);

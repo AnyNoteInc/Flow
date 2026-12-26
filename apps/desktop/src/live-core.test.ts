@@ -122,7 +122,7 @@ beforeEach(async () => {
     projects: ['checkout'], token: '${secret:company.sentry.token}' }, null);
   const redactor = createRedactor();
   logs = createSessionLogger(home, { redactor });
-  const account = { owner: () => signedIn, sessionId: () => signedIn && 'session', checkWatch: quiet, communicationQuestion: quiet };
+  const account = { owner: () => signedIn, sessionId: () => signedIn && 'session', checkWatch: quiet };
   memories = processMemories(home, db, account, redactor, logs, vi.fn());
   const company = { start: (next: typeof accept, _validate: unknown, status: typeof online) => { accept = next; online = status; }, gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x', commit, mergeRequest }),
     jira: () => db.companyConnections.get('jira') && { connection: jira, comment: post },
@@ -137,7 +137,7 @@ beforeEach(async () => {
     return { ...answer, outcome: 'fix' as const, report: 'Сумма начиналась без нуля.' };
   };
   core = await createProcesses(db, logs, vi.fn(), redactor, home, agent, quiet, quiet as never, quiet, () => undefined, vi.fn(), quiet, vi.fn(),
-    account as never, vi.fn(), memories, undefined, undefined, company, undefined,
+    account as never, vi.fn(), memories, undefined, undefined, company,
     { connections: () => db.companyConnections.list().flatMap(({ connection }) => connection.kind === 'jaeger' ? [connection] : []),
       read: async (connection, tool, input) => readObservability(connection, recordedObservability().transport, tool, input) });
   await core.engine.onReady(api as unknown as N8nApi);

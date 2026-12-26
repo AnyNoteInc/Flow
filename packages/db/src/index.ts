@@ -1,5 +1,4 @@
 import { join } from 'node:path';
-import { correspondence } from './comms.js';
 import { mailReviews } from './mail.js';
 import { processMemoryStore } from './memory.js';
 import { eq } from 'drizzle-orm';
@@ -38,12 +37,9 @@ import { routingStore } from './routing.js';
 import { activityStore } from './activity.js';
 import { logIndex } from './log-index.js';
 import { createRunStore } from './runs.js';
-export { audiences } from './comm-history.js';
 export { type BrowserStepStore } from './browser-steps.js';
 export { type LocalFolderRow, type LocalFolderStore } from './local-folders.js';
 export { type LocalBranchRow, type LocalBranchStore, type LocalRepositoryRow } from './local-branches.js';
-export type { RunAccess } from './overview.js';
-export type { MessageRoutes, MessageNotice } from './comm-events.js';
 export type { RunOrigin, RunStore } from './runs.js';
 import { settings } from './schema.js';
 
@@ -94,16 +90,6 @@ export async function openStorage(home: string, options: DatabaseOptions & {
     // migration fixtures may predate the activity projection.
     if (flow.prepare("SELECT 1 FROM runtime.sqlite_master WHERE type='table' AND name='activity_source'").get()) {
       flow.prepare('INSERT OR REPLACE INTO runtime.activity_source(singleton,mode) VALUES(1,?)').run(mode);
-    }
-    // Profiles from earlier communication builds have a cursor but no reset
-    // checkpoint yet. Older migration fixtures may predate both columns.
-    // Retry even after 0020 has committed in case startup stopped before this step.
-    if (flow.prepare("SELECT 1 FROM pragma_table_info('connectors') WHERE name='comm_seen'").get() &&
-        flow.prepare("SELECT 1 FROM pragma_table_info('connector_cursors','runtime') WHERE name='comm_last'").get()) {
-      flow.exec(`UPDATE connectors AS c SET comm_seen = (
-          SELECT comm_last FROM runtime.connector_cursors WHERE source='comm:'||substr(c.id,6)
-          AND length(comm_last)=64 AND comm_last NOT GLOB '*[^0-9a-f]*')
-        WHERE c.comm_owner IS NOT NULL AND c.comm_seen IS NULL AND c.id LIKE 'comm-%'`);
     }
     const recovery = recoveryStore(home, flow, options);
     if (existing && !migrating) await recovery.daily();
@@ -192,7 +178,6 @@ export async function openStorage(home: string, options: DatabaseOptions & {
       packages: (owner: string) => teamPackages(flow, mode, owner),
       issueComments: issueCommentStore(flow, mode), teamCards: teamCards(flow), team: teamSettingsStore(flow),
       confirmations: (owner: string, kind: Parameters<typeof confirmations>[3], context?: string) => confirmations(flow, mode, owner, kind, context),
-      comms: (owner: string) => correspondence(flow, mode, owner),
       mail: mailReviews(flow, runs), memory: processMemoryStore(flow, mode), chats: conversationStore(flow, mode),
       watchRequests: watchProposals(flow, mode, () => publications.rights('watch')),
       notices, watches: watchStore(flow, mode, notices.insert),

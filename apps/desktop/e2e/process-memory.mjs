@@ -63,7 +63,7 @@ test('memory decisions bind a reviewed version across edits, retries and manual 
     }), session);
     await card.getByRole('button', { name: 'Подготовить MR' }).click();
     await card.waitFor({ state: 'detached' });
-    await page.getByRole('link', { name: 'Сообщения', exact: true }).click();
+    await page.getByRole('link', { name: 'Черновики', exact: true }).click();
     await page.getByText('Черновик MR · billing-api').waitFor();
     await assert.rejects(access(join(home, 'workspace/repos/billing-api/.flow/memory.md')), { code: 'ENOENT' });
     await assert.rejects(page.evaluate(s => window.flow.inbox.memory({ ...s, owner: 'a'.repeat(64) }), session));

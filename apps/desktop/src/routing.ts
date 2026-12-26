@@ -1,4 +1,3 @@
-import type { MessageRouting } from './message-routing';
 import { recordedIssueMatches, recordedPaymentProject } from '@flow/integrations';
 import type { Storage } from '@flow/db';
 import type { RunQueue } from '@flow/engine';
@@ -22,7 +21,6 @@ interface Options {
   catalog: WorkflowCatalog;
   builtinReady(): boolean;
   notify(card: CommandCard): void;
-  messages?: MessageRouting;
   observe?(id: string, event: RoutedEvent): void;
   /**
    * S6-17.3a: outside the test profile, issues come from the company's Sentry and are checked
@@ -33,7 +31,7 @@ interface Options {
   builtinFits?(event: RoutedEvent): boolean;
 }
 
-export function eventRouting({ db, commands, redactor, queue, deploy, catalog, builtinReady, notify, observe, messages, issues, builtinFits }: Options) {
+export function eventRouting({ db, commands, redactor, queue, deploy, catalog, builtinReady, notify, observe, issues, builtinFits }: Options) {
   const store = db.routing;
   if (!issues) store.save(paymentRule, true);
   function inScope(rule: RouteRule) {
@@ -145,11 +143,10 @@ export function eventRouting({ db, commands, redactor, queue, deploy, catalog, b
         throw new Error('Unavailable route');
       return store.save(rule);
     },
-    accept, validate, results, messages, flush: () => { deliver(); messages?.flush(); },
+    accept, validate, results, flush: () => deliver(),
     route: (event: RoutedEvent) => results(accept(event)),
 
     recover() {
-      messages?.flush();
       observePending();
       deliver();
       commands.recover('route');

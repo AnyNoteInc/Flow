@@ -135,7 +135,7 @@ it.each([owner, 'b'.repeat(64)])('never rebinds an old queued wait after sign-in
 // S6-17.3b: outside the test profile a wait follows a comment on the named MR or issue of the run's project.
 it('waits for the named merge request or issue of the run project outside the test profile', () => {
   pending.revoke();
-  const live = replyWaits(db.runs, { resumeWait, cancel }, engine, () => owner, failed, db, true);
+  const live = replyWaits(db.runs, { resumeWait, cancel }, engine, () => owner, failed, true);
   const start = (key: string, project: string) => {
     const { run } = db.runs.enqueue('daily', { source: 'manual', key, title: 'Проверка', project, time: new Date().toISOString() },
       0, { revision: 1, digest: 'c'.repeat(64) });

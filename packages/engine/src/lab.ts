@@ -58,7 +58,8 @@ export async function withLab<T>(runtime: Runtime, root: string, signal: AbortSi
 // Project a strict domain graph into a fresh execution plan. No names, expressions,
 // secrets, instructions, URLs or credential references become executable n8n input.
 export function engineType(step: WorkflowDocument['nodes'][number]) {
-  return step.type === 'communicate' ? 'CUSTOM.flowMessage' : step.type === 'browser' ? 'CUSTOM.flowBrowser' :
+  if (step.type === 'communicate' || step.type === 'awaitReply') throw new Error('Removed step');
+  return step.type === 'browser' ? 'CUSTOM.flowBrowser' :
     graphOperation(step) === 'wait' ? 'CUSTOM.flowWait' : 'CUSTOM.flowStep';
 }
 export function graphNodes(value: WorkflowDocument, preview = false) {
@@ -71,7 +72,7 @@ export function graphNodes(value: WorkflowDocument, preview = false) {
       parameters: { operation: 'decision' } },
   ] : [{
     id: step.id, type: engineType(step),
-    position: step.position, parameters: { operation: preview && ['wait', 'communicate', 'browser'].includes(graphOperation(step)) ?
+    position: step.position, parameters: { operation: preview && ['wait', 'browser'].includes(graphOperation(step)) ?
       'preview' : graphOperation(step) },
   }]).map((node, index) => ({ id: node.id, name: 'Step ' + (index + 1), type: node.type, typeVersion: 1,
     position: node.position, parameters: node.parameters }));

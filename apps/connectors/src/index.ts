@@ -1,11 +1,10 @@
 import { localNetwork, relayRequest, teamRequest } from '@flow/integrations';
 import { connectorRequest, connectorResponse, relayWorkerRequest, teamWorkerRequest } from '@flow/shared';
-import { streamMessages, type CommPort } from './comm-stream.js';
 import { recordedChanges } from './changes.js';
 
 type ParentPort = {
   postMessage(message: unknown): void;
-  on(event: 'message', receive: (event: { data: unknown; ports?: CommPort[] }) => void): void;
+  on(event: 'message', receive: (event: { data: unknown }) => void): void;
 };
 const port = (process as NodeJS.Process & { parentPort?: ParentPort }).parentPort;
 if (!port || process.env.FLOW_CONNECTOR_MODE !== 'replay') throw new Error('Connector profile unavailable');
@@ -13,8 +12,7 @@ if (!port || process.env.FLOW_CONNECTOR_MODE !== 'replay') throw new Error('Conn
 // Until then only the loopback stand is reachable, like every other connector.
 localNetwork(() => port.postMessage('network.blocked'));
 const read = recordedChanges();
-port.on('message', ({ data, ports }) => {
-  if (data === 'comms' && ports?.length === 1) return streamMessages(ports[0]!);
+port.on('message', ({ data }) => {
   const relay = relayWorkerRequest.safeParse(data);
   if (relay.success) {
     void relayRequest(relay.data).then(answer => port.postMessage(answer));

@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Card, Chip, Option, Select } from '@flow/design-system'
-import type { SourceExample, WatchView } from '@flow/shared'
-import { MessagesSquare,Eye, GitBranch, Activity, CheckCircle2, SquarePen, Science, Clock } from './icons'
+import { sourceKind, type SourceExample, type WatchView } from '@flow/shared'
+import { MessagesSquare, Eye, GitBranch, Activity, CheckCircle2, SquarePen, Science, Clock } from './icons'
 import { actionLabels, watchCreators, watchDate, watchLabels, watchSources, type WatchData } from './watch-data'
-import {commHref,type CommData} from './comm-data'
 import { conditionLabel, useWatchConnections } from './company-watch-fields'
 import { WatchForm, scenarioFor } from './watch-form'
 import './watches.css'
 
-const labels = {mail:MessagesSquare,mattermost:MessagesSquare,telegram:MessagesSquare,jira: CheckCircle2, gitlab: GitBranch, sentry: Activity }
-export function Watches({ data, selected, conversations, live = false }: { live?: boolean; data: WatchData;conversations:CommData; selected: string | null }) {
+const labels = { mail: MessagesSquare, mattermost: MessagesSquare, telegram: MessagesSquare, jira: CheckCircle2, gitlab: GitBranch, sentry: Activity }
+export function Watches({ data, selected, live = false }: { live?: boolean; data: WatchData; selected: string | null }) {
   const [form, edit] = useState<WatchView | 'new'>()
   const [source, setSource] = useState('')
   const [creator, setCreator] = useState('')
@@ -25,6 +24,8 @@ export function Watches({ data, selected, conversations, live = false }: { live?
   useEffect(() => { if (ready && selected) focus.current?.scrollIntoView({ block: 'nearest' }) }, [ready, selected])
   const visible = items.filter(item => (!source || item.source === source) && (!creator || item.creator === creator) &&
     (!activeOnly || item.status === 'waiting'))
+  // An observation of a removed channel stays in the list, so its source stays in the filter (S8-03).
+  const sources = Object.entries(watchSources).filter(([key]) => sourceKind.safeParse(key).success || items.some(item => item.source === key))
   const count = items.filter(item => item.status === 'waiting').length
   async function act(item: WatchView, example?: SourceExample) {
     if (busy || !window.flow || generation === undefined) return
@@ -50,7 +51,7 @@ export function Watches({ data, selected, conversations, live = false }: { live?
       <div>
         <Select className="flow-field" aria-label="Источник наблюдения" value={source} onChange={next => setSource(next)}>
           <Option value="">Все источники</Option>
-          {Object.entries(watchSources).map(([key, label]) => <Option key={key} value={key}>{label}</Option>)}
+          {sources.map(([key, label]) => <Option key={key} value={key}>{label}</Option>)}
         </Select>
         <Select className="flow-field" aria-label="Кто поставил" value={creator} onChange={next => setCreator(next)}>
           <Option value="">Все авторы</Option>
@@ -62,7 +63,7 @@ export function Watches({ data, selected, conversations, live = false }: { live?
       <Button variant="primary" disabled={!connected} onClick={() => { edit('new'); fail(false); show('') }}><Eye size={19} />Новое наблюдение</Button>
     </header>
     {live && connections?.length === 0 && <p>Новые наблюдения сейчас недоступны: «Поток» не подключён к Jira и GitLab.</p>}
-    {form && <WatchForm connections={live ? connections ?? [] : undefined} generation={generation} message={form!=='new'?conversations.rows.find(r=>r.id===form.target):undefined} item={form === 'new' ? undefined : form} finish={saved => {
+    {form && <WatchForm connections={live ? connections ?? [] : undefined} generation={generation} item={form === 'new' ? undefined : form} finish={saved => {
       if (saved) {
         setSource(''); setCreator(''); setActive(false)
         show(form === 'new' ? 'Наблюдение создано.' : 'Изменения сохранены.')
@@ -84,18 +85,19 @@ export function Watches({ data, selected, conversations, live = false }: { live?
         const Icon = labels[item.source]
         const active = item.status === 'waiting'
         const scenario = live ? undefined : scenarioFor(item)
-        const message=conversations.rows.find(row=>row.id===item.target)
-        const title=message?.subject??(item.project==='messages'?'Недоступная беседа':item.target)
+        const removed = item.project === 'messages'
+        const title = removed ? 'Беседа' : item.target
         const notice = cards.find(card => card.hit.watchId === item.id)
         return <article key={item.id} ref={selected === item.id ? focus : null} className="watch-row"
           aria-label={watchSources[item.source] + ' · ' + title} data-selected={selected === item.id} data-source={item.source}>
           <div className="watch-symbol"><Icon size={23} /></div>
           <div className="watch-main">
             <header>
-              <span>{watchSources[item.source]} · {message?.author??(item.project==='messages'?'Переписка':item.project)}</span><span>Автор · {watchCreators[item.creator]}</span>
+              <span>{watchSources[item.source]}{!removed && ' · ' + item.project}</span><span>Автор · {watchCreators[item.creator]}</span>
               <Chip data-watch={active ? item.error ?? 'waiting' : item.status}>{watchLabels[active ? item.error ?? 'waiting' : item.status]}</Chip>
             </header>
-            <h2>{title} <span>·</span> {scenario?.label ?? (item.condition.event==='mattermost.mention'?'Упоминание':live && !message ? conditionLabel(item.condition) : 'Новый ответ')}</h2>
+            <h2>{title} <span>·</span> {scenario?.label ?? (live && !removed ? conditionLabel(item.condition) : 'Новый ответ')}</h2>
+            {removed && <p>Каналов связи в «Потоке» больше нет, поэтому наблюдение снято.</p>}
             {item.condition.author && <p>Автор ответа · {item.condition.author}</p>}
             {item.condition.contains && <p>В тексте «{item.condition.contains}»</p>}
             {item.condition.meaning && <p>Проверка Codex · {item.condition.meaning}</p>}
@@ -106,7 +108,6 @@ export function Watches({ data, selected, conversations, live = false }: { live?
               <span>{item.checkedAt ? 'Проверено ' + watchDate(item.checkedAt) : 'Ждём первую проверку'}</span>
             </div>
             <footer>
-              {message && <a href={commHref(message.id)}>Открыть беседу</a>}
               {item.runId && <a href={'#/processes?run=' + item.runId}>Связанный прогон</a>}
               {notice && <a href={'#/inbox?item=' + notice.id}>Открыть карточку</a>}
               {active && scenario && !item.error && <Button disabled={busy} variant="tonal"
@@ -116,7 +117,7 @@ export function Watches({ data, selected, conversations, live = false }: { live?
             </footer>
           </div>
           {active && <div className="watch-actions">
-            {item.creator !== 'process' && <Button variant="text" disabled={busy || !message && !(live ? connected : scenario)} onClick={() => {
+            {item.creator !== 'process' && <Button variant="text" disabled={busy || !(live ? connected : scenario)} onClick={() => {
               edit(item); fail(false); show('')
             }}><SquarePen size={17} />Изменить</Button>}
             <Button disabled={busy} onClick={() => void act(item)}>{item.creator === 'process' ? 'Снять и остановить прогон' : 'Снять'}</Button>

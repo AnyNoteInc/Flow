@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  companyCursor, connectSteps, connectorCursor, defaultObservabilityLimits, defaultPollLimits, elasticsearchConnection, ewsCursor, exchangeConnection, gitlabConnection, grafanaConnection,
+  companyCursor, connectSteps, connectorCursor, defaultObservabilityLimits, defaultPollLimits, elasticsearchConnection, gitlabConnection, grafanaConnection,
   jaegerConnection, jiraConnection, jiraIssueSummary, pollLimits, sentryEventSummary, serviceCheck, sentryConnection, serviceConnections, serviceOrigin, workflowDocument,
 } from '../src/index.js';
 import type { GraphNode } from '../src/index.js';
@@ -33,22 +33,6 @@ describe('company connections (S6-02)', () => {
     expect(sentryConnection.safeParse({ ...sentry, projects: ['a', 'a'] }).success).toBe(false);
     expect(sentryConnection.safeParse({ ...sentry, ca }).success).toBe(true);
     expect(sentryConnection.safeParse({ ...sentry, ca: 'not a certificate' }).success).toBe(false);
-  });
-
-  it('points Exchange at the EWS endpoint of the company server', () => {
-    const exchange = { kind: 'exchange', name: 'mail', ews: 'https://mail.example/EWS/Exchange.asmx', mailbox: 'anna@example.com',
-      auth: { scheme: 'ntlm', user: 'CORP\\anna', password: '${secret:exchange}' } };
-    expect(exchangeConnection.safeParse(exchange).success).toBe(true);
-    expect(exchangeConnection.safeParse({ ...exchange, auth: { ...exchange.auth, user: 'anna@corp.example', scheme: 'basic' } }).success).toBe(true);
-    expect(exchangeConnection.safeParse({ ...exchange, auth: { scheme: 'negotiate' } }).success).toBe(true);
-    expect(exchangeConnection.safeParse({ ...exchange, auth: { scheme: 'negotiate', password: '${secret:exchange}' } }).success).toBe(false);
-    expect(exchangeConnection.safeParse({ ...exchange, auth: { ...exchange.auth, password: 'hunter2' } }).success).toBe(false);
-    for (const ews of ['https://mail.example/owa/', 'http://mail.example/EWS/Exchange.asmx', 'https://mail.example/EWS/Exchange.asmx?x=1'])
-      expect(exchangeConnection.safeParse({ ...exchange, ews }).success, ews).toBe(false);
-    expect(exchangeConnection.safeParse({ ...exchange, auth: { ...exchange.auth, scheme: 'kerberos' } }).success).toBe(false);
-    expect(exchangeConnection.safeParse({ ...exchange, auth: { ...exchange.auth, user: 'CORP\\anna\\x' } }).success).toBe(false);
-    for (const cursor of ['b:', 's:H4sIAAA=', 'b:' + 'A'.repeat(32768)]) expect(ewsCursor.safeParse(cursor).success, cursor.slice(0, 12)).toBe(true);
-    for (const cursor of ['', 's', 'x:AAAA', 's:AA', 's:<x/>', 'b:' + 'A'.repeat(32772)]) expect(ewsCursor.safeParse(cursor).success, cursor.slice(0, 12)).toBe(false);
   });
 
   it('bounds every observability read and never opens all indices', () => {

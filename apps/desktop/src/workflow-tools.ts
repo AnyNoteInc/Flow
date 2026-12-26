@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { GraphInspection } from '@flow/engine';
 import type { ToolCatalog, ToolContext } from '@flow/mcp';
 import {
-  withTrigger, describeGraphChanges, patchGraph, sameRevision, workflowToolInputs, type GraphRevision,
+  withTrigger, describeGraphChanges, patchGraph, sameRevision, usesRemovedSteps, workflowToolInputs, type GraphRevision,
   type VersionedWorkflow, type WorkflowActor, type WorkflowDocument, type WorkflowTool, type WorkflowSummary,
   type WorkflowTestInput, type WorkflowTestResult,
 } from '@flow/shared';
@@ -33,6 +33,8 @@ export function workflowTools(options: Options): ToolCatalog {
   }
   function save(tool: WorkflowTool, ctx: ToolContext, graph: WorkflowDocument, expected: GraphRevision | null) {
     ctx.check();
+    // Before a card is made: a person must not be asked to approve what cannot be saved.
+    if (usesRemovedSteps(graph)) throw new Error('Removed steps');
     if (ctx.decision === 'ask') return options.commands.draft(tool, graph, expected, ctx);
     const value = catalog.save({ graph, expected }, author(tool, ctx));
     options.saved(value);

@@ -31,11 +31,6 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
       let data = includeReplay ? await readFile('../codex-host/test/fixtures/' + file + '.json') : undefined;
       if (file === 'workflow' && data && sample) {
         const fixture = JSON.parse(data);
-        const comms = JSON.parse(await readFile('../codex-host/test/fixtures/comms.json', 'utf8'));
-        for (const { input, analysis } of comms) {
-          fixture.turns.push({ input: JSON.stringify(input), duration: 40,
-            answer: JSON.stringify({ report: JSON.stringify(analysis) }) });
-        }
         for (const { input, answer, duration } of sample.transcript.turns) {
           fixture.turns.push({ input, duration, answer: JSON.stringify({ report: answer }) });
         }
@@ -45,7 +40,7 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
     })),
   ]);
 
-  const { codex, n8n, node, tdlib } = JSON.parse(versions);
+  const { codex, n8n, node } = JSON.parse(versions);
   const { version } = JSON.parse(await readFile('package.json', 'utf8'));
   if (binary && process.versions.node.split('.')[0] !== node) throw new Error('Use the pinned Node major');
   const components = replayOnly ? '' : componentsBase(process.env.FLOW_COMPONENTS_BASE_URL);
@@ -63,8 +58,6 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
       'codex-host': '../codex-host/dist/index.js', 'mcp-gateway': '../mcp-gateway/dist/index.js',
       // S6-17.2: the company connectors process ships in every build; recordings only in the test one.
       'company-connectors': '../connectors/dist/company.js',
-      // S6-17.5: one process per mail or messenger connection.
-      'company-channel': '../connectors/dist/channel.js',
       ...(includeReplay ? { connectors: '../connectors/dist/index.js' } : {}),
     },
     define: {
@@ -78,7 +71,7 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
       QA_COMPANY: JSON.stringify(rehearsalCodex),
       // S8-01: the number a pilot build compares with the releases on GitHub; empty in a build made by hand.
       APP_BUILD: JSON.stringify(release),
-      TDLIB_VERSION: JSON.stringify(tdlib), APP_VERSION: JSON.stringify(version), QA_TRAINING: JSON.stringify(includeReplay),
+      APP_VERSION: JSON.stringify(version), QA_TRAINING: JSON.stringify(includeReplay),
     },
     outdir,
     outExtension: { '.js': '.cjs' },
@@ -87,7 +80,6 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
     target: 'es2023',
     format: 'cjs',
     external: ['electron'],
-    alias: { 'node-gyp-build': resolve('scripts/tdl-addon.cjs') },
   });
   await Promise.all([
     cp('../ui/dist', join(outdir, 'ui'), { recursive: true }),

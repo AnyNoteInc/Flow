@@ -54,9 +54,9 @@ it('builds the run and the collected events from the process, all marked as test
 
 it('runs every step on substitute data through the live executor', async () => {
   agent.mockClear();
-  const value = testPlan(input, { ...version, graph }, agent, new AbortController().signal, undefined, undefined, company);
+  const value = testPlan(input, { ...version, graph }, agent, new AbortController().signal, undefined, company);
   value.bind({ request: async () => ({ id: '2', status: 'running', workflowId: 'demo' }) }, 'demo');
-  const request = (i: number): NodeRequest => ({ runId: input.testId, executionId: '2', nodeId: graph.nodes[i]!.id, kind: graphOperation(graph.nodes[i]!) });
+  const request = (i: number): NodeRequest => ({ runId: input.testId, executionId: '2', nodeId: graph.nodes[i]!.id, kind: graphOperation(graph.nodes[i]!) as NodeRequest['kind'] });
   for (const index of [0, 1, 2]) await value.perform(request(index));
   expect(value.finish('2')).toMatchObject({ events: 3, sent: 0, summary: 'Три тестовые ошибки', channel: 'checkout' });
   const task = agent.mock.calls[0]![0];
@@ -84,7 +84,7 @@ it('rehearses the Apple Mail graph without any live agent or connector, then bin
   const tests = workflowTests({ home, catalog, history: db.graphs, runtime: () => undefined, agent: external, transcript: '', company: source });
   expect(tests.validate(mail)).toEqual({ ok: true, fixture: dailyMailFixture });
   expect(tests.validate({ ...mail, memory: true })).toEqual({ ok: false, reason: 'forbidden' });
-  const plan = testPlan(target, { ...target.version, graph: mail }, external, new AbortController().signal, undefined, undefined, source);
+  const plan = testPlan(target, { ...target.version, graph: mail }, external, new AbortController().signal, undefined, source);
   plan.bind({ request: async () => ({ id: '2', status: 'running', workflowId: 'lab' }) }, 'lab');
   expect(() => plan.finish('2')).toThrow('unexpectedStep');
   await plan.perform({ runId: target.testId, executionId: '2', nodeId: mail.nodes[0]!.id, kind: 'agent' });
@@ -97,7 +97,7 @@ it('rehearses the Apple Mail graph without any live agent or connector, then bin
   expect(tests.checked(target)).toBeNull();
   db.graphs.recordTest({ ...report, fixture: dailyMailFixture });
   let owner: string | undefined;
-  const service = publicationService(catalog, tests, db, vi.fn(), undefined, () => owner);
+  const service = publicationService(catalog, tests, db, vi.fn(), () => owner);
   const request = () => db.publications.get(service.request({ id: mail.id, version: target.version, action: 'publish' }).id);
   expect(request).toThrow('Apple Mail access unavailable');
   owner = 'a'.repeat(64);
