@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Chip } from '@flow/design-system'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Chip, ListDetail } from '@flow/design-system'
 import type { AccessSettings, CommChannel, ExtensionUsage, FlowApi, UsageRef } from '@flow/shared'
 import { workflowLink } from './routes'
 import './extensions.css'
@@ -67,32 +67,9 @@ export function ExtensionLayout({ label, items, selected, choose, actions, empty
   label: string; items: ExtensionItem[]; selected?: string; choose: (id: string) => void
   actions?: ReactNode; empty?: ReactNode; children: ReactNode
 }) {
-  const list = useRef<HTMLUListElement>(null)
-  function keys(event: KeyboardEvent) {
-    const index = items.findIndex(item => item.id === selected)
-    const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: items.length - 1 }[event.key]
-    if (next === undefined || next < 0 || next >= items.length) return
-    event.preventDefault()
-    const id = items[next]!.id
-    choose(id)
-    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"]`)?.focus())
-  }
-  return <div className="extension-frame"><div className="extension-layout">
-    <nav className="extension-list" aria-label={label}>
-      <header><h3>{label}</h3>{actions}</header>
-      {items.length ? <ul role="listbox" aria-label={label} ref={list} onKeyDown={keys}>
-        {items.map(item => <li key={item.id} role="option" aria-selected={item.id === selected} data-item={item.id}
-          tabIndex={item.id === selected ? 0 : -1} onClick={() => choose(item.id)}>
-          <span className="extension-row">
-            <span className="extension-name">{item.name}</span>
-            {item.state && <Chip>{item.state}</Chip>}
-          </span>
-          <small>{[item.detail, item.users && processCount(item.users)].filter(Boolean).join(' · ')}</small>
-        </li>)}
-      </ul> : empty}
-    </nav>
-    <section className="extension-detail" aria-label="Сведения">{children}</section>
-  </div></div>
+  return <ListDetail label={label} selected={selected} onSelect={choose} actions={actions} empty={empty} className="extension-layout"
+    items={items.map(({ id, name, state, detail, users }) => ({ id, label: name, state: state && <Chip>{state}</Chip>,
+      note: [detail, users && processCount(users)].filter(Boolean).join(' · ') }))}>{children}</ListDetail>
 }
 
 export function DetailBlock({ title, children }: { title: 'Состояние' | 'Права' | 'Кто пользуется'; children: ReactNode }) {

@@ -1,8 +1,7 @@
 import { useState, type FormEvent } from 'react'
-import { Button, Field } from '@flow/design-system'
+import { Button, Field, Switch } from '@flow/design-system'
 import { teamEnrollInput, type DeploymentMode, type DeploymentView, type FlowApi } from '@flow/shared'
 import { connectionProblems, useDeployment } from './deployment'
-import { Switch } from './profile-settings'
 
 const modes = [
   { id: 'solo', label: 'Соло', text: 'Процессы и агенты работают только на этом устройстве.' },

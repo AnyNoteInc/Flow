@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Button, Chip, Field, Option, Select } from '@flow/design-system'
+import { Button, Chip, Field, Option, Select, Switch } from '@flow/design-system'
 import { agentRoles, knownRunner, ownRunner, repositoryConfig, repositoryRunners, sealedNotice, type RepositoryConfig, type RepositoryRegistry, type RepositoryTarget } from '@flow/shared'
-import { Switch } from './profile-settings'
 import { roleNames } from './setting-groups'
 import { useOwnerGeneration } from './owner'
 

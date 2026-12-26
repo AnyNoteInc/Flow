@@ -72,16 +72,13 @@
 .activity-breakdown th:first-child { text-align: left; min-width: 132px; }
 .activity-breakdown [scope=row] { font: var(--label-large); color: var(--text); overflow-wrap: anywhere; }
 .activity-breakdown tr:hover { background: var(--fill-hover); }
-.activity-detail { width: min(650px, 90vw); max-height: 82vh; overflow: auto; }
-.activity-detail header {
-  position: sticky; top: 0; padding: 20px 24px; z-index: 1;
-  background: var(--md-sys-color-surface-container-high);
-}
-.activity-detail small { font: var(--body-medium); color: var(--secondary); }
-.activity-stream { display: grid; gap: 10px; padding: 0 20px 20px; }
-.activity-stream article { background: var(--surface); border-radius: var(--radius-medium); padding: 16px; display: grid; gap: 6px; }
+.activity-detail small { color: var(--secondary); }
+.activity-stream { display: grid; justify-items: start; }
+.activity-stream article { display: grid; gap: 4px; width: 100%; padding-block: 12px; }
+.activity-stream article + article { border-top: 1px solid var(--border-light); }
 .activity-stream article > div { justify-content: space-between; }
-.activity-stream time { font: 12px/16px var(--font-code); color: var(--muted); }
+.activity-stream strong { font: var(--label-large); }
+.activity-stream time { font: var(--code); color: var(--secondary); }
 .activity-stream .flow-chip { justify-self: start; }
 .activity-stream footer { gap: 14px; flex-wrap: wrap; }
 .activity-stream a { gap: 4px; min-height: 30px; font: var(--label-large); }

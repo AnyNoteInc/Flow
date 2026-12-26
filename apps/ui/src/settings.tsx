@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, FolderOpen, Laptop, Moon, Search, Sun, Trash2 } from './icons'
+import { Check, FolderOpen, Search, Trash2 } from './icons'
 import { Button, Card, Field, Option, Select } from '@flow/design-system'
 import { MemorySettings } from './memory-settings'
 import type { CommData } from './comm-data'
@@ -33,12 +33,6 @@ function useSystem(group?: SettingsValues) {
   }, [group])
   return info
 }
-
-const themes = [
-  { id: 'light', icon: Sun, label: 'Светлая' },
-  { id: 'dark', icon: Moon, label: 'Тёмная' },
-  { id: 'system', icon: Laptop, label: 'Системная' },
-] as const
 
 export function Settings({ values, error, retry, account, initial, start, channels }: ReturnType<typeof usePreferences> & { account?: AuthStatus; initial?: Group; start?: Group; channels?: CommData }) {
   const [selected, select] = useState<Group>(initial ?? start ?? 'general')
@@ -102,18 +96,6 @@ export function Settings({ values, error, retry, account, initial, start, channe
       {section ? (
         <Card className="preferences-form" key={section.id}>
           <header><h2>{section.id === 'memory' ? 'Память Codex' : section.title}</h2><small>{section.source}</small></header>
-          {section.id === 'general' && (
-            <fieldset disabled={busy} className="theme-picker">
-              <legend>Тема оформления</legend>
-              <p>Системная тема меняется вместе с оформлением устройства.</p>
-              <div>{themes.map(({ id, icon: Icon, label }) => (
-                <button type="button" key={id} aria-pressed={values.general.theme === id}
-                  onClick={() => void change('general', { theme: id })}>
-                  {values.general.theme === id ? <Check size={20} /> : <Icon size={20} />}{label}
-                </button>
-              ))}</div>
-            </fieldset>
-          )}
           {section.id === 'general' && <GeneralSettings value={values.general} {...props} />}
           {section.id === 'agents' && (initial ? <AgentsTab presets={values.codex.presets} account={account} api={api} /> : <ProfileEditor />)}
           {(section.id === 'codex' || section.id === 'agents') &&
@@ -136,9 +118,7 @@ export function Settings({ values, error, retry, account, initial, start, channe
               <strong>Выключена</strong>
             </div>
           </>}
-          {section.id === 'updates' && <UpdateSettings api={api} values={values.updates} busy={busy} save={patch => void change('updates', patch)} />}
-          {section.id === 'updates' && system && <div className="preference-row"><span>Компоненты<small>Приходят вместе с приложением</small></span>
-            <strong>Codex {system.codex} · n8n {system.n8n} · Node.js {system.node}</strong></div>}
+          {section.id === 'updates' && <UpdateSettings api={api} values={values.updates} busy={busy} save={patch => void change('updates', patch)} system={system} />}
           {section.id === 'memory' && (
             <>
               {account?.mode === 'replay' && <p className="memory-example">Договорённость в записи действует до перезапуска. Для проверки открывается отдельная тестовая папка.
