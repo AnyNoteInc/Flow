@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { BranchPushCard } from '@flow/shared'
 import { Button, Chip } from '@flow/design-system'
-import { statusNames } from './chat-panel'
+import { statusNames } from './diff'
 
 export type PushItem = BranchPushCard & { createdAt: string }
 

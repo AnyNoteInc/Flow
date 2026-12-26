@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import { Button } from '@flow/design-system'
 import type { ChangedFile, ChatState, FileDiff, WorkingCopyChanges } from '@flow/shared'
 import { ContextView } from './chat-context'
+import { DiffText, statusNames } from './diff'
 import { RefreshCw, X } from './icons'
 import { Terminals } from './terminal'
 import { BrowserPanel } from './browser'
@@ -70,9 +71,6 @@ export function WorkPanel({ state, tools, tab, choose, close, width, resize }: {
   </aside>
 }
 
-export const statusNames: Record<ChangedFile['status'], [string, string]> = {
-  added: ['A', 'Новый'], modified: ['M', 'Изменён'], deleted: ['D', 'Удалён'], typechange: ['T', 'Сменил тип'],
-}
 type Opened = { copy: string; path: string; diff?: FileDiff; failed?: boolean }
 
 function Changes({ state }: { state: ChatState }) {
@@ -143,21 +141,4 @@ function sum(files: ChangedFile[]) {
   const added = files.reduce((total, file) => total + (file.added ?? 0), 0)
   const removed = files.reduce((total, file) => total + (file.removed ?? 0), 0)
   return files.length ? '+' + added + ' −' + removed : ''
-}
-
-/** A diff as lines. A long one is shown in parts, so that the window stays responsive. */
-export const diffPage = 2000
-export function diffLines(text: string) {
-  return text.replace(/\n$/, '').split('\n').map(line => ({ line,
-    kind: line.startsWith('@@') ? 'hunk' : /^(?:diff --git|index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity|Binary)/.test(line) ? 'meta' :
-      line.startsWith('+') ? 'added' : line.startsWith('-') ? 'removed' : 'context' }))
-}
-function DiffText({ text }: { text: string }) {
-  const lines = diffLines(text)
-  const [shown, show] = useState(diffPage)
-  return <div className="diff-text">
-    <pre>{lines.slice(0, shown).map(({ line, kind }, index) => <span key={index} data-kind={kind}>{line + '\n'}</span>)}</pre>
-    {lines.length > shown && <Button variant="tonal" onClick={() => show(value => value + diffPage)}>
-      Показать ещё {Math.min(diffPage, lines.length - shown)} из {lines.length - shown} строк</Button>}
-  </div>
 }

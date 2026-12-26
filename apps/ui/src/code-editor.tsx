@@ -12,7 +12,7 @@ import './code.css'
 // only inside a shadow root: the editor lives in one. Its colours are the app's CSS variables, which reach inside.
 // The text is set once: a new file or version gets a new editor.
 const theme = EditorView.theme({
-  '&': { height: '100%', maxHeight: '60vh', color: 'var(--text)', backgroundColor: 'transparent' },
+  '&': { height: '100%', maxHeight: 'var(--editor-height, 60vh)', color: 'var(--text)', backgroundColor: 'transparent' },
   '&.cm-focused': { outline: '2px solid var(--primary)', outlineOffset: '-2px' },
   '.cm-scroller': { fontFamily: 'var(--font-code)', fontSize: '13px', lineHeight: '20px' },
   '.cm-gutters': { borderRight: '1px solid var(--border-light)', backgroundColor: 'var(--md-sys-color-surface-container-low, var(--surface))', color: 'var(--secondary)' },
@@ -53,7 +53,7 @@ export function CodeEditor({ text, label, path, readOnly = false, onChange }: {
   useEffect(() => {
     const shadow = host.current!.shadowRoot ?? host.current!.attachShadow({ mode: 'open' })
     const parent = document.createElement('div')
-    parent.className = 'code-editor-body'
+    parent.style.height = '100%'
     shadow.replaceChildren(parent)
     const language = new Compartment()
     let open = true

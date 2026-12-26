@@ -1,19 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Button, Chip } from '@flow/design-system'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Button, Empty, Notice, TabPanel, Tabs } from '@flow/design-system'
 import type { FolderRefusal, LocalFolder, LocalFolders, LocalNode, LocalRepository } from '@flow/shared'
-import { BranchesTab, FilesTab, OptionsTab, useBranches } from './branches'
-import { statusNames } from './chat-panel'
-import { ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Trash2 } from './icons'
+import { BranchesTab, useBranches, WorkDialog } from './branches'
+import { ArrowBack, ChevronRight, Folder, FolderOpen, GitBranch, RefreshCw, Trash2 } from './icons'
 import { useOwnerGeneration } from './owner'
+import { CodeTab } from './repo-code'
+import { api, plural, stateLine, useKept, useView, type Info, type Repo, type RepoPlace, type WorkSeed } from './repo-data'
+import { HistoryTab } from './repo-history'
+import { OptionsTab } from './repo-options'
+import { OverviewTab } from './repo-overview'
+import { TerminalTab } from './repo-terminal'
 import './chat.css'
 import './repos.css'
-
-/** The core's bridge; a call without it fails like a refused one. */
-function api() {
-  const flow = window.flow
-  if (!flow) throw new Error('No bridge')
-  return flow
-}
+import './repo.css'
 
 // S7-10: «Репозитории». On the left the person's own folders as a tree; on the right what the chosen one holds.
 // The core keeps the paths: the screen only names folders by their ids.
@@ -28,15 +27,11 @@ const refusals: Record<FolderRefusal, string> = {
   unreadable: 'Папку не удалось прочитать.',
   branches: 'В папке есть ветки «Потока». Удалите их на вкладке «Ветки» или уберите папку вместе с ними.',
 }
-const repositoryTabs = [['overview', 'Обзор'], ['branches', 'Ветки'], ['files', 'Файлы'], ['options', 'Параметры']] as const
-type RepositoryTab = typeof repositoryTabs[number][0]
-const plural = (count: number, one: string, few: string, many: string) => {
-  const tail = count % 100, last = count % 10
-  return count + ' ' + (tail > 10 && tail < 20 ? many : last === 1 ? one : last >= 2 && last <= 4 ? few : many)
-}
+const repositoryTabs = [{ id: 'overview', label: 'Обзор' }, { id: 'code', label: 'Код' }, { id: 'branches', label: 'Ветки' }, { id: 'history', label: 'История' },
+  { id: 'terminal', label: 'Терминал' }, { id: 'options', label: 'Параметры' }] as const
 
 /** The rows of the tree in the order they show, with what is open. */
-export function rows(folders: LocalFolder[], open: Set<string>): Row[] {
+export function rows(folders: LocalFolder[], open: ReadonlySet<string>): Row[] {
   const result: Row[] = []
   for (const folder of folders) {
     const children = new Map<string | null, LocalNode[]>()
@@ -69,14 +64,16 @@ export function chosen(folders: LocalFolder[], selected: Selection) {
 
 export function RepositoriesScreen() {
   const generation = useOwnerGeneration()
-  if (generation === undefined) return <p className="repos-signin">Чтобы увидеть репозитории, войдите в Codex.</p>
+  if (generation === undefined) return <Empty action={<a href="#/extensions/connections">Войти в Codex</a>}>Чтобы увидеть репозитории, войдите в Codex.</Empty>
   return <Repositories key={generation} generation={generation} />
 }
 
 function Repositories({ generation }: { generation: number }) {
   const [folders, setFolders] = useState<LocalFolders['folders']>()
-  const [selected, setSelected] = useState<Selection>()
-  const [open, setOpen] = useState<Set<string>>(() => new Set())
+  const [selected, setSelected] = useKept<Selection>('repos selected', undefined)
+  const [open, setOpen] = useKept<ReadonlySet<string>>('repos open', new Set())
+  // In a narrow window the list and what was chosen in it take turns.
+  const [listed, list] = useKept('repos listed', true)
   const [notice, setNotice] = useState<string>()
   const [busy, setBusy] = useState(false)
   const tree = useRef<HTMLUListElement>(null)
@@ -85,7 +82,8 @@ function Repositories({ generation }: { generation: number }) {
     Promise.resolve().then(() => api().repos.folders({ generation })).then(value => {
       if (!live) return
       setFolders(value.folders)
-      setOpen(new Set(value.folders.flatMap(folder => folder.nodes.filter(node => node.parent === null).map(node => folder.id + ':' + node.id))))
+      // The folders themselves start open; what the person closed or opened later stays so.
+      setOpen(previous => previous.size ? previous : new Set(value.folders.flatMap(folder => folder.nodes.filter(node => node.parent === null).map(node => folder.id + ':' + node.id))))
     }, () => { if (live) setNotice('Не удалось прочитать список папок.') })
     return () => { live = false }
   }, [generation])
@@ -119,6 +117,7 @@ function Repositories({ generation }: { generation: number }) {
     if (added && root) {
       setOpen(previous => new Set([...previous, added.id + ':' + root.id]))
       setSelected({ folder: added.id, node: root.id })
+      list(false)
       if (!added.repositories) setNotice('В папке не нашлось репозиториев Git.')
     }
   })
@@ -169,6 +168,7 @@ function Repositories({ generation }: { generation: number }) {
     else if (event.key === 'ArrowUp') focus(shown[index - 1])
     else if (event.key === 'Home') focus(shown[0])
     else if (event.key === 'End') focus(shown.at(-1))
+    else if (event.key === 'Enter' && row) list(false)
     else if (event.key === 'ArrowRight' && row?.branch) {
       if (!open.has(row.id)) toggle(row.id, true); else focus(shown[index + 1])
     } else if (event.key === 'ArrowLeft' && row) {
@@ -180,14 +180,14 @@ function Repositories({ generation }: { generation: number }) {
 
   const message = notice && <p className="repos-notice" role="status">{notice}</p>
   if (!folders) return message || <p className="repos-quiet">Читаем папки…</p>
-  if (!current) return <div className="repos-empty">
-    <p>Добавьте папку, где лежат ваши репозитории: «Поток» покажет их деревом.</p>
-    <Button variant="tonal" disabled={busy} onClick={add}><FolderOpen size={20} />Добавить папку</Button>
+  if (!current) return <>
+    <Empty action={<Button variant="primary" disabled={busy} onClick={add}><FolderOpen size={20} />Добавить папку</Button>}>Добавьте папку, где лежат ваши репозитории.</Empty>
     {message}
-  </div>
+  </>
   const { folder, node } = current
   const care = { busy, scan: () => scan(folder.id), remove: () => void remove(folder.id), held: held === folder.id, release: () => hold(undefined), removeAll: () => void remove(folder.id, true) }
-  return <div className="repos-layout">
+  const back = <Button variant="icon" className="repos-back" aria-label="К списку репозиториев" title="К списку репозиториев" onClick={() => list(true)}><ArrowBack size={20} /></Button>
+  return <div className="repos-layout" data-listed={listed}>
     <nav className="repos-tree" aria-label="Репозитории и папки">
       <header>
         <h2>Папки</h2>
@@ -196,8 +196,8 @@ function Repositories({ generation }: { generation: number }) {
       <ul role="tree" aria-label="Репозитории и папки" ref={tree} onKeyDown={keys}>
         {shown.map(row => <li key={row.id} role="treeitem" aria-level={row.level} aria-selected={row.id === current.row}
           aria-expanded={row.branch ? open.has(row.id) : undefined} tabIndex={row.id === current.row ? 0 : -1} data-row={row.id}
-          data-kind={row.repository ? 'repository' : 'folder'} onClick={() => choose(row)}>
-          <span className="repos-row" style={{ paddingInlineStart: (row.level - 1) * 16 }}>
+          data-kind={row.repository ? 'repository' : 'folder'} onClick={() => { choose(row); list(false) }}>
+          <span className="repos-row" style={{ paddingInlineStart: (row.level - 1) * 12 }}>
             <span className="repos-toggle" onClick={event => { if (row.branch) { event.stopPropagation(); toggle(row.id) } }}>
               {row.branch && <ChevronRight size={20} />}
             </span>
@@ -209,9 +209,15 @@ function Repositories({ generation }: { generation: number }) {
       {message}
     </nav>
     <section className="repos-detail" aria-label="Сведения">
-      {!node ? <MissingFolder folder={folder} care={care} /> :
-        node.kind === 'repository' ? <RepositoryView key={folder.id + node.id} generation={generation} folder={folder} node={node} care={care} /> :
-          <FolderView folder={folder} node={node} care={care} />}
+      {!node ? <MissingFolder folder={folder} care={care} back={back} /> :
+        node.kind === 'repository' ? <RepositoryView key={folder.id + node.id} generation={generation} folder={folder} node={node} care={care} back={back} /> :
+          <FolderView folder={folder} node={node} care={care} back={back} choose={id => {
+            // The way to it opens in the tree as well.
+            const above: string[] = []
+            for (let at = folder.nodes.find(item => item.id === id)?.parent; at; at = folder.nodes.find(item => item.id === at)?.parent) above.push(folder.id + ':' + at)
+            setOpen(previous => new Set([...previous, ...above]))
+            setSelected({ folder: folder.id, node: id })
+          }} />}
     </section>
   </div>
 }
@@ -225,35 +231,41 @@ function FolderActions({ busy, scan, remove, held, removeAll }: FolderCare) {
       <Button variant="text" disabled={busy} onClick={remove}><Trash2 size={20} />Убрать из списка</Button>
     </div>
     <p className="repos-quiet">Файлы на диске остаются на месте: «Поток» только убирает папку из списка.</p>
-    {held && <div className="branch-conflict" role="alert">
-      <p>В репозиториях этой папки есть ветки «Потока». Их рабочие копии и коммиты, которые не отправлены, пропадут вместе с папкой.</p>
-      <div className="repos-actions"><Button variant="primary" disabled={busy} onClick={removeAll}><Trash2 size={20} />Убрать вместе с ветками</Button></div>
-    </div>}
+    {held && <Notice kind="error" action={<Button variant="primary" disabled={busy} onClick={removeAll}>Убрать вместе с ветками</Button>}>
+      В репозиториях этой папки есть ветки «Потока». Их копии и коммиты, которые вы не забрали, пропадут вместе с папкой.</Notice>}
   </>
 }
 
-function MissingFolder({ folder, care }: { folder: LocalFolder; care: FolderCare }) {
+function MissingFolder({ folder, care, back }: { folder: LocalFolder; care: FolderCare; back: ReactNode }) {
   return <div className="repos-view">
-    <header><h2>{folder.name}</h2><Chip>Папка не найдена</Chip></header>
+    <header>{back}<h2>{folder.name}</h2></header>
     <p className="repos-place"><code>{folder.place}</code></p>
-    <p>Папки нет на месте, диск не отвечает или на её месте другая папка. Верните её и нажмите «Обновить» или уберите из списка.</p>
+    <Notice kind="warning">Папка не найдена: её нет на месте, диск не отвечает или на её месте другая папка. Верните её и нажмите «Обновить».</Notice>
     <p className="repos-quiet">Если папка на месте, а «Поток» её не узнаёт, например после переподключения диска, уберите её из списка и добавьте снова.</p>
     <FolderActions {...care} />
   </div>
 }
 
-function FolderView({ folder, node, care }: { folder: LocalFolder; node: LocalNode; care: FolderCare }) {
+function FolderView({ folder, node, care, back, choose }: { folder: LocalFolder; node: LocalNode; care: FolderCare; back: ReactNode; choose: (node: string) => void }) {
   const root = node.parent === null
   const below = useMemo(() => {
-    const ids = new Set([node.id])
-    let count = 0
-    for (const item of folder.nodes) if (item.parent && ids.has(item.parent)) { ids.add(item.id); if (item.kind === 'repository') count++ }
-    return count
+    const places = new Map([[node.id, '']])
+    const found: { node: LocalNode; place: string }[] = []
+    // A node comes after the one it lies in.
+    for (const item of folder.nodes) {
+      const parent = item.parent === null ? undefined : places.get(item.parent)
+      if (parent === undefined) continue
+      places.set(item.id, parent + item.name + '/')
+      if (item.kind === 'repository') found.push({ node: item, place: parent.slice(0, -1) })
+    }
+    return found.sort((a, b) => a.node.name.localeCompare(b.node.name))
   }, [folder, node])
   return <div className="repos-view">
-    <header><h2>{node.name}</h2></header>
+    <header>{back}<h2>{node.name}</h2></header>
     {root && <p className="repos-place"><code>{folder.place}</code></p>}
-    <p>{below ? plural(below, 'репозиторий', 'репозитория', 'репозиториев') + ' внутри.' : 'Репозиториев внутри нет.'}</p>
+    <p>{below.length ? plural(below.length, 'репозиторий', 'репозитория', 'репозиториев') + ' внутри.' : 'Репозиториев Git внутри нет.'}</p>
+    {below.length > 0 && <ul className="repos-below" aria-label="Репозитории внутри">{below.map(item => <li key={item.node.id}>
+      <button type="button" onClick={() => choose(item.node.id)}><GitBranch size={20} /><span>{item.node.name}</span>{item.place && <small>{item.place}</small>}</button></li>)}</ul>}
     {root && <Skipped folder={folder} />}
     {root && <FolderActions {...care} />}
   </div>
@@ -272,75 +284,82 @@ function Skipped({ folder }: { folder: LocalFolder }) {
   </>
 }
 
-function RepositoryView({ generation, folder, node, care }: { generation: number; folder: LocalFolder; node: LocalNode; care: FolderCare }) {
-  const [info, setInfo] = useState<LocalRepository>()
-  const [failed, setFailed] = useState(false)
-  const [tab, setTab] = useState<RepositoryTab>('overview')
-  const [serial, setSerial] = useState(0)
-  const list = useRef<HTMLDivElement>(null)
-  const place = { generation, folder, node }
-  const branches = useBranches(place)
-  useEffect(() => {
-    let live = true
-    Promise.resolve().then(() => api().repos.local({ generation, folder: folder.id, node: node.id })).then(value => { if (live) { setInfo(value); setFailed(false) } },
-      () => { if (live) setFailed(true) })
-    return () => { live = false }
-  }, [generation, folder.id, node.id, serial])
-  /** The branches may be removed on another tab: the question about them is asked anew after it. */
-  function show(id: RepositoryTab) { setTab(id); care.release() }
-  function moveTab(event: KeyboardEvent) {
-    const index = repositoryTabs.findIndex(([id]) => id === tab)
-    const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: repositoryTabs.length - 1 }[event.key]
-    if (next === undefined) return
-    event.preventDefault()
-    const [id] = repositoryTabs[(next + repositoryTabs.length) % repositoryTabs.length]!
-    show(id)
-    list.current?.querySelector<HTMLElement>('#repo-tab-' + id)?.focus()
-  }
-  return <div className="repos-view">
-    <header>
-      <h2>{node.name}</h2>
-      <Button variant="icon" aria-label="Обновить сведения" title="Обновить сведения" onClick={() => setSerial(value => value + 1)}><RefreshCw size={20} /></Button>
-    </header>
-    <div role="tablist" aria-label="Разделы репозитория" className="repos-tabs" ref={list} onKeyDown={moveTab}>
-      {repositoryTabs.map(([id, label]) => <button key={id} type="button" role="tab" id={'repo-tab-' + id} aria-selected={id === tab}
-        aria-controls="repo-tab-body" tabIndex={id === tab ? 0 : -1} onClick={() => show(id)}>{label}</button>)}
-    </div>
-    <div id="repo-tab-body" role="tabpanel" aria-labelledby={'repo-tab-' + tab}>
-      {failed ? <p>Не удалось прочитать репозиторий.</p> : !info ? <p className="repos-quiet">Читаем репозиторий…</p> :
-        info.state === 'unavailable' ? <p>{{ missing: 'Репозитория нет на месте. Обновите папку.', git: 'Git не смог прочитать этот репозиторий. Если инструменты разработчика macOS не установлены, установите их командой xcode-select --install.',
-          foreign: 'Данные Git этого репозитория лежат вне выбранной папки, поэтому «Поток» их не читает.' }[info.reason]}</p> :
-          tab === 'overview' ? <Overview info={info} /> :
-            tab === 'options' ? <OptionsTab branches={branches} where={info.place} /> :
-              tab === 'branches' ? <BranchesTab place={place} branches={branches} /> : <FilesTab place={place} branches={branches} />}
-    </div>
-    {/* The folder the person added is this repository itself: it is managed here, there is no other row for it. */}
-    {node.parent === null && (tab === 'overview' || failed || info?.state === 'unavailable') && <section className="repos-facts" aria-label="Папка в списке">
-      <h3>Папка в списке</h3>
-      <Skipped folder={folder} />
-      <FolderActions {...care} scan={async () => { await care.scan(); setSerial(value => value + 1); branches.reload() }} />
-    </section>}
-  </div>
+type ViewProps = { generation: number; folder: LocalFolder; node: LocalNode; care: FolderCare; back: ReactNode }
+/** Whoever walks the tree with the arrow keys passes many repositories: git starts on the one they stay at. */
+function RepositoryView(props: ViewProps) {
+  const [settled, settle] = useState(false)
+  useEffect(() => { const timer = setTimeout(() => settle(true), 150); return () => clearTimeout(timer) }, [])
+  return settled ? <Workplace {...props} /> : <div className="repos-view"><header>{props.back}<h2>{props.node.name}</h2></header></div>
 }
 
-function Overview({ info }: { info: Extract<LocalRepository, { state: 'ready' }> }) {
-  const date = info.head && new Date(info.head.date).toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'short' })
-  return <div className="repos-facts">
-    <dl>
-      <dt>Ветка</dt><dd>{info.branch ?? 'Не на ветке (detached HEAD)'}</dd>
-      <dt>Последний коммит</dt><dd>{info.head ? <>
-        <span>{info.head.subject || 'Без описания'}</span>
-        <small><code>{info.head.id.slice(0, 8)}</code> · {info.head.author} · {date}</small>
-      </> : 'Коммитов пока нет'}</dd>
-      <dt>Удалённый адрес</dt><dd>{info.remote ? <code>{info.remote}</code> : 'Не задан'}</dd>
-      <dt>Язык</dt><dd>{info.languages.length ? <span className="repos-languages">{info.languages.map(item =>
-        <Chip key={item.name}>{item.name} {Math.round(item.share * 100)}%</Chip>)}</span> : 'Не определён'}</dd>
-      <dt>Путь</dt><dd><code>{info.place}</code></dd>
-    </dl>
-    <h3>Изменения{info.changes.files.length > 0 && <small>{plural(info.changes.files.length, 'файл', 'файла', 'файлов')}{info.changes.truncated && ' и больше'}</small>}</h3>
-    {info.changes.files.length ? <ul className="repos-changes">{info.changes.files.map(file => <li key={file.path}>
-      <span className="file-status" data-status={file.status} title={statusNames[file.status][1]}>{statusNames[file.status][0]}</span>
-      <code>{file.path}</code>
-    </li>)}</ul> : <p className="repos-quiet">Рабочая копия совпадает с последним коммитом.</p>}
+const unavailable: Record<Extract<LocalRepository, { state: 'unavailable' }>['reason'], string> = {
+  missing: 'Репозитория нет на месте. Обновите папку.',
+  git: 'Git не смог прочитать этот репозиторий. Если инструменты разработчика macOS не установлены, установите их командой xcode-select --install.',
+  foreign: 'Данные Git этого репозитория лежат вне выбранной папки, поэтому «Поток» их не читает.',
+}
+function Workplace({ generation, folder, node, care, back }: ViewProps) {
+  const [info, setInfo] = useState<LocalRepository>()
+  const [failed, setFailed] = useState(false)
+  const [asked, ask] = useState(0)
+  const [serial, renew] = useState(0)
+  const [at, setAt] = useKept<RepoPlace>('place ' + folder.id + node.id, { tab: 'overview', code: { source: { kind: 'disk' } }, history: {} })
+  const [work, setWork] = useState<WorkSeed>()
+  const ref = useMemo(() => ({ generation, folder: folder.id, node: node.id }), [generation, folder.id, node.id])
+  const branches = useBranches(ref)
+  const ready = info?.state === 'ready' ? info : undefined
+  const refs = useView(ready && 'refs', () => api().repos.refs(ref), serial)
+  // Back in the window after work in another program: what changed there shows. The rest is read again only if something did.
+  const seen = useRef('')
+  useEffect(() => {
+    let live = true
+    Promise.resolve().then(() => api().repos.local(ref)).then(value => {
+      if (!live) return
+      setInfo(value)
+      setFailed(false)
+      const now = JSON.stringify(value)
+      if (seen.current && seen.current !== now) renew(count => count + 1)
+      seen.current = now
+    }, () => { if (live) setFailed(true) })
+    return () => { live = false }
+  }, [ref, asked])
+  const reload = branches.reload
+  useEffect(() => {
+    let last = Date.now()
+    const back = () => { if (Date.now() - last > 5000) { last = Date.now(); ask(value => value + 1); reload() } }
+    window.addEventListener('focus', back)
+    return () => window.removeEventListener('focus', back)
+  }, [])
+  const refresh = () => { ask(value => value + 1); renew(value => value + 1); reload() }
+  const go = useCallback((place: Partial<RepoPlace>) => {
+    // The folder may be asked about on another tab: the question is put anew after it.
+    if (place.tab) care.release()
+    setAt(previous => ({ ...previous, ...place }))
+  }, [])
+  // The folder the person added is this repository itself: it is managed here, there is no other row for it.
+  const own = node.parent === null && <section className="repo-folder" aria-label="Папка в списке">
+    <h3>Папка в списке</h3>
+    <Skipped folder={folder} />
+    <FolderActions {...care} scan={async () => { await care.scan(); refresh() }} />
+  </section>
+  if (!ready) return <div className="repos-view">
+    <header>{back}<h2>{node.name}</h2></header>
+    {failed || info ? <Notice kind="warning" action={<Button variant="text" onClick={refresh}>Повторить</Button>}>
+      {info?.state === 'unavailable' ? unavailable[info.reason] : 'Не удалось прочитать репозиторий.'}</Notice> : <p className="repos-quiet" role="status">Читаем репозиторий…</p>}
+    {(failed || info) && own}
+  </div>
+  const repo: Repo = { generation, folder, node, ref, info: ready, branches, refs, serial, at, go, work: seed => setWork(seed ?? {}) }
+  return <div className="repos-view repo-view" data-tab={at.tab}>
+    <header>{back}
+      <div><h2>{node.name}</h2><p title={upstreamWords(ready)}>{stateLine(ready)}</p></div>
+      <Button variant="icon" aria-label="Обновить сведения" title="Обновить сведения" onClick={refresh}><RefreshCw size={20} /></Button>
+      {ready.head && <Button variant="primary" onClick={() => setWork({})}>Работать в ветке</Button>}
+    </header>
+    <Tabs label="Разделы репозитория" items={repositoryTabs} selected={at.tab} panel="repo" onSelect={tab => go({ tab })} />
+    <TabPanel id="repo" tab={at.tab} className="repo-panel">
+      {at.tab === 'overview' ? <OverviewTab repo={repo} /> : at.tab === 'code' ? <CodeTab repo={repo} /> : at.tab === 'branches' ? <BranchesTab repo={repo} /> :
+        at.tab === 'history' ? <HistoryTab repo={repo} /> : at.tab === 'terminal' ? <TerminalTab repo={repo} /> : <OptionsTab repo={repo}>{own}</OptionsTab>}
+    </TabPanel>
+    {work && <WorkDialog repo={repo} seed={work} onClose={() => setWork(undefined)} />}
   </div>
 }
+const upstreamWords = ({ upstream }: Info) => upstream && !upstream.gone ? `Против ${upstream.name}, на момент вашего последнего git fetch` : undefined

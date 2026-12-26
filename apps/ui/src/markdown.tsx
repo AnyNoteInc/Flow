@@ -102,16 +102,21 @@ function lineBreaks() {
   }
   return (tree: unknown) => walk(tree as Node)
 }
-const plugins = [remarkGfm, lineBreaks]
+/** S8-12: a README keeps badges and layout in HTML. There it is left out instead of shown as text. */
+function withoutHtml() {
+  const walk = (node: Node) => { node.children = node.children?.filter(child => child.type !== 'html'); node.children?.forEach(walk) }
+  return (tree: unknown) => walk(tree as Node)
+}
+const plugins = [remarkGfm, lineBreaks], plain = [remarkGfm, lineBreaks, withoutHtml]
 /** A longer text, or one nested deeper than anyone writes, is shown as it is: reading it would hold the window. */
 export const maxMarkdown = 40_000
 const tooDeep = /^(?:[ \t]*(?:>|[-+*][ \t]|\d{1,9}[.)][ \t])){24}/m
 
-function read(text: string) {
+function read(text: string, html: boolean) {
   if (text.length > maxMarkdown || tooDeep.test(text)) return undefined
   // Called as a function, so that a text the parser cannot take falls back here instead of closing the page.
-  try { return ReactMarkdown({ children: text, remarkPlugins: plugins, components, urlTransform: url => url }) } catch { return undefined }
+  try { return ReactMarkdown({ children: text, remarkPlugins: html ? plugins : plain, components, urlTransform: url => url }) } catch { return undefined }
 }
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return <div className="markdown">{read(text) ?? <p className="markdown-plain">{text}</p>}</div>
+export const Markdown = memo(function Markdown({ text, html = true }: { text: string; html?: boolean }) {
+  return <div className="markdown">{read(text, html) ?? <p className="markdown-plain">{text}</p>}</div>
 })
