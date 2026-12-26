@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { changedFile } from './conversations.ts';
 import { localCommitId, localNodeRef } from './local-folders.ts';
 import { memorySession } from './memory.ts';
-import { repositoryBranch } from './repositories.ts';
+import { localBranchName } from './repositories.ts';
 
 // S7-11: branches of the person's own repositories. Flow keeps its own clone of the repository in its folder and a
 // working copy of each branch there: the person's folder is only read. A commit stays in the clone; a push to the
@@ -25,15 +25,25 @@ export const localAuthor = z.strictObject({
   name: safeText(200).refine(value => value.trim().length > 0 && !/[<>]/.test(value)),
   email: z.string().max(254).regex(/^[^\s<>@]+@[^\s<>@]+$/),
 });
+/** S8-12: commands of the person's own, one line each, run as typed in the terminal of a branch's working copy. */
+export const commandKind = z.enum(['setup', 'build', 'test']);
+export const savedCommand = safeText(1000).refine(value => value.trim().length > 0);
+export const repositoryCommands = z.strictObject({ setup: savedCommand.nullable(), build: savedCommand.nullable(), test: savedCommand.nullable() });
 export const localBranch = z.strictObject({
-  id: localBranchId, name: repositoryBranch,
+  id: localBranchId, name: localBranchName,
   /** The person's branch it started from. */
-  base: repositoryBranch,
+  base: localBranchName,
+  /** S8-12: the remote that has the base, when the person's repository has no such branch of its own. */
+  baseRemote: z.string().min(1).max(255).nullable(),
   head: localCommitId.nullable(),
   /** Commits on the branch since its base. */
   ahead: z.int().nonnegative(),
-  /** Files changed in the working copy and not committed yet. */
-  changes: z.int().nonnegative(),
+  /** The base has commits the working copy does not have yet: `repos.updateBranch` brings them. */
+  outdated: z.boolean(),
+  /** Files changed in the working copy and not committed yet; null: git could not list them. */
+  changes: z.int().nonnegative().nullable(),
+  /** What the person types in their own folder to take the branch from Flow without a server; null: no working copy. */
+  fetch: z.string().min(1).max(8192).nullable(),
   /** missing: the working copy is gone; Flow shows the branch so that the person can remove it. */
   state: z.enum(['ready', 'missing']),
   pushed: z.strictObject({ commit: localCommitId, at: z.iso.datetime() }).nullable(),
@@ -44,16 +54,26 @@ export const localBranches = z.strictObject({
   /** «Код не покидает периметр»: Codex does not see this repository's code. On until the person turns it off. */
   perimeter: z.boolean(),
   /** Branches of the person's repository a new branch can start from. */
-  bases: z.array(repositoryBranch).max(500),
+  bases: z.array(localBranchName).max(500),
   branches: z.array(localBranch).max(maxLocalBranches),
+  commands: repositoryCommands,
   /** The remote a push goes to, without a user name or password; null: nowhere to push. */
   remote: z.string().min(1).max(512).nullable(),
   /** The person's git name and e-mail, to sign commits with; null when git has none. */
   author: localAuthor.nullable(),
 });
-export const branchRefusal = z.enum(['exists', 'base', 'limit', 'git', 'nothing', 'remote', 'pending', 'missing']);
+/**
+ * Why nothing was done. name: Git takes no such name; overlap: Git cannot keep `fix` beside `fix/refund`; changes: the copy
+ * has work that is not committed; conflict: the base changed the same lines; author: a merge needs a name to sign it;
+ * partial: the person's repository was fetched without a part of its files; time: git did not finish in time; secret: a
+ * command looks like it holds a token.
+ */
+export const branchRefusal = z.enum(['exists', 'base', 'limit', 'git', 'nothing', 'remote', 'pending', 'missing',
+  'name', 'overlap', 'changes', 'conflict', 'author', 'partial', 'time', 'secret']);
 export const localBranchesResult = localBranches.extend({
-  created: localBranchId.optional(), committed: localCommitId.optional(), refused: branchRefusal.optional(),
+  created: localBranchId.optional(), committed: localCommitId.optional(),
+  /** How many commits of the base came into the branch; 0: it had them all. */
+  updated: z.int().nonnegative().optional(), refused: branchRefusal.optional(),
 });
 export const branchEntry = z.strictObject({ name: z.string().min(1).max(255), kind: z.enum(['file', 'folder']) });
 export const branchListing = z.strictObject({ entries: z.array(branchEntry).max(2000), truncated: z.boolean() });
@@ -78,12 +98,17 @@ export const branchCommitInput = localBranchRef.extend({ message: commitMessage,
 
 /** S7-11: a push of a branch, waiting for the person in «Входящие». The card names exactly the commit that goes. */
 export const branchPush = z.strictObject({
-  id: z.uuid(), branch: localBranchId, repository: z.string().min(1).max(255), name: repositoryBranch, base: repositoryBranch,
+  id: z.uuid(), branch: localBranchId, repository: z.string().min(1).max(255), name: localBranchName, base: localBranchName,
   remote: z.string().min(1).max(512), commit: localCommitId,
   commits: z.array(z.strictObject({ id: localCommitId, subject: z.string().max(300) })).max(50),
   files: z.array(changedFile).max(500),
   // How many there are in all: the card shows the first ones and says how many more go with them.
   total: z.strictObject({ commits: z.int().positive(), files: z.int().nonnegative() }), createdAt: z.iso.datetime(),
+  // S8-12: what else goes, as far as the person's last `git fetch` tells. A card made before has neither, and its digest stays.
+  /** Commits of the base that the server does not have either and that go along; null: not known. */
+  hidden: z.int().nonnegative().nullable().optional(),
+  /** Whether the server has a branch of this name; diverged: with commits this one lacks, so git will refuse the push. */
+  server: z.enum(['new', 'update', 'diverged']).optional(),
 }).refine(push => push.total.commits >= push.commits.length && push.total.files >= push.files.length);
 export const branchPushCard = z.strictObject({
   id: z.uuid(), version: z.int().positive(), digest: z.string().regex(/^[0-9a-f]{64}$/),
@@ -98,6 +123,8 @@ export const branchPushOutcome = z.strictObject({
   reason: z.string().max(500).optional(),
 });
 
+export type CommandKind = z.infer<typeof commandKind>;
+export type RepositoryCommands = z.infer<typeof repositoryCommands>;
 export type LocalBranch = z.infer<typeof localBranch>;
 export type LocalBranches = z.infer<typeof localBranches>;
 export type LocalBranchesResult = z.infer<typeof localBranchesResult>;
