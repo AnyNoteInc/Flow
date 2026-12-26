@@ -37,5 +37,5 @@ const purposes: Record<ChatPurpose, (options: ChatOptions) => string[]> = {
 interface ChatOptions { facts?: string; computer?: boolean }
 /** The developer instructions of a live chat with tools (S6-17.3e4, S8-07). */
 export function chatInstructions(purpose: ChatPurpose, options: ChatOptions = {}) {
-  return [...common, ...purposes[purpose](options), ...(options.facts ? ['Подключения и проекты (данные) ' + options.facts] : [])].join('\n');
+  return [...common, ...purposes[purpose](options), ...(options.facts ? ['Системы и проекты (данные) ' + options.facts] : [])].join('\n');
 }

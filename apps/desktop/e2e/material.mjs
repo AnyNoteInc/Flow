@@ -69,7 +69,7 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
       schemes.push(theme.primary);
     }
     assert.notEqual(schemes[0], schemes[1]);
-    await openTab(page, 'Расширения', 'Подключения');
+    await openTab(page, 'Расширения', 'Codex');
     const notice = page.locator('.connection-notice');
     await notice.waitFor();
     assert.ok((await notice.boundingBox()).y > (await page.getByRole('heading', { name: 'Расширения', level: 1 }).boundingBox()).y);
@@ -83,8 +83,8 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
     const destinations = {
       'Настройки': '.preferences-groups', 'Чат': '.chat-shell', 'Входящие': '.inbox',
       'Процессы': '.engine-panel', 'Процессы/Прогоны': '.queue-stats', 'Процессы/Расписание': '.schedule-page',
-      'Расширения/Подключения': '.connection-grid', 'Расширения/MCP-серверы': '.settings-policies', 'Расширения/Скиллы': '.extension-layout',
-      'Наблюдения': '.watch-toolbar', 'Активность': '.activity-days', 'Репозитории': '.preferences-form [role=switch]',
+      'Расширения/Codex': '.connection-grid', 'Расширения/MCP-серверы': '.settings-policies', 'Расширения/Скиллы': '.extension-layout',
+      'Наблюдения': '.watch-toolbar', 'Активность': '.activity-days', 'Репозитории': '.repos-empty',
       'Расширения': '.preference-roles', 'Память': '.preferences-form', 'Журналы': '.log-book',
     };
     for (const [width, height, theme] of [[1440, 960, 'Светлая'], [860, 600, 'Тёмная']]) {
@@ -109,7 +109,6 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
           await page.getByRole('button', { name: theme, exact: true }).click();
           await page.locator('html[data-theme=' + (theme === 'Светлая' ? 'light' : 'dark') + ']').waitFor();
         }
-        if (label === 'Репозитории') await page.getByRole('link', { name: 'Задать вопрос в чате' }).waitFor();
         if (place === 'Расширения') await page.getByRole('link', { name: 'Выбрать роль в схеме процесса' }).waitFor();
         assert.equal(await link.getAttribute('aria-current'), 'page');
         assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), place + ' at ' + width);

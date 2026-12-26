@@ -44,7 +44,7 @@ export function Watches({ data, selected, conversations, live = false }: { live?
   }
   if (data.failed) return <Card><p role="alert">Не удалось загрузить наблюдения.</p><Button onClick={data.retry}>Повторить</Button></Card>
   if (!ready) return <p role="status">Загружаем наблюдения…</p>
-  if (generation === undefined) return <Card>{live ? 'Войдите в Codex, чтобы наблюдать за задачами и MR.' : 'Наблюдения доступны в тестовом профиле.'} <a href="#/extensions/connections">Подключения</a></Card>
+  if (generation === undefined) return <Card>{live ? 'Наблюдения доступны после входа в Codex.' : 'Наблюдения доступны в тестовом профиле.'} <a href="#/extensions/connections">Войти в Codex</a></Card>
   return <section className="watches">
     <header className="watch-toolbar">
       <div>
@@ -61,7 +61,7 @@ export function Watches({ data, selected, conversations, live = false }: { live?
       </div>
       <Button variant="primary" disabled={!connected} onClick={() => { edit('new'); fail(false); show('') }}><Eye size={19} />Новое наблюдение</Button>
     </header>
-    {live && connections?.length === 0 && <p>Чтобы следить за задачами и MR, добавьте подключение Jira или GitLab. <a href="#/settings?group=connections">Подключения</a></p>}
+    {live && connections?.length === 0 && <p>Новые наблюдения сейчас недоступны: «Поток» не подключён к Jira и GitLab.</p>}
     {form && <WatchForm connections={live ? connections ?? [] : undefined} generation={generation} message={form!=='new'?conversations.rows.find(r=>r.id===form.target):undefined} item={form === 'new' ? undefined : form} finish={saved => {
       if (saved) {
         setSource(''); setCreator(''); setActive(false)

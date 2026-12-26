@@ -146,7 +146,7 @@ export function RoleSettings({ value, change, busy, system, account, instruction
       </label>)}
     {instructions && <p className="preference-note">{instructionPresets[selected.instruction] || 'Берём инструкцию из шага процесса без дополнений.'}</p>}
     {live && !instructions && models?.length === 0 && <p role="alert">Codex не вернул список моделей. Пока доступна модель по умолчанию.</p>}
-    <p className="preference-caption">{live ? 'Профиль действует для новых прогонов, в том числе «Разбора ошибок». Модель, указанная в шаге процесса, имеет приоритет. Источник настроек роли — flow.db.' :
+    <p className="preference-caption">{live ? 'Действует для новых прогонов. Модель, указанная в шаге процесса, имеет приоритет.' :
       'Профиль действует для новых прогонов учебных процессов. Модель из шага имеет приоритет. Встроенный PAY-241 использует фиксированные роли. Источник настроек роли — flow.db.'}</p>
   </>
 }

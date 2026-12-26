@@ -4,19 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
-import { choose } from './support/select.mjs';
 
 testProfiles('repository settings are closed by default, versioned and bound to local targets', { timeout: 70_000 }, async launch => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-repos-'));
   let app, page;
-  const button = (name, root = page) => root.getByRole('button', { name, exact: true });
-  const row = id => page.getByRole('article', { name: id });
   const open = async () => {
     app = await launch(home);
     page = await app.firstWindow();
     page.setDefaultTimeout(9_000);
-    await page.getByRole('link', { name: 'Настройки', exact: true }).click();
-    await button('Репозитории').click();
     return until(page, async () => {
       const { generation, route } = await window.flow.chat.state('main');
       return route && { generation };
@@ -26,23 +21,25 @@ testProfiles('repository settings are closed by default, versioned and bound to 
     const session = await open();
     const list = () => page.evaluate(input => window.flow.repos.list(input), session);
     const original = await readdir(join(home, 'workspace/repos'));
-    const { epoch } = await list();
+    const { epoch, targets } = await list();
+    // S8-05: these records have no screen. The core still keeps them for the recorded processes and the team stand.
+    const save = async (method, item, expected) => {
+      const command = { ...session, epoch: (await list()).epoch, expected, item };
+      const { projects } = await page.evaluate(([method, command]) => window.flow.repos[method](command), [method, command]);
+      return projects.find(project => project.item.id === item.id);
+    };
     const ids = ['catalog-api', 'shipping-api'];
-    for (const id of ids) {
-      await button('Добавить репозиторий').click();
-      assert.equal(await page.getByRole('switch', { name: 'Код не покидает периметр' }).isChecked(), true);
-      await button('Разбор ошибок').click();
-      await page.getByLabel('Команда тестов').fill('pnpm test --check');
-      await button('Сохранить проект').click();
-      await row(id).getByText('Без кода и снимков').waitFor();
-      await row(id).getByText(/Codex получает только текст события, без файлов, изменений и снимков экрана/).waitFor();
-      await button('Изменить проект', row(id)).click();
-      await choose(page.getByLabel('Ветка', { exact: true }), 'develop');
-      if (id === ids[0]) await choose(page.getByLabel('Рабочая копия', { exact: true }), 'local');
-      await button('Сохранить проект').click();
-      await row(id).getByText(/develop/).waitFor();
-      await button('Отключить', row(id)).click();
-      await row(id).getByText('Отключён').waitFor();
+    assert.deepEqual(targets.map(target => target.id), ids);
+    for (const { id, remote, links } of targets) {
+      const draft = { id, remote, links, defaultBranch: 'main', source: 'clone', enabled: true, agents: ['developer', 'reviewer'],
+        workflows: ['sentry-fix'], test: 'pnpm test --check', setup: 'pnpm install --frozen-lockfile' };
+      const added = await save('add', draft, null);
+      assert.deepEqual([added.item.perimeter, added.availability], [true, 'internal']);
+      const { revision, ...item } = added.item;
+      const changed = await save('update', { ...item, defaultBranch: 'develop', ...(id === ids[0] && { source: 'local' }) }, revision);
+      assert.equal(changed.item.defaultBranch, 'develop');
+      const { revision: next, ...latest } = changed.item;
+      assert.equal((await save('update', { ...latest, enabled: false }, next)).availability, 'disabled');
     }
     assert.deepEqual(await readdir(join(home, 'workspace/repos')), original);
     const stored = await list();

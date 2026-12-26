@@ -1,8 +1,8 @@
 import type { FileArea, SettingsGroup } from '@flow/shared'
-import { Bot, Brain, Database, Download, Eye, FolderOpen, GitBranch, Hub, Monitor, Palette, Plug, Puzzle, ShieldCheck, Sparkle, Spline } from './icons'
+import { Bot, Brain, Database, Download, Eye, Monitor, Palette, Puzzle, ShieldCheck, Sparkle, Spline } from './icons'
 
-// The deployment section has no settings group: its state lives in the core and the OS keychain.
-export type SettingsSection = SettingsGroup | 'deployment'
+// S8-05: saved settings, exports and the team stand still use these three groups. They have no section.
+export type SettingsSection = Exclude<SettingsGroup, 'connectors' | 'repos' | 'packages'>
 type Section = { id: SettingsSection; title: string; icon: typeof Palette; terms: string; source: string }
 export const sections: Section[] = [
   { id: 'general', title: 'Общие', icon: Palette, source: 'flow.db · settings',
@@ -17,28 +17,20 @@ export const sections: Section[] = [
     terms: 'чат запоминать лимиты codex порог запас внешние инструменты папка сброс процессы бюджет контекст автоматическое принятие фактов уборка расписание' },
   { id: 'mcp', title: 'MCP-серверы', icon: Puzzle, source: 'mcp/ · flow.db',
     terms: 'шлюз допуск права инструменты вызов доверие подключить' },
-  { id: 'connectors', title: 'Подключения', icon: Plug, source: 'flow.db · connectors',
-    terms: 'sentry jira gitlab confluence почта telegram mattermost опрос интервал секрет токен' },
-  { id: 'repos', title: 'Репозитории', icon: GitBranch, source: 'flow.db · repos',
-    terms: 'код проект периметр ветка git billing-api файлы' },
   { id: 'workflows', title: 'Процессы и правила', icon: Spline, source: 'workflows/ · flow.db',
     terms: 'маршрут чат события входящие триггеры cron расписание задачи' },
   { id: 'watches', title: 'Наблюдения', icon: Eye, source: 'flow.db · settings',
     terms: 'следить лимит опрос проверка смысла интервал уведомления длительность срок наблюдения' },
   { id: 'permissions', title: 'Права и безопасность', icon: ShieldCheck, source: 'flow.db · permissions',
-    terms: 'доступ инструменты домены запретить спросить разрешить отзыв доступа периметр данных' },
-  { id: 'packages', title: 'Наборы команды', icon: FolderOpen, source: 'packages/ · flow.db',
-    terms: 'пакеты доверие установка git импорт' },
+    terms: 'доступ инструменты запретить спросить разрешить отзыв доступа' },
   { id: 'data', title: 'Данные и журналы', icon: Database, source: 'flow.db · settings',
     terms: 'уровень подробность срок хранение архив очистка сброс состояние резервная копия экспорт папка workspace' },
-  { id: 'deployment', title: 'Режим развёртывания', icon: Hub, source: 'flow.db · settings · хранилище ключей ОС',
-    terms: 'команда соло сервер адрес код приглашения устройство подключение стенд сертификат' },
   { id: 'updates', title: 'Обновления', icon: Download, source: 'flow.db · versions.json',
     terms: 'канал стабильный пилот версия n8n codex node' },
 ]
 export const sectionId = (value: string | null) => sections.find(item => item.id === value)?.id
-export const directories: Partial<Record<SettingsGroup, FileArea[]>> = {
-  agents: ['agents', 'skills'], mcp: ['mcp'], packages: ['packages'], workflows: ['workflows'],
+export const directories: Partial<Record<SettingsSection, FileArea[]>> = {
+  agents: ['agents', 'skills'], mcp: ['mcp'], workflows: ['workflows'],
 }
 export const roleNames = { analyst: 'Аналитик', developer: 'Разработчик', reviewer: 'Ревьюер' }
 export const serverRoles = { ...roleNames, chat: 'Чат', assistant: 'Помощник процесса' }

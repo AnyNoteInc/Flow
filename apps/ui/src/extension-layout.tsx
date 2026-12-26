@@ -107,7 +107,7 @@ function UsageLink({ user }: { user: UsageRef }) {
   switch (user.kind) {
     case 'workflow': return <><span>Процесс</span><a href={workflowLink(user.id)}>{user.name}</a>
       <Chip>{user.state === 'published' ? 'Опубликован' : 'Черновик'}</Chip></>
-    case 'repository': return <><span>Репозиторий</span><a href="#/repos">{user.id}</a></>
+    case 'repository': return <><span>Репозиторий</span><span>{user.id}</span></>
     case 'profile': return <><span>Профиль</span><a href={'#/extensions?id=' + encodeURIComponent('profile/' + user.name)}>{user.name}</a></>
     case 'chat': return <><span>Чат</span><a href="#/overview">{user.route === 'mcp' ? 'Чат с MCP' : 'Личные чаты'}</a></>
     case 'comms': return <><span>Связь</span><a href="#/inbox/messages">{channelNames[user.channel]}</a></>
@@ -142,7 +142,7 @@ export function observeUsage(api: UsageSource, generation: number, publish: (usa
   return () => { latest++; stops.forEach(stop => stop()) }
 }
 
-/** The rights of roles and sources, read only in «Расширения»: they change in «Права и безопасность». */
+/** The rights of the roles, read only in «Расширения»: they change in «Права и безопасность». */
 export function useAccess(api: FlowApi) {
   const [access, set] = useState<AccessSettings | 'error'>()
   useEffect(() => {
@@ -151,21 +151,20 @@ export function useAccess(api: FlowApi) {
       const request = ++latest
       api.settings.access().then(value => { if (request === latest) set(value) }, () => { if (request === latest) set('error') })
     }
-    const stops = [api.on('settings.accessChanged', load), api.on('connector.status', load)]
+    const stop = api.on('settings.accessChanged', load)
     load()
-    return () => { latest++; stops.forEach(stop => stop()) }
+    return () => { latest++; stop() }
   }, [api])
   return access
 }
 
-/** `key`: a change of what the tab lists, after which the core may know another usage or last check. */
-export function useExtensionUsage(generation: number | undefined, key?: unknown) {
+export function useExtensionUsage(generation: number | undefined) {
   const [usage, set] = useState<ExtensionUsage | 'error'>()
   const [attempt, retry] = useState(0)
   useEffect(() => {
     set(undefined)
     if (window.flow && generation !== undefined) return observeUsage(window.flow, generation, set)
-  }, [generation, attempt, key])
+  }, [generation, attempt])
   function usersOf(pick: (usage: ExtensionUsage) => UsageRef[] | undefined): Users {
     if (generation === undefined) return 'signedOut'
     if (usage === 'error') return 'error'

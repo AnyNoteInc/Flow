@@ -2,20 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, FolderOpen, Laptop, Moon, Search, Sun, Trash2 } from './icons'
 import { Button, Card, Field, Option, Select } from '@flow/design-system'
 import { MemorySettings } from './memory-settings'
-import type { CommData } from './comm-data'
-import { ChannelSettings } from './comm-controls'
 import { ProfileEditor } from './profile-editor'
 import { AgentsTab } from './agents-tab'
-import { TeamSettings } from './team-settings'
 import { AccessPanel, accessGroups } from './access-settings'
 import { ObservationSettings, DataSettings } from './data-settings'
 import { BrowserAccounts, BrowserLogins, BrowserSites } from './browser'
 import { GeneralSettings, RoleSettings } from './profile-settings'
 import { GroupActions, FileSources, GroupLinks } from './setting-details'
 import { groupsFor, directories, type SettingsSection } from './setting-groups'
-import { DeploymentSettings } from './deployment-settings'
 import { ProcessCodexMemory } from './process-codex-memory'
-import { CompanyConnections } from './company-connections'
 import type { usePreferences } from './preferences'
 import type { SystemSettings, AuthStatus, RequestArgs, SettingsValues } from '@flow/shared'
 import { UpdateSettings } from './updates'
@@ -40,7 +35,7 @@ const themes = [
   { id: 'system', icon: Laptop, label: 'Системная' },
 ] as const
 
-export function Settings({ values, error, retry, account, initial, start, channels }: ReturnType<typeof usePreferences> & { account?: AuthStatus; initial?: Group; start?: Group; channels?: CommData }) {
+export function Settings({ values, error, retry, account, initial, start }: ReturnType<typeof usePreferences> & { account?: AuthStatus; initial?: Group; start?: Group }) {
   const [selected, select] = useState<Group>(initial ?? start ?? 'general')
   const [filter, setFilter] = useState('')
   const [status, setStatus] = useState<'idle' | 'pending' | 'saved' | 'failed' | 'memoryFailed'>('idle')
@@ -50,7 +45,7 @@ export function Settings({ values, error, retry, account, initial, start, channe
 
   const section = groups.find(item => item.id === selected) ?? groups[0]
   const group = section?.id
-  const current = group && group !== 'deployment' ? values?.[group === 'agents' ? 'codex' : group] : undefined
+  const current = group && values?.[group === 'agents' ? 'codex' : group]
   useEffect(() => {
     serial.current++
     setStatus('idle')
@@ -115,7 +110,8 @@ export function Settings({ values, error, retry, account, initial, start, channe
             </fieldset>
           )}
           {section.id === 'general' && <GeneralSettings value={values.general} {...props} />}
-          {section.id === 'agents' && (initial ? <AgentsTab presets={values.codex.presets} account={account} api={api} /> : <ProfileEditor />)}
+          {section.id === 'agents' && (initial ? <AgentsTab presets={values.codex.presets} account={account} api={api} /> :
+            account?.mode === 'replay' && <ProfileEditor />)}
           {(section.id === 'codex' || section.id === 'agents') &&
             <RoleSettings value={values.codex} instructions={section.id === 'agents'} {...props} />}
           {section.id === 'codex' && <>
@@ -130,10 +126,6 @@ export function Settings({ values, error, retry, account, initial, start, channe
             <div className="preference-row">
               <span>Проверка в браузере<small>Доступ к окну получает один прогон за раз. Остальные могут работать с кодом.</small></span>
               <strong>1 окно</strong>
-            </div>
-            <div className="preference-row">
-              <span>Память Codex в процессах<small>Настройки памяти личных чатов на автоматические прогоны не влияют.</small></span>
-              <strong>Выключена</strong>
             </div>
           </>}
           {section.id === 'updates' && <UpdateSettings api={api} values={values.updates} busy={busy} save={patch => void change('updates', patch)} />}
@@ -194,22 +186,15 @@ export function Settings({ values, error, retry, account, initial, start, channe
               </label>
             </>
           )}
-          {section.id === 'packages' && <TeamSettings />}
-          {section.id === 'deployment' && <DeploymentSettings api={api} />}
-          {section.id === 'connectors' && <CompanyConnections />}
-          {section.id === 'connectors' && (account?.mode === 'replay' || account?.mode === 'live') && <ChannelSettings data={channels}/>}
-          {section.id !== 'deployment' && accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} standalone={!!initial} {...props} />}
+          {accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} standalone={!!initial} {...props} />}
           {section.id === 'watches' && <ObservationSettings value={values.watches} {...props} />}
           {section.id === 'computerUse' && <><BrowserSites /><BrowserAccounts /><BrowserLogins /></>}
           {section.id === 'data' && <DataSettings value={values.data} {...props} />}
-          {section.id !== 'deployment' && <>
-            <GroupLinks group={section.id} />
-            {!['mcp', 'packages'].includes(section.id) && directories[section.id] && <FileSources group={section.id} api={api} />}
-            {!initial && <GroupActions group={section.id} api={api} />}
-          </>}
+          <GroupLinks group={section.id} />
+          {section.id !== 'mcp' && directories[section.id] && <FileSources group={section.id} api={api} />}
+          {!initial && <GroupActions group={section.id} api={api} />}
           <footer role="status" data-state={status}>
-            {status === 'idle' && (['packages', 'workflows'].includes(section.id)
-              ? 'Работаем с локальным профилем' : 'Изменения сохраняются автоматически')}
+            {status === 'idle' && (section.id === 'workflows' ? 'Работаем с локальным профилем' : 'Изменения сохраняются автоматически')}
             {status === 'pending' && 'Сохраняем…'}
             {status === 'saved' && <><Check size={16} aria-hidden />Сохранено на этом устройстве</>}
             {status === 'memoryFailed' && 'Не удалось выполнить действие с памятью Codex. Повторите попытку.'}

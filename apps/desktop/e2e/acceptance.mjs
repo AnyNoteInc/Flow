@@ -51,7 +51,7 @@ async function prepareAccount(page, migrated) {
   if (!migrated) await press('Светлая');
   await page.locator('html[data-theme=' + (migrated ? 'dark' : 'light') + ']').waitFor();
   const groups = page.getByRole('navigation', { name: 'Группы настроек' }).getByRole('button');
-  assert.equal(await groups.count(), 15);
+  assert.equal(await groups.count(), 11);
   for (const group of await groups.all()) {
     await group.click();
     assert.equal(await group.getAttribute('aria-current'), 'true');

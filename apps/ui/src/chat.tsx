@@ -91,7 +91,7 @@ export function Chat({ account, pending: decisions = 0, browser = false, browser
     <h2>Чат с Codex</h2>
     <p>{!api ? 'Чат доступен в настольном приложении.' : !account ? 'Проверяем подключение…' :
       account.pending ? 'Завершите вход в браузере.' : 'Чтобы начать разговор, подключите Codex.'}</p>
-    <a href="#/extensions/connections">Перейти к подключениям</a>
+    <a href="#/extensions/connections">Войти в Codex</a>
   </Card>
 
   if (!state) return <Card><p role={loadFailed ? 'alert' : 'status'}>{loadFailed
@@ -251,7 +251,7 @@ export function Chat({ account, pending: decisions = 0, browser = false, browser
             kind === 'question' ? 'Только чтение. Ответ из записи содержит ссылки на файлы и строки.' :
             kind === 'process' ? 'Каждое сообщение запустит выбранную версию. Отправки требуют решения во «Входящих».' :
             replay ? 'Выберите запрос из записи. Проверка и согласование процесса пройдут на этом компьютере.' :
-            kind === 'design' ? 'Codex подготовит черновик по вашим подключениям. Процесс начнёт работать только после вашего решения во «Входящих».' :
+            kind === 'design' ? 'Codex подготовит черновик процесса. Он начнёт работать только после вашего решения во «Входящих».' :
             personal ? <>Для чтения через MCP подтвердите инструменты в разделе <a href="#/extensions/mcp">«MCP-серверы»</a>.</> :
             'Для проверки используйте тестовые данные без кода, снимков экрана и секретов.'}</p>
           <div className="chat-suggestions">

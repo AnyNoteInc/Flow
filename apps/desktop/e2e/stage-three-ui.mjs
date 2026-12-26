@@ -75,15 +75,6 @@ testProfiles('stage three forms work with the keyboard, recover from bad input a
         await page.getByLabel('Текст Markdown').waitFor();
         await fits('profile editor');
         await activate(button('Отменить правку'));
-        await group('Наборы команды');
-        await page.getByText('Наборов пока нет.').waitFor();
-        await fits('empty packages');
-        await group('Репозитории');
-        await activate(button('Добавить репозиторий'));
-        await page.getByLabel('Учебный проект', { exact: true }).waitFor();
-        assert.ok(await page.getByRole('switch', { name: 'Код не покидает периметр' }).isChecked());
-        await fits('repository editor');
-        await activate(button('Отмена', region('Учебные репозитории')));
         await group('MCP-серверы');
         const servers = region('Внешние MCP-серверы');
         if (theme === 'dark') {

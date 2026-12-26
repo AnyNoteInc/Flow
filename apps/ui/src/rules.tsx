@@ -57,8 +57,7 @@ export function Rules({ workflows, live = false }: { workflows: WorkflowSummary[
       <div><h3>Правила событий</h3><p>Условия определяют процесс и порядок в очереди. Внешние действия требуют отдельного одобрения.</p></div>
       {!edit && <Button variant="tonal" onClick={() => start()}>Новое правило</Button>}
     </header>
-    {live && <p>Проект — имя проекта в Sentry, Jira или GitLab. «Разбор ошибок» запустится, если к проекту Sentry привязан репозиторий,
-      а его код доступен Codex. <a href="#/settings?group=repos">Репозитории</a></p>}
+    {live && <p>Проект — имя проекта в Sentry, Jira или GitLab.</p>}
     {error && <p role="alert">{error} <Button variant="text" disabled={busy}
       onClick={() => { set(undefined); reload(n => n + 1) }}>Загрузить снова</Button></p>}
     {done && <p role="status">Правило сохранено. Оно действует для новых событий.</p>}

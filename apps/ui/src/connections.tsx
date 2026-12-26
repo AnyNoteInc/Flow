@@ -3,11 +3,8 @@ import { Accessibility, AlertCircle, ArrowUpRight, CheckCircle2, CircleDashed, D
   Plug, Puzzle, RefreshCw, type MaterialIcon } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
 import type { ComputerUseStatus } from '@flow/shared'
-import type { CommData } from './comm-data'
-import { ChannelSettings } from './comm-controls'
 import { CodexAccount } from './codex-account'
 import type { AccountControl } from './account'
-import { CompanyConnections } from './company-connections'
 import './connections.css'
 
 type Reason = ComputerUseStatus['reason']
@@ -155,13 +152,10 @@ function Computer({ account }: AccountControl) {
   )
 }
 
-export function Connections({ channels, ...props }: AccountControl & { channels?: CommData }) {
-  return <>
-    <div className="connection-grid">
-      <CodexAccount {...props} />
-      <Computer {...props} />
-    </div>
-    <Card className="preferences-form"><CompanyConnections layout /></Card>
-    {(props.account?.mode === 'replay' || props.account?.mode === 'live') && <ChannelSettings data={channels}/>}
-  </>
+/** «Расширения → Codex»: the sign-in and the state of Computer Use. */
+export function Connections(props: AccountControl) {
+  return <div className="connection-grid">
+    <CodexAccount {...props} />
+    <Computer {...props} />
+  </div>
 }

@@ -1,9 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
-import { extensionUsage, type AccessSettings, type ExtensionUsage, type FlowApi, type ServiceConnection } from '@flow/shared'
+import { extensionUsage, type AccessSettings, type ExtensionUsage, type FlowApi } from '@flow/shared'
 import { DetailBlock, ExtensionLayout, UsageList, chosenId, observeUsage, pickItem, withChosen } from './extension-layout'
 import { AgentsTab, RoleRights } from './agents-tab'
-import { CheckLine, ConnectionRights } from './company-connections'
 import { ServerRights } from './mcp-servers'
 import { skillRights } from './skills-tab'
 
@@ -52,7 +51,7 @@ it('links every user to its place and shows no addresses', () => {
   const html = renderToStaticMarkup(<UsageList users={all} />)
   expect(html).toContain('href="#/processes?workflow=triage">Разбор ошибок</a><span class="flow-chip ">Опубликован')
   expect(html).toContain('href="#/processes?workflow=draft-flow">Черновик разбора</a><span class="flow-chip ">Черновик')
-  expect(html).toContain('href="#/repos">billing-api')
+  expect(html).toContain('<span>Репозиторий</span><span>billing-api</span>')
   expect(html).toContain('href="#/extensions?id=profile%2Freviewer">reviewer')
   expect(html).toContain('>Личные чаты<')
   expect(html).toContain('>Чат с MCP<')
@@ -108,30 +107,6 @@ it('shows the roles in every build, with their rights read only and a link to ch
   expect(rights).toContain('>Запрещено<')
   expect(rights).toContain('href="#/settings?group=permissions"')
   expect(rights).not.toMatch(/<select|<button|<input/)
-})
-
-it('says when a connection was checked, and «Не проверялось» before the first check', () => {
-  expect(renderToStaticMarkup(<CheckLine kind="gitlab" state={undefined} />)).toContain('Не проверялось')
-  expect(renderToStaticMarkup(<CheckLine kind="gitlab" state="pending" />)).toContain('Проверяем подключение')
-  const done = renderToStaticMarkup(<CheckLine kind="sentry" state={{ name: 'sentry', result: 'unreachable', checkedAt: '2026-12-25T10:00:00Z' }} />)
-  expect(done).toMatch(/^<p role="status" data-result="unreachable">Проверено .+ · <span>Сервер недоступен<\/span><\/p>$/)
-  expect(renderToStaticMarkup(<CheckLine kind="sentry" state={{ name: 'sentry', result: 'ok', checkedAt: '2026-12-25T10:00:00Z' }} />)).toContain('<span>Подключено</span>')
-  expect(renderToStaticMarkup(<CheckLine kind="telegram" state={undefined} />)).toContain('Вход и чаты')
-})
-
-it('shows what a connection may read without its secrets', () => {
-  const gitlab = { kind: 'gitlab', name: 'gitlab-main', origin: 'https://gitlab.company.invalid/', projects: ['pay/api'], token: '${secret:company.gitlab-main.token}' } as ServiceConnection
-  const access = { epoch: 1, application: true, repo: false, tools: [], connections: [
-    { source: 'gitlab', enabled: true, minutes: 2, useReference: false, permitted: true, online: true, effectiveMinutes: 3 },
-  ] } as unknown as AccessSettings
-  const html = renderToStaticMarkup(<ConnectionRights connection={gitlab} access={access} />)
-  expect(html).toContain('pay/api')
-  expect(html).toContain('Каждые 3 мин.')
-  expect(html).toContain('Только после решения во «Входящих»')
-  expect(html).not.toMatch(/secret|:\/\//)
-  const grafana = { kind: 'grafana', name: 'grafana', origin: 'https://grafana.company.invalid/', token: '${secret:company.grafana.token}', datasources: ['prom'],
-    limits: { timeoutSeconds: 20, maxResults: 200, maxRangeHours: 24, maxBytes: 1048576 } } as ServiceConnection
-  expect(renderToStaticMarkup(<ConnectionRights connection={grafana} />)).toContain('Только чтение')
 })
 
 it('names the rights of servers and skills from their files', () => {

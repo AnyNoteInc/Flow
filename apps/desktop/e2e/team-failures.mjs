@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { card, teamCore } from './support/team-core.mjs';
+import { joinTeam, teamState } from './support/team-device.mjs';
 
 // S5-13: the team server fails while a card waits. A decision is never lost and never taken
 // twice, and the person's own processes in «Соло» keep running on the local engine.
@@ -27,15 +28,8 @@ test('keeps a team decision through an n8n outage and a server restart while per
       app = await launch(home, { engine: true });
       const page = await app.firstWindow();
       page.setDefaultTimeout(20_000);
-
-      await page.getByRole('link', { name: 'Настройки', exact: true }).click();
-      await page.getByRole('button', { name: 'Режим развёртывания', exact: true }).click();
-      await page.getByLabel('Адрес сервера').fill(core.address.slice(0, -1));
-      await page.getByLabel('Код приглашения').fill(core.store.issueCode({ id: core.store.userId('Анна'), name: 'Анна' }, 24));
-      await page.getByRole('button', { name: 'Подключить устройство' }).click();
-      await page.getByRole('button', { name: 'Отключить устройство' }).waitFor();
-      await page.getByRole('group', { name: 'Режим' }).getByRole('button', { name: 'Команда' }).click();
-      await page.getByText('Подключено · Анна · сервер 0.1.0').waitFor();
+      await page.locator('h1').waitFor();
+      await joinTeam(page, core.address, core.store.issueCode({ id: core.store.userId('Анна'), name: 'Анна' }, 24));
 
       const created = card(core);
       await page.evaluate(() => { location.hash = '#/inbox'; });
@@ -52,8 +46,7 @@ test('keeps a team decision through an n8n outage and a server restart while per
 
       // The server itself goes away: the decision is not sent, the card stays as it was.
       await core.server.close();
-      const banner = page.getByRole('alert').filter({ hasText: 'Сервер команды недоступен' });
-      await banner.getByText('Личные процессы продолжают работать').waitFor({ timeout: 30_000 });
+      await teamState(page, 'unreachable');
       const decision = { server: core.store.server, decision: { id: created.id, version: 1, digest: created.digest, decision: 'approve' } };
       assert.deepEqual(await page.evaluate(input => window.flow.team.decide(input), decision), { ok: false, reason: 'unreachable' });
       assert.equal(core.store.inbox.get(created.id)?.status, 'pending');
@@ -69,7 +62,7 @@ test('keeps a team decision through an n8n outage and a server restart while per
       n8n = 'waiting';
       await core.restart();
       // The desktop checks every 15 s while the server is away.
-      await banner.waitFor({ state: 'detached', timeout: 30_000 });
+      await teamState(page, 'online');
       await page.evaluate(() => { location.hash = '#/inbox'; });
       await article.getByRole('button', { name: 'Одобрить' }).click();
       await page.getByText('Решение отправлено: одобрено.').waitFor();

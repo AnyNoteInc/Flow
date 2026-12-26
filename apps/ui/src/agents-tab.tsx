@@ -2,10 +2,9 @@ import { Button } from '@flow/design-system'
 import { agentRoles, defaultPresets, requestedModel, type AccessSettings, type AgentRole, type AuthStatus, type FlowApi, type RolePreset } from '@flow/shared'
 import { DetailBlock, ExtensionLayout, UsageList, pickItem, useAccess, useChosen, useExtensionUsage, type ExtensionItem } from './extension-layout'
 import { useOwnerGeneration } from './owner'
-import { ProfileBody, ProfileRights, identity, profileLabels, useProfileBrowser } from './profile-editor'
+import { ProfileBody, ProfileRights, identity, originNames, profileLabels, useProfileBrowser } from './profile-editor'
 import { roleChoices } from './profile-settings'
 import { roleNames } from './setting-groups'
-import { originNames } from './team-settings'
 import './profile-editor.css'
 
 const policies = { allow: 'Разрешено', ask: 'Спросить', deny: 'Запрещено' }
