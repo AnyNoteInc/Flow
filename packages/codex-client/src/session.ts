@@ -20,6 +20,8 @@ export interface Account {
   method: Login; pending: boolean; reset?: boolean; owner?: string; loginError?: 'credentials' | 'failed';
   // Same ChatGPT user in the same workspace, for comparing two CODEX_HOMEs (S6-14). Stays in codex-host.
   identity?: string;
+  /** The owner has no personal plan: the notes of «Поток» are theirs all the same, Codex's own memory stays off (S8-09). */
+  managed?: true;
 }
 export interface SessionOptions {
   cwd: string;
@@ -171,9 +173,11 @@ export class CodexSession {
       this.loginId = undefined;
       status = { method, pending: false };
       this.loginError = undefined;
-      if (personal && userId) status.owner = createHash('sha256').update('flow-memory:' + userId).digest('hex');
-      if (method === 'chatgpt' && userId)
+      if (method === 'chatgpt' && userId) {
+        status.owner = createHash('sha256').update('flow-memory:' + userId).digest('hex');
+        if (!personal) status.managed = true;
         status.identity = createHash('sha256').update(JSON.stringify(['flow-account', userId, personal, account?.workspaceName ?? null])).digest('hex');
+      }
     } else {
       status = { method: null, pending: !!this.loginId };
       if (this.loginError) status.loginError = this.loginError;

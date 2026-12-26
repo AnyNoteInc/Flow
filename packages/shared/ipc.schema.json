@@ -11282,7 +11282,8 @@
           "enum": [
             "ready",
             "unavailable",
-            "differentAccount"
+            "differentAccount",
+            "managed"
           ]
         },
         "online": {

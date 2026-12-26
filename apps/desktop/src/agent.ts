@@ -73,9 +73,11 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   const mode = QA_REPLAY ? 'replay' : !app.isPackaged && (requested === 'replay' || requested === 'smoke') ? requested : 'live';
   const smoke = mode === 'smoke';
   let currentOwner: string | undefined;
+  let managed = false;
+  // Codex's own memory: only with a personal plan (S0-10). The notes of «Поток» need just an owner.
   function canUseMemory(claim = false) {
     if (mode === 'replay') return true;
-    if (smoke || !currentOwner) return false;
+    if (smoke || !currentOwner || managed) return false;
     try { return memoryOwnership(home, currentOwner, claim); } catch { return false; }
   }
   function effectiveMemory() {
@@ -152,13 +154,14 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   let restarts = 0;
   let scheduled: NodeJS.Timeout | undefined;
 
-  function updateAccount(value: AuthStatus, reset = false, owner?: string) {
+  function updateAccount(value: AuthStatus, reset = false, owner?: string, plan = false) {
     // Completing a shutdown request or reaping a child may happen after
     // SQLite has closed. Never rebuild the profile or reset chat on exit.
     if (closing) return;
-    const changed = currentOwner !== owner;
+    const changed = currentOwner !== owner || managed !== plan;
     if (!value.available) hostSession = undefined;
     currentOwner = owner;
+    managed = plan;
     if (changed) {
       try { rebuild(); } catch {
         currentOwner = undefined;
@@ -166,7 +169,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       }
     }
     value = { ...value, memoryAccess: !value.available ? 'unavailable' : canUseMemory() ?
-      'ready' : currentOwner && !smoke ? 'differentAccount' : 'unavailable' };
+      'ready' : !currentOwner || smoke ? 'unavailable' : managed ? 'managed' : 'differentAccount' };
     if (changed || reset || (account.available && (!value.available || value.method !== account.method))) {
       tools?.clear();
       tools?.resetChats();
@@ -303,7 +306,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     }
     if (message.type === 'account') {
       hostSession = message.session;
-      updateAccount({ ...offline, online: true, method: message.method, available: !!message.method, pending: message.pending, loginError: message.loginError }, message.reset, message.owner);
+      updateAccount({ ...offline, online: true, method: message.method, available: !!message.method, pending: message.pending, loginError: message.loginError }, message.reset, message.owner, message.managed);
     }
     if (message.type === 'restarted') {
       logs.log('warn', 'server.restarted', 'Сервер Codex перезапущен', { source: 'codex-host' });

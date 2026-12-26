@@ -49,7 +49,7 @@ const authStatus = z.strictObject({
   mode: z.enum([...executionMode.options, 'smoke']).optional(),
   pending: z.boolean().optional(),
   loginError: z.enum(['credentials', 'failed']).optional(),
-  memoryAccess: z.enum(['ready', 'unavailable', 'differentAccount']).optional(),
+  memoryAccess: z.enum(['ready', 'unavailable', 'differentAccount', 'managed']).optional(),
   online: z.boolean().optional(),
 });
 const chatIdentity = z.strictObject({ threadId: id, generation: z.int().nonnegative() });

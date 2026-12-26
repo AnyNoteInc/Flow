@@ -118,6 +118,7 @@ export function Settings({ values, error, retry, account, initial, start }: Retu
                 В примере осталось 65 % лимита. <a href="#/overview">Перейти в чат</a></p>}
               {!available && !smoke && <p className="memory-warning">{account?.memoryAccess === 'differentAccount'
                 ? 'Память этого профиля принадлежит другому аккаунту. Войдите через исходный аккаунт ChatGPT.'
+                : account?.memoryAccess === 'managed' ? 'Память Codex работает только с личным планом ChatGPT. Заметки «Потока» доступны и с этим аккаунтом.'
                 : 'Для работы с памятью нужен подтверждённый аккаунт ChatGPT.'}</p>}
               <label className="preference-row">
                 <span>Запоминать чаты<small>{smoke ? 'В проверочном режиме память всегда выключена.' :
