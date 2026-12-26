@@ -31,6 +31,9 @@ const outcomes = {
   stale: 'Ветка или удалённый адрес изменились после запроса. Ничего не отправлено: создайте запрос заново.',
 } as const
 
+/** S8-12: what the server gets besides the listed commits, and whether it has the branch: as of the person's last `git fetch`. */
+export const serverSays = { new: 'Такой ветки на сервере нет: она появится.', update: 'Такая ветка на сервере есть: коммиты добавятся к ней.',
+  diverged: 'В ветке на сервере есть коммиты, которых нет здесь: Git, скорее всего, откажет. «Поток» их не перезаписывает.' } as const
 export function PushApproval({ card, generation, onResult }: { card: PushItem; generation: number; onResult: (result: string) => void }) {
   const [busy, wait] = useState(false)
   const { id, version, digest, push } = card
@@ -51,6 +54,9 @@ export function PushApproval({ card, generation, onResult }: { card: PushItem; g
       {push.commits.map(commit => <p key={commit.id}><code>{commit.id.slice(0, 8)}</code> {commit.subject || 'Без описания'}</p>)}
       {push.total.commits > push.commits.length && <p><strong>Показаны {push.commits.length} из {push.total.commits} коммитов.</strong> Уйдут все.</p>}
     </section>
+    {!!push.hidden && <p><strong>Вместе с ними уйдут коммиты основы, которых нет на сервере: {push.hidden}.</strong></p>}
+    {push.hidden === null && <p>Сколько ещё коммитов основы уйдёт вместе с ними, узнать не удалось.</p>}
+    {push.server && <p>{serverSays[push.server]} Сведения о сервере на момент вашего последнего <code>git fetch</code>.</p>}
     <p>Файлов изменено: {push.total.files}{push.total.files > push.files.length && <> · показаны первые {push.files.length}</>}</p>
     {push.files.length > 0 && <ul className="repos-changes" aria-label="Файлы">{push.files.map(file => <li key={file.path}>
       <span className="file-status" data-status={file.status} title={statusNames[file.status][1]}>{statusNames[file.status][0]}</span>

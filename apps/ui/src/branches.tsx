@@ -22,7 +22,15 @@ const refusals: Record<BranchRefusal, string> = {
   nothing: 'Отправлять нечего: в ветке нет новых коммитов.',
   remote: 'У репозитория нет удалённого адреса, куда «Поток» может отправить ветку.',
   pending: 'Запрос на отправку этой ветки уже ждёт решения во «Входящих».',
-  missing: 'Рабочей копии ветки нет на месте.',
+  missing: 'Репозитория или рабочей копии ветки нет на месте. Обновите сведения.',
+  name: 'Git не примет такое имя. Уберите пробелы, «..» и знаки ~ ^ : ? * [ \\.',
+  overlap: 'Такое имя мешает другой ветке: в Git нельзя держать рядом «fix» и «fix/refund». Выберите другое.',
+  changes: 'В рабочей копии есть изменения без коммита. Сначала сделайте коммит.',
+  conflict: 'Основа изменила те же строки, что и ветка. Ветка осталась как была: сведите изменения в терминале.',
+  author: 'Укажите имя и почту автора: ими подписывается слияние.',
+  partial: 'В вашей папке репозиторий скачан не целиком. Скачайте недостающее в своём Git и попробуйте ещё раз.',
+  time: 'Git не успел закончить. Попробуйте ещё раз.',
+  secret: 'Похоже, в команде есть токен или пароль. «Поток» такое не сохраняет: возьмите значение из переменной окружения.',
 }
 
 /** The branches of the repository, read from the core; every change returns the new list. */
@@ -122,7 +130,7 @@ function BranchRow({ branch, place, data, busy, open, toggle, act, say }: {
       <Button variant="text" aria-expanded={open} onClick={toggle}>{open ? 'Свернуть' : 'Действия'}</Button>
     </header>
     <p className="repos-quiet">{[branch.ahead ? 'Коммитов: ' + branch.ahead : 'Новых коммитов нет',
-      branch.changes ? 'Несохранённых в коммит изменений: ' + branch.changes : 'Рабочая копия совпадает с коммитом',
+      branch.changes === null ? 'Git не смог перечислить изменения' : branch.changes ? 'Несохранённых в коммит изменений: ' + branch.changes : 'Рабочая копия совпадает с коммитом',
       branch.pushed && 'Отправлена ' + new Date(branch.pushed.at).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })].filter(Boolean).join(' · ')}</p>
     {open && <div className="branch-actions">
       <div className="repos-actions">
@@ -134,7 +142,7 @@ function BranchRow({ branch, place, data, busy, open, toggle, act, say }: {
       </div>
       {data.perimeter && <p className="repos-quiet">Сессия в ветке передаёт её код в Codex. Для этого снимите флажок «Код не покидает периметр» в «Параметрах».</p>}
       {!data.remote && <p className="repos-quiet">Отправка недоступна: у репозитория нет удалённого адреса по HTTPS или SSH.</p>}
-      {ready && branch.changes > 0 && <form className="branch-commit" onSubmit={event => { event.preventDefault(); void commit() }}>
+      {ready && branch.changes !== 0 && <form className="branch-commit" onSubmit={event => { event.preventDefault(); void commit() }}>
         <label className="branch-field"><span>Сообщение коммита</span>
           <textarea className="flow-field" rows={3} maxLength={2000} value={message} onChange={event => setMessage(event.target.value)} />
         </label>
