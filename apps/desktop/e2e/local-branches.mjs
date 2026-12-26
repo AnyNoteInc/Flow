@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -135,10 +135,15 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
       { kind: 'branch', branch: branch.id, name: 'fix/refund', repository: 'pay-api' });
     await page.getByRole('textbox', { name: 'Сообщение', exact: true }).fill('Проверка связи');
     await page.getByRole('button', { name: 'Отправить сообщение' }).click();
-    await until(page, async () => { const { messages, error } = await window.flow.chat.state('main'); if (error) throw new Error(error); return messages.length === 2; }, null, 30_000);
-    const state = await page.evaluate(() => window.flow.chat.state('main'));
-    assert.equal(state.memoryEnabled, false);
-    assert.equal(state.messages[1].role, 'assistant');
+    if (process.platform === 'darwin') {
+      await until(page, async () => { const { messages, error } = await window.flow.chat.state('main'); if (error) throw new Error(error); return messages.length === 2; }, null, 30_000);
+      assert.equal((await page.evaluate(() => window.flow.chat.state('main'))).messages[1].role, 'assistant');
+    } else {
+      // Codex can be kept to the branch's files on macOS only: elsewhere the session gives it nothing and says so.
+      await until(page, async () => (await window.flow.chat.state('main')).error === 'unauthorized', null, 30_000);
+      assert.equal((await page.evaluate(() => window.flow.chat.state('main'))).messages.some(message => message.role === 'assistant' && message.text), false);
+    }
+    assert.equal((await page.evaluate(() => window.flow.chat.state('main'))).memoryEnabled, false);
     await page.getByRole('button', { name: 'Рабочая панель' }).click();
     const panel = page.getByRole('complementary', { name: 'Рабочая панель' });
     await panel.getByRole('region', { name: 'Ветка fix/refund' }).waitFor();
@@ -150,6 +155,19 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
     assert.deepEqual(await snapshot(pay), before);
     assert.deepEqual(await page.evaluate(() => window.cspViolations ?? []), []);
     assert.deepEqual(violations, []);
+
+    // The person's folder is gone while Flow still has a branch of it: it leaves the list only together with the branch.
+    await rename(code, code + '-away');
+    await page.getByRole('link', { name: 'Репозитории', exact: true }).click();
+    await tree.getByRole('treeitem', { name: 'code', exact: true }).click();
+    await detail.getByText('Папка не найдена').waitFor();
+    await detail.getByRole('button', { name: 'Убрать из списка' }).click();
+    await page.getByRole('status').filter({ hasText: 'В папке есть ветки «Потока». Их неотправленные' }).waitFor();
+    assert.ok(await stat(copy));
+    await detail.getByRole('button', { name: 'Убрать вместе с ветками' }).click();
+    await page.getByText('Добавьте папку, где лежат ваши репозитории').waitFor();
+    await assert.rejects(stat(copy), { code: 'ENOENT' });
+    assert.ok(await stat(code + '-away'));
   } finally {
     await app?.close();
     await rm(home, { recursive: true, force: true, maxRetries: 4 });
