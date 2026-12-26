@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { deniedApps } from '@flow/shared';
 import { codeEnvironment, codeFiles, codeProfile, createConfigService, prepareCodex, prepareCodexRuns } from '@flow/config';
 import { openThread, RpcClient, stdioTransport } from '../../../packages/codex-client/dist/index.js';
 import { startGateway } from '../../mcp-gateway/dist/server.js';
@@ -80,6 +81,8 @@ try {
   // S7-13: the pinned Codex takes the deny of Flow's own app under --strict-config and reads it back, in both CODEX_HOMEs.
   // A thread with computer use repeats it in its own config. No sign-in, plugin or desktop is involved.
   const own = ['com.github.Electron'];
+  // Flow's own ids are always denied as well (deniedApps), whatever id the build reads.
+  const deny = Object.fromEntries(deniedApps(own).map(id => [id, 'deny']));
   const paths = prepareCodex(home, { sources: config, gatewayPort: gateway.endpoint.port, ownApps: own });
   const runs = prepareCodexRuns(home, { sources: config, gatewayPort: gateway.endpoint.port, ownApps: own });
   for (const folder of [paths.home, runs.home]) {
@@ -100,11 +103,11 @@ try {
       transport.send({ method: 'initialized' });
       const read = await raw(2, 'config/read', { cwd: paths.cwd });
       assert.equal(read.error, undefined, JSON.stringify(read.error));
-      assert.deepEqual(read.result.config.computer_use?.macos?.bundle_ids, { 'com.github.Electron': 'deny' });
+      assert.deepEqual(read.result.config.computer_use?.macos?.bundle_ids, deny);
       if (folder === paths.home) {
         // The override of a thread with computer use, as openThread sends it.
         const started = await raw(3, 'thread/start', { cwd: paths.cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true,
-          config: { 'features.computer_use': true, 'features.plugins': true, 'computer_use.macos.bundle_ids': { 'com.github.Electron': 'deny' } } });
+          config: { 'features.computer_use': true, 'features.plugins': true, 'computer_use.macos.bundle_ids': deny } });
         assert.equal(started.error, undefined, JSON.stringify(started.error));
         await raw(4, 'thread/unsubscribe', { threadId: started.result.thread.id });
       }
