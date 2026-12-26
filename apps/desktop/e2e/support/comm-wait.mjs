@@ -21,7 +21,7 @@ export async function waitScenario({open,home},outcome) {
   const app=await open();
   const {page,session}=app;
   const plans=[];
-  await page.evaluate(()=>{location.hash='#/connections';});
+  await page.evaluate(()=>{location.hash='#/inbox/messages';});
   for (const name of ['Mattermost','Почта','Telegram']) {
     const section=page.getByRole('region',{name,exact:true});
     await section.getByRole('button',{name:'Подключить без загрузки'}).click();

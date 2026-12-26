@@ -13,7 +13,7 @@ test('reports simulated Computer Use changes without restarting or changing OS g
     desktop = await launchDesktop(home);
     const page = await desktop.firstWindow();
     page.setDefaultTimeout(7000);
-    await openTab(page, 'Расширения', 'Подключения');
+    await openTab(page, 'Расширения', 'Codex');
     const status = await page.evaluate(() => window.flow.computerUse.status());
     assert.equal(status.simulated, true);
     await assert.rejects(page.evaluate(() => window.flow.computerUse.install({ path: 'other' })), /INVALID_REQUEST/);

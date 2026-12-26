@@ -17,6 +17,11 @@ test('the settings matrix applies tool, project, source and watch restrictions a
   const select = (name, option) => choose(page.getByRole('combobox', { name, exact: true }), option);
   const toggle = name => page.getByRole('switch', { name, exact: true }).click();
   const controls = () => page.evaluate(() => window.flow.settings.access());
+  // S8-05: the project and the sources have no switches on screen, the core still obeys them.
+  const edit = change => page.evaluate(async change => {
+    const { settings } = window.flow;
+    return settings.editAccess({ ...change, epoch: (await settings.access()).epoch });
+  }, change);
   const sample = () => page.evaluate(() => window.flow.connectors.sample({ source: 'jira', action: 'done' }));
   async function open() {
     app = await launch(home);
@@ -48,9 +53,7 @@ test('the settings matrix applies tool, project, source and watch restrictions a
     const exported = await readFile(join(home, exportPath), 'utf8');
     assert.match(exported, /watch_create/);
     assert.doesNotMatch(exported, /workflow_publish|allow|password/);
-    await click('Репозитории');
-    await toggle('billing-api');
-    await until(page, async () => !(await window.flow.settings.access()).repo);
+    assert.equal((await edit({ kind: 'repo', enabled: false })).repo, false);
     await assert.rejects(page.evaluate(async () => {
       const { chat } = window.flow;
       const { threadId, generation } = await chat.state('main');
@@ -59,15 +62,12 @@ test('the settings matrix applies tool, project, source and watch restrictions a
     await click('Computer use');
     await toggle('Окно тестового магазина');
     await until(page, async () => !(await window.flow.settings.access()).application);
-    await click('Подключения');
-    await select('Интервал Jira', '3');
-    await toggle('Ссылка на секрет');
-    await until(page, async () => (await window.flow.settings.access()).connections
-      .some(source => source.source === 'jira' && source.useReference && source.minutes === 3));
-    await toggle('Опрос Jira');
-    await until(page, async () => (await window.flow.settings.access()).connections.some(source => source.source === 'jira' && !source.enabled));
+    const jira = { source: 'jira', enabled: true, minutes: 3, useReference: true };
+    const polled = async connection => (await edit({ kind: 'source', connection })).connections.find(row => row.source === 'jira');
+    assert.deepEqual(await polled(jira).then(({ useReference, minutes }) => [useReference, minutes]), [true, 3]);
+    assert.equal((await polled({ ...jira, enabled: false })).enabled, false);
     await assert.rejects(sample());
-    await toggle('Опрос Jira');
+    await polled(jira);
     await until(page, async () => (await window.flow.settings.access()).connections.some(source => source.source === 'jira' && source.online));
     await click('Наблюдения');
     await select('Интервал наблюдений', '5');

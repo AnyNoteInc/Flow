@@ -52,7 +52,7 @@ test('UI prefers fresh notifications, scopes errors to the matching request and 
       globalThis.switchFailure = () => { failList = false; };
     }, { computer: state.computer, run });
 
-    await openTab(page, 'Расширения', 'Подключения');
+    await openTab(page, 'Расширения', 'Codex');
     const refresh = page.getByRole('button', { name: 'Обновить статус' });
     await page.locator('.connection-notice').waitFor();
     for (const reply of [{ ok: false }, { ok: true, value: state.computer }]) {

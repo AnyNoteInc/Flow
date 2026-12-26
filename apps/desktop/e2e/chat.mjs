@@ -27,7 +27,7 @@ stageFourProfiles('replay chat stays offline, preserves a thread across navigati
       await assert.rejects(page.evaluate(input => window.flow.chat.send(input), { threadId: 'main', generation, text }));
     }
     await assert.rejects(page.evaluate(() => window.flow.chat.state('other')));
-    await openTab(page, 'Расширения', 'Подключения');
+    await openTab(page, 'Расширения', 'Codex');
     await page.getByRole('button', { name: 'Выйти' }).click();
     await page.getByRole('button', { name: 'Подключить запись' }).waitFor();
     assert.deepEqual((await page.evaluate(() => window.flow.chat.state('main'))).messages, []);

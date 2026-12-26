@@ -71,21 +71,21 @@ test('a folder of repositories shows as a tree with what each repository holds, 
   const item = name => tree().getByRole('treeitem', { name, exact: true });
   try {
     await open();
-    // The repositories Flow works in stay where they were.
-    await item('Подключённые').waitFor();
-    assert.equal(await item('Подключённые').getAttribute('aria-selected'), 'true');
-    await page.getByRole('button', { name: 'Добавить репозиторий' }).waitFor();
+    // Without folders there is one sentence and one button, no tree.
+    await page.getByText('Добавьте папку, где лежат ваши репозитории').waitFor();
+    assert.equal(await tree().count(), 0);
+    assert.equal(await page.locator('.page').getByRole('button').count(), 1);
 
     // Cancelled, then Flow's own folder: nothing is added.
     await pick(undefined);
-    await page.getByRole('button', { name: 'Добавить папку' }).first().click();
+    await page.getByRole('button', { name: 'Добавить папку' }).click();
     await pick(home);
-    await page.getByRole('button', { name: 'Добавить папку' }).first().click();
+    await page.getByRole('button', { name: 'Добавить папку' }).click();
     await page.getByRole('status').filter({ hasText: 'Это папка самого «Потока»' }).waitFor();
     assert.deepEqual(await app.evaluate(() => globalThis.picked), [['openDirectory', 'dontAddToRecent']]);
 
     await pick(code);
-    await page.getByRole('button', { name: 'Добавить папку' }).first().click();
+    await page.getByRole('button', { name: 'Добавить папку' }).click();
     await item('code').waitFor();
     assert.equal(await item('code').getAttribute('aria-expanded'), 'true');
     await page.getByText('2 репозитория внутри.').waitFor();
@@ -100,7 +100,7 @@ test('a folder of repositories shows as a tree with what each repository holds, 
     await page.keyboard.press('ArrowRight');
     await item('money').waitFor();
     const names = await tree().getByRole('treeitem').allTextContents();
-    assert.deepEqual(names, ['Подключённые', 'code', 'team', 'pay-api', 'libs', 'money']);
+    assert.deepEqual(names, ['code', 'team', 'pay-api', 'libs', 'money']);
     // ArrowLeft goes back to the parent.
     await item('money').click();
     await page.keyboard.press('ArrowLeft');
@@ -129,6 +129,9 @@ test('a folder of repositories shows as a tree with what each repository holds, 
     await open();
     await item('code').waitFor();
     await item('docs-site').waitFor();
+    // The screen opens on the first folder.
+    assert.equal(await item('code').getAttribute('aria-selected'), 'true');
+    await page.getByText('3 репозитория внутри.').waitFor();
 
     // Nothing of the folder went to Codex or into a log: its path is in flow.db only, the repository's name nowhere else.
     const { generation } = await page.evaluate(() => window.flow.chat.state('main'));
@@ -146,7 +149,7 @@ test('a folder of repositories shows as a tree with what each repository holds, 
     await item('code').click();
     await shown.getByRole('button', { name: 'Обновить' }).click();
     await shown.getByText('Папка не найдена').waitFor();
-    assert.deepEqual(await tree().getByRole('treeitem').allTextContents(), ['Подключённые', 'code']);
+    assert.deepEqual(await tree().getByRole('treeitem').allTextContents(), ['code']);
     assert.equal(await item('code').getAttribute('aria-selected'), 'true');
     await shown.getByRole('button', { name: 'Обновить' }).click();
     await page.getByRole('status').filter({ hasText: 'Папка «code» не найдена.' }).waitFor();
@@ -159,7 +162,7 @@ test('a folder of repositories shows as a tree with what each repository holds, 
     const single = join(base, 'single');
     await repository(single, { 'main.go': 'package main\n' });
     await pick(single);
-    await page.getByRole('button', { name: 'Добавить папку' }).first().click();
+    await page.getByRole('button', { name: 'Добавить папку' }).click();
     await shown.getByText('Go 100%').waitFor();
     await shown.getByRole('button', { name: 'Убрать из списка' }).waitFor();
     await app.close();
