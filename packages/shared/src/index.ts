@@ -61,6 +61,7 @@ export * from './comms.js';
 export * from './team.js';
 export * from './names.js';
 export * from './services.js';
+export * from './extensions.js';
 export * from './company-connections.js';
 export * from './company-watches.js';
 export * from './observability.js';

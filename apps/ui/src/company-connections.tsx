@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Button, Chip, Field, Option, Select } from '@flow/design-system'
 import { TelegramSessionPanel } from './telegram-session'
+import { DetailBlock, ExtensionLayout, UsageList, pickItem, plural, useAccess, useChosen, useExtensionUsage, type ExtensionItem } from './extension-layout'
+import { useOwnerGeneration } from './owner'
 import {
-  companyConnectionSave, connectionSecretRef, connectionSecretRefs, defaultObservabilityLimits,
+  companyConnectionSave, connectionSecretRef, connectionSecretRefs, defaultObservabilityLimits, defaultPollLimits,
   type CompanyConnectionProblem, type CompanyConnectionView, type ConnectionSecretSlot, type ServiceCheck, type ServiceConnection, type ServiceKind,
 } from '@flow/shared'
 
@@ -40,7 +42,7 @@ const checkTitles: Record<ServiceCheck['result'], string> = {
 const missing: Partial<Record<ServiceKind, string>> = {
   grafana: 'Нет доступа к источнику', elasticsearch: 'Нет доступа к индексу или он пуст', jaeger: 'Jaeger не знает сервис',
 }
-const checkText = (kind: ServiceKind, { result, subject }: ServiceCheck) =>
+export const checkText = (kind: ServiceKind, { result, subject }: ServiceCheck) =>
   kind === 'grafana' && result === 'incompatible' && subject ? 'Источник не Prometheus' :
     (result === 'permissions' && subject && missing[kind]) || checkTitles[result]
 // Checked through the processes that use them (S6-17.2, S6-17.5, S6-17.6). Telegram has its own panel.
@@ -102,8 +104,79 @@ function address(c: ServiceConnection) {
   return c.kind === 'exchange' ? c.ews + ' · ' + c.mailbox : c.kind === 'telegram' ? 'api_id ' + c.apiId : c.origin
 }
 
+const when = (at: string) => new Date(at).toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'short' })
+type Check = ServiceCheck | 'pending' | undefined
+/** The last check: «Проверено … · Подключено», or «Не проверялось» since the start of the app (decision S7-12). */
+export function CheckLine({ kind, state }: { kind: ServiceKind; state: Check }) {
+  if (state === 'pending') return <p role="status">Проверяем подключение…</p>
+  if (!checkable.has(kind)) return <p className="extension-quiet">Проверяется при входе: «Вход и чаты».</p>
+  if (!state) return <p className="extension-quiet" data-result="none">Не проверялось</p>
+  return <p role="status" data-result={state.result}>Проверено {when(state.checkedAt)} · <span>{checkText(kind, state)}</span>
+    {state.subject ? ' · ' + state.subject : ''}</p>
+}
+
+const observability = new Set<ServiceKind>(['grafana', 'elasticsearch', 'jaeger'])
+type Access = ReturnType<typeof useAccess>
+/** What the connection lets Flow read and how often, from its saved settings and «Права и безопасность». */
+export function ConnectionRights({ connection: c, access }: { connection: ServiceConnection; access?: Access }) {
+  const rows: [string, string][] = []
+  if (c.kind === 'sentry') rows.push(['Организация', c.organization])
+  if (c.kind === 'sentry' || c.kind === 'gitlab' || c.kind === 'jira') rows.push([lists[c.kind]!, c.projects.join(', ')])
+  if (c.kind === 'grafana') rows.push([lists.grafana!, c.datasources.join(', ')])
+  if (c.kind === 'elasticsearch') rows.push([lists.elasticsearch!, c.indices.join(', ')])
+  if (c.kind === 'jaeger') rows.push(['Сервисы', c.services.join(', ') || 'Все сервисы'])
+  if (c.kind === 'exchange') rows.push(['Почтовый ящик', c.mailbox])
+  if (c.kind === 'telegram') rows.push(['Чаты', c.chats.length ? plural(c.chats.length, 'чат', 'чата', 'чатов') : 'Не выбраны'])
+  const auth = 'auth' in c ? schemes[c.kind]?.find(([id]) => id === c.auth.scheme)?.[1] :
+    c.kind === 'jaeger' ? c.token ? 'Токен' : 'Без токена' : c.kind === 'telegram' ? 'api_hash' : 'Токен'
+  if (auth) rows.push(['Вход', auth])
+  if ('limits' in c) rows.push(['Лимиты чтения', c.limits.timeoutSeconds + ' с · до ' + c.limits.maxResults + ' строк · за ' + c.limits.maxRangeHours + ' ч'])
+  if (c.kind === 'sentry' || c.kind === 'gitlab' || c.kind === 'jira') {
+    const poll = c.polling ?? defaultPollLimits
+    const source = access && access !== 'error' ? access.connections.find(item => item.source === c.kind) : undefined
+    rows.push(['Опрос', (source ? !source.permitted ? 'Закрыт в «Права и безопасность» · ' : !source.enabled ? 'Выключен · ' :
+      'Каждые ' + source.effectiveMinutes + ' мин. · ' : '') + 'до ' + poll.maxPages + ' стр. по ' + poll.pageSize])
+  }
+  rows.push(['Изменения', observability.has(c.kind) ? 'Только чтение' : 'Только после решения во «Входящих»'])
+  return <dl className="extension-facts">{rows.map(([title, value]) => <ConnectionFact key={title} title={title}>{value}</ConnectionFact>)}</dl>
+}
+function ConnectionFact({ title, children }: { title: string; children: ReactNode }) {
+  return <><dt>{title}</dt><dd>{children}</dd></>
+}
+
+/** «Расширения → Подключения»: the list of connections and the details of the chosen one. */
+function ConnectionsLayout({ items, chosen, choose, checks, article }: {
+  items: CompanyConnectionView[]; chosen?: string; choose: (id: string) => void
+  checks: Record<string, ServiceCheck | 'pending'>; article: (view: CompanyConnectionView, last: { check: Check }) => ReactNode
+}) {
+  const generation = useOwnerGeneration()
+  const { usage, usersOf } = useExtensionUsage(generation, items)
+  const access = useAccess(window.flow!)
+  // A check made on this screen is newer than the one the core reported when it was opened.
+  const checkOf = (name: string): Check => checks[name] ?? usage?.connections.find(item => item.name === name)?.lastCheck
+  const rows: ExtensionItem[] = items.map(({ connection }) => {
+    const check = checkOf(connection.name)
+    return { id: connection.name, name: connection.name, state: kinds[connection.kind],
+      detail: !checkable.has(connection.kind) ? 'Вход и чаты' : check === 'pending' ? 'Проверяем…' : check ? checkText(connection.kind, check) : 'Не проверялось',
+      users: usage?.connections.find(item => item.name === connection.name)?.users }
+  })
+  const view = items.find(item => item.connection.name === pickItem(rows, chosen)?.id)
+  return <ExtensionLayout label="Подключения" items={rows} selected={view?.connection.name} choose={choose}>
+    {view ? <>
+      <DetailBlock title="Состояние">{article(view, { check: checkOf(view.connection.name) })}</DetailBlock>
+      <DetailBlock title="Права"><ConnectionRights connection={view.connection} access={access} /></DetailBlock>
+      <DetailBlock title="Кто пользуется">
+        <UsageList users={usersOf(value => value.connections.find(item => item.name === view.connection.name)?.users)}
+          none="Подключение не названо ни в одном процессе и канале «Связи»." />
+      </DetailBlock>
+    </> : <p className="extension-quiet">Выберите подключение.</p>}
+  </ExtensionLayout>
+}
+
 // S6-17.1: company systems for the pilot. Secrets are entered here once and kept in the OS keychain.
-export function CompanyConnections() {
+// `layout`: the tab of «Расширения» (S7-12), the list on the left and the chosen connection on the right.
+export function CompanyConnections({ layout = false }: { layout?: boolean }) {
+  const [chosen, choose] = useChosen()
   const [items, setItems] = useState<CompanyConnectionView[]>()
   const [draft, edit] = useState<Draft>()
   const [session, openSession] = useState<string>()
@@ -134,6 +207,7 @@ export function CompanyConnections() {
         edit(undefined)
         setChecks(value => { const next = { ...value }; delete next[result.item.connection.name]; return next })
         setMessage('Подключение «' + result.item.connection.name + '» сохранено.')
+        if (layout) choose(result.item.connection.name)
       }
       else setMessage(problems[result.problem])
     } catch { setMessage('Не удалось сохранить подключение.') }
@@ -159,6 +233,34 @@ export function CompanyConnections() {
         'Подключение удалено, но хранилище ключей не удалило его секрет. Удалите запись «company.' + view.connection.name + '» в «Связке ключей».')
     } catch { setMessage('Не удалось удалить подключение.') }
     finally { setRemoving(undefined); setBusy(false); refresh(value => value + 1) }
+  }
+  // One connection: its address, the last check and the actions. `last` is given in the layout, where the core's
+  // last check counts too; the settings show only checks made while they are open. It is boxed because an
+  // unchecked connection has no check, and a bare `undefined` would read as «not in the layout».
+  function article(view: CompanyConnectionView, last?: { check: Check }) {
+    const state = last ? last.check : checks[view.connection.name]
+    return <article key={view.connection.name} className="preference-note" aria-label={view.connection.name}>
+      <div className="preference-actions"><h4>{view.connection.name}</h4><Chip>{kinds[view.connection.kind]}</Chip></div>
+      <p>{address(view.connection)}</p>
+      {last ? <CheckLine kind={view.connection.kind} state={state} /> : state && (state === 'pending' ?
+        <p role="status">Проверяем подключение…</p> :
+        <p role="status" data-result={state.result}>{checkText(view.connection.kind, state)}{state.subject ? ' · ' + state.subject : ''}</p>)}
+      {view.connection.kind === 'telegram' && session === view.connection.name ? <TelegramSessionPanel
+        view={{ ...view, connection: view.connection }} close={() => openSession(undefined)}
+        saved={text => { openSession(undefined); setMessage(text); refresh(value => value + 1) }} /> :
+      removing === view.connection.name ? <div className="preference-actions">
+        <span>{view.connection.kind === 'telegram' ? 'Выйти из Telegram и удалить подключение с секретами?' : 'Удалить подключение и его секрет?'}</span>
+        <Button variant="primary" disabled={busy} onClick={() => void remove(view)}>Удалить</Button>
+        <Button disabled={busy} onClick={() => setRemoving(undefined)}>Отмена</Button>
+      </div> : <div className="preference-actions">
+        {view.connection.kind === 'telegram' && <Button variant="tonal" disabled={busy}
+          onClick={() => { setMessage(''); openSession(view.connection.name) }}>Вход и чаты</Button>}
+        {checkable.has(view.connection.kind) && <Button variant="tonal" disabled={busy || checks[view.connection.name] === 'pending'}
+          onClick={() => void check(view.connection.name)}>Проверить подключение</Button>}
+        <Button variant="tonal" disabled={busy} onClick={() => { setMessage(''); edit(draftOf(view)) }}>Изменить</Button>
+        <Button disabled={busy} onClick={() => setRemoving(view.connection.name)}>Удалить</Button>
+      </div>}
+    </article>
   }
   const slot = draft && slotOf(draft.kind, draft.scheme)
   // The keychain keeps the secret only while it goes to the same address and CA.
@@ -215,31 +317,8 @@ export function CompanyConnections() {
       </div>
     </div> : <>
       {items === undefined ? <p>Загружаем подключения…</p> : !items.length && <p>Подключений пока нет.</p>}
-      {items?.map(view => <article key={view.connection.name} className="preference-note" aria-label={view.connection.name}>
-        <div className="preference-actions"><h4>{view.connection.name}</h4><Chip>{kinds[view.connection.kind]}</Chip></div>
-        <p>{address(view.connection)}</p>
-        {(() => {
-          const state = checks[view.connection.name]
-          if (!state) return null
-          if (state === 'pending') return <p role="status">Проверяем подключение…</p>
-          return <p role="status" data-result={state.result}>{checkText(view.connection.kind, state)}{state.subject ? ' · ' + state.subject : ''}</p>
-        })()}
-        {view.connection.kind === 'telegram' && session === view.connection.name ? <TelegramSessionPanel
-          view={{ ...view, connection: view.connection }} close={() => openSession(undefined)}
-          saved={text => { openSession(undefined); setMessage(text); refresh(value => value + 1) }} /> :
-        removing === view.connection.name ? <div className="preference-actions">
-          <span>{view.connection.kind === 'telegram' ? 'Выйти из Telegram и удалить подключение с секретами?' : 'Удалить подключение и его секрет?'}</span>
-          <Button variant="primary" disabled={busy} onClick={() => void remove(view)}>Удалить</Button>
-          <Button disabled={busy} onClick={() => setRemoving(undefined)}>Отмена</Button>
-        </div> : <div className="preference-actions">
-          {view.connection.kind === 'telegram' && <Button variant="tonal" disabled={busy}
-            onClick={() => { setMessage(''); openSession(view.connection.name) }}>Вход и чаты</Button>}
-          {checkable.has(view.connection.kind) && <Button variant="tonal" disabled={busy || checks[view.connection.name] === 'pending'}
-            onClick={() => void check(view.connection.name)}>Проверить подключение</Button>}
-          <Button variant="tonal" disabled={busy} onClick={() => { setMessage(''); edit(draftOf(view)) }}>Изменить</Button>
-          <Button disabled={busy} onClick={() => setRemoving(view.connection.name)}>Удалить</Button>
-        </div>}
-      </article>)}
+      {layout && items?.length ? <ConnectionsLayout items={items} chosen={chosen} choose={choose} checks={checks} article={article} /> :
+        items?.map(view => article(view))}
       <div><Button variant="primary" disabled={busy || items === undefined || items.length >= 64}
         onClick={() => { setMessage(''); edit(empty('gitlab')) }}>Добавить подключение</Button></div>
     </>}

@@ -1,4 +1,4 @@
-import { Activity, Brain, CalendarDays, Eye, GitBranch, House, Inbox, Logs, MessagesSquare, Plug, Puzzle, Settings, Spline, type MaterialIcon } from './icons'
+import { Activity, Brain, CalendarDays, Eye, GitBranch, House, Inbox, Logs, MessagesSquare, Plug, Puzzle, Settings, Sparkle, Spline, type MaterialIcon } from './icons'
 
 export type Route = {
   id: string
@@ -20,6 +20,7 @@ const schedule: Route = { id: 'processes/schedule', label: 'Расписание
 const extensions: Route = { id: 'extensions', label: 'Расширения', icon: Puzzle, terms: 'агенты скиллы роли' }
 const connections: Route = { id: 'extensions/connections', label: 'Подключения', icon: Plug, parent: extensions, terms: 'вход codex computer use' }
 const servers: Route = { id: 'extensions/mcp', label: 'MCP-серверы', icon: Puzzle, parent: extensions, terms: 'инструменты' }
+const skills: Route = { id: 'extensions/skills', label: 'Скиллы', icon: Sparkle, parent: extensions, terms: 'навыки skills' }
 export const settings: Route = { id: 'settings', label: 'Настройки', icon: Settings }
 
 export const groups: Route[][] = [
@@ -35,10 +36,10 @@ export const groups: Route[][] = [
 /** Tabs under the title of a section; the first one is the section itself. */
 export const sectionTabs = new Map<Route, { route: Route; label: string }[]>([
   [processes, [processes, runs, schedule].map(route => ({ route, label: route.label }))],
-  [extensions, [{ route: extensions, label: 'Агенты' }, ...[connections, servers].map(route => ({ route, label: route.label }))]],
+  [extensions, [{ route: extensions, label: 'Агенты' }, ...[connections, servers, skills].map(route => ({ route, label: route.label }))]],
 ])
 
-export const routes = [...groups.flat(), settings, runs, schedule, connections, servers, messages, inboxHistory]
+export const routes = [...groups.flat(), settings, runs, schedule, connections, servers, skills, messages, inboxHistory]
 
 // Sections of the earlier menu: links to them live in saved notes and in people's memory.
 const moved: Record<string, Route> = { chat: overview, browser: overview, schedule, agents: extensions, connections }

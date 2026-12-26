@@ -773,6 +773,16 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     /** S7-09: the browser steps of runs, for the decisions on their cards. */
     browserSteps: steps,
     activeWorkflow: (id: string) => !!catalog?.list().some(row => row.state === 'active' && row.id === id),
+    /** S7-12: the draft and published graphs, read only, for who uses an extension. A damaged record is skipped. */
+    graphs() {
+      if (!catalog || shuttingDown) return [];
+      return catalog.list().flatMap(({ id }) => {
+        try {
+          const { draft, published } = catalog.get(id);
+          return [{ id, draft: draft?.graph ?? null, published: published?.graph ?? null }];
+        } catch { return []; }
+      });
+    },
     imported(groups: ImportGroup[], ruleIds: string[]) {
       if (groups.some(id => id === 'repos' || id === 'permissions' || id === 'connections')) accessUpdated(groups.includes('connections'));
       if (groups.includes('watches') && !groups.includes('connections')) configureSources();

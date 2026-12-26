@@ -8,10 +8,10 @@ import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import { sampleArea } from '@flow/integrations';
 import { messageGrant } from './message-routing';
-import { communicationGraph,connectSteps, summaryGraph, type GraphRevision, type WorkflowTestReport } from '@flow/shared';
+import { communicationGraph,connectSteps, dailyMailGraph, summaryGraph, type GraphRevision, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { workflowDeployments } from './deployments';
-import { publicationService, revisionOf, type PublicationService } from './publication';
+import { graphReferences, publicationService, revisionOf, type PublicationService } from './publication';
 import { summaryFixture } from './summary';
 
 const graph = summaryGraph('sample', 'billing-api', 'billing');
@@ -61,6 +61,7 @@ it('discloses the actual observation even when an author hides its purpose in th
     const card = pending();
     const { content } = db.publications.get(card.id);
     expect(content.connections).toContain('gitlab');
+    expect(content.connections).toEqual(graphReferences(next).connections);
     expect(content.changes).toContain('Ожидание ответа · gitlab · mr-17 · до ' + timeoutMinutes + ' мин.');
     return card;
   }
@@ -490,4 +491,28 @@ it('sends an approved team workflow to the team core only after the inbox decisi
     store.close();
     rmSync(serverHome, { recursive: true, force: true });
   }
+});
+
+it('names the same roles and connections as the publication card did before S7-12', () => {
+  // The expression describe() used inline before graphReferences took its place.
+  function before(graph: WorkflowDocument, exchange: boolean) {
+    const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
+    const delivery = graph.nodes.find(n => n.type === 'communicate')?.parameters;
+    return [...exchange ? ['okno'] : [], ...message ? [message.connection] : [], ...delivery?.target === 'notice' ? [delivery.connection] : [],
+      ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] : node.type === 'wait' ? [node.parameters.source] : [])];
+  }
+  const { trigger } = sampleArea('mattermost');
+  const waiting = structuredClone(graph);
+  waiting.nodes.splice(2, 0, { id: 'response', name: 'Проверка', type: 'wait', position: [450, 0],
+    parameters: { source: 'gitlab', target: 'mr-17', timeoutMinutes: 5 } });
+  waiting.connections = connectSteps(waiting.nodes);
+  const graphs = [graph, waiting, communicationGraph('origin', 'billing-api', trigger, { target: 'origin' }, 60),
+    communicationGraph('notice', 'billing-api', trigger, { target: 'notice', connection: 'mm-notices', room: 'pay-dev' }),
+    dailyMailGraph('apple'), dailyMailGraph('okno')];
+  for (const item of graphs) for (const exchange of [false, true]) {
+    expect(graphReferences(item, exchange).connections).toEqual(before(item, exchange));
+    expect(graphReferences(item, exchange).roles).toEqual(item.nodes.flatMap(node => node.type === 'agent' ? [node.parameters.role] : []));
+  }
+  expect(graphReferences(dailyMailGraph('okno')).connections).toContain('okno');
+  expect(graphReferences(dailyMailGraph('apple')).connections).not.toContain('okno');
 });

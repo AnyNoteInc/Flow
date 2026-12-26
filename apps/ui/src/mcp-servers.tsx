@@ -3,6 +3,7 @@ import { Button, Chip } from '@flow/design-system'
 import type { FlowApi, ServerAuthentication, ServerCard, ServerDecision, ServerDirectory, ServerImports } from '@flow/shared'
 import { useOwnerGeneration } from './owner'
 import { serverRoles } from './setting-groups'
+import { DetailBlock, ExtensionLayout, UsageList, pickItem, useChosen, useExtensionUsage, type ExtensionItem } from './extension-layout'
 import './settings.css'
 
 const statuses = { unknown: 'Нужен список', pending: 'Не подтверждён', approved: 'Подтверждён', revoked: 'Доступ отозван',
@@ -39,7 +40,8 @@ export function Context7Actions({ live, card, busy, notice, onAction }: {
   </>
 }
 
-function ServerPanel({ generation, live = false }: { generation: number; live?: boolean }) {
+/** The servers of `mcp/` with the reviews and sign-ins on them, for the settings and for «Расширения». */
+export function useServerDirectory(generation: number, live: boolean) {
   const [result, set] = useState<ServerDirectory>()
   const [error, fail] = useState('')
   const [busy, wait] = useState(false)
@@ -129,11 +131,17 @@ function ServerPanel({ generation, live = false }: { generation: number; live?: 
     acting.current = false
     wait(false)
   }
-  if (live && !result && error) return <p role="alert">{error}</p>
+  return { result, error, fail, busy, signingIn, notice, progress, decide, authenticate, retry: () => { fail(''); reload(n => n + 1) } }
+}
+type Directory = ReturnType<typeof useServerDirectory>
+
+/** What the batch of servers waits for, with the batch actions of the live build. */
+function DirectoryHeader({ directory, live }: { directory: Directory; live: boolean }) {
+  const { result, error, busy, progress, decide, retry } = directory
   const group = (status: ServerCard['status']) => result?.items.filter(row => row.status === status) ?? []
   const unknown = group('unknown')
   const pending = group('pending')
-  return <section className="repository-list" aria-label="Внешние MCP-серверы">
+  return <>
     <h3>{live ? 'Доступ к MCP только для чтения' : 'Внешние серверы'}</h3>
     {live ? <>
       <p>Сначала запросите списки инструментов у выбранных серверов. Для локальных программ это запустит проверенную команду.
@@ -147,41 +155,110 @@ function ServerPanel({ generation, live = false }: { generation: number; live?: 
       </div>
       {progress && <p role="status">Проверяем {progress}</p>}
     </> : <p>Источник — папка <code>mcp/</code>. В учебном профиле доступны только локальные примеры.</p>}
-    {error && <p role="alert">{error} <Button onClick={() => { fail(''); reload(n => n + 1) }}>Повторить</Button></p>}
+    {error && <p role="alert">{error} <Button onClick={retry}>Повторить</Button></p>}
     {result && !result.errors.length && !result.items.length && <p className="preference-note">Добавьте TOML-файл, чтобы сверить параметры до запуска.</p>}
     {result?.errors.map((issue, i) => <p role="alert" key={issue.path + i}>
       <code>{issue.path}</code> · строка {issue.line}. {issue.message}
       {issue.retained && ' Сохранён отпечаток последней корректной версии. Исправьте файл, чтобы продолжить.'}
     </p>)}
-    {result?.items.map(item => {
-      const { server, status } = item
-      return <article className="preference-note" key={item.path + item.revision} aria-label={'Сервер ' + server.name}>
-        <div className="preference-actions"><h3>{server.name}</h3><Chip>{statuses[status]}</Chip></div>
-        <p>{origins[server.origin.kind]} {'key' in server.origin && server.origin.key} · <code>{item.path}</code> · Версия {item.revision}</p>
-        <p>{server.transport === 'https' || (live && server.name === 'grafana') ? 'Адрес' : 'Команда'} · <code>{[server.target, ...server.args].join(' ')}</code></p>
-        {live && server.transport === 'stdio' && <p>{localAccess[server.name]}</p>}
-        <Context7Actions live={live} card={item} busy={busy} notice={notice} onAction={action => void authenticate(item, action)} />
-        {server.credentials && <p>Ссылка на секрет · <code>{server.credentials}</code></p>}
-        {server.environment.map(row => <p key={row.name}><code>{row.name}</code> · <code>{row.ref}</code></p>)}
-        {server.scripts.map(row => <details key={row.path}><summary>Скрипт · {row.path}</summary><code>{row.digest}</code></details>)}
-        <p>Роли · {server.roles.map(role => serverRoles[role]).join(', ') || 'Не выданы'}</p>
-        <p>Инструменты · {item.tools.join(', ') || 'Список отсутствует'}</p>
-        {!!server.ask.length && <p>С подтверждением · {server.ask.join(', ')}</p>}
-        {!!server.disabled.length && <p>Заблокированы · {server.disabled.join(', ')}</p>}
-        {!!server.projects.length && <p>Проекты · {server.projects.join(', ')}</p>}
-        {!!server.workflows.length && <p>Процессы · {server.workflows.join(', ')}</p>}
-        <details><summary>Отпечаток версии</summary><code>{item.digest}</code></details>
-        {status === 'approved' && <p>Новые разрешения появятся в новом треде. Отзыв действует сразу.
-          {!live && 'Изменить доступ можно в разделе «Настройки → Права и безопасность».'}</p>}
-        {status === 'unknown' && <p>Разрешите один изолированный запрос списка. После него отдельно проверьте инструменты.</p>}
-        <div>
-          {status === 'approved' ? <Button disabled={busy && !signingIn} onClick={() => void decide([item], 'revoke')}>Отозвать доступ</Button> :
-            status === 'unknown' || (live && status === 'revoked') ? <Button variant="tonal" disabled={busy} onClick={() => void decide([item], 'discover')}>Запросить список</Button> :
-            (status === 'pending' || status === 'revoked') &&
-              <Button variant="primary" disabled={busy} onClick={() => void decide([item], 'approve')}>Подтвердить версию</Button>}
-        </div>
-      </article>
-    })}
+  </>
+}
+
+/** The card of one server: «Сервер <name>» with its review actions. «Запросить список» is its check in place. */
+export function ServerCardView({ item, live, directory, rights = true }: { item: ServerCard; live: boolean; directory: Directory; rights?: boolean }) {
+  const { busy, signingIn, notice, decide, authenticate } = directory
+  const { server, status } = item
+  return <article className="preference-note" aria-label={'Сервер ' + server.name}>
+    <div className="preference-actions"><h3>{server.name}</h3><Chip>{statuses[status]}</Chip></div>
+    <p>{origins[server.origin.kind]} {'key' in server.origin && server.origin.key} · <code>{item.path}</code> · Версия {item.revision}</p>
+    <p>{server.transport === 'https' || (live && server.name === 'grafana') ? 'Адрес' : 'Команда'} · <code>{[server.target, ...server.args].join(' ')}</code></p>
+    {live && server.transport === 'stdio' && <p>{localAccess[server.name]}</p>}
+    <Context7Actions live={live} card={item} busy={busy} notice={notice} onAction={action => void authenticate(item, action)} />
+    {server.credentials && <p>Ссылка на секрет · <code>{server.credentials}</code></p>}
+    {server.environment.map(row => <p key={row.name}><code>{row.name}</code> · <code>{row.ref}</code></p>)}
+    {server.scripts.map(row => <details key={row.path}><summary>Скрипт · {row.path}</summary><code>{row.digest}</code></details>)}
+    {rights && <p>Роли · {server.roles.map(role => serverRoles[role]).join(', ') || 'Не выданы'}</p>}
+    <p>Инструменты · {item.tools.join(', ') || 'Список отсутствует'}</p>
+    {rights && <>
+      {!!server.ask.length && <p>С подтверждением · {server.ask.join(', ')}</p>}
+      {!!server.disabled.length && <p>Заблокированы · {server.disabled.join(', ')}</p>}
+      {!!server.projects.length && <p>Проекты · {server.projects.join(', ')}</p>}
+      {!!server.workflows.length && <p>Процессы · {server.workflows.join(', ')}</p>}
+    </>}
+    <details><summary>Отпечаток версии</summary><code>{item.digest}</code></details>
+    {status === 'approved' && <p>Новые разрешения появятся в новом треде. Отзыв действует сразу.
+      {!live && 'Изменить доступ можно в разделе «Настройки → Права и безопасность».'}</p>}
+    {status === 'unknown' && <p>Разрешите один изолированный запрос списка. После него отдельно проверьте инструменты.</p>}
+    <div>
+      {status === 'approved' ? <Button disabled={busy && !signingIn} onClick={() => void decide([item], 'revoke')}>Отозвать доступ</Button> :
+        status === 'unknown' || (live && status === 'revoked') ? <Button variant="tonal" disabled={busy} onClick={() => void decide([item], 'discover')}>Запросить список</Button> :
+        (status === 'pending' || status === 'revoked') &&
+          <Button variant="primary" disabled={busy} onClick={() => void decide([item], 'approve')}>Подтвердить версию</Button>}
+    </div>
+  </article>
+}
+
+/** What the server may do, from its file: the roles, the limits and the tools held back. */
+export function ServerRights({ server }: { server: ServerCard['server'] }) {
+  return <dl className="extension-facts">
+    <dt>Роли</dt><dd>{server.roles.map(role => serverRoles[role]).join(', ') || 'Не выданы'}</dd>
+    <dt>Инструменты в файле</dt><dd>{server.requested?.join(', ') ?? 'Все, что вернёт сервер'}</dd>
+    <dt>С подтверждением</dt><dd>{server.ask.join(', ') || 'Нет'}</dd>
+    <dt>Заблокированы</dt><dd>{server.disabled.join(', ') || 'Нет'}</dd>
+    <dt>Проекты</dt><dd>{server.projects.join(', ') || 'Без ограничения'}</dd>
+    <dt>Процессы</dt><dd>{server.workflows.join(', ') || 'Без ограничения'}</dd>
+  </dl>
+}
+
+// S7-12: «Расширения → MCP-серверы». The list of `mcp/` on the left, the card of the chosen server on the right.
+// Its check in place is the same tool list request; nothing probes the servers on a timer (decision S7-12).
+function ServersList({ generation, live }: { generation: number; live: boolean }) {
+  const directory = useServerDirectory(generation, live)
+  const { usage, usersOf } = useExtensionUsage(generation)
+  const [chosen, choose] = useChosen()
+  // Two layers may hold a server of the same name: then the id names the layer, so a link keeps to its layer.
+  const layerOf = ({ origin }: ServerCard['server']) => origin.kind === 'team' || origin.kind === 'repo' ? origin.kind + ':' + origin.key : origin.kind
+  const all = directory.result?.items ?? []
+  const cards = all.map(entry => ({ entry, id: all.filter(other => other.server.name === entry.server.name).length > 1 ?
+    entry.server.name + '@' + layerOf(entry.server) : entry.server.name }))
+  const items: ExtensionItem[] = cards.map(({ entry: item, id }) => ({
+    id, name: item.server.name, state: statuses[item.status], detail: origins[item.server.origin.kind],
+    users: usage?.servers.find(server => server.name === item.server.name)?.users,
+  }))
+  const item = pickItem(items, chosen)
+  const card = cards.find(entry => entry.id === item?.id)?.entry
+  if (live && !directory.result && directory.error) return <p role="alert">{directory.error}</p>
+  return <section className="repository-list" aria-label="Внешние MCP-серверы">
+    <DirectoryHeader directory={directory} live={live} />
+    {!!items.length && <ExtensionLayout label="Серверы" items={items} selected={item?.id} choose={choose}>
+      {card ? <>
+        <DetailBlock title="Состояние"><ServerCardView item={card} live={live} directory={directory} rights={false} /></DetailBlock>
+        <DetailBlock title="Права"><ServerRights server={card.server} /></DetailBlock>
+        <DetailBlock title="Кто пользуется">
+          <UsageList users={usersOf(value => value.servers.find(server => server.name === card.server.name)?.users)}
+            none="Сервер не выдан ни одной роли, процессу или чату." />
+          <p className="extension-quiet">По правам из файла сервера, без учёта подтверждения версии.</p>
+        </DetailBlock>
+      </> : <p className="extension-quiet">Выберите сервер.</p>}
+    </ExtensionLayout>}
+  </section>
+}
+
+export function ServersTab({ live }: { live: boolean }) {
+  const generation = useOwnerGeneration()
+  if (generation === undefined) return null
+  return <div key={generation}>
+    <ServersList generation={generation} live={live} />
+    {live && <details open><summary>Все настройки из Codex</summary><ImportPanel generation={generation} /></details>}
+  </div>
+}
+
+function ServerPanel({ generation, live = false }: { generation: number; live?: boolean }) {
+  const directory = useServerDirectory(generation, live)
+  if (live && !directory.result && directory.error) return <p role="alert">{directory.error}</p>
+  return <section className="repository-list" aria-label="Внешние MCP-серверы">
+    <DirectoryHeader directory={directory} live={live} />
+    {directory.result?.items.map(item => <ServerCardView key={item.path + item.revision} item={item} live={live} directory={directory} />)}
   </section>
 }
 

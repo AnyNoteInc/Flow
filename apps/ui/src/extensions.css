@@ -1,0 +1,43 @@
+/* S7-12: «Расширения» — the list on the left, the details of the chosen item on the right (as in repos.css).
+   The layout lives inside cards of different widths, so it follows its own width rather than the window's. */
+.extension-frame { container-type: inline-size; min-width: 0; }
+.extension-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 8px; min-width: 0; }
+.extension-list, .extension-detail { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border-light); border-radius: var(--radius-card); background: var(--surface); }
+.extension-list { align-self: start; max-height: 70vh; overflow: auto; }
+.extension-layout .extension-list > header { display: flex; justify-content: flex-start; border-bottom: 0; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 8px 4px 16px; }
+.extension-layout .extension-list > header h3 { flex: 1; min-width: max-content; margin: 0; font: var(--title-medium); }
+.extension-list [role=listbox] { list-style: none; margin: 0; padding: 0 8px 8px; display: grid; gap: 2px; }
+.extension-list [role=option] { display: grid; gap: 2px; padding: 8px 12px; border-radius: 16px; cursor: pointer; outline: 0; }
+.extension-list [role=option]:hover { background: var(--fill-hover); }
+.extension-list [role=option][aria-selected=true] { background: var(--fill-selected); }
+.extension-list [role=option]:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.extension-list [role=option] small { color: var(--secondary); font: var(--body-small); overflow-wrap: anywhere; }
+.extension-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.extension-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font: var(--label-large); }
+.extension-detail { display: grid; align-content: start; gap: 16px; padding: 16px 20px 20px; overflow-wrap: anywhere; }
+.extension-layout .extension-detail > header { padding: 0; border-bottom: 0; display: flex; justify-content: flex-start; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.extension-layout .extension-detail > header h3 { flex: 1; min-width: 0; margin: 0; font: var(--title-large); }
+.extension-block { display: grid; gap: 8px; min-width: 0; }
+.extension-block + .extension-block { padding-top: 12px; border-top: 1px solid var(--border-light); }
+.extension-block h4 { margin: 0; font: var(--title-medium); }
+.extension-block p { margin: 0; }
+.extension-block > .preference-note { margin: 0; }
+.extension-facts { display: grid; grid-template-columns: minmax(110px, 180px) minmax(0, 1fr); gap: 8px 16px; margin: 0; font: var(--body-medium); }
+.extension-facts dt { color: var(--secondary); }
+.extension-facts dd { margin: 0; min-width: 0; }
+.extension-users, .extension-rights { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.extension-users li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 32px; font: var(--body-medium); }
+.extension-users li > span:first-child { min-width: 96px; color: var(--secondary); }
+.extension-rights li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; min-height: 32px; align-items: center; font: var(--body-medium); }
+.extension-rights li > span { min-width: 0; }
+.extension-rights code { font: 12px/18px var(--font-code); color: var(--secondary); }
+.extension-quiet { color: var(--secondary); font: var(--body-medium); }
+.extension-list .repos-empty, .extension-list > p { margin: 0; padding: 8px 16px 16px; color: var(--secondary); font: var(--body-medium); }
+@container (max-width: 640px) {
+  .extension-layout { grid-template-columns: minmax(0, 1fr); }
+  .extension-list { max-height: 240px; }
+  .extension-facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .extension-facts dd { margin-bottom: 8px; }
+}
+.extension-block summary { cursor: pointer; font: var(--label-large); color: var(--primary); }
+.extension-block details[open] summary { margin-bottom: 8px; }

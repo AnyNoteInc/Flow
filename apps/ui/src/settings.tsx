@@ -5,6 +5,7 @@ import { MemorySettings } from './memory-settings'
 import type { CommData } from './comm-data'
 import { ChannelSettings } from './comm-controls'
 import { ProfileEditor } from './profile-editor'
+import { AgentsTab } from './agents-tab'
 import { TeamSettings } from './team-settings'
 import { AccessPanel, accessGroups } from './access-settings'
 import { ObservationSettings, DataSettings } from './data-settings'
@@ -114,7 +115,7 @@ export function Settings({ values, error, retry, account, initial, start, channe
             </fieldset>
           )}
           {section.id === 'general' && <GeneralSettings value={values.general} {...props} />}
-          {section.id === 'agents' && <ProfileEditor />}
+          {section.id === 'agents' && (initial ? <AgentsTab presets={values.codex.presets} account={account} api={api} /> : <ProfileEditor />)}
           {(section.id === 'codex' || section.id === 'agents') &&
             <RoleSettings value={values.codex} instructions={section.id === 'agents'} {...props} />}
           {section.id === 'codex' && <>
@@ -198,7 +199,7 @@ export function Settings({ values, error, retry, account, initial, start, channe
           {section.id === 'deployment' && <DeploymentSettings api={api} />}
           {section.id === 'connectors' && <CompanyConnections />}
           {section.id === 'connectors' && (account?.mode === 'replay' || account?.mode === 'live') && <ChannelSettings data={channels}/>}
-          {section.id !== 'deployment' && accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} {...props} />}
+          {section.id !== 'deployment' && accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} standalone={!!initial} {...props} />}
           {section.id === 'watches' && <ObservationSettings value={values.watches} {...props} />}
           {section.id === 'computerUse' && <><BrowserSites /><BrowserAccounts /><BrowserLogins /></>}
           {section.id === 'data' && <DataSettings value={values.data} {...props} />}
