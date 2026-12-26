@@ -29,7 +29,7 @@ import { createScreenLock } from '@flow/screen';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { authorizeReplayDelivery } from '@flow/integrations';
 import { audiences, openStorage, type Storage } from '@flow/db';
-import { events, ipcFailure, observabilityConnection, type EventChannel, type FlowEvents } from '@flow/shared';
+import { events, ipcFailure, observabilityConnection, releaseName, type EventChannel, type FlowEvents } from '@flow/shared';
 import { enrollApiKey } from './enroll';
 import { createProcesses } from './processes';
 import { companyFacts, processScope } from './repositories';
@@ -155,14 +155,17 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     buildMenu: items => Menu.buildFromTemplate(items),
     dock: process.platform === 'darwin' ? app.dock : undefined,
     windowOpen: () => mainWindow !== undefined,
-    open: () => {
-      if (!mainWindow) openWindow();
-      else { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.focus(); }
+    open: address => {
+      if (!mainWindow) { openWindow(address); return; }
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+      if (address) void mainWindow.loadURL(uiUrl + address).catch(() => {});
     },
     quit: () => app.quit(),
     status: () => {
       try {
-        return { running: storage?.runs.overview().totals.running ?? 0, pending: storage?.inbox.list({ status: 'pending' }).length ?? 0 };
+        const update = updates?.available();
+        return { running: storage?.runs.overview().totals.running ?? 0, pending: storage?.inbox.list({ status: 'pending' }).length ?? 0, ...(update && { update }) };
       } catch { return { running: 0, pending: 0 }; }
     },
   });
@@ -187,7 +190,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     log: (event, data) => logs.log('warn', 'browser.' + event, browserLogs[event], data && { data }),
   });
   function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
-    if (['runs.changed', 'inbox.changed', 'inbox.new', 'inbox.publication', 'inbox.command'].includes(channel)) refreshBar();
+    if (['runs.changed', 'inbox.changed', 'inbox.new', 'inbox.publication', 'inbox.command', 'updates.changed'].includes(channel)) refreshBar();
     if (channel === 'settings.accessChanged') agent?.accessChanged();
     if (channel === 'agent.screen') activity?.screen(payload as FlowEvents['agent.screen']);
     if (['runs.changed', 'run.step', 'runs.capacity', 'settings.changed', 'settings.accessChanged', 'schedules.changed',
@@ -354,7 +357,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     };
   }
 
-  function openWindow() {
+  function openWindow(address = '') {
     if (shutdown.exiting() || mainWindow) return;
     const window = new BrowserWindow({
       title: 'Поток',
@@ -392,7 +395,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       window.show();
       logs.log('info', 'window.ready', 'Главное окно открыто');
     });
-    void window.loadURL(uiUrl).catch(() => {
+    void window.loadURL(uiUrl + address).catch(() => {
       // Closing the window while it loads fails the load too (ERR_FAILED), a moment before the
       // window is gone. Only a window that is still there means the interface itself is broken.
       setTimeout(() => {
@@ -507,7 +510,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     const withScreen = createScreenLock();
     programs = computerAccess({ store: db.computer, owner: generation => agent?.owner(generation), own: ownBundleIds(), enabled: db.access.application,
       redact: redactor.text, withScreen, changed: () => publish('computer.reviews', null),
-      decided: (conversation, text, go) => agent?.decided(conversation, text, go),
+      decided: (...decision) => agent?.decided(...decision),
       log: (event, data) => logs.log('info', 'computer.' + event, {
         review: 'Агент ждёт решения о программе', approve: 'Человек разрешил работу в программе', look: 'Человек разрешил только смотреть', reject: 'Человек отказал',
         expire: 'Карточка истекла', refused: 'Агента не пустили в программу', acts: 'Агент работает в программе', looks: 'Агент смотрит программу',
@@ -735,7 +738,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       network: app.isPackaged && !isolated ? updateNetwork(session.fromPartition('flow-updates', { cache: false })) : undefined,
       settings() {
         const { updateChannel, updateCheck, updateDownload } = db.getSettings('updates');
-        return { channel: updateChannel ?? 'pilot', check: updateCheck ?? true, download: updateDownload ?? true };
+        return { channel: updateChannel, check: updateCheck ?? true, download: updateDownload ?? true };
       },
       changed: status => publish('updates.changed', status), found: () => system.notify('update'),
       log: (event, message, data) => logs.log(event === 'update.failed' ? 'warn' : 'info', event, message, data && { data }),
@@ -744,7 +747,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         if (!mainWindow || shutdown.exiting()) throw new Error('Window closed');
         const active = db.runs.overview().totals.running;
         const { response } = await dialog.showMessageBox(mainWindow, {
-          type: 'info', message: 'Установить «Поток» ' + next.version + (next.build ? ' · сборка ' + next.build : '') + '?',
+          type: 'info', message: 'Установить «Поток» ' + releaseName(next) + '?',
           detail: 'Откроется окно с новой версией: перетащите «Поток» в «Программы», согласитесь на замену и запустите его снова. ' +
             'Сейчас приложение закроется.' + (active ? ' Идёт прогонов: ' + active + '. Они прервутся.' : '') + ' Данные в папке «Потока» сохранятся.',
           buttons: ['Позже', 'Закрыть и установить'], defaultId: 1, cancelId: 0,

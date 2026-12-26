@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Field, Notice, Option, Select } from '@flow/design-system'
+import { Button, Field, Notice, Option, Select, Switch } from '@flow/design-system'
 import {
   toolRole, type AccessEdit, type AccessSettings, type ToolPolicy, type ToolRole,
 } from '@flow/shared'
@@ -7,7 +7,7 @@ import { Programs, useComputer } from './computer-use'
 import { ExternalPolicies } from './external-policies'
 import { McpServers, ServersTab } from './mcp-servers'
 import { roleNames, type SettingsSection } from './setting-groups'
-import { Switch, type SettingProps } from './profile-settings'
+import type { SettingProps } from './profile-settings'
 
 const sources = { sentry: 'Sentry', gitlab: 'GitLab', jira: 'Jira' }
 const roles = { ...roleNames, chat: 'Чат', assistant: 'Помощник процесса' }

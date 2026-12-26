@@ -31,8 +31,11 @@ export interface ComputerAccessOptions {
   /** One screen: a chat, an interface check and the mail summary take turns. */
   withScreen: ReturnType<typeof createScreenLock>;
   changed: () => void;
-  /** Tells the conversation what the person decided; `go` lets the agent continue at once. */
-  decided: (conversation: string, text: string, go: boolean) => void;
+  /**
+   * Tells the conversation what the person decided; `go` lets the agent continue at once. `app` is the program of an approved
+   * list: it is open only to the answer that receives this very decision, which hands it back to `begin`.
+   */
+  decided: (conversation: string, text: string, go: boolean, app?: string) => void;
   log: (event: 'review' | 'approve' | 'look' | 'reject' | 'expire' | 'refused' | 'acts' | 'looks', data: Record<string, string>) => void;
   now?: () => number;
 }
@@ -41,15 +44,12 @@ export interface ComputerAccessOptions {
 const appLifetime = 15 * 60_000;
 /** Nothing waits for a list: the agent has ended its answer. What it saw in the program gets old. */
 const actionLifetime = 60 * 60_000;
-const maxOpened = 50;
 /** A longer list stays on the card and in the agent's own call. */
 const noteLimit = 12_000;
 
 export function computerAccess({ store, owner, own, enabled, redact, withScreen, changed, decided, log, now = Date.now }: ComputerAccessOptions) {
   const pending = new Map<string, Pending>();
   const turns = new Set<Turn>();
-  // Programs of approved lists, for the one answer that carries the list out.
-  const opened = new Map<string, Set<string>>();
   const ours = new Set(own.map(id => id.toLowerCase()));
   store.recover();
 
@@ -87,7 +87,8 @@ export function computerAccess({ store, owner, own, enabled, redact, withScreen,
 
   /** One card per program and answer; every call that comes meanwhile waits for the same card. */
   async function question(turn: Turn, { app, name, purpose }: ComputerAsk, wants: 'look' | 'act') {
-    if (pending.size >= maxComputerCards) return;
+    // Without a place for a card there is nobody to ask: a refusal for this answer, never another try.
+    if (pending.size >= maxComputerCards) { turn.permits.set(app, 'no'); return; }
     const answer = await new Promise<Permit | undefined>(resolve => {
       const risk = computerRisk(app);
       const id = put(turn.owner, turn.conversation, { kind: 'app', app, name: redact(name, 100) || app, wants, ...(risk && { risk }),
@@ -142,13 +143,15 @@ export function computerAccess({ store, owner, own, enabled, redact, withScreen,
     return true;
   }
 
-  /** An answer of the chat begins. `waiting` hears that another task holds the screen; `used` that a program was let in. */
-  function begin(conversation: string, hooks: Pick<Turn, 'waiting' | 'used'>) {
+  /**
+   * An answer of the chat begins. `granted` are the programs of the approvals it was given to carry out. `waiting` hears that
+   * another task holds the screen; `used` that a program was let in.
+   */
+  function begin(conversation: string, granted: readonly string[], hooks: Pick<Turn, 'waiting' | 'used'>) {
     const who = owner();
     if (!who) return;
     const turn: Turn = { conversation, owner: who, asking: new Map(), over: new AbortController(), seen: new Set(), ...hooks,
-      permits: new Map([...opened.get(conversation) ?? []].map(app => [app, 'act'])) };
-    opened.delete(conversation);
+      permits: new Map(granted.map(app => [app, 'act'])) };
     turns.add(turn);
     return {
       ask: (call: ComputerAsk, over: AbortSignal) => ask(turn, call, over),
@@ -187,13 +190,9 @@ export function computerAccess({ store, owner, own, enabled, redact, withScreen,
     if (request.kind === 'app') item.settle?.(decision === 'approve' ? 'act' : decision === 'look' ? 'look' : 'no');
     else if (decision === 'reject') decided(conversation, 'Человек отклонил: «' + request.title + '». Не делай этого.', false);
     else {
-      if (request.app) {
-        if (opened.size >= maxOpened) opened.clear();
-        opened.set(conversation, new Set([...opened.get(conversation) ?? [], request.app]));
-      }
       const list = request.items.map(line => '- ' + line).join('\n');
       decided(conversation, 'Человек разрешил: «' + request.title + '». Сделай только то, что в перечне' +
-        (list.length > noteLimit ? ' карточки (' + request.items.length + '), и ничего сверх него.' : ':\n' + list), true);
+        (list.length > noteLimit ? ' карточки (' + request.items.length + '), и ничего сверх него.' : ':\n' + list), true, request.app);
     }
     return { result: 'applied' };
   }
@@ -210,7 +209,6 @@ export function computerAccess({ store, owner, own, enabled, redact, withScreen,
   function reset() {
     for (const turn of [...turns]) turn.over.abort();
     turns.clear();
-    opened.clear();
     for (const [id, item] of [...pending]) {
       try { store.decide(item.owner, item.card, 'expire'); } catch { /* Already spent. */ }
       take(id);

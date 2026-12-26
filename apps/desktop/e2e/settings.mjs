@@ -33,8 +33,14 @@ test('settings survive restart, appear immediately and are audited in a separate
     await page.getByRole('button', { name: 'Обновления', exact: true }).click();
     await page.getByText('Проверка работает в установленном приложении.').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Проверить обновления' }).isDisabled(), true);
-    await page.getByRole('switch', { name: 'Предлагать пробные сборки' }).uncheck();
+    // A build without a number of its own looks for releases until the person asks for more.
+    assert.equal((await page.evaluate(() => window.flow.updates.status())).channel, 'stable');
+    const early = page.getByRole('switch', { name: 'Предлагать пробные сборки' });
+    assert.equal(await early.isChecked(), false);
+    // The switch follows the saved value, so it turns once the core has answered.
+    await early.click();
     await page.getByText('Сохранено на этом устройстве').waitFor();
+    await page.getByRole('switch', { name: 'Предлагать пробные сборки', checked: true }).waitFor();
     await desktop.close();
     desktop = undefined;
 
@@ -45,7 +51,7 @@ test('settings survive restart, appear immediately and are audited in a separate
     assert.equal(await chosen(page.getByLabel('Срок до архивации')), '14');
     assert.equal(await chosen(page.getByLabel('Подробность журнала')), 'debug');
     const update = await page.evaluate(() => window.flow.updates.status());
-    assert.equal(update.channel, 'stable');
+    assert.equal(update.channel, 'pilot');
     assert.equal(update.configured, false);
     await assert.rejects(page.evaluate(() => window.flow.updates.check('https://example.org')), /INVALID_REQUEST/);
     const runtime = new Database(join(home, 'state/runtime.db'), { readonly: true });

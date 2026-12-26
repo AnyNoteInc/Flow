@@ -63,10 +63,10 @@ async function chat(options: Parameters<typeof server>[0] = {}, limits: { idleTi
   sessions.push(session);
   await session.initialize();
   const decide = vi.fn<NonNullable<ChatTurn['ask']>>(async () => true);
-  const progress = vi.fn();
-  const answer = session.sendPersonal('chat', 'hi', memory, () => {}, { desktop: profile, ask: decide, progress, ...turn });
+  const progress = vi.fn(), lost = vi.fn();
+  const answer = session.sendPersonal('chat', 'hi', memory, () => {}, { desktop: profile, ask: decide, progress, computerLost: lost, ...turn });
   answer.catch(() => {});
-  return { ...codex, session, answer, decide, progress, started: () => vi.waitFor(() => expect(codex.sent('turn/start')).toHaveLength(1)) };
+  return { ...codex, session, answer, decide, progress, lost, started: () => vi.waitFor(() => expect(codex.sent('turn/start')).toHaveLength(1)) };
 }
 
 it('opens a chat with the runtime under its own file profile, and questions go to the person only', async () => {
@@ -96,11 +96,12 @@ it.each([
   expect(sent('thread/unsubscribe')).toHaveLength(1);
 });
 
-it('answers without Computer Use when its runtime does not start', async () => {
-  const { answer, started, finish } = await chat({ servers: [{ ...runtime, runtimeStatus: 'failed', tools: {} }] });
+it('answers without Computer Use when its runtime does not start, and says so', async () => {
+  const { answer, started, finish, lost } = await chat({ servers: [{ ...runtime, runtimeStatus: 'failed', tools: {} }] });
   await started();
   finish('no tools');
   expect(await answer).toBe('no tools');
+  expect(lost).toHaveBeenCalledTimes(1);
 });
 
 it('passes a call in an app to the core with what the agent says it is for, and tells the runtime when the turn is over', async () => {

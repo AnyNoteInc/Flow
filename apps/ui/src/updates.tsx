@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Button } from '@flow/design-system'
-import type { FlowApi, SettingsValues, UpdateFailure, UpdatesStatus } from '@flow/shared'
+import { Button, Row, Rows, Switch } from '@flow/design-system'
+import { releaseName, type FlowApi, type SettingsValues, type SystemSettings, type UpdateFailure, type UpdatesStatus } from '@flow/shared'
 import { Download, ExternalLink, RefreshCw } from './icons'
 import { Markdown } from './markdown'
 import './updates.css'
@@ -13,9 +13,8 @@ const failures: Record<UpdateFailure, string> = {
   limit: 'GitHub просит подождать. Повторите проверку через час.',
   answer: 'GitHub ответил не так, как ожидалось. Откройте страницу версий.',
   damaged: 'Файл отличается от опубликованного, поэтому удалён. Скачайте его ещё раз.',
-  disk: 'Не удалось сохранить файл. Проверьте свободное место на диске.',
+  disk: 'Не удалось сохранить файл. Проверьте свободное место на диске и повторите.',
 }
-export const releaseName = ({ version, build }: { version: string; build: number | null }) => version + (build ? ' · сборка ' + build : '')
 
 /** What the core knows about new versions; it changes by itself while the application runs. */
 export function useUpdates() {
@@ -42,7 +41,9 @@ export function updateSummary(status: UpdatesStatus) {
   return status.latest.size ? 'Размер ' + Math.round(status.latest.size / 1_000_000) + '\u00a0МБ' : 'Для этого компьютера файла нет. Подробности на странице версии.'
 }
 
-export function UpdateSettings({ api, values, busy, save }: { api: Pick<FlowApi, 'updates'>; values: Values; busy: boolean; save: (patch: Values) => void }) {
+export function UpdateSettings({ api, values, busy, save, system }: {
+  api: Pick<FlowApi, 'updates'>; values: Values; busy: boolean; save: (patch: Values) => void; system?: SystemSettings
+}) {
   const status = useUpdates()
   const [failed, setFailed] = useState(false)
   const act = async (action: () => Promise<unknown>) => {
@@ -70,20 +71,14 @@ export function UpdateSettings({ api, values, busy, save }: { api: Pick<FlowApi,
       {failed && <p role="alert">Не удалось выполнить действие. Повторите попытку.</p>}
       {latest?.notes && <details><summary>Что в этой версии</summary><Markdown text={latest.notes} /></details>}
     </section>
-    <label className="preference-row">
-      <span>Проверять автоматически<small>При запуске и каждые 6 часов, на GitHub.</small></span>
-      <input className="flow-switch" type="checkbox" role="switch" checked={values.updateCheck !== false} disabled={busy}
-        onChange={event => save({ updateCheck: event.target.checked })} />
-    </label>
-    <label className="preference-row">
-      <span>Скачивать новую версию заранее<small>Установка начнётся только после вашего согласия.</small></span>
-      <input className="flow-switch" type="checkbox" role="switch" checked={values.updateDownload !== false} disabled={busy || values.updateCheck === false}
-        onChange={event => save({ updateDownload: event.target.checked })} />
-    </label>
-    <label className="preference-row">
-      <span>Предлагать пробные сборки<small>Они выходят раньше основных версий.</small></span>
-      <input className="flow-switch" type="checkbox" role="switch" checked={values.updateChannel !== 'stable'} disabled={busy}
-        onChange={event => save({ updateChannel: event.target.checked ? 'pilot' : 'stable' })} />
-    </label>
+    <Rows>
+      <Switch label="Проверять автоматически" hint="При запуске и каждые 6 часов, на GitHub." checked={values.updateCheck !== false} disabled={busy}
+        onChange={updateCheck => save({ updateCheck })} />
+      <Switch label="Скачивать новую версию заранее" hint="Установка начнётся только после вашего согласия." checked={values.updateDownload !== false}
+        disabled={busy || values.updateCheck === false} onChange={updateDownload => save({ updateDownload })} />
+      <Switch label="Предлагать пробные сборки" hint="Они выходят раньше основных версий." checked={(values.updateChannel ?? status?.channel) === 'pilot'} disabled={busy}
+        onChange={early => save({ updateChannel: early ? 'pilot' : 'stable' })} />
+      {system && <Row label="Компоненты" hint="Приходят вместе с приложением.">Codex {system.codex} · n8n {system.n8n} · Node.js {system.node}</Row>}
+    </Rows>
   </>
 }
