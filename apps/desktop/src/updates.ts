@@ -4,7 +4,7 @@ import { lstat, mkdir, open, readdir, rename, rm, statfs } from 'node:fs/promise
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeStream } from 'node:stream/web';
-import { githubReleases, updateNotes, type UpdateFailure, type UpdatesStatus } from '@flow/shared';
+import { githubReleases, releaseName, updateNotes, type UpdateFailure, type UpdatesStatus } from '@flow/shared';
 import type { Handlers } from './gateway';
 
 // S8-01: new versions come from the GitHub releases of this repository. The renderer chooses whether to
@@ -84,11 +84,13 @@ export function updateNetwork(session: Electron.Session, origin: Origin = github
   return (input, init) => session.fetch(input as string, { ...init, credentials: 'omit' });
 }
 
+/** Undefined for a file that cannot be read. */
 async function fingerprint(path: string) {
   const digest = createHash('sha256');
-  for await (const chunk of createReadStream(path)) digest.update(chunk);
+  try { for await (const chunk of createReadStream(path)) digest.update(chunk); } catch { return undefined; }
   return digest.digest('hex');
 }
+const disk = <T>(work: Promise<T>) => work.catch(() => { throw new UpdateError('disk'); });
 
 export interface UpdateOptions {
   version: string; build: string; platform?: string; arch?: string;
@@ -97,7 +99,8 @@ export interface UpdateOptions {
   origin?: Origin;
   /** ~/.flow/state/updates */
   folder: string;
-  settings: () => { channel: UpdatesStatus['channel']; check: boolean; download: boolean };
+  /** Without a chosen channel a pilot build looks for pilot builds and any other one for releases. */
+  settings: () => { channel?: UpdatesStatus['channel']; check: boolean; download: boolean };
   changed: (status: UpdatesStatus) => void;
   found: () => void;
   log: (event: 'update.found' | 'update.ready' | 'update.failed', message: string, data?: Record<string, string>) => void;
@@ -120,10 +123,10 @@ export function updateService(options: UpdateOptions) {
   let timers: NodeJS.Timeout[] = [];
   let closed = false;
 
+  const channelNow = () => options.settings().channel ?? (running[3] === released ? 'stable' : 'pilot');
   const status = (): UpdatesStatus => {
-    const { channel } = options.settings();
     return {
-      version: options.version, build: running[3] === released ? null : running[3], channel, configured: !!network, state,
+      version: options.version, build: running[3] === released ? null : running[3], channel: channelNow(), configured: !!network, state,
       ...(checkedAt && { checkedAt }), ...(failure && { failure }),
       ...(release && { latest: { version: release.version, build: release.build, published: release.published, notes: release.notes,
         ...(release.asset && { size: release.asset.size }) } }),
@@ -153,21 +156,21 @@ export function updateService(options: UpdateOptions) {
   }
 
   /** The installer of an earlier version, and one whose download broke off, only take space. */
-  async function tidy(keep?: string) {
+  async function tidy(keep: (name: string) => boolean = () => false) {
     const names = await readdir(folder).catch(() => []);
-    await Promise.all(names.filter(name => name !== keep).map(name => rm(file(name), { force: true, recursive: true })));
+    await disk(Promise.all(names.filter(name => !keep(name)).map(name => rm(file(name), { force: true, recursive: true }))));
   }
 
   function runCheck() {
     check ??= (async () => {
-      const { channel } = options.settings();
+      const channel = channelNow();
       if (state === 'idle') state = 'checking';
       failure = undefined;
       changed();
       try {
         const found = await ask(channel);
         // A release of the channel the person has just left does not count.
-        if (closed || channel !== options.settings().channel) return;
+        if (closed || channel !== channelNow()) return;
         checkedAt = new Date().toISOString();
         const next = found && newer(found.order, running) ? found : undefined;
         if (next?.tag !== release?.tag) {
@@ -177,7 +180,10 @@ export function updateService(options: UpdateOptions) {
           if (next?.asset && await lstat(file(next.asset.file)).then(entry => entry.isFile() && entry.size === next.asset!.size, () => false) &&
               await fingerprint(file(next.asset.file)) === next.asset.sha256) state = 'ready';
           else await tidy();
-        } else release = next;
+        } else {
+          release = next;
+          if (!next) await tidy();
+        }
         if (next && announced !== next.tag) {
           announced = next.tag;
           options.log('update.found', 'Найдена новая версия', { version: next.version, build: String(next.build ?? '') });
@@ -194,15 +200,15 @@ export function updateService(options: UpdateOptions) {
   }
 
   async function receive(target: NonNullable<Release['asset']>, abort: AbortController) {
-    await mkdir(folder, { recursive: true, mode: 0o700 });
-    if (!(await lstat(folder)).isDirectory()) throw new UpdateError('disk');
+    await disk(mkdir(folder, { recursive: true, mode: 0o700 }));
+    if (!(await disk(lstat(folder))).isDirectory()) throw new UpdateError('disk');
     await tidy();
-    const { bavail, bsize } = await statfs(folder);
+    const { bavail, bsize } = await disk(statfs(folder));
     if (bavail * bsize < target.size * 1.2) throw new UpdateError('disk');
     const response = await network!(target.url, { signal: abort.signal });
     if (!response.ok || !response.body) throw new UpdateError(response.status === 404 ? 'access' : 'offline');
     const partial = file(target.file + '.part');
-    const output = await open(partial, 'wx', 0o600);
+    const output = await disk(open(partial, 'wx', 0o600));
     let patience: NodeJS.Timeout | undefined;
     const waitForMore = () => { clearTimeout(patience); patience = setTimeout(() => abort.abort(new UpdateError('offline')), stalled); };
     try {
@@ -214,13 +220,13 @@ export function updateService(options: UpdateOptions) {
         received += chunk.length;
         if (received > target.size) throw new UpdateError('damaged');
         digest.update(chunk);
-        await output.writeFile(chunk).catch(() => { throw new UpdateError('disk'); });
+        await disk(output.writeFile(chunk));
         if (Date.now() - shown > 400) { shown = Date.now(); changed(); }
       }
       if (received !== target.size || digest.digest('hex') !== target.sha256) throw new UpdateError('damaged');
-      await output.sync();
+      await disk(output.sync());
     } finally { clearTimeout(patience); await output.close(); }
-    await rename(partial, file(target.file));
+    await disk(rename(partial, file(target.file)));
   }
 
   function download() {
@@ -271,7 +277,7 @@ export function updateService(options: UpdateOptions) {
       if (!entry?.isFile() || entry.nlink !== 1 || await fingerprint(path) !== target.asset.sha256) {
         state = 'idle';
         fail(new UpdateError('damaged'));
-        await tidy();
+        await tidy().catch(() => {});
         changed();
         throw new Error('Установщик повреждён.');
       }
@@ -285,9 +291,13 @@ export function updateService(options: UpdateOptions) {
   };
   return {
     handlers,
+    /** The new version in words, for the menu bar. */
+    available: () => release && releaseName(release),
     /** Looks soon after the start and then every few hours while the application runs. */
     start() {
       if (!network) return;
+      // The installer of the version that runs now has done its work, even if nothing asks GitHub any more.
+      void tidy(name => { const order = readTag(name.replace(/\.dmg$/, '')); return !!order && newer(order, running); }).catch(() => {});
       const again = setInterval(() => void automatic(), everyHours * 3_600_000);
       const first = setTimeout(() => void automatic(), firstCheck);
       timers = [again, first];

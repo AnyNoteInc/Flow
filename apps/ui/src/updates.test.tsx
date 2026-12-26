@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
-import type { FlowApi, UpdatesStatus } from '@flow/shared'
-import { releaseName, UpdateSettings, updateSummary } from './updates'
+import { releaseName, type FlowApi, type UpdatesStatus } from '@flow/shared'
+import { UpdateSettings, updateSummary } from './updates'
 
 const status = (over: Partial<UpdatesStatus>): UpdatesStatus => ({ version: '0.1.0', build: 3, channel: 'pilot', configured: true, state: 'idle', ...over })
 const latest = { version: '0.1.0', build: 4, published: '2026-12-26T09:00:00Z', notes: '', size: 566_282_511 }
@@ -21,5 +21,5 @@ it('says what is known about new versions in words', () => {
 it('shows the three switches with their saved state', () => {
   const html = renderToStaticMarkup(<UpdateSettings api={{ updates: {} } as FlowApi} values={{ updateCheck: true, updateDownload: false, updateChannel: 'stable' }} busy={false} save={() => {}} />)
   expect(html.match(/role="switch"[^>]*checked=""|checked=""[^>]*role="switch"/g)).toHaveLength(1)
-  expect(html).toContain('Проверять автоматически')
+  expect(html).toContain('aria-label="Проверять автоматически"')
 })
