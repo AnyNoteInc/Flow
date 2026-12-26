@@ -28,7 +28,8 @@ interface Options {
 
 export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish, online, generation, busy, renewed, fixtureOwner, thread, remember }: Options) {
   let changing = false;
-  const personal = () => !chat.route || chat.route.kind === 'personal';
+  // A session that holds pages, letters or answers of servers is never remembered (S8-07).
+  const personal = () => !chat.external && (!chat.route || chat.route.kind === 'personal');
   function resetChat(past?: PastChat) {
     chat.messages = past?.messages ?? [];
     chat.busy = false;

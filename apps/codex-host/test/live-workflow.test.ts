@@ -64,7 +64,7 @@ async function setup(answer: string, user?: (home: string) => string) {
   for (const suffix of ['', '-tmp']) await mkdir(join(home, 'workspace', 'worktrees', run + suffix), { recursive: true });
   await mkdir(codex, { recursive: true });
   const sent: { method: string; params?: Record<string, unknown> }[] = [];
-  const live = vi.fn<(sealed: boolean, memory: boolean) => Transport>(() => {
+  const live = vi.fn<(memory: boolean) => Transport>(() => {
     const inner = replayTransport(codex, 'test', { turns: [{ input: issueText, answer }] });
     return { start: (receive, closed) => inner.start(receive, closed), close: () => inner.close(),
       send(message) { sent.push(message as never); inner.send(message); } };
@@ -86,7 +86,7 @@ it('lets a live developer write only to the run worktree, with the shell and wit
   try {
     expect(await context.call({})).toMatchObject({ type: 'workflow', answer: { outcome: 'fix', model: 'gpt-test',
       report: 'Итог считается до скидки, добавлен тест.' } });
-    expect(context.live).toHaveBeenCalledWith(true, false);
+    expect(context.live).toHaveBeenCalledWith(false);
     const params = context.start();
     expect(params).toMatchObject({ ...mode('write'), cwd: join(home, 'workspace', 'worktrees', context.run), model: 'gpt-test' });
     expect(params.config).toMatchObject({ 'features.shell_tool': true, 'shell_environment_policy.set': expect.objectContaining({ PATH: process.env.PATH }), 'sandbox_workspace_write.network_access': false,
@@ -152,7 +152,7 @@ it('checks the interface with the browser tools of its lease in an empty folder,
   const input = 'Ошибка Sentry (данные) ' + JSON.stringify(task.issue) + '\n\nАдрес приложения (данные) ' + JSON.stringify(task.address);
   const sent: { method: string; params?: Record<string, unknown> }[] = [];
   // The same synthetic account in the chat and in the check's own app-server: the lease is bound to it.
-  const live = vi.fn<(sealed: boolean, memory: boolean, lease?: unknown) => Transport>(() => {
+  const live = vi.fn<(memory: boolean, lease?: unknown) => Transport>(() => {
     const inner = replayTransport(codex, 'test', { turns: [{ input, answer: '{"passed":true,"report":"Итог корзины показан, ошибки нет."}' }] }, undefined, { index: 0 });
     return { start: (receive, closed) => inner.start(receive, closed), close: () => inner.close(),
       send(message) { sent.push(message as never); inner.send(message); } };
@@ -174,14 +174,13 @@ it('checks the interface with the browser tools of its lease in an empty folder,
     expect(live).not.toHaveBeenCalled();
     await host.handle({ id: 'c1', method: 'interfaceCheck', task, tools: true, session });
     expect(post.mock.lastCall![0]).toMatchObject({ type: 'interfaceCheck', answer: { passed: true, report: 'Итог корзины показан, ошибки нет.' } });
-    // A sealed transport with the lease: no plugins, so no computer use.
-    expect(live).toHaveBeenCalledWith(true, false, expect.objectContaining({ threadId: task.threadId, session }));
+    // With its lease and without the runtime of Computer Use.
+    expect(live).toHaveBeenCalledExactlyOnceWith(false, expect.objectContaining({ threadId: task.threadId, session }));
     const params = sent.find(item => item.method === 'thread/start')!.params!;
     expect(params).toMatchObject({ sandbox: 'read-only', cwd: join(home, 'workspace', 'sealed', task.threadId), model: 'gpt-test',
       config: { 'features.computer_use': false, 'features.plugins': false, 'features.shell_tool': false, 'features.memories': false } });
     expect(String(params.developerInstructions)).toContain('browser_tabs');
     expect(params.config).not.toHaveProperty(['shell_environment_policy.set']);
-    expect(params.config).not.toHaveProperty(['computer_use.macos.bundle_ids']);
     expect(existsSync(join(home, 'workspace', 'sealed', task.threadId))).toBe(false);
   } finally { await host.close(); }
 });

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { codeEnvironment, codeFiles, codeProfile, threadSkills, questionProject, questionSlot, readCitation, trainingExcerpt } from '@flow/config';
+import { chatFiles, codeEnvironment, codeFiles, codeProfile, threadSkills, questionProject, questionSlot, readCitation, trainingExcerpt } from '@flow/config';
 import { instructionPresets, questionAnswer, sampleQuestion, watchVerdict } from '@flow/shared';
 import { playTools, type RecordedTurn } from './recorded-tools.js';
 import { createScreenReplay } from './screen.js';
@@ -10,31 +10,26 @@ import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { createRedactor } from '@flow/logging';
-import { CodexError, CodexSession, createTerminals, memoryLabel, replayTransport, type Account, type RecordedCalls, type Transport } from '@flow/codex-client';
+import { CodexError, CodexSession, createTerminals, memoryLabel, replayTransport, type Account, type ChatTurn, type RecordedCalls, type Transport } from '@flow/codex-client';
 import { plainText, requestedModel, withoutCode, type ContextUsage, type ProcessMemoryAccount, type WatchCheck, type ThreadScope } from '@flow/shared';
-import { interfaceCheckAnswer, type InterfaceCheckTask, type ComputerMailTask } from '@flow/shared';
-import { reviewPayload, hostMessage, hostRequest, smokePrompt, workflowAnswer, graphAgentAnswer, type GraphAgentTask, type ToolLease, type WorkflowTestTarget, type ComputerPluginName, type HostMessage, type HostRequest, type WorkflowTask } from '@flow/shared';
+import { interfaceCheckAnswer, type ChatStep, type ComputerAsk, type DesktopBundle, type InterfaceCheckTask, type ComputerMailTask } from '@flow/shared';
+import { reviewPayload, hostMessage, hostRequest, smokePrompt, workflowAnswer, graphAgentAnswer, type GraphAgentTask, type ToolLease, type WorkflowTestTarget, type HostMessage, type HostRequest, type WorkflowTask } from '@flow/shared';
 
 export interface HostOptions {
   cwd: string;
   home: string;
   version: string;
-  transport: (disablePlugins: boolean, tools?: RecordedCalls) => Transport;
-  disablePlugins?: () => boolean;
-  verifyPrepared?: (name: ComputerPluginName) => boolean;
+  transport: (tools?: RecordedCalls) => Transport;
   smoke?: boolean;
   workflowFixture?: unknown;
-  // Outside replay: a real app-server for one process thread. `sealed` threads
-  // run without plugins, so computer use cannot take a screenshot. `runs`
-  // selects the process CODEX_HOME with its own memory (S6-14). With a lease the
-  // process gets the gateway tools the core allowed this thread (S6-17.3e4).
-  live?: (sealed: boolean, runs: boolean, lease?: ToolLease) => Transport;
+  // Outside replay: a real app-server for one thread. `runs` selects the process CODEX_HOME with its own memory
+  // (S6-14). With a lease it gets the gateway tools the core allowed this thread (S6-17.3e4). Only with `computer`,
+  // an application the core has verified, does it start the runtime of Computer Use (S8-08).
+  live?: (runs: boolean, lease?: ToolLease, computer?: DesktopBundle) => Transport;
   // The process CODEX_HOME for its sign-in and memory reset; live mode only.
   runs?: () => Transport;
   questionFixture?: unknown;
   watchFixture?: unknown;
-  verifyComputer?: () => boolean;
-  prepareComputer?: () => Promise<ComputerPluginName>;
   post: (message: HostMessage) => void;
   restartDelay?: number;
   /** S7-06: a separate app-server for the person's terminals, without a thread or the gateway token. */
@@ -42,8 +37,6 @@ export interface HostOptions {
   /** The person's real home folder, whose entries a code thread's rules close: this process runs with HOME set to
    * the Codex profile folder, so its own home folder is not the person's. */
   user?: string;
-  /** S7-13: the bundle ids of the running build, denied to computer use. */
-  ownApps?: readonly string[];
 }
 
 // S6-17.5: a live triage of one message. The answer has fixed fields; the core still checks them.
@@ -78,8 +71,6 @@ export function createHost(options: HostOptions) {
   let closing = false;
   let retry: NodeJS.Timeout | undefined;
   let failures = 0;
-  let restricted = false;
-  let changingPlugin = false;
   let changingAuth: Promise<void> | undefined;
   const send = (message: HostMessage) => options.post(hostMessage.parse(message));
   const terminals = options.terminal && createTerminals(options.terminal, {
@@ -150,7 +141,37 @@ export function createHost(options: HostOptions) {
     return { check, revision };
   }
 
-  function connect(prepared?: ComputerPluginName): Promise<CodexSession> {
+  // S8-08: Computer Use asks before each call in an app. The core decides; the nonce ties its one answer to the question.
+  const asks = new Map<string, { id: string; settle: (allowed: boolean) => void }>();
+  function askComputer(id: string, ask: ComputerAsk, over: AbortSignal) {
+    if (closing || over.aborted) return Promise.resolve(false);
+    const nonce = randomUUID();
+    return new Promise<boolean>(resolve => {
+      const settle = (allowed: boolean) => {
+        if (!asks.delete(nonce)) return;
+        over.removeEventListener('abort', withdraw);
+        resolve(allowed);
+      };
+      const withdraw = () => { settle(false); send({ type: 'askOver', id, nonce }); };
+      asks.set(nonce, { id, settle });
+      over.addEventListener('abort', withdraw, { once: true });
+      try { send({ type: 'askComputer', id, nonce, ask }); } catch { settle(false); }
+    });
+  }
+  // S8-07: what the agent writes and does now, at most five times a second.
+  function progressOf(id: string) {
+    let next: { text?: string; step?: ChatStep | null } = {};
+    let timer: NodeJS.Timeout | undefined;
+    return {
+      push(change: typeof next) {
+        next = { ...next, ...change };
+        timer ??= setTimeout(() => { timer = undefined; const now = next; next = {}; send({ type: 'progress', id, ...now }); }, 200);
+      },
+      end() { clearTimeout(timer); timer = undefined; next = {}; },
+    };
+  }
+
+  function connect(): Promise<CodexSession> {
     if (closing) throw new CodexError('offline');
     if (connection) return connection;
     clearTimeout(retry);
@@ -163,12 +184,10 @@ export function createHost(options: HostOptions) {
 
     async function open() {
       if (closing || connection !== pending) throw new CodexError('offline');
-      if (prepared && !options.verifyPrepared?.(prepared)) throw new CodexError('unauthorized');
-      restricted = !!options.smoke || (!prepared && !!options.disablePlugins?.());
-      const transport = options.workflowFixture ? options.transport(restricted, tools) : options.transport(restricted);
+      const transport = options.workflowFixture ? options.transport(tools) : options.transport();
       const session = new CodexSession(transport, {
         turnTimeout: options.workflowFixture ? 190_000 : undefined,
-        smoke: options.smoke, cwd: options.cwd, home: options.home, version: options.version, ownApps: options.ownApps,
+        smoke: options.smoke, cwd: options.cwd, home: options.home, version: options.version,
         onAccountChanging(previous) {
           if (closing || connection !== pending || !options.live) return;
           for (const [thread, lease] of grants) if (lease.session === previous) grants.delete(thread);
@@ -210,48 +229,17 @@ export function createHost(options: HostOptions) {
     }
   }
 
-  async function changePlugin(method: 'computerInstall' | 'computerReload') {
-    if (!options.prepareComputer || !options.verifyComputer || !options.verifyPrepared || options.smoke) throw new CodexError('unauthorized');
-    if (changingPlugin) throw new CodexError('busy');
-    changingPlugin = true;
-    let replacement: Promise<CodexSession> | undefined;
+  // S8-08: does the runtime of Computer Use start under Flow's limits. An app-server of its own, no turn, no app.
+  async function computerStatus(computer: DesktopBundle) {
+    if (!options.live || options.workflowFixture || options.smoke || closing) throw new CodexError('unauthorized');
+    const client = new CodexSession(options.live(false, undefined, computer), { cwd: options.cwd, home: options.home, version: options.version });
+    const name = 'computer-status-' + randomUUID();
+    workflows.set(name, client);
     try {
-      const previous = connect();
-      let client = await previous;
-      let prepared: ComputerPluginName | undefined;
-      if (restricted) {
-        if (method !== 'computerInstall') throw new CodexError('unauthorized');
-        const owner = await client.authorizePluginChange();
-        if (!owner) throw new CodexError('unauthorized');
-        prepared = await options.prepareComputer();
-        if (closing || connection !== previous || owner !== await client.authorizePluginChange()) {
-          throw new CodexError('unauthorized');
-        }
-        connection = undefined;
-        await client.close();
-        // The disabled CLI switches cannot be changed by reloading MCP.
-        // Recheck the signed catalog and cache immediately before the new spawn.
-        replacement = connect(prepared);
-        client = await replacement;
-        if (owner !== await client.authorizePluginChange()) throw new CodexError('unauthorized');
-        const account = await client.account();
-        if (account.reset || connection !== replacement) throw new CodexError('unauthorized');
-        send({ type: 'restarted' });
-        send({ type: 'account', ...visible(account), session: client.accountRevision });
-      }
-      const name = prepared;
-      return await client.computerUse({
-        action: method === 'computerReload' ? 'reload' : 'install',
-        prepare: name ? async () => name : options.prepareComputer,
-        verifyPrepared: options.verifyPrepared, verify: options.verifyComputer,
-      });
-    } catch (error) {
-      if (replacement && replacement === connection) {
-        connection = undefined;
-        await replacement.then(client => client.close()).catch(() => {});
-      }
-      throw error;
-    } finally { changingPlugin = false; }
+      await client.initialize();
+      await client.computerReady(chatFiles(computer, options.cwd));
+      return true;
+    } catch { return false; } finally { workflows.delete(name); await client.close(); }
   }
 
   function workingDirectory(run: string, location: WorkflowTask['workspace'] = 'workspace', suffix: '' | '-tmp' = '') {
@@ -387,8 +375,7 @@ export function createHost(options: HostOptions) {
       'Ревьюер. Независимо проверь изменения: устраняют ли они причину ошибки и проверяет ли её тест. Файлы не меняй. ' +
       'Ответь только JSON: {"outcome":"accept" или "return","report":"вывод или замечания, до 500 символов"}.';
     // A developer reads, edits and tests a real repository: far longer than a recorded turn.
-    // Without plugins: code work needs none of them, and computer use must not reach the person's screen from here.
-    const client = new CodexSession(options.live(true, false), { cwd, home: options.home, version: options.version,
+    const client = new CodexSession(options.live(false), { cwd, home: options.home, version: options.version,
       turnTimeout: developer ? 900_000 : 300_000 });
     workflows.set(task.threadId, client);
     try {
@@ -414,8 +401,8 @@ export function createHost(options: HostOptions) {
   }
 
   // S6-17.3d3, S7-13: the live interface check. Codex works with the gateway's browser tools in the run's tab of the
-  // built-in browser, which has a profile of its own and reaches only the application's address. The thread has no
-  // plugins, so no computer use, no shell, no code and no repository: just an empty folder of its own.
+  // built-in browser, which has a profile of its own and reaches only the application's address. The thread has
+  // no computer use, no shell, no code and no repository: just an empty folder of its own.
   async function interfaceCheck(id: string, task: InterfaceCheckTask, bind: (thread: string) => Promise<ToolLease>) {
     if (!options.live || options.workflowFixture || closing || options.smoke || workflows.has(task.threadId)) throw new CodexError('unauthorized');
     const lease = await bind(task.threadId);
@@ -425,7 +412,7 @@ export function createHost(options: HostOptions) {
     let revision: string | undefined;
     try {
       // The lease of the gateway lives a little over five minutes: the turn ends before it does.
-      client = new CodexSession(options.live(true, false, lease), { cwd, home: options.home, version: options.version, turnTimeout: 280_000,
+      client = new CodexSession(options.live(false, lease), { cwd, home: options.home, version: options.version, turnTimeout: 280_000,
         onAccountChanging: () => revokeChild(client), onAccount(status) {
           if (status.reset || (revision && revision !== client.accountRevision)) void client.close();
         } });
@@ -483,19 +470,19 @@ export function createHost(options: HostOptions) {
   }
 
   // S6-18. The first app-server receives one fixed Apple Mail state request and no model turn.
-  // Shut it down before asking a separate, plugin-free session to summarize sanitized previews.
-  async function computerMail(id: string, task: ComputerMailTask, session: string) {
+  // Shut it down before asking a separate session without Computer Use to summarize sanitized previews.
+  async function computerMail(id: string, task: ComputerMailTask, session: string, computer?: DesktopBundle) {
     const main = connection;
     const live = options.live;
-    if (!main || !live || options.workflowFixture || closing || options.smoke || changingAuth || changingPlugin ||
-        mailReader || workflows.has(task.threadId) || (!task.exchange && (restricted || !options.verifyComputer?.())))
+    if (!main || !live || options.workflowFixture || closing || options.smoke || changingAuth ||
+        mailReader || workflows.has(task.threadId) || !!task.exchange === !!computer)
       throw new CodexError('unauthorized');
     const cwd = sealedFolder(task.threadId);
     let revision: string | undefined;
-    const open = (sealed: boolean) => {
+    const open = (desktop?: DesktopBundle) => {
       revision = undefined;
-      const client = new CodexSession(live(sealed, false), {
-        cwd, home: options.home, version: options.version, turnTimeout: 300_000, ownApps: options.ownApps,
+      const client = new CodexSession(live(false, undefined, desktop), {
+        cwd, home: options.home, version: options.version, turnTimeout: 300_000,
         onAccount: status => {
           if (status.reset || (revision && revision !== client.accountRevision)) void client.close();
         },
@@ -508,7 +495,7 @@ export function createHost(options: HostOptions) {
     try {
       // Exchange previews came through the private core port. Never open a UI
       // session or expose a mail or calendar tool to the model for this path.
-      active = open(!!task.exchange);
+      active = open(computer);
       const chat = await main;
       // app-server announces its initial account after "initialized", even
       // between the first account/read request and its response. No mail or
@@ -530,17 +517,18 @@ export function createHost(options: HostOptions) {
       }
       await initialize(active);
       let items = task.exchange;
-      if (!items) {
-        const view = await active.appleMailView(async () => { await guard(); });
+      if (computer) {
+        const view = await active.appleMailView(chatFiles(computer, cwd), async () => { await guard(); });
         await guard();
         await active.close();
         if (closing || workflows.get(task.threadId) !== active || main !== connection || session !== chat.accountRevision)
           throw new CodexError('interrupted');
         items = mailPreviews(task, view.text);
         if (!items.length) return { threadId: view.threadId, complete: false, items: [] };
-        active = open(true);
+        active = open();
         await initialize(active);
       }
+      if (!items) throw new CodexError('unauthorized');
       const summary = mailSummary(items, task.model);
       const { threadId, answer } = await active.workflow(task.threadId, cwd, JSON.stringify(summary.rows),
         { ...summary.profile, instructionRoot: options.home }, async thread => {
@@ -565,7 +553,7 @@ export function createHost(options: HostOptions) {
     if (workflows.has(thread)) throw new CodexError('busy');
     const cwd = sealedFolder(thread);
     try {
-      const client = new CodexSession(options.live!(true, false), { cwd, home: options.home, version: options.version, turnTimeout: 90_000 });
+      const client = new CodexSession(options.live!(false), { cwd, home: options.home, version: options.version, turnTimeout: 90_000 });
       workflows.set(thread, client);
       try {
         await client.initialize();
@@ -636,9 +624,9 @@ export function createHost(options: HostOptions) {
     const task = sealed ? sealedContext(original) : original;
     const triage = !fixture && task.output === 'triage';
     const { version } = options;
-    // Live threads use the app's own CODEX_HOME, always without plugins: their tools come through the gateway,
-    // and no process step has computer use (only the Apple Mail view does). Role skills from a bound
-    // profile tree stay with recorded threads until that tree signs in.
+    // Live threads use the app's own CODEX_HOME: their tools come through the gateway, and no process step has
+    // computer use (only the Apple Mail view does). Role skills from a bound profile tree stay with recorded
+    // threads until that tree signs in.
     const profile = threadProfile(task);
     // Memory only for a live run of a process with memory on, in the process
     // CODEX_HOME, and only while it belongs to the chat's account.
@@ -652,7 +640,7 @@ export function createHost(options: HostOptions) {
     let client: CodexSession;
     let revision: string | undefined;
     try {
-      client = new CodexSession(fixture ? replayTransport(home, version, fixture, tools) : options.live!(true, memory, lease), { cwd, home, version,
+      client = new CodexSession(fixture ? replayTransport(home, version, fixture, tools) : options.live!(memory, lease), { cwd, home, version,
         ...(!fixture && { turnTimeout: 280_000, onAccountChanging: () => revokeChild(client), onAccount(status) {
           if (status.reset || (revision && revision !== client.accountRevision)) void client.close();
         } }) });
@@ -691,10 +679,10 @@ export function createHost(options: HostOptions) {
     }
   }
 
-  // S6-17.3e4: a live chat that builds processes or sets observations. The app-server reads its lease
-  // from the environment when it starts, so each conversation has a process of its own. The key stays
-  // the same for the conversation, and the core opens it only for the time of a turn.
-  interface ToolChat { client: CodexSession; session: string; key: string; revision?: string; personal: boolean; assistant: boolean; busy: boolean; stopped: boolean; used: number }
+  // S6-17.3e4, S8-07: a live chat with tools. The app-server reads its lease from the environment and its servers from
+  // the command line when it starts, so each conversation has a process of its own. The key stays the same for the
+  // conversation while its catalog does, and the core opens it only for the time of a turn.
+  interface ToolChat { client: CodexSession; session: string; key: string; revision?: string; personal: boolean; computer?: DesktopBundle; busy: boolean; stopped: boolean; used: number }
   const toolChats = new Map<string, ToolChat>();
   const leaseThreads = new Map<string, string>();
   function dropToolChat(local: string) {
@@ -728,32 +716,40 @@ export function createHost(options: HostOptions) {
       instructions: 'Это сессия в ветке ' + JSON.stringify(code.name) + ' репозитория человека. Текущая папка — рабочая копия этой ветки. ' +
         'Читай и меняй файлы только в ней, запускай тесты. Сети нет. Не делай коммит, не меняй историю Git и не отправляй ветку: это делает человек.' };
   }
-  function past(id: string, request: Extract<HostRequest, { method: 'send' }>) {
+  function past(id: string, request: Extract<HostRequest, { method: 'send' }>, progress?: ReturnType<typeof progressOf>): ChatTurn {
+    const { computer } = request;
     return { resume: request.resume, history: request.history, choice: request.choice, code: branchCode(request.code),
-      opened: (thread: string) => send({ type: 'thread', id, thread }), usage: (context: ContextUsage) => send({ type: 'usage', id, context }) };
+      opened: (thread: string) => send({ type: 'thread', id, thread }), usage: (context: ContextUsage) => send({ type: 'usage', id, context }),
+      ...(progress && { progress: progress.push }),
+      ...(computer && { desktop: chatFiles(computer, options.cwd), ask: (ask: ComputerAsk, over: AbortSignal) => askComputer(id, ask, over) }) };
   }
-  async function toolTurn(id: string, request: Extract<HostRequest, { method: 'send' }>) {
+  async function toolTurn(id: string, request: Extract<HostRequest, { method: 'send' }>, progress: ReturnType<typeof progressOf>) {
     const local = request.threadId;
     if (!options.live || !request.purpose || toolChats.get(local)?.busy) throw new CodexError(toolChats.has(local) ? 'busy' : 'unauthorized');
     const personal = request.purpose === 'personal';
-    if (personal && (!request.memory?.disableOnExternalContext || request.focus || request.facts)) throw new CodexError('unauthorized');
+    // The helper of one process has neither the computer nor a memory.
+    if (personal ? !request.memory?.disableOnExternalContext || request.focus : request.computer) throw new CodexError('unauthorized');
     const thread = leaseThreads.get(local) ?? randomUUID();
     if (leaseThreads.size >= 100 && !leaseThreads.has(local)) leaseThreads.delete(leaseThreads.keys().next().value!);
     leaseThreads.set(local, thread);
     const grant = await assign(id, request.session, thread);
     let chat = toolChats.get(local);
     try {
-      if (chat && (chat.key !== grant.grantToken || chat.session !== request.session || chat.personal !== personal)) {
+      // Another key means other rights or servers, and the runtime of Computer Use starts with the process:
+      // a new process takes the same Codex thread on.
+      if (chat && (chat.key !== grant.grantToken || chat.session !== request.session || chat.personal !== personal || chat.computer !== request.computer)) {
         await dropToolChat(local);
         chat = undefined;
       }
       if (!chat) {
-        // Idle conversations keep a process each. The oldest one gives way and starts afresh later.
+        // Idle conversations keep a process each. The oldest one gives way: its next message takes the thread on.
         const idle = [...toolChats].filter(([, item]) => !item.busy).sort((a, b) => a[1].used - b[1].used);
         if (toolChats.size >= 4 && idle[0]) await dropToolChat(idle[0][0]);
-        const opened: ToolChat = { session: request.session, key: grant.grantToken, personal, assistant: request.purpose === 'assistant', busy: true, stopped: false, used: 0,
-          client: new CodexSession(options.live(true, false, grant), { cwd: options.cwd, home: options.home, version: options.version,
-            turnTimeout: 280_000, instructions: chatInstructions(request.purpose, request.facts),
+        const opened: ToolChat = { session: request.session, key: grant.grantToken, personal, computer: request.computer, busy: true, stopped: false, used: 0,
+          client: new CodexSession(options.live(false, grant, request.computer), { cwd: options.cwd, home: options.home, version: options.version,
+            // Work in someone's mailbox takes long: a turn ends when nothing happens, not after a fixed time.
+            ...(personal ? { turnTimeout: 3_600_000, idleTimeout: 600_000 } : { turnTimeout: 280_000 }),
+            instructions: chatInstructions(request.purpose, { facts: request.facts, computer: !!request.computer }),
             onAccountChanging: () => revokeChild(opened.client),
             onAccount(status) {
               if (toolChats.get(local) === opened && (status.reset || (opened.revision && opened.revision !== opened.client.accountRevision)))
@@ -770,11 +766,8 @@ export function createHost(options: HostOptions) {
       chat.revision = verified.revision;
       chat.used = Date.now();
       const target = request.focus ?? grant.accepted;
-      const turn = past(id, request);
-      // A new process may bring a wider catalog, and resuming with memory on could undo the exclusion of a thread
-      // that read external data. So a personal chat with tools starts an empty thread instead of the earlier one.
-      const answer = personal && request.memory ? await chat.client.sendPersonal(local, request.text, request.memory, verified.check,
-        { ...turn, resume: undefined, history: undefined }) :
+      const turn = past(id, request, progress);
+      const answer = personal && request.memory ? await chat.client.sendPersonal(local, request.text, request.memory, verified.check, turn) :
         await chat.client.send(local, (target ? 'Текущий процесс (данные) ' + JSON.stringify(target) + '\n\n' : '') + request.text,
           undefined, undefined, async () => verified.check(), turn);
       verified.check();
@@ -798,6 +791,7 @@ export function createHost(options: HostOptions) {
     await terminals?.shutdown();
     await dropToolChats();
     for (const complete of bindings.values()) complete();
+    for (const ask of asks.values()) ask.settle(false);
     grants.clear();
     targets.clear();
     turns.clear();
@@ -819,6 +813,11 @@ export function createHost(options: HostOptions) {
     try {
       if (request.method === 'mailChecked') {
         mailCheck?.(request);
+        return;
+      }
+      if (request.method === 'computerDecided') {
+        const waiting = asks.get(request.nonce);
+        if (waiting?.id === id) waiting.settle(request.allowed);
         return;
       }
       if (request.method === 'grantTools') {
@@ -878,7 +877,8 @@ export function createHost(options: HostOptions) {
           if (grant && grants.get(grant.threadId) === grant) grants.delete(grant.threadId);
         }
       }
-      if (request.method === 'computerMail') return send({ id, type: 'computerMail', answer: await computerMail(id, request.task, request.session) });
+      if (request.method === 'computerMail') return send({ id, type: 'computerMail', answer: await computerMail(id, request.task, request.session, request.computer) });
+      if (request.method === 'computerStatus') return send({ id, type: 'computer', ready: await computerStatus(request.computer) });
       if (request.method === 'workflow') {
         const answer = await workflow(request.task);
         return send({ id, type: 'workflow', answer });
@@ -913,11 +913,6 @@ export function createHost(options: HostOptions) {
         if (request.method !== 'status') throw new CodexError('busy');
         await changingAuth;
       }
-      if (request.method === 'computerInstall' || request.method === 'computerReload') {
-        if (mailReader) throw new CodexError('busy');
-        return send({ id, type: 'computer', plugin: await changePlugin(request.method) });
-      }
-      if (changingPlugin) throw new CodexError('busy');
       // The caller may time out while the server is still starting. Hold
       // the mutation lock until the underlying account RPC actually ends.
       if (request.method === 'login' || request.method === 'logout') {
@@ -926,12 +921,6 @@ export function createHost(options: HostOptions) {
       }
       const client = await connect();
       switch (request.method) {
-        case 'computerStatus':
-          if (options.smoke) throw new CodexError('unauthorized');
-          if (!options.verifyComputer?.()) return send({ id, type: 'computer', plugin: {
-            installed: false, enabled: false, blocked: false, mcpReady: false,
-          } });
-          return send({ id, type: 'computer', plugin: await client.computerUse() });
         case 'login': {
           if (request.auth === 'apiKey' && (options.smoke || !request.apiKey)) throw new CodexError('unauthorized');
           const url = await client.login(request.auth === 'apiKey' ? request.apiKey : undefined);
@@ -991,10 +980,16 @@ export function createHost(options: HostOptions) {
             throw new CodexError('unauthorized');
           }
           if (request.code && (request.tools || request.purpose || request.focus || request.facts || options.smoke)) throw new CodexError('unauthorized');
-          if (request.tools && options.live && !options.workflowFixture) {
-            const text = await toolTurn(id, request);
-            if (request.session !== client.accountRevision) throw new CodexError('unauthorized');
-            return send({ id, type: 'answer', text });
+          const live = request.tools && options.live && !options.workflowFixture;
+          // Computer Use works only in the person's own chat with tools, never in a branch, a process or a recording.
+          if (request.computer && (!live || request.purpose !== 'personal')) throw new CodexError('unauthorized');
+          const progress = progressOf(id);
+          if (live) {
+            try {
+              const text = await toolTurn(id, request, progress);
+              if (request.session !== client.accountRevision) throw new CodexError('unauthorized');
+              return send({ id, type: 'answer', text });
+            } finally { progress.end(); }
           }
           let grant: ToolLease | undefined;
           const turn: RecordedTurn = { links: [] };
@@ -1004,7 +999,7 @@ export function createHost(options: HostOptions) {
               turn.target = request.focus ?? grant.accepted ?? targets.get(thread);
               turns.set(thread, turn);
             } : undefined;
-            const text = await client.send(request.threadId, request.text, request.memory, undefined, bind, past(id, request));
+            const text = await client.send(request.threadId, request.text, request.memory, undefined, bind, past(id, request, progress));
             if (request.session !== client.accountRevision) throw new CodexError('unauthorized');
             const message = turn.observation ? 'Запрос на изменение наблюдения ждёт вашего решения во «Входящих».' : turn.started ? 'Передал запрос в очередь. Состояние доступно в прогоне.' : turn.proposal ? 'Отправил предложение правки во «Входящие». Проверить граф можно после вашего решения.' : text;
             return send({ id, type: 'answer', text: message, ...(turn.links.length && { links: turn.links }) });
@@ -1013,6 +1008,7 @@ export function createHost(options: HostOptions) {
               return send({ id, type: 'fault', code: error instanceof CodexError ? error.code : 'failed', links: turn.links });
             throw error;
           } finally {
+            progress.end();
             if (grant && grants.get(grant.threadId) === grant) {
               if (turn.target && !request.focus && request.session === client.accountRevision) {
                 if (targets.size > 100) targets.clear();
@@ -1038,7 +1034,7 @@ export function createHost(options: HostOptions) {
           return send({ type: 'personalNotes', id, lines: client.recordedNotes(request.session) });
         case 'memoryReset':
           // The person's chat starts over after a reset, whatever tools it had. The helpers of processes go on.
-          for (const [local, chat] of toolChats) if (!chat.assistant) {
+          for (const [local, chat] of toolChats) if (chat.personal) {
             leaseThreads.delete(local);
             await dropToolChat(local);
           }

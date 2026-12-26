@@ -21,10 +21,7 @@ const node = graph.nodes[0]!;
 const due = Date.parse('2026-12-20T06:00:00Z');
 const now = Date.parse('2026-12-21T07:15:39Z');
 const letter = { date: '2026-12-20 13:15', sender: 'Вера Летова', subject: 'Сверка PAY-123', summary: 'До пятницы проверить расчёты.' };
-const ready: ComputerUseStatus = {
-  platform: 'darwin', platformSupported: true, pluginInstalled: true, pluginEnabled: true, mcpReady: true,
-  screenRecording: true, accessibility: true, canInstall: false, simulated: false, reason: 'ready',
-};
+const ready: ComputerUseStatus = { simulated: false, reason: 'ready', version: '26.1' };
 let home: string;
 let db: Storage;
 beforeEach(async () => {
@@ -135,10 +132,10 @@ it('retains the overdue slot until the approving ChatGPT session is ready', asyn
 
 it('waits for Computer Use without consuming a deadline and delivers the original event once', async () => {
   const { clock, enqueue, status, read } = scheduledFixture();
-  status.mockResolvedValueOnce({ ...ready, reason: 'serverDisabled', mcpReady: false })
+  status.mockResolvedValueOnce({ ...ready, reason: 'app' })
     .mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValueOnce({ ...ready, reason: 'server', mcpReady: false })
-    .mockResolvedValueOnce({ ...ready, reason: 'permissions', accessibility: false });
+    .mockResolvedValueOnce({ ...ready, reason: 'failed' })
+    .mockResolvedValueOnce({ ...ready, reason: 'off' });
   try {
     clock.connect();
     for (let i = 1; i <= 4; i++) {
@@ -229,16 +226,13 @@ it('discards the returned summary if access was withdrawn while reading', async 
 });
 
 it.each<Partial<ComputerUseStatus>>([
-  { reason: 'server', mcpReady: false }, { reason: 'serverDisabled', mcpReady: false }, { reason: 'permissions', accessibility: false },
-  { simulated: true }, { platform: 'win32' },
+  { reason: 'app' }, { reason: 'failed' }, { reason: 'off' }, { reason: 'unsupported' }, { simulated: true },
 ])('does not request a mailbox when Computer Use is unavailable or simulated (%j)', async state => {
   const { activate, mail, run, read, status, warn, signal } = fixture();
   activate();
   status.mockResolvedValueOnce({ ...ready, ...state });
   await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Mail unavailable');
-  expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('Computer Use'));
-  if (state.reason === 'server') expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('сервер MCP'));
-  if (state.reason === 'serverDisabled') expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('выключен'));
+  expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining(state.reason === 'off' ? 'Права и безопасность' : 'Расширения → Codex'));
   expect(read).not.toHaveBeenCalled();
 });
 
@@ -360,7 +354,7 @@ it('does not silently switch a published Apple Mail workflow to Exchange', async
   const c = connector();
   const { activate, mail, run, status, signal } = fixture(true, c, dailyMailGraph());
   activate();
-  status.mockResolvedValue({ ...ready, reason: 'serverDisabled', mcpReady: false });
+  status.mockResolvedValue({ ...ready, reason: 'app' });
   expect(await mail.scheduleReady()).toBe(false);
   await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Mail unavailable');
   expect(c.search).not.toHaveBeenCalled();

@@ -13,6 +13,10 @@ export function noteReceipt(turn: ToolTurn, name: string, args: Record<string, u
     }
     return result.waiting === 'signin';
   }
+  if (name === 'confirm_action') {
+    if (result.cardId) turn.links.push(workflowChatLink.parse({ kind: 'decision', cardId: result.cardId }));
+    return !!result.cardId;
+  }
   if (result.cardId && name.startsWith('watch_')) {
     turn.links.push(workflowChatLink.parse({ kind: 'decision', cardId: result.cardId }));
     turn.observation = true;

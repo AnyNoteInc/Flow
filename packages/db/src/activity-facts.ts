@@ -104,7 +104,8 @@ export function projectActivity(db: Database.Database, mode: ExecutionMode, curs
     if (row.type==='comm' || !['approve','reject','return','edit'].includes(row.kind)) continue;
     const context = row.run ? scope(row.run) : row.workflow ? { workflowId: row.workflow } : {};
     // Account-scoped cards are visible only through their owner's Inbox.
-    const privateItem = row.type?.startsWith('watch') || row.type?.startsWith('memory') || row.type === 'mail' || row.type === 'tool';
+    const privateItem = row.type?.startsWith('watch') || row.type?.startsWith('memory') || row.type === 'mail' || row.type === 'tool' ||
+      row.type === 'browser' || row.type === 'computerAsk';
     emit(row.id, { ...context, actor: 'me', at: row.at, kind: row.kind as ActionKind, channel: 'inbox',
       ...(!privateItem && { itemId: row.itemId }) });
     if (!row.run && row.kind !== 'edit' && row.created <= row.at) emit(row.id, {

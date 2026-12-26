@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import workflowFixture from './fixtures/workflow.json' with { type: 'json' };
 import { expect, it, vi } from 'vitest';
 import { replayTransport } from '@flow/codex-client';
-import { assertOwnedCatalog } from '../src/catalog.js';
 import { createHost } from '../src/host.js';
 import fixture from './fixtures/chat.json' with { type: 'json' };
 
@@ -109,74 +108,6 @@ it.each(['workspace', 'workspace-alt'])('accepts only a synthetic %s and never f
   }
 });
 
-it.each(['verified', 'tampered', 'changed user', 'changed workspace', 'unknown user'])(
-  'checks the signed catalog and identity when restarting a restricted server (%s)', async condition => {
-  const home = process.cwd();
-  const post = vi.fn();
-  const trace: string[] = [];
-  const exits: Array<() => void> = [];
-  let trusted = false;
-  const transport = vi.fn((restricted: boolean) => {
-    const client = replayTransport(home, 'test', fixture);
-    const mode = restricted ? 'restricted' : 'enabled';
-    trace.push(mode + ':open');
-    return {
-      ...client,
-      start(listener: (message: unknown) => void, closed: () => void) {
-        exits.push(closed);
-        client.start(message => {
-          const reply = message as { result?: { account?: object; userId?: string } };
-          if (reply.result?.account) {
-            reply.result.account = { type: 'chatgpt', planType: 'team',
-              workspaceName: !restricted && condition === 'changed workspace' ? 'other' : 'test' };
-            if (condition !== 'unknown user') reply.result.userId = !restricted && condition === 'changed user' ? 'B' : 'A';
-          }
-          listener(message);
-        }, closed);
-      },
-      send(request: object) {
-        const { method } = request as { method: string };
-        trace.push(mode + ':' + method);
-        if (method === 'plugin/install') trusted = true;
-        client.send(request);
-      },
-      async close() { trace.push(mode + ':closed'); await client.close(); },
-    };
-  });
-  const host = createHost({ home, cwd: home, version: 'test', post, transport,
-    disablePlugins: () => !trusted, verifyComputer: () => trusted,
-    prepareComputer: async () => { trace.push('staged'); return 'computer-use'; },
-    verifyPrepared: name => condition !== 'tampered' && name === 'computer-use',
-  });
-  try {
-    await host.handle({ id: 'status', method: 'status' });
-    await host.handle({ id: 'repair', method: 'computerInstall' });
-    expect(transport).toHaveBeenNthCalledWith(1, true);
-    expect(trace).not.toContain('restricted:plugin/installed');
-    expect(trace).not.toContain('restricted:marketplace/add');
-    if (condition !== 'verified') {
-      expect(post).toHaveBeenLastCalledWith({ id: 'repair', type: 'fault', code: 'unauthorized' });
-      expect(transport).toHaveBeenCalledTimes(condition.startsWith('changed') ? 2 : 1);
-      expect(trace).not.toContain('enabled:marketplace/add');
-      expect(trace).not.toContain('enabled:plugin/install');
-      expect(trusted).toBe(false);
-      return;
-    }
-    expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'repair', type: 'computer',
-      plugin: expect.objectContaining({ installed: true, enabled: true, mcpReady: true }) }));
-    expect(transport).toHaveBeenNthCalledWith(2, false);
-    expect(trace.indexOf('restricted:closed')).toBeGreaterThan(trace.indexOf('staged'));
-    expect(trace.indexOf('enabled:open')).toBeGreaterThan(trace.indexOf('restricted:closed'));
-    for (const method of ['marketplace/add', 'plugin/install', 'config/mcpServer/reload']) {
-      expect(trace).toContain('enabled:' + method);
-    }
-    exits[0]!();
-    await host.handle({ id: 'status-2', method: 'computerStatus' });
-    expect(transport).toHaveBeenCalledTimes(2);
-    expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'computer' }));
-  } finally { await host.close(); }
-});
-
 it('resets the crash budget after each successful background restart', async () => {
   const home = process.cwd();
   const post = vi.fn();
@@ -196,39 +127,6 @@ it('resets the crash budget after each successful background restart', async () 
     }
   } finally { await host.close(); }
 });
-
-it('does not replace an existing catalog without its regular ownership marker', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'flow-catalog-'));
-  try {
-    const marker = join(root, '.flow-catalog');
-    await expect(assertOwnedCatalog(root)).rejects.toMatchObject({ code: 'unauthorized' });
-    await writeFile(marker, 'unknown');
-    await expect(assertOwnedCatalog(root)).rejects.toMatchObject({ code: 'unauthorized' });
-    await writeFile(marker, 'computer-use');
-    await expect(assertOwnedCatalog(root)).resolves.toBeUndefined();
-  } finally { await rm(root, { recursive: true, force: true }); }
-});
-
-
-it.each([1, 2])('rechecks the prepared catalog before each mutation on first install (%d)', async failure => {
-  const home = process.cwd();
-  const post = vi.fn();
-  const transport = replayTransport(home, 'test', fixture);
-  const trace: string[] = [];
-  let checked = 0;
-  const host = createHost({ home, cwd: home, version: 'test', post, transport: () => ({
-    ...transport, send(message) { trace.push((message as { method: string }).method); transport.send(message); },
-  }), prepareComputer: async () => 'computer-use', verifyComputer: () => true,
-    verifyPrepared: () => ++checked !== failure });
-  try {
-    await host.handle({ id: 'install', method: 'computerInstall' });
-    expect(post).toHaveBeenLastCalledWith({ id: 'install', type: 'fault', code: 'unauthorized' });
-    expect(trace.includes('marketplace/add')).toBe(failure === 2);
-    expect(trace).not.toContain('plugin/install');
-    expect(trace).not.toContain('config/mcpServer/reload');
-  } finally { await host.close(); }
-});
-
 
 it('locks account changes across startup delays and orders a status refresh behind the first request', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

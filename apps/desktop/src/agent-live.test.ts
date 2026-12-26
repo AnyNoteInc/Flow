@@ -12,8 +12,8 @@ import { startAgent } from './agent';
 
 // S6-17.3e1: the session of the signed-in employee outside the test profile.
 const fork = vi.hoisted(() => vi.fn());
-vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true }, shell: {}, dialog: {} }));
-vi.mock('./computer', () => ({ monitorComputer: () => ({ handlers: {}, installing: () => false, close: vi.fn() }) }));
+vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true, on: vi.fn(), off: vi.fn() }, shell: {}, dialog: {} }));
+vi.mock('./computer', () => ({ computerStatus: () => ({ handlers: {}, usable: async () => '/Applications/ChatGPT.app', status: vi.fn(async () => ({})), close: vi.fn() }) }));
 
 const user = '1'.repeat(64);
 let home: string, db: Storage, agent: ReturnType<typeof startAgent>, worker: EventEmitter & { kill(): void; postMessage(request: HostRequest): void };
@@ -93,8 +93,9 @@ it.skipIf(process.platform !== 'darwin').each(['ok', 'exchange', 'replaced', 'se
       since: '2026-12-20T06:00:00Z', until: '2026-12-21T06:00:00Z' };
     const control = new AbortController();
     const pending = agent.computerMail(task, control.signal, () => true);
+    await vi.waitFor(() => expect(commands.at(-1)!.method).toBe('computerMail'));
     const sent = commands.at(-1)!;
-    expect(sent.method).toBe('computerMail');
+    expect('computer' in sent && sent.computer).toBe(exchange ? false : '/Applications/ChatGPT.app');
     const nonce = randomUUID();
     // This value has no lexical sign of being a secret and was only added after the request started.
     if (mode === 'secret') redactor.protect('белых конвертов');

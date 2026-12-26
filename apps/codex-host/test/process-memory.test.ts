@@ -28,7 +28,7 @@ async function setup(runsIdentity: { index: number; signedOut?: boolean } = { in
     close: () => inner.close(),
   });
   const turns = { turns: [{ input: 'Ошибка оплаты.', answer: reply }] };
-  const live = vi.fn((_sealed: boolean, memory: boolean) => {
+  const live = vi.fn((memory: boolean) => {
     const home = memory ? runsHome : chatHome;
     return recorded(home, replayTransport(home, 'test', turns));
   });
@@ -56,7 +56,7 @@ it('runs a process thread with memory in its own CODEX_HOME and never in the cha
   try {
     expect(await context.call({ method: 'runsStatus' })).toEqual(expect.objectContaining({ type: 'runsAccount', state: 'ready' }));
     expect(await context.thread(true)).toMatchObject({ type: 'graphAgent', answer: { report: 'Готово' } });
-    expect(context.live).toHaveBeenLastCalledWith(true, true, undefined);
+    expect(context.live).toHaveBeenLastCalledWith(true, undefined);
     const [start] = context.starts(context.runsHome);
     expect(start!.params!.config).toMatchObject({ 'features.memories': true, 'memories.use_memories': true,
       'memories.generate_memories': true, 'memories.disable_on_external_context': false, 'features.plugins': false });
@@ -72,7 +72,7 @@ it('turns use_memories and generate_memories off for a process with memory switc
   const context = await setup();
   try {
     expect(await context.thread()).toMatchObject({ type: 'graphAgent' });
-    expect(context.live).toHaveBeenLastCalledWith(true, false, undefined);
+    expect(context.live).toHaveBeenLastCalledWith(false, undefined);
     expect(context.starts(context.runsHome)).toEqual([]);
     const [start] = context.starts(context.chatHome);
     expect(start!.params!.config).toMatchObject({ 'features.memories': false, 'memories.use_memories': false,
@@ -90,7 +90,7 @@ it.each([
   try {
     expect(await context.call({ method: 'runsStatus' })).toMatchObject({ state });
     expect(await context.thread(true)).toMatchObject({ type: 'graphAgent' });
-    expect(context.live).toHaveBeenLastCalledWith(true, false, undefined);
+    expect(context.live).toHaveBeenLastCalledWith(false, undefined);
     expect(context.starts(context.runsHome)).toEqual([]);
     expect(context.starts(context.chatHome)[0]!.params!.config).toMatchObject({ 'memories.use_memories': false });
   } finally { await context.close(); }
@@ -113,7 +113,7 @@ it('resets and signs out each profile separately; signing out of the app signs o
     // The recorded sign-in picks another account: it is reported and never used.
     expect(await context.call({ method: 'runsLogin' })).toMatchObject({ type: 'runsAccount', state: 'otherAccount' });
     expect(await context.thread(true)).toMatchObject({ type: 'graphAgent' });
-    expect(context.live).toHaveBeenLastCalledWith(true, false, undefined);
+    expect(context.live).toHaveBeenLastCalledWith(false, undefined);
     await context.call({ method: 'logout' });
     expect(calls(context.chatHome, 'account/logout')).toBe(1);
     expect(calls(context.runsHome, 'account/logout')).toBe(2);
@@ -162,7 +162,7 @@ it.each([
   try {
     const result = await context.thread(undefined, 'triage');
     expect(JSON.parse(result.answer.report)).toEqual(expected);
-    expect(context.live).toHaveBeenLastCalledWith(true, false, undefined);
+    expect(context.live).toHaveBeenLastCalledWith(false, undefined);
     const turn = context.sent.find(item => item.method === 'turn/start')!.params!;
     expect(turn.outputSchema).toMatchObject({ required: ['group', 'urgent', 'reason', 'draft'], additionalProperties: false });
   } finally { await context.close(); }

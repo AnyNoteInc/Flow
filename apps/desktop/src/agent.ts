@@ -1,4 +1,4 @@
-import { chatRoutes, type ChatServices } from './conversations';
+import { chatRoutes, type BranchChat, type ChatServices } from './conversations';
 import { noteReceipt, type ToolAuthority, type ToolTurn } from '@flow/mcp';
 import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply, ComputerMailTask } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
@@ -7,13 +7,14 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { app, dialog, shell, utilityProcess } from 'electron';
-import { prepareCodex, prepareCodexRuns, memoryOwnership, trainingExcerpt, type createConfigService } from '@flow/config';
+import { createComputerRuntime, prepareCodex, prepareCodexRuns, memoryOwnership, trainingExcerpt, type createConfigService } from '@flow/config';
 import type { OpenReplay } from '@flow/screen';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { hostMessage, hostRequest, plainText, sampleQuestion, smokePrompt, type HostMessage,
-  type AuthStatus, type ChatState, type WorkflowTask, type GraphAgentTask, type InterfaceCheckTask, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
+  type AuthStatus, type ChatMessage, type ChatState, type ChatStep, type WorkflowTask, type GraphAgentTask, type InterfaceCheckTask, type McpEndpoint, type DesktopBundle, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
 import { codexBinary } from './codex-binary';
-import { monitorComputer } from './computer';
+import { computerStatus } from './computer';
+import type { ComputerAccess } from './computer-access';
 import { manageMemory, type AgentCommand } from './agent-memory';
 import type { Handlers } from './gateway';
 import { loginUrl } from './oauth';
@@ -25,6 +26,14 @@ import type { Vault } from './secrets';
 declare const CODEX_VERSION: string;
 declare const QA_REPLAY: boolean;
 type Pending = (reply: HostMessage) => void;
+/** S8-07: an answer of the person's chat with its tools. The host ends it earlier when nothing happens for ten minutes. */
+const chatTime = 61 * 60_000;
+/** The text so far, as the window may show it: the last word may be half of a secret, and so may an unfinished key. */
+export function writtenSoFar(text: string, redact: (text: string) => string) {
+  const key = text.lastIndexOf('-----BEGIN');
+  const open = key >= 0 && !/-----END[^-\n]*-----/.test(text.slice(key));
+  return redact((open ? text.slice(0, key) : text).replace(/\S+$/, ''));
+}
 interface Options {
   home: string;
   config: ReturnType<typeof createConfigService>;
@@ -32,6 +41,9 @@ interface Options {
   endpoint?: McpEndpoint;
   tools?: ToolAuthority;
   conversations?: ChatServices;
+  /** S8-08: what the agent may do in programs, and the person's switch for it. */
+  programs?: Pick<ComputerAccess, 'begin' | 'reset'>;
+  application?: () => boolean;
   watchSession?: () => void;
   noteMessage?: () => void;
   audit?: (action: 'memory.processes.login' | 'memory.processes.logout' | 'memory.processes.reset') => void;
@@ -41,7 +53,7 @@ interface Options {
   publish: <E extends EventChannel>(channel: E, data: FlowEvents[E]) => void;
 }
 
-export function startAgent({ home, vault, logs, redactor, publish: deliver, config, readMemory, endpoint, tools, conversations, watchSession, noteMessage, audit }: Options) {
+export function startAgent({ home, vault, logs, redactor, publish: deliver, config, readMemory, endpoint, tools, conversations, programs, application, watchSession, noteMessage, audit }: Options) {
   // A session that leaves the chat takes its terminals along (S7-06).
   const publish: Options['publish'] = (channel, data) => {
     deliver(channel, data);
@@ -82,22 +94,31 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
     fixtureOwner: mode === 'replay' ? () => currentOwner ?? '' : undefined,
     thread: () => routes.thread(), remember: () => routes.remember(),
-    renewed: () => { personalMcp = false; branchTurn = undefined; tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
+    renewed: () => { leaving = undefined; tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
   let questionThread: string | undefined;
-  // S7-11: a message of a session in a branch that waits for the branch's working copy, not yet sent to Codex.
-  let branchTurn: { cancelled: boolean } | undefined;
+  // A message that waits for a branch's working copy (S7-11) or for the check of Computer Use, not yet sent to Codex.
+  let leaving: { cancelled: boolean } | undefined;
+  // S8-08: the open answer's access to programs, and the questions of the runtime that wait for the core.
+  let desk: ReturnType<ComputerAccess['begin']>;
+  /** This answer was remembered until something from outside came into it. */
+  let showed = false;
+  const asked = new Map<string, AbortController>();
+  // S8-07: what the open answer has written, before anything is hidden in it.
+  let written: { text?: string; step?: ChatStep; screen?: boolean } = {};
+  // S8-07: what the person decided since the agent's last answer, by session. Nothing of it outlives the application:
+  // neither do the cards.
+  const notes = new Map<string, { texts: string[]; go: boolean }>();
   // The host request of the current chat turn: only its thread belongs to the open session.
   let chatTurn: string | undefined;
   let dispatchedQuestion: string | undefined;
-  let personalMcp = false;
   const routes = chatRoutes(home, chat, smoke ? undefined : conversations,
     () => closing || changingAuth || !account.available ? undefined : currentOwner,
     { begin: memory.startChat, containsSecret: text => redactor.containsSecret(text),
       redact: text => redactor.text(text), ready: () => !closing && !changingAuth && account.available,
       forget: async thread => (await invoke({ method: 'forget', thread }, 15_000)).type === 'ok',
       failed: () => logs.log('warn', 'session.forget', 'Codex пока не удалил тред удалённой сессии', { source: 'codex-host' }),
-      external: () => personalMcp, switched: () => late.terminals?.sync() });
+      switched: () => late.terminals?.sync() });
   memory.resetChat();
   const pending = new Map<string, Pending>();
   const terminals = late.terminals = createTerminals({ invoke: (command, timeoutMs) => invoke(command, timeoutMs), copies: identity => routes.copies(identity),
@@ -108,7 +129,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     if (accepted.size >= 100) accepted.clear();
     accepted.set(thread, target);
   }
-  type Scope = Pick<ToolSubject, 'role' | 'workflowId' | 'runId' | 'area' | 'externalContext' | 'profileSlot'>;
+  type Scope = Pick<ToolSubject, 'role' | 'workflowId' | 'runId' | 'area' | 'conversation' | 'externalContext' | 'profileSlot'>;
   const contexts = new Map<string, { session: string; scope: Scope; turn: ToolTurn; access?: ReturnType<ToolAuthority['issue']>; verified?: boolean }>();
   function activeSubject(subject: ToolSubject) {
     return !!worker && !closing && !changingAuth && account.available && !smoke &&
@@ -139,13 +160,15 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     if (changed || reset || (account.available && (!value.available || value.method !== account.method))) {
       tools?.clear();
       tools?.resetChats();
-      personalMcp = false;
+      programs?.reset();
+      notes.clear();
       accepted.clear();
       chat.generation = ++generation;
       playback?.disconnected();
       questionThread = undefined;
       chatTurn = undefined;
-      branchTurn = undefined;
+      leaving = undefined;
+      finishWork();
       routes.reset(value.available ? currentOwner : undefined);
       memory.resetChat();
     }
@@ -198,8 +221,10 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
           const access = tools.issue(endpoint, { session: ctx.session, account: currentOwner, threadId: message.threadId, ...ctx.scope },
             // Outside the test profile the core itself notes what the calls did: the answer's links come from
             // here, never from the model. A conversation keeps its key, because its app-server reads it once.
-            mode === 'live' ? { stable: !ctx.scope.runId, verified: () => ctx.verified === true,
-              completed: (name, args, result) => { noteReceipt(ctx.turn, name, args, result); } } : {});
+            { ...(ctx.scope.conversation && { outside: () => outside(message.id) }),
+              ...(mode === 'live' && { stable: !ctx.scope.runId, verified: () => ctx.verified === true,
+                ...(ctx.scope.area === 'personal' && { lifetime: chatTime }),
+                completed: (name, args, result) => { noteReceipt(ctx.turn, name, args, result); } }) });
           ctx.access = access;
           lease = access.lease;
           if (ctx.scope.role === 'chat' && !ctx.scope.area && accepted.has(message.threadId)) {
@@ -213,6 +238,23 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     }
     if (message.type === 'thread') {
       if (chatTurn === message.id) routes.attach(message.thread);
+      return;
+    }
+    if (message.type === 'askComputer') {
+      const { id, nonce, ask } = message;
+      const over = new AbortController();
+      const turn = chatTurn === id && mode === 'live' ? desk : undefined;
+      asked.set(nonce, over);
+      void (turn ? turn.ask(ask, over.signal) : Promise.resolve(false)).catch(() => false).then(allowed => {
+        asked.delete(nonce);
+        if (!over.signal.aborted) worker?.postMessage(hostRequest.parse({ id, method: 'computerDecided', nonce, allowed }));
+      });
+      return;
+    }
+    if (message.type === 'askOver') { asked.get(message.nonce)?.abort(); return; }
+    if (message.type === 'progress') {
+      if (chatTurn === message.id && chat.busy) progress({ ...(message.text !== undefined && { text: message.text }),
+        ...(message.step !== undefined && { step: message.step ?? undefined }) });
       return;
     }
     if (message.type === 'usage') {
@@ -253,7 +295,6 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     const env: NodeJS.ProcessEnv = {
       HOME: paths.profile, USERPROFILE: paths.profile, CODEX_HOME: paths.home, FLOW_USER_HOME: homedir(),
       FLOW_CODEX_MODE: mode, FLOW_CODEX_VERSION: CODEX_VERSION, FLOW_CODEX_BINARY: binary, FLOW_CHAT_CWD: paths.cwd,
-      FLOW_OWN_APPS: ownApps.join(','),
     };
     if (mode === 'live' && endpoint) env.FLOW_GATEWAY_TOKEN = endpoint.token;
     for (const key of ['no_proxy', 'PATH', 'SystemRoot', 'WINDIR', 'LANG', 'LC_ALL', 'HTTPS_PROXY', 'HTTP_PROXY',
@@ -341,10 +382,111 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     if (id !== chat.threadId) throw new Error('Неизвестный чат.');
   }
 
+  /** What the running answer shows. Later changes replace earlier ones, so every message is whole. */
+  function progress(change: typeof written) {
+    written = { ...written, ...change };
+    const { text } = written, step = written.screen ? { server: 'flow', tool: 'screen' } : written.step;
+    const title = step && 'title' in step && step.title && redactor.text(step.title, 200);
+    chat.progress = { ...(text && { text: writtenSoFar(text, value => redactor.text(value, 256_000)) }),
+      ...(step && { step: { server: step.server, tool: step.tool, ...(title && { title }) } }) };
+    publish('chat.progress', { generation, ...chat.progress });
+  }
+  function finishWork() {
+    desk?.end();
+    desk = undefined;
+    written = {};
+    delete chat.progress;
+  }
+  /** The conversation now holds what a site, a server or a program showed: Codex does not remember it (S8-07). */
+  function outside(request: string) {
+    if (chatTurn !== request || chat.external) return;
+    chat.external = true;
+    showed = chat.memoryEnabled;
+    chat.memoryEnabled = false;
+    chat.memoryAvailable = false;
+    try { routes.remember(); } catch { /* The next record of the session keeps it. */ }
+    publish('chat.changed', chat);
+  }
+  /** The person decided on a card of a conversation. An approval lets the agent go on, a refusal waits for the next message. */
+  function decided(conversation: string, text: string, go: boolean) {
+    if (closing || mode !== 'live') return;
+    const kept = notes.get(conversation);
+    if (!kept && notes.size >= 50) notes.delete(notes.keys().next().value!);
+    notes.set(conversation, { texts: [...kept?.texts ?? [], redactor.text(text, 16_000)].slice(-10), go: go || !!kept?.go });
+    proceed();
+  }
+  function proceed() {
+    if (!chat.session || !notes.get(chat.session)?.go || chat.route?.kind !== 'personal' || !hostSession || closing || changingAuth ||
+        chat.busy || memory.changing() || !account.available) return;
+    noteMessage?.();
+    try { say(); } catch { logs.log('warn', 'turn.failed', 'Не удалось продолжить чат после решения', { source: 'codex-host' }); }
+  }
+  /** Sends a message of the person, the decisions made meanwhile, or both. The caller has checked that the chat is free. */
+  function say(text?: string, branch?: string) {
+    const live = mode === 'live';
+    // S8-07: one chat with every tool. An API key has no owner, and tools belong to somebody.
+    const personal = chat.route?.kind === 'personal' && !smoke && !!tools && !!endpoint && !!currentOwner;
+    const kept = chat.route?.kind === 'personal' && chat.session ? notes.get(chat.session) : undefined;
+    const rows: ChatMessage[] = [...(kept?.texts ?? []).map(note => ({ role: 'user' as const, text: note, decision: true as const })),
+      ...(text === undefined ? [] : [{ role: 'user' as const, text }])];
+    if (!rows.length) return;
+    // A session in a branch is not remembered: its thread holds the code.
+    if (branch !== undefined) chat.memoryEnabled = false;
+    const policy = memory.forChat();
+    const past = live ? routes.past : () => { const { resume } = routes.past(); return { resume }; };
+    const before = chat.messages;
+    chat.busy = true;
+    delete chat.error;
+    chat.messages = [...before, ...rows].slice(-99);
+    // The session is saved with the question already, so that a crash leaves it in the list with its thread.
+    try { if (!questionThread) routes.record(); }
+    catch (error) { chat.busy = false; chat.messages = before; throw error; }
+    if (kept) notes.delete(chat.session!);
+    publish('chat.changed', chat);
+    logs.log('info', 'turn.start', 'Сообщение передано Codex', { source: 'codex-host' });
+    const started = generation, session = hostSession!, conversation = chat.session;
+    const settle = (reply: HostMessage) => { if (generation === started) finish(reply); };
+    const input = rows.map(row => row.text).join('\n\n').slice(-16_000);
+    const facts = live && personal ? conversations?.facts?.() : undefined;
+    const scope: Scope | undefined = personal ? { role: 'chat', area: 'personal', conversation } :
+      chat.route?.kind === 'design' ? { role: 'chat' } : chat.route?.kind === 'watch' ? { role: 'chat', area: 'watch' } : undefined;
+    const ask = (work: { code?: BranchChat['code']; computer?: DesktopBundle }) => {
+      if (work.computer && conversation) desk = programs?.begin(conversation, {
+        waiting: screen => { if (chat.busy) progress({ screen }); },
+        used: () => { if (chatTurn) outside(chatTurn); },
+      });
+      return invoke({ method: 'send', session, threadId: chat.threadId, text: input, memory: policy, ...past(),
+        ...(live && personal && { purpose: 'personal' as const, ...(facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) }),
+        ...(work.code && { code: work.code }), ...(work.computer && desk && { computer: work.computer }), ...(chat.model && { choice: chat.model }) },
+      live && personal ? chatTime : turnTime, undefined, scope, undefined, request => { chatTurn = request; });
+    };
+    // What the message needs first: the branch's working copy, or the check of Computer Use.
+    const prepare = branch !== undefined ? async () => {
+      const found = await conversations?.branch?.(branch);
+      if (!found || found.perimeter) throw new Error('Ветка недоступна.');
+      return { code: found.code };
+    } : live && personal && programs ? async () => ({ computer: await computer.usable().catch(() => undefined) }) : undefined;
+    const action = questionThread ? invoke({ method: 'question', session, threadId: questionThread, text: input }) :
+      !prepare ? ask({}) : (() => {
+        const turn = leaving = { cancelled: false };
+        // The marker stays until the message leaves or the turn ends, so every stop meanwhile lands on it.
+        const release = () => { if (leaving === turn) leaving = undefined; };
+        return prepare().then(work => {
+          release();
+          // Checked again just before the message leaves: the person may have stopped it or turned the perimeter on.
+          if (turn.cancelled || generation !== started || branch !== undefined && conversations?.branchRoute?.(branch)?.perimeter !== false)
+            return { type: 'fault', code: 'interrupted' } as const;
+          return ask(work);
+        }, error => { release(); throw error; });
+      })();
+    void action.then(settle, () => settle({ type: 'fault', code: 'offline' }));
+  }
+
   function finish(reply: HostMessage, commit?: string) {
     chat.busy = false;
     chatTurn = undefined;
-    branchTurn = undefined;
+    leaving = undefined;
+    finishWork();
     questionThread = undefined;
     if (reply.type === 'question' && chat.route?.kind === 'question' && routes.readable(chat.route, commit)) {
       chat.messages.push({ role: 'assistant', text: redactor.text(reply.answer.text, 2000), references: reply.answer.references, ...(commit && { commit }) });
@@ -362,12 +504,24 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     chat.messages = chat.messages.slice(-100);
     try { routes.record(); } catch { chat.error = 'failed'; }
     publish('chat.changed', chat);
+    // Codex stops learning from such a thread by itself; its mode says so too, before the next message.
+    if (showed) void invoke({ method: 'memory', threadId: chat.threadId, enabled: false, thread: routes.thread() }, 10_000).catch(() => {});
+    showed = false;
+    setImmediate(proceed);
   }
 
-  const computer = monitorComputer({
-    account: () => account, refreshAccount: status, generation: () => generation, invoke, logs,
-    busy: () => changingAuth || chat.busy || memory.changing(), publish: state => publish('computerUse.changed', state),
+  const computer = computerStatus({
+    account: () => account, refreshAccount: status, enabled: () => application?.() ?? true, runtime: createComputerRuntime(),
+    async start(bundle) {
+      const reply = await invoke({ method: 'computerStatus', computer: bundle }, 90_000);
+      return reply.type === 'computer' && reply.ready;
+    },
+    publish: state => publish('computerUse.changed', state),
+    log: ({ reason, version }) => logs.log('info', 'computer.status', 'Состояние Computer Use изменилось', {
+      source: 'codex-host', data: { reason, ...(version && { version }) } }),
   });
+  const checkComputer = () => { if (!closing && !smoke) void computer.status().catch(() => {}); };
+  app.on('browser-window-focus', checkComputer);
   async function mutateAccount(command: Extract<AgentCommand, { method: 'login' | 'logout' }>) {
     const result = await invoke(command);
     if (result.type === 'fault' && result.code === 'timeout') {
@@ -389,12 +543,13 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     return result;
   }
   async function changeAuth(action: () => Promise<AuthStatus>) {
-    if (closing || changingAuth || chat.busy || helping.size || memory.changing() || computer.installing()) throw new Error('Чат занят.');
+    if (closing || changingAuth || chat.busy || helping.size || memory.changing()) throw new Error('Чат занят.');
     changingAuth = true;
     try { return await action(); }
     finally { changingAuth = false; watchSession?.(); }
   }
   function accessChanged() {
+    checkComputer();
     if (chat.route?.kind !== 'question' || (!chat.busy && !chat.messages.length) ||
         (routes.readable(chat.route) && chat.messages.every(message => routes.readable(chat.route, message.commit)))) return;
     if (questionThread && (!chat.route.project || dispatchedQuestion === questionThread)) void invoke({ method: 'cancel', threadId: questionThread }, 4000).catch(() => {});
@@ -404,18 +559,12 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     memory.resetChat();
   }
 
-  // A live chat with tools gets the time of a run, and the names of the company's connections as data.
+  // A live helper of a process gets the time of a run, and the names of the company's connections as data.
   const turnTime = mode === 'live' ? 300_000 : 205_000;
-  function purpose(kind?: string) {
-    if (kind === 'mcp') {
-      if (mode !== 'live' || !tools || !endpoint || !conversations?.kinds?.includes(kind)) throw new Error('Инструменты MCP недоступны.');
-      return { purpose: kind } as const;
-    }
-    if (mode !== 'live' || (kind !== 'design' && kind !== 'watch' && kind !== 'assistant' && kind !== 'browser')) return {};
-    if (!tools || !endpoint) throw new Error('Инструменты «Потока» недоступны.');
+  function assistant() {
+    if (mode !== 'live') return {};
     const facts = conversations?.facts?.();
-    // The browser needs no list of connections and projects: the sites are the person's to allow.
-    return { purpose: kind, ...(kind !== 'browser' && facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) } as const;
+    return { purpose: 'assistant', ...(facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) } as const;
   }
   async function models() {
     if (smoke) return [];
@@ -430,7 +579,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       const user = owner(input.generation);
       const session = hostSession;
       const projects = conversations?.projects;
-      if (!session || !user || !project || !projects || chat.busy || memory.changing() || computer.installing() ||
+      if (!session || !user || !project || !projects || chat.busy || memory.changing() ||
           project.id !== input.project.id || project.revision !== input.project.revision ||
           project.workspace !== input.project.workspace || !projects.allowed(project) ||
           input.text !== sampleQuestion || redactor.containsSecret(input.text)) throw new Error('Project unavailable');
@@ -468,6 +617,11 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       audit: action => audit?.(action) }),
     ...routes.handlers,
     ...terminals.handlers,
+    'chat.open': async input => {
+      await routes.handlers['chat.open']!(input);
+      proceed();
+      return chat;
+    },
     'auth.status': status,
     'auth.signIn': ({ method }) => changeAuth(async () => {
       if (account.available || account.pending) return account;
@@ -510,28 +664,11 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       publish('chat.changed', chat);
       return chat;
     },
-    'chat.browser': async ({ threadId, generation: expected, enabled }) => {
-      ensureThread(threadId);
-      if (expected !== generation || chat.busy || closing || !account.available) throw new Error('Чат недоступен.');
-      if (enabled && chat.route?.kind !== 'personal') throw new Error('Браузер доступен в личном чате.');
-      // A page may ask the agent to carry what it has read elsewhere. The thread already holds data of the company's servers.
-      if (enabled && personalMcp) throw new Error('В этой сессии есть инструменты MCP. Для браузера начните новую.');
-      // A session that worked in the browser stays without memory: the turns of its thread hold pages of sites.
-      // A thread Codex already holds is switched off there too, as when the person turns memory off.
-      if (enabled && chat.memoryEnabled && chat.memoryAvailable)
-        await memory.handlers['memory.codex.setForThread']!(threadId, false);
-      if (expected !== generation || chat.busy) throw new Error('Чат недоступен.');
-      if (enabled) { chat.browser = true; chat.memoryEnabled = false; }
-      else delete chat.browser;
-      logs.log('info', 'chat.browser', enabled ? 'Агенту дан встроенный браузер' : 'Агент больше не работает в браузере', { source: 'codex-host' });
-      publish('chat.changed', chat);
-      return chat;
-    },
     'chat.state': id => { ensureThread(id); accessChanged(); return chat; },
     'chat.send': ({ threadId, requestId, text, generation: expected }) => {
       ensureThread(threadId);
       if (expected !== generation || !hostSession) throw new Error('Аккаунт изменился.');
-      if (closing || changingAuth || chat.busy || memory.changing() || computer.installing() || !account.available) throw new Error('Чат недоступен.');
+      if (closing || changingAuth || chat.busy || memory.changing() || !account.available) throw new Error('Чат недоступен.');
       const safe = text.trim();
       if (mode === 'smoke' && safe !== smokePrompt) throw new Error('Допустим только проверочный запрос.');
       if (redactor.containsSecret(safe)) throw new Error('Возможные секретные данные.');
@@ -549,79 +686,23 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
         if (perimeter) throw new Error('Код этого репозитория не покидает периметр.');
         if (mode === 'smoke') throw new Error('Чат недоступен.');
       }
-      if (!chat.messages.length) {
-        rebuild();
-        // Never add tools to an existing personal thread. A reviewed catalog
-        // may still lose permissions through the gateway on any turn. A reopened
-        // session has messages, so it goes on without tools.
-        // A session that begins with the browser on gets the browser alone.
-        personalMcp = !chat.browser && mode === 'live' && chat.route?.kind === 'personal' && account.method === 'chatgpt' &&
-          !!currentOwner && conversations?.personalMcp?.(currentOwner) === true;
-        if (personalMcp) chat.mcp = true;
-        else delete chat.mcp;
-      }
-      if (personalMcp && (!endpoint || !tools)) throw new Error('Инструменты MCP недоступны.');
+      if (!chat.messages.length) rebuild();
       questionThread = chat.route?.kind === 'question' ? routes.question(safe) : undefined;
-      // S7-08: a personal session with the browser switched on gets the browser tools, and is not remembered:
-      // pages of sites are an outside source.
-      const browsing = chat.route?.kind === 'personal' && !!chat.browser;
-      // The session keeps memory off after it, too: its thread holds the pages (saved with the session by record()).
-      // A session in a branch is not remembered either: its thread holds the code.
-      if (browsing || branch !== undefined) chat.memoryEnabled = false;
-      const policy = memory.forChat();
-      const extra = personalMcp ? { purpose: 'personal' as const } : purpose(browsing ? 'browser' : chat.route?.kind);
       if (chat.route?.kind === 'watch' && !routes.claimWatch(requestId, safe)) return null;
       noteMessage?.();
-      chat.busy = true;
-      delete chat.error;
-      const past = mode === 'live' ? routes.past : () => { const { resume } = routes.past(); return { resume }; };
-      chat.messages = [...chat.messages.slice(-98), { role: 'user', text: safe }];
-      // The session is saved with the question already, so that a crash leaves it in the list with its thread.
-      try { if (!questionThread) routes.record(); }
-      catch (error) { chat.busy = false; chat.messages = chat.messages.slice(0, -1); throw error; }
-      publish('chat.changed', chat);
-      logs.log('info', 'turn.start', 'Сообщение передано Codex', { source: 'codex-host' });
-      const started = generation;
-      const settle = (reply: HostMessage) => { if (generation === started) finish(reply); };
-      const session = hostSession;
-      // A session in a branch first finds the branch's working copy; any other message goes to Codex at once.
-      const code = async () => {
-        const found = await conversations?.branch?.(branch!);
-        if (!found || found.perimeter || generation !== started) throw new Error('Ветка недоступна.');
-        return { code: found.code };
-      };
-      const ask = (work: { code?: NonNullable<Awaited<ReturnType<typeof code>>>['code'] }) =>
-        invoke({ method: 'send', session, threadId, text: safe, memory: policy, ...extra, ...past(), ...work, ...(chat.model && { choice: chat.model }) }, turnTime, undefined,
-          personalMcp ? { role: 'chat', area: 'mcp' } : chat.route?.kind === 'design' ? { role: 'chat' } :
-          chat.route?.kind === 'watch' || chat.route?.kind === 'mcp' ? { role: 'chat', area: chat.route.kind } :
-          browsing ? { role: 'chat', area: 'browser' } : undefined,
-          undefined, request => { chatTurn = request; });
-      const action = questionThread ?
-        invoke({ method: 'question', session, threadId: questionThread, text: safe }) :
-        branch === undefined ? ask({}) : (() => {
-          const turn = branchTurn = { cancelled: false };
-          // The marker stays until the message leaves or the turn ends, so every stop meanwhile lands on it.
-          const release = () => { if (branchTurn === turn) branchTurn = undefined; };
-          return code().then(work => {
-            release();
-            // Checked again just before the message leaves: the person may have stopped it or turned the perimeter on.
-            if (turn.cancelled || generation !== started || conversations?.branchRoute?.(branch)?.perimeter !== false)
-              return { type: 'fault', code: 'interrupted' } as const;
-            return ask(work);
-          }, error => { release(); throw error; });
-        })();
-      void action.then(settle,
-        () => settle({ type: 'fault', code: 'offline' }));
+      say(safe, branch);
       return null;
     },
     'chat.cancel': async id => {
       ensureThread(id);
-      if (chat.busy && branchTurn && chat.route?.kind === 'branch') {
+      if (chat.busy && leaving) {
         // Not in Codex yet: it never goes there.
-        branchTurn.cancelled = true;
+        leaving.cancelled = true;
         return null;
       }
       if (chat.busy) {
+        // From now on no program is touched, whether or not Codex confirms the stop.
+        desk?.end();
         if (chat.route?.kind === 'question' && chat.route.project) {
           if (!questionThread) throw new Error('Остановка уже запрошена.');
           const cancelled = questionThread;
@@ -650,6 +731,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     hostSession = undefined;
     ++generation;
     computer.close();
+    app.off('browser-window-focus', checkComputer);
+    programs?.reset();
     clearTimeout(scheduled);
     routes.close();
     terminals.close();
@@ -698,7 +781,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     try {
       const result = await invoke({
         method: 'send', session, threadId, text, focus: { id, version },
-        memory: { enabled: false, disableOnExternalContext: true, minimumRemaining: 0 }, ...purpose('assistant'),
+        memory: { enabled: false, disableOnExternalContext: true, minimumRemaining: 0 }, ...assistant(),
       }, turnTime, undefined, { role: 'assistant', workflowId: id });
       if (generation !== expected || session !== hostSession) throw new Error('Account changed');
       if (result.type === 'fault' && result.links?.length) return {
@@ -794,11 +877,14 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     const user = owner(), session = hostSession;
     if (mode !== 'live' || process.platform !== 'darwin' || !user || !session || account.method !== 'chatgpt' ||
         redactor.containsSecret(JSON.stringify(task))) throw new Error('Mail unavailable');
+    // Letters the core has already read through the mail server need no program.
+    const bundle = task.exchange ? undefined : await computer.usable();
+    if (!task.exchange && !bundle || user !== owner() || session !== hostSession) throw new Error('Mail unavailable');
     signal.throwIfAborted();
     const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000).catch(() => {}); };
     signal.addEventListener('abort', abort, { once: true });
     try {
-      const reply = await invoke({ method: 'computerMail', task, session }, 660_000, undefined, undefined, { user, signal, authorized });
+      const reply = await invoke({ method: 'computerMail', task, session, ...(bundle && { computer: bundle }) }, 660_000, undefined, undefined, { user, signal, authorized });
       signal.throwIfAborted();
       if (user !== owner() || session !== hostSession || reply.type !== 'computerMail' ||
           redactor.containsSecret(JSON.stringify(reply.answer))) {
@@ -857,5 +943,5 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   };
   // Text removed before the last exit goes now, without waiting for a sign-in.
   routes.sweep();
-  return { handlers, owner, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, decided, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

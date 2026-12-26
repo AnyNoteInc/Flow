@@ -73,7 +73,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void,
   assist: (input: AssistantRequest) => Promise<AssistantReply>,
   acceptedDraft: (thread: string, target: WorkflowTestTarget) => void,
-  account: WatchAccount & CommSession & { computerMail?: MailReader; interfaceCheck?: (task: InterfaceCheckTask, signal: AbortSignal, job: { workflowId: string }) => Promise<InterfaceCheckAnswer> }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
+  account: WatchAccount & CommSession & { computerMail?: MailReader; interfaceCheck?: (task: InterfaceCheckTask, signal: AbortSignal, job: { workflowId: string }) => Promise<InterfaceCheckAnswer>;
+    /** One screen for the chat, the interface checks and the mail summary. */
+    withScreen?: ReturnType<typeof createScreenLock> }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
   teamOptions?: { vault: Pick<Vault, 'put' | 'resolve' | 'remove'>; version: string; deviceName: string },
   company?: CompanySources, channels?: ChannelProcesses, observability?: ObservabilitySource,
   /** S7-08: the built-in browser's tools, so that the access settings show them with the rest. */
@@ -104,7 +106,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     }),
   );
   const checks = createVerification(home, db, replay, computer, playback, openReplay, account.owner);
-  const withScreen = createScreenLock();
+  const withScreen = account.withScreen ?? createScreenLock();
   // S6-17.3d2: outside the test profile the fix works on a company repository; tests run in the Codex sandbox.
   const fix = live && companyFix({ home, db, redactor, gitlab: () => live.gitlab(),
     commands: repositoryCommands({ codexHome: join(home, 'state', 'codex'), codex: codexBinary(),

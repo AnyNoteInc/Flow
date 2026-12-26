@@ -51,7 +51,7 @@ describe('IPC gateway', () => {
   });
 
   it('fails closed for future channels', async () => {
-    const result = await dispatch(caller, sender, {}, 'computerUse.install', []);
+    const result = await dispatch(caller, sender, {}, 'computerUse.check', []);
     expect(result).toEqual(ipcFailure('NOT_IMPLEMENTED'));
   });
 

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { notification, protocol, type Method, type Notification, type Params, type Result } from './protocol.js';
+import { activity, notification, protocol, readComputerPrompt, type ComputerPrompt, type Method, type Notification, type Params, type Result } from './protocol.js';
 
 export interface Transport {
   recordedNotes?: () => string[];
@@ -35,6 +35,10 @@ export class RpcClient {
     private readonly transport: Transport,
     private readonly notify: (message: Notification) => void,
     private readonly disconnected: () => void,
+    /** S8-08: may Computer Use make this call. Without an answer to give, every such question is declined. */
+    private readonly decide?: (prompt: ComputerPrompt) => Promise<boolean>,
+    /** A thread did something this client does not read. */
+    private readonly alive?: (threadId: string) => void,
   ) {
     transport.start(message => this.receive(message), () => this.stop(true));
   }
@@ -68,7 +72,7 @@ export class RpcClient {
         fail: error => { clearTimeout(timer); reject(error); },
       });
       try {
-        this.transport.send(method === 'config/mcpServer/reload' ? { method, id } : { method, id, params: params.data });
+        this.transport.send({ method, id, params: params.data });
       } catch {
         clearTimeout(timer);
         this.pending.delete(id);
@@ -83,10 +87,10 @@ export class RpcClient {
     if (!decoded.success) return;
     const { id, method, result, error } = decoded.data;
     if (id !== undefined && method) {
-      // This phase has no approval UI. Refuse every server-initiated tool request.
-      try {
-        this.transport.send({ id, error: { code: -32601, message: 'Request not enabled' } });
-      } catch { this.stop(true); }
+      const prompt = this.decide && readComputerPrompt(message);
+      if (prompt) void this.answer(id, prompt);
+      // Nothing else is ever asked here: refuse every other request of the server.
+      else this.reply({ id, error: { code: -32601, message: 'Request not enabled' } });
     } else if (typeof id === 'number') {
       const request = this.pending.get(id);
       if (!request) return;
@@ -96,7 +100,19 @@ export class RpcClient {
     } else if (method) {
       const event = notification.safeParse(message);
       if (event.success) this.notify(event.data);
+      else if (this.alive) { const sign = activity.safeParse(message); if (sign.success) this.alive(sign.data.params.threadId); }
     }
+  }
+
+  private async answer(id: string | number, prompt: ComputerPrompt) {
+    const allowed = await this.decide!(prompt).catch(() => false);
+    // Never `persist`: Flow keeps the person's decisions itself, so one taken back works at once.
+    this.reply({ id, result: { action: allowed ? 'accept' : 'decline', content: null, _meta: null } });
+  }
+
+  private reply(message: object) {
+    if (this.stopped) return;
+    try { this.transport.send(message); } catch { this.stop(true); }
   }
 
   private stop(unexpected: boolean) {

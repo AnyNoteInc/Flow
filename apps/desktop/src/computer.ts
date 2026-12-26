@@ -1,131 +1,85 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { app, dialog, shell, systemPreferences } from 'electron';
-import { desktopBundles, type AuthStatus, type ComputerPlugin, type ComputerUseStatus, type HostMessage } from '@flow/shared';
-import type { SessionLogger } from '@flow/logging';
-import type { AgentCommand } from './agent-memory';
+import { shell } from 'electron';
+import type { createComputerRuntime } from '@flow/config';
+import type { AuthStatus, ComputerReason, ComputerUseStatus, DesktopBundle } from '@flow/shared';
 import type { Handlers } from './gateway';
-import { assessComputerUse } from './readiness';
 
 interface Options {
-  logs: SessionLogger;
   account: () => AuthStatus;
   refreshAccount: () => Promise<AuthStatus>;
-  generation: () => number;
-  busy: () => boolean;
-  invoke: (command: AgentCommand, timeout: number) => Promise<HostMessage>;
+  /** The person's switch for work in programs. */
+  enabled: () => boolean;
+  runtime: ReturnType<typeof createComputerRuntime>;
+  /** Starts the runtime once, under the limits of a chat, and closes it. No model turn, no program is touched. */
+  start: (bundle: DesktopBundle) => Promise<boolean>;
   publish: (status: ComputerUseStatus) => void;
+  log: (status: ComputerUseStatus) => void;
+  now?: () => number;
 }
 
 const preferenceUrls = {
   screen: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
   accessibility: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
 };
+const missing = { platform: 'unsupported', app: 'app', runtime: 'runtime', signature: 'signature' } as const;
+/** A runtime that did not start is tried again after this time, or when the person asks. */
+const retryAfter = 5 * 60_000;
 
-function inspect(account: AuthStatus, plugin?: ComputerPlugin): ComputerUseStatus {
-  const simulated = account.mode === 'replay';
-  const os = process.platform;
-  const platform = os === 'darwin' || os === 'win32' || os === 'linux' ? os : 'other';
-  const catalog = simulated || (platform === 'darwin' && desktopBundles.some(bundle =>
-    existsSync(join(bundle, 'Contents/Resources/plugins/openai-bundled/.agents/plugins/marketplace.json'))));
-  let screenRecording = simulated;
-  let accessibility = simulated;
-  if (!simulated && platform === 'darwin' && account.mode !== 'smoke') {
-    // These methods check this process's grants. They never prompt or capture any media.
-    try { screenRecording = systemPreferences.getMediaAccessStatus('screen') === 'granted'; } catch { /* denied */ }
-    try { accessibility = systemPreferences.isTrustedAccessibilityClient(false); } catch { /* denied */ }
-  }
-  return assessComputerUse({ account, platform, plugin, catalog, screenRecording, accessibility });
-}
-
-export function monitorComputer(options: Options) {
+/**
+ * S8-08: whether the agent can work in the programs of this Mac. macOS asks for screen recording and accessibility for
+ * the service of OpenAI's application, not for Flow, and nobody else can read those grants: the interface tells where
+ * they are, and a call without them fails with a reason of its own.
+ */
+export function computerStatus({ account, refreshAccount, enabled, runtime, start, publish, log, now = Date.now }: Options) {
   let last: ComputerUseStatus | undefined;
-  let pending: Promise<ComputerUseStatus> | undefined;
-  let installing: Promise<ComputerUseStatus> | undefined;
+  let pending: Promise<{ status: ComputerUseStatus; bundle?: DesktopBundle }> | undefined;
+  let started: { key: string; ready: boolean; at: number } | undefined;
+  // The training profile starts without it, so that the way to turn it on can be seen.
+  let trained = false;
   let closed = false;
 
-  function emit(plugin?: ComputerPlugin) {
-    const next = inspect(options.account(), plugin);
-    if (!closed && !isDeepStrictEqual(next, last)) {
-      last = next;
-      if (!next.simulated && plugin) {
-        const { reason, mcpReady, accessibility, screenRecording } = next;
-        options.logs.log('info', 'computer.status', 'Состояние Computer Use изменилось', {
-          source: 'codex-host', data: { reason, mcpReady, accessibility, screenRecording },
-        });
+  async function inspect(): Promise<{ status: ComputerUseStatus; bundle?: DesktopBundle }> {
+    const current = await refreshAccount();
+    const simulated = current.mode === 'replay';
+    const answer = (reason: ComputerReason, version?: string) => ({ status: { reason, simulated, ...(version && { version }) } });
+    if (!current.online) return answer('offline');
+    // TODO(open-question-4) The internal provider needs a confirmed Responses endpoint.
+    if (current.method === 'apiKey' || current.provider === 'internal') return answer('apiKey');
+    if (!current.available || !current.method) return answer('signedOut');
+    if (current.mode === 'smoke' || !enabled()) return answer('off');
+    if (simulated) return answer(trained ? 'ready' : 'app');
+    const found = await runtime.find();
+    if (typeof found === 'string') return answer(missing[found]);
+    const { bundle, version } = found, key = bundle + '\n' + version;
+    if (started?.key !== key || !started.ready && now() - started.at > retryAfter)
+      started = { key, ready: await start(bundle).catch(() => false), at: now() };
+    return started.ready ? { ...answer('ready', version), bundle } : answer('failed', version);
+  }
+  function read() {
+    return pending ??= inspect().then(result => {
+      if (!closed && !isDeepStrictEqual(result.status, last)) {
+        last = result.status;
+        if (!last.simulated) log(last);
+        publish(last);
       }
-      options.publish(next);
-    }
-    return next;
+      return result;
+    }).finally(() => { pending = undefined; });
   }
-  async function read() {
-    const account = await options.refreshAccount();
-    if (closed || !account.available || account.mode === 'smoke' ||
-        account.method !== 'chatgpt' || account.provider === 'internal' ||
-        !['darwin', 'win32'].includes(process.platform)) return emit();
-    const epoch = options.generation();
-    const result = await options.invoke({ method: 'computerStatus' }, 40_000);
-    return emit(epoch === options.generation() && result.type === 'computer' ? result.plugin : undefined);
-  }
-  function refresh() {
-    return pending ??= read().finally(() => { pending = undefined; });
-  }
-  function status() {
-    // Only the initiating install request should fail. Observers share a
-    // fresh inspection after failure, preserving the specific plugin state.
-    return installing ? installing.catch(() => refresh()) : refresh();
-  }
-  async function install() {
-    if (closed || options.busy()) throw new Error('Установка недоступна.');
-    const before = await refresh();
-    if (!before.canInstall || options.busy() || closed) throw new Error('Установка недоступна.');
-    const epoch = options.generation();
-    if (!before.simulated) {
-      const reload = before.reason === 'server';
-      const { response } = await dialog.showMessageBox({
-        type: 'question', message: reload ? 'Перезагрузить MCP-серверы Codex?' : 'Установить Computer Use?',
-        detail: reload ? 'Codex повторно подключит инструменты профиля «Потока».' :
-          'Codex установит плагин из подписанного приложения OpenAI в профиль «Потока». Доступ к экрану и управлению компьютером настраивается отдельно в macOS.',
-        buttons: ['Отмена', reload ? 'Перезагрузить' : 'Установить'], defaultId: 0, cancelId: 0,
-      });
-      if (response !== 1) return before;
-    }
-    if (closed || epoch !== options.generation() || options.busy() || options.account().method !== 'chatgpt') {
-      throw new Error('Сеанс изменился.');
-    }
-    const result = await options.invoke({ method: before.reason === 'server' ? 'computerReload' : 'computerInstall' }, 225_000);
-    if (epoch !== options.generation() || result.type !== 'computer') {
-      options.logs.log('warn', 'computer.install.failed', 'Не удалось подключить Computer Use', { source: 'codex-host' });
-      throw new Error('Ошибка установки.');
-    }
-    options.logs.log('info', 'computer.install', 'Статус плагина Computer Use обновлён', { source: 'codex-host' });
-    return emit(result.plugin);
-  }
-  function check() {
-    if (!closed) void status().catch(() => {
-      if (!closed && (!last || !options.account().available)) emit();
-    });
-  }
+  const status = async () => (await read()).status;
   const handlers: Handlers = {
     'computerUse.status': status,
-    'computerUse.install': () => installing ??= install().finally(() => { installing = undefined; }),
-    'computerUse.openSettings': async permission => {
-      if (process.platform !== 'darwin' || options.account().mode !== 'live') throw new Error('Недоступно.');
-      await shell.openExternal(preferenceUrls[permission]);
+    'computerUse.check': async () => {
+      await pending?.catch(() => {});
+      started = undefined;
+      trained = true;
+      return status();
+    },
+    'computerUse.openSettings': async pane => {
+      if (account().mode === 'live' && process.platform === 'darwin') await shell.openExternal(preferenceUrls[pane]);
       return null;
     },
   };
-  const timer = setInterval(check, 30_000);
-  timer.unref();
-  app.on('browser-window-focus', check);
-  setImmediate(check);
-  return {
-    handlers, status, installing: () => !!installing,
-    close() {
-      closed = true;
-      clearInterval(timer);
-      app.off('browser-window-focus', check);
-    },
-  };
+  return { handlers, status, close() { closed = true; },
+    /** The application whose Computer Use a message may use now. */
+    usable: async () => (await read()).bundle };
 }

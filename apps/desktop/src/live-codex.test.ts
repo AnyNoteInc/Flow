@@ -19,8 +19,8 @@ import { companySummary } from './company-summary';
 // model name when a thread starts, fails the turn on an unknown one, and answers in prose unless
 // the turn carries an output schema.
 const fork = vi.hoisted(() => vi.fn());
-vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true }, shell: {}, dialog: {} }));
-vi.mock('./computer', () => ({ monitorComputer: () => ({ handlers: {}, installing: () => false, close: vi.fn() }) }));
+vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true, on: vi.fn(), off: vi.fn() }, shell: {}, dialog: {} }));
+vi.mock('./computer', () => ({ computerStatus: () => ({ handlers: {}, usable: async () => undefined, status: vi.fn(async () => ({})), close: vi.fn() }) }));
 
 type Rpc = { id?: number; method: string; params?: Record<string, unknown> };
 const reasoning = { supportedReasoningEfforts: ['low', 'medium', 'high'].map(reasoningEffort => ({ reasoningEffort, description: '' })), defaultReasoningEffort: 'medium' };

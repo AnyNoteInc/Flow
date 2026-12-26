@@ -140,7 +140,7 @@ export function createConfigService(home: string, onChange: () => void, sensitiv
   };
 }
 export { prepareCodex, prepareCodexRuns, processMemoryFolder, chatMemory, memoryFolder, memoryOwnership, smokeHome } from './codex.js';
-export { catalogEntry, desktopSignatureArgs, installedCache, verifiedComputerPlugin, verifiedComputerCatalog } from './installed-plugin.js';
+export * from './computer-runtime.js';
 
 export { issueWorkflowPath, readIssueWorkflow, issueTopology } from './workflows.js';
 

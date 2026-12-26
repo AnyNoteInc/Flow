@@ -16,10 +16,11 @@ import { backupList, backupRef, standardLimits, watchLimits, runRetentionDays, w
 import { codexModels, presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
-import { chatRoute, chatRouteOption, chatMessage, citation, sourceExcerpt, conversation, historyFilter, historyItem, sessionModel, contextUsage, workingCopyChanges, fileDiff, sessionChange } from './conversations.ts';
+import { chatRoute, chatRouteOption, chatMessage, chatProgress, citation, sourceExcerpt, conversation, historyFilter, historyItem, sessionModel, contextUsage, workingCopyChanges, fileDiff, sessionChange } from './conversations.ts';
 import { maxTerminals, terminalInfo, terminalInput, terminalOutput, terminalScreen, terminalSize } from './terminal.ts';
 import { browserAccount, browserAction, browserAddress, browserCard, browserChoice, browserLogin, browserPlace, browserOpened, browserSite, browserSiteKey,
   browserSitePolicy, browserSiteRule, browserState, maxBrowserAccounts, maxBrowserCards, maxBrowserLogins, maxBrowserSites } from './browser.ts';
+import { computerCard, computerChoice, computerOutcome, computerRule, computerUseStatus, maxComputerCards, maxComputerRules } from './computer.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
 import { serviceCheck } from './services.ts';
 import { extensionUsage } from './extensions.ts';
@@ -63,29 +64,14 @@ const chatState = chatIdentity.extend({
   title: historyItem.shape.title.optional(),
   model: sessionModel.optional(),
   context: contextUsage.optional(),
-  /** S7-08: the agent may work in the built-in browser in this session; its messages are then not remembered. */
-  browser: z.boolean().optional(),
-  /** The personal session began with MCP tools. The browser is not added to it. */
-  mcp: z.boolean().optional(),
+  /** S8-07: the session holds pages, letters or answers of servers, so Codex does not remember it. */
+  external: z.literal(true).optional(),
+  /** What the running turn shows, for a window opened meanwhile; later changes come as `chat.progress`. */
+  progress: chatProgress.optional(),
   /** Grows with every change of the account: the interface drops what it showed to the previous owner. */
   epoch: z.int().nonnegative().optional(),
   error: z.enum(['failed', 'interrupted', 'cancelUnconfirmed', 'memorySync', 'timeout', 'offline', 'unauthorized']).optional(),
 });
-const computerUseStatus = z.strictObject({
-  platform: z.enum(['darwin', 'win32', 'linux', 'other']),
-  platformSupported: z.boolean(),
-  pluginInstalled: z.boolean(),
-  pluginEnabled: z.boolean(),
-  version: z.string().max(128).optional(),
-  mcpReady: z.boolean(),
-  screenRecording: z.boolean(),
-  accessibility: z.boolean(),
-  canInstall: z.boolean(),
-  simulated: z.boolean(),
-  reason: z.enum(['offline', 'signedOut', 'apiKey', 'provider', 'unsupported', 'smoke', 'catalog',
-    'missing', 'disabled', 'blocked', 'server', 'serverDisabled', 'permissions', 'unknown', 'ready']),
-});
-export type ComputerUseStatus = z.infer<typeof computerUseStatus>;
 
 const fileError = z.strictObject({
   path: text,
@@ -344,8 +330,12 @@ export const requests = {
   'auth.status': { args: none, result: authStatus },
   'auth.signIn': { args: z.tuple([z.strictObject({ method: authMethod })]), result: authStatus },
   'computerUse.status': { args: none, result: computerUseStatus },
-  'computerUse.install': { args: none, result: computerUseStatus },
+  /** Looks at everything again: the person has just installed or updated something. */
+  'computerUse.check': { args: none, result: computerUseStatus },
   'computerUse.openSettings': { args: z.tuple([z.enum(['screen', 'accessibility'])]), result: done },
+  /** S8-08: the programs the agent has asked about, and what the person decided about each for good. */
+  'computerUse.apps': { args: none, result: z.array(computerRule).max(maxComputerRules) },
+  'computerUse.setApp': { args: z.tuple([computerRule.omit({ name: true })]), result: done },
   'updates.status': { args: none, result: updatesStatus },
   // S8-01: the core knows the only address; the renderer never names a version, a file or a place.
   'updates.check': { args: none, result: updatesStatus },
@@ -406,6 +396,9 @@ export const requests = {
   'inbox.decideTool': { args: z.tuple([toolChoice]), result: done },
   'inbox.browser': { args: z.tuple([memorySession]), result: z.array(browserCard).max(maxBrowserCards) },
   'inbox.decideBrowser': { args: z.tuple([browserChoice]), result: done },
+  /** S8-08: what the agent waits for in the programs of this Mac. */
+  'inbox.computer': { args: z.tuple([memorySession]), result: z.array(computerCard).max(maxComputerCards) },
+  'inbox.decideComputer': { args: z.tuple([computerChoice]), result: computerOutcome },
   'inbox.pushes': { args: z.tuple([memorySession]), result: z.array(branchPushCard).max(50) },
   'inbox.decidePush': { args: z.tuple([branchPushDecision]), result: branchPushOutcome },
   'inbox.browserPreview': { args: z.tuple([browserChoice.omit({ decision: true })]), result: pngData },
@@ -469,7 +462,6 @@ export const requests = {
   'chat.send': { args: z.tuple([chatIdentity.extend({ requestId: z.uuid().optional(), text: text.max(16_000).refine(value => value.trim().length > 0) })]), result: done },
   /** The choice counts from the next message (S7-04). */
   'chat.model': { args: z.tuple([chatIdentity.extend(sessionModel.shape)]), result: chatState },
-  'chat.browser': { args: z.tuple([chatIdentity.extend({ enabled: z.boolean() })]), result: chatState },
   /** The working copies of the open session and what changed in them (S7-05). */
   'chat.changes': { args: z.tuple([chatIdentity]), result: z.array(workingCopyChanges).max(12) },
   'chat.diff': { args: z.tuple([chatIdentity.extend({ copy: z.uuid(), path: z.string().min(1).max(4096) })]), result: fileDiff },
@@ -582,10 +574,12 @@ export const events = {
   'auth.changed': authStatus,
   'computerUse.changed': computerUseStatus,
   'chat.changed': chatState,
+  'chat.progress': chatProgress.extend({ generation: z.int().nonnegative() }),
   'terminal.output': terminalOutput,
   'terminal.exit': z.strictObject({ id: z.uuid(), code: z.int().nullable() }),
   'browser.changed': browserState,
   'browser.reviews': done,
+  'computer.reviews': done,
   'inbox.pushes': done,
   'config.changed': configReport,
   'settings.accessChanged': z.null(),

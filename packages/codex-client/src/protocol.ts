@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { computerPluginName, terminalSize } from '@flow/shared';
+import { computerAppId, computerAppName, computerCall, computerServerName, terminalSize, type ComputerAsk } from '@flow/shared';
 
 // Narrow runtime projections of the pinned app-server schema. In particular,
 // account/read never returns email, account IDs or credentials to the host.
@@ -12,17 +12,17 @@ const login = z.discriminatedUnion('type', [
 ]);
 const turn = z.object({ id, status: z.enum(['inProgress', 'completed', 'interrupted', 'failed']) });
 const thread = z.object({ id });
-const inventory = z.object({
-  marketplaces: z.array(z.object({
-    name: id, path: id.nullish(), plugins: z.array(z.object({
-      id, name: id, source: z.object({ type: id, path: z.string().nullish() }), installed: z.boolean(), enabled: z.boolean(), localVersion: id.nullish(),
-      installPolicy: z.string(), availability: z.string(), disabledReason: z.string().nullish(),
-    })),
-  })),
-});
+/**
+ * S8-08: a thread with Computer Use passes on what its runtime asks before a call in an app. Whatever else would ask
+ * is still refused without a question, as in every other thread.
+ */
+export const promptPolicy = { granular: { mcp_elicitations: true, sandbox_approval: false, rules: false, request_permissions: false, skill_approval: false } } as const;
+const policy = z.union([z.literal('never'), z.object({ granular: z.object({ mcp_elicitations: z.literal(true), sandbox_approval: z.literal(false),
+  rules: z.literal(false), request_permissions: z.literal(false).default(false), skill_approval: z.literal(false).default(false) }) })]);
+const reviewer = z.literal('user').optional();
 const opened = z.object({
   thread, model: id, cwd: id,
-  approvalPolicy: z.literal('never'),
+  approvalPolicy: policy, approvalsReviewer: z.string().optional(),
   sandbox: z.union([z.object({ type: z.literal('readOnly'), networkAccess: z.literal(false) }),
     z.object({ type: z.literal('workspaceWrite'), networkAccess: z.literal(false), writableRoots: z.array(id).default([]) })]),
   activePermissionProfile: z.object({ id }).nullish(),
@@ -70,14 +70,14 @@ export const protocol = {
       toolsError: z.string().nullish(), authStatus: id.optional(),
     })), nextCursor: id.nullish() }),
   },
-  // S6-18: no generic tool dispatch. These are the only two legal app-state requests,
-  // and the untrusted UI text cannot reach the method name or arguments of either.
+  // S6-18, S8-08: no generic tool dispatch. Flow itself reads the window of Apple Mail and tells the runtime that a
+  // turn is over; untrusted text cannot reach the method name or the arguments of either.
   'mcpServer/tool/call': {
-    input: z.discriminatedUnion('server', [
-      z.strictObject({ threadId: id, server: z.literal('cua_repl'), tool: z.literal('js'),
+    input: z.discriminatedUnion('tool', [
+      z.strictObject({ threadId: id, server: z.literal(computerServerName), tool: z.literal('js'),
         arguments: z.strictObject({ code: z.literal(appleMailSnapshot) }) }),
-      z.strictObject({ threadId: id, server: z.literal('computer-use'), tool: z.literal('get_app_state'),
-        arguments: z.strictObject({ app: z.literal('com.apple.mail') }) }),
+      z.strictObject({ threadId: id, server: z.literal(computerServerName), tool: z.literal('turn_ended'),
+        arguments: z.strictObject({ hook_event_name: z.literal('Stop'), session_id: id, turn_id: id }) }),
     ]),
     output: z.object({
       isError: z.boolean().nullish(),
@@ -85,23 +85,11 @@ export const protocol = {
     }).transform(({ content, isError }) => isError ? [] :
       content.flatMap(block => block.type === 'text' && block.text ? [block.text] : [])),
   },
-  'plugin/installed': {
-    input: z.strictObject({ installSuggestionPluginNames: z.array(computerPluginName) }), output: inventory,
-  },
-  'marketplace/add': {
-    input: z.strictObject({ source: id }),
-    output: z.object({ marketplaceName: z.literal('openai-bundled'), installedRoot: id }),
-  },
-  'plugin/install': {
-    input: z.strictObject({ marketplacePath: id, pluginName: computerPluginName }),
-    output: z.object({ authPolicy: z.enum(['ON_INSTALL', 'ON_USE']) }),
-  },
-  'config/mcpServer/reload': { input: empty, output: empty },
   'thread/start': {
     input: z.strictObject({
       // S6-17.3d2: only a live developer thread writes, to its worktree and without network.
       // S6-15: or the permission profile of its configuration, which also limits what the thread reads.
-      cwd: id, sandbox: z.enum(['read-only', 'workspace-write']).optional(), approvalPolicy: z.literal('never'),
+      cwd: id, sandbox: z.enum(['read-only', 'workspace-write']).optional(), approvalPolicy: policy, approvalsReviewer: reviewer,
       model: id.optional(), developerInstructions: id.optional(),
       ephemeral: z.boolean(), config: z.record(z.string(), z.json()),
     }),
@@ -110,7 +98,7 @@ export const protocol = {
   // S7-03: a reopened session continues its own thread, under the same limits as a new one.
   'thread/resume': {
     input: z.strictObject({
-      threadId: id, excludeTurns: z.literal(true), cwd: id, sandbox: z.literal('read-only').optional(), approvalPolicy: z.literal('never'),
+      threadId: id, excludeTurns: z.literal(true), cwd: id, sandbox: z.literal('read-only').optional(), approvalPolicy: policy, approvalsReviewer: reviewer,
       developerInstructions: id.optional(), config: z.record(z.string(), z.json()),
     }),
     output: opened,
@@ -151,11 +139,16 @@ export type Method = keyof typeof protocol;
 export type Params<M extends Method> = z.input<(typeof protocol)[M]['input']>;
 export type Result<M extends Method> = z.output<(typeof protocol)[M]['output']>;
 
+const message = z.object({ type: z.literal('agentMessage'), id: id.optional(), text: z.string(), phase: z.string().nullish() });
+/** A tool of a server while the agent uses it (S8-07). Of its arguments only what the agent calls the step is kept. */
+const toolCall = z.object({ type: z.literal('mcpToolCall'), id, server: id, tool: id,
+  arguments: z.object({ title: z.string().optional().catch(undefined) }).catch({}) });
 export const notification = z.discriminatedUnion('method', [
   z.object({ method: z.literal('item/completed'), params: z.object({
-    threadId: id, turnId: id,
-    item: z.object({ type: z.literal('agentMessage'), text: z.string(), phase: z.string().nullish() }),
+    threadId: id, turnId: id, item: z.discriminatedUnion('type', [message, toolCall]),
   }) }),
+  z.object({ method: z.literal('item/started'), params: z.object({ threadId: id, turnId: id, item: toolCall }) }),
+  z.object({ method: z.literal('item/agentMessage/delta'), params: z.object({ threadId: id, turnId: id, itemId: id, delta: z.string() }) }),
   z.object({ method: z.literal('thread/tokenUsage/updated'), params: z.object({
     threadId: id, turnId: id,
     tokenUsage: z.object({ last: z.object({ totalTokens: z.int().nonnegative() }), modelContextWindow: z.int().nullish() }),
@@ -172,3 +165,30 @@ export const notification = z.discriminatedUnion('method', [
   z.object({ method: z.literal('command/exec/outputDelta'), params: z.object({ processId: id, deltaBase64: z.string() }) }),
 ]);
 export type Notification = z.infer<typeof notification>;
+/** Any other notification of a thread: the turn is alive (S8-07). */
+export const activity = z.object({ method: z.string(), params: z.object({ threadId: id }) });
+
+/**
+ * S8-08: the one request of the app-server Flow answers. The runtime of Computer Use asks before every call in an app;
+ * the message for the person is not used: the core writes its own from the app and the kind of call.
+ */
+const computerPrompt = z.object({
+  method: z.literal('mcpServer/elicitation/request'),
+  params: z.object({
+    threadId: id, turnId: id.nullish(), serverName: z.literal(computerServerName), mode: z.literal('form'),
+    requestedSchema: z.object({ properties: z.record(z.string(), z.unknown()).optional() }).refine(form => !Object.keys(form.properties ?? {}).length),
+    _meta: z.object({
+      codex_approval_kind: z.literal('mcp_tool_call'), connector_id: z.literal('computer-use'), tool_name: computerCall,
+      tool_params: z.strictObject({ app: computerAppId }),
+      tool_params_display: z.array(z.object({ name: z.string(), value: z.unknown() })).max(8).optional().catch(undefined),
+    }),
+  }),
+});
+export interface ComputerPrompt { threadId: string; turnId?: string; ask: ComputerAsk }
+export function readComputerPrompt(raw: unknown): ComputerPrompt | undefined {
+  const prompt = computerPrompt.safeParse(raw);
+  if (!prompt.success) return undefined;
+  const { threadId, turnId, _meta: { tool_name: call, tool_params: { app }, tool_params_display: shown } } = prompt.data.params;
+  const name = computerAppName.safeParse(shown?.find(row => row.name === 'app')?.value);
+  return { threadId, ...(turnId && { turnId }), ask: { app, name: name.success ? name.data : app.slice(0, 100), call } };
+}

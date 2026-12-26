@@ -28,15 +28,11 @@ interface Options {
 
 const day = 86_400_000;
 const minute = (time: number) => Math.floor(time / 60_000) * 60_000;
-const canRead = (state: ComputerUseStatus) => state.platform === 'darwin' && !state.simulated &&
-  state.reason === 'ready' && state.mcpReady && state.screenRecording && state.accessibility;
+const canRead = (state: ComputerUseStatus) => !state.simulated && state.reason === 'ready';
 
-function unavailable(state: ComputerUseStatus) {
-  if (state.reason === 'serverDisabled')
-    return 'Codex сообщает, что сервер MCP плагина Computer Use выключен. Почта не открывалась.';
-  if (state.reason === 'server')
-    return 'Сервер Computer Use не предоставил инструменты Codex. Почта не открывалась. Проверьте сервер MCP в «Подключениях».';
-  return 'Для сводки нужен Computer Use на Mac. Проверьте подключение и разрешения в настройках.';
+function unavailable({ reason }: ComputerUseStatus) {
+  return 'Почта не открывалась: ' + (reason === 'off' ? 'работа в программах выключена в «Настройки → Права и безопасность».' :
+    'Computer Use сейчас недоступен. Причина — в «Расширения → Codex».');
 }
 
 // A missed deadline is delivered once, with its original timestamp. Include the

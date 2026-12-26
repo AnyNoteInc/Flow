@@ -25,6 +25,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, p
 import { closedFolders, createConfigService, smokeHome } from '@flow/config';
 import { supportArchive } from './support';
 import { localNetwork } from '@flow/integrations';
+import { createScreenLock } from '@flow/screen';
 import { createRedactor, createSessionLogger } from '@flow/logging';
 import { authorizeReplayDelivery } from '@flow/integrations';
 import { audiences, openStorage, type Storage } from '@flow/db';
@@ -35,6 +36,8 @@ import { companyFacts, processScope } from './repositories';
 import { startEngine } from './engine';
 import { startMcp } from './mcp';
 import { startAgent } from './agent';
+import { computerAccess, type ComputerAccess } from './computer-access';
+import { ownBundleIds } from './own-bundle';
 import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { testEncryption, testVault } from './test-vault';
 import { localFolderHandlers } from './local-folders';
@@ -128,6 +131,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   let processes: Awaited<ReturnType<typeof createProcesses>> | undefined;
   let engine: ReturnType<typeof startEngine> | undefined;
   let agent: ReturnType<typeof startAgent> | undefined;
+  let programs: ComputerAccess | undefined;
   let gateway: Awaited<ReturnType<typeof startMcp>> | undefined;
   let dailyBackup: NodeJS.Timeout | undefined;
   let upkeep: ReturnType<typeof maintenance> | undefined;
@@ -463,7 +467,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         }
         return true;
       },
-      operations: () => ({ ...processes?.tools, ...browserAgent?.tools }),
+      operations: () => ({ ...processes?.tools, ...browserAgent?.tools, ...programs?.tools }),
       isolated: () => !!gateway?.available() && !shutdown.exiting(),
       external: subject => external?.operations(subject) ?? imports?.operations(subject) ?? [],
       audit(entry) {
@@ -497,12 +501,18 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         const route = state?.route;
         if (state?.busy && route?.kind === 'branch' && db.branches.branch(route.branch)?.repository === repository) await agent?.handlers['chat.cancel']!('main');
       }).catch(() => logs.log('warn', 'repos.perimeter', 'Не удалось остановить ход сессии в ветке')) });
+    const withScreen = createScreenLock();
+    programs = computerAccess({ store: db.computer, owner: generation => agent?.owner(generation), own: ownBundleIds(), enabled: db.access.application,
+      redact: redactor.text, withScreen, changed: () => publish('computer.reviews', null),
+      decided: (conversation, text, go) => agent?.decided(conversation, text, go),
+      log: (event, data) => logs.log('info', 'computer.' + event, {
+        review: 'Агент ждёт решения о программе', approve: 'Человек разрешил работу в программе', look: 'Человек разрешил только смотреть', reject: 'Человек отказал',
+        expire: 'Карточка истекла', refused: 'Агента не пустили в программу', acts: 'Агент работает в программе', looks: 'Агент смотрит программу',
+      }[event], { source: 'codex-host', data }) });
     agent = startAgent({ home, logs, publish, redactor, vault, config,
       watchSession: () => { servers?.cancel(); imports?.cancel(); processes?.watchSession(); }, noteMessage: activity?.message,
       conversations: { history: db.chats, projects, repo: () => replay && db.access.repo(localProject.id), targets: () => processes?.targets() ?? [],
-        ...(!replay && { kinds: ['personal', 'process', 'design', 'watch', 'mcp', 'branch'] as const, facts: () => companyFacts(db),
-          personalMcp: (user: string) => !!imports?.scan(user).items.some(({ server, status }) =>
-            status === 'approved' && server.roles.includes('chat') && !server.projects.length && !server.workflows.length) }),
+        ...(!replay && { kinds: ['personal', 'process', 'branch'] as const, facts: () => companyFacts(db) }),
         disconnect: () => processes?.closeSessionRuns(),
         workspace: () => db.getSettings('data').workspace ?? 'workspace',
         runTitle: id => { try { return db.runs.get(id).event.title; } catch { return undefined; } },
@@ -514,7 +524,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         },
         branch: id => branches.chat(id),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) },
-      readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint,
+      readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint, programs, application: db.access.application,
       audit: action => db.trackProcessMemory(action, 'codex-runs') });
     if (!isolated) imports = liveMcp({
       home, db, redactor, vault, owner: agent.owner,
@@ -636,7 +646,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         agent!.graphAgent({ ...task, context,
           ...(!replay && { scope: processScope(db, job.workflowId), ...(job.memory && { memory: true as const }) }) }, signal, job)) :
         agent!.graphAgent(task, signal),
-      () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, agent, () => tools?.clear(), memories, bindingsForRoles,
+      () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, { ...agent, withScreen }, () => tools?.clear(), memories, bindingsForRoles,
       { vault: testBuild ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
         deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, channels, observed, browserAgent.tools,
       // S7-09: the browser step's agent works without memory, with the browser tools of its run only, and outside every
@@ -743,7 +753,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
     });
     updates.start();
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...branches.handlers, ...telegram.handlers, ...browser.handlers, ...browserAgent.handlers,
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...branches.handlers, ...telegram.handlers, ...browser.handlers, ...browserAgent.handlers, ...programs.handlers,
       ...(!replay && { 'mcp.imports': importedServers(home, agent.owner, redactor.containsSecret) }),
       'company.connections.check': (name: string) => checks.check(name, () => {
         const connection = db.companyConnections.get(name)?.connection;
@@ -766,7 +776,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
               skills: details?.kind === 'profile' ? details.skills : [], mcp: details?.kind === 'profile' ? details.mcp : [] }]) }),
           loadedSkills: () => loadedSkillNames(configReport().loaded),
           servers: () => { try { return registry?.scan(user).items.map(item => item.server) ?? []; } catch { return []; } },
-          chat: replay ? [] : ['personal', 'mcp'],
+          chat: replay ? [] : ['personal'],
           serverless: replay ? [] : ['daily-mail'],
           connections: () => db.companyConnections.list().map(view => view.connection.name),
           comms: () => accounts,

@@ -14,6 +14,7 @@ import { createInboxStore } from './inbox.js';
 import { commandStore } from './commands.js';
 import { toolActions } from './tool-actions.js';
 import { browserStore } from './browser.js';
+import { computerStore } from './computer.js';
 import { browserStepStore } from './browser-steps.js';
 import { localFolderStore } from './local-folders.js';
 import { localBranchStore } from './local-branches.js';
@@ -184,7 +185,7 @@ export async function openStorage(home: string, options: DatabaseOptions & {
         audit.run(Date.now(), 'user', action, target, '[]');
       },
       toolActions: toolActions(flow, mode),
-      browser: browserStore(flow, mode),
+      browser: browserStore(flow, mode), computer: computerStore(flow, mode),
       browserSteps: browserStepStore(flow, mode),
       folders: localFolderStore(flow),
       branches: localBranchStore(flow, mode),

@@ -61,8 +61,14 @@ export interface IssueOptions {
   verified?: () => boolean;
   /** The core's own record of what a call did. The model's text is never the source of a link. */
   completed?: (name: InternalTool, args: Output, result: Output) => void;
+  /** The conversation is about to hold what a site, a server or a run wrote (S8-07). */
+  outside?: () => void;
+  /** The time of this turn, when it is not the usual one. */
+  lifetime?: number;
 }
 interface Grant {
+  outside?: () => void;
+  lifetime: number;
   verified?: () => boolean;
   subject: ToolSubject;
   issued: number;
@@ -73,6 +79,8 @@ interface Grant {
   completed?: IssueOptions['completed'];
 }
 
+/** Answers made of Flow's own records. Everything else brings text somebody else wrote. */
+const ownContent = /^(?:memory_|workflow_|node_|confirm_|watch_(?:create|update|cancel)$)/;
 export const decisions = new Set<InternalTool>(['memory_propose', 'workflow_publish', 'workflow_unpublish', 'workflow_archive']);
 const questions = new Set<InternalTool>(['workflow_run', 'execution_stop', 'execution_retry', 'workflow_triggers']);
 export function defaultPolicy(name: InternalTool): ToolPolicy {
@@ -80,6 +88,8 @@ export function defaultPolicy(name: InternalTool): ToolPolicy {
 }
 
 function allowedFor(subject: Pick<ToolSubject, 'area' | 'runId' | 'role'>, name: InternalTool): ToolPolicy {
+  // A list to confirm belongs to the person's own chat (S8-08): it is answered on a card there.
+  if (name === 'confirm_action' && subject.area !== 'personal') return 'deny';
   // The read-only MCP conversation can only use its reviewed external catalog.
   if (subject.area === 'mcp') return 'deny';
   // S8-07: the ordinary chat has every tool of the application. What cannot be undone stays a decision of the person,
@@ -142,7 +152,7 @@ export function toolAuthority(options: Options) {
     grant?.controller.abort();
   }
   function active(grant: Grant) {
-    return !grant.controller.signal.aborted && now() >= grant.issued && now() - grant.issued < lifetime &&
+    return !grant.controller.signal.aborted && now() >= grant.issued && now() - grant.issued < grant.lifetime &&
       options.current(grant.subject);
   }
   function decision(subject: ToolSubject, name: InternalTool) {
@@ -175,7 +185,7 @@ export function toolAuthority(options: Options) {
     } catch { map.clear(); }
     return map;
   }
-  function issue(endpoint: McpEndpoint, raw: ToolSubject, { stable, completed, verified }: IssueOptions = {}) {
+  function issue(endpoint: McpEndpoint, raw: ToolSubject, { stable, completed, verified, outside, lifetime: own = lifetime }: IssueOptions = {}) {
     const subject = Object.freeze(toolSubject.parse(raw));
     for (const [key, old] of grants) {
       if (!active(old) || old.subject.threadId === subject.threadId) revoke(key);
@@ -191,7 +201,7 @@ export function toolAuthority(options: Options) {
     const catalog = chat ? conversations.get(identity) : undefined;
     const external = catalog ?? (chat && conversations.size >= 128 ? new Map<string, BoundTool>() : bind(subject));
     if (chat && !catalog && conversations.size < 128) conversations.set(identity, external);
-    const grant: Grant = { subject, verified, issued: now(), externalRead: subject.externalContext, external, tickets: new Set(), controller: new AbortController(), completed };
+    const grant: Grant = { subject, verified, issued: now(), externalRead: subject.externalContext, external, tickets: new Set(), controller: new AbortController(), completed, outside, lifetime: own };
     grants.set(key, grant);
     const lease = toolLease.parse({ endpoint, grantToken: key, session: subject.session, threadId: subject.threadId });
     // A late release of an earlier turn must not close the turn that now holds the same key.
@@ -239,8 +249,9 @@ export function toolAuthority(options: Options) {
       check();
       const signal = bound ? AbortSignal.any([grant.controller.signal, bound.controller.signal]) : grant.controller.signal;
       if (bound || (name && !name.startsWith('memory_'))) grant.externalRead = true;
+      if (!name || !ownContent.test(name)) grant.outside?.();
       const result = await execute(args, { subject, decision: access, check, signal, external: !!grant.externalRead,
-        markExternal: () => { grant.externalRead = true; } });
+        markExternal: () => { grant.externalRead = true; grant.outside?.(); } });
       check();
       if (!safe(result, options.sensitive)) return refuse();
       const picture = (result as { [toolImageKey]?: unknown })[toolImageKey];

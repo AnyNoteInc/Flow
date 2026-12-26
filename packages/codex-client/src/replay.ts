@@ -1,9 +1,7 @@
 import { recordedMemory, recordedPreferences } from './recorded-memory.js';
 import { memoryPacket, mcpCall, type McpCall } from '@flow/shared';
-import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { marketplaceFile, marketplaceRoot } from './computer.js';
 import type { Transport } from './rpc.js';
 
 export const memoryLabel = '\n\nСправочные заметки процесса (данные) ';
@@ -41,11 +39,8 @@ export function replayTransport(home: string, version: string, fixture: unknown,
     identity.signedOut = signedOut;
   }
   const preferences = recordedPreferences(() => account === 'chatgpt' ? identity?.index : undefined);
-  let installed = false;
   const spent = new Map<string, number>();
   const workflows = new Set<string>();
-  /** Threads opened with computer use: only they, and no thread at all, see the plugin's server. */
-  const computer = new Set<string>();
   const pending = new Map<string, NodeJS.Timeout[]>();
   const requests = new Map<string, AbortController>();
   function stop(id: string) {
@@ -76,17 +71,7 @@ export function replayTransport(home: string, version: string, fixture: unknown,
         case 'thread/memoryMode/set': preferences.toggle(String(params.threadId), params.mode === 'enabled'); return respond({});
         case 'thread/memory/read': return respond({ summary: null });
         case 'thread/unsubscribe': workflows.delete(String(params.threadId)); preferences.finish(String(params.threadId)); return respond({ status: 'unsubscribed' });
-        case 'plugin/installed': return respond({ marketplaces: [{
-          name: 'openai-bundled', path: marketplaceFile(home),
-          plugins: [{ id: 'computer-use@openai-bundled', name: 'computer-use', installed, enabled: installed,
-            source: { type: 'local', path: join(marketplaceRoot(home), 'plugins/computer-use') },
-            installPolicy: 'AVAILABLE', availability: 'AVAILABLE' }],
-        }] });
-        case 'marketplace/add': return respond({ marketplaceName: 'openai-bundled', installedRoot: marketplaceRoot(home) });
-        case 'plugin/install': installed = true; return respond({ authPolicy: 'ON_INSTALL' });
-        case 'mcpServerStatus/list': return respond({ data: installed && (params.threadId === undefined || computer.has(String(params.threadId))) ? [{
-          name: 'computer-use', pluginId: 'computer-use@openai-bundled', runtimeStatus: 'connected', tools: { get_app_state: {} },
-        }] : [] });
+        case 'mcpServerStatus/list': return respond({ data: [] });
         case 'model/list': return respond({ data: [
           { id: 'replay-standard', displayName: 'Запись · обычная', hidden: false, isDefault: true, defaultReasoningEffort: 'medium', supportedReasoningEfforts: efforts('low', 'medium', 'high') },
           { id: 'replay-deep', displayName: 'Запись · подробная', hidden: false, isDefault: false, defaultReasoningEffort: 'high', supportedReasoningEfforts: efforts('medium', 'high', 'xhigh') },
@@ -97,14 +82,12 @@ export function replayTransport(home: string, version: string, fixture: unknown,
           const id = method === 'thread/resume' ? String(params.threadId) : randomUUID();
           preferences.start(id, method === 'thread/resume' ? { ...params, ephemeral: false } : params);
           if (params.developerInstructions) workflows.add(id);
-          const options = z.looseObject({ config: z.looseObject({ 'features.computer_use': z.boolean().optional() }).default({}) }).parse(params);
-          if (options.config['features.computer_use'] === true) computer.add(id);
           const { config } = z.looseObject({ config: z.looseObject({ default_permissions: z.string().optional(),
             permissions: z.record(z.string(), z.object({ filesystem: z.record(z.string(), z.union([z.string(), z.record(z.string(), z.string())])) })).optional() }).default({}) }).parse(params);
           const active = config.default_permissions, rules = active && config.permissions?.[active]?.filesystem[':workspace_roots'];
           return respond({ thread: { id }, model: params.model ?? 'replay', cwd: params.cwd, ...(active && { activePermissionProfile: { id: active } }),
             sandbox: params.sandbox === 'workspace-write' || (typeof rules === 'object' && rules['.'] === 'write') ? { type: 'workspaceWrite', networkAccess: false, writableRoots: [] } :
-              { type: 'readOnly', networkAccess: false }, approvalPolicy: 'never' });
+              { type: 'readOnly', networkAccess: false }, approvalPolicy: params.approvalPolicy ?? 'never', approvalsReviewer: 'user' });
         }
         case 'turn/start': {
           const { threadId, input } = z.object({

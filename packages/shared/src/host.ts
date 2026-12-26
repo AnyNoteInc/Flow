@@ -6,11 +6,11 @@ import { watchCheck, watchVerdict } from './watches.js';
 import { repositorySlot } from './repositories.ts';
 import { threadScope } from './codex-scope.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
-import { contextUsage, questionAnswer, sessionModel } from './conversations.js';
+import { chatStep, contextUsage, questionAnswer, sessionModel } from './conversations.js';
 import { toolLease } from './tools.js';
 import { terminalSize } from './terminal.js';
 import { digest, workflowLinks, workflowTestTarget, plainInstruction, referenceName } from './workflows.js';
-import { computerPlugin } from './computer.js';
+import { computerAsk, desktopBundle } from './computer.js';
 import { credentialLiteral, decodeEscapes } from './sensitive.js';
 import { withoutCode } from './codex-scope.js';
 import { z } from 'zod';
@@ -144,7 +144,8 @@ export const computerMailInput = z.array(z.strictObject({
 }).refine(safePreview)).min(1).max(50).refine(rows => rows.every((row, i) => row.id === String(i + 1)));
 const mailCheck = { id, ...screenKey, session: z.uuid(), nonce: z.uuid() };
 
-export const chatPurpose = z.enum(['design', 'watch', 'assistant', 'mcp', 'personal', 'browser']);
+/** S8-07: the person's chat with every tool they allowed, or the helper of one process. */
+export const chatPurpose = z.enum(['personal', 'assistant']);
 /**
  * S7-06: a terminal of the person, started by a separate app-server with the user's rights. The core picks the folder,
  * the shell and its environment; the host only passes them on. Its output goes back to the core, not to a thread.
@@ -163,7 +164,8 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('status') }),
   z.strictObject({ id, method: z.literal('interfaceCheck'), task: interfaceCheckTask,
     tools: z.literal(true).optional(), session: z.uuid().optional() }),
-  z.strictObject({ id, method: z.literal('computerMail'), session: z.uuid(), task: computerMailTask }),
+  /** `computer` is the application whose Computer Use reads Apple Mail; a task with previews needs none (S8-08). */
+  z.strictObject({ id, method: z.literal('computerMail'), session: z.uuid(), task: computerMailTask, computer: desktopBundle.optional() }),
   z.strictObject({ method: z.literal('mailChecked'), ...mailCheck, allowed: z.boolean() }),
   z.strictObject({ id, method: z.literal('graphAgent'), task: graphAgentTask,
     tools: z.literal(true).optional(), session: z.uuid().optional() }),
@@ -173,9 +175,10 @@ export const hostRequest = z.discriminatedUnion('method', [
     resume: z.strictObject({ index: screenAction.shape.index, changed: z.boolean() }).optional() }),
   z.strictObject({ id, method: z.literal('screenInterrupt'), ...screenKey }),
   z.strictObject({ id, method: z.literal('screenEnd'), ...screenKey }),
-  z.strictObject({ id, method: z.literal('computerStatus') }),
-  z.strictObject({ id, method: z.literal('computerInstall') }),
-  z.strictObject({ id, method: z.literal('computerReload') }),
+  /** S8-08: does the runtime of this verified application start under Flow's settings. No model turn, no app is touched. */
+  z.strictObject({ id, method: z.literal('computerStatus'), computer: desktopBundle }),
+  /** The core's one answer to `askComputer`. */
+  z.strictObject({ id, method: z.literal('computerDecided'), nonce: z.uuid(), allowed: z.boolean() }),
   z.strictObject({ id, method: z.literal('login'), auth: method, apiKey: z.string().min(1).optional() }),
   z.strictObject({ id, method: z.literal('logout'), pendingOnly: z.literal(true).optional() }),
   z.strictObject({ id, method: z.literal('grantTools'), threadId: z.uuid(), lease: toolLease.optional() }),
@@ -186,6 +189,8 @@ export const hostRequest = z.discriminatedUnion('method', [
     purpose: chatPurpose.optional(), facts: z.string().max(16_000).optional(), session: z.uuid(), threadId: id, text: z.string().min(1).max(16_000), memory: threadMemory.optional(),
     // S7-03: the Codex thread a reopened session continues, and its last messages if that thread is gone.
     resume: id.optional(), history: z.string().max(16_000).optional(),
+    // S8-08: the verified application whose Computer Use this chat may use. Without it the chat has none.
+    computer: desktopBundle.optional(),
     // S7-04: the choice of the session. Codex would keep an earlier one, so it goes with every message.
     choice: sessionModel.optional(),
     // S7-11: a session in a branch of the person's own repository whose code may reach Codex: the branch's working
@@ -234,7 +239,14 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('watchVerdict'), id, verdict: watchVerdict }),
   z.strictObject({ type: z.literal('question'), id, answer: questionAnswer }),
   z.strictObject({ type: z.literal('answer'), id, links: workflowLinks.optional(), text: z.string().min(1).max(256_000) }),
-  z.strictObject({ type: z.literal('computer'), id, plugin: computerPlugin }),
+  /** S8-08: the runtime started and gave its tools. */
+  z.strictObject({ type: z.literal('computer'), id, ready: z.boolean() }),
+  /** S8-08: Computer Use asks before each call in an app; nothing happens there until the core answers with the nonce. */
+  z.strictObject({ type: z.literal('askComputer'), id, nonce: z.uuid(), ask: computerAsk }),
+  /** The question is over without an answer: the turn ended or was stopped. */
+  z.strictObject({ type: z.literal('askOver'), id, nonce: z.uuid() }),
+  /** S8-07: the message the agent is writing, whole so far, and the tool it is using now; null when it has finished. */
+  z.strictObject({ type: z.literal('progress'), id, text: z.string().max(256_000).optional(), step: chatStep.nullable().optional() }),
   z.strictObject({ type: z.literal('models'), id, models: codexModels }),
   z.strictObject({ type: z.literal('usage'), id, context: contextUsage }),
   z.strictObject({ type: z.literal('personalNotes'), id, lines: z.array(memoryText).max(100) }),
