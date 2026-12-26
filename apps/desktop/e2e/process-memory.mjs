@@ -116,7 +116,7 @@ test('process memory can promote an actual personal fixture, survive its reset a
     }, generation);
     await entry.getByRole('button', { name: 'Закрепить' }).click();
     await entry.getByText('Закреплено').waitFor();
-    await assert.rejects(page.evaluate(args => window.flow.memory.forget(args), stale));
+    assert.deepEqual(await page.evaluate(args => window.flow.memory.forget(args), stale), { ok: false, reason: 'changed' });
     await entry.getByRole('button', { name: 'Изменить' }).click();
     await entry.getByLabel('Текст заметки').fill(edited);
     await entry.locator('input[type=date]').fill('2099-12-31');

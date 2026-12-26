@@ -33,13 +33,15 @@ test('the settings matrix applies tool, project, source and watch restrictions a
   try {
     await open();
     const { epoch, tools } = await controls();
-    // 44 internal tools, among them five reads of Grafana, Elasticsearch and Jaeger (S6-12) and eleven of the
-    // built-in browser (S7-08), for five roles.
-    assert.equal(tools.length, 220);
+    // 48 internal tools, among them five reads of Grafana, Elasticsearch and Jaeger (S6-12), eleven of the
+    // built-in browser (S7-08) and five of the notes (S8-09), for five roles.
+    assert.equal(tools.length, 240);
     assert.equal(tools.find(row => row.name === 'browser_read' && row.role === 'chat').effective, 'allow');
     assert.equal(tools.find(row => row.name === 'browser_submit' && row.role === 'developer').effective, 'deny');
     assert.equal(tools.find(row => row.name === 'trace_get' && row.role === 'assistant').effective, 'deny');
-    assert.equal(tools.find(row => row.name === 'memory_search' && row.role === 'chat').effective, 'deny');
+    assert.equal(tools.find(row => row.name === 'memory_search' && row.role === 'chat').effective, 'allow');
+    assert.equal(tools.find(row => row.name === 'memory_save' && row.role === 'chat').effective, 'ask');
+    assert.equal(tools.find(row => row.name === 'memory_save' && row.role === 'reviewer').effective, 'deny');
     assert.equal(tools.find(row => row.name === 'memory_propose' && row.role === 'reviewer').effective, 'ask');
     assert.equal(tools.find(row => row.name === 'workflow_create' && row.role === 'developer').effective, 'deny');
     const forbidden = { epoch, kind: 'tool', name: 'workflow_publish', role: 'chat', policy: 'allow' };

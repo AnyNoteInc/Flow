@@ -22,7 +22,7 @@ const sections = [
   { name: 'Процессы и правила', ready: page => page.getByRole('link', { name: 'Маршрут чата' }) },
   { name: 'Наблюдения', ready: page => page.getByRole('combobox', { name: 'Куда уведомлять' }) },
   // A role cannot do more than its limit: such a row says «Ограничение роли».
-  { name: 'Права и безопасность', ready: page => page.getByText('workflow_list', { exact: true }), off: ['memory_search', 'memory_propose'] },
+  { name: 'Права и безопасность', ready: page => page.getByText('workflow_list', { exact: true }), off: ['memory_propose'] },
   { name: 'Данные и журналы', ready: page => page.getByRole('button', { name: 'Создать копию' }) },
   // «Проверка работает в установленном приложении.» stands above the button.
   { name: 'Обновления', ready: page => page.getByText('Проверка работает в установленном приложении.'), off: ['Проверить обновления'] },

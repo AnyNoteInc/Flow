@@ -111,7 +111,11 @@ test('a recorded preference crosses personal threads only, with a confirmed rese
       dialog.showMessageBox = async () => ({ response: 1 });
       shell.openPath = async path => { globalThis.fixtureFolder = path; return ''; };
     });
-    await page.evaluate(() => window.flow.memory.codex.openFolder());
+    const openFolder = () => page.evaluate(async () => {
+      const { generation } = await window.flow.chat.state('main');
+      return window.flow.memory.openFolder({ generation, place: 'chat' });
+    });
+    await openFolder();
     const folder = await desktop.evaluate(() => globalThis.fixtureFolder);
     assert.ok(folder.startsWith(join(home, 'state', 'codex-profile', 'memory-fixtures') + (process.platform === 'win32' ? '\\' : '/')));
     const marker = join(folder, 'example.md');
@@ -149,8 +153,8 @@ test('a recorded preference crosses personal threads only, with a confirmed rese
     await page.evaluate(async () => {
       await window.flow.auth.signOut({ pendingOnly: false });
       await window.flow.auth.signIn({ method: 'chatgpt' });
-      await window.flow.memory.codex.openFolder();
     });
+    await openFolder();
     assert.notEqual(await desktop.evaluate(() => globalThis.fixtureFolder), folder);
   } finally {
     await desktop?.close();

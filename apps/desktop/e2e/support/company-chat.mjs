@@ -53,6 +53,14 @@ export function companyChat({ home, args, send, record }) {
     [/^Человек разрешил карточку .*Удалить 2 письма/, async ({ step }) => await step('Удаляю письма из перечня', 'press_key') ?
       '## Готово\n\n| Письмо | Итог |\n| --- | --- |\n| Счёт за ноябрь | удалено |\n| Скидки недели | удалено |\n\n```mermaid\ngraph LR\n  A[Входящие] --> B[Корзина]\n```' :
       'Доступ к Почте отозван, письма на месте.'],
+    // S8-09: a summary goes into the notes with one call, and a later session finds one letter of it by a question.
+    [/^Запомни сводку/, async ({ tool }) => {
+      const { status, notes } = await tool('memory_save', { topic: 'Почта', items: Array.from({ length: 20 }, (_, i) =>
+        `Письмо ${i + 1}: проект ${i === 6 ? 'Альфа' : 'Бета'}, этап ${i + 1} согласован.`) });
+      return status === 'waiting' ? `Записи ждут вашего решения: ${notes}.` : 'Записей нет.';
+    }],
+    [/^Человек согласился с карточкой \S+: записи сохранены/, async () => 'Сводка сохранена.'],
+    [/^Какой прогресс/, async ({ tool }) => (await tool('memory_search', { query: 'прогресс по проекту Альфе', limit: 1 })).items[0]?.fragment ?? 'Не нашёл.'],
     [/^Подожди/, ({ step }) => step('Жду', 'get_app_state').then(() => 'Готово.')],
   ];
   return {
