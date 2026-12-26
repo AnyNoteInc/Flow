@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  isDailyMail, publicationCard, publicationContent, publicationDecision, publicationSnapshot, runId, toolRole, workflowDocument,
+  mailSource, publicationCard, publicationContent, publicationDecision, publicationSnapshot, runId, toolRole, workflowDocument,
   type ExecutionMode, type PublicationCard, type PublicationContent, type PublicationDecision, type ToolRole, type WorkflowDocument,
 } from '@flow/shared';
 
@@ -17,9 +17,9 @@ function parse({ id, status, content, createdAt, version, workflow }: Row) {
   return publicationCard.parse({ ...snapshot, digest: hash(JSON.stringify(snapshot)) });
 }
 
-/** Whose tools a process can call. The mail summary calls none, and a browser step works as an analyst. */
+/** Whose tools a process can call. One that reads letters calls none, and a browser step works as an analyst. */
 function graphRoles(graph: WorkflowDocument): ToolRole[] {
-  return isDailyMail(graph) ? [] : graph.nodes.flatMap(node => node.type === 'agent' ? [node.parameters.role] : node.type === 'browser' ? ['analyst'] : []);
+  return mailSource(graph) ? [] : graph.nodes.flatMap(node => node.type === 'agent' ? [node.parameters.role] : node.type === 'browser' ? ['analyst'] : []);
 }
 
 export function publicationStore(db: Database.Database, mode: ExecutionMode) {
@@ -185,8 +185,10 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
     }).immediate();
   }
   function workflows() {
-    return db.prepare<[string], string>("SELECT DISTINCT workflow_id FROM runtime.inbox_items WHERE mode=? " +
-      "AND workflow_id IS NOT NULL AND run_id IS NULL AND status='approved'").pluck().all(mode);
+    // A removed draft (S8-11) leaves its decisions in the history of the Inbox and nothing to deploy.
+    return db.prepare<[string], string>("SELECT DISTINCT workflow_id FROM runtime.inbox_items i WHERE mode=? " +
+      "AND workflow_id IS NOT NULL AND run_id IS NULL AND status='approved' AND EXISTS (SELECT 1 FROM runtime.workflow_changes c " +
+      "WHERE c.mode=i.mode AND c.workflow_id=i.workflow_id)").pluck().all(mode);
   }
   return { get, list, rights, carryRights, bindings, create, decide, approved, latest, checkpoint, workflows, expire: (id: string) => db.transaction(expire).immediate(id) };
 }

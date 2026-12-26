@@ -185,3 +185,24 @@ it.each(['unpublish', 'archive'] as const)('does not run a rejected, blocked or 
   expect(db.runs.list()).toHaveLength(0);
   expect(clock.list()).toHaveLength(0);
 });
+
+it('asks for the mailbox of each process on its own when two are due at the same minute (S8-11)', async () => {
+  clock.close();
+  const plan = (workflowId: string) => ({ workflowId, trigger: schedule, nextAt: now, version: { revision: 1, digest: 'c'.repeat(64) }, enabled: true, activation: workflowId, control: 1 });
+  const enqueue = vi.fn(), asked: Record<string, (ready: boolean) => void> = {};
+  vi.spyOn(db.schedules, 'list').mockReturnValue([plan('first'), plan('second')] as never);
+  vi.spyOn(db.schedules, 'get').mockImplementation(workflow => plan(workflow) as never);
+  vi.spyOn(db.schedules, 'advance').mockReturnValue(undefined as never);
+  vi.spyOn(db.runs, 'scheduled').mockReturnValue(false as never);
+  vi.spyOn(db.publications, 'latest').mockImplementation(workflow => ({ stage: 'applied',
+    card: { id: workflow, content: { action: 'publish', version: plan(workflow).version, name: workflow, project: 'personal', mailbox: 'apple', trigger: schedule } } }) as never);
+  clock = scheduleRunner({ db, changed: vi.fn(), failed, now: () => now,
+    mailReady: workflow => new Promise(resolve => { asked[workflow] = resolve; }), deploy: { state: () => 'ready', blocked: () => undefined, enqueue } });
+  clock.connect();
+  expect(Object.keys(asked)).toEqual(['first', 'second']);
+  asked.second!(true);
+  await vi.waitFor(() => expect(enqueue.mock.calls.map(call => call[0])).toEqual(['second']));
+  asked.first!(false);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(enqueue).toHaveBeenCalledTimes(1);
+});

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { EngineTimeout, confirmLabStep, draftSeconds, executeDraft, withLab, type N8nApi, type PerformStep, type Runtime } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
-  dailyMailId, isDailyMail, type Presets, type SourceKind, sameRevision, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
+  dailyMailId, isDailyMail, mailSource, type Presets, type SourceKind, sameRevision, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
   type WorkflowTestStep, type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation, type ServiceConnection,
 } from '@flow/shared';
 import { testedProfiles, expectedNode, localSummary, summaryFixture, TestFailure, type GraphAgent } from './summary';
@@ -124,8 +124,8 @@ export function workflowTests(options: Options) {
   }
   function configuration(graph: WorkflowDocument) {
     const settings = options.presets?.();
-    // The fixed Apple Mail task has no repository, external tools or custom role files.
-    if (isDailyMail(graph)) return { presets: settings, revision: undefined };
+    // A process that reads letters has no repository, external tools or custom role files.
+    if (mailSource(graph)) return { presets: settings, revision: undefined };
     return options.bindings?.configuration(graph, settings) ?? { presets: settings, revision: undefined };
   }
   function checked(target: WorkflowTestTarget) {
@@ -158,7 +158,7 @@ export function workflowTests(options: Options) {
       history.forgetTest(input.id, input.version);
       const { presets: snapshot, revision: profileRevision } = configuration(document.graph);
       const profiles = testedProfiles(document.graph, snapshot);
-      const fixed = isDailyMail(document.graph) || document.graph.nodes.some(node => node.type === 'communicate');
+      const fixed = !!mailSource(document.graph) || document.graph.nodes.some(node => node.type === 'communicate');
       const agent = fixed ? options.agent : options.bindings?.forGraph(options.agent, document.graph, profileRevision) ?? options.agent;
       const guard = testPlan(input, document, agent, signal, snapshot,options.redactor, options.company, options.progress);
       plan = guard;

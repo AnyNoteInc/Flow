@@ -44,7 +44,7 @@ export { type LocalFolderRow, type LocalFolderStore } from './local-folders.js';
 export { type LocalBranchRow, type LocalBranchStore, type LocalRepositoryRow } from './local-branches.js';
 export type { RunAccess } from './overview.js';
 export type { MessageRoutes, MessageNotice } from './comm-events.js';
-export type { RunOrigin, RunStore } from './runs.js';
+export type { RunOrigin, RunStore, StepReport } from './runs.js';
 import { settings } from './schema.js';
 
 const defaults: Partial<Record<SettingsGroup, SettingsValues>> = settingsDefaults;

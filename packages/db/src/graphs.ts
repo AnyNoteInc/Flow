@@ -72,8 +72,27 @@ export function graphHistory(db: Database.Database, mode: ExecutionMode) {
     const written = actor.tool === 'autosave' ? open(id, Date.now()) : undefined;
     return written ?? Math.max(latest(id)?.revision ?? 0, applied(id)?.revision ?? 0) + 1;
   }
+  /** Why the history of a process cannot be removed (S8-11): it was published, or a run refers to it. */
+  function kept(id: string): 'published' | 'runs' | undefined {
+    if (applied(id) || db.prepare(`SELECT 1 FROM runtime.inbox_items i LEFT JOIN runtime.workflow_deployments d ON d.item_id=i.id
+      WHERE i.mode=? AND i.workflow_id=? AND i.run_id IS NULL AND i.status='approved' AND coalesce(d.stage,'approved')<>'blocked'`).get(mode, id)) return 'published';
+    return db.prepare('SELECT 1 FROM runtime.runs WHERE mode=? AND workflow_id=?').get(mode, id) ? 'runs' : undefined;
+  }
   return {
-    applied, latest, history, get, next,
+    applied, latest, history, get, next, kept,
+    /** Whether anything still speaks of this id: a new process never takes the name of an old one. */
+    known: (id: string) => !!applied(id) || !!db.prepare(`SELECT 1 FROM runtime.workflow_changes WHERE workflow_id=@id
+      UNION ALL SELECT 1 FROM runtime.inbox_items WHERE workflow_id=@id UNION ALL SELECT 1 FROM runtime.runs WHERE workflow_id=@id`).get({ id }),
+    /** The versions and checks of a draft whose file is already gone. */
+    remove(raw: string) {
+      const id = editableWorkflowId.parse(raw);
+      db.transaction(() => {
+        if (kept(id)) throw new Refusal('CONFLICT');
+        for (const table of ['workflow_tests', 'workflow_writes', 'workflow_changes'])
+          db.prepare('DELETE FROM runtime.' + table + ' WHERE mode=? AND workflow_id=?').run(mode, id);
+        db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user','workflow.removed',?,'[]')").run(Date.now(), id);
+      }).immediate();
+    },
     author(id: string, revision: number) {
       const row = db.prepare<[string, string, number], Row>(rows + ' AND revision=?').get(mode, id, revision);
       if (!row) throw new Error('Missing author');

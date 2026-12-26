@@ -138,7 +138,8 @@ export function browserSteps(options: BrowserStepOptions) {
   }
   /** What the agent before this step reported, as the run keeps it: the same before and after a restart. */
   function context(runId: string) {
-    return db.runs.detail(runId).steps.filter(step => step.kind === 'agent' && step.status === 'completed').at(-1)?.summary ?? undefined;
+    const step = db.runs.detail(runId).steps.findLast(item => item.kind === 'agent' && item.status === 'completed');
+    return step && (db.runs.output(runId, step.id) ?? step.summary ?? undefined);
   }
   function stop(runId: string, outcome: 'cancel' | 'fail', reason: string) {
     options.log('warn', 'browser.step.' + (outcome === 'cancel' ? 'cancelled' : 'failed'), reason, runId);
@@ -247,7 +248,7 @@ export function browserSteps(options: BrowserStepOptions) {
       // A form sent before a restart is not sent again: the step only goes on.
       const sent = db.browserSteps.get(stepId)?.phase === 'sent';
       const meta = sent ? { summary: 'Форма шага отправлена после одобрения во «Входящих» до перезапуска приложения.' } :
-        await work(runId, stepId, signal).then(answer => ({ summary: answer.report.slice(0, 500), model: answer.model, threadId: answer.threadId }));
+        await work(runId, stepId, signal).then(answer => ({ summary: answer.report.slice(0, 500), output: answer.report, model: answer.model, threadId: answer.threadId }));
       await parked(runId, signal);
       const queue = options.queue();
       if (!queue) throw new Error('No queue');

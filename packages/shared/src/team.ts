@@ -3,7 +3,7 @@ import { secretRef } from './files.ts';
 import { executionId, runId, slotCount, teamDecision } from './ipc.ts';
 import { agentHostId, deviceToken, teamEnrollRequest, teamProtocolVersion, teamServerUrl } from './team-core.ts';
 import { routedEvent } from './routing.ts';
-import { graphRevision, plainInstruction, projectName, referenceName, sourceKind, versionedWorkflow } from './workflows.ts';
+import { graphRevision, plainInstruction, projectName, referenceName, sourceKind, stepInstruction, versionedWorkflow } from './workflows.ts';
 
 // Team mode (S5-01): a headless team core, n8n in queue mode, a relay and agent hosts.
 // These are wire schemas only. Each side validates what it receives. Settings, status and
@@ -105,7 +105,7 @@ export const agentTask = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('worktree.prepare'), taskId: uuid, lease: agentLease, repository: label, base: label }),
   z.strictObject({ kind: z.literal('worktree.remove'), taskId: uuid, lease: agentLease }),
   z.strictObject({ kind: z.literal('thread.start'), taskId: uuid, lease: agentLease, role: agentRole, step: label,
-    model: referenceName, prompt: plainInstruction, input: plainInstruction }),
+    model: referenceName, prompt: stepInstruction, input: plainInstruction }),
   /** target is the taskId of the thread.start to stop: the Codex thread id is known only at the end. */
   z.strictObject({ kind: z.literal('thread.interrupt'), taskId: uuid, lease: agentLease, target: uuid }),
 ]);

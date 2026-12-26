@@ -1,11 +1,12 @@
 import { join } from 'node:path';
 import { z } from 'zod';
-import type { WorkflowDocument } from '@flow/shared';
+import { stepCatalog, type WorkflowDocument } from '@flow/shared';
 import type { N8nApi } from './api.js';
 import type { Runtime } from './sidecar.js';
 import { draftGraph, withLab } from './lab.js';
 
 const entries = [
+  { id: 'letters', label: 'Письма', type: 'CUSTOM.flowStep', operation: 'collect', editable: true },
   { id: 'agent', label: 'Агент Codex', type: 'CUSTOM.flowStep', operation: 'agent', editable: true },
   { id: 'collect', label: 'Сбор ошибок Sentry', type: 'CUSTOM.flowStep', operation: 'collect', editable: true },
   { id: 'draft', label: 'Связь · Черновик', type: 'CUSTOM.flowStep', operation: 'compose', editable: true },
@@ -52,7 +53,8 @@ export function graphInspection(home: string, runtime: () => Runtime | undefined
       if (item.id==='communicate') return {item,limited:!verified,example:{operation:item.operation,parameters:{target:'origin'}},
         access:['origin · фрагмент вопроса и ответ в исходную беседу','notice · уведомление через отдельного бота Mattermost в согласованный канал'],
         approval:'Каждая отправка требует отдельного решения человека. Проверка графа не отправляет сообщения.'};
-      return { item, example: { operation: item.operation }, limited: !verified };
+      const about = Object.entries(stepCatalog).find(([type]) => type === item.id)?.[1];
+      return { item, example: { operation: item.operation }, limited: !verified, ...(about && { about }) };
     },
     validate(graph: WorkflowDocument, signal: AbortSignal) {
       return query(signal, async api => {

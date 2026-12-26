@@ -2,9 +2,12 @@ import { graphDigest, graphFiles } from '@flow/config';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import {
-  editableWorkflowId, Refusal, sameRevision, saveDraftInput, workflowRecord, type GraphRevision,
+  copyGraph, editableWorkflowId, Refusal, sameRevision, saveDraftInput, templateCatalog, templateGraph, workflowRecord, type CreateProcess, type GraphRevision,
+  type ProcessTemplate, type RemoveDraft, type RemoveResult,
   type VersionedWorkflow, type WorkflowActor, type WorkflowDocument, type WorkflowSummary,
 } from '@flow/shared';
+
+const templateIds: Record<ProcessTemplate, string> = { blank: 'process', day: 'day-plan', letters: 'letters', review: 'review' };
 
 export function workflowCatalog(home: string, history: Storage['graphs'], redactor: Redactor) {
   const files = graphFiles(home);
@@ -70,9 +73,42 @@ export function workflowCatalog(home: string, history: Storage['graphs'], redact
         state: conflict || damagedDraft || !(draft || published) ? 'invalid' : applied?.status === 'active' ? 'active' : 'offline' };
     } catch { return { id, name: id, draft: false, state: 'invalid' }; }
   }
+  const list = () => [...new Set([...files.ids(), ...history.ids()])].sort().map(summary);
+  function free(base: string, taken: (value: string) => boolean, join: string) {
+    for (let n = 1; ; n++) {
+      const value = n === 1 ? base : base + join + n;
+      if (!taken(value)) return value;
+    }
+  }
+  /** S8-11: a new draft from a template, or a copy of a draft, of a published process or of one version. */
+  function create(input: CreateProcess): VersionedWorkflow {
+    const source = input.kind === 'copy' ? input.revision ? version(input.id, input.revision) : (({ draft, published }) => draft ?? published)(get(input.id)) : null;
+    if (input.kind === 'copy' && !source) throw new Error('Nothing to copy');
+    const names = new Set(list().map(item => item.name)), ids = new Set(files.ids());
+    const id = free(input.kind === 'copy' ? input.id.slice(0, 30).replace(/-+$/, '') + '-copy' : templateIds[input.template],
+      value => ids.has(value) || history.known(value), '-');
+    const name = free(input.kind === 'copy' ? source!.graph.name.slice(0, 85).trim() + ' · копия' : templateCatalog[input.template].title, value => names.has(value), ' ');
+    return save({ graph: input.kind === 'copy' ? copyGraph(source!.graph, id, name) : { ...templateGraph(input.template, id), name }, expected: null },
+      { by: 'user', tool: input.kind });
+  }
+  /** Deletes a draft for good. A process whose file is gone or cannot be read goes the same way. */
+  function remove({ id, expected, damagedDraft }: RemoveDraft): RemoveResult {
+    const reason = history.kept(id);
+    if (reason) return { ok: false, reason };
+    try {
+      const { record, hash } = read(id);
+      if (record.conflict) return { ok: false, reason: 'published' };
+      if (!sameRevision(expected, record.draft) || record.damagedDraft !== damagedDraft) return { ok: false, reason: 'changed' };
+      if (hash) files.retract(id, hash, true);
+      history.remove(id);
+      return { ok: true };
+    } catch (error) {
+      if (error instanceof Refusal && error.code === 'CONFLICT') return { ok: false, reason: 'changed' };
+      throw error;
+    }
+  }
   return {
-    files, get, version, save, summary, mailTemplate,
-    list: () => [...new Set([...files.ids(), ...history.ids()])].sort().map(summary),
+    files, get, version, save, summary, mailTemplate, list, create, remove,
     restore({ id, revision, expected, damagedDraft }: { id: string; revision: number; expected: GraphRevision | null; damagedDraft?: string },
       actor: WorkflowActor = { by: 'user', tool: 'restore' }) {
       const source = version(id, revision);

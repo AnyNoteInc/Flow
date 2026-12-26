@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Cron } from 'croner';
 import { isDeepStrictEqual } from 'node:util';
 import type { Storage } from '@flow/db';
-import { dailyMailId, sameRevision, scheduleTrigger, type ScheduleControl, type SchedulePlan, type ScheduleTrigger,
+import { readsMailbox, sameRevision, scheduleTrigger, type ScheduleControl, type SchedulePlan, type ScheduleTrigger,
   type ScheduleView, type WorkflowTrigger } from '@flow/shared';
 import type { WorkflowDeployments } from './deployments';
 
@@ -31,7 +31,7 @@ interface Options {
   deploy: Pick<WorkflowDeployments, 'state' | 'blocked' | 'enqueue'>;
   now?: () => number;
   maintenance?: (time: number) => number | undefined;
-  mailReady?: () => Promise<boolean>;
+  mailReady?: (workflowId: string) => Promise<boolean>;
   changed: () => void;
   /** A deadline came and the process may not start. Called once for a deadline. */
   blocked?: (workflowId: string) => void;
@@ -53,7 +53,8 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, bl
   let closed = false;
   const retrying = new Set<string>();
   const told = new Map<string, string>();
-  let checking: SchedulePlan | undefined;
+  /** The plans whose mailbox is being asked for right now. */
+  const checking = new Map<string, SchedulePlan>();
 
   function active(plan: SchedulePlan) {
     const latest = db.publications.latest(plan.workflowId);
@@ -72,25 +73,25 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, bl
     // The event key survives a crash between enqueue and advance. A repeated
     // deadline is never a second request, even if the previous run failed.
     if (db.runs.scheduled(workflowId, key)) return true;
-    if (workflowId === dailyMailId && !isDeepStrictEqual(checked, plan)) {
+    const { content } = db.publications.latest(workflowId)!.card;
+    if (readsMailbox(content) && !isDeepStrictEqual(checked, plan)) {
       // Do not wait on Codex in the scheduler loop. Other deadlines proceed
       // normally, and a negative result leaves this one for the next tick.
-      if (mailReady && !isDeepStrictEqual(checking, plan)) {
-        checking = plan;
+      if (mailReady && !isDeepStrictEqual(checking.get(workflowId), plan)) {
+        checking.set(workflowId, plan);
         void checkMail(plan, mailReady);
       }
       return false;
     }
-    const receipt = db.publications.latest(workflowId)!.card;
-    deploy.enqueue(workflowId, version, { source: 'schedule', project: receipt.content.project, key,
-      title: receipt.content.name, time: new Date(at).toISOString() }, 0, origin);
+    deploy.enqueue(workflowId, version, { source: 'schedule', project: content.project, key,
+      title: content.name, time: new Date(at).toISOString() }, 0, origin);
     return true;
   }
-  async function checkMail(plan: SchedulePlan, probe: () => Promise<boolean>) {
+  async function checkMail(plan: SchedulePlan, probe: (id: string) => Promise<boolean>) {
     let ready = false;
-    try { ready = await probe(); } catch { /* Leave the original deadline intact. */ }
-    if (checking !== plan) return;
-    checking = undefined;
+    try { ready = await probe(plan.workflowId); } catch { /* Leave the original deadline intact. */ }
+    if (checking.get(plan.workflowId) !== plan) return;
+    checking.delete(plan.workflowId);
     if (ready && !closed && !asleep && online) {
       // Re-read the publication, permissions, activation, control and deadline.
       // The result only applies to this exact plan in this wake cycle.
@@ -162,14 +163,14 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, bl
       const plan = store.get(input.workflowId);
       if (!plan || closed || (input.enabled && !active(plan))) throw new Error('Inactive plan');
       store.control(input, input.enabled ? firstDate(plan.trigger, now()) : null);
-      if (input.workflowId === dailyMailId) checking = undefined;
+      checking.delete(input.workflowId);
       changed();
       tick();
     },
     connect() { online = true; tick(true); changed(); },
-    disconnect() { online = false; checking = undefined; clearTimeout(timer); if (maintenance) tick(); },
-    suspend() { asleep = true; checking = undefined; clearTimeout(timer); },
+    disconnect() { online = false; checking.clear(); clearTimeout(timer); if (maintenance) tick(); },
+    suspend() { asleep = true; checking.clear(); clearTimeout(timer); },
     resume() { asleep = false; tick(true); },
-    close() { closed = true; checking = undefined; clearTimeout(timer); },
+    close() { closed = true; checking.clear(); clearTimeout(timer); },
   };
 }

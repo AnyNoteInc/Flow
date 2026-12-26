@@ -63,9 +63,9 @@ export function graphFiles(home: string) {
     return sha(bytes);
   }
   return {
-    retract(id: string, expected: string) {
-      const path = target(id, false);
-      if (contents(path)?.hash !== expected) throw new Error('File conflict');
+    retract(id: string, expected: string, draft = false) {
+      const path = target(id, draft);
+      if (contents(path)?.hash !== expected) throw new Refusal('CONFLICT');
       check();
       unlinkSync(path);
     },

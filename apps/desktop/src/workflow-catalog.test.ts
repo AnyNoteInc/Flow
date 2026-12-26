@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { summaryGraph } from '@flow/shared';
+import { dailyMailGraph, summaryGraph } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 
 const migrationsFolder = join(import.meta.dirname, '../../../packages/db/migrations');
@@ -188,4 +188,44 @@ it('takes over an automatic save the application was stopped after', async () =>
   await open();
   expect(catalog.get(id).draft).toMatchObject({ revision: 1, graph: { name: 'Последняя правка' } });
   expect(catalog.get(id).changes).toHaveLength(1);
+});
+
+it('creates drafts from templates and copies under a free id and name (S8-11)', () => {
+  const blank = catalog.create({ kind: 'template', template: 'blank' }), second = catalog.create({ kind: 'template', template: 'blank' });
+  expect([blank, second].map(item => [item.graph.id, item.graph.name])).toEqual([['process', 'Новый процесс'], ['process-2', 'Новый процесс 2']]);
+  const first = catalog.save({ graph, expected: null });
+  catalog.save({ graph: { ...graph, name: 'Другая сводка' }, expected: { revision: first.revision, digest: first.digest } });
+  expect(catalog.create({ kind: 'copy', id }).graph).toEqual({ ...graph, id: id + '-copy', name: 'Другая сводка · копия' });
+  expect(catalog.create({ kind: 'copy', id, revision: 1 }).graph).toMatchObject({ id: id + '-copy-2', name: 'Утренняя сводка · копия' });
+  expect(catalog.get(id + '-copy').changes[0]?.actor).toEqual({ by: 'user', tool: 'copy' });
+  catalog.save({ graph: dailyMailGraph('okno'), expected: null });
+  expect(catalog.create({ kind: 'copy', id: 'daily-mail' }).graph).toMatchObject({ id: 'daily-mail-copy', nodes: [{ type: 'letters', parameters: { source: 'okno' } }, { type: 'agent' }, { type: 'draft' }] });
+  expect(() => catalog.create({ kind: 'copy', id: 'missing' })).toThrow();
+});
+
+it('deletes a draft with its history, also a damaged one and one without a file, and never a process that ran or was published (S8-11)', () => {
+  const draft = () => { const { revision, digest } = catalog.save({ graph, expected: null }); return { revision, digest }; };
+  const known = (text: string) => { const store = new Database(join(home, 'state/runtime.db'), { readonly: true }); try { return store.prepare(text).pluck().get(); } finally { store.close(); } };
+  let expected = draft();
+  expect(catalog.remove({ id, expected: { ...expected, revision: 2 } })).toEqual({ ok: false, reason: 'changed' });
+  expect(catalog.remove({ id, expected })).toEqual({ ok: true });
+  expect(catalog.list().map(item => item.id)).not.toContain(id);
+  expect(known('SELECT count(*) FROM workflow_changes')).toBe(0);
+  expect(known("SELECT target FROM audit_log WHERE action='workflow.removed'")).toBe(id);
+  // Damaged: only against the exact bytes the person saw.
+  expected = draft();
+  writeFileSync(file, '{');
+  expect(catalog.remove({ id, expected })).toEqual({ ok: false, reason: 'changed' });
+  expect(catalog.remove({ id, expected: null, damagedDraft: catalog.get(id).damagedDraft })).toEqual({ ok: true });
+  // The file went by itself.
+  draft();
+  unlinkSync(file);
+  expect(catalog.remove({ id, expected: null })).toEqual({ ok: true });
+  expected = draft();
+  const { run } = db.runs.enqueue(id, { source: 'manual', key: 'k', title: 'Пример', project: graph.project, time: new Date().toISOString() }, 0, expected);
+  expect(catalog.remove({ id, expected })).toEqual({ ok: false, reason: 'runs' });
+  db.runs.finish(run.id, 'cancelled');
+  db.graphs.apply(id, expected, 'archived');
+  expect(catalog.remove({ id, expected })).toEqual({ ok: false, reason: 'published' });
+  expect(catalog.get(id).draft).toMatchObject(expected);
 });

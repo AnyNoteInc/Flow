@@ -8,7 +8,7 @@ import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import { sampleArea } from '@flow/integrations';
 import { messageGrant } from './message-routing';
-import { communicationGraph,connectSteps, dailyMailGraph, summaryGraph, type GraphRevision, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared';
+import { communicationGraph,connectSteps, dailyMailGraph, isExchangeMail, summaryGraph, type GraphRevision, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { workflowDeployments } from './deployments';
 import { graphReferences, publicationService, revisionOf, type PublicationService } from './publication';
@@ -617,10 +617,10 @@ it('sends an approved team workflow to the team core only after the inbox decisi
 
 it('names the same roles and connections as the publication card did before S7-12', () => {
   // The expression describe() used inline before graphReferences took its place.
-  function before(graph: WorkflowDocument, exchange: boolean) {
+  function before(graph: WorkflowDocument) {
     const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
     const delivery = graph.nodes.find(n => n.type === 'communicate')?.parameters;
-    return [...exchange ? ['okno'] : [], ...message ? [message.connection] : [], ...delivery?.target === 'notice' ? [delivery.connection] : [],
+    return [...isExchangeMail(graph) ? ['okno'] : [], ...message ? [message.connection] : [], ...delivery?.target === 'notice' ? [delivery.connection] : [],
       ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] : node.type === 'wait' ? [node.parameters.source] : [])];
   }
   const { trigger } = sampleArea('mattermost');
@@ -631,9 +631,9 @@ it('names the same roles and connections as the publication card did before S7-1
   const graphs = [graph, waiting, communicationGraph('origin', 'billing-api', trigger, { target: 'origin' }, 60),
     communicationGraph('notice', 'billing-api', trigger, { target: 'notice', connection: 'mm-notices', room: 'pay-dev' }),
     dailyMailGraph('apple'), dailyMailGraph('okno')];
-  for (const item of graphs) for (const exchange of [false, true]) {
-    expect(graphReferences(item, exchange).connections).toEqual(before(item, exchange));
-    expect(graphReferences(item, exchange).roles).toEqual(item.nodes.flatMap(node => node.type === 'agent' ? [node.parameters.role] : []));
+  for (const item of graphs) {
+    expect(graphReferences(item).connections).toEqual(before(item));
+    expect(graphReferences(item).roles).toEqual(item.nodes.flatMap(node => node.type === 'agent' ? [node.parameters.role] : []));
   }
   expect(graphReferences(dailyMailGraph('okno')).connections).toContain('okno');
   expect(graphReferences(dailyMailGraph('apple')).connections).not.toContain('okno');

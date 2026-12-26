@@ -1,5 +1,5 @@
 import {
-  agentRoles, extensionUsage, usageRef, workflowKey, type AgentRole, type CommChannel, type ExtensionUsage, type ServerSnapshot, type ServiceCheck,
+  agentRoles, extensionUsage, mailSource, usageRef, workflowKey, type AgentRole, type CommChannel, type ExtensionUsage, type ServerSnapshot, type ServiceCheck,
   type UsageRef, type WorkflowDocument,
 } from '@flow/shared';
 import { graphReferences } from './publication';
@@ -20,8 +20,6 @@ export type UsageSources = {
   servers: () => Pick<ServerSnapshot, 'origin' | 'name' | 'roles' | 'projects' | 'workflows'>[];
   /** The chat routes that get a chat server with no project or workflow restriction (live only). */
   chat: readonly ('personal' | 'mcp')[];
-  /** Processes whose runs never get external servers (the daily mail in the live build). */
-  serverless?: readonly string[];
   connections: () => string[];
   comms: () => { channel: CommChannel; connection: string; enabled: boolean }[];
   checks: ReadonlyMap<string, ServiceCheck>;
@@ -108,7 +106,7 @@ export function extensionUsageOf(sources: UsageSources): ExtensionUsage {
     const granted = (role: AgentRole, project?: string) => !sources.profiles ||
       profileIn(project).some(item => item.name === role && item.ready && item.mcp.includes(name));
     for (const { origin, roles, projects, workflows } of layers) {
-      users.add(...workflowUsers(graphs, graph => !sources.serverless?.includes(graph.id) &&
+      users.add(...workflowUsers(graphs, graph => !mailSource(graph) && // the agents that read letters get no server (S8-11)
         (origin.kind === 'repo' ? graph.project === origin.key : !graph.project || !overridden.has(graph.project)) &&
         (!workflows.length || workflows.includes(graph.id)) &&
         (!projects.length || projects.includes(graph.project)) &&

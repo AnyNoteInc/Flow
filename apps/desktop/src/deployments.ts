@@ -5,7 +5,7 @@ import {
 } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
-  dailyMailId, sameRevision, teamProtocolVersion, teamPublicationResult, type AppliedVersion, type GraphRevision, type ProcessEvent, type PublicationCard,
+  readsMailbox, sameRevision, teamProtocolVersion, teamPublicationResult, type AppliedVersion, type GraphRevision, type ProcessEvent, type PublicationCard,
   type TeamPublication, type TeamPublicationResult, type WorkflowBlock, type WorkflowDocument, type WorkflowDeployment, type WorkflowSummary,
 } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
@@ -59,7 +59,7 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
     if (!card) return 'decision';
     try {
       const current = check(engine!, card);
-      if (id === dailyMailId && !mailReady?.(card)) return 'unavailable';
+      if (readsMailbox(card.content) && !mailReady?.(card)) return 'unavailable';
       return current.completed && current.indexed && current.desired && current.goal.status === 'active' ? undefined : 'decision';
     } catch (error) { return error instanceof InvalidApproval ? error.reason : 'file'; }
   }
@@ -291,9 +291,9 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
         latest?.stage !== 'applied' || latest.card.content.action !== 'publish' ||
         !sameRevision(latest.card.content.version, version)) throw new Error('Workflow unavailable');
     const graph = record.published.graph;
-    // Only the scheduler can supply an event for Apple Mail. A person starting
+    // Only the scheduler can supply an event for a process that reads letters. A person starting
     // the published version directly supplies no input. Reject tools and rules.
-    if (id === dailyMailId && input && (input.source !== 'schedule' || !origin?.canStart || origin.retryOf ||
+    if (readsMailbox(latest.card.content) && input && (input.source !== 'schedule' || !origin?.canStart || origin.retryOf ||
         input.key !== 'schedule.' + latest.card.id + '.' + Date.parse(input.time))) throw new Error('Unexpected mail trigger');
     if (graph.trigger.kind === 'message' && (!origin?.sourceEventId || !origin.canStart ||
         input?.source !== graph.trigger.source || input.externalId !== origin.sourceEventId)) throw new Error('Source event required');

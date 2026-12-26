@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { sampleArea } from '@flow/integrations';
-import { communicationGraph, connectSteps, summaryGraph, workflowDocument, type ServiceCheck, type WorkflowDocument } from '@flow/shared';
+import { communicationGraph, connectSteps, copyGraph, dailyMailGraph, summaryGraph, workflowDocument, type ServiceCheck, type WorkflowDocument } from '@flow/shared';
 import { connectionChecks, extensionUsageOf, loadedSkillNames, type UsageSources } from './extension-usage';
 
 const { trigger } = sampleArea('mattermost');
@@ -98,11 +98,11 @@ it('shows the live build its loaded skills and chat servers without any profile'
 });
 
 it('follows the server layers, the processes without servers and refuses reserved skill names', () => {
-  const usage = extensionUsageOf(sources({ profiles: undefined, serverless: ['morning'], servers: () => [
+  const usage = extensionUsageOf(sources({ profiles: undefined, graphs: () => [{ id: 'mail-copy', draft: null, published: copyGraph(dailyMailGraph(), 'mail-copy', 'Письма') }], servers: () => [
     { origin: { kind: 'user' }, name: 'docs', roles: ['reviewer'], projects: [], workflows: [] },
     // The repository layer replaces the unbound one in its project.
     { origin: { kind: 'repo', key: 'shop' }, name: 'docs', roles: ['developer'], projects: ['shop'], workflows: [] },
-    { origin: { kind: 'user' }, name: 'wiki', roles: ['analyst'], projects: [], workflows: ['morning'] },
+    { origin: { kind: 'user' }, name: 'wiki', roles: ['analyst'], projects: [], workflows: ['mail-copy'] },
   ] }));
   expect(usage.servers.find(item => item.name === 'docs')?.users).toEqual([{ kind: 'repository', id: 'shop' }]);
   // A tab in a process name is shown as a space instead of breaking the answer.
