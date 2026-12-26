@@ -74,21 +74,25 @@ export class ProgramTransport implements Transport {
 
   async send(message: JSONRPCMessage) {
     const { child } = this;
-    if (!child?.stdin?.writable) throw this.broken ?? new ConnectionError('exited');
-    await new Promise<void>((resolve, reject) => {
-      child.stdin!.write(serializeMessage(message), error => { if (error) reject(this.broken ?? new ConnectionError('exited')); else resolve(); });
-    });
+    const sent = child?.stdin?.writable && await new Promise<boolean>(resolve => { child.stdin!.write(serializeMessage(message), error => { resolve(!error); }); });
+    if (sent) return;
+    // A program that ends at once refuses the message before its last words are read.
+    await this.over(this.grace);
+    throw this.broken ?? new ConnectionError('exited');
+  }
+
+  private over(time: number) {
+    return Promise.race([Promise.resolve(this.ended).then(() => true), new Promise<false>(resolve => { setTimeout(resolve, time, false).unref(); })]);
   }
 
   async close() {
-    const { child, ended } = this;
-    if (!child || !ended || !running.has(child)) return;
+    const { child } = this;
+    if (!child || !running.has(child)) return;
     child.stdin?.end();
-    const wait = (time: number) => Promise.race([ended.then(() => true), new Promise<false>(resolve => { setTimeout(resolve, time, false).unref(); })]);
-    if (await wait(this.grace / 3)) return;
+    if (await this.over(this.grace / 3)) return;
     stop(child, 'SIGTERM');
-    if (await wait(this.grace * 2 / 3)) return;
+    if (await this.over(this.grace * 2 / 3)) return;
     stop(child, 'SIGKILL');
-    await wait(1000);
+    await this.over(1000);
   }
 }

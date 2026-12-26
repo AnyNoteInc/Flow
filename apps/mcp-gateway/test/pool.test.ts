@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import type { PeerTarget, UpstreamRequest } from '@flow/shared';
 import { upstreamPool, type PoolEvents } from '../src/pool.js';
+import { ProgramTransport } from '../src/program.js';
 import { body, listen, streamable, toolServer } from './support/http.js';
 
 const program = fileURLToPath(new URL('support/program.mjs', import.meta.url));
@@ -59,6 +60,14 @@ it('says why a program does not work', async () => {
   const large = id();
   await open(large, local('plain'));
   expect(await call(large, 'large')).toMatchObject({ type: 'failed', reason: 'tooLarge', dispatched: true });
+});
+
+it('waits for the last words of a program that no longer listens', async () => {
+  const cwd = folder();
+  const transport = new ProgramTransport({ transport: 'stdio', command: '/bin/sh', args: ['-c', 'exec 0<&-; touch deaf; sleep 0.3; echo "No config found" >&2; exit 3'], cwd, env: { PATH: '/usr/bin:/bin' } });
+  await transport.start();
+  await vi.waitFor(() => { expect(existsSync(join(cwd, 'deaf'))).toBe(true); }, 5000);
+  await expect(transport.send({ jsonrpc: '2.0', method: 'notifications/initialized' })).rejects.toMatchObject({ reason: 'exited', detail: 'No config found' });
 });
 
 it('asks the core before a call, stops waiting on time and keeps the connection', async () => {
