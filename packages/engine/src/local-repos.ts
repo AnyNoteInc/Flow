@@ -102,7 +102,7 @@ export async function walkFolder(root: string, device: number, avoid: readonly s
 }
 
 /** A small file of Git's own, opened without following a link or waiting on a pipe. */
-async function small(path: string, limit = 4096) {
+export async function smallFile(path: string, limit = 4096) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => undefined);
   if (!file) return undefined;
   try {
@@ -117,11 +117,17 @@ async function kind(path: string) {
   return !info ? 'none' : info.isFile() ? 'file' : info.isDirectory() ? 'folder' : 'other';
 }
 const gitEntries = 200_000;
+/** Git reads neither here: no hook runs (`core.hooksPath`), and the socket is that of its own file monitor, which is off. */
+const unread = new Set(['hooks', 'fsmonitor--daemon.ipc']);
 /**
  * Every entry of a Git folder is a plain file or folder: a link among objects, refs, reftable or a shared index would
- * make git read another repository. Too many entries to look at, or a pipe or device: not read either.
+ * make git read another repository. Too many entries to look at, or a pipe or device: not read either. S8-12: linked
+ * hooks and the monitor's socket are usual and hide no repository; a branch may be called `hooks`, so only at the top
+ * of a Git folder: this one, or that of a worktree or a submodule inside it.
  */
 async function plainGit(dir: string) {
+  const top = async (at: string) => at === dir || dirname(at) === join(dir, 'worktrees') ||
+    (inside(at, join(dir, 'modules')) && await kind(join(at, 'HEAD')) === 'file');
   const queue = [dir];
   let entries = 0;
   while (queue.length) {
@@ -131,6 +137,7 @@ async function plainGit(dir: string) {
     try {
       for await (const item of folder) {
         if (++entries > gitEntries) return false;
+        if (unread.has(item.name) && await top(at)) continue;
         if (item.isDirectory()) queue.push(join(at, item.name));
         else if (!item.isFile()) return false;
       }
@@ -149,14 +156,14 @@ async function gitFolder(root: string, path: string, flow?: string): Promise<{ d
   if (!info) return 'missing';
   let dir = dot;
   if (info.isFile()) {
-    const named = /^gitdir: (.+)\n?$/.exec(await small(dot) ?? '')?.[1];
+    const named = /^gitdir: (.+)\n?$/.exec(await smallFile(dot) ?? '')?.[1];
     if (!named) return 'missing';
     if (named !== named.trim()) return 'foreign';
     dir = await realpath(resolve(path, named)).catch(() => '');
     if (!dir || !inside(dir, root)) return 'foreign';
   } else if (!info.isDirectory() || await realpath(dot).catch(() => '') !== dot) return 'missing';
   const places = [dir];
-  const common = await small(join(dir, 'commondir'));
+  const common = await smallFile(join(dir, 'commondir'));
   if (common === undefined && await kind(join(dir, 'commondir')) !== 'none') return 'foreign';
   if (common !== undefined) {
     // git drops only the line ending: a path with a space or tab at its edges names another folder than it seems.
@@ -171,21 +178,23 @@ async function gitFolder(root: string, path: string, flow?: string): Promise<{ d
     for (const name of ['objects/info/alternates', 'objects/info/http-alternates']) if (await kind(join(place, name)) !== 'none') return 'foreign';
     if (!await plainGit(place)) return 'foreign';
     // A ref table list names its tables: only plain names of this folder.
-    const tables = await kind(join(place, 'reftable', 'tables.list')) === 'file' ? await small(join(place, 'reftable', 'tables.list'), 65_536) : '';
+    const tables = await kind(join(place, 'reftable', 'tables.list')) === 'file' ? await smallFile(join(place, 'reftable', 'tables.list'), 65_536) : '';
     if (tables === undefined || tables.split('\n').some(line => line && !/^0x[0-9a-f]{12}-0x[0-9a-f]{12}-[0-9a-f]{8}\.ref$/.test(line))) return 'foreign';
   }
   return await kind(join(dir, 'HEAD')) === 'file' ? { dir, common: places.at(-1)! } : 'missing';
 }
 
-export type Git = (args: string[], maxBuffer?: number) => Promise<{ text: string; code: number }>;
+/** `timeout`: how long this call may take, when it differs from the runner's own limit; `input`: what git reads from its standard input. */
+export type Git = (args: string[], maxBuffer?: number, timeout?: number, input?: string) => Promise<{ text: string; bytes: Buffer; code: number }>;
 /**
  * git without the person's settings, hooks, pager or network. The repository's own settings stay readable, so every
  * setting that names a program for what is read here is overruled on the command line, and so is each filter the
  * repository defines: `.git/info/attributes` could ask for it, which `--attr-source` does not cover.
  */
-/** The git program itself, not the `/usr/bin` stand-in that asks xcrun and writes its cache. */
+/** The git program itself; on macOS not the `/usr/bin` stand-in that asks xcrun and writes its cache. */
 let gitProgram: Promise<string | undefined> | undefined;
-export function findGit() {
+export function findGit(): Promise<string | undefined> {
+  if (process.platform !== 'darwin') return Promise.resolve('git');
   const found = gitProgram ??= (async () => {
     const named = await new Promise<string>(done => execFile('/usr/bin/xcrun', ['--find', 'git'], { timeout: 10_000, env: { PATH: '/usr/bin:/bin' } },
       (error, stdout) => done(error ? '' : String(stdout).trim())));
@@ -223,9 +232,8 @@ export function gitSandbox(program: string, root: string, quiet: string, flow?: 
 }
 export interface Jail { program: string; profile?: string }
 async function jail(root: string, quiet: string, flow?: string, writable: readonly string[] = []): Promise<Jail | undefined> {
-  if (process.platform !== 'darwin') return { program: 'git' };
   const program = await findGit();
-  return program ? { program, profile: gitSandbox(program, root, quiet, flow, writable) } : undefined;
+  return program ? { program, ...process.platform === 'darwin' && { profile: gitSandbox(program, root, quiet, flow, writable) } } : undefined;
 }
 
 /** `more`: what one call changes: git's environment (a protocol it may use) and how long it may take. */
@@ -239,25 +247,34 @@ export function gitFor(path: string, dir: string, quiet: string, where: Jail, ex
     ...(process.platform === 'win32' && { SystemRoot: process.env.SystemRoot }), ...more.env,
   };
   const flags = ['-c', 'core.hooksPath=' + empty, '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'core.quotePath=false',
-    '-c', 'core.excludesFile=' + empty, '-c', 'core.attributesFile=' + empty, '-c', 'core.pager=cat', '-c', 'core.sshCommand=false',
+    '-c', 'core.excludesFile=' + empty, '-c', 'core.attributesFile=' + empty, '-c', 'core.pager=cat', '-c', 'diff.orderFile=' + empty, '-c', 'core.sshCommand=false',
     '-c', 'diff.external=', '-c', 'submodule.recurse=false', '-c', 'status.submoduleSummary=false', '-c', 'log.showSignature=false',
     '-c', 'gpg.program=false', '-c', 'protocol.allow=never', '-c', 'credential.helper=', '-c', 'core.alternateRefsCommand=',
     // A pack index names its packs, and a path there could lead out of the folder; git finds the packs without it.
     '-c', 'core.multiPackIndex=false', '-c', 'core.commitGraph=false',
     ...extra, '--no-pager', '--no-replace-objects', ...tree ? ['--attr-source=' + tree] : []];
-  return (args, maxBuffer = 1_048_576) => new Promise((done, fail) => {
+  return (args, maxBuffer = 1_048_576, timeout = more.timeout ?? 15_000, input = '') => new Promise((done, fail) => {
     const [program, list] = where.profile ? ['/usr/bin/sandbox-exec', ['-p', where.profile, where.program, ...flags, ...args]] : [where.program, [...flags, ...args]];
-    execFile(program, list, { cwd: path, env, timeout: more.timeout ?? 15_000, maxBuffer, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
-      if (!error) return done({ text: stdout.toString('utf8'), code: 0 });
-      if (typeof error.code === 'number' && error.code === 1) return done({ text: stdout.toString('utf8'), code: 1 });
+    const child = execFile(program, list, { cwd: path, env, timeout, maxBuffer, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
+      if (!error || (typeof error.code === 'number' && error.code === 1)) return done({ text: stdout.toString('utf8'), bytes: stdout, code: error ? 1 : 0 });
       fail(new Error(error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' ? 'git output too large' : error.killed ? 'git timed out' : 'git failed'));
     });
+    // A git that stopped before it read everything says why by its exit code.
+    child.stdin?.on('error', () => undefined).end(input);
   });
 }
 /** The empty tree of each object format: attributes are read from it, not from the files of the repository. */
 export const emptyTrees: Record<string, string> = {
   sha1: '4b825dc642cb6eb9a060e54bf8d69288fbee4904', sha256: '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321',
 };
+/**
+ * The object format of a clone Flow made, from the settings file git wrote in it, without starting git to ask (S8-12).
+ * `dir`: its Git folder, or that of one of its working copies.
+ */
+export async function cloneFormat(dir: string) {
+  const common = basename(dirname(dir)) === 'worktrees' ? dirname(dirname(dir)) : dir;
+  return /^\s*objectformat\s*=\s*"?sha256"?\s*$/im.test(await smallFile(join(common, 'config'), 262_144) ?? '') ? 'sha256' as const : 'sha1' as const;
+}
 /**
  * The repository's settings, read once. Every file they come from is inside the picked folder: `include.path` could
  * name another. Every filter they define is emptied, a filter without a name too: git then runs none of them.
@@ -331,14 +348,18 @@ const languages: Record<string, string> = {
   groovy: 'Groovy', tf: 'HCL', zig: 'Zig', nim: 'Nim', fs: 'F#', ml: 'OCaml', jl: 'Julia',
 };
 const generated = /(?:^|\/)(?:node_modules|vendor|third_party|dist|build|out|target|Pods|\.yarn)\//;
+/** The language a file of the person's code is written in; none for a generated or a foreign one. */
+export function languageOf(path: string) {
+  if (generated.test(path) || /\.min\.[a-z]+$/.test(path)) return undefined;
+  const extension = /\.([a-z0-9+]+)$/i.exec(path)?.[1]?.toLowerCase();
+  return extension && Object.hasOwn(languages, extension) ? languages[extension] : undefined;
+}
 /** The main languages of the repository, by how many of its tracked files are written in each. */
 export function repositoryLanguages(paths: readonly string[]): RepositoryLanguage[] {
   const counts = new Map<string, number>();
   let total = 0;
   for (const path of paths) {
-    if (generated.test(path) || /\.min\.[a-z]+$/.test(path)) continue;
-    const extension = /\.([a-z0-9+]+)$/i.exec(path)?.[1]?.toLowerCase();
-    const language = extension && languages[extension];
+    const language = languageOf(path);
     if (!language) continue;
     counts.set(language, (counts.get(language) ?? 0) + 1);
     total++;
@@ -346,7 +367,17 @@ export function repositoryLanguages(paths: readonly string[]): RepositoryLanguag
   return [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 5)
     .map(([name, count]) => ({ name, share: Math.round(count / total * 1000) / 1000 })).filter(item => item.share >= 0.01);
 }
-function changes(text: string): { files: ChangedFile[]; truncated: boolean } {
+/** Names and subjects are a stranger's text: no control character and none that hides or turns it around (an emoji's joiner stays). */
+export const words = (value: string | undefined, max: number) => (value ?? '').replace(/(?:[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf})+/gu, ' ').trim().slice(0, max);
+/** When a commit says it was made, in seconds. It may say anything: a time outside the calendar becomes its edge. */
+export const when = (seconds: string | undefined) => new Date(Math.min(Math.max(Number(seconds) || 0, 0), 253_402_300_799) * 1000).toISOString();
+/** What `%(upstream:track,nobracket)` says: how far two branches are apart; null for `gone`. */
+export const distance = (state: string) => state === 'gone' ? null :
+  { ahead: Number(/ahead (\d+)/.exec(state)?.[1] ?? 0), behind: Number(/behind (\d+)/.exec(state)?.[1] ?? 0) };
+export const shortRef = (ref: string) => ref.replace(/^refs\/(?:heads|remotes|tags)\//, '').slice(0, 255);
+
+/** `whole`: every new file was listed. Then a name that ends with a slash is a repository inside this one, not a new folder. */
+function changes(text: string, whole: boolean): { files: ChangedFile[]; truncated: boolean } {
   const files: ChangedFile[] = [];
   let truncated = false;
   for (const entry of text.split('\0')) {
@@ -355,7 +386,7 @@ function changes(text: string): { files: ChangedFile[]; truncated: boolean } {
     if (!path || path.length > 4096) continue;
     if (files.length === 500) { truncated = true; break; }
     const status = x === '?' || x === 'A' ? 'added' : x === 'D' || y === 'D' ? 'deleted' : x === 'T' || y === 'T' ? 'typechange' : 'modified';
-    files.push({ path, status, binary: false });
+    files.push(whole && path.endsWith('/') ? { path: path.slice(0, -1), status, binary: false, nested: true } : { path, status, binary: false });
   }
   return { files, truncated };
 }
@@ -386,38 +417,50 @@ export async function personRepository(root: string, place: string, quiet: strin
     return { ok: true as const, name, path, dir: found.dir, common: found.common, where, settings: read, git, slow };
   } catch { return { ok: false as const, name, reason: 'git' as const }; }
 }
+export type FoundRepository = Awaited<ReturnType<typeof personRepository>>;
+export type OpenRepository = Extract<FoundRepository, { ok: true }> & {
+  /** S8-12: folders whose files on disk are not shown, though a repository may hold them: Flow's own and Codex's of the person. */
+  closed?: readonly string[] };
 /** The remotes of the repository's settings: origin first. */
 export function remotesOf(values: ReadonlyMap<string, string>) {
   const remotes = [...values].flatMap(([key, url]) => /^remote\..+\.url$/.test(key) ? [{ key, url }] : []);
   return [...remotes.filter(item => item.key === 'remote.origin.url'), ...remotes.filter(item => item.key !== 'remote.origin.url')];
 }
 
+/** The branch the current one follows, as the last `git fetch` left it. Two branches too far apart are not counted. */
+async function upstreamOf(git: Git, branch: string) {
+  const read = (track: string, timeout?: number) => git(['for-each-ref', '--count=1', '--format=%(upstream)%00' + track, 'refs/heads/' + branch], 65_536, timeout);
+  const [ref = '', state] = (await read('%(upstream:track,nobracket)', 4000).catch(() => read('?'))).text.replace(/\n$/, '').split('\0');
+  return ref ? { name: shortRef(ref), gone: state === 'gone', track: state === '?' ? null : distance(state ?? '') } : null;
+}
 /** What the person sees of a repository of the folder: its branch, last commit, changes, remote and languages. */
-export async function localRepository(root: string, place: string, quiet: string, shown: string, flow?: string): Promise<LocalRepository> {
-  const opened = await personRepository(root, place, quiet, flow);
-  const { name } = opened;
-  if (!opened.ok) return { state: 'unavailable', name, reason: opened.reason };
-  const { git } = opened;
+export async function localRepository(found: FoundRepository, shown: string): Promise<LocalRepository> {
+  const { name } = found;
+  if (!found.ok) return { state: 'unavailable', name, reason: found.reason };
+  const { git, settings: { values } } = found;
+  const status = (untracked: string, timeout?: number) =>
+    git(['status', '--porcelain=v1', '-z', '--untracked-files=' + untracked, '--ignore-submodules=all', '--no-renames'], 4_194_304, timeout);
   try {
-    const branch = await git(['symbolic-ref', '-q', '--short', 'HEAD']);
-    const verified = await git(['rev-parse', '-q', '--verify', 'HEAD^{commit}']);
-    let head: Extract<LocalRepository, { state: 'ready' }>['head'] = null;
-    if (verified.code === 0) {
-      const [id, subject, author, date] = (await git(['log', '-1', '--no-show-signature', '--no-mailmap', '--format=%H%x00%s%x00%an%x00%cI', 'HEAD'])).text.trim().split('\0');
-      if (id && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id)) head = { id, subject: (subject ?? '').slice(0, 300), author: (author ?? '').slice(0, 200), date: date ?? '' };
-    }
-    const status = await git(['status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignore-submodules=all', '--no-renames'], 4_194_304)
-      .catch(() => undefined);
-    const remotes = (await git(['config', '--get-regexp', '-z', '^remote\\..*\\.url$'], 65_536)).text.split('\0').filter(Boolean)
-      .map(line => { const at = line.indexOf('\n'); return { key: line.slice(0, at), url: line.slice(at + 1) }; });
-    const origin = remotes.find(item => item.key === 'remote.origin.url') ?? remotes[0];
-    const tracked = await git(['ls-files', '-z'], 8_388_608).catch(() => ({ text: '', code: 0 }));
+    const [on, head, changed, tracked] = await Promise.all([
+      (async () => {
+        const { code, text } = await git(['symbolic-ref', '-q', 'HEAD']);
+        const branch = code === 0 && text.trim() ? shortRef(text.trim()) : null;
+        return { branch, upstream: branch === null ? null : await upstreamOf(git, branch) };
+      })(),
+      (async () => {
+        if ((await git(['rev-parse', '-q', '--verify', 'HEAD^{commit}'])).code !== 0) return null;
+        const [id, time, author, subject] = (await git(['log', '-1', '--no-show-signature', '--no-mailmap', '--encoding=UTF-8', '--format=%H%x00%ct%x00%an%x00%s', 'HEAD'])).text.split('\0');
+        return id && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id) ? { id, subject: words(subject, 300), author: words(author, 200), date: when(time) } : null;
+      })(),
+      // Every new file, so that each can be opened; a folder with too many of them is one line instead.
+      status('all', 6000).then(({ text }) => changes(text, true), () => status('normal').then(({ text }) => changes(text, false)))
+        // Changes git could not list are not shown as none.
+        .catch(() => ({ files: [], truncated: true })),
+      git(['ls-files', '-z'], 8_388_608).catch(() => ({ text: '' })),
+    ]);
+    const origin = remotesOf(values)[0];
     return {
-      state: 'ready', name, place: shown,
-      branch: branch.code === 0 && branch.text.trim() ? branch.text.trim().slice(0, 255) : null,
-      head: head && !Number.isNaN(Date.parse(head.date)) ? head : null,
-      // Changes git could not list are not shown as none.
-      changes: status ? changes(status.text) : { files: [], truncated: true },
+      state: 'ready', name, place: shown, ...on, head, changes: changed,
       remote: origin ? shownRemote(origin.url) : null,
       languages: repositoryLanguages(tracked.text.split('\0').filter(Boolean).slice(0, 100_000)),
     };

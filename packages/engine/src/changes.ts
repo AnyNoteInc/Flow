@@ -1,16 +1,15 @@
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, readFile, readlink, realpath } from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
-import { changedFile, runId, workspaceLocation, type ChangedFile, type FileDiff, type WorkspaceLocation } from '@flow/shared';
+import { changedFile, gitPath, runId, workspaceLocation, type ChangedFile, type FileDiff, type WorkspaceLocation } from '@flow/shared';
+import { cloneFormat, emptyTrees, findGit, gitFor, type Git } from './local-repos.js';
 
 /** The longest diff of one file the window shows; a longer one is named, not read. */
 export const maxFileDiff = 262_144;
 const maxFiles = 500;
 /** A new file larger than this is not read for its lines. */
 const maxNewFile = 1_048_576;
-const empty = process.platform === 'win32' ? 'NUL' : '/dev/null';
 
 /** Where a run keeps its working copy, when Flow registered it as a git worktree of one of its clones. */
 export async function runWorkingCopy(home: string, workspace: WorkspaceLocation, run: string) {
@@ -33,32 +32,35 @@ async function quietHome(root: string) {
   await mkdir(quiet, { recursive: true, mode: 0o700 });
   return quiet;
 }
-export type WorkingCopy = { path: string; dir: string; quiet: string };
+export type WorkingCopy = { path: string; dir: string; quiet: string;
+  /** S8-12: the person's own repository, read by its sandboxed git; `base` is what its files are compared with. */
+  person?: { git: Git; base: string; format: string } };
 
-/** git without the user's settings, hooks, programs from the working copy or a pager. Exit code 1 is an answer of `diff --no-index`. */
-function git(copy: WorkingCopy, args: string[], maxBuffer = maxFileDiff * 2) {
-  const env: NodeJS.ProcessEnv = {
-    HOME: copy.quiet, XDG_CONFIG_HOME: copy.quiet, GIT_DIR: copy.dir, GIT_WORK_TREE: copy.path, GIT_ATTR_NOSYSTEM: '1',
-    GIT_CONFIG_GLOBAL: empty, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C',
-    PATH: process.platform === 'win32' ? process.env.PATH : '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin',
-    ...(process.platform === 'win32' && { SystemRoot: process.env.SystemRoot }),
-  };
-  const flags = ['-c', 'core.hooksPath=' + empty, '-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false', '-c', 'core.excludesFile=' + empty,
-    '-c', 'core.attributesFile=' + empty, '-c', 'diff.external=', '-c', 'submodule.recurse=false', '--no-pager',
-    // A .gitattributes in the working copy could ask for a filter the clone defines, and git would run it to compare
-    // the files with HEAD. Attributes come from the empty tree instead (git 2.42 or newer; an older git refuses).
-    '--attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904'];
-  return new Promise<{ text: string; full: boolean }>((resolve, reject) => {
-    execFile('git', [...flags, ...args], { cwd: copy.path, env, timeout: 15_000, maxBuffer, encoding: 'buffer', windowsHide: true }, (error, stdout) => {
-      const text = stdout.toString('utf8');
-      if (!error || (error.code === 1 && args.includes('--no-index'))) resolve({ text, full: true });
-      else if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') resolve({ text: '', full: false });
-      else reject(new Error('git failed'));
-    });
-  });
+/**
+ * git on Flow's own copy, without the user's settings, hooks, programs from the working copy or a pager. A .gitattributes
+ * in it could ask for a filter the clone defines, and git would run it to compare the files with HEAD: attributes come
+ * from the empty tree instead (git 2.42 or newer; an older git refuses), the one of the clone's object format (S8-12).
+ */
+async function reader(copy: WorkingCopy) {
+  if (copy.person) return copy.person;
+  const [program, format] = [await findGit(), await cloneFormat(copy.dir)];
+  if (!program) throw new Error('git failed');
+  return { git: gitFor(copy.path, copy.dir, copy.quiet, { program }, [], emptyTrees[format]), base: 'HEAD', format };
 }
-const diffFlags = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--ignore-submodules=all'];
-const literal = (path: string) => ':(literal)' + path;
+async function git(copy: WorkingCopy, args: string[], maxBuffer = maxFileDiff * 2) {
+  const { git: run } = await reader(copy);
+  try {
+    const { text, code } = await run(args, maxBuffer);
+    if (code !== 0) throw new Error('git failed');
+    return { text, full: true };
+  } catch (error) {
+    if ((error as Error).message === 'git output too large') return { text: '', full: false };
+    throw error;
+  }
+}
+/** The prefixes are named: a repository's settings may leave them out or change them. */
+export const diffFlags = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--ignore-submodules=all', '--src-prefix=a/', '--dst-prefix=b/'];
+export const literal = (path: string) => ':(literal)' + path;
 
 type NewFile = { kind: 'link'; bytes: Buffer } | { kind: 'file'; bytes: Buffer; executable: boolean } | { kind: 'large' };
 /**
@@ -100,9 +102,9 @@ async function untracked(copy: WorkingCopy, path: string): Promise<ChangedFile |
   return { path, status: 'added', binary: false, added: lineCount(file.bytes), removed: 0 };
 }
 /** What `git diff` prints for a new file, built from the bytes already read: git is not sent after the path again. */
-export function newFileDiff(path: string, file: Extract<NewFile, { bytes: Buffer }>) {
+export function newFileDiff(path: string, file: Extract<NewFile, { bytes: Buffer }>, format = 'sha1') {
   const mode = file.kind === 'link' ? '120000' : file.executable ? '100755' : '100644';
-  const blob = createHash('sha1').update('blob ' + file.bytes.length + '\0').update(file.bytes).digest('hex').slice(0, 7);
+  const blob = createHash(format).update('blob ' + file.bytes.length + '\0').update(file.bytes).digest('hex').slice(0, 7);
   const quote = (name: string) => /["\\\t\n]/.test(name) ? '"' + name.replace(/[\\"]/g, '\\$&').replace(/\t/g, '\\t').replace(/\n/g, '\\n') + '"' : name;
   const head = 'diff --git ' + quote('a/' + path) + ' ' + quote('b/' + path) + '\nnew file mode ' + mode + '\nindex 0000000..' + blob + '\n';
   if (!file.bytes.length) return head;
@@ -114,8 +116,10 @@ export function newFileDiff(path: string, file: Extract<NewFile, { bytes: Buffer
     lines.map(line => '+' + line + '\n').join('') + (ended ? '' : '\\ No newline at end of file\n');
 }
 
-/** What changed in a working copy against its HEAD: `git diff HEAD` and the files git does not track yet. */
-export async function workingChanges(copy: WorkingCopy) {
+/** What changed in a working copy against its HEAD: `git diff HEAD` and the files git does not track yet; `only`: at one path. */
+export async function workingChanges(copy: WorkingCopy, only?: string) {
+  const { base } = await reader(copy);
+  const at = only === undefined ? [] : [literal(only)];
   const status = new Map<string, ChangedFile['status']>();
   // An answer git could not fit in the buffer is incomplete, and the list says so instead of looking empty.
   let partial = false;
@@ -124,13 +128,13 @@ export async function workingChanges(copy: WorkingCopy) {
     if (!full) partial = true;
     return text.split('\0');
   };
-  const names = await listed([...diffFlags, '--name-status', '-z', 'HEAD', '--']);
+  const names = await listed([...diffFlags, '--name-status', '-z', base, '--', ...at]);
   for (let index = 0; index + 1 < names.length; index += 2) {
     const kind = names[index];
     status.set(names[index + 1]!, kind === 'A' ? 'added' : kind === 'D' ? 'deleted' : kind === 'T' ? 'typechange' : 'modified');
   }
   const files: ChangedFile[] = [];
-  for (const row of await listed([...diffFlags, '--numstat', '-z', 'HEAD', '--'])) {
+  for (const row of await listed([...diffFlags, '--numstat', '-z', base, '--', ...at])) {
     const match = /^(-|\d+)\t(-|\d+)\t(.+)$/s.exec(row);
     if (!match) continue;
     const [, added, removed, path] = match;
@@ -139,7 +143,7 @@ export async function workingChanges(copy: WorkingCopy) {
   }
   // A nested repository shows as a folder and is not entered: its settings could name a program. It is listed, so that
   // the person sees it, as one Flow's commit leaves out (commitBranch).
-  const others = (await listed(['ls-files', '--others', '--exclude-standard', '-z'])).filter(Boolean);
+  const others = (await listed(['ls-files', '--others', '--exclude-standard', '-z', '--', ...at])).filter(Boolean);
   for (const path of others.slice(0, maxFiles)) {
     const file = path.endsWith('/') ? { path: path.slice(0, -1), status: 'added' as const, binary: false, nested: true as const } : await untracked(copy, path);
     if (file?.path) files.push(changedFile.parse(file));
@@ -150,7 +154,8 @@ export async function workingChanges(copy: WorkingCopy) {
 
 /** The diff of one listed file, as `git diff HEAD` shows it, or why it is not shown. */
 export async function workingDiff(copy: WorkingCopy, path: string): Promise<FileDiff> {
-  const { files } = await workingChanges(copy);
+  if (!gitPath.safeParse(path).success) throw new Error('Unknown file');
+  const { files } = await workingChanges(copy, path);
   const file = files.find(item => item.path === path);
   if (!file || file.nested) throw new Error('Unknown file');
   if (file.binary) return { kind: 'binary' };
@@ -161,10 +166,10 @@ export async function workingDiff(copy: WorkingCopy, path: string): Promise<File
     if (!read) throw new Error('Unknown file');
     if (read.kind === 'large') return { kind: 'large' };
     if (isBinary(read.bytes)) return { kind: 'binary' };
-    const text = newFileDiff(path, read);
+    const text = newFileDiff(path, read, (await reader(copy)).format);
     return text.length > maxFileDiff ? { kind: 'large' } : { kind: 'text', text };
   }
   // git itself does not follow a link in a leading folder of a tracked path: such a file counts as deleted.
-  const { text, full } = await git(copy, [...diffFlags, 'HEAD', '--', literal(path)]);
+  const { text, full } = await git(copy, [...diffFlags, (await reader(copy)).base, '--', literal(path)]);
   return !full || text.length > maxFileDiff ? { kind: 'large' } : { kind: 'text', text };
 }
