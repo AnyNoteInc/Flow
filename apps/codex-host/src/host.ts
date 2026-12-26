@@ -999,7 +999,7 @@ export function createHost(options: HostOptions) {
               turn.target = request.focus ?? grant.accepted ?? targets.get(thread);
               turns.set(thread, turn);
             } : undefined;
-            const text = await client.send(request.threadId, request.text, request.memory, undefined, bind, past(id, request, progress));
+            const text = await client.send(request.threadId, request.text, request.memory, undefined, bind, { ...past(id, request, progress), remembers: request.purpose === 'personal' });
             if (request.session !== client.accountRevision) throw new CodexError('unauthorized');
             const message = turn.observation ? 'Запрос на изменение наблюдения ждёт вашего решения во «Входящих».' : turn.started ? 'Передал запрос в очередь. Состояние доступно в прогоне.' : turn.proposal ? 'Отправил предложение правки во «Входящие». Проверить граф можно после вашего решения.' : text;
             return send({ id, type: 'answer', text: message, ...(turn.links.length && { links: turn.links }) });

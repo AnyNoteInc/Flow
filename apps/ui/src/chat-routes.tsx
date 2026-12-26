@@ -157,8 +157,8 @@ export function Transcript({ generation, messages, archive }: {
 }) {
   return messages.map((message, index) =>
     <article key={index} data-role={message.role}>
-      <strong>{message.decision ? 'Ваше решение' : message.role === 'user' ? 'Вы' : message.links?.some(item => item.kind === 'run') ? 'Поток' : 'Codex'}</strong>
-      {message.decision ? <Decision text={message.text} /> : message.role === 'user' ? <p>{message.text}</p> : <Markdown text={message.text} />}
+      <strong>{message.notice ? 'Поток' : message.decision ? 'Ваше решение' : message.role === 'user' ? 'Вы' : message.links?.some(item => item.kind === 'run') ? 'Поток' : 'Codex'}</strong>
+      {message.decision || message.notice ? <Decision text={message.text} /> : message.role === 'user' ? <p>{message.text}</p> : <Markdown text={message.text} />}
       {message.commit && <small>Коммит · <code>{message.commit.slice(0, 10)}</code></small>}
       {message.references?.map(citation => <CitationView key={citation.file + citation.line} citation={citation} generation={generation} archive={archive} commit={message.commit} />)}
       {message.links?.map(item => item.kind === 'run' && <ChatRun key={item.runId} id={item.runId} archive={!!archive} />)}

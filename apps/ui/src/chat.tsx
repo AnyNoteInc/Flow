@@ -8,6 +8,7 @@ import { useWidth, WorkPanel, type PanelTab } from './chat-panel'
 import { PastSession, Sessions } from './chat-sessions'
 import { Progress } from './chat-progress'
 import { ComputerApproval } from './computer-cards'
+import { useComputer } from './computer-use'
 import { BrowserApproval } from './browser-review'
 import type { InboxData } from './inbox'
 import { ArrowUp, Bot, MessageSquare, PanelOpen, RightPanel, Square, SquarePen } from './icons'
@@ -27,7 +28,8 @@ const errors = {
 }
 
 // Outside the test profile there are no recordings: the prompts only show how to ask (S6-17.3e4).
-const liveExamples = ['Что ты умеешь?', 'Открой Почту и расскажи, что там важного', 'Какие у меня есть процессы и что они делают?', 'Что ты помнишь о моих делах?']
+const mailExample = 'Открой Почту и расскажи, что там важного'
+const liveExamples = ['Что ты умеешь?', mailExample, 'Какие у меня есть процессы и что они делают?', 'Что ты помнишь о моих делах?']
 
 /** The cards the agent of this session waits with. They are in the Inbox as well. */
 function sessionCards(cards: InboxData['pending'], session?: string) {
@@ -87,9 +89,25 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
     return () => { serial.current++; stop() }
   }, [api, retry])
   const waiting = sessionCards(cards, state?.session)
+  const [programs] = useComputer(account?.mode === 'live' && account.method === 'chatgpt' && !!state && !state.messages.length)
   const [outcome, tell] = useState('')
   useEffect(() => { tell('') }, [state?.generation, state?.busy])
-  useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [state, panel, waiting.length])
+  // The chat follows what is written while the person is at its end, and leaves a reader where they are.
+  const content = useRef<HTMLDivElement>(null)
+  const atEnd = useRef(true)
+  const own = state?.messages.filter(message => message.role === 'user' && !message.decision && !message.notice).length
+  useEffect(() => { atEnd.current = true; bottom.current?.scrollIntoView({ block: 'nearest' }) }, [own, state?.session, state?.generation])
+  const shown = !!state && !past
+  useEffect(() => {
+    const list = content.current
+    if (!list) return
+    const follow = () => { if (atEnd.current) list.scrollTop = list.scrollHeight }
+    const grown = new MutationObserver(follow), sized = new ResizeObserver(follow)
+    grown.observe(list, { childList: true, subtree: true, characterData: true })
+    sized.observe(list)
+    follow()
+    return () => { grown.disconnect(); sized.disconnect() }
+  }, [shown])
   useEffect(() => {
     if (!browser) return
     showPanel('browser')
@@ -214,7 +232,7 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
   const closePanel = () => { showPanel(undefined); opener.current?.focus() }
   const personal = kind === 'personal' && account.mode === 'live' && account.method === 'chatgpt'
   const note = replay ? 'Воспроизведение без сети' : smoke ? 'Только проверочный запрос' :
-    personal ? state.external ? 'Есть данные извне · сессия не запоминается' : 'Удаление и отправка — после вашего решения' :
+    personal ? state.external ? 'Есть данные извне · сессия не запоминается' : 'Перед удалением и отправкой агент спросит' :
     kind === 'branch' ? 'Работает в копии ветки · без сети' : 'Только переписка'
   return <div className="chat-layout" data-list={list || undefined} data-panel={(!!panel && !past) || undefined}
     style={{ '--panel-width': panelWidth + 'px' } as CSSProperties}>
@@ -245,8 +263,12 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
             onClick={() => openPanel('changes')}><RightPanel size={20} /></Button>}
         </div>
       </header>
-      {past ? <PastSession past={past} generation={state.generation} close={() => showPast(undefined)} /> : <>
-      <div className="chat-content" role="log" aria-label="Сообщения чата">
+      {past ? <PastSession past={past} generation={state.generation} close={() => showPast(undefined)}
+        running={state.busy ? { title: state.title ?? 'Новая сессия', cards: waiting.length, stop: () => void cancel() } : undefined} /> : <>
+      <div ref={content} className="chat-content" role="log" aria-label="Сообщения чата" onScroll={event => {
+        const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
+        atEnd.current = scrollHeight - scrollTop - clientHeight < 24
+      }}>
         {!state.messages.length && state.route && <Briefing pending={cards.length} />}
         {!state?.messages.length && <div className="chat-empty">
           <MessageSquare size={34} aria-hidden />
@@ -259,16 +281,17 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
             kind === 'process' ? 'Каждое сообщение запустит выбранную версию. Отправки требуют решения во «Входящих».' :
             replay ? 'Выберите запрос из записи. Проверка и согласование процесса пройдут на этом компьютере.' :
             kind === 'design' ? 'Codex подготовит черновик процесса. Он начнёт работать только после вашего решения во «Входящих».' :
-            personal ? <>Агент работает с <a href="#/memory">памятью</a>, <a href="#/processes">процессами</a>, браузером, <a href="#/extensions/mcp">серверами MCP</a> и <a href="#/extensions/connections">программами на этом Mac</a>.</> :
+            personal ? <>Агент работает с <a href="#/memory">памятью</a>, <a href="#/processes">процессами</a>, браузером, <a href="#/extensions/mcp">серверами MCP</a>{!programs || programs.reason === 'ready' ?
+              <> и <a href="#/extensions/connections">программами на этом Mac</a>.</> : <>. <a href="#/extensions/connections">Программы на этом Mac</a> сейчас недоступны.</>}</> :
             'Для проверки используйте тестовые данные без кода, снимков экрана и секретов.'}</p>
           <div className="chat-suggestions">
-            {(replay || kind === 'branch' ? examples : personal ? liveExamples : [smokePrompt]).map(prompt =>
+            {(replay || kind === 'branch' ? examples : personal ? liveExamples.filter(prompt => prompt !== mailExample || !programs || programs.reason === 'ready') : [smokePrompt]).map(prompt =>
               <Button key={prompt} disabled={changing} onClick={() => prompt === watchPrompt && kind !== 'watch' ? void choose({ kind: 'watch' }, prompt) : (prompt === design || prompt === scheduled) && kind !== 'design' ? void choose({ kind: 'design' }, prompt) : setDraft(prompt)}>
                 {prompt === scheduled ? 'Сводка по будням в 09:00' : prompt}
               </Button>)}
           </div>
         </div>}
-        <Transcript key={state.generation} generation={state.generation} messages={state.messages} />
+        <Transcript key={'messages-' + state.generation} generation={state.generation} messages={state.messages} />
         {state.route?.kind === 'process' && !state.busy && lastRun && state.messages.at(-2)?.role === 'user' &&
           <Remember key={state.generation + '-' + state.messages.length} generation={state.generation}
             origin={{ kind: 'chat', run: lastRun.runId }} text={state.messages.at(-2)!.text} />}
@@ -285,7 +308,7 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
             <Button onClick={() => setDraft('Проверь источник из записи')}>Проверить исключение внешних данных</Button>
           </div>}
         {error === 'change' && <p role="alert">Не удалось изменить настройки чата. Повторите попытку.</p>}
-        {state.busy && <Progress key={state.generation} state={state} />}
+        {state.busy && <Progress key={'progress-' + state.generation} state={state} />}
         {waiting.map(card => 'computerRequest' in card ?
           <ComputerApproval key={card.id} card={card} generation={state.generation} onResult={tell} /> : 'browserRequest' in card &&
           <BrowserApproval key={card.id} card={card} generation={state.generation} onResult={tell} />)}

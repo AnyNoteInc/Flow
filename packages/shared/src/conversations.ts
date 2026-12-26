@@ -23,6 +23,8 @@ export const sourceExcerpt = citation.extend({ start: z.int().positive(), lines:
 export const chatMessage = z.strictObject({ role: z.enum(['user', 'assistant']), text: z.string().min(1).max(256_000),
   /** S8-07: the core wrote it to the agent after the person decided on a card; nobody typed it. */
   decision: z.literal(true).optional(),
+  /** S8-08: the core's own word about a card or a program: a card that ran out, a program closed to the agent. */
+  notice: z.literal(true).optional(),
   commit: repositoryCommit.optional(), links: workflowLinks.optional(), references: questionAnswer.shape.references.optional() });
 /** S8-07: the tool the agent is using now. `title` is what the agent says the call is for: its words, shown as such. */
 export const chatStep = z.strictObject({ server: z.string().min(1).max(100), tool: z.string().min(1).max(100), title: z.string().min(1).max(200).optional() });

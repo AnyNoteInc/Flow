@@ -46,7 +46,7 @@ export const protectedKind = z.enum(['agent', 'commands', 'secrets', 'system']);
 export type ProtectedKind = z.infer<typeof protectedKind>;
 /** Bundle ids; one that ends with `*` stands for everything that begins so. */
 const guarded: Record<ProtectedKind, readonly string[]> = {
-  agent: ['com.openai.*'],
+  agent: ['com.openai.*', 'com.anthropic.claude*'],
   commands: ['com.apple.Terminal', 'com.apple.ScriptEditor2', 'com.apple.Automator', 'com.apple.shortcuts', 'com.apple.RemoteDesktop', 'com.apple.ScreenSharing',
     'com.googlecode.iterm2', 'dev.warp.*', 'com.mitchellh.ghostty', 'net.kovidgoyal.kitty', 'org.alacritty', 'io.alacritty', 'com.github.wez.wezterm',
     'co.zeit.hyper', 'org.tabby', 'com.raphaelamorim.rio', 'dev.commandline.waveterm', 'com.panic.Prompt*', 'com.termius*'],
@@ -54,10 +54,12 @@ const guarded: Record<ProtectedKind, readonly string[]> = {
     'org.keepassxc.*', 'com.hicknhacksoftware.MacPass', 'com.lastpass.*', 'com.dashlane.*', 'in.sinew.Enpass*', 'me.proton.pass*', 'com.nordpass.*',
     'com.keepersecurity.*', 'com.callpod.*', 'com.phoebecode.strongbox*', 'com.markmcguill.strongbox*', 'com.authy.*', 'com.yubico.*'],
   system: ['com.apple.systempreferences*', 'com.apple.SecurityAgent', 'com.apple.loginwindow', 'com.apple.MigrateAssistant', 'com.apple.DiskUtility',
-    'com.apple.installer', 'com.apple.DirectoryUtility', 'com.apple.UserNotificationCenter', 'com.apple.controlcenter'],
+    'com.apple.installer', 'com.apple.DirectoryUtility', 'com.apple.UserNotificationCenter', 'com.apple.controlcenter',
+    'com.apple.tcc.*', 'com.apple.coreservices.uiagent', 'com.apple.LocalAuthentication*'],
 };
 const risky = {
-  commands: ['com.microsoft.VSCode*', 'com.jetbrains.*', 'com.todesktop.*', 'com.apple.dt.Xcode', 'dev.zed.*', 'com.sublimetext.*', 'com.panic.Nova', 'com.exafunction.windsurf*'],
+  commands: ['com.microsoft.VSCode*', 'com.jetbrains.*', 'com.todesktop.*', 'com.apple.dt.Xcode', 'dev.zed.*', 'com.sublimetext.*', 'com.panic.Nova', 'com.exafunction.windsurf*',
+    'com.google.antigravity*', 'com.vscodium*', 'com.raycast.*', 'com.runningwithcrayons.*'],
   accounts: ['com.apple.Safari*', 'com.google.Chrome*', 'org.mozilla.*', 'company.thebrowser.*', 'com.microsoft.edgemac*', 'com.brave.Browser*', 'com.operasoftware.*',
     'ru.yandex.desktop.yandex-browser', 'com.vivaldi.*', 'org.chromium.*'],
 } as const;
@@ -111,7 +113,7 @@ export const computerReview = z.strictObject({
       wants: z.enum(['look', 'act']), risk: z.enum(['commands', 'accounts']).optional(), purpose: line(300).optional() }),
     /** The name is the one the program gave itself, never the agent's words. */
     z.strictObject({ kind: z.literal('action'), title: line(200), items: z.array(line(300)).min(1).max(100),
-      app: computerAppId.optional(), name: computerAppName.optional() }),
+      app: computerAppId.optional(), name: computerAppName.optional(), risk: z.enum(['commands', 'accounts']).optional() }),
   ]),
 });
 export type ComputerReview = z.infer<typeof computerReview>;
@@ -121,10 +123,13 @@ export const computerCard = z.strictObject({
 });
 export type ComputerCard = z.infer<typeof computerCard>;
 export const maxComputerCards = 40;
+/** Lists one conversation may wait with, so that it cannot take every place. */
+export const maxActionCards = 5;
 /** `look` answers only an `app` card: the agent reads the program's window and touches nothing. */
 export const computerChoice = z.strictObject({
   generation: z.int().nonnegative(), id: z.uuid(), version: z.literal(1), digest: cardDigest, decision: z.enum(['approve', 'look', 'reject']),
 });
 export type ComputerChoice = z.infer<typeof computerChoice>;
-/** `gone`: the answer that asked has ended, or the card was decided elsewhere. */
-export const computerOutcome = z.strictObject({ result: z.enum(['applied', 'gone']) });
+/** `gone`: the answer that asked has ended, or the card was decided elsewhere. `later`: the agent goes on when its session is opened. */
+export const computerOutcome = z.strictObject({ result: z.enum(['applied', 'gone']), later: z.literal(true).optional() });
+export type ComputerOutcome = z.infer<typeof computerOutcome>;

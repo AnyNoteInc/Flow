@@ -752,6 +752,12 @@ export function browserTools(options: BrowserToolOptions) {
       for (const [id, item] of [...pending]) if (item.card.browserRequest.run?.id === runId) expire(id, true);
       browser.closeRun(runId);
     },
+    /** How many cards wait for the person who is signed in. */
+    waiting() { const who = options.owner(); return [...pending.values()].filter(item => item.owner === who).length; },
+    /** The person removed the session of the chat (S8-08): nobody is left to hear about its cards. */
+    forget(session: string) {
+      for (const [id, item] of [...pending]) if (item.card.browserRequest.session === session) expire(id, true);
+    },
     // The application closes: a run's step goes on after the restart, so its cards end without a word to the run.
     close() { for (const id of [...pending.keys()]) expire(id, true); },
   };

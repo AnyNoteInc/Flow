@@ -50,7 +50,7 @@ export function companyChat({ home, args, send, record }) {
       const { status } = await tool('confirm_action', { title: 'Удалить 2 письма', items: letters, app: 'com.apple.mail' });
       return status === 'waiting' ? 'Во входящих три письма. Перечень на удаление ждёт вашего решения.' : 'Перечень не создан.';
     }],
-    [/^Человек разрешил: «Удалить/, async ({ step }) => await step('Удаляю письма из перечня', 'press_key') ?
+    [/^Человек разрешил карточку .*Удалить 2 письма/, async ({ step }) => await step('Удаляю письма из перечня', 'press_key') ?
       '## Готово\n\n| Письмо | Итог |\n| --- | --- |\n| Счёт за ноябрь | удалено |\n| Скидки недели | удалено |\n\n```mermaid\ngraph LR\n  A[Входящие] --> B[Корзина]\n```' :
       'Доступ к Почте отозван, письма на месте.'],
     [/^Подожди/, ({ step }) => step('Жду', 'get_app_state').then(() => 'Готово.')],
