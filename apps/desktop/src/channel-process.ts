@@ -172,3 +172,8 @@ export function exchangeSignIn({ channel, vault }: { channel: Pick<ChannelProces
 export function negotiateServers(connections: readonly ServiceConnection[]) {
   return connections.flatMap(item => item.kind === 'exchange' && item.auth.scheme === 'negotiate' ? [new URL(item.ews).hostname] : []).join(',');
 }
+/**
+ * What Chromium's NTLM/Negotiate allowlist gets. An empty list is no list to it: on Windows it then sends the person's
+ * domain credentials to every host of the Local intranet zone. A name that never resolves stands for none.
+ */
+export const ticketAllowlist = (servers: string) => servers || 'flow.invalid';

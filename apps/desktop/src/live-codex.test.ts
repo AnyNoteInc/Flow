@@ -46,6 +46,8 @@ function strictCodex(home: string): Transport {
         case 'model/list': return respond({ data: catalog, nextCursor: null });
         case 'thread/memory/read': return respond({ summary: null });
         case 'thread/unsubscribe': return respond({ status: 'unsubscribed' });
+        // No plugin server for any thread: every thread without computer use asks (S7-13).
+        case 'mcpServerStatus/list': return respond({ data: [], nextCursor: null });
         case 'thread/start': {
           const thread = randomUUID(), model = String(params.model ?? 'gpt-6.3-astra');
           models.set(thread, model);

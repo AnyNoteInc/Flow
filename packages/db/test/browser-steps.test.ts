@@ -60,4 +60,9 @@ it('forgets a step whose run went to another execution or ended', () => {
   expect(db.browserSteps.stranded()).toHaveLength(1);
   db.runs.finish(run, 'cancelled');
   expect(db.browserSteps.stranded()).toEqual([]);
+  // The cancelled run's step keeps no sealed address either.
+  expect(db.browserSteps.get(step)!.resumeCipher.length).toBe(92);
+  db.browserSteps.finishRun(run);
+  expect(db.browserSteps.get(step)!.phase).toBe('done');
+  expect(db.browserSteps.get(step)!.resumeCipher.length).toBe(0);
 });

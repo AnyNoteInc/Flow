@@ -85,17 +85,18 @@ export const screenAction = z.strictObject({
 export type ScreenAction = z.infer<typeof screenAction>;
 const screenKey = { runId: z.uuid(), threadId: z.uuid() };
 /**
- * S6-17.3d3: a live interface check. Codex with computer use reproduces the error in the window
- * «Поток · Проверка», which the core opened on the repository's local address after the person approved it.
+ * S6-17.3d3, S7-13: a live interface check. Codex reproduces the error with the tools of the built-in browser in a tab
+ * with a profile of its own, which the core opened on the repository's local address after the person approved it.
+ * The thread has no computer use.
  */
-export const computerCheckTask = z.strictObject({
+export const interfaceCheckTask = z.strictObject({
   runId: z.uuid(), threadId: z.uuid(), model: referenceName,
   address: z.string().max(200).regex(/^http:\/\/(?:localhost|127\.0\.0\.1):[1-9][0-9]{0,4}(?:\/[A-Za-z0-9._~/-]*)?$/),
   issue: z.strictObject({ shortId: z.string().regex(/^[A-Z0-9]{1,20}-[A-Z0-9]{1,12}$/), title: z.string().min(1).max(320) }),
 });
-export type ComputerCheckTask = z.infer<typeof computerCheckTask>;
-export const computerCheckAnswer = z.strictObject({ threadId: z.uuid(), passed: z.boolean(), report: z.string().min(1).max(240) });
-export type ComputerCheckAnswer = z.infer<typeof computerCheckAnswer>;
+export type InterfaceCheckTask = z.infer<typeof interfaceCheckTask>;
+export const interfaceCheckAnswer = z.strictObject({ threadId: z.uuid(), passed: z.boolean(), report: z.string().min(1).max(240) });
+export type InterfaceCheckAnswer = z.infer<typeof interfaceCheckAnswer>;
 
 // Mail-specific filters also run before sending a preview to the model. Discard the whole
 // row for authentication mail, even when the passcode is on a different part of the row.
@@ -160,7 +161,8 @@ export const terminalStart = z.strictObject({
 export type TerminalStart = z.infer<typeof terminalStart>;
 export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('status') }),
-  z.strictObject({ id, method: z.literal('computerCheck'), task: computerCheckTask }),
+  z.strictObject({ id, method: z.literal('interfaceCheck'), task: interfaceCheckTask,
+    tools: z.literal(true).optional(), session: z.uuid().optional() }),
   z.strictObject({ id, method: z.literal('computerMail'), session: z.uuid(), task: computerMailTask }),
   z.strictObject({ method: z.literal('mailChecked'), ...mailCheck, allowed: z.boolean() }),
   z.strictObject({ id, method: z.literal('graphAgent'), task: graphAgentTask,
@@ -223,7 +225,7 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('loginUrl'), id, url: z.url({ protocol: /^https$/ }) }),
   z.strictObject({ type: z.literal('runsAccount'), id, state: processMemoryAccount }),
   z.strictObject({ type: z.literal('graphAgent'), id, answer: graphAgentAnswer }),
-  z.strictObject({ type: z.literal('computerCheck'), id, answer: computerCheckAnswer }),
+  z.strictObject({ type: z.literal('interfaceCheck'), id, answer: interfaceCheckAnswer }),
   z.strictObject({ type: z.literal('computerMail'), id, answer: computerMailAnswer }),
   z.strictObject({ type: z.literal('workflow'), id, answer: workflowAnswer }),
   z.strictObject({ type: z.literal('screenAction'), ...screenKey, action: screenAction }),

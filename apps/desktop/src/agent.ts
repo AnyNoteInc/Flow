@@ -11,7 +11,7 @@ import { prepareCodex, prepareCodexRuns, memoryOwnership, trainingExcerpt, type 
 import type { OpenReplay } from '@flow/screen';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { hostMessage, hostRequest, plainText, sampleQuestion, smokePrompt, type HostMessage,
-  type AuthStatus, type ChatState, type WorkflowTask, type GraphAgentTask, type ComputerCheckTask, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
+  type AuthStatus, type ChatState, type WorkflowTask, type GraphAgentTask, type InterfaceCheckTask, type McpEndpoint, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
 import { codexBinary } from './codex-binary';
 import { monitorComputer } from './computer';
 import { manageMemory, type AgentCommand } from './agent-memory';
@@ -19,6 +19,7 @@ import type { Handlers } from './gateway';
 import { loginUrl } from './oauth';
 import { processCodexMemory } from './process-codex-memory';
 import { createTerminals, terminalProfile, testTerminalProfile } from './terminals';
+import { ownBundleIds } from './own-bundle';
 import type { Vault } from './secrets';
 
 declare const CODEX_VERSION: string;
@@ -61,11 +62,13 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     const settings = readMemory();
     return canUseMemory() ? settings : { ...settings, memoryEnabled: false };
   }
+  // S7-13: computer use is denied the running build in both CODEX_HOMEs and in every thread that has it.
+  const ownApps = ownBundleIds();
   function rebuild(memory: SettingsValues = effectiveMemory()) {
     if (memory.memoryEnabled && !canUseMemory(true)) throw new Error('Память другого профиля недоступна.');
-    const profile = prepareCodex(home, { sources: config, memory, gatewayPort: endpoint?.port, smoke });
+    const profile = prepareCodex(home, { sources: config, memory, gatewayPort: endpoint?.port, smoke, ownApps });
     // The process CODEX_HOME follows the same instructions, skills and gateway (S6-14).
-    if (mode === 'live') prepareCodexRuns(home, { sources: config, memory, gatewayPort: endpoint?.port });
+    if (mode === 'live') prepareCodexRuns(home, { sources: config, memory, gatewayPort: endpoint?.port, ownApps });
     return profile;
   }
   const paths = rebuild();
@@ -250,6 +253,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     const env: NodeJS.ProcessEnv = {
       HOME: paths.profile, USERPROFILE: paths.profile, CODEX_HOME: paths.home, FLOW_USER_HOME: homedir(),
       FLOW_CODEX_MODE: mode, FLOW_CODEX_VERSION: CODEX_VERSION, FLOW_CODEX_BINARY: binary, FLOW_CHAT_CWD: paths.cwd,
+      FLOW_OWN_APPS: ownApps.join(','),
     };
     if (mode === 'live' && endpoint) env.FLOW_GATEWAY_TOKEN = endpoint.token;
     for (const key of ['no_proxy', 'PATH', 'SystemRoot', 'WINDIR', 'LANG', 'LC_ALL', 'HTTPS_PROXY', 'HTTP_PROXY',
@@ -275,14 +279,15 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
 
   async function invoke(command: AgentCommand, timeoutMs = 35_000, onResume?: () => void, scope?: Scope,
     mail?: { user: string; signal: AbortSignal; authorized: () => boolean }, begun?: (id: string) => void): Promise<HostMessage> {
-    if (closing && command.method !== 'shutdown') return { type: 'fault', code: 'offline' };
+    // A terminal's close goes on while the app quits: it hangs up the shell's background jobs, which Codex alone would leave.
+    if (closing && command.method !== 'shutdown' && command.method !== 'terminalClose') return { type: 'fault', code: 'offline' };
     if (!closing) spawnHost();
     const child = worker;
     if (!child) return { type: 'fault', code: 'offline' };
     const id = randomUUID();
     begun?.(id);
     const canBind = !!scope && !smoke && !!tools && !!endpoint && !!hostSession &&
-      (command.method === 'send' || command.method === 'graphAgent');
+      (command.method === 'send' || command.method === 'graphAgent' || command.method === 'interfaceCheck');
     const raw = hostRequest.parse({ ...command, id, ...(canBind ? { tools: true, session: hostSession } : {}) });
     const turn: ToolTurn = { links: [] };
     if (canBind) contexts.set(id, { scope, session: hostSession!, turn });
@@ -767,16 +772,20 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     if (!active() || !projects.allowed({ id:project,revision,workspace },proof.commit)) throw new Error('Stale reference');
     return proof;
   }
-  /** S6-17.3d3: the live interface check after the person approved starting the application. */
-  async function computerCheck(task: ComputerCheckTask, signal: AbortSignal) {
-    if (mode !== 'live' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Computer check disabled');
+  /**
+   * S6-17.3d3, S7-13: the live interface check after the person approved starting the application. Its thread gets
+   * the browser tools of its run's check tab through the gateway, and nothing else: no computer use.
+   */
+  async function interfaceCheck(task: InterfaceCheckTask, signal: AbortSignal, job: { workflowId: string }) {
+    if (mode !== 'live' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Interface check disabled');
     signal.throwIfAborted();
     const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000).catch(() => {}); };
     signal.addEventListener('abort', abort, { once: true });
     try {
-      const reply = await invoke({ method: 'computerCheck', task }, 660_000);
+      const reply = await invoke({ method: 'interfaceCheck', task }, 300_000, undefined,
+        { workflowId: job.workflowId, runId: task.runId, role: 'reviewer', area: 'browser' });
       signal.throwIfAborted();
-      if (reply.type !== 'computerCheck' || redactor.containsSecret(reply.answer.report)) { abort(); throw new Error('Computer check failed'); }
+      if (reply.type !== 'interfaceCheck' || redactor.containsSecret(reply.answer.report)) { abort(); throw new Error('Interface check failed'); }
       return reply.answer;
     } finally { signal.removeEventListener('abort', abort); }
   }
@@ -848,5 +857,5 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   };
   // Text removed before the last exit goes now, without waiting for a sign-in.
   routes.sweep();
-  return { handlers, owner, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, computerCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

@@ -137,12 +137,12 @@ export async function workingChanges(copy: WorkingCopy) {
     const binary = added === '-';
     files.push(changedFile.parse({ path, status: status.get(path!) ?? 'modified', binary, ...(!binary && { added: Number(added), removed: Number(removed) }) }));
   }
-  // A nested repository shows as a folder and is not entered: its settings could name a program.
-  const others = (await listed(['ls-files', '--others', '--exclude-standard', '-z']))
-    .filter(path => path && !path.endsWith('/'));
+  // A nested repository shows as a folder and is not entered: its settings could name a program. It is listed, so that
+  // the person sees it, as one Flow's commit leaves out (commitBranch).
+  const others = (await listed(['ls-files', '--others', '--exclude-standard', '-z'])).filter(Boolean);
   for (const path of others.slice(0, maxFiles)) {
-    const file = await untracked(copy, path);
-    if (file) files.push(changedFile.parse(file));
+    const file = path.endsWith('/') ? { path: path.slice(0, -1), status: 'added' as const, binary: false, nested: true as const } : await untracked(copy, path);
+    if (file?.path) files.push(changedFile.parse(file));
   }
   files.sort((a, b) => a.path.localeCompare(b.path));
   return { files: files.slice(0, maxFiles), truncated: partial || files.length > maxFiles || others.length > maxFiles };
@@ -152,7 +152,7 @@ export async function workingChanges(copy: WorkingCopy) {
 export async function workingDiff(copy: WorkingCopy, path: string): Promise<FileDiff> {
   const { files } = await workingChanges(copy);
   const file = files.find(item => item.path === path);
-  if (!file) throw new Error('Unknown file');
+  if (!file || file.nested) throw new Error('Unknown file');
   if (file.binary) return { kind: 'binary' };
   if (file.large) return { kind: 'large' };
   const tracked = file.status !== 'added' || (await git(copy, ['ls-files', '-z', '--', literal(path)])).text !== '';

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { sessionUndoMs } from '@flow/shared';
 import { launch } from './support/launch.mjs';
 
 const shots = process.env.FLOW_E2E_SHOTS;
@@ -44,6 +47,10 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
       assert.deepEqual(await titles(), expected);
     };
     const heading = () => page.locator('.chat-title h2').innerText();
+    const stored = (sql, ...values) => {
+      const runtime = new Database(join(home, 'state/runtime.db'), { readonly: true, fileMustExist: true });
+      try { return runtime.prepare(sql).pluck().all(...values); } finally { runtime.close(); }
+    };
 
     // A new session shows the day: what works, what waits and what starts next.
     await list().getByText('Здесь появятся ваши сессии.').waitFor();
@@ -106,12 +113,23 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
     // A restart keeps the sessions and finishes a deletion that was under way.
     await act('Проверка связи', 'Удалить');
     await list().getByText('Сессия удалена').waitFor();
+    const [removed] = stored("SELECT id FROM threads WHERE source='chat' AND removed_at IS NOT NULL");
+    const codexThreads = stored('SELECT id FROM codex_threads WHERE thread_id=?', removed);
+    assert.ok(codexThreads.length >= 1, 'The session has a Codex thread');
     await desktop.close();
     await start();
     await row('Валюта в отчётах').click();
     await page.getByRole('article').filter({ hasText: 'Показывай суммы в рублях' }).first().waitFor();
     await listed(['Валюта в отчётах']);
     await say('Проверка связи', 6);
+    // After the time to undo, the text of the deleted session leaves runtime.db, and its Codex threads leave the list of
+    // threads to delete only once the host's thread/delete was answered.
+    for (let i = 0; i < (sessionUndoMs + 20_000) / 250 && (stored('SELECT id FROM threads WHERE id=?', removed).length ||
+      stored('SELECT id FROM codex_threads WHERE thread_id=?', removed).length); i++) await delay(250);
+    assert.deepEqual(stored('SELECT id FROM threads WHERE id=?', removed), []);
+    assert.deepEqual(stored('SELECT id FROM messages WHERE thread_id=?', removed), []);
+    assert.deepEqual(stored('SELECT id FROM chat_requests WHERE thread_id=?', removed), []);
+    assert.deepEqual(stored('SELECT thread_id FROM codex_threads WHERE id IN (' + codexThreads.map(() => '?').join() + ')', ...codexThreads), []);
 
     // The model and the effort count from the next message and stay with the session.
     const picker = () => page.getByRole('button', { name: 'Модель и усилие' });

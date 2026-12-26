@@ -152,6 +152,7 @@
 .changes ul { list-style: none; margin: 0; padding: 0; }
 .changes li button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
 .changes li button:hover { background: var(--fill-hover); }
+.changes li .changes-nested { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 6px 8px; color: var(--secondary); }
 .changes li code { flex: 1; min-width: 0; overflow: hidden; font: 13px/20px var(--font-code); text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .changes li small { flex: none; color: var(--secondary); font: var(--body-small); font-variant-numeric: tabular-nums; }
 .file-status { display: grid; flex: none; place-items: center; width: 20px; height: 20px; border-radius: 4px; background: var(--fill); font: 600 11px/1 var(--font-code); }

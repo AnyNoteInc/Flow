@@ -41,6 +41,8 @@ export const contextUsage = z.strictObject({ tokens: z.int().nonnegative(), wind
 export const changedFile = z.strictObject({
   path: z.string().min(1).max(4096), status: z.enum(['added', 'modified', 'deleted', 'typechange']), binary: z.boolean(),
   added: z.int().nonnegative().optional(), removed: z.int().nonnegative().optional(), large: z.literal(true).optional(),
+  /** A repository the agent made inside the copy: shown, never entered and never committed. */
+  nested: z.literal(true).optional(),
 });
 /** A working copy the session touched: for now the worktree of a run it started. */
 export const workingCopyChanges = z.strictObject({

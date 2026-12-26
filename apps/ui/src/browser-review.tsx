@@ -22,6 +22,11 @@ export function useBrowserCards(generation?: number) {
   return data && data.generation === generation ? data.items : []
 }
 
+/** The host the form goes to, which may be another site than the page's: that is where the data lands. */
+export function formSite(form: { action: string; method: string }) {
+  if (form.method === 'dialog') return undefined
+  try { return new URL(form.action).host || undefined } catch { return undefined }
+}
 function Picture({ card, generation }: { card: BrowserCard; generation: number }) {
   const [url, setUrl] = useState<string>()
   const [error, setError] = useState(false)
@@ -76,7 +81,7 @@ export function BrowserApproval({ card, generation, onResult }: { card: BrowserC
       <p>Агент будет читать страницы этого сайта, переходить по ним и заполнять поля. Отправка форм по-прежнему ждёт вашего решения.</p>
       <p>Адрес · <code>{review.url}</code></p>
     </> : <>
-      <h2>Отправить форму на {review.site}?</h2>
+      <h2>Отправить форму на {formSite(request.form) ?? review.site}?</h2>
       <p>Страница · <code>{review.url}</code></p>
       <p>Куда · <code>{request.form.method.toUpperCase()} {request.form.action}</code>{request.form.control && <> · кнопка «{request.form.control}»</>}</p>
       <div className="decision-draft">{request.form.fields.length ? request.form.fields.map((field, index) =>

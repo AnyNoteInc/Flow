@@ -3,12 +3,13 @@ import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, r
 import { join } from 'node:path';
 import { parse, stringify } from 'smol-toml';
 import { stringify as yaml } from 'yaml';
-import { settingsDefaults, skillHeader, type SettingsValues, type ThreadMemory } from '@flow/shared';
+import { deniedApps, settingsDefaults, skillHeader, type SettingsValues, type ThreadMemory } from '@flow/shared';
 import { catalogRoot, verifiedComputerPlugin } from './installed-plugin.js';
 import type { createConfigService } from './index.js';
 
 type Sources = Pick<ReturnType<typeof createConfigService>, 'report' | 'get'>;
-type ProfileOptions = { sources?: Sources; memory?: SettingsValues; gatewayPort?: number; smoke?: boolean };
+/** `ownApps`: the bundle ids of the running build (S7-13). Without a valid one both ids Flow may run under are denied. */
+type ProfileOptions = { sources?: Sources; memory?: SettingsValues; gatewayPort?: number; smoke?: boolean; ownApps?: readonly string[] };
 
 export function chatMemory(values: SettingsValues = {}, smoke = false): ThreadMemory {
   const defaults = settingsDefaults.memory;
@@ -133,7 +134,7 @@ function managedPlugin(codex: string) {
 }
 
 type Memory = { enabled: boolean; external: boolean; minimumRemaining: number };
-function codexSettings(memory: Memory, options: { smoke?: boolean; port?: number; computer: boolean; managed: object }) {
+function codexSettings(memory: Memory, options: { smoke?: boolean; port?: number; computer: boolean; managed: object; ownApps?: readonly string[] }) {
   return stringify({
     ...options.managed,
     cli_auth_credentials_store: options.smoke ? 'ephemeral' : 'keyring',
@@ -151,6 +152,9 @@ function codexSettings(memory: Memory, options: { smoke?: boolean; port?: number
       external_agent_memory_import: false, apps: false, memories: memory.enabled,
       plugins: options.computer, computer_use: options.computer,
     },
+    // S7-13: computer use never acts on Flow: its windows hold the Inbox, the terminals and the signed-in browser.
+    // Written in every profile, also where computer use is off, so that no later switch can leave it out.
+    computer_use: { macos: { bundle_ids: Object.fromEntries(deniedApps(options.ownApps).map(id => [id, 'deny'])) } },
     memories: {
       generate_memories: memory.enabled,
       use_memories: memory.enabled,
@@ -187,7 +191,7 @@ export function prepareCodex(home: string, options: ProfileOptions = {}) {
   const port = gatewayPort(options);
   syncInstructions(codex, options.smoke ? undefined : options.sources);
   write(codex, 'config.toml', codexSettings({ ...memory, external: !memory.disableOnExternalContext }, {
-    smoke: options.smoke, port, computer: !options.smoke, managed: !options.smoke ? managedPlugin(codex) : {},
+    smoke: options.smoke, port, computer: !options.smoke, managed: !options.smoke ? managedPlugin(codex) : {}, ownApps: options.ownApps,
   }));
   return { home: codex, profile, cwd };
 }
@@ -205,7 +209,7 @@ export function prepareCodexRuns(home: string, options: ProfileOptions = {}) {
   syncInstructions(codex, options.sources);
   const { minimumRemaining } = chatMemory(options.memory);
   write(codex, 'config.toml', codexSettings({ enabled: true, external: true, minimumRemaining }, {
-    port: gatewayPort(options), computer: false, managed: {},
+    port: gatewayPort(options), computer: false, managed: {}, ownApps: options.ownApps,
   }));
   return { home: codex };
 }

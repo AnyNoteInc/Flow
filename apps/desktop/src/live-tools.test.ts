@@ -75,6 +75,8 @@ function appServer(home: string, lease?: ToolLease): Transport {
           return;
         }
         case 'thread/memory/read': return respond({ summary: null });
+        // S7-13: the core asks which servers a chat thread got; a chat has no computer use.
+        case 'mcpServerStatus/list': return respond({ data: lease ? [{ name: 'flow', runtimeStatus: 'connected', tools: {} }] : [], nextCursor: null });
         case 'thread/unsubscribe': return respond({ status: 'unsubscribed' });
         case 'thread/delete':
           if (!stored.delete(String(params.threadId))) return queueMicrotask(() => receive({ id, error: { code: -32600, message: 'no rollout found for thread id ' + String(params.threadId) } }));

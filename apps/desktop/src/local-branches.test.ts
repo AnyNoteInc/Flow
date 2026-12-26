@@ -120,6 +120,14 @@ it('drops a push whose commit or remote changed after the card was made', async 
   git(join(code, 'api'), 'remote', 'set-url', 'origin', 'file://' + join(base, 'other.git'));
   expect(await h['inbox.decidePush']({ generation: 4, id: card!.id, version: card!.version, digest: card!.digest, decision: 'approve' })).toEqual({ state: 'stale' });
   expect(() => git(remote, 'rev-parse', '--verify', '-q', 'refs/heads/fix/one')).toThrow();
+  // Another address that the card would show the same way (it leaves out what follows `?`): the digest tells them apart.
+  git(join(code, 'api'), 'remote', 'set-url', 'origin', 'file://' + remote);
+  await h['repos.push'](branch);
+  [card] = h['inbox.pushes']({ generation: 4 });
+  git(join(code, 'api'), 'remote', 'set-url', 'origin', 'file://' + remote + '?other');
+  expect((await h['repos.branches'](ref)).remote).toBe(card!.push.remote);
+  expect(await h['inbox.decidePush']({ generation: 4, id: card!.id, version: card!.version, digest: card!.digest, decision: 'approve' })).toEqual({ state: 'stale' });
+  expect(() => git(remote, 'rev-parse', '--verify', '-q', 'refs/heads/fix/one')).toThrow();
   // A rejected card pushes nothing.
   git(join(code, 'api'), 'remote', 'set-url', 'origin', 'file://' + remote);
   await h['repos.push'](branch);

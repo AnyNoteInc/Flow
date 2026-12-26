@@ -44,7 +44,7 @@ import { companyConnections } from './company-connections';
 import { authorizeCompanyDelivery } from './company-delivery';
 import { companyQueries, type CompanyQueries } from './company-queries';
 import { companySources } from './company-sources';
-import { channelProcess, exchangeSignIn, negotiateServers, telegramSecrets } from './channel-process';
+import { channelProcess, exchangeSignIn, negotiateServers, telegramSecrets, ticketAllowlist } from './channel-process';
 import { telegramSessions } from './telegram-sign-in';
 import { requestChannels } from './channels';
 import { dispatch, type Handlers } from './gateway';
@@ -452,7 +452,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       current(subject) {
         if (shutdown.exiting() || !agent?.activeSubject(subject) || (subject.profileSlot && !bindingsForRoles?.live(subject))) return false;
         // S7-09: n8n waits while the core runs a browser step, so its run is waiting, not running.
-        if (subject.area === 'browser' && subject.runId) return !!authorizedBrowserStep(db, subject);
+        // S7-13: the run of an interface check waits on its verify step and runs, with a tab of its own.
+        if (subject.area === 'browser' && subject.runId) return !!authorizedBrowserStep(db, subject) || !!processes?.checkSubject(subject);
         if (subject.runId) {
           const run = db.runs.get(subject.runId);
           return !!run.version && run.status === 'running' && run.workflowId === subject.workflowId;
@@ -562,6 +563,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       home, browser: browser.agent, store: db.browser, owner: generation => agent?.owner(generation),
       vault: stepVault,
       runStep: subject => authorizedBrowserStep(db, subject),
+      runCheck: subject => processes?.checkSubject(subject),
       runSending: (run, card) => !!processes?.browserSteps?.sending(run, card),
       runCard: (run, card, kind, outcome) => processes?.browserSteps?.decided(run, card, kind, outcome),
       sensitive: text => redactor.containsSecret(text), changed: () => publish('browser.reviews', null),
@@ -611,8 +613,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     // so it guards these hosts from other sites.
     const ticketServers = () => {
       const servers = negotiateServers(db.companyConnections.list().map(view => view.connection));
-      session.defaultSession.allowNTLMCredentialsForDomains(servers);
-      browser.setTickets(servers.split(','));
+      session.defaultSession.allowNTLMCredentialsForDomains(ticketAllowlist(servers));
+      browser.setTickets(servers ? servers.split(',') : []);
     };
     ticketServers();
     powerMonitor.on('suspend', polled.suspend);

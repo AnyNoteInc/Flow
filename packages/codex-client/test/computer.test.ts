@@ -81,7 +81,8 @@ it.each([
     'plugin/installed', 'mcpServerStatus/list', 'thread/start', 'mcpServerStatus/list', 'thread/unsubscribe',
   ]);
   expect(calls[2]?.params).toMatchObject({ ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never',
-    config: { 'features.memories': false, 'features.shell_tool': false, 'web_search': 'disabled' } });
+    config: { 'features.memories': false, 'features.shell_tool': false, 'web_search': 'disabled',
+      'computer_use.macos.bundle_ids': { 'org.flow.desktop': 'deny', 'com.github.Electron': 'deny' } } });
   expect(calls[3]?.params).toEqual({ serverName: 'cua_repl', threadId: expect.any(String) });
   expect(calls[4]?.params.threadId).toBe(calls[3]?.params.threadId);
   await rpc.close();

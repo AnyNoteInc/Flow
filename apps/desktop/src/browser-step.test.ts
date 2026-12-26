@@ -40,7 +40,10 @@ function world(phase = 'open') {
         return row;
       },
       stranded: () => [...rows.values()].filter(row => row.phase !== 'done'),
-      done: (id: string) => { rows.get(id)!.phase = 'done'; },
+      done: (id: string) => { rows.get(id)!.phase = 'done'; rows.get(id)!.resumeCipher = new Uint8Array(); },
+      finishRun: vi.fn((id: string) => {
+        for (const row of rows.values()) if (row.runId === id) { row.phase = 'done'; row.resumeCipher = new Uint8Array(); }
+      }),
     },
   };
   const queue = { resume: vi.fn((_id: string, apply: () => void) => apply()), cancel: vi.fn(), fail: vi.fn(), recovering: () => false };
@@ -138,6 +141,47 @@ describe('browser step', () => {
     await settle();
     expect(again).not.toHaveBeenCalled();
     expect(w.queue.resume).not.toHaveBeenCalled();
+  });
+
+  it('erases the sealed resume address of a step that ends without success', async () => {
+    // The person rejected a card: the run is cancelled and ends.
+    const rejected = world();
+    const steps = rejected.make(() => new Promise(() => {}));
+    await steps.start(rejected.context as never);
+    await settle();
+    expect(rejected.rows.get(stepId)!.resumeCipher.length).toBeGreaterThan(0);
+    steps.ended(rejected.db.runs.get() as never);
+    expect(rejected.rows.get(stepId)).toMatchObject({ phase: 'done', resumeCipher: new Uint8Array() });
+
+    // The step failed, and so did its run.
+    const failed = world();
+    const status = vi.spyOn(failed.db.runs, 'get');
+    const broken = failed.make(async () => { status.mockReturnValue({ ...failed.db.runs.get(), status: 'failed' }); throw new Error('Unknown submit'); });
+    await broken.start(failed.context as never);
+    await settle();
+    expect(failed.queue.fail).not.toHaveBeenCalled();
+    expect(failed.rows.get(stepId)).toMatchObject({ phase: 'done', resumeCipher: new Uint8Array() });
+
+    // A restart while the form was going: the step gives up and its address goes with it.
+    const sending = world();
+    const flying = sending.make(() => new Promise(() => {}));
+    await flying.start(sending.context as never);
+    await settle();
+    flying.sending(runId, 'submit');
+    flying.close();
+    expect(sending.rows.get(stepId)!.resumeCipher.length).toBeGreaterThan(0);
+    expect(await sending.make(async () => sending.answer).reopen(sending.db.runs.get() as never, 4300)).toBeUndefined();
+    expect(sending.rows.get(stepId)).toMatchObject({ phase: 'done', resumeCipher: new Uint8Array() });
+
+    // Three restarts are enough.
+    const tired = world();
+    const again = tired.make(() => new Promise(() => {}));
+    await again.start(tired.context as never);
+    await settle();
+    again.close();
+    tired.rows.get(stepId)!.attempts = 3;
+    expect(await tired.make(async () => tired.answer).reopen(tired.db.runs.get() as never, 4300)).toBeUndefined();
+    expect(tired.rows.get(stepId)).toMatchObject({ phase: 'done', resumeCipher: new Uint8Array() });
   });
 
   it('prepares the form again after a restart when the page had answered that it did not go', async () => {

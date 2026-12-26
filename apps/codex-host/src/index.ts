@@ -3,6 +3,7 @@ import { parseRecording } from './recording.js';
 import { lstatSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
+import { deniedApps } from '@flow/shared';
 import { installedCache, verifiedComputerPlugin, verifiedComputerCatalog } from '@flow/config';
 import { marketplaceRoot, replayTerminalTransport, replayTransport, stdioTransport } from '@flow/codex-client';
 import { prepareComputerCatalog } from './catalog.js';
@@ -24,6 +25,8 @@ const settings = z.object({
   FLOW_CHAT_CWD: z.string().min(1),
   FLOW_GATEWAY_TOKEN: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   FLOW_USER_HOME: z.string().regex(/^\//).optional(),
+  // S7-13: the bundle ids of the running build; a missing or invalid list denies both ids Flow may run under.
+  FLOW_OWN_APPS: z.string().max(1024).optional(),
 }).parse(process.env);
 const version = settings.FLOW_CODEX_VERSION;
 const home = settings.CODEX_HOME;
@@ -40,6 +43,7 @@ function recordedWorkflows() {
 const identity = settings.FLOW_CODEX_MODE === 'replay' ? testProfile(settings.HOME) : undefined;
 const host = createHost({
   cwd, version, home, smoke: settings.FLOW_CODEX_MODE === 'smoke', user: settings.FLOW_USER_HOME,
+  ownApps: deniedApps(settings.FLOW_OWN_APPS?.split(',')),
   watchFixture: settings.FLOW_CODEX_MODE === 'replay'
     ? parseRecording(readFileSync(join(__dirname, 'watch-replay.json')), TEST_WATCH) : undefined,
   questionFixture: settings.FLOW_CODEX_MODE === 'replay'

@@ -37,7 +37,7 @@ it('lists what changed against HEAD and shows each file as git diff does', async
   writeFileSync(join(tree, 'Новый тест.java'), 'class Test {}\n');
   writeFileSync(join(tree, 'blob.bin'), Buffer.from([0, 1, 2]));
   writeFileSync(join(tree, 'huge.log'), 'x'.repeat(2_000_000));
-  // A nested repository is listed by nothing and entered by nobody.
+  // A nested repository is named as one, and entered by nobody.
   mkdirSync(join(tree, 'vendor'));
   git(join(tree, 'vendor'), 'init', '-q');
   writeFileSync(join(tree, 'vendor', 'inside.txt'), 'x');
@@ -51,6 +51,7 @@ it('lists what changed against HEAD and shows each file as git diff does', async
     { path: 'logo.png', status: 'modified', binary: true },
     { path: 'Old notes.md', status: 'deleted', binary: false, added: 0, removed: 1 },
     { path: 'Refund.java', status: 'modified', binary: false, added: 2, removed: 1 },
+    { path: 'vendor', status: 'added', binary: false, nested: true },
     { path: 'Новый тест.java', status: 'added', binary: false, added: 1, removed: 0 },
   ]);
   for (const path of ['Refund.java', 'Old notes.md'])
@@ -62,6 +63,7 @@ it('lists what changed against HEAD and shows each file as git diff does', async
   expect(await workingDiff(copy, 'huge.log')).toEqual({ kind: 'large' });
   // Only a listed file can be read.
   await expect(workingDiff(copy, 'vendor/inside.txt')).rejects.toThrow('Unknown file');
+  await expect(workingDiff(copy, 'vendor')).rejects.toThrow('Unknown file');
   await expect(workingDiff(copy, '../../../etc/hosts')).rejects.toThrow('Unknown file');
 });
 

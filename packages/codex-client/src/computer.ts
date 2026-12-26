@@ -1,6 +1,6 @@
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { computerPluginName, type ComputerPlugin, type ComputerPluginName } from '@flow/shared';
+import { computerPluginName, deniedApps, type ComputerPlugin, type ComputerPluginName } from '@flow/shared';
 import { CodexError, type RpcClient } from './rpc.js';
 
 const catalog = 'openai-bundled';
@@ -26,7 +26,9 @@ function catalogHomes(home: string) {
   catch { return [home]; }
 }
 
-export async function inspectComputerUse(rpc: RpcClient, home: string, cwd?: string, discover = true): Promise<ComputerPlugin> {
+/** `ownApps`: the bundle ids of the running build; the discovery thread loads the plugin, so it denies them too (S7-13). */
+export async function inspectComputerUse(rpc: RpcClient, home: string, cwd?: string, discover = true,
+  ownApps?: readonly string[]): Promise<ComputerPlugin> {
   const { marketplaces } = await rpc.call('plugin/installed', { installSuggestionPluginNames: candidates }, 8000);
   const homes = catalogHomes(home);
   const markets = marketplaces.filter(item => item.name === catalog);
@@ -59,11 +61,13 @@ export async function inspectComputerUse(rpc: RpcClient, home: string, cwd?: str
     if (!cwd || !global || global.runtimeStatus != null) return global;
     // A cached entry may have no runtime state. Ask an ephemeral thread for
     // metadata only. Never send a turn, call a tool or change plugin settings.
+    // It needs the plugins to report the server, so it gets the deny of Flow like every thread with them (S7-13).
     const { thread } = await rpc.call('thread/start', {
       cwd, ephemeral: true, approvalPolicy: 'never', sandbox: 'read-only',
       config: { 'features.shell_tool': false, 'features.unified_exec': false, 'features.apps': false,
         'features.memories': false, 'memories.generate_memories': false, 'memories.use_memories': false,
-        'web_search': 'disabled', 'features.hooks': false },
+        'web_search': 'disabled', 'features.hooks': false,
+        'computer_use.macos.bundle_ids': Object.fromEntries(deniedApps(ownApps).map(id => [id, 'deny'])) },
     }, 8000);
     try { return await metadata(thread.id); }
     finally { await rpc.call('thread/unsubscribe', { threadId: thread.id }, 2500).catch(() => {}); }
@@ -81,7 +85,8 @@ export interface ComputerAction {
   verify: () => boolean;
 }
 
-export async function installComputerUse(rpc: RpcClient, home: string, command: ComputerAction & { authorize(): Promise<void> }, cwd?: string) {
+export async function installComputerUse(rpc: RpcClient, home: string, command: ComputerAction & { authorize(): Promise<void> }, cwd?: string,
+  ownApps?: readonly string[]) {
   if (command.action === 'reload' && !command.verify()) throw new CodexError('unauthorized');
   const before = await inspectComputerUse(rpc, home, undefined, false);
   if (before.blocked) throw new CodexError('unauthorized');
@@ -102,7 +107,7 @@ export async function installComputerUse(rpc: RpcClient, home: string, command: 
   await command.authorize();
   if (!command.verify()) throw new CodexError('unauthorized');
   await rpc.call('config/mcpServer/reload', {});
-  const after = await inspectComputerUse(rpc, home, cwd);
+  const after = await inspectComputerUse(rpc, home, cwd, true, ownApps);
   if (!after.installed || !after.enabled) throw new CodexError('failed');
   return after;
 }

@@ -162,3 +162,25 @@ it('sends long typing in pieces that fit the host and keeps letters whole', asyn
   expect(writes.every(write => write.data.length <= 131_072)).toBe(true);
   expect(writes.map(write => Buffer.from(write.data, 'base64').toString('utf8')).join('')).toBe(text);
 });
+
+it('opens nothing when the saved session changes while the copies are looked up', async () => {
+  const { handlers, copies } = setup();
+  const lookup = copies.getMockImplementation()!;
+  // The switch keeps thread and generation, so the copies' own check still passes.
+  copies.mockImplementationOnce(async identity => {
+    const found = await lookup(identity);
+    chat = { ...chat, session: 'd3e4f5a6-b7c8-4d9e-8f1a-2b3c4d5e6f70' };
+    return found;
+  });
+  await expect(call(handlers, 'terminal.open', { ...chat, copy, size })).rejects.toThrow('Чат недоступен.');
+  expect(sent).toEqual([]);
+  expect(await call(handlers, 'terminal.list', chat)).toEqual([]);
+  // The same during the host's start: the shell it started is closed again.
+  const { handlers: next } = setup(command => {
+    if (command.method === 'terminalOpen') chat = { ...chat, session: 'e4f5a6b7-c8d9-4e0f-9a1b-2c3d4e5f6071' };
+    return { type: 'ok', id: 'x' };
+  });
+  await expect(call(next, 'terminal.open', { ...chat, copy, size })).rejects.toThrow('Чат недоступен.');
+  expect(sent.map(command => command.method)).toEqual(['terminalOpen', 'terminalClose']);
+  expect(await call(next, 'terminal.list', chat)).toEqual([]);
+});

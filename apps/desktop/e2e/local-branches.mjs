@@ -123,6 +123,10 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
     await detail.getByRole('checkbox', { name: 'Код не покидает периметр' }).click();
     await detail.getByText('В сессии чата в ветке Codex читает и меняет файлы').waitFor();
     await writeFile(join(copy, 'Заметка.md'), 'Проверить возврат\n');
+    // A repository of its own in the copy, as an agent could leave it: shown, never committed.
+    await mkdir(join(copy, 'vendor-x'));
+    git(join(copy, 'vendor-x'), 'init', '-q');
+    git(join(copy, 'vendor-x'), 'commit', '-q', '--allow-empty', '-m', 'x');
     await detail.getByRole('tab', { name: 'Ветки' }).click();
     await detail.getByRole('button', { name: 'Действия' }).click();
     await detail.getByRole('button', { name: 'Начать сессию' }).click();
@@ -139,6 +143,8 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
     const panel = page.getByRole('complementary', { name: 'Рабочая панель' });
     await panel.getByRole('region', { name: 'Ветка fix/refund' }).waitFor();
     await panel.getByRole('button', { name: /^Заметка\.md/ }).waitFor();
+    await panel.locator('.changes-nested').filter({ hasText: 'vendor-x' }).getByText('вложенный репозиторий · не будет закоммичен').waitFor();
+    assert.equal(await panel.getByRole('button', { name: /^vendor-x/ }).count(), 0);
 
     // The person's folder and its Git are as they were; CodeMirror and the search list kept to the page's policy.
     assert.deepEqual(await snapshot(pay), before);

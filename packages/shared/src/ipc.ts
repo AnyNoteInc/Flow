@@ -268,8 +268,10 @@ export const evidence = z.strictObject({
 export const verification = z.strictObject({
   mode: z.enum(['skipped', 'replay', 'passed', 'failed']),
   message: text.max(240), screenshots: z.array(evidence).max(2),
+  // S7-13: a live check in a tab of the built-in browser has pictures only while the panel showed the tab.
 }).refine(({ mode, screenshots }) => mode === 'skipped' ? screenshots.length === 0 :
-  screenshots[0]?.key === 'before' && screenshots[1]?.key === 'after' && screenshots[0].digest !== screenshots[1].digest);
+  (mode !== 'replay' && screenshots.length === 0) ||
+  (screenshots[0]?.key === 'before' && screenshots[1]?.key === 'after' && screenshots[0].digest !== screenshots[1].digest));
 const draft = z.string().trim().min(1).max(2000);
 export const approvalContent = z.discriminatedUnion('kind', [
   z.strictObject({

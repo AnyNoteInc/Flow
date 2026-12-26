@@ -8,7 +8,7 @@ import {
   type BranchEntry, type BranchFile, type BranchListing, type BranchSave, type ChangedFile, type LocalAuthor,
 } from '@flow/shared';
 import { workingChanges, type WorkingCopy } from './changes.js';
-import { emptyTrees, findGit, gitFor, personRepository, quoted, remotesOf, shownRemote, type Git } from './local-repos.js';
+import { emptyTrees, findGit, gitFor, personRepository, quoted, remoteHost, remotesOf, shownRemote, type Git } from './local-repos.js';
 
 // S7-11: Flow's own clone of a repository of the person's folder, and a working copy of each branch in it. Git reads
 // the person's repository only in its sandbox (S7-10), to write a bundle into the clone; every other command runs on the
@@ -123,16 +123,22 @@ export async function personBranches(home: BranchHome, root: string, place: stri
   } catch { return { ok: false as const, reason: 'git' as const }; }
 }
 
-/** Where a push goes: the push address of origin (or of the first remote), only https or ssh. */
+/**
+ * Where a push goes: the push address of origin (or of the first remote), only https or ssh. `shown` always names
+ * the host the commit goes to; an address that does not show even that is no target. `digest` stands for the exact
+ * address, which may hold a sign-in: a card keeps only it, and an approval checks the address did not change.
+ */
 export function pushTarget(values: ReadonlyMap<string, string>, local = false) {
   for (const { key, url } of remotesOf(values)) {
     const name = key.slice('remote.'.length, -'.url'.length);
     const address = values.get(`remote.${name}.pushurl`) ?? url;
-    if (pushable(address) || (local && /^file:\/\/\//.test(address))) return { url: address, shown: shownRemote(address) ?? 'удалённый репозиторий' };
-    return undefined;
+    if (!pushable(address) && !(local && /^file:\/\/\//.test(address))) return undefined;
+    const shown = shownRemote(address) ?? remoteHost(address);
+    return shown ? { url: address, shown, digest: pushDigest(address) } : undefined;
   }
   return undefined;
 }
+export const pushDigest = (url: string) => createHash('sha256').update('flow-push-url\0' + url).digest('hex');
 export function pushable(url: string) {
   if (url.length > 2048 || url.startsWith('-') || [...url].some(char => char.charCodeAt(0) <= 32)) return false;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) {
@@ -204,7 +210,7 @@ export async function branchState(home: BranchHome, copy: WorkingCopy, base: str
   const head = (await git(['rev-parse', '-q', '--verify', 'HEAD^{commit}'])).text.trim();
   const ahead = Number((await git(['rev-list', '--count', `refs/remotes/local/${repositoryBranch.parse(base)}..HEAD`]).catch(() => ({ text: '0' }))).text.trim()) || 0;
   const changes = await workingChanges(copy).catch(() => ({ files: [], truncated: false }));
-  return { head: commit.test(head) ? head : null, ahead, changes: changes.files.length };
+  return { head: commit.test(head) ? head : null, ahead, changes: changes.files.filter(file => !file.nested).length };
 }
 
 /** Commits everything changed in the working copy under the person's name. */
@@ -213,11 +219,52 @@ export async function commitBranch(home: BranchHome, copy: WorkingCopy, message:
   const git = await own(home, copy.path, copy.dir, {
     GIT_AUTHOR_NAME: signer.name, GIT_AUTHOR_EMAIL: signer.email, GIT_COMMITTER_NAME: signer.name, GIT_COMMITTER_EMAIL: signer.email,
   });
-  await git(['add', '-A', '--', '.']);
-  if ((await git(['diff', '--cached', '--quiet', '--no-ext-diff'])).code === 0) return { ok: false as const, reason: 'nothing' as const };
-  await git(['commit', '-q', '--no-verify', '--no-gpg-sign', '--cleanup=strip', '-m', message]);
-  const head = (await git(['rev-parse', 'HEAD'])).text.trim();
-  return commit.test(head) ? { ok: true as const, head } : { ok: false as const, reason: 'git' as const };
+  // A folder with its own .git, which the agent may have made, would be committed as a link to another repository.
+  // Once tracked, every plain `git status` in the copy (the terminal's prompt) goes into it and runs what its settings
+  // name. So `add` skips the ones git lists, and links it adds anyway (a repository in a new folder) leave the index.
+  const nested = await nestedRepositories(git, copy.path);
+  await git(['add', '-A', '--', '.', ...nested.map(path => ':(exclude,literal)' + path)]);
+  let committed = false;
+  try {
+    const linked = await gitlinks(git);
+    if (linked.length) {
+      await git(['reset', '-q', '--', ...linked.map(path => ':(literal)' + path)]);
+      if ((await gitlinks(git)).length) return { ok: false as const, reason: 'git' as const };
+    }
+    if ((await git(['diff', '--cached', '--quiet', '--no-ext-diff'])).code === 0) return { ok: false as const, reason: 'nothing' as const };
+    const before = (await git(['rev-parse', '-q', '--verify', 'HEAD'])).text.trim();
+    if ((await git(['commit', '-q', '--no-verify', '--no-gpg-sign', '--cleanup=strip', '-m', message])).code !== 0)
+      return { ok: false as const, reason: 'git' as const };
+    const head = (await git(['rev-parse', 'HEAD'])).text.trim();
+    committed = commit.test(head) && head !== before;
+    return committed ? { ok: true as const, head } : { ok: false as const, reason: 'git' as const };
+  } finally {
+    // Whatever stayed staged, a link among it, goes back to HEAD: the next plain `git status` must find nothing to follow.
+    if (!committed) await git(['reset', '-q']).catch(() => undefined);
+  }
+}
+
+/** Untracked folders of the copy that hold a repository of their own, as `git ls-files` names them (without the slash). */
+async function nestedRepositories(git: Git, root: string) {
+  const listed = (await git(['ls-files', '--others', '--exclude-standard', '--directory', '-z'], 4_194_304)).text.split('\0');
+  const found: string[] = [];
+  for (const entry of listed) {
+    if (!entry.endsWith('/') || entry.length < 2) continue;
+    const path = entry.slice(0, -1);
+    if (await lstat(join(root, path, '.git')).then(() => true, () => false)) found.push(path);
+  }
+  return found;
+}
+
+/** Paths the index now records as a repository link (mode 160000) that HEAD does not have the same way. */
+async function gitlinks(git: Git) {
+  const raw = (await git(['diff', '--cached', '--raw', '-z', '--no-renames', '--no-ext-diff', '--ignore-submodules=none', 'HEAD', '--'], 4_194_304)).text.split('\0');
+  const found: string[] = [];
+  for (let at = 0; at + 1 < raw.length; at += 2) {
+    const [, , mode] = /^:(\d{6}) (\d{6}) /.exec(raw[at]!) ?? [];
+    if (mode === '160000' && raw[at + 1]) found.push(raw[at + 1]!);
+  }
+  return found;
 }
 
 /** What a push of the branch would carry: its commits since the base and the files they change. */

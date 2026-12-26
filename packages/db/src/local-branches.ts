@@ -103,14 +103,19 @@ export function localBranchStore(db: Database.Database, mode: string) {
     return !!db.prepare(`SELECT 1 FROM runtime.inbox_items WHERE mode=? AND status IN ('pending','approved')
       AND json_extract(content,'$.kind')='push' AND json_extract(content,'$.branch')=?`).get(mode, localBranchId.parse(branchId));
   }
-  function createPush(owner: string, raw: BranchPush): BranchPushCard {
+  /**
+   * `target`: the digest of the exact push address, never the address (it may hold a sign-in). The card shows only a
+   * form without it, and two addresses may look the same there.
+   */
+  function createPush(owner: string, raw: BranchPush, target: string): BranchPushCard {
     const push = branchPush.parse(raw);
+    const aim = digest.parse(target);
     const token = fingerprint(push);
     return db.transaction(() => {
       if (pending(push.branch)) throw new Error('Push pending');
       db.prepare(`INSERT INTO runtime.inbox_items(id,mode,title,status,created_at,content) VALUES(?,?,?,'pending',?,?)`)
         .run(push.id, mode, 'Отправить ветку', Date.parse(push.createdAt),
-          JSON.stringify({ kind: 'push', owner: digest.parse(owner), digest: token, branch: push.branch, push }));
+          JSON.stringify({ kind: 'push', owner: digest.parse(owner), digest: token, branch: push.branch, target: aim, push }));
       audit('repos.local.push.created', push.id, [push.branch, push.commit, token], 'user');
       return branchPushCard.parse({ id: push.id, version: 1, digest: token, status: 'pending', push });
     }).immediate();
@@ -124,6 +129,13 @@ export function localBranchStore(db: Database.Database, mode: string) {
     const row = db.prepare(`SELECT id, version, status, content FROM runtime.inbox_items WHERE id=? AND mode=?
       AND json_extract(content,'$.kind')='push' AND json_extract(content,'$.owner')=?`).get(id, mode, digest.parse(owner)) as never;
     return row ? cardOf(row) : undefined;
+  }
+  /** The digest of the push address the card was made for; undefined for a card without one. */
+  function pushTarget(owner: string, id: string) {
+    const row = db.prepare(`SELECT json_extract(content,'$.target') AS target FROM runtime.inbox_items WHERE id=? AND mode=?
+      AND json_extract(content,'$.kind')='push' AND json_extract(content,'$.owner')=?`).get(id, mode, digest.parse(owner)) as { target?: unknown } | undefined;
+    const found = digest.safeParse(row?.target);
+    return found.success ? found.data : undefined;
   }
   /** Spends the card once: false when it was decided already, changed or is not this person's. */
   function decidePush(owner: string, id: string, version: number, token: string, decision: 'approve' | 'reject') {
@@ -153,6 +165,6 @@ export function localBranchStore(db: Database.Database, mode: string) {
     return db.prepare(`UPDATE runtime.inbox_items SET status='failed' WHERE mode=? AND status='approved' AND json_extract(content,'$.kind')='push'`)
       .run(mode).changes;
   }
-  return { find, get, ensure, setPerimeter, repositories, branches, branch, inFolder, addBranch, removeBranch, pending, createPush, pushes, push, decidePush, finishPush, recover };
+  return { find, get, ensure, setPerimeter, repositories, branches, branch, inFolder, addBranch, removeBranch, pending, createPush, pushes, push, pushTarget, decidePush, finishPush, recover };
 }
 export type LocalBranchStore = ReturnType<typeof localBranchStore>;

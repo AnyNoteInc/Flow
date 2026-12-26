@@ -1,4 +1,3 @@
-import Database from 'better-sqlite3';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -7,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
-import { until } from './support/workflow.mjs';
+import { fixCard, runSession } from './support/session-run.mjs';
 
 const shots = process.env.FLOW_E2E_SHOTS;
 // Durations of this run only, so that no other process is taken for ours.
@@ -29,30 +28,10 @@ test('the terminal opens only in a working copy of the session, keeps Flow out o
     const page = await app.firstWindow();
     page.setDefaultTimeout(8000);
     await page.setViewportSize({ width: 1440, height: 900 });
-    const card = await until(page, async () => {
-      if ((await window.flow.runs.list()).some(run => run.status === 'failed')) throw new Error('PAY-241 failed');
-      return (await window.flow.inbox.list({ status: 'pending' }))[0];
-    }, null, 90_000);
+    const card = await fixCard(page);
     const tree = join(home, 'workspace', 'worktrees', card.runId);
 
-    await page.getByRole('link', { name: 'Обзор', exact: true }).click();
-    await page.getByRole('button', { name: 'Проверка связи', exact: true }).click();
-    await page.getByRole('button', { name: 'Отправить сообщение' }).click();
-    await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 2);
-    const db = new Database(join(home, 'state', 'runtime.db'), { fileMustExist: true });
-    try {
-      const { owner } = db.prepare("SELECT owner FROM threads WHERE source='chat' LIMIT 1").get();
-      const id = randomUUID(), now = Date.now();
-      db.prepare(`INSERT INTO threads(id,owner,mode,source,route,created_at,updated_at,title) VALUES(?,?,'replay','chat','{"kind":"personal"}',?,?,?)`)
-        .run(id, owner, now, now, 'Исправление PAY-241');
-      const link = { kind: 'run', id: 'night-errors', version: { revision: 1, digest: 'd'.repeat(64) }, runId: card.runId };
-      for (const message of [{ role: 'user', text: 'Исправь двойное списание' }, { role: 'assistant', text: 'Запустил исправление.', links: [link] }])
-        db.prepare('INSERT INTO messages(id,thread_id,role,content,ts) VALUES(?,?,?,?,?)').run(randomUUID(), id, message.role, JSON.stringify(message), now);
-    } finally { db.close(); }
-    const sessions = page.getByRole('region', { name: 'Сессии' });
-    await sessions.getByRole('button', { name: 'Новая сессия' }).click();
-    await sessions.getByRole('button', { name: /^Исправление PAY-241/ }).click();
-    await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 2);
+    const sessions = await runSession(page, home, card.runId);
 
     await page.getByRole('button', { name: 'Рабочая панель' }).click();
     const panel = page.getByRole('complementary', { name: 'Рабочая панель' });
@@ -94,6 +73,19 @@ test('the terminal opens only in a working copy of the session, keeps Flow out o
     assert.equal(running('sleep ' + first), false);
     await sessions.getByRole('button', { name: /^Исправление PAY-241/ }).click();
     await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 2);
+    await page.getByText('Откройте терминал кнопкой справа.', { exact: false }).waitFor();
+
+    // Four live terminals at most: the fifth is refused with a hint to close one, which the window shows.
+    for (let i = 1; i <= 4; i++) {
+      await panel.getByRole('button', { name: /^Новый терминал в «/ }).click();
+      await panel.getByRole('button', { name: 'Закрыть терминал ' + i }).waitFor();
+    }
+    await panel.getByRole('button', { name: /^Новый терминал в «/ }).click();
+    await panel.getByRole('alert').filter({ hasText: 'Открыто четыре терминала. Закройте один, чтобы открыть новый.' }).waitFor();
+    const now = await page.evaluate(() => window.flow.chat.state('main'));
+    assert.equal((await page.evaluate(identity => window.flow.terminal.list(identity), { threadId: now.threadId, generation: now.generation }))
+      .filter(item => !item.ended).length, 4);
+    for (let i = 4; i >= 1; i--) await panel.getByRole('button', { name: 'Закрыть терминал ' + i }).click();
     await page.getByText('Откройте терминал кнопкой справа.', { exact: false }).waitFor();
 
     // A closed app leaves no shell behind.

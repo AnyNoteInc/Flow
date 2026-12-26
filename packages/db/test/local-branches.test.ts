@@ -42,11 +42,16 @@ it('keeps a repository with its perimeter on, its branches and the folder they h
   expect(db.branches.get(repository.id)).toBeUndefined();
 });
 
+const target = 'f'.repeat(64);
 it('spends a push card once, for its owner and its very content, and does not repeat an unfinished push', async () => {
   const { branch } = setup();
-  const card = db.branches.createPush(owner, push(branch));
+  const card = db.branches.createPush(owner, push(branch), target);
   expect(db.branches.pending(branch)).toBe(true);
-  expect(() => db.branches.createPush(owner, push(branch))).toThrow();
+  // The digest of the push address stays with the core: the card the window gets has none.
+  expect(db.branches.pushTarget(owner, card.id)).toBe(target);
+  expect(db.branches.pushTarget(other, card.id)).toBeUndefined();
+  expect(JSON.stringify(db.branches.pushes(owner))).not.toContain(target);
+  expect(() => db.branches.createPush(owner, push(branch), target)).toThrow();
   expect(db.branches.pushes(other)).toEqual([]);
   expect(db.branches.decidePush(other, card.id, card.version, card.digest, 'approve')).toBe(false);
   expect(db.branches.decidePush(owner, card.id, card.version, 'e'.repeat(64), 'approve')).toBe(false);
@@ -58,12 +63,12 @@ it('spends a push card once, for its owner and its very content, and does not re
   expect(db.branches.recover()).toBe(1);
   expect(db.branches.push(owner, card.id)?.status).toBe('failed');
   expect(db.branches.pending(branch)).toBe(false);
-  const next = db.branches.createPush(owner, push(branch, 'd'.repeat(40)));
+  const next = db.branches.createPush(owner, push(branch, 'd'.repeat(40)), target);
   db.branches.decidePush(owner, next.id, next.version, next.digest, 'approve');
   db.branches.finishPush(next.id, 'pushed', branch, 'd'.repeat(40));
   expect(db.branches.branch(branch)?.pushedCommit).toBe('d'.repeat(40));
   // A card waiting for its branch goes with it.
-  const waiting = db.branches.createPush(owner, push(branch, 'e'.repeat(40)));
+  const waiting = db.branches.createPush(owner, push(branch, 'e'.repeat(40)), target);
   db.branches.removeBranch(branch);
   expect(db.branches.push(owner, waiting.id)?.status).toBe('rejected');
 });

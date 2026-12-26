@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { codeEnvironment, codeFiles, codeProfile, createConfigService, prepareCodex } from '@flow/config';
+import { codeEnvironment, codeFiles, codeProfile, createConfigService, prepareCodex, prepareCodexRuns } from '@flow/config';
 import { openThread, RpcClient, stdioTransport } from '../../../packages/codex-client/dist/index.js';
 import { startGateway } from '../../mcp-gateway/dist/server.js';
 
@@ -76,6 +76,40 @@ try {
     } finally {
       await rpc.close();
     }
+  }
+  // S7-13: the pinned Codex takes the deny of Flow's own app under --strict-config and reads it back, in both CODEX_HOMEs.
+  // A thread with computer use repeats it in its own config. No sign-in, plugin or desktop is involved.
+  const own = ['com.github.Electron'];
+  const paths = prepareCodex(home, { sources: config, gatewayPort: gateway.endpoint.port, ownApps: own });
+  const runs = prepareCodexRuns(home, { sources: config, gatewayPort: gateway.endpoint.port, ownApps: own });
+  for (const folder of [paths.home, runs.home]) {
+    const file = join(folder, 'config.toml');
+    await writeFile(file, (await readFile(file, 'utf8')).replace('cli_auth_credentials_store = "keyring"', 'cli_auth_credentials_store = "ephemeral"'));
+    const transport = stdioTransport({ ...paths, home: folder, binary });
+    const replies = new Map();
+    transport.start(message => {
+      if (message && typeof message.id === 'number') replies.get(message.id)?.(message);
+    }, () => {});
+    const raw = (id, method, params) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(method + ' timed out')), 20_000);
+      replies.set(id, message => { clearTimeout(timer); resolve(message); });
+      transport.send({ id, method, params });
+    });
+    try {
+      await raw(1, 'initialize', { clientInfo: { name: 'flow', title: 'Поток', version: '0.1.0' }, capabilities: { experimentalApi: true } });
+      transport.send({ method: 'initialized' });
+      const read = await raw(2, 'config/read', { cwd: paths.cwd });
+      assert.equal(read.error, undefined, JSON.stringify(read.error));
+      assert.deepEqual(read.result.config.computer_use?.macos?.bundle_ids, { 'com.github.Electron': 'deny' });
+      if (folder === paths.home) {
+        // The override of a thread with computer use, as openThread sends it.
+        const started = await raw(3, 'thread/start', { cwd: paths.cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true,
+          config: { 'features.computer_use': true, 'features.plugins': true, 'computer_use.macos.bundle_ids': { 'com.github.Electron': 'deny' } } });
+        assert.equal(started.error, undefined, JSON.stringify(started.error));
+        await raw(4, 'thread/unsubscribe', { threadId: started.result.thread.id });
+      }
+      console.log('Codex ' + version + ' · ' + (folder === paths.home ? 'chat' : 'process') + ' profile denies computer use the running build');
+    } finally { await transport.close(); }
   }
 } finally {
   await Promise.allSettled([gateway?.close(), config?.close()]);

@@ -6,7 +6,7 @@ import { openStorage, type Storage } from '@flow/db';
 import { channelWorker, ewsTraining, type TrainingLetter } from '@flow/integrations';
 import { createRedactor } from '@flow/logging';
 import type { CommAccount, CommDetail, CommPost, CommList, CommRules, GraphAgentTask, ServiceConnection } from '@flow/shared';
-import { channelProcess, exchangeSignIn, negotiateServers, type ChannelChild } from './channel-process';
+import { channelProcess, exchangeSignIn, negotiateServers, ticketAllowlist, type ChannelChild } from './channel-process';
 import { companyComms, type CompanyComms } from './company-comms';
 
 // S6-17.5: «Связь» with the company's Exchange. The storage, the service, the process protocol and
@@ -255,6 +255,9 @@ it('restarts the process for a changed connection only', async () => {
   expect(forks).toBe(2);
   expect(accounts()[0]!.enabled).toBe(true);
   expect(negotiateServers([next, connection])).toBe('mail.corp.test');
+  // No server signs in with a ticket: Chromium still gets a list, one that matches no host.
+  expect(ticketAllowlist(negotiateServers([connection]))).toBe('flow.invalid');
+  expect(ticketAllowlist(negotiateServers([next]))).toBe('mail.corp.test');
 });
 
 it('answers a sign-in request only of the mail process, for its own address, once', async () => {

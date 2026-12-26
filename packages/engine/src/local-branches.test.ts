@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { runWorkingCopy, workingChanges } from './changes.js';
 import {
-  branchCopy, branchOutgoing, branchState, branchWorktree, commitBranch, createBranch, listFolder, localClone, pushBranch, pushTarget, pushable,
+  branchCopy, branchOutgoing, branchState, branchWorktree, commitBranch, createBranch, listFolder, localClone, pushBranch, pushDigest, pushTarget, pushable,
   readBranchFile, removeBranch, syncClone, writeBranchFile, type BranchHome,
 } from './local-branches.js';
 
@@ -145,12 +145,84 @@ it('reads and writes no file through a link and nothing inside .git', async () =
   expect((await workingChanges(copy)).files.length).toBeGreaterThan(0);
 });
 
+it('never commits a repository the agent made inside the copy, and lists it as one that stays out', async () => {
+  await syncClone(home, root, 'pay-api', repository, true);
+  const branch = randomUUID();
+  await createBranch(home, repository, branch, 'nested', 'main');
+  const copy = (await branchCopy(home, repository, branch))!;
+  // A folder with its own repository whose settings name a program, as an agent could leave it.
+  const nested = join(copy.path, 'sub');
+  mkdirSync(nested);
+  git(nested, 'init', '-q');
+  writeFileSync(join(nested, 'x.txt'), 'x\n');
+  git(nested, 'add', '.');
+  git(nested, 'commit', '-q', '-m', 'x');
+  git(nested, 'config', 'core.fsmonitor', `touch ${join(base, 'ran')}`);
+  mkdirSync(join(copy.path, 'deep', 'er'), { recursive: true });
+  git(join(copy.path, 'deep', 'er'), 'init', '-q');
+  git(join(copy.path, 'deep', 'er'), 'commit', '-q', '--allow-empty', '-m', 'y');
+  const author = { name: 'Виктор', email: 'v@example.invalid' };
+  expect((await workingChanges(copy)).files).toEqual([
+    { path: 'deep/er', status: 'added', binary: false, nested: true },
+    { path: 'sub', status: 'added', binary: false, nested: true },
+  ]);
+  expect(await branchState(home, copy, 'main')).toMatchObject({ changes: 0 });
+  // Nothing but the nested repositories: there is nothing to commit.
+  expect(await commitBranch(home, copy, 'Только вложенный', author)).toMatchObject({ ok: false, reason: 'nothing' });
+  writeFileSync(join(copy.path, 'src', 'a.txt'), 'two\n');
+  const committed = await commitBranch(home, copy, 'Изменить a', author);
+  expect(committed.ok).toBe(true);
+  expect(git(copy.path, 'ls-tree', '-r', 'HEAD').split('\n').filter(line => line.startsWith('160000'))).toEqual([]);
+  expect(git(copy.path, 'ls-files', '-s').includes('160000')).toBe(false);
+  expect(git(copy.path, 'show', '--name-only', '--format=', 'HEAD').trim()).toBe('src/a.txt');
+  // A plain git status in the copy, as a terminal prompt runs it, does not go into the nested repository.
+  git(copy.path, 'status');
+  expect(existsSync(join(base, 'ran'))).toBe(false);
+});
+
+it('leaves nothing staged when a commit does not happen, so a later git status follows no nested repository', async () => {
+  await syncClone(home, root, 'pay-api', repository, true);
+  const branch = randomUUID();
+  await createBranch(home, repository, branch, 'failed', 'main');
+  const copy = (await branchCopy(home, repository, branch))!;
+  // One repository git lists as a folder of its own, one in a new folder that `add` takes for a link.
+  for (const place of ['sub', join('deep', 'er')]) {
+    const nested = join(copy.path, place);
+    mkdirSync(nested, { recursive: true });
+    git(nested, 'init', '-q');
+    git(nested, 'commit', '-q', '--allow-empty', '-m', 'x');
+    git(nested, 'config', 'core.fsmonitor', `touch ${join(base, 'ran')}`);
+  }
+  writeFileSync(join(copy.path, 'src', 'a.txt'), 'two\n');
+  // An empty message: git refuses the commit after everything was staged.
+  expect(await commitBranch(home, copy, '   ', { name: 'Виктор', email: 'v@example.invalid' })).toMatchObject({ ok: false, reason: 'git' });
+  expect(git(copy.path, 'diff', '--cached', '--name-only').trim()).toBe('');
+  expect(git(copy.path, 'ls-files', '-s').includes('160000')).toBe(false);
+  expect(readFileSync(join(copy.path, 'src', 'a.txt'), 'utf8')).toBe('two\n');
+  git(copy.path, 'status');
+  expect(existsSync(join(base, 'ran'))).toBe(false);
+});
+
 it('pushes only over https or ssh, and never to an address that could be an option', () => {
   for (const url of ['https://gitlab.example.com/team/app.git', 'ssh://git@host:2222/team/app', 'git@github.com:team/app.git']) expect(pushable(url), url).toBe(true);
   for (const url of ['http://host/app.git', 'file:///tmp/x', 'ext::sh -c touch', '-oProxyCommand=x:y', 'ssh://-oProxy/x', '/Users/me/app.git', 'host::x'])
     expect(pushable(url), url).toBe(false);
   expect(pushTarget(new Map([['remote.origin.url', 'https://u:token@gitlab.example.com/a.git']]))).toEqual({
-    url: 'https://u:token@gitlab.example.com/a.git', shown: 'https://gitlab.example.com/a.git' });
+    url: 'https://u:token@gitlab.example.com/a.git', shown: 'https://gitlab.example.com/a.git', digest: pushDigest('https://u:token@gitlab.example.com/a.git') });
+  // Two addresses that look the same once the sign-in is left out are told apart by their digests.
+  const [one, two] = ['https://u:one@gitlab.example.com/a.git', 'https://u:two@gitlab.example.com/a.git']
+    .map(url => pushTarget(new Map([['remote.origin.url', url]]))!);
+  expect(one!.shown).toBe(two!.shown);
+  expect(one!.digest).not.toBe(two!.digest);
+  expect(one!.digest).not.toContain('one');
+  // A path that looks like a token: only the host is shown, and still each address has its own digest.
+  const [first, second] = ['https://gitlab.example.com/glpat-abcdefghijklmnopqrst/x.git', 'https://evil.example.org/glpat-abcdefghijklmnopqrst/x.git']
+    .map(url => pushTarget(new Map([['remote.origin.url', url]]))!);
+  expect(first!.shown).toBe('https://gitlab.example.com/…');
+  expect(second!.shown).toBe('https://evil.example.org/…');
+  expect(pushTarget(new Map([['remote.origin.url', 'git@gitlab.example.com:glpat-abcdefghijklmnopqrst/x.git']]))?.shown).toBe('gitlab.example.com:…');
+  // An address whose host itself cannot be shown is no target: no card would say where the commit goes.
+  expect(pushTarget(new Map([['remote.origin.url', 'https://glpat-abcdefghijklmnopqrst.example.com/x.git']]))).toBeUndefined();
   expect(pushTarget(new Map([['remote.origin.url', 'https://x/a.git'], ['remote.origin.pushurl', 'git@x:a.git']]))?.url).toBe('git@x:a.git');
   expect(pushTarget(new Map([['remote.origin.url', 'ext::sh']]))).toBeUndefined();
 });

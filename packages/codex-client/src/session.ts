@@ -35,6 +35,8 @@ export interface SessionOptions {
   smoke?: boolean;
   /** Developer instructions of this session's chat threads (S6-17.3e4). */
   instructions?: string;
+  /** S7-13: the bundle ids of the running build, denied to computer use in a thread that has it. */
+  ownApps?: readonly string[];
 }
 /** What a chat turn brings along besides its text. */
 export interface ChatTurn {
@@ -181,7 +183,7 @@ export class CodexSession {
 
   async computerUse(command?: ComputerAction) {
     if (this.options.smoke) throw new CodexError('unauthorized');
-    if (!command) return inspectComputerUse(this.rpc, this.options.home, this.options.cwd);
+    if (!command) return inspectComputerUse(this.rpc, this.options.home, this.options.cwd, true, this.options.ownApps);
     const epoch = this.accountEpoch;
     const owner = await this.authorizePluginChange();
     return installComputerUse(this.rpc, this.options.home, {
@@ -191,7 +193,7 @@ export class CodexSession {
           throw new CodexError('unauthorized');
         }
       },
-    }, this.options.cwd);
+    }, this.options.cwd, this.options.ownApps);
   }
 
   // S6-18. This short-lived thread never receives turn/start. The signed plugin is
@@ -199,7 +201,7 @@ export class CodexSession {
   async appleMailView(guard: () => Promise<void>) {
     if (this.options.smoke) throw new CodexError('unauthorized');
     const { threadId } = await openThread(this.rpc, this.options.cwd, 'workflow', undefined, {
-      ephemeral: true, computer: true, instructionRoot: this.options.home, developerInstructions: 'Только состояние окна Apple Mail.',
+      ephemeral: true, computer: true, ownApps: this.options.ownApps, instructionRoot: this.options.home, developerInstructions: 'Только состояние окна Apple Mail.',
     });
     try {
       const { data, nextCursor } = await this.rpc.call('mcpServerStatus/list', { threadId }, 8000);

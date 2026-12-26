@@ -129,6 +129,10 @@ it('runs nothing a nested repository asks for and refuses it', async () => {
   writeFileSync(join(sub, '.git', 'info', 'attributes'), '* filter=x\n');
   writeFileSync(join(sub, 'a.js'), 'b\n');
   for (const attempt of [tree.diff, tree.actions, tree.diff]) await expect(attempt()).rejects.toThrow('files');
+  // Refused, it is not left in the index: a plain git status in the worktree does not go into it.
+  expect(git(tree.path, 'ls-files', '-s')).not.toContain('160000');
+  git(sub, 'config', 'core.fsmonitor', 'touch ' + marker);
+  git(tree.path, 'status');
   expect(existsSync(marker)).toBe(false);
   await tree.close();
 });
