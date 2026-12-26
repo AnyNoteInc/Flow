@@ -166,7 +166,7 @@ export function Settings({ values, error, retry, account, initial, start }: Retu
               </label>
             </>
           )}
-          {accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} standalone={!!initial} {...props} />}
+          {accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} {...props} />}
           {section.id === 'watches' && <ObservationSettings value={values.watches} {...props} />}
           {section.id === 'computerUse' && <><BrowserSites /><BrowserAccounts /><BrowserLogins /></>}
           {section.id === 'data' && <DataSettings value={values.data} {...props} />}

@@ -38,15 +38,14 @@ export function ToolApproval({ card, generation, onResult }: {
     finally { wait(false) }
   }
   return <article className="decision-card" aria-label="Разрешение инструмента">
-    <header className="decision-source"><Chip>Учебный MCP</Chip><span>{serverRoles[target.role]}</span>
+    <header className="decision-source"><Chip>MCP-сервер</Chip><span>{serverRoles[target.role]}</span>
       {review.runId && <a href={'#/processes?run=' + review.runId}>Открыть прогон</a>}</header>
-    <h2>{target.tool === 'add_comment' ? 'Добавить комментарий к ' + input.target + '?' : 'Разрешить поиск?'}</h2>
-    <p><code>{target.name}</code> · {target.path} · Версия {target.revision}</p>
-    <p>Получатель · <code>{[review.endpoint, ...review.args].join(' ')}</code></p>
+    <h2>Разрешить вызов «{target.tool}»?</h2>
+    <p>Получатель · <code>{review.endpoint}</code></p>
     {review.project && <p>Проект · {review.project} · {review.workflow}</p>}
     <div className="decision-draft">{Object.entries(input).map(([key, value]) =>
-      <p key={key}><strong>{key === 'query' ? 'Запрос' : key === 'target' ? 'Обращение' : 'Комментарий'}</strong> · {value}</p>)}</div>
-    <p>Только на этом устройстве. Решение действует до {new Date(review.expiresAt).toLocaleTimeString('ru-RU')}.</p>
+      <p key={key}><strong>{key}</strong> · {typeof value === 'string' ? value : JSON.stringify(value)}</p>)}</div>
+    <p>Решение действует до {new Date(review.expiresAt).toLocaleTimeString('ru-RU')}.</p>
     <footer>
       <Button variant="primary" disabled={busy} onClick={() => void decide('approve')}>Разрешить один раз</Button>
       <Button variant="text" disabled={busy} onClick={() => void decide('reject')}>Отклонить</Button>

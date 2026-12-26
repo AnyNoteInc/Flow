@@ -35,7 +35,7 @@ function useMatrix(generation?: number) {
 export function useServerExamples(generation?: number) {
   const { matrix } = useMatrix(generation)
   return matrix?.entries.flatMap(row =>
-    row.role === 'chat' && row.exampleTarget === 'PAY-241' && row.effective !== 'deny' && prompts[row.name] ? [prompts[row.name]!] : []) ?? []
+    row.role === 'chat' && row.effective !== 'deny' && prompts[row.name] ? [prompts[row.name]!] : []) ?? []
 }
 
 function ToolPermissions({ generation }: { generation: number }) {
@@ -60,9 +60,9 @@ function ToolPermissions({ generation }: { generation: number }) {
   return <section aria-label="Права внешних серверов" className="repository-list settings-policies">
     <h3>Внешние инструменты</h3>
     <p className="preference-caption">Настройка адреса или команды действует для всех ролей. Запрет всегда имеет приоритет.
-      Для нового доступа начните новую сессию. Комментарии требуют решения во «Входящих».</p>
+      Инструмент, который меняет данные, каждый раз ждёт вашего решения.</p>
     {domains.map(item => <label key={item.domain} className="preference-row">
-      <span><code>{item.domain}</code><small>Все роли · только учебный сервер</small></span>
+      <span><code>{item.domain}</code><small>Все роли</small></span>
       <Select aria-label={'Узел ' + item.domain} value={item.domainPolicy} disabled={busy}
         onChange={next => void change(item, { kind: 'domain', policy: toolPolicy.parse(next) })}>
         {toolPolicy.options.map(rule => <Option key={rule} value={rule}>{labels[rule]}</Option>)}
@@ -82,8 +82,8 @@ function ToolPermissions({ generation }: { generation: number }) {
           .map(rule => <Option key={rule} value={rule}>{labels[rule]}</Option>)}
       </Select>
     </label>)}
-    {!rows.length && <p>Роль не указана в подтверждённых версиях серверов.</p>}
-    {error && <p role="alert">Изменения не сохранены. Проверьте текущие права и версию файла.</p>}
+    {!rows.length && <p>Ни один включённый сервер не выдан этой роли.</p>}
+    {error && <p role="alert">Изменения не сохранены. Проверьте текущие права и повторите.</p>}
   </section>
 }
 

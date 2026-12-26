@@ -1,327 +1,256 @@
-import { useEffect, useRef, useState } from 'react'
-import { Button, Chip } from '@flow/design-system'
-import type { FlowApi, ServerAuthentication, ServerCard, ServerDecision, ServerDirectory, ServerImports } from '@flow/shared'
+import { useEffect, useState } from 'react'
+import { Button, Dialog, Empty, Field, ListDetail, Notice, Row, Rows, Textarea } from '@flow/design-system'
+import type { FlowApi, ServerCard, ServerDirectory, ServerDraft, ServerOutcome, ServerReason, ServerToolAccess } from '@flow/shared'
 import { useOwnerGeneration } from './owner'
 import { serverRoles } from './setting-groups'
-import { DetailBlock, ExtensionLayout, UsageList, pickItem, useChosen, useExtensionUsage, type ExtensionItem } from './extension-layout'
+import { DetailBlock, UsageList, pickItem, useChosen, useExtensionUsage } from './extension-layout'
 import './settings.css'
 
-const statuses = { unknown: 'Нужен список', pending: 'Не подтверждён', approved: 'Подтверждён', revoked: 'Доступ отозван',
-  unsupported: 'Недоступен в учебном профиле', offline: 'Шлюз недоступен' }
-const localAccess: Record<string, string> = {
-  okno: 'perry tools okno mcp serve · календарь и список папок, без содержимого почты',
-  obsidian: 'mcpvault/dist/server.js · чтение заметок из хранилища Obsidian в iCloud',
-  grafana: 'mcp-grafana --disable-write · поиск дашбордов и метрик',
+const statuses: Record<ServerCard['status'], string> = {
+  on: 'Включён', off: 'Выключен', new: 'Не включён', changed: 'Изменился', key: 'Нужен ключ', signIn: 'Нужен вход', failed: 'Не отвечает',
 }
-const origins = { user: 'Ваш файл', 'built-in': 'Встроенный', team: 'Набор команды', repo: 'Репозиторий' }
-
-type AuthAction = ServerAuthentication['action']
-type AuthNotice = Pick<ServerCard, 'revision' | 'digest'> & { message: string } | { error: string }
-
-export function Context7Actions({ live, card, busy, notice, onAction }: {
-  live: boolean; card: Pick<ServerCard, 'path' | 'oauth' | 'status' | 'revision' | 'digest'>; busy: boolean
-  notice?: AuthNotice; onAction: (action: AuthAction) => void
-}) {
-  const [leaving, confirm] = useState(false)
-  if (!live || card.oauth !== 'context7' || card.path !== 'mcp/context7.toml') return null
-  const disabled = busy || card.status === 'offline'
-  return <>
-    <p>Вход в Context7 откроется в браузере. После входа запросите список инструментов и подтвердите версию заново.</p>
-    {leaving ? <div className="preference-actions">
-      <span>Удалить сохранённый вход в Context7 и отозвать доступ к его инструментам в «Потоке»?</span>
-      <Button disabled={disabled} onClick={() => { confirm(false); onAction('signOut') }}>Выйти</Button>
-      <Button onClick={() => confirm(false)}>Отмена</Button>
-    </div> : <div className="preference-actions">
-      <Button variant="tonal" disabled={disabled} onClick={() => onAction('signIn')}>Войти в Context7</Button>
-      <Button variant="text" disabled={disabled} onClick={() => confirm(true)}>Выйти из Context7</Button>
-    </div>}
-    {notice && ('error' in notice ? <p role="alert">{notice.error}</p> :
-      notice.revision === card.revision && notice.digest === card.digest && <p role="status">{notice.message}</p>)}
-  </>
+const access: Record<ServerToolAccess, string> = { read: 'Только читает', write: 'Меняет данные', unknown: 'Не сообщает, что делает' }
+/** What happened and what to do next. */
+export const reasons: Record<ServerReason, string> = {
+  account: 'Войдите в Codex и повторите.',
+  stale: 'Сервер изменился, пока вы решали. Проверьте его параметры и повторите.',
+  busy: 'Предыдущее действие с этим сервером ещё не закончилось. Подождите немного.',
+  gateway: 'Служба подключений остановилась. Перезапустите «Поток».',
+  declined: 'Вы не подтвердили запуск. Сервер остался выключенным.',
+  file: 'Не удалось изменить файл сервера. Проверьте его в папке mcp.',
+  name: 'Сервер с таким именем уже есть. Выберите другое имя или замените его.',
+  limit: 'Серверов уже 64. Удалите ненужный.',
+  desktop: 'Этот сервер работает только в приложении Codex.',
+  program: 'Программа не найдена. Установите её или укажите полный путь в команде.',
+  folder: 'Папка запуска не найдена. Проверьте «cwd» в файле сервера.',
+  exited: 'Программа завершилась сразу после запуска. Проверьте её параметры.',
+  address: 'Адрес не найден. Проверьте его и подключение к сети или VPN.',
+  refused: 'Сервер не отвечает. Проверьте адрес и повторите.',
+  blocked: 'К этому адресу подключаться нельзя.',
+  certificate: 'Сертификат сервера не прошёл проверку. Обратитесь к тому, кто его поддерживает.',
+  http: 'Сервер ответил ошибкой. Повторите позже.',
+  timeout: 'Сервер не ответил вовремя. Повторите попытку.',
+  protocol: 'По этому адресу или команде отвечает не MCP-сервер.',
+  tooLarge: 'Ответ сервера слишком большой.',
+  noTools: 'Сервер подключён, но не дал ни одного инструмента.',
+  notListed: 'Сервер больше не предлагает этот инструмент.',
+  key: 'Серверу нужен ключ. Введите его ниже.',
+  keyFormat: 'Ключ скопирован не полностью или с лишними знаками. Вставьте его ещё раз.',
+  rejected: 'Сервер не принял ключ. Введите другой.',
+  signIn: 'Серверу нужен вход. Он откроется в браузере.',
+  registration: 'Сервер не даёт приложению войти самостоятельно. Попросите у администратора ключ.',
+  browser: 'Не удалось открыть страницу входа. Повторите вход.',
+  vault: 'Связка ключей не ответила. Разблокируйте её и повторите.',
 }
+const origins = { user: 'Ваш сервер', 'built-in': 'Встроенный', team: 'Из набора команды', repo: 'Из репозитория' }
+const running = (card: ServerCard) => ['on', 'key', 'signIn', 'failed'].includes(card.status)
+const refOf = ({ path, revision, digest }: ServerCard) => ({ path, revision, digest })
 
-/** The servers of `mcp/` with the reviews and sign-ins on them, for the settings and for «Расширения». */
-export function useServerDirectory(generation: number, live: boolean) {
-  const [result, set] = useState<ServerDirectory>()
-  const [error, fail] = useState('')
-  const [busy, wait] = useState(false)
-  const [retry, reload] = useState(0)
-  const marker = useRef(0)
-  const mounted = useRef(false)
-  const acting = useRef(false)
-  const [signingIn, setSigningIn] = useState(false)
-  const [notice, notify] = useState<AuthNotice>()
-  const [progress, show] = useState('')
-  useEffect(() => {
-    const api = window.flow
-    if (!api) return
-    mounted.current = true
-    const refresh = () => {
-      const ticket = ++marker.current
-      void api.mcp.list({ generation }).then(next => {
-        if (ticket === marker.current) set(next)
-      }, () => { if (ticket === marker.current) { set(undefined); fail('Не удалось прочитать источники.') } })
-    }
-    const stop = api.on('mcp.changed', refresh)
-    refresh()
-    return () => { mounted.current = false; marker.current++; stop() }
-  }, [generation, retry])
-  async function authenticate({ path, digest, revision, oauth }: ServerCard, action: AuthAction) {
-    const api = window.flow
-    if (!api || !live || oauth !== 'context7' || path !== 'mcp/context7.toml' || acting.current) return
-    acting.current = true
-    const ticket = ++marker.current
-    wait(true)
-    fail('')
-    const login = action === 'signIn'
-    setSigningIn(login)
-    notify({ digest, revision, message: login ? 'Завершите вход в браузере в течение 5 минут.' : 'Удаляем сохранённый вход…' })
-    try {
-      const directory = await api.mcp.authenticate({ generation, path, digest, revision, action })
-      if (!mounted.current) return
-      // mcp.changed can deliver the new revision before the IPC call returns.
-      if (ticket === marker.current) set(directory)
-      const next = directory.items.find(item => item.path === path && item.oauth === 'context7')
-      notify(next && { digest: next.digest, revision: next.revision, message: login ?
-        'Вход в Context7 выполнен. Запросите список инструментов.' : 'Сохранённый вход в Context7 удалён. Для чтения войдите снова.' })
-    } catch {
-      if (!mounted.current) return
-      // The vault can fail after the previous permission has already been revoked.
-      notify({ error: login ?
-        'Не удалось войти в Context7. Повторите вход в браузере.' : 'Не удалось удалить сохранённый вход в Context7.' })
-      reload(n => n + 1)
-    } finally {
-      acting.current = false
-      if (mounted.current) setSigningIn(false)
-      if (mounted.current) wait(false)
-    }
-  }
-  async function decide(cards: ServerCard[], action: ServerDecision['action']) {
-    const api = window.flow
-    // Login may be waiting in a browser. Revocation must still take effect immediately.
-    if (api && signingIn && action === 'revoke' && cards.length === 1) {
-      const { path, digest, revision } = cards[0]!
-      try { await api.mcp.review({ generation, path, digest, revision, action }) }
-      catch { if (mounted.current) fail('Не удалось отозвать доступ. Проверьте текущую версию.') }
-      return
-    }
-    if (!api || acting.current) return
-    acting.current = true
-    wait(true)
-    fail('')
-    if (cards.some(card => card.oauth === 'context7')) notify(undefined)
-    const failures: string[] = []
-    // Bind every click to exactly what was displayed. A changed source cannot
-    // be silently substituted by a refresh halfway through a batch.
-    for (const [index, card] of cards.entries()) {
-      if (!mounted.current) break
-      const { path, digest, revision } = card
-      const request = ++marker.current
-      show(card.server.name + ' · ' + (index + 1) + ' из ' + cards.length)
-      try {
-        const value = await api.mcp.review({ generation, path, digest, revision, action })
-        if (request === marker.current) set(value)
-      } catch { failures.push(card.server.name) }
-    }
-    if (failures.length) {
-      fail('Не удалось завершить проверку для ' + failures.join(', ') + '. Проверьте подключение, авторизацию и версию файла.')
-      reload(n => n + 1)
-    }
-    show('')
-    acting.current = false
-    wait(false)
-  }
-  return { result, error, fail, busy, signingIn, notice, progress, decide, authenticate, retry: () => { fail(''); reload(n => n + 1) } }
-}
-type Directory = ReturnType<typeof useServerDirectory>
-
-/** What the batch of servers waits for, with the batch actions of the live build. */
-function DirectoryHeader({ directory, live }: { directory: Directory; live: boolean }) {
-  const { result, error, busy, progress, decide, retry } = directory
-  const group = (status: ServerCard['status']) => result?.items.filter(row => row.status === status) ?? []
-  const unknown = group('unknown')
-  const pending = group('pending')
-  return <>
-    <h3>{live ? 'Доступ к MCP только для чтения' : 'Внешние серверы'}</h3>
-    {live ? <>
-      <p>Сначала запросите списки инструментов у выбранных серверов. Для локальных программ это запустит проверенную команду.
-        Для подключений через LiteLLM ключ из OpenCode сохранится в Связке ключей отдельно для каждого адреса.</p>
-      <p>После подтверждения откройте новый личный чат, «Чат с MCP» без памяти или запустите обычный шаг агента в опубликованном процессе.
-        Закрытые процессы, включая сбор почты, сохраняют свои ограничения.</p>
-      {result && <p role="status">Подтверждено {group('approved').length} из {result.items.length} · Ожидают решения {pending.length}</p>}
-      <div className="preference-actions">
-        {!!unknown.length && <Button disabled={busy} onClick={() => void decide(unknown, 'discover')}>Запросить все списки ({unknown.length})</Button>}
-        {!!pending.length && <Button variant="primary" disabled={busy} onClick={() => void decide(pending, 'approve')}>Подтвердить чтение ({pending.length})</Button>}
-      </div>
-      {progress && <p role="status">Проверяем {progress}</p>}
-    </> : <p>Источник — папка <code>mcp/</code>. В учебном профиле доступны только локальные примеры.</p>}
-    {error && <p role="alert">{error} <Button onClick={retry}>Повторить</Button></p>}
-    {result && !result.errors.length && !result.items.length && <p className="preference-note">Добавьте TOML-файл, чтобы сверить параметры до запуска.</p>}
-    {result?.errors.map((issue, i) => <p role="alert" key={issue.path + i}>
-      <code>{issue.path}</code> · строка {issue.line}. {issue.message}
-      {issue.retained && ' Сохранён отпечаток последней корректной версии. Исправьте файл, чтобы продолжить.'}
-    </p>)}
-  </>
-}
-
-/** The card of one server: «Сервер <name>» with its review actions. «Запросить список» is its check in place. */
-export function ServerCardView({ item, live, directory, rights = true }: { item: ServerCard; live: boolean; directory: Directory; rights?: boolean }) {
-  const { busy, signingIn, notice, decide, authenticate } = directory
-  const { server, status } = item
-  return <article className="preference-note" aria-label={'Сервер ' + server.name}>
-    <div className="preference-actions"><h3>{server.name}</h3><Chip>{statuses[status]}</Chip></div>
-    <p>{origins[server.origin.kind]} {'key' in server.origin && server.origin.key} · <code>{item.path}</code> · Версия {item.revision}</p>
-    <p>{server.transport === 'https' || (live && server.name === 'grafana') ? 'Адрес' : 'Команда'} · <code>{[server.target, ...server.args].join(' ')}</code></p>
-    {live && server.transport === 'stdio' && <p>{localAccess[server.name]}</p>}
-    <Context7Actions live={live} card={item} busy={busy} notice={notice} onAction={action => void authenticate(item, action)} />
-    {server.credentials && <p>Ссылка на секрет · <code>{server.credentials}</code></p>}
-    {server.environment.map(row => <p key={row.name}><code>{row.name}</code> · <code>{row.ref}</code></p>)}
-    {server.scripts.map(row => <details key={row.path}><summary>Скрипт · {row.path}</summary><code>{row.digest}</code></details>)}
-    {rights && <p>Роли · {server.roles.map(role => serverRoles[role]).join(', ') || 'Не выданы'}</p>}
-    <p>Инструменты · {item.tools.join(', ') || 'Список отсутствует'}</p>
-    {rights && <>
-      {!!server.ask.length && <p>С подтверждением · {server.ask.join(', ')}</p>}
-      {!!server.disabled.length && <p>Заблокированы · {server.disabled.join(', ')}</p>}
-      {!!server.projects.length && <p>Проекты · {server.projects.join(', ')}</p>}
-      {!!server.workflows.length && <p>Процессы · {server.workflows.join(', ')}</p>}
-    </>}
-    <details><summary>Отпечаток версии</summary><code>{item.digest}</code></details>
-    {status === 'approved' && <p>Новые разрешения появятся в новом треде. Отзыв действует сразу.
-      {!live && 'Изменить доступ можно в разделе «Настройки → Права и безопасность».'}</p>}
-    {status === 'unknown' && <p>Разрешите один изолированный запрос списка. После него отдельно проверьте инструменты.</p>}
-    <div>
-      {status === 'approved' ? <Button disabled={busy && !signingIn} onClick={() => void decide([item], 'revoke')}>Отозвать доступ</Button> :
-        status === 'unknown' || (live && status === 'revoked') ? <Button variant="tonal" disabled={busy} onClick={() => void decide([item], 'discover')}>Запросить список</Button> :
-        (status === 'pending' || status === 'revoked') &&
-          <Button variant="primary" disabled={busy} onClick={() => void decide([item], 'approve')}>Подтвердить версию</Button>}
-    </div>
-  </article>
-}
-
-/** What the server may do, from its file: the roles, the limits and the tools held back. */
-export function ServerRights({ server }: { server: ServerCard['server'] }) {
-  return <dl className="extension-facts">
-    <dt>Роли</dt><dd>{server.roles.map(role => serverRoles[role]).join(', ') || 'Не выданы'}</dd>
-    <dt>Инструменты в файле</dt><dd>{server.requested?.join(', ') ?? 'Все, что вернёт сервер'}</dd>
-    <dt>С подтверждением</dt><dd>{server.ask.join(', ') || 'Нет'}</dd>
-    <dt>Заблокированы</dt><dd>{server.disabled.join(', ') || 'Нет'}</dd>
-    <dt>Проекты</dt><dd>{server.projects.join(', ') || 'Без ограничения'}</dd>
-    <dt>Процессы</dt><dd>{server.workflows.join(', ') || 'Без ограничения'}</dd>
-  </dl>
-}
-
-// S7-12: «Расширения → MCP-серверы». The list of `mcp/` on the left, the card of the chosen server on the right.
-// Its check in place is the same tool list request; nothing probes the servers on a timer (decision S7-12).
-function ServersList({ generation, live }: { generation: number; live: boolean }) {
-  const directory = useServerDirectory(generation, live)
-  const { usage, usersOf } = useExtensionUsage(generation)
-  const [chosen, choose] = useChosen()
-  // Two layers may hold a server of the same name: then the id names the layer, so a link keeps to its layer.
-  const layerOf = ({ origin }: ServerCard['server']) => origin.kind === 'team' || origin.kind === 'repo' ? origin.kind + ':' + origin.key : origin.kind
-  const all = directory.result?.items ?? []
-  const cards = all.map(entry => ({ entry, id: all.filter(other => other.server.name === entry.server.name).length > 1 ?
-    entry.server.name + '@' + layerOf(entry.server) : entry.server.name }))
-  const items: ExtensionItem[] = cards.map(({ entry: item, id }) => ({
-    id, name: item.server.name, state: statuses[item.status], detail: origins[item.server.origin.kind],
-    users: usage?.servers.find(server => server.name === item.server.name)?.users,
-  }))
-  const item = pickItem(items, chosen)
-  const card = cards.find(entry => entry.id === item?.id)?.entry
-  if (live && !directory.result && directory.error) return <p role="alert">{directory.error}</p>
-  return <section className="repository-list" aria-label="Внешние MCP-серверы">
-    <DirectoryHeader directory={directory} live={live} />
-    {!!items.length && <ExtensionLayout label="Серверы" items={items} selected={item?.id} choose={choose}>
-      {card ? <>
-        <DetailBlock title="Состояние"><ServerCardView item={card} live={live} directory={directory} rights={false} /></DetailBlock>
-        <DetailBlock title="Права"><ServerRights server={card.server} /></DetailBlock>
-        <DetailBlock title="Кто пользуется">
-          <UsageList users={usersOf(value => value.servers.find(server => server.name === card.server.name)?.users)}
-            none="Сервер не выдан ни одной роли, процессу или чату." />
-          <p className="extension-quiet">По правам из файла сервера, без учёта подтверждения версии.</p>
-        </DetailBlock>
-      </> : <p className="extension-quiet">Выберите сервер.</p>}
-    </ExtensionLayout>}
-  </section>
-}
-
-export function ServersTab({ live }: { live: boolean }) {
-  const generation = useOwnerGeneration()
-  if (generation === undefined) return null
-  return <div key={generation}>
-    <ServersList generation={generation} live={live} />
-    {live && <details open><summary>Все настройки из Codex</summary><ImportPanel generation={generation} /></details>}
-  </div>
-}
-
-function ServerPanel({ generation, live = false }: { generation: number; live?: boolean }) {
-  const directory = useServerDirectory(generation, live)
-  if (live && !directory.result && directory.error) return <p role="alert">{directory.error}</p>
-  return <section className="repository-list" aria-label="Внешние MCP-серверы">
-    <DirectoryHeader directory={directory} live={live} />
-    {directory.result?.items.map(item => <ServerCardView key={item.path + item.revision} item={item} live={live} directory={directory} />)}
-  </section>
-}
-
-type ImportSource = {
-  on(event: 'mcp.changed', refresh: () => void): () => void
-  mcp: Pick<FlowApi['mcp'], 'imports'>
-}
-
-export function observeImports(api: ImportSource, generation: number, publish: (result: ServerImports | 'error') => void) {
+type Refusal = { path?: string; reason: ServerReason; detail?: string }
+type Api = Pick<FlowApi, 'on' | 'mcp'>
+/** Subscribe first, then read; only the latest answer is published. */
+export function observeServers(api: { on: Api['on']; mcp: Pick<Api['mcp'], 'list'> }, generation: number, publish: (directory: ServerDirectory | 'error') => void) {
   let latest = 0
-  function refresh() {
+  const refresh = () => {
     const request = ++latest
-    void api.mcp.imports({ generation }).then(
-      result => { if (request === latest) publish(result) },
-      () => { if (request === latest) publish('error') },
-    )
+    void api.mcp.list({ generation }).then(value => { if (request === latest) publish(value) }, () => { if (request === latest) publish('error') })
   }
   const stop = api.on('mcp.changed', refresh)
   refresh()
   return () => { latest++; stop() }
 }
+/** The servers and what the person did with them. Every action answers with the list as it is after it. */
+function useServers(api: Api, generation: number) {
+  const [directory, set] = useState<ServerDirectory | 'error'>()
+  const [busy, wait] = useState<string[]>([])
+  const [refusal, refuse] = useState<Refusal>()
+  const [attempt, retry] = useState(0)
+  useEffect(() => observeServers(api, generation, set), [api, generation, attempt])
+  async function act(path: string, run: () => Promise<ServerOutcome>) {
+    wait(items => [...items, path])
+    refuse(undefined)
+    let outcome: ServerOutcome | undefined
+    try { outcome = await run() } catch { /* The gate refused the call itself. */ }
+    wait(items => items.filter((item, index) => index !== items.indexOf(path)))
+    if (outcome) set(outcome.directory)
+    else refuse({ path, reason: 'stale' })
+    if (outcome && !outcome.ok) refuse({ path, reason: outcome.reason, detail: outcome.detail })
+    return outcome
+  }
+  return { directory, busy, refusal, act, retry: () => { set(undefined); retry(attempt + 1) } }
+}
+type Servers = ReturnType<typeof useServers>
 
-export function ImportedServers({ items, errors }: ServerImports) {
-  const enabled = items.filter(item => item.enabled)
-  const locked = enabled.filter(item => item.kind !== 'desktop' && item.secretRequired)
+function KeyForm({ label, disabled, save }: { label?: string; disabled: boolean; save: (value: string) => void }) {
+  const [value, set] = useState('')
+  return <form className="preference-actions" onSubmit={event => { event.preventDefault(); if (value.trim()) { save(value); set('') } }}>
+    <Field type="password" autoComplete="off" aria-label={label ? 'Ключ ' + label : 'Ключ'} placeholder={label ?? 'Ключ'} value={value} disabled={disabled}
+      onChange={event => set(event.target.value)} />
+    <Button type="submit" variant="tonal" disabled={disabled}>Сохранить ключ</Button>
+  </form>
+}
+
+/** The reason of the last action goes first: the card keeps only what the server itself said. */
+export function ServerNotice({ card, refusal }: { card: ServerCard; refusal?: Refusal }) {
+  const missing = !card.reason && card.keys.some(key => !key.saved)
+  const { reason, detail }: Partial<Refusal> = refusal ?? (missing ? { reason: 'key' } : card)
+  if (!reason) return card.status === 'changed' ? <Notice kind="warning">Команда или адрес изменились. Проверьте их и включите сервер снова.</Notice> : null
+  const asks = ['key', 'signIn', 'declined', 'desktop'].includes(reason)
+  return <Notice kind={asks ? 'info' : 'error'}>{reasons[reason]}{detail && <><br /><code>{detail}</code></>}</Notice>
+}
+
+function ServerActions({ api, generation, card, servers, removed }: { api: Api; generation: number; card: ServerCard; servers: Servers; removed: () => void }) {
+  const [leaving, leave] = useState(false)
+  const input = { ...refOf(card), generation }
+  const { mcp } = api
+  const busy = servers.busy.includes(card.path)
+  const act = (run: () => Promise<ServerOutcome>) => servers.act(card.path, run)
+  const missing = card.keys.filter(key => !key.saved)
+  const refused = ['key', 'keyFormat', 'rejected'].includes(card.reason ?? '')
+  const labels = missing.length ? missing.map(key => key.label) : refused ? card.keys.length ? card.keys.map(key => key.label) : [undefined] : []
+  if (card.reason === 'desktop') return null
   return <>
-    {items.length > 0 && <p role="status">Всего {items.length} · Включено в файлах {enabled.length} · Нужен секрет для {locked.length}</p>}
-    {errors.map((issue, i) => <p role="alert" key={issue.path + i}>
-      <code>{issue.path}</code> · строка {issue.line}. {issue.message}
-    </p>)}
-    {!items.length && !errors.length && <p className="preference-note">Нет импортированных серверов.</p>}
-    {items.length > 0 && <div className="settings-policies" role="list" aria-label="Серверы из Codex">
-      {items.map(item => <div key={item.path + ':' + item.name} className="preference-row" role="listitem">
-        <span title={item.path}>{item.name}
-          <small>{item.enabled ? 'Включён в файле' : 'Выключен в файле'} · <code>{item.target}</code></small>
-        </span>
-        <div><Chip>{!item.enabled ? 'Выключен' : item.kind === 'desktop' ? 'Только в приложении Codex' :
-          item.secretRequired ? 'Нужен секрет' : 'Настройки загружены'}</Chip></div>
-      </div>)}
-    </div>}
+    {labels.map(label => <KeyForm key={label ?? ''} label={label} disabled={busy} save={value => void act(() => mcp.setKey({ ...input, value, ...(label && { label }) }))} />)}
+    <div className="preference-actions">
+      {!running(card) && !missing.length && <Button variant="primary" disabled={busy} onClick={() => void act(() => mcp.connect(input))}>Включить</Button>}
+      {card.status === 'signIn' && <Button variant="primary" disabled={busy} onClick={() => void act(() => mcp.authenticate({ ...input, action: 'signIn' }))}>Войти</Button>}
+      {running(card) && <>
+        {['on', 'failed'].includes(card.status) && <Button disabled={busy} onClick={() => void act(() => mcp.connect(input))}>Проверить</Button>}
+        {/* Switching off waits for nothing, not even for a sign-in in the browser. */}
+        <Button onClick={() => void act(() => mcp.disable(input))}>Выключить</Button>
+      </>}
+      {card.signedIn && <Button variant="text" disabled={busy} onClick={() => void act(() => mcp.authenticate({ ...input, action: 'signOut' }))}>Выйти</Button>}
+      {card.origin.kind === 'user' && <Button variant="text" onClick={() => leave(true)}>Удалить</Button>}
+    </div>
+    {busy && <p className="extension-quiet" role="status">Подключаемся…</p>}
+    {leaving && <Dialog title={'Удалить сервер «' + card.title + '»?'} onClose={() => leave(false)} actions={<>
+      <Button variant="text" onClick={() => leave(false)}>Отмена</Button>
+      <Button variant="primary" onClick={() => { leave(false); void act(() => mcp.remove(input)).then(outcome => { if (outcome?.ok) removed() }) }}>Удалить</Button>
+    </>}><p>Файл сервера, его ключи и вход будут удалены.</p></Dialog>}
   </>
 }
 
-function ImportPanel({ generation }: { generation: number }) {
-  const [result, set] = useState<ServerImports | 'error'>()
-  const [attempt, retry] = useState(0)
-  useEffect(() => {
-    if (window.flow) return observeImports(window.flow, generation, set)
-  }, [generation, attempt])
-  return <section className="repository-list" aria-label="MCP-серверы из Codex">
-    <h3>MCP-серверы из Codex</h3>
-    <p className="preference-caption">Здесь перечислены файлы из <code>mcp/</code>. Права подтверждаются отдельно. Отключённые серверы, частные каналы Codex и установка программ через npx не поддерживаются.</p>
-    {!result ? <p role="status">Загружаем настройки серверов…</p> : result === 'error' ?
-      <p role="alert">Не удалось прочитать настройки серверов. <Button onClick={() => { set(undefined); retry(n => n + 1) }}>Повторить</Button></p> :
-      <ImportedServers {...result} />}
+/** What the server may do, from its file. */
+export function ServerRights({ card }: { card: Pick<ServerCard, 'roles' | 'projects' | 'workflows'> }) {
+  return <dl className="extension-facts">
+    <dt>Роли</dt><dd>{card.roles.map(role => serverRoles[role]).join(', ') || 'Не выданы'}</dd>
+    {!!card.projects.length && <><dt>Проекты</dt><dd>{card.projects.join(', ')}</dd></>}
+    {!!card.workflows.length && <><dt>Процессы</dt><dd>{card.workflows.join(', ')}</dd></>}
+  </dl>
+}
+
+export function ServerFacts({ card }: { card: ServerCard }) {
+  return <>
+    <dl className="extension-facts">
+      <dt>{card.transport === 'http' ? 'Адрес' : 'Команда'}</dt><dd><code>{card.target}</code></dd>
+      {card.folder && <><dt>Папка запуска</dt><dd><code>{card.folder}</code></dd></>}
+      {!!card.variables.length && <><dt>Переменные</dt><dd>{card.variables.join(', ')}</dd></>}
+      <dt>Файл</dt><dd><code>{card.path}</code></dd>
+    </dl>
+    {!!card.tools.length && <Rows title="Инструменты">{card.tools.map(tool =>
+      <Row key={tool.name} label={tool.title ?? tool.wire} hint={tool.description || undefined}><span>{tool.unusable ? 'Недоступен агенту' : access[tool.access]}</span></Row>)}</Rows>}
+    {!!card.removed.length && <p className="extension-quiet">Сервер больше не предлагает: {card.removed.join(', ')}.</p>}
+  </>
+}
+
+type Draft = Extract<ServerDraft, { ok: true }>
+/** Pasted text → what the core read in it → saving and the question of the system about each server. */
+function AddServer({ api, generation, servers, close, added }: { api: Api; generation: number; servers: Servers; close: () => void; added: (path: string) => void }) {
+  const [text, write] = useState('')
+  const [drafts, show] = useState<ServerDraft[]>()
+  const [names, name] = useState<Record<number, string>>({})
+  const [keys, key] = useState<Record<string, string>>({})
+  const [replace, agree] = useState<ServerReason>()
+  const [message, tell] = useState('')
+  const [busy, wait] = useState(false)
+  const good = (drafts ?? []).flatMap((draft, index) => draft.ok ? [{ draft, index }] : [])
+  async function inspect() {
+    wait(true)
+    tell('')
+    try {
+      const answer = await api.mcp.inspect({ generation, text })
+      if (answer.message) tell(answer.message)
+      if (answer.servers.length) show(answer.servers)
+    } catch { tell('Не удалось прочитать параметры. Проверьте текст и повторите.') } finally { wait(false) }
+  }
+  async function save() {
+    wait(true)
+    tell('')
+    const chosen = good.map(({ draft, index }) => {
+      const typed = Object.fromEntries(draft.keys.flatMap(({ label }) => { const value = keys[index + ' ' + label]?.trim(); return value ? [[label, value]] : [] }))
+      return { index, name: names[index]?.trim() || draft.name, ...(Object.keys(typed).length && { keys: typed }), ...(replace && { replace: true as const }) }
+    })
+    try {
+      const outcome = await api.mcp.save({ generation, text, servers: chosen })
+      if (!outcome.ok) {
+        if (outcome.reason === 'name') agree('name')
+        tell(reasons[outcome.reason])
+        return
+      }
+      const paths = outcome.paths ?? []
+      close()
+      if (paths[0]) added(paths[0])
+      let { directory } = outcome
+      for (const path of paths) {
+        const card = directory.items.find(item => item.path === path)
+        if (card && card.keys.every(item => item.saved)) directory = (await servers.act(path, () => api.mcp.connect({ ...refOf(card), generation })))?.directory ?? directory
+      }
+    } catch { tell(reasons.file) } finally { wait(false) }
+  }
+  const field = ({ draft, index }: { draft: Draft; index: number }) => <Rows key={index}>
+    <Row label="Имя"><Field aria-label={'Имя сервера ' + draft.name} value={names[index] ?? draft.name} disabled={busy}
+      onChange={event => { name({ ...names, [index]: event.target.value }); agree(undefined) }} /></Row>
+    <Row label={draft.transport === 'http' ? 'Адрес' : 'Команда'} hint={<code>{draft.target}</code>} />
+    {draft.keys.filter(item => !item.given).map(({ label }) => <Row key={label} label={'Ключ ' + label}>
+      <Field type="password" autoComplete="off" aria-label={'Ключ ' + label} value={keys[index + ' ' + label] ?? ''} disabled={busy}
+        onChange={event => key({ ...keys, [index + ' ' + label]: event.target.value })} /></Row>)}
+  </Rows>
+  return <Dialog title="Добавить сервер" wide busy={busy} onClose={close} onSubmit={() => void (drafts ? save() : inspect())} actions={<>
+    {drafts && <Button type="button" variant="text" disabled={busy} onClick={() => { show(undefined); tell(''); agree(undefined) }}>Назад</Button>}
+    <Button type="submit" variant="primary" disabled={busy || (drafts ? !good.length : !text.trim())}>{!drafts ? 'Далее' : replace ? 'Заменить' : 'Добавить'}</Button>
+  </>}>
+    {!drafts ? <Textarea aria-label="Адрес, команда или настройки сервера" rows={8} value={text} disabled={busy} spellCheck={false}
+      placeholder={'https://mcp.example.com/mcp\nnpx -y пакет\nили блок настроек из Codex, Claude или Cursor'} onChange={event => write(event.target.value)} /> :
+      <>{good.map(field)}{drafts.map((draft, index) => !draft.ok && <Notice key={index} kind="error">{draft.name}. {draft.message}</Notice>)}</>}
+    {message && <Notice kind="error">{message}</Notice>}
+  </Dialog>
+}
+
+function ServersList({ api, generation }: { api: Api; generation: number }) {
+  const servers = useServers(api, generation)
+  const { usersOf } = useExtensionUsage(generation)
+  const [chosen, choose] = useChosen()
+  const [adding, add] = useState(false)
+  const { directory, refusal } = servers
+  if (!directory) return <p role="status">Загружаем серверы…</p>
+  if (directory === 'error') return <Notice kind="error" action={<Button variant="text" onClick={servers.retry}>Повторить</Button>}>Не удалось прочитать список серверов.</Notice>
+  // The name of the file is the address of a server: two layers may hold servers of one name.
+  const items = directory.items.map(card => ({ id: card.path, label: card.title, state: statuses[card.status], card }))
+  // An older link names the server itself.
+  const card = pickItem(items, items.find(item => item.label === chosen)?.id ?? chosen)?.card
+  const plus = <Button variant="tonal" onClick={() => add(true)}>Добавить сервер</Button>
+  return <section aria-label="Внешние MCP-серверы">
+    {directory.errors.map((issue, index) => <Notice key={issue.path + index} kind="error"><code>{issue.path}</code>, строка {issue.line}. {issue.message}</Notice>)}
+    {!items.length ? <Empty action={plus}>Серверов пока нет.</Empty> :
+      <ListDetail label="Серверы" items={items} selected={card?.path} onSelect={choose} actions={plus}>
+        {card && <article key={card.path} className="extension-block" aria-label={'Сервер ' + card.title}>
+          <header><h3>{card.title}</h3><span>{statuses[card.status]}</span></header>
+          {card.origin.kind !== 'user' && <p className="extension-quiet">{origins[card.origin.kind]}{'key' in card.origin && ' ' + card.origin.key}</p>}
+          <ServerNotice card={card} refusal={refusal?.path === card.path ? refusal : undefined} />
+          <ServerActions api={api} generation={generation} card={card} servers={servers} removed={() => choose('')} />
+          <ServerFacts card={card} />
+          <DetailBlock title="Права"><ServerRights card={card} /></DetailBlock>
+          <DetailBlock title="Кто пользуется">
+            <UsageList users={usersOf(value => value.servers.find(server => server.name === card.name)?.users)} />
+          </DetailBlock>
+        </article>}
+      </ListDetail>}
+    {adding && <AddServer api={api} generation={generation} servers={servers} close={() => add(false)} added={choose} />}
   </section>
 }
 
-export function McpServers({ live }: { live: boolean }) {
+export function McpServers() {
   const generation = useOwnerGeneration()
-  if (generation === undefined) return null
-  return <div key={generation}>
-    <ServerPanel generation={generation} live={live} />
-    {live && <details open><summary>Все настройки из Codex</summary><ImportPanel generation={generation} /></details>}
-  </div>
+  const api = window.flow
+  return api && generation !== undefined ? <ServersList key={generation} api={api} generation={generation} /> : null
 }

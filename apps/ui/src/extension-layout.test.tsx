@@ -110,14 +110,10 @@ it('shows the roles in every build, with their rights read only and a link to ch
 })
 
 it('names the rights of servers and skills from their files', () => {
-  const html = renderToStaticMarkup(<ServerRights server={{ origin: { kind: 'user' }, name: 'docs', transport: 'stdio', target: 'flow-search', args: [],
-    environment: [], scripts: [], requested: ['search'], disabled: ['delete'], ask: ['add_comment'], roles: ['reviewer', 'chat'], projects: [], workflows: ['triage'] }} />)
+  const html = renderToStaticMarkup(<ServerRights card={{ roles: ['reviewer', 'chat'], projects: [], workflows: ['triage'] }} />)
   expect(html).toContain('Ревьюер, Чат')
-  expect(html).toContain('>search<')
-  expect(html).toContain('>add_comment<')
-  expect(html).toContain('>delete<')
-  expect(html).toContain('Без ограничения')
   expect(html).toContain('>triage<')
+  expect(html).not.toContain('Проекты')
   expect(skillRights({ scripted: false, status: 'plain' })).toBe('Без скриптов')
   expect(skillRights({ scripted: true, status: 'pending' })).toBe('Скрипты · нужно подтверждение')
   expect(skillRights({ scripted: true, status: 'approved' })).toBe('Скрипты · версия подтверждена')

@@ -5,7 +5,7 @@ import {
 } from '@flow/shared'
 import { Programs, useComputer } from './computer-use'
 import { ExternalPolicies } from './external-policies'
-import { McpServers, ServersTab } from './mcp-servers'
+import { McpServers } from './mcp-servers'
 import { roleNames, type SettingsSection } from './setting-groups'
 import type { SettingProps } from './profile-settings'
 
@@ -56,8 +56,7 @@ function Computer({ state, busy, save, live }: Props) {
 }
 
 export const accessGroups: SettingsSection[] = ['mcp', 'permissions', 'computerUse']
-/** `standalone`: the group is a tab of «Расширения», with the list and details of S7-12. */
-export function AccessPanel({ api, group, system, standalone }: SettingProps & { group: SettingsSection; standalone?: boolean }) {
+export function AccessPanel({ api, group, system }: SettingProps & { group: SettingsSection }) {
   const [access, show] = useState<AccessSettings>()
   const [failed, fail] = useState(false)
   const [busy, wait] = useState(false)
@@ -93,7 +92,7 @@ export function AccessPanel({ api, group, system, standalone }: SettingProps & {
   const props = { busy, live, state: access, save }
   switch (group) {
     case 'computerUse': return <Computer {...props} />
-    case 'mcp': return <>{standalone ? <ServersTab live={live} /> : <McpServers live={live} />}<Policies {...props} /></>
+    case 'mcp': return <><McpServers /><Policies {...props} /></>
     case 'permissions': return <>
       {/* The sources are the recorded ones: nothing is polled outside the training profile (S8-04). */}
       {!live && <>
