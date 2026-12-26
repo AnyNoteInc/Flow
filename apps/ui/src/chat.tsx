@@ -32,7 +32,9 @@ const liveExamples: Partial<Record<ChatRoute['kind'], string[]>> = {
 // The list stands beside the chat in a wide window and over it in a narrow one.
 const roomy = '(min-width: 1100px)'
 
-export function Chat({ account, pending: decisions = 0 }: AccountControl & { pending?: number }) {
+export function Chat({ account, pending: decisions = 0, browser = false, browserShown }: AccountControl & {
+  pending?: number; /** A link of a text opened a page: show the browser. */ browser?: boolean; browserShown?: () => void
+}) {
   const [state, setState] = useState<ChatState>()
   const serverPrompts = useServerExamples(state?.route?.kind === 'design' && !state.messages.length ? state.generation : undefined)
   const [past, showPast] = useState<Conversation>()
@@ -78,6 +80,11 @@ export function Chat({ account, pending: decisions = 0 }: AccountControl & { pen
     return () => { serial.current++; stop() }
   }, [api, retry])
   useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [state, panel])
+  useEffect(() => {
+    if (!browser) return
+    showPanel('browser')
+    browserShown?.()
+  }, [browser, browserShown])
 
   if (!account?.available) return <Card className="chat-empty">
     <Bot size={34} aria-hidden />

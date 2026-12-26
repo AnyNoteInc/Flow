@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { installN8n, nativeFiles } from './n8n.mjs';
-import { installerConfig, pinnedElectron, prepareIcon, updateBase } from './installer.mjs';
+import { buildNumber, componentsBase, installerConfig, pinnedElectron, prepareIcon } from './installer.mjs';
 import { verifyBundle, checksums, verifyMacImages, verifyPublisher, verifyWindowsSignature } from './verify-release.mjs';
 
 delete process.env.ELECTRON_OVERRIDE_DIST_PATH;
@@ -26,7 +26,8 @@ const architectures = allMac ? ['arm64', 'x64'] : [process.arch];
 const platform = mac ? Platform.MAC : windows ? Platform.WINDOWS : Platform.LINUX;
 const stage = resolve('.turbo', qa ? 'test-package' : 'distributable');
 const app = join(stage, 'app');
-const updates = qa ? '' : updateBase(process.env.FLOW_UPDATES_BASE_URL);
+const release = qa ? '' : buildNumber(process.env.FLOW_BUILD_NUMBER);
+if (release && !pilot) throw new Error('Only a pilot build has a number: a signed release is known by its version');
 const { version, description, author } = JSON.parse(await readFile('package.json', 'utf8'));
 if (signed && process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== 'v' + version) {
   throw new Error('Release tag does not match the application version');
@@ -42,7 +43,7 @@ async function run(args, env = process.env) {
 
 const marker = join(stage, 'prepared.json');
 const bundled = [];
-const components = qa ? '' : updateBase(process.env.FLOW_COMPONENTS_BASE_URL);
+const components = qa ? '' : componentsBase(process.env.FLOW_COMPONENTS_BASE_URL);
 const digests = components ? JSON.parse(process.env.FLOW_N8N_DIGESTS || '{}') : {};
 // The folder with the packed n8n of every architecture. Then n8n ships inside the app: see n8n.mjs.
 const archives = mac && !qa ? process.env.FLOW_N8N_ARCHIVES || '' : '';
@@ -51,7 +52,7 @@ if (signed && !archives && (!components || architectures.some(arch => !/^[a-f0-9
   throw new Error('Signed releases require n8n for each architecture: inside the app or as a pinned archive');
 }
 if (pilot && !archives) throw new Error('A pilot build ships n8n inside: set FLOW_N8N_ARCHIVES');
-const settings = { version, pilot, platform: process.platform, architectures, updates, components, digests, bundledN8n: !!archives };
+const settings = { version, pilot, platform: process.platform, architectures, release, components, digests, bundledN8n: !!archives };
 if (!prepared) {
   const [{ bundle }, { installKeyring }, { installSqlite }, { installTdlib }] = await Promise.all([
     import('./bundle.mjs'), import('./keyring.mjs'), import('./sqlite.mjs'), import('./tdlib.mjs'),
@@ -62,7 +63,7 @@ if (!prepared) {
   await writeFile(join(app, 'package.json'), JSON.stringify({
     name: qa ? 'flow-tests' : 'flow', main: 'dist/index.cjs', version, description, author, private: true,
   }));
-  await bundle(join(app, 'dist'), { replayOnly: qa, includeReplay: qa, updates });
+  await bundle(join(app, 'dist'), { replayOnly: qa, includeReplay: qa, release });
   for (const arch of architectures) {
     const resources = join(stage, 'resources', arch);
     const native = join(resources, 'native');
@@ -96,7 +97,7 @@ if (archives) {
   const lists = await Promise.all(architectures.map(arch => nativeFiles(join(stage, 'resources', arch, 'n8n'))));
   bundled.push(...new Set(lists.flat()));
 }
-const config = await installerConfig(stage, { n8n: bundled, pilot, qa, mac, windows, signed, updates, localElectron: architectures.length === 1 });
+const config = await installerConfig(stage, { n8n: bundled, pilot, qa, mac, windows, signed, localElectron: architectures.length === 1 });
 const packages = [];
 config.afterPack = async context => {
   packages.push({ path: context.appOutDir, arch: Arch[context.arch] });
@@ -132,5 +133,5 @@ if (qa) {
     if (installers.length !== 1) throw new Error('Missing signed NSIS installer');
     verifyWindowsSignature(installers[0]);
   }
-  await checksums(config.directories.output, outputs, architectures, !!updates, pilot);
+  await checksums(config.directories.output, outputs, architectures, pilot);
 }

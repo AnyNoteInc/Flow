@@ -51,7 +51,7 @@ import { dispatch, type Handlers } from './gateway';
 import { rehearsalCodex } from './codex-binary';
 import { consumeTestProfile } from './test-profile';
 import { loginPath } from './tool-path';
-import { updates } from './updates';
+import { updateNetwork, updateService, type UpdateService } from './updates';
 import { isUiDocument, uiUrl } from './ui-protocol';
 import { acquireProfile, finalize, protectQuit } from './lifecycle';
 import { isolateSession, isolateWindow } from './renderer-security';
@@ -59,7 +59,7 @@ import { createBrowser } from './browser';
 import { browserTools } from './browser-tools';
 import { connectionChecks, extensionUsageOf, loadedSkillNames } from './extension-usage';
 
-declare const UPDATE_BASE_URL: string;
+declare const APP_BUILD: string;
 declare const QA_REPLAY: boolean;
 declare const CODEX_VERSION: string;
 declare const N8N_VERSION: string;
@@ -135,6 +135,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   let pendingBackup: Promise<void> | undefined;
   let company: ReturnType<typeof companySources> | undefined;
   let queries: CompanyQueries | undefined;
+  let updates: UpdateService | undefined;
 
   const replay = QA_REPLAY || (!app.isPackaged && process.env.FLOW_CODEX_MODE === 'replay');
   // Nothing of a test profile leaves this computer, whichever Codex answers in it.
@@ -278,6 +279,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     external?.close();
     servers?.close();
     imports?.cancel();
+    await updates?.close();
     await upkeep?.drain();
     await finalize([
       [() => config.close(), () => processes?.browserSteps?.close(), () => browserAgent?.close(), () => browser.close(), () => pendingBackup, () => company?.close(), () => queries?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
@@ -298,7 +300,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   function createHandlers(db: Storage, revokeTools: () => void): Handlers {
     return {
       ...preferences(home, db, system, { codex: CODEX_VERSION, n8n: N8N_VERSION, node: N8N_NODE }, redactor, path => shell.openPath(path)),
-      ...updates(app.getVersion(), app.isPackaged && !isolated ? UPDATE_BASE_URL : '', () => db.getSettings('updates').updateChannel ?? 'pilot'),
+      ...updates!.handlers,
       'engine.status': () => engine!.status(),
       'logs.list': async filter => {
         const rows=await logs.list(filter);
@@ -321,6 +323,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           projects?.resize();
         } else db.setSettings(...args);
         if (args[0] === 'watches') processes?.configureSources();
+        if (args[0] === 'updates') void updates?.configured(args[1]);
         if (args[0] === 'codex' && args[1].presets) processes?.profilesChanged();
         if (args[0] === 'data') {
           logs.configure(args[1]);
@@ -698,6 +701,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         if (groups.includes('codex')) projects?.resize();
         if (groups.includes('general')) system.apply(db.getSettings('general'));
         if (groups.includes('data')) logs.configure(db.getSettings('data'));
+        if (groups.includes('updates')) void updates?.configured(db.getSettings('updates'));
         for (const group of groups) if (group !== 'processes' && group !== 'connections' && group !== 'schedules' && group !== 'rules')
           publish('settings.changed', { group, patch: db.getSettings(group) });
       },
@@ -711,6 +715,34 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         ticketServers(); processes?.connectionChanged(before, after);
       },
       leave: connection => connection.kind === 'telegram' ? telegram.leave(connection) : Promise.resolve({ remote: true }) });
+    // S8-01: only an installed build looks for a new version, in a network session of its own.
+    updates = updateService({
+      version: app.getVersion(), build: APP_BUILD, folder: join(home, 'state/updates'),
+      network: app.isPackaged && !isolated ? updateNetwork(session.fromPartition('flow-updates', { cache: false })) : undefined,
+      settings() {
+        const { updateChannel, updateCheck, updateDownload } = db.getSettings('updates');
+        return { channel: updateChannel ?? 'pilot', check: updateCheck ?? true, download: updateDownload ?? true };
+      },
+      changed: status => publish('updates.changed', status), found: () => system.notify('update'),
+      log: (event, message, data) => logs.log(event === 'update.failed' ? 'warn' : 'info', event, message, data && { data }),
+      openPage: url => shell.openExternal(url),
+      async install(path, next) {
+        if (!mainWindow || shutdown.exiting()) throw new Error('Window closed');
+        const active = db.runs.overview().totals.running;
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: 'info', message: 'Установить «Поток» ' + next.version + (next.build ? ' · сборка ' + next.build : '') + '?',
+          detail: 'Откроется окно с новой версией: перетащите «Поток» в «Программы», согласитесь на замену и запустите его снова. ' +
+            'Сейчас приложение закроется.' + (active ? ' Идёт прогонов: ' + active + '. Они прервутся.' : '') + ' Данные в папке «Потока» сохранятся.',
+          buttons: ['Позже', 'Закрыть и установить'], defaultId: 1, cancelId: 0,
+        });
+        if (response !== 1 || shutdown.exiting()) return;
+        if (await shell.openPath(path)) throw new Error('Не удалось открыть установщик.');
+        logs.log('info', 'update.install', 'Открыт установщик новой версии');
+        // The Finder does not replace an application that is running.
+        setTimeout(() => app.quit(), 1200);
+      },
+    });
+    updates.start();
     const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...branches.handlers, ...telegram.handlers, ...browser.handlers, ...browserAgent.handlers,
       ...(!replay && { 'mcp.imports': importedServers(home, agent.owner, redactor.containsSecret) }),
       'company.connections.check': (name: string) => checks.check(name, () => {

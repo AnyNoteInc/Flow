@@ -324,11 +324,11 @@ function Files({ place, branch }: { place: Place; branch: string }) {
                 <Button variant="text" disabled={busy} onClick={takeDisk}>Взять с диска</Button>
               </div>
             </div>}
-            <CodeEditor key={opened.serial} text={opened.draft} label={'Текст файла ' + opened.path}
+            <CodeEditor key={opened.serial} text={opened.draft} path={opened.path} label={'Текст файла ' + opened.path}
               onChange={draft => setOpened(current => current && { ...current, draft })} />
             {opened.conflict && <details className="branch-disk" open>
               <summary>Версия на диске</summary>
-              <CodeEditor key={'disk-' + opened.conflict.version} text={opened.conflict.text} label={'Версия на диске ' + opened.path} readOnly />
+              <CodeEditor key={'disk-' + opened.conflict.version} text={opened.conflict.text} path={opened.path} label={'Версия на диске ' + opened.path} readOnly />
             </details>}
           </>}
       </>}

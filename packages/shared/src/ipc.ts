@@ -34,6 +34,7 @@ import { executionMode, runStatus, runPriority, processEvent } from './execution
 import { deploymentMode, teamApprovalContent, teamEnrollInput, teamOverview, deploymentView } from './team-core.ts';
 import { issueComment, issueCommentDecision, issueCommentRequest } from './issue-comments.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
+import { updatesStatus } from './updates.ts';
 
 const id = z.string().min(1).max(256);
 const text = z.string().min(1);
@@ -114,7 +115,7 @@ const settingsValues = z.strictObject({
   slots: slotCount,
   logLevel: z.enum(['info', 'debug']),
   logRetentionDays: z.int().positive().max(maxLogRetentionDays),
-  updateChannel: z.enum(['pilot', 'stable']),
+  updateChannel: z.enum(['pilot', 'stable']), updateCheck: z.boolean(), updateDownload: z.boolean(),
   memoryEnabled: z.boolean(),
   memoryDisableOnExternalContext: z.literal(true),
   memoryMinRemaining: z.int().min(0).max(100),
@@ -126,14 +127,16 @@ const patches = {
   memory: settingsValues.pick({ memoryEnabled: true, memoryDisableOnExternalContext: true, memoryMinRemaining: true }),
   data: settingsValues.pick({ logLevel: true, logRetentionDays: true, workspace: true, runRetentionDays: true }),
   watches: settingsValues.pick({ watchLimits: true }),
-  updates: settingsValues.pick({ updateChannel: true }),
+  updates: settingsValues.pick({ updateChannel: true, updateCheck: true, updateDownload: true }),
 };
 export const portableSettings = z.strictObject({
   format: z.literal(1),
   general: patches.general.required(), codex: patches.codex.required(),
   memory: patches.memory.required(), processes: processMemorySettings,
   data: patches.data.omit({ workspace: true }).required(),
-  watches: patches.watches.required(), updates: patches.updates.required(),
+  watches: patches.watches.required(),
+  // S8-01: a file written before the switches appeared has only the channel.
+  updates: patches.updates.required().extend({ updateCheck: z.boolean().default(true), updateDownload: z.boolean().default(true) }),
   ...portableCollections.shape,
 });
 export type PortableSettings = z.infer<typeof portableSettings>;
@@ -155,15 +158,9 @@ export const settingsDefaults = {
   data: { logLevel: 'info', logRetentionDays: 30, workspace: 'workspace', runRetentionDays: 30 },
   // The personal prototype excludes external tool data from all memory generation.
   memory: { memoryEnabled: true, memoryDisableOnExternalContext: true, memoryMinRemaining: 30 },
-  updates: { updateChannel: 'pilot' },
+  updates: { updateChannel: 'pilot', updateCheck: true, updateDownload: true },
 } satisfies Partial<Record<z.infer<typeof settingsGroup>, z.infer<typeof settingsValues>>>;
 
-
-const updatesStatus = z.strictObject({
-  version: id, channel: z.enum(['pilot', 'stable']), configured: z.boolean(),
-  availableVersion: id.optional(),
-});
-export type UpdatesStatus = z.infer<typeof updatesStatus>;
 
 const memoryStatus = z.strictObject({ enabled: z.boolean(), available: z.boolean() });
 
@@ -350,7 +347,12 @@ export const requests = {
   'computerUse.install': { args: none, result: computerUseStatus },
   'computerUse.openSettings': { args: z.tuple([z.enum(['screen', 'accessibility'])]), result: done },
   'updates.status': { args: none, result: updatesStatus },
+  // S8-01: the core knows the only address; the renderer never names a version, a file or a place.
   'updates.check': { args: none, result: updatesStatus },
+  'updates.download': { args: none, result: updatesStatus },
+  'updates.cancel': { args: none, result: updatesStatus },
+  'updates.install': { args: none, result: done },
+  'updates.openPage': { args: none, result: done },
   'settings.get': { args: z.tuple([settingsGroup]), result: settingsValues },
   'settings.set': { args: settingsArgs, result: done },
   /** The Codex models of the signed-in account; empty in the test profile. */
@@ -480,7 +482,8 @@ export const requests = {
   'terminal.close': { args: z.tuple([z.strictObject({ id: z.uuid() })]), result: done },
   /** S7-07: the browser built into the window. Its tabs live in the core, the window only shows the chosen one. */
   'browser.state': { args: none, result: browserState },
-  'browser.open': { args: z.tuple([z.strictObject({ address: browserAddress })]), result: browserOpened },
+  /** `link`: the address comes from a text the person clicked, such as an agent's answer, and not from their typing. */
+  'browser.open': { args: z.tuple([z.strictObject({ address: browserAddress, link: z.literal(true).optional() })]), result: browserOpened },
   'browser.navigate': { args: z.tuple([z.strictObject({ id: z.uuid(), address: browserAddress })]), result: browserOpened },
   'browser.go': { args: z.tuple([z.strictObject({ id: z.uuid(), action: browserAction })]), result: done },
   'browser.select': { args: z.tuple([z.strictObject({ id: z.uuid() })]), result: done },
@@ -587,6 +590,7 @@ export const events = {
   'config.changed': configReport,
   'settings.accessChanged': z.null(),
   'settings.notice': noticeKind,
+  'updates.changed': updatesStatus,
   'settings.changed': z.strictObject({ group: settingsGroup, patch: settingsValues })
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': done,

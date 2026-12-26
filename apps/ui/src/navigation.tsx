@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Button, Field, NavigationLink } from '@flow/design-system'
-import { Search, Menu, Account, Science, X } from './icons'
+import { Search, Menu, Account, Download, Science, X } from './icons'
 import { shortcutDefaults, type SettingsValues, type AuthStatus } from '@flow/shared'
 import { findRoutes, groups, inbox, sectionTabs, settings, type Route } from './routes'
+import { releaseName, useUpdates } from './updates'
 
 export function Sidebar({ route, collapsed = false, toggle, count, account, shortcuts }: {
   route: Route; collapsed?: boolean; toggle?: () => void; count?: number
@@ -46,11 +47,22 @@ export function Sidebar({ route, collapsed = false, toggle, count, account, shor
         ))}
       </div>
       <div className="rail-footer">
+        <NewVersion />
         {link(settings)}
         <CodexState account={account} />
       </div>
     </nav>
   )
+}
+
+/** S8-01: only when there is something newer; the rest is in the settings. */
+function NewVersion() {
+  const status = useUpdates()
+  if (!status?.latest) return null
+  const text = status.state === 'ready' ? 'Установить обновление' : 'Есть новая версия'
+  return <a href="#/settings?group=updates" className="profile new-version" aria-label={text + ' ' + releaseName(status.latest)} title={'Версия ' + releaseName(status.latest)}>
+    <Download size={20} /><span className="flow-nav-label">{text}</span>
+  </a>
 }
 
 function CodexState({ account }: { account?: AuthStatus }) {

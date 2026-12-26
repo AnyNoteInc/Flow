@@ -59,6 +59,8 @@ import UploadSvg from '@material-symbols/svg-400/rounded/upload.svg?raw'
 import SaveSvg from '@material-symbols/svg-400/rounded/save.svg?raw'
 import ChevronRightSvg from '@material-symbols/svg-400/rounded/chevron_right.svg?raw'
 import CheckSvg from '@material-symbols/svg-400/rounded/check.svg?raw'
+import CopySvg from '@material-symbols/svg-400/rounded/content_copy.svg?raw'
+import ZoomInSvg from '@material-symbols/svg-400/rounded/zoom_in.svg?raw'
 import DatabaseSvg from '@material-symbols/svg-400/rounded/database.svg?raw'
 import LaptopSvg from '@material-symbols/svg-400/rounded/computer.svg?raw'
 import MoonSvg from '@material-symbols/svg-400/rounded/dark_mode.svg?raw'
@@ -121,6 +123,8 @@ export const Spline = symbol(SplineSvg, SplineFillSvg)
 export const RefreshCw = symbol(RefreshCwSvg)
 export const Search = symbol(SearchSvg)
 export const X = symbol(XSvg)
+export const Copy = symbol(CopySvg)
+export const ZoomIn = symbol(ZoomInSvg)
 export const ArrowDropDown = symbol(ArrowDropDownSvg)
 export const ArrowUp = symbol(ArrowUpSvg)
 export const Bot = symbol(BotSvg)

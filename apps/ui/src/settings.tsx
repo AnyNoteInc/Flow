@@ -136,10 +136,9 @@ export function Settings({ values, error, retry, account, initial, start, channe
               <strong>Выключена</strong>
             </div>
           </>}
-          {section.id === 'updates' && system && <div className="preference-row"><span>Компоненты<small>Версии из сборки приложения</small></span>
+          {section.id === 'updates' && <UpdateSettings api={api} values={values.updates} busy={busy} save={patch => void change('updates', patch)} />}
+          {section.id === 'updates' && system && <div className="preference-row"><span>Компоненты<small>Приходят вместе с приложением</small></span>
             <strong>Codex {system.codex} · n8n {system.n8n} · Node.js {system.node}</strong></div>}
-          {section.id === 'updates' && <UpdateSettings api={api} busy={busy} key={values.updates.updateChannel}
-            save={channel => void change('updates', { updateChannel: channel })} />}
           {section.id === 'memory' && (
             <>
               {account?.mode === 'replay' && <p className="memory-example">Договорённость в записи действует до перезапуска. Для проверки открывается отдельная тестовая папка.

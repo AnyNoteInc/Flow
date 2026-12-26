@@ -1,35 +1,151 @@
-import { expect, it, vi } from 'vitest';
-import { allowedUpdateRequest, updateFeed, updates } from './updates';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { UpdatesStatus } from '@flow/shared';
+import { currentBuild, newer, newestRelease, readTag, releasesRepository, updateService, type UpdateOptions } from './updates';
 
-it('uses only the configured HTTPS origin and the selected channel', () => {
-  expect(updateFeed('https://updates.example.org/flow/', 'pilot')).toBe('https://updates.example.org/flow/pilot/');
-  expect(updateFeed('https://updates.example.org/flow', 'stable')).toBe('https://updates.example.org/flow/stable/');
-  for (const url of ['file:///tmp', 'http://example.org', 'https://user@host', 'https://host/?key=x', 'https://host/#file']) {
-    expect(() => updateFeed(url, 'pilot')).toThrow();
-  }
+const bytes = Buffer.from('a new installer');
+const sha256 = createHash('sha256').update(bytes).digest('hex');
+const site = 'https://github.com/' + releasesRepository + '/releases/download/';
+const published = '2026-12-26T09:00:00Z';
+function release(tag: string, over: Record<string, unknown> = {}, asset: Record<string, unknown> = {}) {
+  const version = /\d+\.\d+\.\d+/.exec(tag)![0];
+  const name = 'Flow-' + version + (tag.startsWith('pilot') ? '-pilot' : '-mac') + '-arm64.dmg';
+  return { tag_name: tag, draft: false, prerelease: tag.startsWith('pilot'), published_at: published, body: '**Что нового**', author: { login: 'x' },
+    assets: [{ name, size: bytes.length, state: 'uploaded', digest: 'sha256:' + sha256, browser_download_url: site + tag + '/' + name, ...asset }], ...over };
+}
+
+let folder: string;
+beforeEach(async () => { folder = join(await mkdtemp(join(tmpdir(), 'flow-updates-')), 'updates'); });
+afterEach(async () => { vi.useRealTimers(); await rm(join(folder, '..'), { recursive: true, force: true }); });
+
+function service(list: unknown[], over: Partial<UpdateOptions> = {}, file: () => Response = () => new Response(bytes)) {
+  const settings = { channel: 'pilot' as UpdatesStatus['channel'], check: true, download: false };
+  const requests: string[] = [];
+  const network = vi.fn(async (input: string) => {
+    requests.push(input);
+    return input.startsWith('https://api.github.com/') ? Response.json(list) : file();
+  });
+  const spies = { changed: vi.fn(), found: vi.fn(), log: vi.fn(), install: vi.fn(async () => {}), openPage: vi.fn(async () => {}) };
+  const updates = updateService({ version: '0.1.0', build: '3', platform: 'darwin', arch: 'arm64', folder, settings: () => settings,
+    network: network as unknown as typeof fetch, ...spies, ...over });
+  const call = async (name: 'status' | 'check' | 'download' | 'cancel') => updates.handlers[`updates.${name}`]!();
+  const settled = () => vi.waitFor(async () => { const value = await call('status'); expect(['idle', 'ready']).toContain(value.state); return value; });
+  return { updates, call, settled, settings, requests, network, ...spies };
+}
+
+it('orders pilot builds by number and puts a release after every pilot of its version', () => {
+  const [third, fourth, tenth, full, next] = ['pilot-v0.1.0-3', 'pilot-v0.1.0-4', 'pilot-v0.1.0-10', 'v0.1.0', 'pilot-v0.2.0-1'].map(tag => readTag(tag)!);
+  expect(newer(fourth!, third!)).toBe(true);
+  expect(newer(tenth!, fourth!)).toBe(true);
+  expect(newer(full!, tenth!)).toBe(true);
+  expect(newer(next!, full!)).toBe(true);
+  expect(newer(third!, third!)).toBe(false);
+  // A build made by hand has no number: only a later version is new to it.
+  expect(newer(tenth!, currentBuild('0.1.0', ''))).toBe(false);
+  expect(newer(next!, currentBuild('0.1.0', ''))).toBe(true);
+  for (const tag of ['v0.1', 'v0.1.0-4', 'pilot-v0.1.0', 'pilot-v0.1.0-0', 'latest', 'v0.1.0/../../x']) expect(readTag(tag)).toBeUndefined();
 });
 
-it('does not contact an unconfigured endpoint or accept an old response after a channel change', async () => {
-  const call = vi.fn(async () => '1.0.1');
-  const local = updates('1.0.0', '', () => 'pilot', call);
-  expect(local['updates.status']?.()).toMatchObject({ configured: false });
-  await expect(local['updates.check']?.()).rejects.toThrow();
-  expect(call).not.toHaveBeenCalled();
-  let channel: 'pilot' | 'stable' = 'pilot';
-  const configured = updates('1.0.0', 'https://updates.example.org/flow/', () => channel, call);
-  const pending = configured['updates.check']?.();
-  channel = 'stable';
-  await expect(pending).rejects.toThrow();
-  expect(await configured['updates.check']?.()).toMatchObject({ availableVersion: '1.0.1', channel: 'stable' });
-  expect(call).toHaveBeenLastCalledWith('https://updates.example.org/flow/stable/');
+it('takes the newest published release of the channel, and an installer only when GitHub vouches for it', () => {
+  const list = [release('pilot-v0.1.0-2'), release('pilot-v0.1.0-5', { draft: true }), release('pilot-v0.1.0-4'), release('v0.0.9'), { ...release('v9.9.9'), tag_name: 'nightly' }];
+  expect(newestRelease(list, 'pilot', 'darwin', 'arm64')).toMatchObject({ version: '0.1.0', build: 4, asset: { size: bytes.length, sha256 } });
+  expect(newestRelease(list, 'stable', 'darwin', 'arm64')).toMatchObject({ version: '0.0.9', build: null });
+  expect(newestRelease(list, 'pilot', 'darwin', 'x64')?.asset).toBeUndefined();
+  expect(newestRelease(list, 'pilot', 'win32', 'arm64')?.asset).toBeUndefined();
+  for (const wrong of [{ digest: null }, { digest: 'md5:1' }, { state: 'new' }, { size: 0 }, { browser_download_url: 'https://example.org/Flow-0.1.0-pilot-arm64.dmg' }])
+    expect(newestRelease([release('pilot-v0.1.0-4', {}, wrong)], 'pilot', 'darwin', 'arm64'), JSON.stringify(wrong)).not.toHaveProperty('asset');
+  expect(() => newestRelease({ message: 'Not Found' }, 'pilot', 'darwin', 'arm64')).toThrow();
 });
 
-it('keeps every feed request and redirect on the configured HTTPS channel', () => {
-  const feed = 'https://updates.example.org/flow/pilot/';
-  expect(allowedUpdateRequest(feed, feed + 'latest-mac.yml?noCache=1')).toBe(true);
-  for (const url of ['http://updates.example.org/flow/pilot/a', 'https://outside.example.org/flow/pilot/a',
-    'https://updates.example.org:8443/flow/pilot/a', feed + '../stable/latest.yml',
-    'https://user@updates.example.org/flow/pilot/a', 'file:///tmp/update.yml']) {
-    expect(allowedUpdateRequest(feed, url)).toBe(false);
-  }
+it('finds, downloads and checks a new version, then installs exactly that file', async () => {
+  const { call, settled, requests, install, found, updates } = service([release('pilot-v0.1.0-4')]);
+  expect(await call('status')).toMatchObject({ version: '0.1.0', build: 3, configured: true, state: 'idle' });
+  expect(await call('check')).toMatchObject({ state: 'idle', latest: { version: '0.1.0', build: 4, notes: '**Что нового**', size: bytes.length } });
+  expect(await readdir(folder).catch(() => [])).toEqual([]);
+  await expect(updates.handlers['updates.install']!()).rejects.toThrow();
+  expect(await call('download')).toMatchObject({ state: 'downloading' });
+  expect(await settled()).toMatchObject({ state: 'ready' });
+  expect(await readFile(join(folder, 'pilot-v0.1.0-4.dmg'))).toEqual(bytes);
+  await updates.handlers['updates.install']!();
+  expect(install).toHaveBeenCalledWith(join(folder, 'pilot-v0.1.0-4.dmg'), { version: '0.1.0', build: 4 });
+  expect(found).toHaveBeenCalledTimes(1);
+  expect(requests).toEqual(['https://api.github.com/repos/' + releasesRepository + '/releases?per_page=30', site + 'pilot-v0.1.0-4/Flow-0.1.0-pilot-arm64.dmg']);
+});
+
+it('refuses a file that differs from the digest, on arrival and right before the installation', async () => {
+  const other = service([release('pilot-v0.1.0-4')], {}, () => new Response(Buffer.from('another installe')));
+  await other.call('check');
+  await other.call('download');
+  expect(await other.settled()).toMatchObject({ state: 'idle', failure: 'damaged' });
+  expect(await readdir(folder)).toEqual([]);
+
+  const { call, settled, updates, install } = service([release('pilot-v0.1.0-4')]);
+  await call('check');
+  await call('download');
+  await settled();
+  await writeFile(join(folder, 'pilot-v0.1.0-4.dmg'), 'replaced later!');
+  await expect(updates.handlers['updates.install']!()).rejects.toThrow();
+  expect(install).not.toHaveBeenCalled();
+  expect(await call('status')).toMatchObject({ state: 'idle', failure: 'damaged' });
+});
+
+it('looks by itself after the start and every six hours, and only when allowed', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'] });
+  const { updates, network, settings } = service([]);
+  updates.start();
+  await vi.advanceTimersByTimeAsync(21_000);
+  expect(network).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(6 * 3_600_000);
+  expect(network).toHaveBeenCalledTimes(2);
+  settings.check = false;
+  await vi.advanceTimersByTimeAsync(12 * 3_600_000);
+  expect(network).toHaveBeenCalledTimes(2);
+  await updates.close();
+});
+
+it('downloads by itself when asked to, keeps the file after a restart and drops earlier ones', async () => {
+  const first = service([release('pilot-v0.1.0-4')]);
+  first.settings.download = true;
+  await first.call('check');
+  expect(await first.settled()).toMatchObject({ state: 'ready' });
+  await writeFile(join(folder, 'pilot-v0.1.0-3.dmg'), 'old');
+  const again = service([release('pilot-v0.1.0-4')]);
+  expect(await again.call('check')).toMatchObject({ state: 'ready' });
+  expect(again.requests).toHaveLength(1);
+  const later = service([release('pilot-v0.1.0-5')], { build: '4' });
+  expect(await later.call('check')).toMatchObject({ state: 'idle', latest: { build: 5 } });
+  expect(await readdir(folder)).toEqual([]);
+});
+
+it('says why there is no answer, and asks nothing in a test profile', async () => {
+  const reply = async (response: () => Response | Promise<Response>) => {
+    const { call } = service([], { network: (async () => response()) as unknown as typeof fetch });
+    return (await call('check')).failure;
+  };
+  expect(await reply(() => new Response('{}', { status: 404 }))).toBe('access');
+  expect(await reply(() => new Response('{}', { status: 403, headers: { 'x-ratelimit-remaining': '0' } }))).toBe('limit');
+  expect(await reply(() => new Response('<html>'))).toBe('answer');
+  expect(await reply(() => Promise.reject(new TypeError('Failed to fetch')))).toBe('offline');
+  const isolated = service([], { network: undefined });
+  expect(await isolated.call('status')).toMatchObject({ configured: false });
+  await expect(isolated.call('check')).rejects.toThrow();
+});
+
+it('drops a release of the channel the person left, and stops its download', async () => {
+  let finish = () => {};
+  const slow = () => new Response(new ReadableStream({ start(controller) { finish = () => { try { controller.enqueue(bytes); controller.close(); } catch { /* Cancelled. */ } }; } }));
+  const { call, settings, updates } = service([release('pilot-v0.1.0-4')], {}, slow);
+  await call('check');
+  await call('download');
+  settings.channel = 'stable';
+  settings.check = false;
+  await updates.configured({ updateChannel: 'stable' });
+  finish();
+  const after = await call('status');
+  expect(after).toMatchObject({ channel: 'stable', state: 'idle' });
+  expect(after.latest).toBeUndefined();
+  expect(await readdir(folder).catch(() => [])).toEqual([]);
 });

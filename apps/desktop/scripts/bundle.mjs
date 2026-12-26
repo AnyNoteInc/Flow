@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
-import { updateBase } from './installer.mjs';
+import { componentsBase } from './installer.mjs';
 
-export async function bundle(outdir, { replayOnly = false, includeReplay = false, updates = '', rehearsalCodex = '' } = {}) {
-  if (rehearsalCodex && (replayOnly || includeReplay || updates)) throw new Error('A company rehearsal is a build of its own');
+export async function bundle(outdir, { replayOnly = false, includeReplay = false, release = '', rehearsalCodex = '' } = {}) {
+  if (rehearsalCodex && (replayOnly || includeReplay || release)) throw new Error('A company rehearsal is a build of its own');
   const sample = includeReplay ? await import('./mail-rehearsal/fixture.mjs') : undefined;
   const nodePath = resolve('../../packages/engine/.turbo/runtime/', process.platform === 'win32' ? 'node.exe' : 'node');
   // The executable copied into the n8n cache is not its own trust anchor.
@@ -48,7 +48,7 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
   const { codex, n8n, node, tdlib } = JSON.parse(versions);
   const { version } = JSON.parse(await readFile('package.json', 'utf8'));
   if (binary && process.versions.node.split('.')[0] !== node) throw new Error('Use the pinned Node major');
-  const components = replayOnly ? '' : updateBase(process.env.FLOW_COMPONENTS_BASE_URL);
+  const components = replayOnly ? '' : componentsBase(process.env.FLOW_COMPONENTS_BASE_URL);
   const digests = components ? JSON.parse(process.env.FLOW_N8N_DIGESTS || '{}') : {};
   if (Object.entries(digests).some(([key, value]) =>
     !/^(darwin-(arm64|x64)|win32-x64|linux-x64)$/.test(key) || !/^[a-f0-9]{64}$/.test(value))) {
@@ -76,7 +76,8 @@ export async function bundle(outdir, { replayOnly = false, includeReplay = false
       QA_ENGINE_ROOT: JSON.stringify(rehearsalCodex || replayOnly && process.env.FLOW_QA_ENGINE === '1' ? resolve('../../packages') : ''),
       // S6-17.7: only e2e/support/company-package.mjs names a script here; verify-release.mjs refuses it in a release.
       QA_COMPANY: JSON.stringify(rehearsalCodex),
-      UPDATE_BASE_URL: JSON.stringify(updates),
+      // S8-01: the number a pilot build compares with the releases on GitHub; empty in a build made by hand.
+      APP_BUILD: JSON.stringify(release),
       TDLIB_VERSION: JSON.stringify(tdlib), APP_VERSION: JSON.stringify(version), QA_TRAINING: JSON.stringify(includeReplay),
     },
     outdir,

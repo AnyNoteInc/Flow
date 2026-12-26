@@ -430,7 +430,7 @@ repo: billing-api
 | Наборы команды | Подключённые git-репозитории с наборами, обновление, подтверждения | `packages/`; подтверждения — `flow.db` → `trust` |
 | Данные и журналы | Место для `workspace/`, сроки хранения прогонов и журналов, уровень журналов, резервные копии, экспорт и импорт, сброс состояния | `flow.db` → `settings` |
 | Режим развёртывания | «Соло» или «Команда», адрес сервера команды, подключение устройства по коду приглашения, состояние подключения | `flow.db` → `settings`; токен устройства — хранилище ключей ОС |
-| Обновления | Канал «стабильный» или «пилот», версии Codex и n8n | `flow.db` → `settings` |
+| Обновления | Проверка новых версий на GitHub, загрузка заранее, пробные сборки, версии Codex и n8n | `flow.db` → `settings` |
 
 У файловых групп есть кнопка «Открыть в папке», у групп из базы — «Экспорт». Сброс состояния и импорт настроек спрашивают подтверждение и перед выполнением делают резервную копию `flow.db`.
 
@@ -797,7 +797,7 @@ export interface FlowApi {
 
 **3. Периметр данных.** При входе через ChatGPT код и скриншоты обрабатываются в OpenAI. Репозиторий с флагом «код не покидает периметр» открывается только в треде Codex на внутренней LLM (свой провайдер в конфигурации Codex) — это ограниченный режим, без computer use. Перед отправкой в модель из текста вырезаются найденные секреты. Codex работает в песочнице с записью только в рабочую папку (`sandbox_mode = "workspace-write"`), сеть для команд агента по умолчанию закрыта; computer use эту песочницу не отменяет. Встроенные режимы песочницы читают весь диск, поэтому на macOS треды, которые работают с кодом, и тесты репозитория получают собственный профиль прав: личные файлы, базы «Потока» и другие репозитории закрыты и для чтения ([S6-15](decisions.md#s6-15)).
 
-**4. Прозрачность.** Каждое одобрение показывает ровно то, что будет сделано: дифф, текст сообщения, адресата. Всё записывается в `audit_log` — кто, что, когда, по какому событию. Обновления приложения подписаны.
+**4. Прозрачность.** Каждое одобрение показывает ровно то, что будет сделано: дифф, текст сообщения, адресата. Всё записывается в `audit_log` — кто, что, когда, по какому событию. Установщик новой версии сверяется с контрольной суммой из релиза GitHub перед открытием.
 
 ## Стек и структура репозитория
 
@@ -884,36 +884,35 @@ flow/
 
 - **Turborepo.** Все команды запускаются из корня: `pnpm turbo run build`, `test`, `lint`, `typecheck`; одно приложение вместе с его зависимостями — `--filter=@flow/desktop...`. Результаты задач кэшируются: неизменившиеся пакеты не пересобираются. Общий удалённый кэш для команды поднимается внутри периметра на своём сервере ([Remote Caching](https://turborepo.dev/docs/core-concepts/remote-caching)). Это `apps/turbo-cache`, свой сервер с API удалённого кэша Turborepo. Разработчик подключается к нему переменными `TURBO_API`, `TURBO_TEAM`, `TURBO_TOKEN` и `TURBO_REMOTE_CACHE_SIGNATURE_KEY`, секреты хранит в хранилище ключей ОС. `turbo` подписывает артефакты общим ключом команды, у сервера этого ключа нет. По умолчанию `turbo.json` направляет кэш на адрес стенда, а не в облако. Без токена сборка идёт только на локальном кэше ([описание для команды](turbo-cache.md)). CI на GitHub.com этот кэш не видит и пользуется кэшем GitHub Actions. Телеметрия отключается командой `turbo telemetry disable`.
 - **Версия Electron.** Берётся актуальная стабильная линия и обновляется каждые 1–2 мажорных релиза: на момент написания свежая стабильная — v43 с Chromium 150 и Node 24.17 ([релизы Electron](https://releases.electronjs.org/)). Обновление проверяется сквозными тестами, отдельное внимание — изменениям API вроде удаления синхронного `safeStorage`.
-- **Упаковка.** electron-builder в `apps/desktop`: DMG и ZIP для macOS (основная платформа, arm64 и x64; ZIP нужен автообновлению), установщик NSIS для Windows, AppImage для Linux (только ограниченный режим). Main, preload и utility-процессы собираются бандлером в самодостаточные файлы, renderer — Vite в статические файлы из `apps/ui`; отдельно в установщик попадают только нативные модули (better-sqlite3, tdl), пересобранные под Electron через `@electron/rebuild`.
+- **Упаковка.** electron-builder в `apps/desktop`: DMG для macOS (основная платформа, arm64 и x64), установщик NSIS для Windows, AppImage для Linux (только ограниченный режим). Main, preload и utility-процессы собираются бандлером в самодостаточные файлы, renderer — Vite в статические файлы из `apps/ui`; отдельно в установщик попадают только нативные модули (better-sqlite3, tdl), пересобранные под Electron через `@electron/rebuild`.
 - **Codex.** Бинарник Codex закрепляется на проверенной версии и обновляется вместе с «Потоком» только после тестов протокола app-server. Плагин Computer Use приходит из приложения ChatGPT или Codex, поэтому установщик проверяет, что одно из них есть, и предлагает поставить.
 - **Разрешения ОС.** На macOS при первом запуске «Поток» проводит человека по выдаче разрешений «Запись экрана» и «Универсальный доступ» для computer use и трансляции «Экрана агента».
 - **Тяжёлые компоненты.** n8n и TDLib идут отдельными компонентами: они версионируются и скачиваются с внутреннего сервера при первом запуске или при обновлении. Так основной установщик остаётся небольшим, а n8n обновляется независимо. В пилоте такого сервера нет, поэтому в сборке для macOS оба лежат внутри приложения: TDLib — рядом с другими нативными модулями ([S6-17](decisions.md#s6-17)), n8n — в `Contents/Resources/n8n` ([S0-12](decisions.md#s0-12-n8n)).
-- **Обновления.** electron-updater с внутренним сервером обновлений (обычный HTTP-каталог или S3-совместимое хранилище). Каналы «стабильный» и «пилот» — отдельные папки на сервере: новая версия сначала попадает в «пилот», в «стабильный» её переводит ответственный (раздел «GitHub Actions»). Миграции `flow.db` и `runtime.db` выполняются при первом запуске новой версии, перед ними делается резервная копия настроек.
+- **Обновления.** Приложение само сравнивает свою версию с релизами репозитория `AnyNoteInc/Flow` на GitHub: через 20 секунд после запуска, затем каждые шесть часов и по кнопке. Пробные сборки предлагаются, если человек включил их или сам пользуется такой. Новая версия по умолчанию скачивается заранее, а ставит её человек: приложение открывает образ диска и закрывается. Файл сверяется с размером и SHA-256 из релиза после загрузки и ещё раз перед открытием. Запросы идут без учётных данных только к адресам GitHub ([S8-01](decisions.md#s8-01)). Миграции `flow.db` и `runtime.db` выполняются при первом запуске новой версии, перед ними делается резервная копия настроек.
 - **Подпись.** macOS — сертификат Developer ID и нотаризация по ключу App Store Connect; Windows — Azure Artifact Signing или сервис подписи компании.
 - **Корпоративная сеть.** Приложение использует системный прокси и корпоративные корневые сертификаты; то же окружение передаётся n8n и Codex.
 - **CI.** Тот же `turbo run` на GitHub Actions (раздел ниже): сборка под каждую платформу, модульные тесты, сквозные сценарии Playwright на собранном приложении, проверка IPC-контракта и протокола app-server.
 
 ### GitHub Actions
 
-Репозиторий «Потока» лежит на GitHub.com, сборку и выпуск ведут пять workflow в `.github/workflows/`. Облачные раннеры GitHub не видят внутренний сервер обновлений, поэтому выкладкой во внутреннюю сеть занимается self-hosted раннер внутри периметра с меткой `flow-updates`.
+Репозиторий «Потока» лежит на GitHub.com, сборку и выпуск ведут пять workflow в `.github/workflows/`. Приложение берёт обновления прямо из релизов GitHub, своего сервера обновлений нет. Self-hosted раннер с меткой `flow-updates` нужен только для выкладки тяжёлых компонентов на внутренний сервер.
 
 | Workflow | Когда запускается | Что делает |
 | --- | --- | --- |
 | `ci.yml` | Каждый PR, push в `main`, merge queue; вручную — на всех платформах | Линтер, типы и модульные тесты; контракты: схема app-server совпадает с закреплённой версией Codex, IPC-контракт, инструменты `flow-workflows` на закреплённой версии n8n; сквозные тесты Playwright на Linux, при ручном запуске ещё на macOS и Windows |
-| `release.yml` | Тег `vX.Y.Z`; ручной запуск — сборка без публикации | Подписанные установщики macOS (arm64 и x64) с n8n внутри; контрольные суммы; черновик GitHub Release; выкладка в канал «пилот», если задан сервер обновлений. Windows и Linux собираются только ручным запуском без подписи, пока открыт вопрос 9 |
+| `release.yml` | Тег `vX.Y.Z`; ручной запуск — сборка без публикации | Подписанные установщики macOS (arm64 и x64) с n8n внутри; контрольные суммы; черновик предварительного релиза GitHub. Windows и Linux собираются только ручным запуском без подписи, пока открыт вопрос 9 |
 | `pilot.yml` | Вручную, из `main` | Пилотная сборка без подписи Apple: DMG для Apple Silicon с n8n внутри, запуск в новом профиле, черновик предварительного релиза ([S0-12](decisions.md#s0-12-n8n)) |
-| `promote.yml` | Вручную, с одобрением ответственного | Переводит версию из «пилота» в «стабильный» и публикует GitHub Release |
+| `promote.yml` | Вручную, с одобрением ответственного | Сверяет файлы предварительного релиза и делает его основным |
 | `components.yml` | Тег `components-*` | Собирает тяжёлые компоненты под каждую платформу: n8n с Node.js и узлами `n8n-nodes-flow`, TDLib; выкладывает их на внутренний сервер |
 
 **Путь релиза.**
 
 1. Версия поднимается в `apps/desktop/package.json`, ставится тег `v1.4.0`.
 2. `release.yml` проверяет, что тег совпадает с версией, собирает всё через Turborepo, кладёт в приложение закреплённый бинарник Codex, упаковывает и подписывает установщики.
-3. Публикуется черновик GitHub Release с установщиками и файлами `SHA256SUMS`.
-4. Раннер внутри периметра выкладывает версию в `flow/versions/1.4.0/` и обновляет канал `flow/pilot/`. Манифесты `latest*.yml` загружаются последними, чтобы клиенты не увидели обновление раньше установщиков.
-5. Когда пилотная группа проверила версию, ответственный запускает `promote.yml`: версия копируется в `flow/stable/`, черновик релиза публикуется.
+3. Создаётся черновик предварительного релиза с установщиками и файлом `SHA256SUMS.txt`. Ответственный публикует его, и версию видят те, кто включил пробные сборки.
+4. Когда версия проверена, ответственный запускает `promote.yml`: релиз становится основным, и его видят все.
 
-Канал «Поток» берёт из настроек и выставляет адрес обновлений на нужную папку: `…/flow/stable/` или `…/flow/pilot/`.
+Пилотная сборка `pilot.yml` идёт тем же путём с тегом `pilot-v0.1.0-N`. Номер `N` попадает внутрь приложения, поэтому следующая сборка той же версии тоже считается новой.
 
 **Закреплённые версии.** Файл `versions.json` в корне — единственное место, где записаны версии Codex, n8n, Node.js и TDLib. Его читают CI, релиз и сборка компонентов. Dependabot предлагает обновления, а принимаются они только после зелёных контрактных тестов.
 
@@ -933,9 +932,9 @@ flow/
 | `release` | `MAC_CSC_LINK`, `MAC_CSC_KEY_PASSWORD` | Сертификат Developer ID Application (.p12 в base64) |
 | `release` | `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | Нотаризация по ключу App Store Connect |
 | `release` | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | Подпись Windows через Azure Artifact Signing; если у компании свой сервис подписи, шаг подписи меняется на него |
-| `internal-updates`, `stable` | `UPDATES_S3_ACCESS_KEY_ID`, `UPDATES_S3_SECRET_ACCESS_KEY`; переменные `UPDATES_S3_ENDPOINT`, `UPDATES_S3_BUCKET` | Внутренний сервер обновлений: S3-совместимое хранилище |
+| `internal-updates` | `UPDATES_S3_ACCESS_KEY_ID`, `UPDATES_S3_SECRET_ACCESS_KEY`; переменные `UPDATES_S3_ENDPOINT`, `UPDATES_S3_BUCKET` | Внутренний сервер тяжёлых компонентов: S3-совместимое хранилище. Нужен только `components.yml` |
 
-Окружение `release` доступно только для тегов `v*`, окружение `stable` требует одобрения ответственного. На раннере `flow-updates` нужны `aws` CLI и `gh`.
+Окружение `release` доступно только для тегов `v*`, окружение `stable` требует одобрения ответственного. На раннере `flow-updates` нужен `aws` CLI.
 
 **Защита конвейера.**
 
@@ -944,488 +943,10 @@ flow/
 - Подписанное происхождение сборки (`attest-build-provenance`) в приватном репозитории доступно только на GitHub Enterprise Cloud, поэтому шаг включается переменной `ATTEST_PROVENANCE`. Контрольные суммы публикуются всегда.
 - В сквозных тестах Codex работает в режиме воспроизведения (`FLOW_CODEX_MODE=replay`): треды проигрываются из записей, вход в ChatGPT и лимиты не нужны.
 - Удалённый кэш Turborepo внутри периметра облачным раннерам недоступен, поэтому CI кэширует `.turbo/cache` через кэш GitHub Actions.
-- Обе архитектуры macOS собираются в одной задаче, чтобы `latest-mac.yml` описывал и arm64, и x64.
 
 **Скрипты, на которые опираются workflow.** `apps/desktop`: `e2e` (сборка `--dir` и Playwright), `fetch:codex`. `packages/shared`: `contract`. `packages/engine`: `test:n8n` (n8n в Docker), `pack:n8n`. `packages/integrations`: `pack:tdlib`.
 
-**Файлы.**
-
-```yaml
-# .github/workflows/ci.yml
-# CI «Потока»: проверки на каждый PR, push в main и merge queue.
-# Экшены после первого запуска привязать к SHA коммита — Dependabot будет их обновлять.
-name: CI
-
-on:
-  pull_request:
-  push:
-    branches: [main]
-  merge_group:
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-permissions:
-  contents: read
-
-defaults:
-  run:
-    shell: bash
-
-env:
-  NODE_VERSION: "24"
-  TURBO_TELEMETRY_DISABLED: "1"
-
-jobs:
-  checks:
-    name: Линтер, типы, модульные тесты
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6 # версия pnpm — из поля packageManager в package.json
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-      - uses: actions/cache@v5 # внутренний удалённый кэш Turborepo облачным раннерам недоступен
-        with:
-          path: .turbo/cache
-          key: turbo-${{ runner.os }}-checks-${{ github.sha }}
-          restore-keys: turbo-${{ runner.os }}-checks-
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm turbo run lint typecheck test --cache-dir=.turbo/cache
-
-  contracts:
-    name: Контракты Codex, IPC и n8n
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Закреплённые версии
-        id: versions
-        run: |
-          echo "codex=$(jq -r .codex versions.json)" >> "$GITHUB_OUTPUT"
-          echo "n8n=$(jq -r .n8n versions.json)" >> "$GITHUB_OUTPUT"
-      - name: Схема app-server совпадает с закреплённой версией Codex
-        env:
-          CODEX_VERSION: ${{ steps.versions.outputs.codex }}
-        run: |
-          npx --yes "@openai/codex@${CODEX_VERSION}" app-server generate-json-schema --out "$RUNNER_TEMP/codex-schema"
-          diff -ru packages/codex-client/schema "$RUNNER_TEMP/codex-schema"
-      - name: IPC-контракт
-        run: pnpm --filter @flow/shared run contract
-      - name: Инструменты flow-workflows на закреплённой версии n8n
-        env:
-          N8N_IMAGE: n8nio/n8n:${{ steps.versions.outputs.n8n }}
-        run: pnpm --filter @flow/engine run test:n8n # поднимает n8n в Docker и гоняет инструменты MCP-сервера
-
-  e2e:
-    name: Сквозные тесты · ${{ matrix.name }}
-    needs: checks
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: macOS, os: macos-15 }
-          - { name: Windows, os: windows-2025 }
-          - { name: Linux, os: ubuntu-24.04 }
-    env:
-      FLOW_CODEX_MODE: replay # треды Codex проигрываются из записей: вход в ChatGPT и лимиты не нужны
-      CSC_IDENTITY_AUTO_DISCOVERY: "false" # без подписи
-    steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-      - uses: actions/cache@v5
-        with:
-          path: .turbo/cache
-          key: turbo-${{ runner.os }}-e2e-${{ github.sha }}
-          restore-keys: turbo-${{ runner.os }}-e2e-
-      - run: pnpm install --frozen-lockfile
-      - name: Сборка приложения
-        run: pnpm turbo run build --filter=@flow/desktop... --cache-dir=.turbo/cache
-      - name: Playwright
-        if: runner.os != 'Linux'
-        run: pnpm --filter @flow/desktop run e2e # electron-builder --dir + playwright test
-      - name: Playwright (виртуальный экран)
-        if: runner.os == 'Linux'
-        run: xvfb-run -a pnpm --filter @flow/desktop run e2e
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: e2e-report-${{ runner.os }}
-          path: apps/desktop/playwright-report
-          retention-days: 7
-```
-
-```yaml
-# .github/workflows/release.yml
-# Релиз «Потока»: тег vX.Y.Z → подписанные установщики → черновик GitHub Release → канал «пилот».
-# Ручной запуск (workflow_dispatch) собирает и подписывает всё, но ничего не публикует.
-name: Release
-
-on:
-  push:
-    tags: ["v*.*.*"]
-  workflow_dispatch:
-
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
-permissions:
-  contents: read
-
-defaults:
-  run:
-    shell: bash
-
-env:
-  NODE_VERSION: "24"
-  TURBO_TELEMETRY_DISABLED: "1"
-
-jobs:
-  build:
-    name: Сборка · ${{ matrix.name }}
-    runs-on: ${{ matrix.os }}
-    environment: release # секреты подписи живут только здесь
-    timeout-minutes: 90
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Обе архитектуры macOS в одной задаче: один latest-mac.yml на arm64 и x64
-          - { name: macOS, os: macos-15, target: mac, args: "--mac --arm64 --x64" }
-          - { name: Windows, os: windows-2025, target: win, args: "--win --x64" }
-          - { name: Linux, os: ubuntu-24.04, target: linux, args: "--linux --x64" }
-    steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-
-      - name: Тег совпадает с версией приложения
-        if: github.ref_type == 'tag'
-        run: |
-          tag="${GITHUB_REF_NAME#v}"
-          pkg="$(jq -r .version apps/desktop/package.json)"
-          [ "$tag" = "$pkg" ] || { echo "Тег $tag не совпадает с версией $pkg"; exit 1; }
-
-      - name: Сборка приложений и пакетов
-        run: pnpm turbo run build --filter=@flow/desktop...
-
-      - name: Закреплённый бинарник Codex из versions.json
-        run: pnpm --filter @flow/desktop run fetch:codex -- --target ${{ matrix.target }}
-
-      - name: Ключ App Store Connect для нотаризации
-        if: matrix.target == 'mac'
-        env:
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-        run: |
-          key="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
-          printf '%s' "$APPLE_API_KEY_P8" > "$key"
-          echo "APPLE_API_KEY=$key" >> "$GITHUB_ENV"
-
-      - name: Упаковка и подпись
-        env:
-          # macOS: сертификат Developer ID Application (.p12 в base64) и нотаризация по ключу API
-          CSC_LINK: ${{ matrix.target == 'mac' && secrets.MAC_CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ matrix.target == 'mac' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          # Windows: Azure Artifact Signing, параметры аккаунта — в win.azureSignOptions
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          ARGS: ${{ matrix.args }}
-        run: |
-          read -ra args <<< "$ARGS"
-          pnpm --filter @flow/desktop exec electron-builder "${args[@]}" --publish never
-
-      - name: Контрольные суммы
-        working-directory: apps/desktop/release
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          shopt -s nullglob
-          files=( *.dmg *.zip *.exe *.AppImage *.blockmap latest*.yml )
-          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
-          $sum "${files[@]}" > "SHA256SUMS-${TARGET}.txt"
-
-      - name: Подписанное происхождение сборки
-        # В приватном репозитории работает только на GitHub Enterprise Cloud
-        if: vars.ATTEST_PROVENANCE == 'true'
-        uses: actions/attest-build-provenance@v3
-        with:
-          subject-path: |
-            apps/desktop/release/*.dmg
-            apps/desktop/release/*.zip
-            apps/desktop/release/*.exe
-            apps/desktop/release/*.AppImage
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: flow-${{ matrix.target }}
-          path: |
-            apps/desktop/release/*.dmg
-            apps/desktop/release/*.zip
-            apps/desktop/release/*.exe
-            apps/desktop/release/*.AppImage
-            apps/desktop/release/*.blockmap
-            apps/desktop/release/latest*.yml
-            apps/desktop/release/SHA256SUMS-*.txt
-          if-no-files-found: error
-          retention-days: 30
-
-  publish:
-    name: Черновик GitHub Release
-    needs: build
-    if: github.ref_type == 'tag'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: flow-*
-          path: dist
-          merge-multiple: true
-      - name: Создать черновик релиза
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft --generate-notes \
-            --title "Поток $GITHUB_REF_NAME"
-
-  pilot:
-    name: Канал «пилот» на внутреннем сервере обновлений
-    needs: publish
-    runs-on: [self-hosted, linux, flow-updates] # раннер внутри периметра
-    environment: internal-updates
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: flow-*
-          path: dist
-          merge-multiple: true
-      - name: Выложить версию и обновить канал pilot
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.UPDATES_S3_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.UPDATES_S3_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: us-east-1
-          S3_ENDPOINT: ${{ vars.UPDATES_S3_ENDPOINT }}
-          S3_BUCKET: ${{ vars.UPDATES_S3_BUCKET }}
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          s3() { aws s3 "$@" --endpoint-url "$S3_ENDPOINT"; }
-          s3 cp dist "s3://$S3_BUCKET/flow/versions/$version/" --recursive
-          # Сначала установщики, манифесты latest*.yml — последними,
-          # чтобы клиенты не увидели обновление раньше файлов
-          s3 sync dist "s3://$S3_BUCKET/flow/pilot/" --exclude "latest*.yml"
-          s3 cp dist "s3://$S3_BUCKET/flow/pilot/" --recursive --exclude "*" --include "latest*.yml"
-```
-
-```yaml
-# .github/workflows/promote.yml
-# Перевод проверенной версии из канала «пилот» в «стабильный».
-name: Promote to stable
-
-on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Версия без «v», например 1.4.0
-        required: true
-        type: string
-
-concurrency:
-  group: promote-stable
-  cancel-in-progress: false
-
-permissions:
-  contents: write
-
-defaults:
-  run:
-    shell: bash
-
-jobs:
-  promote:
-    name: Стабильный канал · ${{ inputs.version }}
-    runs-on: [self-hosted, linux, flow-updates]
-    environment: stable # обязательное одобрение ответственного
-    env:
-      VERSION: ${{ inputs.version }}
-    steps:
-      - name: Проверить формат версии
-        run: |
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Неверная версия: $VERSION"; exit 1; }
-
-      - name: Скопировать версию в канал stable
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.UPDATES_S3_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.UPDATES_S3_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: us-east-1
-          S3_ENDPOINT: ${{ vars.UPDATES_S3_ENDPOINT }}
-          S3_BUCKET: ${{ vars.UPDATES_S3_BUCKET }}
-        run: |
-          s3() { aws s3 "$@" --endpoint-url "$S3_ENDPOINT"; }
-          src="s3://$S3_BUCKET/flow/versions/$VERSION/"
-          dst="s3://$S3_BUCKET/flow/stable/"
-          s3 ls "$src" >/dev/null || { echo "Версии $VERSION нет на сервере"; exit 1; }
-          s3 sync "$src" "$dst" --exclude "latest*.yml"
-          s3 cp "$src" "$dst" --recursive --exclude "*" --include "latest*.yml"
-
-      - name: Опубликовать GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release edit "v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
-```
-
-```yaml
-# .github/workflows/components.yml
-# Тяжёлые компоненты «Потока»: n8n (с Node.js и узлами n8n-nodes-flow) и TDLib.
-# Версионируются отдельно от приложения и скачиваются им с внутреннего сервера.
-name: Components
-
-on:
-  push:
-    tags: ["components-*"]
-  workflow_dispatch:
-
-concurrency:
-  group: components-${{ github.ref }}
-  cancel-in-progress: false
-
-permissions:
-  contents: read
-
-defaults:
-  run:
-    shell: bash
-
-env:
-  NODE_VERSION: "24"
-  TURBO_TELEMETRY_DISABLED: "1"
-
-jobs:
-  build:
-    name: n8n и TDLib · ${{ matrix.platform }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # У n8n есть нативные модули, поэтому каждая платформа собирается на своей машине
-          - { platform: darwin-arm64, os: macos-15 }
-          - { platform: darwin-x64, os: macos-15-intel }
-          - { platform: win32-x64, os: windows-2025 }
-          - { platform: linux-x64, os: ubuntu-24.04 }
-    steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Узлы n8n-nodes-flow
-        run: pnpm turbo run build --filter=@flow/n8n-nodes-flow
-      - name: Пакет n8n — Node.js, n8n и наши узлы, версии из versions.json
-        run: pnpm --filter @flow/engine run pack:n8n -- --platform ${{ matrix.platform }} --out "$GITHUB_WORKSPACE/components"
-      - name: Пакет TDLib
-        run: pnpm --filter @flow/integrations run pack:tdlib -- --platform ${{ matrix.platform }} --out "$GITHUB_WORKSPACE/components"
-      - name: Контрольные суммы
-        working-directory: components
-        env:
-          PLATFORM: ${{ matrix.platform }}
-        run: |
-          if command -v sha256sum >/dev/null; then sum="sha256sum"; else sum="shasum -a 256"; fi
-          $sum -- *.tar.gz > "SHA256SUMS-${PLATFORM}.txt"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: components-${{ matrix.platform }}
-          path: components/
-          if-no-files-found: error
-          retention-days: 30
-
-  publish:
-    name: Выкладка на внутренний сервер
-    needs: build
-    if: github.ref_type == 'tag'
-    runs-on: [self-hosted, linux, flow-updates]
-    environment: internal-updates
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: components-*
-          path: components
-          merge-multiple: true
-      - name: Выложить компоненты
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.UPDATES_S3_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.UPDATES_S3_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: us-east-1
-          S3_ENDPOINT: ${{ vars.UPDATES_S3_ENDPOINT }}
-          S3_BUCKET: ${{ vars.UPDATES_S3_BUCKET }}
-        run: |
-          release="${GITHUB_REF_NAME#components-}"
-          aws s3 cp components "s3://$S3_BUCKET/flow/components/$release/" --recursive --endpoint-url "$S3_ENDPOINT"
-```
-
-```yaml
-# .github/dependabot.yml
-version: 2
-updates:
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: weekly
-    groups:
-      actions:
-        patterns: ["*"]
-
-  - package-ecosystem: npm # pnpm-workspace тоже обслуживается экосистемой npm
-    directory: /
-    schedule:
-      interval: weekly
-    ignore:
-      # Мажорные версии Electron обновляются по графику, после сквозных тестов
-      - dependency-name: electron
-        update-types: ["version-update:semver-major"]
-```
-
-```yaml
-# .github/actionlint.yaml
-# Метки self-hosted раннеров «Потока» для проверки workflow через actionlint
-self-hosted-runner:
-  labels:
-    - flow-updates # раннер внутри периметра: выкладка обновлений и компонентов
-```
+**Файлы.** Содержимое не повторяется здесь, чтобы не расходилось с работающим: [ci.yml](../.github/workflows/ci.yml), [release.yml](../.github/workflows/release.yml), [pilot.yml](../.github/workflows/pilot.yml), [promote.yml](../.github/workflows/promote.yml), [components.yml](../.github/workflows/components.yml), [dependabot.yml](../.github/dependabot.yml), [actionlint.yaml](../.github/actionlint.yaml).
 
 ## Режим «Команда»
 

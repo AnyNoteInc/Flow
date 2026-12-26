@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Chip, Option, OptionGroup, Select } from '@flow/design-system'
 import type { RepositoryRegistry, ChatRoute, ChatRouteOption, ChatMessage, Citation, RunDetail, SourceExcerpt } from '@flow/shared'
+import { Markdown } from './markdown'
 import { WorkflowLinks } from './workflow-links'
 import { names, states } from './run-labels'
 
@@ -150,7 +151,7 @@ export function Transcript({ generation, messages, archive }: {
   return messages.map((message, index) =>
     <article key={index} data-role={message.role}>
       <strong>{message.role === 'user' ? 'Вы' : message.links?.some(item => item.kind === 'run') ? 'Поток' : 'Codex'}</strong>
-      <p>{message.text}</p>
+      {message.role === 'user' ? <p>{message.text}</p> : <Markdown text={message.text} />}
       {message.commit && <small>Коммит · <code>{message.commit.slice(0, 10)}</code></small>}
       {message.references?.map(citation => <CitationView key={citation.file + citation.line} citation={citation} generation={generation} archive={archive} commit={message.commit} />)}
       {message.links?.map(item => item.kind === 'run' && <ChatRun key={item.runId} id={item.runId} archive={!!archive} />)}

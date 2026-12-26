@@ -52,8 +52,8 @@ export const browserState = z.strictObject({
 });
 export type BrowserState = z.infer<typeof browserState>;
 
-/** Why an address the person typed was not opened. */
-export const browserRefusal = z.enum(['address', 'scheme', 'credentials', 'full']);
+/** Why an address was not opened. `local` is a link of a text to this computer: only the person's own typing leads there. */
+export const browserRefusal = z.enum(['address', 'scheme', 'credentials', 'full', 'local']);
 export type BrowserRefusal = z.infer<typeof browserRefusal>;
 export const browserOpened = z.strictObject({ refused: browserRefusal.nullable() });
 

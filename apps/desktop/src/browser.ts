@@ -525,9 +525,11 @@ export function createBrowser(options: BrowserOptions) {
     },
     handlers: {
       'browser.state': () => state(),
-      'browser.open': async ({ address: input }: { address: string }) => {
-        const read = address(input);
+      'browser.open': async ({ address: input, link }: { address: string; link?: true }) => {
+        // S8-02: a link of an agent's answer is not the person's typing, so it opens nothing on this computer.
+        const read = link ? readAddress(input) : address(input);
         if ('refused' in read) return { refused: read.refused };
+        if (link && read.local) return { refused: 'local' as const };
         const result = await open(read.url, new Set(read.local ? [read.local] : []));
         return { refused: 'refused' in result ? result.refused : null };
       },

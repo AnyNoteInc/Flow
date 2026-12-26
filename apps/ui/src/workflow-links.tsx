@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Card } from '@flow/design-system'
 import type { AssistantReply, VersionedWorkflow, WorkflowChatLink, WorkflowTestReport } from '@flow/shared'
 import { Bot, CheckCircle2, Inbox, Spline, Eye } from './icons'
+import { Markdown } from './markdown'
 import { workflowLink } from './routes'
 import { TestReport } from './workflow-test'
 
@@ -97,7 +98,7 @@ export function WorkflowAssistant({ draft, busy, setBusy, refreshed, canRun, liv
         onClick={() => void request('Запусти утверждённую сводку')}>Запросить запуск через Codex</Button>}
       {busy && <p role="status">Codex обрабатывает запрос…</p>}
       {error && <p role="alert">Не удалось выполнить запрос. Проверьте версию и права помощника.</p>}
-      {reply && <><p role="status">{reply.text}</p><WorkflowLinks links={reply.links} /></>}
+      {reply && <><div role="status"><Markdown text={reply.text} /></div><WorkflowLinks links={reply.links} /></>}
     </Card>}
   </section>
 }

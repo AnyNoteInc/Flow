@@ -31,9 +31,9 @@ test('settings survive restart, appear immediately and are audited in a separate
     assert.deepEqual(await page.evaluate(() => window.flow.settings.get('data')), { logRetentionDays: 14, logLevel: 'debug', runRetentionDays: 30, workspace: 'workspace' });
     await page.getByRole('searchbox').clear();
     await page.getByRole('button', { name: 'Обновления', exact: true }).click();
-    await page.getByText('Для этой сборки сервер обновлений не задан.').waitFor();
+    await page.getByText('Проверка работает в установленном приложении.').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Проверить обновления' }).isDisabled(), true);
-    await choose(page.getByLabel('Канал обновлений'), 'stable');
+    await page.getByRole('switch', { name: 'Предлагать пробные сборки' }).uncheck();
     await page.getByText('Сохранено на этом устройстве').waitFor();
     await desktop.close();
     desktop = undefined;

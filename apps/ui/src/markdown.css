@@ -1,0 +1,32 @@
+/* S8-02: Markdown of answers, notes and descriptions. */
+.markdown { display: grid; gap: 12px; min-width: 0; font: var(--body-large); font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+.markdown > * { min-width: 0; margin: 0; }
+.markdown :is(h3, h4, h5, h6) { margin: 8px 0 0; color: var(--text); font: var(--title-medium); }
+.markdown h3[data-level] { font: var(--title-large); }
+.markdown > :first-child { margin-top: 0; }
+.markdown :is(ul, ol) { display: grid; gap: 6px; padding-left: 24px; }
+.markdown li > :is(p, ul, ol, figure, .markdown-table) { margin: 0; }
+.markdown li > * + :is(ul, ol, p, figure) { margin-top: 6px; }
+.markdown li:has(> input[type=checkbox]) { margin-left: -22px; list-style: none; }
+.markdown li > input[type=checkbox] { width: 16px; height: 16px; margin: 0 6px 0 0; vertical-align: -2px; accent-color: var(--primary); }
+.markdown strong { color: inherit; font-size: inherit; font-weight: 650; }
+.markdown blockquote { display: grid; gap: 8px; padding: 2px 0 2px 16px; border-left: 3px solid var(--border); color: var(--secondary); }
+.markdown hr { width: 100%; border: 0; border-top: 1px solid var(--border-light); }
+.markdown :not(pre) > code { padding: 2px 6px; border-radius: 6px; background: var(--fill); font: 13px/1.5 var(--font-code); }
+.markdown a { color: var(--link); }
+.markdown-address { text-decoration: underline dotted; }
+.markdown-plain { white-space: pre-wrap; }
+.markdown-table { overflow-x: auto; border: 1px solid var(--border-light); border-radius: 12px; }
+.markdown-table table { width: 100%; border-collapse: collapse; font: var(--body-medium); }
+.markdown-table :is(th, td) { padding: 10px 14px; border-bottom: 1px solid var(--border-light); text-align: left; vertical-align: top; }
+.markdown-table th { color: var(--secondary); font: var(--label-large); background: var(--fill); white-space: nowrap; }
+.markdown-table tr:last-child td { border-bottom: 0; }
+:is(.markdown-code, .diagram) { margin: 0; overflow: hidden; border: 1px solid var(--border-light); border-radius: 12px; }
+:is(.markdown-code, .diagram) > figcaption { display: flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 4px 0 14px; color: var(--secondary); font: var(--label-medium); }
+:is(.markdown-code, .diagram) > figcaption > span { flex: 1; }
+:is(.markdown-code, .diagram) > pre { margin: 0; padding: 12px 14px; overflow-x: auto; background: var(--fill); font: 13px/1.6 var(--font-code); white-space: pre; overflow-wrap: normal; }
+.diagram > img { display: block; max-width: 100%; height: auto; margin: 0 auto; padding: 4px 14px 14px; }
+.diagram > p { padding: 0 14px 14px; color: var(--secondary); font: var(--body-medium); }
+.diagram-large { width: min(1200px, 94vw); max-height: 90vh; padding: 12px; }
+.diagram-large > div { overflow: auto; max-height: calc(90vh - 76px); }
+.diagram-large img { display: block; margin: auto; }

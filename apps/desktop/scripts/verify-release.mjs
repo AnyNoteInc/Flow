@@ -6,7 +6,6 @@ import { readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { extractFile, listPackage } from '@electron/asar';
 import { FuseState, FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
-import { parse } from 'yaml';
 import { nativeFiles } from './n8n.mjs';
 
 export function checkMacRuntime(entitlements, info, name, pilot = false) {
@@ -92,27 +91,18 @@ async function hash(file, algorithm, format) {
   return digest.digest(format);
 }
 
-export async function checksums(folder, outputs, architectures, updates, pilot = false) {
+export async function checksums(folder, outputs, architectures, pilot = false) {
   const target = { darwin: 'mac', win32: 'win', linux: 'linux' }[process.platform];
-  const extensions = { mac: pilot ? ['dmg'] : ['dmg', 'zip'], win: ['exe'], linux: ['AppImage'] }[target];
-  const meta = { mac: 'latest-mac.yml', win: 'latest.yml', linux: 'latest-linux.yml' }[target];
-  const files = [...new Set(outputs.filter(item => /\.(zip|dmg|exe|AppImage|blockmap|yml)$/.test(item))
+  const extensions = { mac: ['dmg'], win: ['exe'], linux: ['AppImage'] }[target];
+  const files = [...new Set(outputs.filter(item => /\.(dmg|exe|AppImage|blockmap)$/.test(item))
     .map(item => basename(item)))].sort();
   for (const arch of architectures) for (const ext of extensions) {
     const suffix = target === 'linux' && arch === 'x64' ? 'x86_64' : arch;
     assert.ok(files.some(name => name.endsWith('-' + suffix + '.' + ext)), 'Missing ' + arch + '.' + ext);
   }
-  if (updates) {
-    const feed = parse(await readFile(join(folder, meta), 'utf8'));
-    if (!files.includes(meta)) files.push(meta);
-    for (const file of feed.files) {
-      assert.ok(files.includes(file.url), 'Missing update asset');
-      assert.equal(await hash(join(folder, file.url), 'sha512', 'base64'), file.sha512);
-    }
-    if (target === 'mac') for (const arch of architectures) {
-      assert.ok(feed.files.some(file => file.url.endsWith('-' + arch + '.zip')), 'Missing Mac update architecture');
-    }
-  }
+  // S8-01: the application finds its installer by this name.
+  if (target === 'mac') for (const arch of architectures) assert.ok(files.some(name =>
+    new RegExp('^Flow-\\d+\\.\\d+\\.\\d+-' + (pilot ? 'pilot' : 'mac') + '-' + arch + '\\.dmg$').test(name)), 'Unexpected installer name');
   const lines = [];
   for (const name of files) lines.push(await hash(join(folder, name), 'sha256', 'hex') + '  ' + name);
   await writeFile(join(folder, 'SHA256SUMS-' + target + '.txt'), lines.join('\n') + '\n');

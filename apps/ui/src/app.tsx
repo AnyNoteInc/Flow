@@ -1,7 +1,9 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { Button } from '@flow/design-system'
-import type { NoticeKind } from '@flow/shared'
+import type { BrowserRefusal, NoticeKind } from '@flow/shared'
 import { useAccount } from './account'
+import { refusals } from './browser-refusals'
+import { OpenAddress } from './open-address'
 import { usePreferences } from './preferences'
 import { Inbox, useInbox } from './inbox'
 import { SectionTabs, Sidebar } from './navigation'
@@ -45,25 +47,30 @@ function subscribe(listener: () => void) {
   return () => window.removeEventListener('hashchange', listener)
 }
 
-function Notice() {
-  const [notice, show] = useState<NoticeKind>()
-  useEffect(() => {
-    let timer: number | undefined
-    const stop = window.flow?.on('settings.notice', kind => {
-      clearTimeout(timer)
-      show(kind)
-      timer = window.setTimeout(() => show(undefined), 4000)
-    })
-    return () => { stop?.(); clearTimeout(timer) }
+/** `refused` says why a link of a text did not open. */
+function Notice({ refused }: { refused?: { reason: BrowserRefusal } }) {
+  const [notice, show] = useState<string>()
+  const timer = useRef<number>(undefined)
+  const say = useCallback((text: string, time: number) => {
+    clearTimeout(timer.current)
+    show(text)
+    timer.current = window.setTimeout(() => show(undefined), time)
   }, [])
+  useEffect(() => {
+    const stop = window.flow?.on('settings.notice', (kind: NoticeKind) => say(notices[kind], 4000))
+    return () => { stop?.(); clearTimeout(timer.current) }
+  }, [say])
+  useEffect(() => { if (refused) say(refusals[refused.reason], 8000) }, [refused, say])
   const element = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const popover = element.current
     if (popover && !popover.matches(':popover-open')) popover.showPopover()
   }, [notice])
-  return notice && <div ref={element} className="app-notice" popover="manual" role="status">
-    {{ inbox: 'Новое решение во «Входящих»', watch: 'Сработало наблюдение', example: 'Поток · Проверка уведомлений' }[notice]}
-  </div>
+  return notice && <div ref={element} className="app-notice" popover="manual" role="status">{notice}</div>
+}
+
+const notices: Record<NoticeKind, string> = {
+  inbox: 'Новое решение во «Входящих»', watch: 'Сработало наблюдение', update: 'Доступна новая версия «Потока»', example: 'Поток · Проверка уведомлений',
 }
 
 // Settings groups that have a place of their own in the menu.
@@ -93,17 +100,27 @@ export function App() {
   const workflow = params.get('workflow')
   const test = params.get('test')
   const thread = params.get('thread') ?? undefined
+  // S8-02: a link of an answer or a note opens in the built-in browser beside the chat.
+  const [browsing, setBrowsing] = useState(false)
+  const [refused, setRefused] = useState<{ reason: BrowserRefusal }>()
+  const openAddress = useCallback((address: string) => {
+    window.flow?.browser.open({ address, link: true }).then(({ refused: reason }) => {
+      if (reason) return setRefused({ reason })
+      setBrowsing(true)
+      if (resolveRoute(window.location.hash).id !== 'overview') window.location.hash = '#/overview'
+    }, () => setRefused({ reason: 'address' }))
+  }, [])
   useEffect(() => {
     document.title = `${route.label} · Поток`
     content.current?.scrollTo(0, 0)
   }, [route, hash])
 
   return (
-    <>
+    <OpenAddress value={openAddress}>
       <Sidebar route={route} count={decisions.pending.length} collapsed={collapsed} toggle={() => setCompact(!collapsed)}
         account={account.account} shortcuts={preferences.values?.general.shortcuts} />
       <main ref={content}>
-        <Notice />
+        <Notice refused={refused} />
         <DeploymentBanner />
         <div className="page" key={(route.parent ?? route).id}>
           {!(route.id === 'processes' && workflow && !test) &&
@@ -118,7 +135,7 @@ export function App() {
           {route.id === 'watches' && <Suspense fallback={<p>Открываем наблюдения…</p>}>
             <Watches live={account.account?.mode === 'live'} conversations={decisions.conversations} key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
           </Suspense>}
-          {route.id === 'overview' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} pending={decisions.pending.length} /></Suspense>}
+          {route.id === 'overview' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} pending={decisions.pending.length} browser={browsing} browserShown={() => setBrowsing(false)} /></Suspense>}
           {route.id === 'processes/runs' && <Suspense fallback={<p>Открываем прогоны…</p>}>
             <Overview key={runScope} pending={decisions.pending.length} available={working} />
             <Processes history conversations={decisions.conversations} replay={account.account?.mode === 'replay'} live={account.account?.mode === 'live'} />
@@ -161,6 +178,6 @@ export function App() {
           </SectionBoundary>
         </div>
       </main>
-    </>
+    </OpenAddress>
   )
 }

@@ -21,8 +21,7 @@
       "env": [
         "FLOW_COMPONENTS_BASE_URL",
         "FLOW_N8N_DIGESTS",
-        "FLOW_QA_ENGINE",
-        "FLOW_UPDATES_BASE_URL"
+        "FLOW_QA_ENGINE"
       ]
     },
     "typecheck": {
@@ -58,7 +57,7 @@
       ],
       "cache": false,
       "passThroughEnv": [
-        "FLOW_UPDATES_BASE_URL",
+        "FLOW_BUILD_NUMBER",
         "HTTPS_PROXY",
         "HTTP_PROXY",
         "NO_PROXY",

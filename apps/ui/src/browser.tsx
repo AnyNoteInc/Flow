@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { Button, Field } from '@flow/design-system'
 import type { BrowserAccount, BrowserLogin, BrowserNotice, BrowserRefusal, BrowserSiteRule, BrowserState, BrowserTab, ChatState } from '@flow/shared'
+import { refusals } from './browser-refusals'
 import { Add, ArrowBack, ArrowForward, RefreshCw, Trash2, X } from './icons'
 
 // S7-07: the browser built into the window. The page itself is drawn by the core on top of this panel,
@@ -15,12 +16,6 @@ const notices: Record<BrowserNotice, string> = {
   full: 'Сайт открыл новое окно, но все восемь вкладок заняты.',
   popups: 'Сайт открыл новое окно, но у страницы уже три открытые ею вкладки. Закройте одну из них.',
   site: 'Вкладку ведёт агент, а этот сайт ему не разрешён. Чтобы перейти самому, введите адрес в строке.',
-}
-const refusals: Record<BrowserRefusal, string> = {
-  address: 'Введите адрес сайта, например example.com.',
-  scheme: 'Открываются сайты по https: и адреса этого компьютера, например http://127.0.0.1:8080.',
-  credentials: 'Уберите имя и пароль из адреса: войдите на самой странице.',
-  full: 'Открыто восемь вкладок. Закройте одну, чтобы открыть новую.',
 }
 
 export function tabLabel(tab: BrowserTab) {

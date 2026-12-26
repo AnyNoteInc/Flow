@@ -12,16 +12,22 @@
   },
   "dependencies": {
     "@codemirror/commands": "6.11.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/language-data": "6.5.2",
     "@codemirror/search": "6.7.3",
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.5",
     "@flow/design-system": "workspace:*",
     "@flow/shared": "workspace:*",
+    "@lezer/highlight": "1.2.5",
     "@material-symbols/svg-400": "0.51.0",
     "@xterm/headless": "6.0.0",
     "@xyflow/react": "13.1.0",
+    "mermaid": "13.0.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
   },
   "devDependencies": {
     "@flow/eslint-config": "workspace:*",

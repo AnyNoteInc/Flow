@@ -1,8 +1,12 @@
 import { useEffect, useRef } from 'react'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
-import { EditorState } from '@codemirror/state'
+import { syntaxHighlighting } from '@codemirror/language'
+import { Compartment, EditorState } from '@codemirror/state'
+import { classHighlighter } from '@lezer/highlight'
 import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view'
+import { findLanguage } from './highlight'
+import './code.css'
 
 // S7-11: the file editor of a branch. The page forbids <style> elements, and CodeMirror uses constructed style sheets
 // only inside a shadow root: the editor lives in one. Its colours are the app's CSS variables, which reach inside.
@@ -22,9 +26,18 @@ const theme = EditorView.theme({
   '.cm-panel input, .cm-panel button, .cm-panel label': { font: 'var(--body-small)', color: 'var(--text)' },
   '.cm-textfield': { border: '1px solid var(--border)', borderRadius: '4px', backgroundColor: 'var(--surface)' },
   '.cm-button': { border: '1px solid var(--border)', borderRadius: '4px', backgroundImage: 'none', backgroundColor: 'var(--surface)' },
+  // S8-02: the same colours as in code.css, which does not reach inside the shadow root.
+  '.tok-keyword, .tok-macroName, .tok-heading': { color: 'var(--code-keyword)' },
+  '.tok-string, .tok-string2, .tok-url, .tok-inserted': { color: 'var(--code-string)' },
+  '.tok-number, .tok-atom, .tok-bool, .tok-literal, .tok-labelName': { color: 'var(--code-number)' },
+  '.tok-typeName, .tok-className, .tok-namespace, .tok-propertyName, .tok-link': { color: 'var(--code-type)' },
+  '.tok-comment, .tok-meta': { color: 'var(--code-comment)' },
+  '.tok-comment, .tok-emphasis': { fontStyle: 'italic' },
+  '.tok-strong, .tok-heading': { fontWeight: '650' },
+  '.tok-invalid, .tok-deleted': { color: 'var(--code-error)' },
 })
-export function CodeEditor({ text, label, readOnly = false, onChange }: {
-  text: string; label: string; readOnly?: boolean; onChange?: (text: string) => void
+export function CodeEditor({ text, label, path, readOnly = false, onChange }: {
+  text: string; label: string; /** Its extension says the language. */ path?: string; readOnly?: boolean; onChange?: (text: string) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const change = useRef(onChange)
@@ -34,13 +47,15 @@ export function CodeEditor({ text, label, readOnly = false, onChange }: {
     const parent = document.createElement('div')
     parent.className = 'code-editor-body'
     shadow.replaceChildren(parent)
+    const language = new Compartment()
+    let open = true
     const view = new EditorView({
       root: shadow,
       parent,
       state: EditorState.create({
         doc: text,
         extensions: [
-          theme, lineNumbers(), highlightActiveLineGutter(), history(), drawSelection(), highlightActiveLine(), highlightSelectionMatches(),
+          theme, language.of([]), syntaxHighlighting(classHighlighter), lineNumbers(), highlightActiveLineGutter(), history(), drawSelection(), highlightActiveLine(), highlightSelectionMatches(),
           // Tab indents; Escape and then Tab leaves the editor, as CodeMirror documents.
           keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
           EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly),
@@ -49,7 +64,9 @@ export function CodeEditor({ text, label, readOnly = false, onChange }: {
         ],
       }),
     })
-    return () => { view.destroy(); parent.remove() }
+    void findLanguage({ path })?.load().then(support => { if (open) view.dispatch({ effects: language.reconfigure(support) }) },
+      () => { /* The text stays plain. */ })
+    return () => { open = false; view.destroy(); parent.remove() }
     // The editor is made once per text: the caller keys it by file and version.
   }, [])
   return <div className="code-editor" ref={host} />
