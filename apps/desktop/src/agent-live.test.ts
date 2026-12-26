@@ -13,7 +13,7 @@ import { startAgent } from './agent';
 // S6-17.3e1: the session of the signed-in employee outside the test profile.
 const fork = vi.hoisted(() => vi.fn());
 vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true, on: vi.fn(), off: vi.fn() }, shell: {}, dialog: {} }));
-vi.mock('./computer', () => ({ computerStatus: () => ({ handlers: {}, usable: async () => '/Applications/ChatGPT.app', status: vi.fn(async () => ({})), close: vi.fn() }) }));
+vi.mock('./computer', () => ({ computerStatus: () => ({ handlers: {}, usable: async () => '/Applications/ChatGPT.app', status: vi.fn(async () => ({})), close: vi.fn(), accountChanged: vi.fn() }) }));
 
 const user = '1'.repeat(64);
 let home: string, db: Storage, agent: ReturnType<typeof startAgent>, worker: EventEmitter & { kill(): void; postMessage(request: HostRequest): void };

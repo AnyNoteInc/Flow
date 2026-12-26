@@ -67,13 +67,18 @@ export function Computer({ account }: Pick<AccountControl, 'account'>) {
   const [error, setError] = useState<string>()
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  const latest = useRef(status)
+  latest.current = status
   const api = window.flow
   async function check() {
     if (!api || working) return
     wait(true)
     setError(undefined)
-    try { const next = await api.computerUse.check(); if (alive.current) set(next) }
-    catch { if (alive.current) setError('Проверка не удалась. Повторите попытку.') }
+    // A state that came during the check is newer than its answer, whatever the answer is.
+    const before = latest.current
+    const current = () => alive.current && latest.current === before
+    try { const next = await api.computerUse.check(); if (current()) set(next) }
+    catch { if (current()) setError('Проверка не удалась. Повторите попытку.') }
     finally { if (alive.current) wait(false) }
   }
   const open = (permission: 'screen' | 'accessibility') => void api?.computerUse.openSettings(permission)

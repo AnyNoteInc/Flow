@@ -22,7 +22,7 @@ import { computerAccess, type ComputerAccess } from './computer-access';
 const fork = vi.hoisted(() => vi.fn());
 vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true, on: vi.fn(), off: vi.fn() }, shell: {}, dialog: { showMessageBox: async () => ({ response: 1 }) } }));
 const usable = vi.hoisted(() => vi.fn<() => Promise<string | undefined>>());
-vi.mock('./computer', () => ({ computerStatus: () => ({ handlers: {}, usable, status: vi.fn(async () => ({})), close: vi.fn() }) }));
+vi.mock('./computer', () => ({ computerStatus: () => ({ handlers: {}, usable, status: vi.fn(async () => ({})), close: vi.fn(), accountChanged: vi.fn() }) }));
 
 type Rpc = { id?: number; method: string; params?: Record<string, unknown> };
 // What this fake Codex keeps on disk between its processes.

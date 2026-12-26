@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { fixCard, runSession } from './support/session-run.mjs';
+import { becomes } from './support/becomes.mjs';
 
 const shots = process.env.FLOW_E2E_SHOTS;
 // Durations of this run only, so that no other process is taken for ours.
@@ -72,7 +73,7 @@ test('the terminal opens only in a working copy of the session, keeps Flow out o
     for (let i = 0; i < 50 && running('sleep ' + first); i++) await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(running('sleep ' + first), false);
     await sessions.getByRole('button', { name: /^Исправление PAY-241/ }).click();
-    await page.waitForFunction(async () => (await window.flow.chat.state('main')).messages.length === 2);
+    await becomes(page, async () => (await window.flow.chat.state('main')).messages.length === 2);
     await page.getByText('Откройте терминал кнопкой справа.', { exact: false }).waitFor();
 
     // Four live terminals at most: the fifth is refused with a hint to close one, which the window shows.
