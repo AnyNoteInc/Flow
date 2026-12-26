@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -155,6 +155,32 @@ test('a folder of repositories shows as a tree with what each repository holds, 
     await shown.getByText('3 репозитория внутри.').waitFor();
     assert.equal(await item('code').getAttribute('aria-expanded'), 'true');
 
+    // The folder is at its place but not the one Flow knew, as after its disk was connected anew: it stays closed until the
+    // person points at it. Cancelled or another folder: nothing changes.
+    await cp(code, code + '-new', { recursive: true, verbatimSymlinks: true });
+    await rename(code, code + '-away');
+    await rename(code + '-new', code);
+    const again = () => shown.getByRole('button', { name: 'Указать папку заново' });
+    await shown.getByRole('button', { name: 'Обновить' }).click();
+    await shown.getByText('Папка не найдена').waitFor();
+    const { folders: [closed] } = await page.evaluate(generation => window.flow.repos.folders({ generation }), generation);
+    assert.deepEqual([closed.state, closed.nodes], ['missing', []]);
+    await pick(undefined);
+    await again().click();
+    await until(page, async () => !document.querySelector('.repos-detail button:disabled'));
+    await shown.getByText('Папка не найдена').waitFor();
+    await pick(code + '-away');
+    await again().click();
+    await page.getByRole('status').filter({ hasText: 'Это другая папка.' }).waitFor();
+    await shown.getByText('Папка не найдена').waitFor();
+    await pick(code);
+    await again().click();
+    await page.getByRole('status').filter({ hasText: 'Папка снова узнана' }).filter({ hasText: '«Код не покидает периметр» включён' }).waitFor();
+    await shown.getByText('3 репозитория внутри.').waitFor();
+    const { folders: confirmed } = await page.evaluate(generation => window.flow.repos.folders({ generation }), generation);
+    assert.deepEqual(confirmed.map(folder => folder.id), [closed.id]);
+    await rm(code + '-away', { recursive: true });
+
     // A folder that is a repository itself has the same actions, also when it is gone after a restart.
     const single = join(base, 'single');
     await repository(single, { 'main.go': 'package main\n' });
@@ -172,6 +198,7 @@ test('a folder of repositories shows as a tree with what each repository holds, 
     await shown.getByText('Папка не найдена').waitFor();
     await shown.getByRole('button', { name: 'Убрать из списка' }).click();
     await item('single').waitFor({ state: 'detached' });
+    // The confirmed folder was known after the restart too: it is missing now only because it was moved away.
     // One that was already gone when the screen opened comes back with its tree open.
     await item('code').click();
     await shown.getByText('Папка не найдена').waitFor();

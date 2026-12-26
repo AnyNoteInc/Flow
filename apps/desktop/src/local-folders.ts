@@ -1,12 +1,12 @@
 import { mkdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join, parse, sep } from 'node:path';
+import { basename, dirname, join, parse, sep } from 'node:path';
 import type { BrowserWindow, Dialog } from 'electron';
 import type { Storage } from '@flow/db';
 import { folderIdentity, localRepository, walkFolder, type FolderWalk } from '@flow/engine';
 import {
-  localFolderAdded, localFolders, localRepository as localRepositorySchema,
-  type FolderRefusal, type LocalFolder, type LocalFolderAdded, type LocalFolders, type LocalRepository,
+  localFolderAdded, localFolderConfirmed, localFolders, localRepository as localRepositorySchema,
+  type FolderRefusal, type LocalFolder, type LocalFolderAdded, type LocalFolderConfirmed, type LocalFolders, type LocalRepository,
 } from '@flow/shared';
 
 // S7-10: the person's folders of repositories. The core opens the system window, keeps the real path it gives and
@@ -133,6 +133,42 @@ export function localFolderHandlers(options: Options) {
     if ('refused' in result) return answer(result.refused);
     return localFolderAdded.parse({ ...await list(), added: result.id });
   }
+  /**
+   * The person points at a missing folder again: a disk connected anew has another device number, a restored folder
+   * another inode. Only the same path is taken, and only from the system window: what stands there now may be another
+   * folder, so Flow never takes it by itself. `sealed` gets the repositories whose perimeter is on again.
+   */
+  async function confirm(input: Session & { folder: string }, sealed: (repositories: string[]) => void): Promise<LocalFolderConfirmed> {
+    session(input);
+    const row = db.folders.get(input.folder);
+    if (!row) throw new Error('Unknown folder');
+    const window = options.window();
+    if (!window) throw new Error('No window');
+    const chosen = await options.dialog().showOpenDialog(window, {
+      title: 'Указать папку заново', buttonLabel: 'Указать', defaultPath: dirname(row.path), properties: ['openDirectory', 'dontAddToRecent'],
+    });
+    session(input);
+    const picked = chosen.canceled ? undefined : chosen.filePaths[0];
+    if (!picked) return localFolderConfirmed.parse(await list());
+    const answer = async (refused: FolderRefusal) => localFolderConfirmed.parse({ ...await list(), refused });
+    const path = await realpath(picked).catch(() => undefined);
+    if (!path) return answer('unreadable');
+    if (path !== row.path) return answer('different');
+    const refused = refusedFolder(path, await flowHome(), await personal());
+    if (refused) return answer(refused);
+    const identity = await folderIdentity(path);
+    if (!identity) return answer('unreadable');
+    session(input);
+    // The very folder the person picked first is back: nothing to confirm, its settings stay.
+    const changed = identity.digest !== row.identity;
+    if (changed) {
+      const repositories = db.folders.confirm(row, identity.digest);
+      if (!repositories) throw new Error('Folder changed');
+      sealed(repositories);
+    }
+    walks.delete(row.id);
+    return localFolderConfirmed.parse({ ...await list(), ...changed && { confirmed: true } });
+  }
   /** S7-11: the repository a node of a tree names, while its folder is still the one the person picked. */
   async function locate(input: Session & { folder: string; node: string }) {
     session(input);
@@ -141,7 +177,7 @@ export function localFolderHandlers(options: Options) {
     const node = walk?.nodes.find(item => item.id === input.node);
     if (!walk || place === undefined || node?.kind !== 'repository') return undefined;
     const path = place ? join(row.path, place) : row.path;
-    return { folder: row.id, root: row.path, place, name: node.name, shown: shown(path), flow: await flowHome(), user: await personal() };
+    return { folder: row.id, identity: row.identity, root: row.path, place, name: node.name, shown: shown(path), flow: await flowHome(), user: await personal() };
   }
   async function repository(input: Session & { folder: string; node: string }): Promise<LocalRepository> {
     session(input);
@@ -176,7 +212,7 @@ export function localFolderHandlers(options: Options) {
       },
       'repos.local': repository,
     },
-    locate, inspection, session,
+    locate, inspection, session, confirm,
     /** The repository at a place of a folder, from Flow's own record of it: when the folder is still the one picked. */
     async at(folder: string, place: string) {
       const { row, walk } = await current(folder).catch(() => ({ row: undefined, walk: undefined }));

@@ -51,7 +51,8 @@ export const localBranches = z.strictObject({
   /** The person's git name and e-mail, to sign commits with; null when git has none. */
   author: localAuthor.nullable(),
 });
-export const branchRefusal = z.enum(['exists', 'base', 'limit', 'git', 'nothing', 'remote', 'pending', 'missing']);
+/** other: the repository at this place shares no history with the one Flow's branches came from. */
+export const branchRefusal = z.enum(['exists', 'base', 'limit', 'git', 'nothing', 'remote', 'pending', 'missing', 'other']);
 export const localBranchesResult = localBranches.extend({
   created: localBranchId.optional(), committed: localCommitId.optional(), refused: branchRefusal.optional(),
 });

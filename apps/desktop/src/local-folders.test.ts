@@ -7,7 +7,7 @@ import { openStorage, type Storage } from '@flow/db';
 import { refusedFolder, localFolderHandlers } from './local-folders';
 import { companyFacts, processScope } from './repositories';
 
-let base: string, home: string, db: Storage, picked: string[] | undefined;
+let base: string, home: string, db: Storage, picked: string[] | undefined, asked: { defaultPath?: string }[], signedIn: boolean;
 const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t.invalid',
   GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t.invalid' };
 function repository(path: string) {
@@ -23,14 +23,21 @@ beforeEach(async () => {
   for (const folder of ['state', 'backups']) mkdirSync(join(home, folder), { recursive: true });
   db = await openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
   picked = undefined;
+  asked = [];
+  signedIn = true;
 });
 afterEach(() => { db.close(); rmSync(base, { recursive: true, force: true }); });
-function handlers() {
+const handlers = () => core().handlers;
+function core(meanwhile = () => {}) {
   const window = {} as never;
   return localFolderHandlers({
-    db, home, owner: generation => generation === 4 ? 'owner' : undefined, window: () => window, user: base,
-    dialog: () => ({ showOpenDialog: async () => picked ? { canceled: false, filePaths: picked } : { canceled: true, filePaths: [] } }) as never,
-  }).handlers;
+    db, home, owner: generation => signedIn && generation === 4 ? 'owner' : undefined, window: () => window, user: base,
+    dialog: () => ({ showOpenDialog: async (_window: unknown, options: { defaultPath?: string }) => {
+      asked.push(options);
+      meanwhile();
+      return picked ? { canceled: false, filePaths: picked } : { canceled: true, filePaths: [] };
+    } }) as never,
+  });
 }
 
 it('adds a folder only from the system window and shows its repositories as a tree', async () => {
@@ -109,4 +116,82 @@ it('refuses the home folder\'s Library and hidden folders, does not walk Library
   // Walks asked for at once share the one that runs.
   const scans = await Promise.all(Array.from({ length: 5 }, () => h['repos.scanFolder']({ generation: 4, folder: folder.id })));
   expect(new Set(scans.map(scan => JSON.stringify(scan))).size).toBe(1);
+});
+
+it('takes a folder back only when the person picks the same path again, and knows it after a restart', async () => {
+  const code = join(base, 'code');
+  repository(join(code, 'api'));
+  picked = [code];
+  let c = core();
+  const id = (await c.handlers['repos.addFolder']({ generation: 4 })).added!;
+  const row = db.folders.get(id)!;
+  // Another folder at the same path: the identity is another one, as after the disk was connected anew.
+  renameSync(code, join(base, 'moved'));
+  repository(join(code, 'web'));
+  symlinkSync(join(base, 'moved'), join(base, 'link'));
+  const state = async () => (await c.handlers['repos.scanFolder']({ generation: 4, folder: id })).folders[0]!.state;
+  expect(await state()).toBe('missing');
+  const sealed: string[][] = [];
+  const confirm = (generation = 4) => c.confirm({ generation, folder: id }, repositories => sealed.push(repositories));
+
+  await expect(confirm(1)).rejects.toThrow();
+  await expect(c.confirm({ generation: 4, folder: '11111111-1111-4111-8111-111111111111' }, () => {})).rejects.toThrow();
+  expect(asked).toHaveLength(1);
+  // Cancelled, another path, a link to the old folder, nothing there, signed out while the window was open: no change.
+  picked = undefined;
+  expect(await confirm()).toMatchObject({ folders: [{ id, state: 'missing' }] });
+  for (const [path, refused] of [[join(base, 'moved'), 'different'], [join(base, 'link'), 'different'], [join(base, 'gone'), 'unreadable']] as const) {
+    picked = [path];
+    const answer = await confirm();
+    expect(answer).toMatchObject({ refused, folders: [{ id, state: 'missing' }] });
+    expect(answer.confirmed).toBeUndefined();
+    expect(JSON.stringify(answer)).not.toContain(base);
+  }
+  picked = [code];
+  const known = c;
+  c = core(() => { signedIn = false; });
+  await expect(confirm()).rejects.toThrow();
+  signedIn = true;
+  c = known;
+  expect(db.folders.get(id)).toEqual(row);
+  expect(sealed).toEqual([]);
+  expect(await state()).toBe('missing');
+
+  const answer = await confirm();
+  expect(answer).toMatchObject({ confirmed: true, folders: [{ id, state: 'ready', repositories: 1 }] });
+  expect(answer.folders[0]!.nodes.map(node => node.name)).toEqual(['code', 'web']);
+  expect(asked.at(-1)!.defaultPath).toBe(base);
+  expect(db.folders.get(id)).toMatchObject({ id, path: code });
+  expect(sealed).toEqual([[]]);
+  db.close();
+  db = await openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
+  c = core();
+  expect((await c.handlers['repos.folders']({ generation: 4 })).folders).toMatchObject([{ id, state: 'ready', repositories: 1 }]);
+  // Put in its place once more, it is closed again; the first folder back at the path needs no new consent to its settings.
+  renameSync(code, join(base, 'web-away'));
+  repository(join(code, 'third'));
+  expect(await state()).toBe('missing');
+  rmSync(code, { recursive: true });
+  renameSync(join(base, 'web-away'), code);
+  const back = await confirm();
+  expect(back).toMatchObject({ folders: [{ id, state: 'ready' }] });
+  expect(back.confirmed).toBeUndefined();
+  expect(sealed).toHaveLength(1);
+});
+
+it('does not confirm a folder that would not be added now', async () => {
+  const code = join(base, 'code');
+  mkdirSync(code);
+  picked = [code];
+  const c = core();
+  const id = (await c.handlers['repos.addFolder']({ generation: 4 })).added!;
+  // Flow's folder was moved to where the person's one was.
+  const row = db.folders.get(id)!;
+  rmSync(code, { recursive: true });
+  mkdirSync(join(home, 'workspace'), { recursive: true });
+  const inner = localFolderHandlers({ db, home: code, owner: () => 'owner', window: () => ({}) as never, user: base,
+    dialog: () => ({ showOpenDialog: async () => ({ canceled: false, filePaths: [code] }) }) as never });
+  mkdirSync(code);
+  expect(await inner.confirm({ generation: 4, folder: id }, () => {})).toMatchObject({ refused: 'flow' });
+  expect(db.folders.get(id)).toEqual(row);
 });

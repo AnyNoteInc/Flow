@@ -42,6 +42,27 @@ it('keeps a repository with its perimeter on, its branches and the folder they h
   expect(db.branches.get(repository.id)).toBeUndefined();
 });
 
+it('confirms a folder in place: only its identity changes, and every perimeter in it is on again', () => {
+  const { folder, repository, branch } = setup();
+  const second = db.branches.ensure(folder, 'team/web');
+  const elsewhere = db.folders.add('/Users/someone/other', 'a'.repeat(64));
+  if (!('id' in elsewhere)) throw new Error('no folder');
+  const apart = db.branches.ensure(elsewhere.id, 'api');
+  for (const id of [repository.id, apart.id]) db.branches.setPerimeter(id, false);
+  const row = db.folders.get(folder)!;
+  // A row that is no longer what the person was asked about is left alone.
+  expect(db.folders.confirm({ ...row, identity: 'b'.repeat(64) }, 'c'.repeat(64))).toBeUndefined();
+  expect(db.folders.confirm({ ...row, path: '/Users/someone/moved' }, 'c'.repeat(64))).toBeUndefined();
+  expect(() => db.folders.confirm(row, 'short')).toThrow();
+  expect([db.folders.get(folder), db.branches.get(repository.id)?.perimeter]).toEqual([row, false]);
+
+  expect(db.folders.confirm(row, 'c'.repeat(64))!.sort()).toEqual([repository.id, second.id].sort());
+  expect(db.folders.get(folder)).toEqual({ ...row, identity: 'c'.repeat(64) });
+  expect(db.branches.get(repository.id)?.perimeter).toBe(true);
+  expect(db.branches.get(apart.id)?.perimeter).toBe(false);
+  expect(db.branches.branch(branch)).toMatchObject({ name: 'fix/refund', repository: repository.id });
+});
+
 it('spends a push card once, for its owner and its very content, and does not repeat an unfinished push', async () => {
   const { branch } = setup();
   const card = db.branches.createPush(owner, push(branch));

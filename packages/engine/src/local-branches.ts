@@ -47,6 +47,75 @@ async function plainFolder(path: string) {
   return !!info?.isDirectory() && await realpath(path).catch(() => '') === path;
 }
 
+/** The first commits of the branches, by first parents: a merged-in history of another project does not count. */
+const roots = async (git: Git, ...refs: string[]) =>
+  (await git(['rev-list', '--max-parents=0', '--first-parent', ...refs])).text.split('\n').filter(line => commit.test(line));
+/**
+ * S7-10: whether the person's repository is the one Flow's clone was made of: a common branch tip, or else a common
+ * first commit. The folder may have been confirmed anew, or the repository replaced in it, with another one at the same
+ * place: its branches must not take the place of the old ones, and the old code must not go to its remote. This tells
+ * apart repositories that were mixed up; one made on purpose to look like the other is not found out.
+ */
+async function sameHistory(person: Git, clone: Git, heads: Iterable<string>, known: ReadonlySet<string>) {
+  // A branch may name a commit the repository does not have: such a name proves nothing.
+  const common = [...heads].find(id => known.has(id));
+  if (common && (await person(['rev-parse', '-q', '--verify', common + '^{commit}'])).code === 0) return true;
+  const ours = new Set(await roots(clone, '--branches', '--remotes=local'));
+  return (await roots(person, '--branches')).some(id => ours.has(id));
+}
+const localTips = async (git: Git) =>
+  new Set((await git(['for-each-ref', '--format=%(objectname)', 'refs/remotes/local'])).text.split('\n').filter(line => commit.test(line)));
+
+/** The person's branches by name, each with its commit: only the names Flow can show. */
+async function branchHeads(person: Git) {
+  const lines = (await person(['for-each-ref', '--format=%(objectname) %(refname:lstrip=2)', 'refs/heads'], 1_048_576)).text.split('\n');
+  return new Map(lines.map(refLine).filter(([id, name]) => commit.test(id) && repositoryBranch.safeParse(name).success).map(([id, name]) => [name, id] as const));
+}
+const refLine = (line: string) => [line.slice(0, line.indexOf(' ')), line.slice(line.indexOf(' ') + 1)] as const;
+
+async function emptyClone(home: BranchHome, target: string, format: string) {
+  await mkdir(join(target, '.git'), { recursive: true, mode: 0o700 });
+  const git = await program();
+  if (!git) throw new Error('No git');
+  const init = gitFor(target, join(target, '.git'), home.quiet, { program: git });
+  await init(['init', '-q', '--object-format=' + format, '-b', 'flow-unused']);
+  // Links of the repository come out as plain files with the link in them: nothing in a working copy leads elsewhere.
+  // In the clone's own settings, so that every git that looks at a working copy (the changes, the terminal) agrees.
+  for (const [key, value] of [['core.symlinks', 'false'], ['core.autocrlf', 'false'], ['gc.auto', '0']]) await init(['config', key!, value!]);
+  await writeFile(join(target, '.git', 'info', 'attributes'), '* !working-tree-encoding !ident !diff !filter !merge\n', { mode: 0o600 });
+}
+
+/** The commits the clone lacks, in a bundle: it carries only what is new, and there is none when nothing is. */
+async function bringCommits(home: BranchHome, target: string, person: Git, heads: ReadonlyMap<string, string>, known: ReadonlySet<string>) {
+  if (![...heads.values()].some(id => !known.has(id))) return;
+  const bundle = syncBundle(target);
+  const write = (not: string[]) => person(['bundle', 'create', bundle, ...[...heads.keys()].map(name => 'refs/heads/' + name),
+    ...not.length ? ['--not', ...not] : []], 262_144);
+  // A commit the clone knows may be gone from the person's repository: then everything comes again.
+  // Only a refusal of git brings the full bundle; one that ran out of time would only run out again.
+  await write([...known]).catch((error: Error) => {
+    if (error.message === 'git timed out') throw error;
+    return write([]);
+  });
+  const fetch = await own(home, target, join(target, '.git'), { GIT_ALLOW_PROTOCOL: 'file' }, 300_000);
+  await fetch(['-c', 'protocol.file.allow=always', 'fetch', '-q', '--no-tags', '--no-write-fetch-head', '--no-recurse-submodules', bundle,
+    ...[...heads.keys()].map(name => `+refs/heads/${name}:refs/remotes/local/${name}`)]);
+  await rm(bundle, { force: true });
+}
+const syncBundle = (target: string) => join(target, '.git', 'flow-sync.bundle');
+
+/** Branches gone from the person's repository, or moved to a commit the clone had: the refs follow. */
+async function followHeads(git: Git, heads: ReadonlyMap<string, string>) {
+  const ours = new Map((await git(['for-each-ref', '--format=%(objectname) %(refname:lstrip=3)', 'refs/remotes/local'])).text.split('\n').filter(Boolean)
+    .map(refLine).map(([id, name]) => [name, id] as const));
+  for (const [name, id] of ours) {
+    const wanted = heads.get(name);
+    if (!wanted) await git(['update-ref', '-d', 'refs/remotes/local/' + name]);
+    else if (wanted !== id) await git(['update-ref', 'refs/remotes/local/' + name, wanted]);
+  }
+  for (const [name, id] of heads) if (!ours.has(name)) await git(['update-ref', 'refs/remotes/local/' + name, id]).catch(() => undefined);
+}
+
 /** The person's repository and Flow's clone of it, up to date with every branch of the person's one. */
 export async function syncClone(home: BranchHome, root: string, place: string, repository: string, local = false) {
   const clone = localClone(home, repository);
@@ -57,50 +126,13 @@ export async function syncClone(home: BranchHome, root: string, place: string, r
   const person = await personRepository(root, place, home.quiet, home.flow, [join(target, '.git')]);
   if (!person.ok) return { ok: false as const, reason: person.reason };
   try {
-    if (fresh) {
-      await mkdir(join(target, '.git'), { recursive: true, mode: 0o700 });
-      const git = await program();
-      if (!git) return { ok: false as const, reason: 'git' as const };
-      await gitFor(target, join(target, '.git'), home.quiet, { program: git })(['init', '-q', '--object-format=' + person.settings.format, '-b', 'flow-unused']);
-      // Links of the repository come out as plain files with the link in them: nothing in a working copy leads elsewhere.
-      // In the clone's own settings, so that every git that looks at a working copy (the changes, the terminal) agrees.
-      const init = gitFor(target, join(target, '.git'), home.quiet, { program: git });
-      for (const [key, value] of [['core.symlinks', 'false'], ['core.autocrlf', 'false'], ['gc.auto', '0']]) await init(['config', key!, value!]);
-      await writeFile(join(target, '.git', 'info', 'attributes'), '* !working-tree-encoding !ident !diff !filter !merge\n', { mode: 0o600 });
-    }
+    if (fresh) await emptyClone(home, target, person.settings.format);
     const git = await own(home, target, join(target, '.git'));
-    // What the clone has already: the bundle carries only what is new.
-    const heads = new Map((await person.git(['for-each-ref', '--format=%(objectname) %(refname:lstrip=2)', 'refs/heads'], 1_048_576)).text.split('\n')
-      .flatMap(line => { const [id, name] = [line.slice(0, line.indexOf(' ')), line.slice(line.indexOf(' ') + 1)];
-        return commit.test(id) && repositoryBranch.safeParse(name).success ? [[name, id] as const] : []; }));
-    // What the clone has already: the bundle carries only what is new, and nothing when nothing is.
-    const known = new Set((await git(['for-each-ref', '--format=%(objectname)', 'refs/remotes/local'])).text.split('\n').filter(line => commit.test(line)));
-    const bundle = join(target, '.git', 'flow-sync.bundle');
-    const write = (not: string[]) => person.slow(['bundle', 'create', bundle, ...[...heads.keys()].map(name => 'refs/heads/' + name),
-      ...not.length ? ['--not', ...not] : []], 262_144);
-    let written = false;
-    if (heads.size && [...heads.values()].some(id => !known.has(id))) {
-      // A commit the clone knows may be gone from the person's repository: then everything comes again.
-      // Only a refusal of git brings the full bundle; one that ran out of time would only run out again.
-      written = await write([...known]).then(() => true, (error: Error) => {
-        if (error.message === 'git timed out') throw error;
-        return write([]).then(() => true);
-      });
-    }
-    if (written) {
-      await (await own(home, target, join(target, '.git'), { GIT_ALLOW_PROTOCOL: 'file' }, 300_000))(['-c', 'protocol.file.allow=always', 'fetch', '-q', '--no-tags',
-        '--no-write-fetch-head', '--no-recurse-submodules', bundle, ...[...heads.keys()].map(name => `+refs/heads/${name}:refs/remotes/local/${name}`)]);
-    }
-    await rm(bundle, { force: true });
-    // Branches gone from the person's repository, or moved to a commit the clone had: the refs follow.
-    const ours = (await git(['for-each-ref', '--format=%(objectname) %(refname:lstrip=3)', 'refs/remotes/local'])).text.split('\n').filter(Boolean);
-    for (const line of ours) {
-      const [id, name] = [line.slice(0, line.indexOf(' ')), line.slice(line.indexOf(' ') + 1)];
-      const wanted = heads.get(name);
-      if (!wanted) await git(['update-ref', '-d', 'refs/remotes/local/' + name]);
-      else if (wanted !== id) await git(['update-ref', 'refs/remotes/local/' + name, wanted]);
-    }
-    for (const [name, id] of heads) if (!ours.some(line => line.endsWith(' ' + name))) await git(['update-ref', 'refs/remotes/local/' + name, id]).catch(() => undefined);
+    const heads = await branchHeads(person.git);
+    const known = await localTips(git);
+    if (!fresh && !await sameHistory(person.slow, git, heads.values(), known)) return { ok: false as const, reason: 'other' as const };
+    await bringCommits(home, target, person.slow, heads, known);
+    await followHeads(git, heads);
     if (fresh) await rename(target, clone);
     return { ok: true as const, clone, bases: [...heads.keys()].sort().slice(0, 500), remote: pushTarget(person.settings.values, local),
       author: authorOf(person.settings.values) };
@@ -108,18 +140,28 @@ export async function syncClone(home: BranchHome, root: string, place: string, r
     if (fresh) await rm(target, { recursive: true, force: true });
     return { ok: false as const, reason: 'git' as const };
   } finally {
-    if (!fresh) await rm(join(target, '.git', 'flow-sync.bundle'), { force: true });
+    if (!fresh) await rm(syncBundle(target), { force: true });
   }
 }
 
-/** What the person's repository offers without a clone: its branches, where a push goes and whose name a commit takes. */
-export async function personBranches(home: BranchHome, root: string, place: string, local = false) {
+/**
+ * What the person's repository offers without a clone: its branches, where a push goes and whose name a commit takes.
+ * `repository`: also whether it is still the one Flow's clone was made of.
+ */
+export async function personBranches(home: BranchHome, root: string, place: string, local = false, repository?: string) {
   const person = await personRepository(root, place, home.quiet, home.flow);
   if (!person.ok) return { ok: false as const, reason: person.reason };
   try {
     const bases = (await person.git(['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads'], 1_048_576)).text.split('\n')
       .filter(name => repositoryBranch.safeParse(name).success).sort().slice(0, 500);
-    return { ok: true as const, bases, remote: pushTarget(person.settings.values, local), author: authorOf(person.settings.values) };
+    let same = true;
+    if (repository !== undefined) {
+      const clone = localClone(home, repository);
+      const heads = (await person.git(['for-each-ref', '--format=%(objectname)', 'refs/heads'], 1_048_576)).text.split('\n').filter(line => commit.test(line));
+      const git = await own(home, clone, join(clone, '.git'));
+      same = await sameHistory(person.slow, git, heads, await localTips(git));
+    }
+    return { ok: true as const, same, bases, remote: pushTarget(person.settings.values, local), author: authorOf(person.settings.values) };
   } catch { return { ok: false as const, reason: 'git' as const }; }
 }
 

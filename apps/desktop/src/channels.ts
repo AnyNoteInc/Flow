@@ -199,7 +199,7 @@ export const requestChannels = [
   'repos.list',
   'repos.add',
   'repos.update',
-  'repos.folders', 'repos.addFolder', 'repos.scanFolder', 'repos.removeFolder', 'repos.local',
+  'repos.folders', 'repos.addFolder', 'repos.confirmFolder', 'repos.scanFolder', 'repos.removeFolder', 'repos.local',
   'repos.branches', 'repos.perimeter', 'repos.createBranch', 'repos.removeBranch', 'repos.tree', 'repos.read', 'repos.write', 'repos.commit', 'repos.push',
   'inbox.pushes', 'inbox.decidePush',
   'repos.ask',

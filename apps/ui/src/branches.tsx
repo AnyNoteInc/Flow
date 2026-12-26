@@ -23,6 +23,7 @@ const refusals: Record<BranchRefusal, string> = {
   remote: 'У репозитория нет удалённого адреса, куда «Поток» может отправить ветку.',
   pending: 'Запрос на отправку этой ветки уже ждёт решения во «Входящих».',
   missing: 'Рабочей копии ветки нет на месте.',
+  other: 'На этом месте теперь другой репозиторий. Ветки «Потока» остались от прежнего: верните его, чтобы отправить их, или удалите ветки, чтобы работать с новым. Флаг «Код не покидает периметр» включён.',
 }
 
 /** The branches of the repository, read from the core; every change returns the new list. */
@@ -163,12 +164,16 @@ function BranchRow({ branch, place, data, busy, open, toggle, act, say }: {
 
 export function OptionsTab({ branches, where }: { branches: Branches; where: string }) {
   const { data, busy, act, ref } = branches
+  const [notice, setNotice] = useState<string>()
+  const change = (perimeter: boolean) => act(() => api().repos.perimeter({ ...ref, perimeter }))
+    .then(value => setNotice(!value ? 'Не получилось. Попробуйте ещё раз.' : value.refused && refusals[value.refused]))
   return <div className="repos-facts">
     <label className="branch-perimeter">
       <input type="checkbox" checked={data?.perimeter ?? true} disabled={!data || busy}
-        onChange={event => void act(() => api().repos.perimeter({ ...ref, perimeter: event.target.checked }))} />
+        onChange={event => void change(event.target.checked)} />
       <span>Код не покидает периметр</span>
     </label>
+    {notice && <output>{notice}</output>}
     <p>{data?.perimeter ?? true
       ? 'Код этого репозитория не передаётся в Codex: «Поток» показывает сведения о нём, а в ветках вы работаете сами.'
       : 'В сессии чата в ветке Codex читает и меняет файлы её рабочей копии и запускает команды без сети. Коммит и отправка остаются за вами.'}</p>

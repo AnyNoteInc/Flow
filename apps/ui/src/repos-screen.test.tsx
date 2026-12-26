@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import type { LocalFolder } from '@flow/shared'
-import { chosen, rows } from './repos-screen'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { chosen, confirmedNotice, MissingFolder, rows } from './repos-screen'
 
 const id = (n: number) => String(n).padStart(32, '0')
 const folder: LocalFolder = {
@@ -38,4 +39,17 @@ it('keeps a folder chosen when it or its chosen node goes missing, so that it ca
   expect(rows([missing], new Set()).map(row => row.id)).toEqual([folder.id + ':root'])
   expect(chosen([folder], { kind: 'node', folder: folder.id, node: '' }).row).toBe(key(1))
   expect(chosen([], pick(3))).toEqual({ row: 'registry' })
+})
+
+it('offers to point at a missing folder again and says what stays and what is closed anew', () => {
+  const care = { busy: false, scan: async () => {}, confirm: () => {}, remove: () => {}, held: false, release: () => {}, removeAll: () => {} }
+  const missing: LocalFolder = { ...folder, state: 'missing', nodes: [] }
+  const html = renderToStaticMarkup(<MissingFolder folder={missing} care={care} />)
+  expect(html).toContain('Указать папку заново')
+  expect(html).toContain('неотправленные коммиты сохранятся')
+  expect(html).toContain('Код не покидает периметр')
+  expect(html).not.toContain('добавьте снова')
+  expect(renderToStaticMarkup(<MissingFolder folder={missing} care={{ ...care, busy: true }} />).match(/disabled=""/g)).toHaveLength(3)
+  expect(confirmedNotice(folder)).toMatch(/^Папка снова узнана.*«Код не покидает периметр» включён/)
+  expect(confirmedNotice(missing)).toMatch(/пока не отвечает.*«Код не покидает периметр» включён/)
 })
