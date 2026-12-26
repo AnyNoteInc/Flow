@@ -27,3 +27,5 @@ export * from './company-repo.js';
 export * from './changes.js';
 export * from './local-repos.js';
 export * from './local-branches.js';
+export * from './local-history.js';
+export * from './command-hints.js';
