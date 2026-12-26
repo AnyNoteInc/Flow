@@ -1,36 +1,10 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { stateRecord } from '@flow/integrations';
 import type { Redactor } from '@flow/logging';
 import { digest } from '@flow/shared';
+import { trainingStorage } from './test-vault';
 
-type Boundary = Pick<Electron.SafeStorage,'isAsyncEncryptionAvailable' | 'encryptStringAsync' | 'decryptStringAsync'>;
-
-// Public deterministic fixture material allows the same disposable home to
-// reopen offline. This test double must never wrap a real TDLib account.
-export function trainingStorage(home: string): Boundary {
-  const derive = () => createHash('sha256').update('Flow disposable recording v1\n' + home).digest();
-  return {
-    async isAsyncEncryptionAvailable() { return true; },
-    async encryptStringAsync(plaintext) {
-      const key = derive(), nonce = randomBytes(12);
-      try {
-        const cipher = createCipheriv('aes-256-gcm',key,nonce);
-        const body = Buffer.concat([cipher.update(plaintext,'utf8'),cipher.final()]);
-        return Buffer.concat([nonce,cipher.getAuthTag(),body]);
-      } finally { key.fill(0); }
-    },
-    async decryptStringAsync(blob) {
-      const key = derive();
-      try {
-        const decipher = createDecipheriv('aes-256-gcm',key,blob.subarray(0,12));
-        decipher.setAuthTag(blob.subarray(12,28));
-        const value = Buffer.concat([decipher.update(blob.subarray(28)),decipher.final()]);
-        try { return { result: value.toString('utf8'), shouldReEncrypt: false }; }
-        finally { value.fill(0); }
-      } finally { key.fill(0); }
-    },
-  };
-}
+type Boundary = ReturnType<typeof trainingStorage>;
 
 export function telegramRecording(home: string, redactor: Redactor, storage: Boundary = trainingStorage(home),
   generate = () => randomBytes(32).toString('hex')) {

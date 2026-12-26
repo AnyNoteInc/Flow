@@ -4,8 +4,8 @@ import {
   commHistory,commReceipt,commChannel,digest,runId, type CommAccess,type CommHistoryEntry,type ExecutionMode,
 } from '@flow/shared';
 
+import { activityKey } from './activity-facts.js';
 const hash=(value:string)=>createHash('sha256').update(value).digest('hex');
-export const activityKey=(mode:ExecutionMode,id:string,kind:string,at:number)=>hash([mode,id,kind,at].join(':'));
 export function audience(mode:ExecutionMode,owner:string,channel:string,connection:string,revision?:number) {
   return hash(JSON.stringify(['activity',mode,owner,channel,connection,revision]));
 }

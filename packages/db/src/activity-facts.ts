@@ -1,5 +1,6 @@
-import { activityKey, audience,records } from './comm-history.js';
+import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { audience,records } from './comm-history.js';
 import { commChannel,activityFact, type ActionKind, type ActivityFact, type ExecutionMode } from '@flow/shared';
 
 type Data = Omit<ActivityFact, 'key' | 'mode' | 'duration'> & { duration?: number };
@@ -9,6 +10,9 @@ type Run = Required<Scope> & { created: number; finished: number | null; status:
 type Approval = { id: string; itemId: string; kind: string; type: string; at: number; created: number;
   run: string | null; workflow: string | null; version: number };
 type Audit = { id: number; ts: number; action: string; target: string; fields: string };
+/** The primary key of a stored activity row. */
+export const activityKey = (mode: ExecutionMode, id: string, kind: string, at: number) =>
+  createHash('sha256').update([mode, id, kind, at].join(':')).digest('hex');
 export type Progress = { approvals: number; audit: number; zone: string };
 
 function outcome(value: string): value is 'completed' | 'failed' | 'interrupted' | 'cancelled' {

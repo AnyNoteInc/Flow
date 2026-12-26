@@ -7,7 +7,8 @@ import { createRedactor } from '@flow/logging';
 import { openStorage } from '@flow/db';
 import { commService } from './comm-service';
 import { telegramPage,telegram } from '@flow/integrations';
-import { telegramRecording, trainingStorage } from './telegram-session';
+import { telegramRecording } from './telegram-session';
+import { trainingStorage } from './test-vault';
 
 let home: string;
 const user = 'a'.repeat(64);
