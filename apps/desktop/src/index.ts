@@ -42,6 +42,7 @@ import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { testEncryption, testVault } from './test-vault';
 import { localFolderHandlers } from './local-folders';
 import { localBranchHandlers } from './local-branches';
+import { localHistoryHandlers } from './local-history';
 import { authorizedBrowserStep } from './agent-scope';
 import { companyConnections } from './company-connections';
 import { authorizeCompanyDelivery } from './company-delivery';
@@ -510,7 +511,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     // S7-11: Flow's branches of those repositories, in its own clone; a push waits in «Входящие».
     db.branches.recover();
     const branches = localBranchHandlers({ db, home, folders, owner: generation => agent?.owner(generation), local: replay,
-      changed: () => publish('inbox.pushes', null), sensitive: text => redactor.containsSecret(text),
+      changed: () => publish('inbox.pushes', null), leaving: async branch => { await agent?.leaveBranch(branch); }, sensitive: text => redactor.containsSecret(text),
       // The code of the repository no longer goes to Codex: a turn of a session in one of its branches stops now.
       sealed: repository => void Promise.resolve().then(async () => {
         const state = await agent?.handlers['chat.state']!('main');
@@ -543,6 +544,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         },
         branch: id => branches.chat(id),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) },
+      branchPlace: branches.place,
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint, programs, application: db.access.application,
       removed: conversation => browserAgent?.forget(conversation),
       audit: action => db.trackProcessMemory(action, 'codex-runs') });
@@ -777,7 +779,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
     });
     updates.start();
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...branches.handlers, ...telegram.handlers, ...browser.handlers, ...browserAgent.handlers, ...programs.handlers,
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...connections.handlers, ...folders.handlers, ...branches.handlers, ...localHistoryHandlers(folders), ...telegram.handlers, ...browser.handlers, ...browserAgent.handlers, ...programs.handlers,
       ...(!replay && { 'mcp.imports': importedServers(home, agent.owner, redactor.containsSecret) }),
       'company.connections.check': (name: string) => checks.check(name, () => {
         const connection = db.companyConnections.get(name)?.connection;
