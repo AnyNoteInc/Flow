@@ -258,6 +258,21 @@ it('records exactly the reviewed version and preserves an immutable, content-fre
   expect(() => inbox.latest(card.runId)).toThrow('Approval mismatch');
 });
 
+it('gives a person their own cards however many belong to others', async () => {
+  const { inbox, card } = await approval();
+  const [owner, other] = ['a'.repeat(64), 'b'.repeat(64)];
+  readDb('state/runtime.db', db => {
+    db.prepare('UPDATE inbox_items SET review_owner=?,status=? WHERE id=?').run(owner, 'approved', card.id);
+    const copy = db.prepare(`INSERT INTO inbox_items (id,run_id,title,status,created_at,content,review_owner)
+      SELECT ?,run_id,title,status,created_at,content,? FROM inbox_items WHERE id=?`);
+    for (let index = 0; index < 120; index++) copy.run(crypto.randomUUID(), other, card.id);
+  });
+  expect(inbox.list().map(item => item.id)).not.toContain(card.id);
+  expect(inbox.list(undefined, { owner }).map(item => item.id)).toEqual([card.id]);
+  expect(inbox.list(undefined, { owner: other })).toHaveLength(100);
+  expect(inbox.list(undefined, {})).toEqual([]);
+});
+
 it('invalidates open cards on interruption and rejects answers outside their run', async () => {
   const { runs, run, inbox, card } = await approval();
   runs.finish(run.id, 'interrupted');
@@ -491,6 +506,9 @@ it('finds, pins, archives and deletes chat sessions together with their Codex th
   chats.store(owner, first, { kind: 'personal' }, [{ role: 'assistant', text: 'В модуле Квоты' }]);
   expect(chats.list(owner, { query: 'квоты' }).map(row => row.title)).toEqual(['Где считается лимит']);
   expect(chats.list(other, { query: 'квоты' })).toEqual([]);
+  // Case and «ё» do not matter, and no mark of SQLite's patterns means anything.
+  expect(chats.list(owner, { query: 'КВОТЫ' })).toHaveLength(1);
+  expect(chats.list(owner, { query: '%' })).toEqual([]);
   expect(chats.update(owner, second, { title: 'Возвраты', pinned: true })).toMatchObject({ title: 'Возвраты', pinned: true, archived: false });
   expect(() => chats.update(other, second, { pinned: false })).toThrow();
   chats.store(owner, first, { kind: 'personal' }, [{ role: 'user', text: 'Ещё вопрос' }]);

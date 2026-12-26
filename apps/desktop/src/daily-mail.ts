@@ -95,10 +95,11 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
     if (!activation || !session) throw new Error('Mail publication required');
     const { id, model, okno } = activation;
     let done = false;
+    const barred = () => !okno && db.computer.policy('com.apple.mail') === 'deny';
     function authorized() {
       try {
         const active = grant(run);
-        return account.sessionId() === session && active?.id === id && active.model === model;
+        return account.sessionId() === session && active?.id === id && active.model === model && !barred();
       } catch { return false; }
     }
     function check(signal: AbortSignal) {
@@ -110,6 +111,11 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
       if (!okno) {
         const state = await status();
         check(signal);
+        // S8-08: the person's rule for a program counts here too.
+        if (barred()) {
+          warn(run.id, 'Почта не открывалась: для неё выбрано правило «Никогда» в «Расширения → Codex».');
+          throw new Error('Mail closed');
+        }
         if (!canRead(state)) {
           warn(run.id, unavailable(state));
           throw new Error('Mail unavailable');

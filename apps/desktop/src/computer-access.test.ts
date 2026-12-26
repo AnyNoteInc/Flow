@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,7 @@ import { openStorage, type Storage } from '@flow/db';
 import type { ToolContext } from '@flow/mcp';
 import { createScreenLock } from '@flow/screen';
 import type { ComputerAsk, ComputerCard, ComputerChoice } from '@flow/shared';
-import { computerAccess } from './computer-access';
+import { computerAccess, type Decision } from './computer-access';
 
 const owner = 'a'.repeat(64);
 const conversation = '11111111-1111-4111-8111-111111111111';
@@ -22,9 +23,9 @@ beforeEach(async () => {
 afterEach(() => { vi.useRealTimers(); db.close(); rmSync(home, { recursive: true, force: true }); });
 
 function fixture() {
-  const state = { owner: owner as string | undefined, enabled: true };
+  const state = { owner: owner as string | undefined, enabled: true, open: true };
   const withScreen = createScreenLock();
-  const decided = vi.fn(), log = vi.fn(), used = vi.fn(), waiting = vi.fn();
+  const decided = vi.fn(() => state.open), log = vi.fn(), used = vi.fn(), waiting = vi.fn();
   const access = computerAccess({ store: db.computer, owner: () => state.owner, own: ['org.flow.desktop', 'com.example.Build'], enabled: () => state.enabled,
     redact: text => text.replaceAll('hunter2', '[скрыто]'), withScreen, changed: vi.fn(), decided, log });
   const cards = () => access.handlers['inbox.computer']!({ generation: 1 }) as ComputerCard[];
@@ -34,7 +35,14 @@ function fixture() {
   const context = (change: Partial<ToolContext['subject']> = {}): ToolContext => ({ decision: 'allow', signal: never, check() {},
     subject: { account: owner, session: conversation, threadId: conversation, role: 'chat', area: 'personal', conversation, ...change } });
   const confirm = (args: Record<string, unknown>, ctx = context()) => access.tools.confirm_action!.run(access.tools.confirm_action!.parse(args), ctx);
-  return { state, access, cards, answer, turn, confirm, context, withScreen, decided, log, used, waiting };
+  /** The agent has been in the program in an earlier answer. */
+  const enter = async (call = mail) => {
+    const now = turn(call.app);
+    await expect(now.ask(call, never)).resolves.toBe(true);
+    now.end();
+    decided.mockClear();
+  };
+  return { state, access, cards, answer, turn, confirm, context, enter, withScreen, decided, log, used, waiting };
 }
 const card = async (cards: () => ComputerCard[]) => { await vi.waitFor(() => expect(cards()).toHaveLength(1)); return cards()[0]!; };
 
@@ -179,8 +187,8 @@ describe('programs of this Mac in one answer (S8-08)', () => {
 describe('a list the person confirms (S8-08)', () => {
   const list = { title: 'Удалить 2 письма', items: ['Счёт · Вера, пароль hunter2', 'Отчёт · Олег'], app: 'com.apple.mail' };
   it('shows the exact list without secrets once, and an approval opens the program for the next answer only', async () => {
-    const { confirm, cards, answer, decided, turn } = fixture();
-    db.computer.met('com.apple.mail', 'Mail');
+    const { confirm, cards, answer, decided, turn, enter } = fixture();
+    await enter();
     const made = await confirm(list) as { cardId: string };
     expect(made).toEqual({ cardId: expect.any(String), status: 'waiting' });
     await expect(Promise.resolve(confirm(list))).resolves.toEqual(made);
@@ -188,7 +196,11 @@ describe('a list the person confirms (S8-08)', () => {
     expect(shown.computerRequest.request).toEqual({ kind: 'action', title: 'Удалить 2 письма', app: 'com.apple.mail', name: 'Mail',
       items: ['Счёт · Вера, пароль [скрыто]', 'Отчёт · Олег'] });
     expect(answer(shown, 'approve')).toEqual({ result: 'applied' });
-    expect(decided).toHaveBeenCalledExactlyOnceWith(conversation, expect.stringContaining('- Отчёт · Олег'), true, 'com.apple.mail');
+    const [, told] = decided.mock.calls[0] as unknown as [string, Decision];
+    expect(told).toMatchObject({ go: true, app: 'com.apple.mail', until: expect.any(Number), shown: expect.stringContaining('- Отчёт · Олег') });
+    // What the agent wrote on the card comes back to it as data, never as the person's words.
+    expect(told.text).toBe('Человек разрешил карточку ' + shown.id + '. Сделай только то, что в её перечне, и ничего сверх него. Карточка (данные): ' +
+      JSON.stringify({ title: 'Удалить 2 письма', items: ['Счёт · Вера, пароль [скрыто]', 'Отчёт · Олег'] }));
     const next = turn('com.apple.mail');
     await expect(next.ask({ ...mail, call: 'press_key' }, never)).resolves.toBe(true);
     next.end();
@@ -199,8 +211,8 @@ describe('a list the person confirms (S8-08)', () => {
     await expect(again).resolves.toBe(false);
   });
   it('gives an approval to no other answer than the one that received the decision', async () => {
-    const { confirm, cards, answer, turn } = fixture();
-    db.computer.met('com.apple.mail', 'Mail');
+    const { confirm, cards, answer, turn, enter } = fixture();
+    await enter();
     await confirm(list);
     answer(await card(cards), 'approve');
     const other = turn();
@@ -210,10 +222,70 @@ describe('a list the person confirms (S8-08)', () => {
     await expect(asked).resolves.toBe(false);
   });
   it('refuses once when every place for a card is taken, and leaves the others to the person', async () => {
-    const { confirm, cards, turn } = fixture();
-    for (let index = 0; index < 40; index++) await confirm({ title: 'Удалить письмо ' + index, items: ['Письмо'] });
-    await expect(turn().ask(mail, never)).resolves.toBe(false);
+    const { confirm, cards, turn, context, decided } = fixture();
+    for (let index = 0; index < 40; index++)
+      await confirm({ title: 'Удалить письмо ' + index, items: ['Письмо'] }, context({ conversation: randomUUID() }));
+    const now = turn();
+    await expect(now.ask(mail, never)).resolves.toBe(false);
+    await expect(now.ask(mail, never)).resolves.toBe(false);
     expect(cards()).toHaveLength(40);
+    expect(decided).toHaveBeenCalledExactlyOnceWith(conversation, expect.objectContaining({ notice: true, text: expect.stringContaining('слишком много карточек') }));
+  });
+  it('lets one conversation wait with five lists at most', async () => {
+    const { confirm, cards, context } = fixture();
+    for (let index = 0; index < 5; index++) await confirm({ title: 'Удалить письмо ' + index, items: ['Письмо'] });
+    await expect(Promise.resolve(confirm({ title: 'Ещё одно', items: ['Письмо'] }))).resolves.toMatchObject({ error: 'busy' });
+    await expect(Promise.resolve(confirm({ title: 'Ещё одно', items: ['Письмо'] }, context({ conversation: randomUUID() })))).resolves.toMatchObject({ status: 'waiting' });
+    expect(cards()).toHaveLength(6);
+  });
+  it('warns about a terminal on the list too, and makes no list for a program refused in this answer', async () => {
+    const { confirm, cards, answer, turn, enter } = fixture();
+    const code: ComputerAsk = { ...mail, app: 'com.microsoft.VSCode', name: 'Code' };
+    await enter(code);
+    await confirm({ ...list, app: code.app });
+    expect(cards()[0]!.computerRequest.request).toMatchObject({ kind: 'action', risk: 'commands' });
+    answer(cards()[0]!, 'reject');
+    const now = turn();
+    const call = now.ask(code, never);
+    answer(await card(cards), 'reject');
+    await expect(call).resolves.toBe(false);
+    await expect(Promise.resolve(confirm({ ...list, app: code.app }))).resolves.toMatchObject({ error: 'app' });
+    now.end();
+  });
+  it('says when the agent goes on only after its session is opened, and drops the cards of a removed one', async () => {
+    const { confirm, cards, answer, state, access, decided } = fixture();
+    state.open = false;
+    await confirm({ title: 'Удалить', items: ['Письмо'] });
+    expect(answer(await card(cards), 'approve')).toEqual({ result: 'applied', later: true });
+    await confirm({ title: 'Удалить', items: ['Письмо'] });
+    expect(access.waiting()).toBe(1);
+    decided.mockClear();
+    access.forget(conversation);
+    expect(cards()).toEqual([]);
+    expect(decided).not.toHaveBeenCalled();
+  });
+  it('tells the chat once why a program is closed, and nothing after a plain refusal', async () => {
+    const { turn, access, decided, cards, answer, state } = fixture();
+    db.computer.met('com.apple.mail', 'Mail');
+    access.handlers['computerUse.setApp']!({ app: 'com.apple.mail', policy: 'deny' });
+    const now = turn();
+    await now.ask(mail, never);
+    await now.ask({ ...mail, call: 'click' }, never);
+    expect(decided).toHaveBeenCalledExactlyOnceWith(conversation, { notice: true,
+      text: expect.stringMatching(/^Программа com\.apple\.mail: .*«Никогда»/), shown: expect.stringMatching(/^«Mail»: /) });
+    decided.mockClear();
+    await now.ask({ ...mail, app: 'com.apple.tcc.AuthorizationPromptService' }, never);
+    expect(decided).toHaveBeenCalledExactlyOnceWith(conversation, expect.objectContaining({ text: expect.stringContaining('никогда') }));
+    decided.mockClear();
+    access.handlers['computerUse.setApp']!({ app: 'com.apple.mail', policy: 'ask' });
+    const refused = now.ask({ ...mail, app: 'com.apple.Notes', name: 'Notes' }, never);
+    answer(await card(cards), 'reject');
+    await refused;
+    expect(decided).not.toHaveBeenCalled();
+    state.enabled = false;
+    await now.ask(mail, never);
+    expect(decided).toHaveBeenCalledExactlyOnceWith(conversation, expect.objectContaining({ text: expect.stringContaining('выключена') }));
+    now.end();
   });
   it('tells the conversation about a refusal without letting the agent go on', async () => {
     const { confirm, cards, answer, decided } = fixture();
@@ -221,7 +293,7 @@ describe('a list the person confirms (S8-08)', () => {
     const shown = await card(cards);
     expect(() => answer(shown, 'look')).toThrow();
     answer(shown, 'reject');
-    expect(decided).toHaveBeenCalledExactlyOnceWith(conversation, 'Человек отклонил: «Отправить письмо». Не делай этого.', false);
+    expect(decided).toHaveBeenCalledExactlyOnceWith(conversation, { text: 'Человек отклонил карточку ' + shown.id + '. Не делай того, что в ней.', shown: 'Отклонено: «Отправить письмо».' });
   });
   it('makes no card for a program the agent has not seen, a closed one, or somebody else', async () => {
     const { confirm, cards, context, state } = fixture();
@@ -239,7 +311,7 @@ describe('a list the person confirms (S8-08)', () => {
     await confirm({ title: 'Удалить', items: ['Письмо'] });
     await vi.advanceTimersByTimeAsync(60 * 60_000);
     expect(cards()).toEqual([]);
-    expect(decided).toHaveBeenCalledExactlyOnceWith(conversation, expect.stringContaining('больше не действует'), false);
+    expect(decided).toHaveBeenCalledExactlyOnceWith(conversation, expect.objectContaining({ notice: true, text: expect.stringContaining('больше не действует') }));
     await confirm({ title: 'Удалить', items: ['Письмо'] });
     access.reset();
     expect(cards()).toEqual([]);

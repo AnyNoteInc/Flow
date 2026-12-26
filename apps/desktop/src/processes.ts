@@ -677,7 +677,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (account.owner() !== owner || account.sessionId() !== session) throw new Error('Account changed');
       return result;
     },
-    'inbox.list': filter => replay || live ? db.inbox.list(filter).filter(i => db.inbox.visible(i.id,account.owner())) : [],
+    'inbox.list': filter => replay || live ? db.inbox.list(filter, { owner: account.owner() }) : [],
     'inbox.decide': async raw => {
       if (shuttingDown || (replay ? !sentry : !fix)) throw new Error('Unavailable workflow');
       if ('patch' in raw && redactor.containsSecret(raw.patch)) throw new Error('Sensitive text');

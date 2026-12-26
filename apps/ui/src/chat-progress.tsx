@@ -12,7 +12,7 @@ const steps: Record<string, string> = {
 }
 const families: [string, string][] = [['memory_search', 'Ищет в памяти'], ['memory_', 'Готовит запись в память'], ['watch_', 'Работает с наблюдениями'],
   ['workflow_', 'Работает с процессами'], ['node_', 'Подбирает шаги процесса'], ['execution_', 'Смотрит прогоны процессов'],
-  ['logs_', 'Ищет в журналах'], ['metrics_', 'Смотрит метрики'], ['traces_', 'Смотрит трассировки']]
+  ['logs_', 'Ищет в журналах'], ['metrics_', 'Смотрит метрики'], ['trace', 'Смотрит трассировки']]
 /** What the agent does now, for the status line. The title of a step in a program is the agent's own words. */
 export function stepText({ server, tool, title }: ChatStep) {
   if (server === 'cua_repl') return title ?? 'Работает с программой на компьютере'

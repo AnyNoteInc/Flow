@@ -2726,6 +2726,10 @@
                     "applied",
                     "gone"
                   ]
+                },
+                "later": {
+                  "type": "boolean",
+                  "const": true
                 }
               },
               "required": [
@@ -14980,6 +14984,13 @@
                     },
                     "name": {
                       "$ref": "#/$defs/__schema10"
+                    },
+                    "risk": {
+                      "type": "string",
+                      "enum": [
+                        "commands",
+                        "accounts"
+                      ]
                     }
                   },
                   "required": [
@@ -18902,6 +18913,10 @@
           "maxLength": 256000
         },
         "decision": {
+          "type": "boolean",
+          "const": true
+        },
+        "notice": {
           "type": "boolean",
           "const": true
         },

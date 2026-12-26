@@ -85,6 +85,9 @@ export function Sessions({ state, blocked, start, hide, opened, readOnly, rename
   })
   const open = (id: string) => act(async () => {
     if (id === session) return
+    // One answer at a time: while it is being written, the other sessions open for reading.
+    // The core is asked: the answer may have ended since this list was drawn.
+    if (state.busy && (await api.state('main')).busy) return readOnly(await api.archive({ ...identity, id }))
     try { opened(await api.open({ ...identity, id })) }
     catch {
       // Its process or repository may be out of reach by now. The text can still be read.
@@ -128,7 +131,7 @@ export function Sessions({ state, blocked, start, hide, opened, readOnly, rename
             save={title => { setEditing(undefined); void change(item.id, { title }) }} /></li>
           : <li key={item.id} data-current={item.id === session || undefined}>
             <button type="button" className="session-open" aria-current={item.id === session || undefined}
-              disabled={busy || (blocked && item.id !== session)} onClick={() => void open(item.id)}>
+              disabled={busy || (blocked && !state.busy && item.id !== session)} onClick={() => void open(item.id)}>
               <span>{item.title}</span>
               <small>{item.id === session && state.busy ? 'Codex отвечает…' : routeLabel(item.route) + ' · ' + sessionTime(item)}</small>
             </button>
@@ -153,9 +156,16 @@ export function Sessions({ state, blocked, start, hide, opened, readOnly, rename
   </section>
 }
 
-export function PastSession({ past, generation, close }: { past: Conversation; generation: number; close: () => void }) {
+export function PastSession({ past, generation, close, running }: {
+  past: Conversation; generation: number; close: () => void
+  /** The session Codex answers in meanwhile. */ running?: { title: string; cards: number; stop: () => void }
+}) {
+  const [during] = useState(!!running)
   return <div className="chat-content past-session" aria-label="Прошлая сессия">
-    <div><Button onClick={close}>К чату</Button> {routeLabel(past.route)} · Только чтение: процесс или репозиторий сейчас недоступен.</div>
+    <div><Button onClick={close}>К чату</Button> {routeLabel(past.route)} · Только чтение{during ? '' : ': процесс или репозиторий сейчас недоступен.'}</div>
+    {running ? <p role="status">Codex отвечает в сессии «{running.title}»{running.cards > 0 && ' и ждёт вашего решения'}. Писать здесь можно, когда он закончит.
+      <Button variant="text" onClick={running.stop}>Остановить</Button></p> :
+      during && <p role="status">Codex закончил. Чтобы продолжить эту сессию, выберите её в списке ещё раз.</p>}
     <Transcript generation={generation} messages={past.messages} archive={past.id} />
   </div>
 }
