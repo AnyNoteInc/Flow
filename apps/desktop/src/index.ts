@@ -161,7 +161,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     status: () => {
       try {
         const update = updates?.available();
-        return { running: storage?.runs.overview().totals.running ?? 0, pending: (storage?.inbox.list({ status: 'pending' }).length ?? 0) + (programs?.waiting() ?? 0) + (browserAgent?.waiting() ?? 0), ...(update && { update }) };
+        return { running: storage?.runs.overview().totals.running ?? 0, pending: (storage?.inbox.list({ status: 'pending' }, { owner: agent?.owner() }).length ?? 0) + (programs?.waiting() ?? 0) + (browserAgent?.waiting() ?? 0), ...(update && { update }) };
       } catch { return { running: 0, pending: 0 }; }
     },
   });
