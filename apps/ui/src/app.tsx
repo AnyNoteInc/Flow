@@ -1,5 +1,5 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Button } from '@flow/design-system'
+import { Button, Notice } from '@flow/design-system'
 import type { BrowserRefusal, NoticeKind } from '@flow/shared'
 import { useAccount } from './account'
 import { refusals } from './browser-refusals'
@@ -35,10 +35,7 @@ class SectionBoundary extends Component<{ children: ReactNode }, { failed: boole
   static getDerivedStateFromError() { return { failed: true } }
   render() {
     if (!this.state.failed) return this.props.children
-    return <div className="section-error" role="alert">
-      <p>Не удалось открыть раздел.</p>
-      <Button variant="tonal" onClick={() => window.location.reload()}>Повторить</Button>
-    </div>
+    return <Notice kind="error" action={<Button variant="text" onClick={() => window.location.reload()}>Повторить</Button>}>Не удалось открыть раздел.</Notice>
   }
 }
 
@@ -47,26 +44,26 @@ function subscribe(listener: () => void) {
   return () => window.removeEventListener('hashchange', listener)
 }
 
-/** `refused` says why a link of a text did not open. */
-function Notice({ refused }: { refused?: { reason: BrowserRefusal } }) {
-  const [notice, show] = useState<string>()
+/** What is worth a word on any screen, for a few seconds. `refused` says why a link of a text did not open. */
+function Toast({ refused }: { refused?: { reason: BrowserRefusal } }) {
+  const [notice, show] = useState<{ kind: 'info' | 'warning'; text: string }>()
   const timer = useRef<number>(undefined)
-  const say = useCallback((text: string, time: number) => {
+  const say = useCallback((kind: 'info' | 'warning', text: string, time: number) => {
     clearTimeout(timer.current)
-    show(text)
+    show({ kind, text })
     timer.current = window.setTimeout(() => show(undefined), time)
   }, [])
   useEffect(() => {
-    const stop = window.flow?.on('settings.notice', (kind: NoticeKind) => say(notices[kind], 4000))
+    const stop = window.flow?.on('settings.notice', (kind: NoticeKind) => say('info', notices[kind], 4000))
     return () => { stop?.(); clearTimeout(timer.current) }
   }, [say])
-  useEffect(() => { if (refused) say(refusals[refused.reason], 8000) }, [refused, say])
+  useEffect(() => { if (refused) say('warning', refusals[refused.reason], 8000) }, [refused, say])
   const element = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const popover = element.current
     if (popover && !popover.matches(':popover-open')) popover.showPopover()
   }, [notice])
-  return notice && <div ref={element} className="app-notice" popover="manual" role="status">{notice}</div>
+  return notice && <div ref={element} className="app-notice" popover="manual"><Notice kind={notice.kind}>{notice.text}</Notice></div>
 }
 
 const notices: Record<NoticeKind, string> = {
@@ -120,7 +117,7 @@ export function App() {
       <Sidebar route={route} count={decisions.pending.length} collapsed={collapsed} toggle={() => setCompact(!collapsed)}
         account={account.account} shortcuts={preferences.values?.general.shortcuts} />
       <main ref={content}>
-        <Notice refused={refused} />
+        <Toast refused={refused} />
         <DeploymentBanner />
         <div className="page" key={(route.parent ?? route).id}>
           {!(route.id === 'processes' && workflow && !test) &&

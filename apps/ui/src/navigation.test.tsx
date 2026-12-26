@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it, vi } from 'vitest'
-import { Sidebar } from './navigation'
+import type { AuthStatus } from '@flow/shared'
+import { SectionTabs, Sidebar } from './navigation'
 import { findRoutes, groups, inbox, resolveRoute, routes, sectionTabs } from './routes'
 
 it('keeps every hash route inside the current document', () => {
@@ -13,6 +14,24 @@ it('keeps every hash route inside the current document', () => {
     expect(html).toContain(`href="#/${current.id}" aria-current="page"`)
     expect(html).not.toMatch(/<a [^>]*href="(?!#\/)/)
   }
+})
+
+it('mentions Codex in the menu only while it needs the person', () => {
+  vi.stubGlobal('window', {})
+  const menu = (account?: Partial<AuthStatus>) => renderToStaticMarkup(<Sidebar route={inbox} account={account && { available: false, method: null, ...account }} />)
+  for (const account of [undefined, { available: true, online: true }, { available: true, online: true, mode: 'replay' as const }])
+    expect(menu(account)).not.toMatch(/Codex|Завершите/)
+  expect(menu({ online: true })).toMatch(/href="#\/extensions\/connections"[^>]* aria-label="Войти в Codex"/)
+  expect(menu({ online: true, pending: true })).toContain('>Завершите вход<')
+  expect(menu({ online: false })).toContain('>Codex не отвечает<')
+})
+
+it('marks the open tab of a section and shows no tabs elsewhere', () => {
+  const html = renderToStaticMarkup(<SectionTabs route={resolveRoute('#/processes/runs')} />)
+  expect(html).toContain('<nav class="flow-tabs " aria-label="Раздел «Процессы»">')
+  expect(html).toContain('href="#/processes/runs" aria-current="page">Прогоны</a>')
+  expect(html.match(/aria-current/g)).toHaveLength(1)
+  expect(renderToStaticMarkup(<SectionTabs route={inbox} />)).toBe('')
 })
 
 it('opens the inbox on startup or an unknown hash', () => {

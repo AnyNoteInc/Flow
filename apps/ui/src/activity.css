@@ -6,7 +6,7 @@
 .activity-detail article > div, .activity-detail footer, .activity-detail a { display: flex; align-items: center; gap: 10px; }
 .activity-view header { justify-content: space-between; flex-wrap: wrap; color: var(--secondary); }
 .activity-view header h2 { color: var(--text); }
-.activity-view > header { margin-top: -8px; justify-content: flex-start; gap: 16px; }
+.activity-view > header { justify-content: flex-start; gap: 16px; }
 .activity-view > header p { flex: 1 1 290px; color: var(--muted); }
 .activity-toggle {
   gap: 0; border: 1px solid var(--border-field); border-radius: var(--radius-pill); min-width: 0;
