@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { readFile } from 'node:fs/promises'
 import { defineConfig } from 'vite'
 
@@ -6,6 +7,8 @@ export default defineConfig({
   build: { assetsInlineLimit: 0 },
   // S8-02: the diagram worker loads each kind of diagram when it is first drawn.
   worker: { format: 'es' },
+  // S8-14: Vitest empties imported styles; `styles.test.ts` reads their text.
+  test: { css: { include: [/\?raw$/] } },
   plugins: [{
     name: 'flow-ui-licenses',
     async generateBundle() {
