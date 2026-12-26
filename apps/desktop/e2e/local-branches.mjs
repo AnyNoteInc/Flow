@@ -30,6 +30,7 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
   await mkdir(join(pay, 'src'), { recursive: true });
   git(pay, 'init', '-q', '-b', 'main');
   await writeFile(join(pay, 'src', 'Refund.java'), 'class Refund {}\n');
+  await writeFile(join(pay, 'src', 'Windows.txt'), '\ufeffодин\r\nдва\r\n');
   git(pay, 'add', '.');
   git(pay, 'commit', '-q', '-m', 'Начало');
   for (const name of Array.from({ length: 30 }, (_, index) => 'feature/task-' + index)) git(pay, 'branch', name);
@@ -94,6 +95,27 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
     await detail.getByText('Сохранено в рабочей копии ветки.').waitFor();
     assert.equal(await readFile(join(copy, 'src', 'Refund.java'), 'utf8'), 'class Refund {}\n// моя правка\n');
 
+    // A file of Windows keeps its line ends and byte order mark: only what the person typed changes (S8-12).
+    await detail.getByRole('button', { name: 'Windows.txt' }).click();
+    await detail.getByRole('textbox', { name: 'Текст файла src/Windows.txt' }).click();
+    await page.keyboard.press('Meta+End');
+    await page.keyboard.type('три\n');
+    await detail.getByRole('button', { name: 'Сохранить', exact: true }).click();
+    await detail.getByText('Сохранено в рабочей копии ветки.').waitFor();
+    assert.equal(await readFile(join(copy, 'src', 'Windows.txt'), 'utf8'), '\ufeffодин\r\nдва\r\nтри\r\n');
+
+    // S8-12: the core's views of the person's folder, and a saved command in a terminal of the branch that no chat owns.
+    const log = await page.evaluate(ref => window.flow.repos.log({ ...ref, skip: 0 }), ref);
+    assert.equal(log.ok, true);
+    assert.deepEqual(log.value.commits.map(commit => commit.subject), ['Начало']);
+    const saved = await page.evaluate(ref => window.flow.repos.commands({ ...ref, setup: null, build: 'pwd && echo $((6 * 7))-собрано', test: null }), ref);
+    assert.equal(saved.commands.build, 'pwd && echo $((6 * 7))-собрано');
+    const shell = await page.evaluate(input => window.flow.repos.openTerminal(input), { ...ref, branch: branch.id, size: { cols: 200, rows: 24 }, run: 'build' });
+    assert.equal(shell.ok, true);
+    await until(page, async ({ generation, id }) => (await window.flow.repos.terminals({ generation })).some(item => item.id === id && item.ended?.code === 0), { generation, id: shell.terminal.id });
+    const printed = await page.evaluate(input => window.flow.repos.attachTerminal(input), { generation, id: shell.terminal.id });
+    assert.ok(printed.data.includes(copy) && printed.data.includes('42-собрано'), printed.data);
+
     // A commit with the author of the repository, then a push that waits in «Входящие».
     await detail.getByRole('tab', { name: 'Ветки' }).click();
     await detail.getByRole('button', { name: 'Действия' }).click();
@@ -108,6 +130,9 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
     const card = page.getByRole('article', { name: 'Отправка ветки' });
     await card.getByText('Учесть сумму возврата').waitFor();
     await card.getByText('src/Refund.java').waitFor();
+    // The server is empty: the card says that the commit of the base goes along.
+    await card.getByText('Вместе с ними уйдут коммиты основы, которых нет на сервере: 1.').waitFor();
+    await card.getByText('Такой ветки на сервере нет: она появится.', { exact: false }).waitFor();
     await card.getByRole('button', { name: 'Отправить ветку' }).click();
     await page.getByRole('status').filter({ hasText: 'Ветка отправлена.' }).waitFor();
     assert.equal(git(remote, 'log', '-1', '--format=%s %an', 'refs/heads/fix/refund').trim(), 'Учесть сумму возврата Виктор');
