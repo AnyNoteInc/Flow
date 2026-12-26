@@ -75,6 +75,9 @@ export function WorkDialog({ repo, seed, onClose }: { repo: Repo; seed: WorkSeed
   const [problem, setProblem] = useState<string>()
   const copies = branch ? copiesOf(branch, data?.branches ?? []).filter(item => item.state === 'ready') : []
   const own = branch?.remote?.branch ?? branch?.name ?? ''
+  // The window opens on its first control; the one thing to type here is the name.
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => field.current?.focus(), [!branch])
   const enter = (id: string) => {
     repo.go(seed.path ? { tab: 'code', copy: id, code: { source: { kind: 'copy', id }, path: seed.path } } : { tab: 'branches', copy: id })
     onClose()
@@ -96,7 +99,7 @@ export function WorkDialog({ repo, seed, onClose }: { repo: Repo; seed: WorkSeed
           options={known.map(item => ({ value: item.name, label: item.name, ...item.kind === 'remote' && { description: 'только на сервере' } }))} /></div>
       <Segmented label="Как работать" value={mode} disabled={busy} onChange={setMode} options={[{ value: 'new', label: 'Новая ветка' }, { value: 'same', label: 'Продолжить эту' }]} />
       {mode === 'new' && <label className="repo-field"><span>Имя новой ветки</span>
-        <Field value={name} maxLength={255} placeholder="fix/refund" spellCheck={false} autoFocus disabled={busy} onChange={event => setName(event.target.value)} /></label>}
+        <Field value={name} maxLength={255} placeholder="fix/refund" spellCheck={false} ref={field} disabled={busy} onChange={event => setName(event.target.value)} /></label>}
       {copies.length > 0 && <div className="work-copies"><p>От этой ветки уже есть копии:</p>
         {copies.map(copy => <Button key={copy.id} variant="text" disabled={busy} onClick={() => enter(copy.id)}><GitBranch size={20} />Открыть {copy.name}</Button>)}</div>}
       {info.branch === branch.name && info.changes.files.length > 0 && <p className="repos-quiet">

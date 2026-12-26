@@ -10,7 +10,7 @@ export function api() {
   return flow
 }
 
-export type RepoTab = 'overview' | 'code' | 'branches' | 'history' | 'terminal' | 'options'
+type RepoTab = 'overview' | 'code' | 'branches' | 'history' | 'terminal' | 'options'
 /** What «Код» shows: the folder as it is on disk, a branch or a commit of the person, or Flow's copy of a branch, the only one to edit. */
 export type Source = { kind: 'disk' } | { kind: 'branch'; name: string } | { kind: 'commit'; id: string } | { kind: 'copy'; id: string }
 export interface RepoPlace {

@@ -101,7 +101,7 @@ function CopyFiles({ repo, copy, path, fresh, open, say }: {
     {making !== undefined && <Dialog title="Новый файл" onClose={() => make(undefined)} onSubmit={() => { if (valid) { open(name, true); make(undefined) } }} actions={<>
       <Button variant="text" onClick={() => make(undefined)}>Отмена</Button><Button variant="primary" type="submit" disabled={!valid}>Создать</Button></>}>
       <label className="repo-field"><span>Путь в репозитории</span>
-        <Field value={making} maxLength={1024} placeholder="src/Refund.java" spellCheck={false} autoFocus onChange={event => make(event.target.value)} /></label>
+        <Field value={making} maxLength={1024} placeholder="src/Refund.java" spellCheck={false} onChange={event => make(event.target.value)} /></label>
       {name !== '' && !valid && !name.endsWith('/') && <p className="repos-quiet">Путь без «..», обратной косой черты и пустых частей.</p>}
     </Dialog>}
   </div>

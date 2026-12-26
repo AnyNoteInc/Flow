@@ -8,7 +8,7 @@ export const statusNames: Record<ChangedFile['status'], [string, string]> = {
 }
 
 /** A diff as lines. A long one is shown in parts, so that the window stays responsive. */
-export const diffPage = 2000
+const diffPage = 2000
 export function diffLines(text: string) {
   // What git says about the file stands before its first hunk; inside a hunk `--- x` is a removed line.
   let inside = false
