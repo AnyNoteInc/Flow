@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { companyPackage } from './support/company-package.mjs';
 import { launchCompany } from './support/launch.mjs';
+import { openTab } from './support/navigate.mjs';
 
 // S8-05: the settings as the released application shows them. Its core has fewer services than the training profile of
 // the other tests, so every section is opened here: nothing fails, nothing speaks of training data, and a control that
@@ -16,13 +17,12 @@ const sections = [
   { name: 'Computer use', ready: page => page.getByText('Сохранённых входов нет.'), off: ['Разрешить сайт', 'Сохранить'] },
   { name: 'Агенты и скиллы', ready: page => page.getByText('AGENTS.md', { exact: true }) },
   // Nothing is changed yet.
-  { name: 'Память', title: 'Память Codex', ready: page => page.getByRole('button', { name: 'Сохранить правила' }), off: ['Сохранить правила'] },
-  // The rehearsal build has no registry of MCP servers: S8-06 opens this section there.
-  { name: 'MCP-серверы' },
+  { name: 'Память', title: 'Память Codex', ready: page => page.getByRole('button', { name: 'Сбросить память процессов', disabled: false }), off: ['Сохранить правила'] },
+  { name: 'MCP-серверы', ready: page => page.getByText('Серверов пока нет.'), off: ['memory_search', 'memory_propose', 'confirm_action'] },
   { name: 'Процессы и правила', ready: page => page.getByRole('link', { name: 'Маршрут чата' }) },
   { name: 'Наблюдения', ready: page => page.getByRole('combobox', { name: 'Куда уведомлять' }) },
   // A role cannot do more than its limit: such a row says «Ограничение роли».
-  { name: 'Права и безопасность', ready: page => page.getByText('workflow_list', { exact: true }), off: ['memory_search', 'memory_propose'] },
+  { name: 'Права и безопасность', ready: page => page.getByText('workflow_list', { exact: true }), off: ['memory_search', 'memory_propose', 'confirm_action'] },
   { name: 'Данные и журналы', ready: page => page.getByRole('button', { name: 'Создать копию' }) },
   // «Проверка работает в установленном приложении.» stands above the button.
   { name: 'Обновления', ready: page => page.getByText('Проверка работает в установленном приложении.'), off: ['Проверить обновления'] },
@@ -39,8 +39,8 @@ test('outside the training profile the settings show only what works, and old li
     page.on('pageerror', error => errors.push(error.message));
     const main = page.getByRole('main');
 
-    // The row at the bottom of the menu leads to the tab with the sign-in and Computer Use, and nothing else.
-    await page.getByRole('link', { name: 'Codex подключён', exact: true }).click();
+    // The tab holds the sign-in and Computer Use, and nothing else.
+    await openTab(page, 'Расширения', 'Codex');
     const tabs = page.getByRole('navigation', { name: 'Раздел «Расширения»' });
     const current = tabs.locator('[aria-current=page]');
     await current.getByText('Codex', { exact: true }).waitFor();
@@ -53,7 +53,6 @@ test('outside the training profile the settings show only what works, and old li
     await groups.waitFor();
     assert.deepEqual(await groups.getByRole('button').allTextContents(), sections.map(item => item.name));
     for (const { name, title = name, ready, off = [] } of sections) {
-      if (!ready) continue;
       await groups.getByRole('button', { name, exact: true }).click();
       await form.getByRole('heading', { name: title, level: 2, exact: true }).waitFor();
       await ready(form).first().waitFor();

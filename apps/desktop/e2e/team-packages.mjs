@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } fr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { summaryGraph } from '@flow/shared';
+import { answerDialogs, programFile } from './support/mcp-server.mjs';
 import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
 
@@ -38,7 +39,7 @@ testProfiles('a team package can be previewed, declined, updated and rolled back
       for (const name of ['mcp', 'agents', 'workflows']) await mkdir(join(base, name), { recursive: true });
       await writeFile(file, role('Проверяй оплаты.'));
       await writeFile(join(base, 'workflows/team-summary.json'), JSON.stringify(graph));
-      await writeFile(join(base, 'mcp/docs.toml'), '[mcp_servers.docs]\ncommand="flow-search"\nenabled_tools=["search"]\n[mcp_servers.docs.flow]\nagents=["chat"]\n');
+      await writeFile(join(base, 'mcp/docs.toml'), programFile('docs') + 'enabled_tools=["search"]\n[mcp_servers.docs.flow]\nagents=["chat"]\n');
       const original = await team();
       assert.equal(original.state, 'pending');
       assert.ok(original.differences.some(row => row.path === 'mcp/docs.toml' && row.change === 'added'));
@@ -48,14 +49,14 @@ testProfiles('a team package can be previewed, declined, updated and rolled back
       assert.equal((await read()).draft.revision, 1);
       assert.equal((await list()).selected.find(row => row.name === graph.id).origin.kind, 'user');
       const server = (await peers()).items[0];
-      assert.equal(server.status, 'pending');
-      assert.deepEqual(server.server.origin, { kind: 'team', key: 'payments' });
+      assert.equal(server.status, 'new');
+      assert.deepEqual(server.origin, { kind: 'team', key: 'payments' });
       const { path, revision, digest } = server;
-      await page.evaluate(raw => window.flow.mcp.review(raw), { ...auth, path, revision, digest, action: 'approve' });
+      await answerDialogs(app, 1);
+      assert.equal((await page.evaluate(raw => window.flow.mcp.connect(raw), { ...auth, path, revision, digest })).ok, true);
       await writeFile(join(home, 'mcp/unrelated.toml'), '[invalid');
-      assert.equal((await peers()).items[0].status, 'offline');
+      assert.equal((await peers()).items[0].status, 'on');
       await rm(join(home, 'mcp/unrelated.toml'));
-      assert.equal((await peers()).items[0].status, 'approved');
       const admin = { ...auth, name: 'payments', digest: original.digest, revision: original.revision, decision: 'approve' };
       await assert.rejects(page.evaluate(raw => window.flow.packages.decide(raw), admin));
       await writeFile(file, role('Сначала проверь повторное списание.'));
@@ -64,9 +65,10 @@ testProfiles('a team package can be previewed, declined, updated and rolled back
       assert.deepEqual(changed.differences, [{ path: 'agents/reviewer.md', change: 'changed' }]);
       assert.equal(changed.active, original.digest);
       assert.equal((await decide('reject')).state, 'rejected');
-      assert.equal((await peers()).items[0].status, 'approved');
+      assert.equal((await peers()).items[0].status, 'on');
       assert.equal((await decide('approve')).previous, original.digest);
-      assert.equal((await peers()).items[0].status, 'pending');
+      // Its command may start other files of the package now, so the person agrees again.
+      assert.equal((await peers()).items[0].status, 'changed');
       await writeFile(file, '---\nname: bad\n---\n');
       const invalid = await list();
       assert.equal(invalid.teams[0].damaged, true);

@@ -3,13 +3,14 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
+import { answerDialogs, programFile } from './support/mcp-server.mjs';
 import { testProfiles } from './support/stage-three.mjs';
 import { until } from './support/workflow.mjs';
 import { choose } from './support/select.mjs';
 
 const find = 'Найди PAY-241 через docs';
 const comment = 'Оставь учебный комментарий к PAY-241';
-const config = '[mcp_servers.docs]\ncommand="flow-search"\nenabled_tools=["search","add_comment"]\n' +
+const config = programFile('docs') + 'enabled_tools=["search","add_comment"]\n' +
   '[mcp_servers.docs.flow]\nagents=["chat","analyst"]\n';
 
 testProfiles('a reviewed MCP source is visible to new threads only and consent is tied to one call', { timeout: 100_000 }, async launch => {
@@ -24,8 +25,8 @@ testProfiles('a reviewed MCP source is visible to new threads only and consent i
     await page.evaluate(() => { location.hash = '#/extensions/mcp'; });
   };
   const card = () => page.getByRole('article', { name: 'Сервер docs' });
-  const accept = () => card().getByRole('button', { name: 'Подтвердить версию' });
-  const revoke = () => card().getByRole('button', { name: 'Отозвать доступ' });
+  const accept = () => card().getByRole('button', { name: 'Включить', exact: true });
+  const revoke = () => card().getByRole('button', { name: 'Выключить', exact: true });
   const start = () => page.evaluate(async () => window.flow.chat.route({
     threadId: 'main', generation: (await window.flow.chat.state('main')).generation, route: { kind: 'design' },
   }));
@@ -51,6 +52,7 @@ testProfiles('a reviewed MCP source is visible to new threads only and consent i
   try {
     await open();
     await writeFile(file, config);
+    await answerDialogs(app, 1);
     await accept().waitFor();
     await start();
     await blocked();
@@ -76,7 +78,7 @@ testProfiles('a reviewed MCP source is visible to new threads only and consent i
     await page.getByRole('link', { name: 'Настройки', exact: true }).click();
     await page.getByRole('button', { name: 'Права и безопасность' }).click();
     const section = page.getByRole('region', { name: 'Права внешних серверов' });
-    const domain = section.getByRole('combobox', { name: 'Узел stdio/flow-search' });
+    const domain = section.getByRole('combobox', { name: 'Узел stdio/docs' });
     await choose(domain, 'deny');
     await section.getByText('Закрыт', { exact: true }).first().waitFor();
     await blocked();
@@ -88,7 +90,7 @@ testProfiles('a reviewed MCP source is visible to new threads only and consent i
     await send(find);
     assert.match((await result()).messages.at(-1).text, /Исправление на проверке/);
     await app.evaluate(({ dialog }) => {
-      dialog.showMessageBox = async (_window, data) => ({ response: data.detail.includes('stdio/flow-search') ? 1 : 0 });
+      dialog.showMessageBox = async (_window, data) => ({ response: data.detail.includes('stdio/docs') ? 1 : 0 });
     });
     const imported = await page.evaluate(async () => {
       const { id, digest } = await window.flow.settings.import('flow.export.toml');
@@ -96,7 +98,7 @@ testProfiles('a reviewed MCP source is visible to new threads only and consent i
       return window.flow.settings.applyImport({ id, digest, generation });
     });
     assert.ok(imported.confirmed && imported.imported.includes('permissions') && !imported.refreshRequired);
-    await until(page, () => document.querySelector('[aria-label="Узел stdio/flow-search"]')?.dataset.value === 'deny');
+    await until(page, () => document.querySelector('[aria-label="Узел stdio/docs"]')?.dataset.value === 'deny');
     // No call while denied. Reopening the domain must not revive the previous thread.
     await choose(domain, 'allow');
     await section.getByText('Разрешён', { exact: true }).first().waitFor();
@@ -119,8 +121,8 @@ testProfiles('a reviewed MCP source is visible to new threads only and consent i
     await accept().click();
     await revoke().waitFor();
     await start();
-    await writeFile(file, config.replace('flow-search', 'other-binary'));
-    await card().getByText('Недоступен в учебном профиле').waitFor();
+    await writeFile(file, config.replace('mcp-server.mjs"', 'mcp-server.mjs","--collection","catalog"'));
+    await card().getByText('Изменился', { exact: true }).waitFor();
     await blocked();
     assert.equal(audit().filter(row => row.action === 'mcp.completed').length, 5);
   } finally {
