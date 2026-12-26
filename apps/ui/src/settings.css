@@ -59,7 +59,6 @@
 .memory-protected { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; color: var(--success); }
 
 .preferences-standalone { grid-template-columns: minmax(0, 1fr); max-width: 900px; }
-.preferences .update-button { border-color: var(--border-control); }
 @media (max-width: 640px) {
   .theme-picker div { gap: 8px; }
   .theme-picker div button { border-radius: 24px; margin-left: 0; }
