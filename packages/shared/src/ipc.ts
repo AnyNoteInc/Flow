@@ -1,7 +1,7 @@
 import { commRequests,commRef } from './comms.ts';
 import { portableCollections, transferName, importPreview, importChoice, importReport } from './transfer.ts';
 import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool-access.ts';
-import { serverAuthentication, serverDecision, serverDirectory, serverImports } from './trust.ts';
+import { serverAction, serverAuthentication, serverDirectory, serverInspection, serverKeyInput, serverOutcome, serverSave, serverText } from './trust.ts';
 import { repositoryBranch, repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
 import { localFolderAdded, localFolderRef, localFolders, localNodeRef, localRepository } from './local-folders.ts';
 import {
@@ -548,10 +548,16 @@ export const requests = {
   'repos.commit': { args: z.tuple([branchCommitInput]), result: localBranchesResult },
   'repos.push': { args: z.tuple([localBranchRef]), result: localBranchesResult },
   'repos.ask': { args: z.tuple([chatIdentity.extend({ project: repositoryRef, text: text.max(2000) })]), result: z.strictObject({ threadId: z.uuid() }) },
-  'mcp.imports': { args: z.tuple([memorySession]), result: serverImports },
   'mcp.list': { args: z.tuple([memorySession]), result: serverDirectory },
-  'mcp.review': { args: z.tuple([serverDecision]), result: serverDirectory },
-  'mcp.authenticate': { args: z.tuple([serverAuthentication]), result: serverDirectory },
+  // S8-06: the core reads the pasted text and writes the files. A key in it goes to the keychain and never comes back.
+  'mcp.inspect': { args: z.tuple([serverText]), result: serverInspection },
+  'mcp.save': { args: z.tuple([serverSave]), result: serverOutcome },
+  /** Switches a server on, asks once for a new command or address, connects and reads the tools; also «Проверить». */
+  'mcp.connect': { args: z.tuple([serverAction]), result: serverOutcome },
+  'mcp.disable': { args: z.tuple([serverAction]), result: serverOutcome },
+  'mcp.setKey': { args: z.tuple([serverKeyInput]), result: serverOutcome },
+  'mcp.authenticate': { args: z.tuple([serverAuthentication]), result: serverOutcome },
+  'mcp.remove': { args: z.tuple([serverAction]), result: serverOutcome },
   // S7-12: who uses each extension, read only; the same in the live and the training build.
   'extensions.usage': { args: z.tuple([memorySession]), result: extensionUsage },
   // Team mode (S5-09). The invite code goes to the core once; the device token never comes back.

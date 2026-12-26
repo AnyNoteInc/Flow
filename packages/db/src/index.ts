@@ -23,6 +23,7 @@ import { teamCards } from './team-cards.js';
 import { issueCommentStore } from './issue-comments.js';
 import { teamSettingsStore } from './team-settings.js';
 import { confirmations } from './confirmations.js';
+import { serverRecords } from './servers.js';
 import { repositoryStore } from './repositories.js';
 import { accessStore } from './access.js';
 import { companyConnectionStore } from './company-connections.js';
@@ -191,6 +192,7 @@ export async function openStorage(home: string, options: DatabaseOptions & {
       branches: localBranchStore(flow, mode),
       packages: (owner: string) => teamPackages(flow, mode, owner),
       issueComments: issueCommentStore(flow, mode), teamCards: teamCards(flow), team: teamSettingsStore(flow),
+      servers: (owner: string) => serverRecords(flow, mode, owner),
       confirmations: (owner: string, kind: Parameters<typeof confirmations>[3], context?: string) => confirmations(flow, mode, owner, kind, context),
       comms: (owner: string) => correspondence(flow, mode, owner),
       mail: mailReviews(flow, runs), memory: processMemoryStore(flow, mode), chats: conversationStore(flow, mode),

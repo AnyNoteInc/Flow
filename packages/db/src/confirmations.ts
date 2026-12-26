@@ -1,29 +1,25 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import { digest, remoteToolName, sourceKey, sourceRef, type SourceRef } from '@flow/shared';
+import { digest, sourceKey, sourceRef, type SourceRef } from '@flow/shared';
 
-type SourceKind = 'mcp' | 'profile' | 'skill' | 'package' | 'process';
-type RecordRow = { path: string; revision: number; digest: string; status: string; inventory: string | null; saved_hash: string | null };
+type SourceKind = 'profile' | 'skill' | 'package' | 'process';
+type RecordRow = { path: string; revision: number; digest: string; status: string; saved_hash: string | null };
 const fingerprint = (text: string) => createHash('sha256').update(text).digest('hex');
-const tools = remoteToolName.array().max(24);
 
 export function confirmations(db: Database.Database, mode: string, account: string, kind: SourceKind, context?: string) {
   const origin = 'trust/' + kind + '/' + fingerprint(mode + '/' + digest.parse(account) + (context ? '/' + sourceKey.parse(context) : '')) + '/';
-  const bindInventory = kind === 'mcp' && context === 'read-only';
   const key = (path: string) => origin + sourceKey.parse(path);
   function read(path: string) {
     const row = db.prepare<[string, string], RecordRow>(
-      'SELECT path,revision,digest,status,inventory,saved_hash FROM config_index WHERE origin=? AND path=?').get(origin, key(path));
+      'SELECT path,revision,digest,status,saved_hash FROM config_index WHERE origin=? AND path=?').get(origin, key(path));
     if (!row) return;
     const revision = row.revision;
-    const inventory = row.inventory ? tools.parse(JSON.parse(row.inventory)) : null;
-    // A live approval binds the actual upstream IDs and parameter contracts,
-    // including punctuation and case that cannot be represented in a tool alias.
-    const contents = fingerprint(JSON.stringify(bindInventory ? [row.digest, inventory, row.saved_hash] : [row.digest, inventory]));
+    // The second part was a list of tools; approvals saved with it stay valid.
+    const contents = fingerprint(JSON.stringify([row.digest, null]));
     const approved = row.status === 'approved' && !!db.prepare(`SELECT 1 FROM trust
       WHERE path=? AND digest=? AND source_revision=? AND inventory_digest=?`)
       .get(row.path, row.digest, revision, contents);
-    return { ref: sourceRef.parse({ path, revision, digest: contents }), inventory, approved,
+    return { ref: sourceRef.parse({ path, revision, digest: contents }), approved,
       saved: row.saved_hash ? digest.parse(row.saved_hash) : undefined, active: row.status !== 'inactive', revoked: row.status === 'revoked' };
   }
   function observe(input: { path: string; digest: string }[]) {
@@ -49,7 +45,7 @@ export function confirmations(db: Database.Database, mode: string, account: stri
       }
     }).immediate();
   }
-  function decide(raw: SourceRef, action: 'approve' | 'revoke' | 'inspect' | 'discover', inventory?: string[], saved?: string) {
+  function decide(raw: SourceRef, action: 'approve' | 'revoke', saved?: string) {
     const ref = sourceRef.parse(raw);
     return db.transaction(() => {
       const entry = read(ref.path);
@@ -57,14 +53,11 @@ export function confirmations(db: Database.Database, mode: string, account: stri
         throw new Error('Outdated review');
       const path = key(ref.path);
       const now = Date.now();
-      const status = action === 'revoke' ? 'revoked' : action === 'approve' ? 'approved' : 'pending';
-      if (bindInventory && action === 'discover' && !saved) throw new Error('Missing inventory digest');
-      if (saved && !(kind === 'profile' && action === 'approve' || bindInventory && action === 'discover')) throw new Error('Unexpected snapshot');
-      const reset = bindInventory && action === 'inspect';
-      const list = reset ? null : action === 'discover' ? tools.parse(inventory) : entry.inventory;
+      const status = action === 'revoke' ? 'revoked' : 'approved';
+      if (saved && !(kind === 'profile' && action === 'approve')) throw new Error('Unexpected snapshot');
       db.prepare('DELETE FROM trust WHERE path=?').run(path);
-      db.prepare('UPDATE config_index SET status=?,revision=revision+1,inventory=?,saved_hash=? WHERE path=?')
-        .run(status, list && JSON.stringify(list), saved ? digest.parse(saved) : reset ? null : entry.saved ?? null, path);
+      db.prepare('UPDATE config_index SET status=?,revision=revision+1,saved_hash=? WHERE path=?')
+        .run(status, saved ? digest.parse(saved) : entry.saved ?? null, path);
       if (action === 'approve') db.prepare(`INSERT INTO trust(path,digest,approved_at,inventory_digest,source_revision)
         SELECT path,digest,?,?,revision FROM config_index WHERE path=?`).run(now, ref.digest, path);
       db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user',?,?,?)")

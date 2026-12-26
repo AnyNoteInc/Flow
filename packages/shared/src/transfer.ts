@@ -55,7 +55,7 @@ const override = z.strictObject({ role: toolRole, name: internalTool, policy: to
 const external = z.strictObject({
   origin: sourceOrigin, role: toolRole, name: externalToolName,
   policy: z.enum(['ask', 'deny']).optional(), domain: z.enum(['ask', 'deny']).optional(),
-  endpoint: z.string().max(180).regex(/^(?:stdio\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}|https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?)$/),
+  endpoint: z.string().max(180).regex(/^(?:stdio\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}|https?:\/\/(?:[a-z0-9.-]+|\[::1\])(?::[0-9]{1,5})?)$/),
 }).refine(row => !!row.policy || !!row.domain);
 export function policyKey(row: z.infer<typeof external>) {
   return JSON.stringify([row.origin, row.endpoint, row.role, row.name]);

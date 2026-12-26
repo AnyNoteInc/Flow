@@ -4,6 +4,7 @@ export * from './workflows.js';
 export * from './process.js';
 export * from './connectors.js';
 export * from './files.js';
+export * from './server-file.js';
 export * from './sensitive.js';
 export * from './host.js';
 export * from './codex-scope.js';

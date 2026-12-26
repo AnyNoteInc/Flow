@@ -56,15 +56,15 @@ export const externalToolName = z.string().regex(/^ext_[a-z][a-z0-9-]{0,23}__[a-
 export function toolAlias(server: string, name: string) {
   return externalToolName.parse('ext_' + externalServerName.parse(server) + '__' + remoteToolName.parse(name));
 }
-export const externalDescription = toolDescription.extend({ name: externalToolName });
+export const externalDescription = toolDescription.extend({ name: externalToolName, description: z.string().min(1).max(1024) });
 export type ExternalDescription = z.infer<typeof externalDescription>;
-// At most 64 reviewed sources with two supported operations each.
-export const externalLimit = 128;
+/** Tools of MCP servers one conversation gets at most; the catalog of a turn goes to the model as a whole. */
+export const externalLimit = 256;
 /** A picture a tool shows the agent, such as a page of the built-in browser. */
 export const toolImage = z.strictObject({ mimeType: z.literal('image/jpeg'), data: z.string().min(4).max(400_000).regex(/^[A-Za-z0-9+/]+={0,2}$/) });
 export type ToolImage = z.infer<typeof toolImage>;
 // Only these categories may cross the gateway. Never forward upstream diagnostics.
-export const externalReadFailure = z.enum(['authorization', 'credentialStore', 'quota', 'notIndexed']);
+export const externalReadFailure = z.enum(['authorization', 'credentialStore', 'offline', 'timeout', 'tooLarge', 'withheld']);
 export type ExternalReadFailure = z.infer<typeof externalReadFailure>;
 export const gatewayAnswer = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('list'), ticket: z.uuid(), tools: z.array(z.union([toolDescription, externalDescription])).max(externalLimit + internalTool.options.length) }),

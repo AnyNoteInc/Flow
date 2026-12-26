@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { sourceRef } from './trust.ts';
 import { digest, workflowKey } from './workflows.ts';
 import { externalToolName, remoteToolName, toolPolicy, toolRole } from './tools.ts';
-import { memoryText } from './memory.ts';
 import { credentialLiteral } from './sensitive.ts';
 
 export const toolTarget = sourceRef.extend({
@@ -10,11 +9,11 @@ export const toolTarget = sourceRef.extend({
 });
 export const externalPermission = toolTarget.extend({
   selected: toolPolicy, effective: toolPolicy, requiresReview: z.boolean(),
-  exampleTarget: z.string().regex(/^[A-Z]{1,12}-[0-9]{1,10}$/).optional(),
   domain: z.string().max(180), domainPolicy: toolPolicy,
 });
+export const maxToolRights = 16_384;
 export const toolMatrix = z.strictObject({
-  epoch: z.int().nonnegative(), entries: z.array(externalPermission).max(1024),
+  epoch: z.int().nonnegative(), entries: z.array(externalPermission).max(maxToolRights),
 });
 export const editExternalPermission = toolTarget.extend({
   generation: z.int().nonnegative(), epoch: z.int().nonnegative(),
@@ -25,10 +24,9 @@ export const editExternalPermission = toolTarget.extend({
 });
 export const toolReview = z.strictObject({
   id: z.uuid(), version: z.literal(1), createdAt: z.iso.datetime(), expiresAt: z.iso.datetime(),
-  target: toolTarget, endpoint: z.string().max(300).refine(value => !credentialLiteral(value)),
-  args: z.array(z.string().max(128)).max(20), threadId: z.uuid(), runId: z.uuid().optional(),
+  target: toolTarget, endpoint: z.string().max(4096).refine(value => !credentialLiteral(value)), threadId: z.uuid(), runId: z.uuid().optional(),
   project: workflowKey.optional(), workflow: workflowKey.optional(), epoch: z.int().nonnegative(),
-  input: z.record(z.string().regex(/^[a-z][a-zA-Z0-9_]{0,39}$/), memoryText.max(400)),
+  input: z.record(z.string().max(256), z.json()).refine(value => JSON.stringify(value).length <= 48 * 1024),
 });
 export const toolCard = z.strictObject({
   id: z.uuid(), version: z.literal(1), digest, createdAt: z.iso.datetime(), status: z.literal('pending'), toolRequest: toolReview,
