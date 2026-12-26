@@ -70,7 +70,7 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
     }
     assert.notEqual(schemes[0], schemes[1]);
     await openTab(page, 'Расширения', 'Codex');
-    const notice = page.locator('.connection-notice');
+    const notice = page.locator('.computer-card');
     await notice.waitFor();
     assert.ok((await notice.boundingBox()).y > (await page.getByRole('heading', { name: 'Расширения', level: 1 }).boundingBox()).y);
     await nav.getByRole('link', { name: 'Память', exact: true }).click();

@@ -37,12 +37,8 @@ test('UI prefers fresh notifications, scopes errors to the matching request and 
       const replace = (name, handler) => { ipcMain.removeHandler(name); ipcMain.handle(name, handler); };
       const delayed = () => new Promise(resolve => { globalThis.finishReply = resolve; });
       const ok = value => ({ ok: true, value });
-      let first = true;
-      replace('computerUse.status', () => {
-        if (!first) return delayed();
-        first = false;
-        return ok(computer);
-      });
+      replace('computerUse.status', () => ok(computer));
+      replace('computerUse.check', delayed);
       replace('chat.state', () => ({ ok: false }));
       replace('chat.cancel', () => ({ ok: false }));
       replace('settings.set', delayed);
@@ -53,16 +49,18 @@ test('UI prefers fresh notifications, scopes errors to the matching request and 
     }, { computer: state.computer, run });
 
     await openTab(page, 'Расширения', 'Codex');
-    const refresh = page.getByRole('button', { name: 'Обновить статус' });
-    await page.locator('.connection-notice').waitFor();
+    // An answer that comes after a newer state does not replace it.
+    const connection = page.locator('.computer-card .account-status');
+    const check = page.getByRole('button', { name: 'Проверить', exact: true });
+    await connection.waitFor();
     for (const reply of [{ ok: false }, { ok: true, value: state.computer }]) {
-      await refresh.click();
+      await check.click();
       await page.getByRole('button', { name: 'Проверяем…' }).waitFor();
-      await notify('computerUse.changed', { ...state.computer, reason: 'ready', mcpReady: true, pluginInstalled: true, pluginEnabled: true });
-      await page.locator('.connection-notice[data-ready=true]').waitFor();
+      await notify('computerUse.changed', { ...state.computer, reason: 'ready' });
+      await page.locator('.computer-card [data-connected=true]').waitFor();
       await desktop.evaluate((_electron, value) => globalThis.finishReply(value), reply);
-      await refresh.waitFor();
-      assert.equal(await page.locator('.connection-notice').getAttribute('data-ready'), 'true');
+      await check.waitFor();
+      assert.equal(await connection.getAttribute('data-connected'), 'true');
       assert.equal(await page.locator('.computer-card [role=alert]').count(), 0);
     }
     await go('Чат');

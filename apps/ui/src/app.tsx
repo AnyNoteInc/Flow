@@ -133,7 +133,7 @@ export function App() {
           {route.id === 'watches' && <Suspense fallback={<p>Открываем наблюдения…</p>}>
             <Watches live={account.account?.mode === 'live'} conversations={decisions.conversations} key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
           </Suspense>}
-          {route.id === 'overview' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} pending={decisions.pending.length} browser={browsing} browserShown={() => setBrowsing(false)} /></Suspense>}
+          {route.id === 'overview' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} cards={decisions.pending} browser={browsing} browserShown={() => setBrowsing(false)} /></Suspense>}
           {route.id === 'processes/runs' && <Suspense fallback={<p>Открываем прогоны…</p>}>
             <Overview key={runScope} pending={decisions.pending.length} available={working} />
             <Processes history conversations={decisions.conversations} replay={account.account?.mode === 'replay'} live={account.account?.mode === 'live'} />

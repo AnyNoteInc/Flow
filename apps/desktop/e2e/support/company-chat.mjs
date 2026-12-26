@@ -1,0 +1,74 @@
+// S8-07, S8-08: the chat of the rehearsal build (company-codex.mjs). It plays an agent that sorts a mailbox with Computer
+// Use: asks before every call in a program, as the runtime of the ChatGPT app does, and calls Flow's own tools through the
+// real gateway. No program is opened and no application of OpenAI is started.
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const letters = ['Счёт за ноябрь — Бухгалтерия', 'Скидки недели — Магазин'];
+
+export function companyChat({ home, args, send, record }) {
+  const computer = args.some(value => value.startsWith('mcp_servers.cua_repl='));
+  const { FLOW_LEASE: lease, FLOW_LEASE_THREAD: thread, FLOW_LEASE_SESSION: session, FLOW_GATEWAY_TOKEN: token } = process.env;
+  const asked = new Map(), stops = new Map();
+
+  async function tool(name, input) {
+    const url = /^url = "(http:\/\/127\.0\.0\.1:\d+\/mcp)"$/m.exec(readFileSync(join(home, 'config.toml'), 'utf8'))[1];
+    const response = await fetch(url, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: input } }),
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-11-25',
+        'x-flow-lease': lease, 'x-flow-thread': thread, 'x-flow-session': session } });
+    const { result, error } = await response.json();
+    record({ tool: name, output: error ? 'refused' : result.structuredContent });
+    if (error) throw new Error('Refused');
+    return result.structuredContent;
+  }
+  function agent(threadId, turnId) {
+    const note = (method, params) => send({ method, params: { threadId, turnId, ...params } });
+    return {
+      write: delta => note('item/agentMessage/delta', { itemId: 'text', delta }),
+      /** One step in a program: its title is shown while it lasts, and the program is asked about before the call. */
+      async step(title, call) {
+        const item = { type: 'mcpToolCall', id: randomUUID(), server: 'cua_repl', tool: 'js', arguments: { title } };
+        note('item/started', { item });
+        const id = 'ask-' + randomUUID();
+        const answer = new Promise(resolve => asked.set(id, resolve));
+        send({ id, method: 'mcpServer/elicitation/request', params: { threadId, turnId, serverName: 'cua_repl', mode: 'form', message: 'Allow Computer Use to use "Почта"?',
+          requestedSchema: { type: 'object', properties: {} }, _meta: { codex_approval_kind: 'mcp_tool_call', connector_id: 'computer-use', tool_name: call,
+            tool_params: { app: 'com.apple.mail' }, tool_params_display: [{ name: 'app', value: 'Почта' }] } } });
+        const allowed = (await answer)?.action === 'accept';
+        record({ asked: call, allowed });
+        note('item/completed', { item });
+        return allowed;
+      },
+      tool,
+    };
+  }
+  const plays = [
+    [/^Разбери почту/, async ({ step, write }) => {
+      if (!await step('Читаю входящие письма', 'get_app_state')) return 'Доступа к Почте нет: письма не прочитаны.';
+      write('Во входящих три письма. ');
+      const { status } = await tool('confirm_action', { title: 'Удалить 2 письма', items: letters, app: 'com.apple.mail' });
+      return status === 'waiting' ? 'Во входящих три письма. Перечень на удаление ждёт вашего решения.' : 'Перечень не создан.';
+    }],
+    [/^Человек разрешил: «Удалить/, async ({ step }) => await step('Удаляю письма из перечня', 'press_key') ?
+      '## Готово\n\n| Письмо | Итог |\n| --- | --- |\n| Счёт за ноябрь | удалено |\n| Скидки недели | удалено |\n\n```mermaid\ngraph LR\n  A[Входящие] --> B[Корзина]\n```' :
+      'Доступ к Почте отозван, письма на месте.'],
+    [/^Подожди/, ({ step }) => step('Жду', 'get_app_state').then(() => 'Готово.')],
+  ];
+  return {
+    active: !!lease,
+    servers: () => [...(lease ? [{ name: 'flow', runtimeStatus: 'connected', tools: {} }] : []),
+      ...(computer ? [{ name: 'cua_repl', runtimeStatus: 'connected', tools: { js: {} } }] : [])],
+    answered: ({ id, result }) => { asked.get(id)?.(result); asked.delete(id); },
+    stop: ({ threadId }) => stops.get(threadId)?.(),
+    async turn(threadId, turnId, text) {
+      record({ chat: text, computer });
+      const stopped = new Promise(resolve => stops.set(threadId, () => resolve('interrupted')));
+      const play = plays.find(([start]) => start.test(text))?.[1] ?? (async () => 'Готово.');
+      let status = 'completed';
+      const answer = await Promise.race([stopped.then(() => { status = 'interrupted'; }), play(agent(threadId, turnId)).catch(error => { record({ failed: String(error) }); status = 'failed'; })]);
+      if (answer) send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text: answer } } });
+      send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status } } });
+    },
+  };
+}

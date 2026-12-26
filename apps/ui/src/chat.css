@@ -255,9 +255,6 @@
 .browser-logins li small { color: var(--muted); font: var(--body-small); }
 .browser-logins > p { margin: 0; padding: 0; }
 .browser-logins li > span + button { margin-left: auto; }
-.browser-allow { display: flex; align-items: center; gap: 12px; font: var(--body-medium); }
-.browser-allow span { display: flex; flex-direction: column; }
-.browser-allow small { color: var(--muted); font: var(--body-small); }
 .browser-site-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .browser-site-form > * { flex: 1 1 160px; }
 .browser-site-form > button { flex: 0 0 auto; }
@@ -265,3 +262,8 @@
 .browser-waiting { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-radius: 12px;
   background: var(--md-sys-color-secondary-container); color: var(--md-sys-color-on-secondary-container); }
 .browser-waiting p { margin: 0; font: var(--body-medium); }
+
+/* S8-08: a decision the agent waits for stands under its words; the same card is in the Inbox. */
+.chat-content > .decision-card { max-width: 820px; padding: 16px 20px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.chat-content > .decision-card h2 { font: var(--title-medium); }
+.chat-content [data-role=user] summary { cursor: pointer; }

@@ -12,7 +12,7 @@ import type { OpenReplay } from '@flow/screen';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { hostMessage, hostRequest, plainText, sampleQuestion, smokePrompt, type HostMessage,
   type AuthStatus, type ChatMessage, type ChatState, type ChatStep, type WorkflowTask, type GraphAgentTask, type InterfaceCheckTask, type McpEndpoint, type DesktopBundle, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
-import { codexBinary } from './codex-binary';
+import { codexBinary, rehearsalCodex } from './codex-binary';
 import { computerStatus } from './computer';
 import type { ComputerAccess } from './computer-access';
 import { manageMemory, type AgentCommand } from './agent-memory';
@@ -511,7 +511,9 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   }
 
   const computer = computerStatus({
-    account: () => account, refreshAccount: status, enabled: () => application?.() ?? true, runtime: createComputerRuntime(),
+    account: () => account, refreshAccount: status, enabled: () => application?.() ?? true,
+    // The rehearsal build answers for Codex itself (company-chat.mjs): it needs no application of OpenAI and starts none.
+    runtime: rehearsalCodex ? { find: async () => ({ bundle: '/Applications/ChatGPT.app', version: 'rehearsal' }) } : createComputerRuntime(),
     async start(bundle) {
       const reply = await invoke({ method: 'computerStatus', computer: bundle }, 90_000);
       return reply.type === 'computer' && reply.ready;

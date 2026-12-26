@@ -33,8 +33,7 @@ try {
     assert.ok(!toml.includes(gateway.endpoint.token));
     assert.match(toml, smoke ? /cli_auth_credentials_store = "ephemeral"/ : /cli_auth_credentials_store = "keyring"/);
     await writeFile(file, toml.replace('cli_auth_credentials_store = "keyring"', 'cli_auth_credentials_store = "ephemeral"'));
-    const rpc = new RpcClient(stdioTransport({ ...paths, binary, disablePlugins: smoke,
-      gatewayToken: smoke ? undefined : gateway.endpoint.token,
+    const rpc = new RpcClient(stdioTransport({ ...paths, binary, gatewayToken: smoke ? undefined : gateway.endpoint.token,
     }), () => {}, () => {});
     try {
       const hello = await rpc.initialize();
@@ -79,7 +78,7 @@ try {
     }
   }
   // S7-13: the pinned Codex takes the deny of Flow's own app under --strict-config and reads it back, in both CODEX_HOMEs.
-  // A thread with computer use repeats it in its own config. No sign-in, plugin or desktop is involved.
+  // No sign-in or desktop is involved.
   const own = ['com.github.Electron'];
   // Flow's own ids are always denied as well (deniedApps), whatever id the build reads.
   const deny = Object.fromEntries(deniedApps(own).map(id => [id, 'deny']));
@@ -104,13 +103,6 @@ try {
       const read = await raw(2, 'config/read', { cwd: paths.cwd });
       assert.equal(read.error, undefined, JSON.stringify(read.error));
       assert.deepEqual(read.result.config.computer_use?.macos?.bundle_ids, deny);
-      if (folder === paths.home) {
-        // The override of a thread with computer use, as openThread sends it.
-        const started = await raw(3, 'thread/start', { cwd: paths.cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true,
-          config: { 'features.computer_use': true, 'features.plugins': true, 'computer_use.macos.bundle_ids': deny } });
-        assert.equal(started.error, undefined, JSON.stringify(started.error));
-        await raw(4, 'thread/unsubscribe', { threadId: started.result.thread.id });
-      }
       console.log('Codex ' + version + ' · ' + (folder === paths.home ? 'chat' : 'process') + ' profile denies computer use the running build');
     } finally { await transport.close(); }
   }

@@ -178,7 +178,7 @@ test('two agent slots never own the screen together and cancellation frees a pau
     const ids = await page.evaluate(async () => {
       const flow = window.flow;
       if (!(await flow.computerUse.status()).simulated) throw new Error('Replay expected');
-      await flow.computerUse.install();
+      await flow.computerUse.check();
       const first = await flow.runs.start({ workflowId: 'sentry-fix' });
       const second = await flow.runs.start({ workflowId: 'sentry-fix' });
       return [first.runId, second.runId];

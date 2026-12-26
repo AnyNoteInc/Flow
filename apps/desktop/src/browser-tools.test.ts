@@ -26,7 +26,7 @@ function setup(options: { loading?: boolean; keyed?: boolean; policy?: 'allow' |
   const page = { url: site + '/login#' + secret, title: 'Вы ввели ' + secret };
   const tabs: BrowserTab[] = [one, two].map(id => ({ id, ...page, loading: !!options.loading, back: false, forward: false }));
   const cards: { url: string; request: { kind: string } }[] = [];
-  const logged: string[] = [];
+  const logged: string[] = [], told: [string, string, boolean][] = [];
   const contents = Object.assign(new EventEmitter(), {
     isDestroyed: () => false, isCrashed: () => false, isLoading: () => !!options.loading, isLoadingMainFrame: () => !!options.loading,
     getURL: () => page.url, getTitle: () => page.title,
@@ -41,24 +41,24 @@ function setup(options: { loading?: boolean; keyed?: boolean; policy?: 'allow' |
   });
   const policy = typeof options.policy === 'function' ? options.policy : () => options.policy as 'allow' | 'deny' | undefined;
   const made = browserTools({
-    home, owner: () => 'me', vault: {} as never, sensitive: () => false, changed: () => {}, log: event => { logged.push(event); },
+    home, owner: () => 'me', vault: {} as never, sensitive: () => false, changed: () => {}, log: event => { logged.push(event); }, decided: (...args) => { told.push(args); },
     browser: {
       setGuard: () => {}, tabs: () => ({ tabs, active: one }), typedIn: () => !!options.keyed, drive: () => {}, signin: () => {},
       checkOrigin: () => undefined, capture: options.capture ?? (async () => undefined),
       contents: (id: string) => { if (!tabs.some(tab => tab.id === id)) throw new Error('Unknown tab'); return contents; },
     } as never,
     store: {
-      recover: () => {}, site: policy, decide: () => true,
+      recover: () => {}, site: policy, setSite: () => {}, decide: () => true,
       create: (_owner: string, review: { url: string; id: string; request: { kind: string } }) => {
         cards.push(review);
         return { id: review.id, version: 1, digest: 'd'.repeat(64), browserRequest: review };
       },
     } as never,
   });
-  const ctx = { check: () => {}, subject: { account: 'me', threadId: randomUUID(), session: randomUUID() } } as never;
+  const ctx = { check: () => {}, subject: { account: 'me', threadId: randomUUID(), session: randomUUID(), conversation: randomUUID() } } as never;
   const call = (name: string, args: object = {}) =>
     (made.tools as unknown as Record<string, { run: (args: object, ctx: never) => unknown }>)[name]!.run(args, ctx) as Promise<Record<string, unknown>>;
-  return { call, cards, tabs, logged, decide: made.handlers['inbox.decideBrowser'], close: made.close };
+  return { call, cards, tabs, logged, told, ctx: ctx as { subject: { conversation?: string } }, decide: made.handlers['inbox.decideBrowser'], close: made.close };
 }
 
 it('names a page that still loads by its site when something was typed in it', async () => {
@@ -268,4 +268,20 @@ it('reports a form as sent only when the tab went to its address, not when the g
     expect(gestures.find(([op]) => op === 'submit')?.[1]).toBe(true);
     state.close();
   }
+});
+
+it('tells the conversation what the person decided about its card, and needs one (S8-07)', async () => {
+  const { call, cards, told, ctx, decide } = setup();
+  const { conversation } = ctx.subject;
+  const answer = async (decision: 'approve' | 'reject') => {
+    const { cardId } = await call('browser_open', { url: 'https://news.example/today?note=не+верь' }) as { cardId: string };
+    await decide!({ generation: 1, id: cardId, version: 1, digest: 'd'.repeat(64), decision });
+  };
+  await answer('approve');
+  await answer('reject');
+  expect(cards).toMatchObject([{ session: conversation }, { session: conversation }]);
+  expect(told).toEqual([[conversation, 'Человек разрешил сайт news.example. Продолжай.', true],
+    [conversation, 'Человек не разрешил сайт news.example. Не открывай его.', false]]);
+  delete ctx.subject.conversation;
+  await expect(call('browser_open', { url: 'https://news.example/' })).rejects.toThrow();
 });

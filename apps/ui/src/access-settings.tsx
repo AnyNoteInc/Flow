@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Chip, Field, Option, Select } from '@flow/design-system'
+import { Button, Field, Notice, Option, Select } from '@flow/design-system'
 import {
-  toolRole, type AccessEdit, type AccessSettings, type ComputerUseStatus, type ToolPolicy, type ToolRole,
+  toolRole, type AccessEdit, type AccessSettings, type ToolPolicy, type ToolRole,
 } from '@flow/shared'
+import { Programs, useComputer } from './computer-use'
 import { ExternalPolicies } from './external-policies'
 import { McpServers, ServersTab } from './mcp-servers'
 import { roleNames, type SettingsSection } from './setting-groups'
@@ -28,7 +29,7 @@ function Policies({ busy, state, save }: Omit<Props, 'live'>) {
         onChange={e => search(e.target.value)} />
     </div>
     <p className="preference-caption">Изменения отзывают текущие разрешения. Следующий вызов проходит новую проверку.
-      Недоступные для роли действия заблокированы. Инструменты наблюдений в чате доступны только в режиме «Наблюдения».</p>
+      Недоступные для роли действия заблокированы.</p>
     {rows.length ? <div className="settings-policies">
       {rows.map(item => <label key={item.name} className="preference-row">
         <span>{item.description}<small><code>{item.name}</code>{item.choices.length === 1 && ' · Ограничение роли'}</small></span>
@@ -41,21 +42,16 @@ function Policies({ busy, state, save }: Omit<Props, 'live'>) {
   </>
 }
 
-function Computer({ state, busy, save, api, live }: Props & Pick<SettingProps, 'api'>) {
-  const [status, set] = useState<ComputerUseStatus>()
-  useEffect(() => {
-    let initial = true
-    const stop = api.on('computerUse.changed', value => { initial = false; set(value) })
-    api.computerUse.status().then(value => { if (initial) set(value) }, () => { if (initial) set(undefined) })
-    return () => { initial = false; stop() }
-  }, [api])
+function Computer({ state, busy, save, live }: Props) {
+  const [status] = useComputer()
   return <>
-    <div className="preference-row"><span>Computer Use{!live && <small>Профиль браузера · state/browser/</small>}</span>
-      <Chip>{!state.application ? 'Запрещено' : status?.reason === 'ready' ? 'Готово' : 'Ограниченный режим'}</Chip></div>
-    <Switch label={live ? 'Проверка приложений во встроенном браузере и чтение почты через Computer Use' : 'Окно тестового магазина'}
-      hint={live ? 'Каждая проверка требует решения во «Входящих». Computer Use не управляет самим «Потоком». Доступ к Apple Mail для сводок нужно подтвердить при публикации процесса.' :
+    <Switch label={live ? 'Работа агента в программах на этом Mac' : 'Окно тестового магазина'}
+      hint={live ? 'Чат спрашивает о каждой программе. В Терминал, хранилища паролей, системные настройки и сам «Поток» агент не заходит.' :
         'Перед открытием каждого окна нужно подтверждение во «Входящих». При отзыве доступа текущая проверка остановится.'}
       disabled={busy} checked={state.application} onChange={enabled => save({ kind: 'application', enabled, epoch: state.epoch })} />
+    {state.application && status && status.reason !== 'ready' &&
+      <Notice kind="warning" action={<a href="#/extensions/connections">Проверить</a>}>Computer Use сейчас недоступен.</Notice>}
+    {live && <Programs />}
   </>
 }
 
@@ -96,7 +92,7 @@ export function AccessPanel({ api, group, system, standalone }: SettingProps & {
   const live = system?.simulated === false
   const props = { busy, live, state: access, save }
   switch (group) {
-    case 'computerUse': return <Computer api={api} {...props} />
+    case 'computerUse': return <Computer {...props} />
     case 'mcp': return <>{standalone ? <ServersTab live={live} /> : <McpServers live={live} />}<Policies {...props} /></>
     case 'permissions': return <>
       {/* The sources are the recorded ones: nothing is polled outside the training profile (S8-04). */}

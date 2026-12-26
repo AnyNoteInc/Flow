@@ -54,7 +54,7 @@ export function BrowserApproval({ card, generation, onResult }: { card: BrowserC
   const { id, digest, version, browserRequest: review } = card
   const { request, run } = review
   // S7-09: a card of a process's browser step. The run goes on by itself; rejecting it cancels the run.
-  const next = run ? 'Прогон продолжится.' : 'Напишите в чате, чтобы агент продолжил.'
+  const next = run ? 'Прогон продолжится.' : 'Агент продолжит в чате.'
   async function decide(decision: 'approve' | 'reject') {
     if (!window.flow || busy) return
     wait(true)

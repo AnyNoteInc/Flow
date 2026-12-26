@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // S6-17.7: answers in place of the Codex app-server in the company rehearsal build (company-package.mjs).
-// It speaks the JSON-RPC of the pinned version and plays one developer and one reviewer; no model, no
-// account, no network. What the application asked is written next to CODEX_HOME for the test to read.
+// It speaks the JSON-RPC of the pinned version and plays one developer, one reviewer and the agent of the chat
+// (company-chat.mjs); no model, no account, no network. What the application asked is written next to CODEX_HOME for the test to read.
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { companyChat } from './company-chat.mjs';
 
 const args = process.argv.slice(2);
 const home = process.env.CODEX_HOME;
@@ -25,6 +26,7 @@ if (args[0] !== 'app-server') process.exit(2);
 
 const threads = new Map();
 const send = message => process.stdout.write(JSON.stringify(message) + '\n');
+const chat = companyChat({ home, args, send, record });
 
 /** The change a developer would make: the cause and a test that catches it. */
 function develop(cwd) {
@@ -57,30 +59,34 @@ const methods = {
   'model/list': () => ({ data: [{ id: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', hidden: false, isDefault: true,
     supportedReasoningEfforts: ['low', 'medium', 'high'].map(reasoningEffort => ({ reasoningEffort, description: '' })), defaultReasoningEffort: 'medium' }] }),
   'plugin/installed': () => ({ marketplaces: [] }),
-  'mcpServerStatus/list': () => ({ data: [], nextCursor: null }),
+  'mcpServerStatus/list': () => ({ data: chat.servers(), nextCursor: null }),
   'skills/list': () => ({ data: [] }),
   'thread/memoryMode/set': () => ({}),
   'thread/memory/read': () => ({ summary: null }),
   'thread/unsubscribe': () => ({ status: 'unsubscribed' }),
-  'turn/interrupt': () => ({}),
-  'thread/start': ({ cwd, sandbox: mode, model, config }) => {
+  'turn/interrupt': params => { chat.stop(params); return {}; },
+  'mcpServer/tool/call': () => ({ content: [] }),
+  'thread/resume': params => methods['thread/start'](params),
+  'thread/start': ({ threadId, cwd, sandbox: mode, model, config, approvalPolicy = 'never' }) => {
     // S6-15: a thread that works on code names a permission profile in place of a sandbox mode.
     const active = config.default_permissions, files = active && config.permissions[active].filesystem;
     const sandbox = files ? files[':workspace_roots']['.'] === 'write' ? 'workspace-write' : 'read-only' : mode;
     record({ thread: sandbox, closed: files && Object.entries(files).filter(([, access]) => access === 'deny').map(([path]) => path), trust: config.projects });
-    const id = randomUUID();
+    const id = threadId ?? randomUUID();
     threads.set(id, { cwd, sandbox });
-    return { thread: { id }, model: model ?? 'gpt-6.3-astra', cwd, approvalPolicy: 'never',
+    return { thread: { id }, model: model ?? 'gpt-6.3-astra', cwd, approvalPolicy, approvalsReviewer: 'user',
       ...(active && { activePermissionProfile: { id: active, extends: null } }),
       sandbox: sandbox === 'workspace-write' ? { type: 'workspaceWrite', networkAccess: false, writableRoots: [cwd] } : { type: 'readOnly', networkAccess: false } };
   },
 };
 createInterface({ input: process.stdin }).on('line', line => {
-  const { id, method, params = {} } = JSON.parse(line);
+  const { id, method, params = {}, result } = JSON.parse(line);
   if (id === undefined) return;
+  if (!method) return chat.answered({ id, result });
   if (method === 'turn/start') {
     const { threadId } = params, turnId = randomUUID();
     send({ id, result: { turn: { id: turnId, status: 'inProgress' } } });
+    if (chat.active) return void chat.turn(threadId, turnId, params.input[0].text);
     let status = 'completed';
     try {
       const result = answer(threads.get(threadId), params);

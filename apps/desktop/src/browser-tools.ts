@@ -58,12 +58,25 @@ export interface BrowserToolOptions {
   runSending?: (run: string, card: string) => boolean;
   /** S7-09: a card of a run was decided or ran out. */
   runCard?: (run: string, card: string, kind: RunCardKind, outcome: RunCardOutcome) => void;
+  /** S8-07: tells the conversation of the chat what became of its card; `go` lets the agent continue at once. */
+  decided?: (conversation: string, text: string, go: boolean) => void;
 }
 
 const lifetime = 15 * 60_000;
 /** A process waits a day for the person (S7-09): a card of a run lives that long. */
 const runLifetime = 24 * 60 * 60_000;
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+/** What the agent of a chat hears about its card. The site is Flow's own reading of the address, never the page's words. */
+function outcomeText(review: BrowserReview, outcome: RunCardOutcome) {
+  if (review.request.kind === 'site') return {
+    approve: 'Человек разрешил сайт ' + review.site + '. Продолжай.',
+    reject: 'Человек не разрешил сайт ' + review.site + '. Не открывай его.',
+  }[outcome as string] ?? 'Запрос на сайт ' + review.site + ' больше не действует: человек не ответил.';
+  const form = 'Форма на сайте ' + review.site;
+  return { approve: form + ' отправлена после решения человека. Прочитай страницу и продолжай.', reject: 'Человек отклонил отправку формы на сайте ' + review.site + '. Не отправляй её.',
+    expire: form + ' не отправлена: человек не ответил.', stale: form + ' не отправлена: страница изменилась. Проверь её и при необходимости собери форму заново.',
+    unknown: form + ': неизвестно, ушла ли она. Проверь на странице и не отправляй второй раз без решения человека.' }[outcome];
+}
 /** The keychain name of a site's service-account password. */
 export const accountSecret = (site: string) => 'browser.' + hash(site).slice(0, 24);
 const failures: Record<string, string> = {
@@ -150,9 +163,13 @@ export function browserTools(options: BrowserToolOptions) {
     return found && (!who || mine(who, found)) ? found : undefined;
   }
   function actor(ctx: ToolContext): Actor {
-    const { account: owner, runId, threadId, session } = ctx.subject;
+    const { account: owner, runId, threadId, conversation } = ctx.subject;
     if (!owner || owner !== options.owner()) throw new ToolRefusal('denied');
-    if (!runId) return { owner, session, threadId, check: () => ctx.check() };
+    // The saved session of the chat: the card leads back to it.
+    if (!runId) {
+      if (!conversation) throw new ToolRefusal('denied');
+      return { owner, session: conversation, threadId, check: () => ctx.check() };
+    }
     const run = options.runStep?.(ctx.subject);
     if (run?.id === runId) return { owner, threadId, run, check: () => ctx.check() };
     const checked = options.runCheck?.(ctx.subject);
@@ -170,10 +187,12 @@ export function browserTools(options: BrowserToolOptions) {
     void rm(join(folder, id + '.png'), { force: true });
     options.changed();
   }
-  /** A run hears what became of its card, except when the application closes: then the run goes on after the restart. */
+  /** The run or the chat of a card hears what became of it, except when the application closes: a run goes on after the restart. */
   function tell(item: Pending, outcome: RunCardOutcome) {
-    const run = item.card.browserRequest.run?.id;
-    if (run) options.runCard?.(run, item.card.id, item.card.browserRequest.request.kind, outcome);
+    const review = item.card.browserRequest;
+    if (review.run) options.runCard?.(review.run.id, item.card.id, review.request.kind, outcome);
+    // After a refusal or a silence the agent waits for the person's next message.
+    else if (review.session) options.decided?.(review.session, outcomeText(review, outcome), outcome !== 'reject' && outcome !== 'expire');
   }
   function expire(id: string, quiet = false, outcome: RunCardOutcome = 'expire') {
     const item = pending.get(id);
@@ -221,7 +240,7 @@ export function browserTools(options: BrowserToolOptions) {
     for (const item of pending.values()) {
       const { browserRequest: review } = item.card;
       if (item.owner === who.owner && review.request.kind === 'site' && review.site === site &&
-          (who.run ? review.run?.id === who.run.id : review.threadId === who.threadId))
+          (who.run ? review.run?.id === who.run.id : review.session === who.session))
         return { cardId: item.card.id, site, status: 'waiting_for_person' };
     }
     // The page may have written anything into its address, and the card is kept in the database: it names the site only.

@@ -114,12 +114,6 @@ test('the agent reads and fills pages of allowed sites only, sends a form once a
     await panel.getByRole('textbox', { name: 'Адрес' }).fill(origin + '/form');
     await panel.getByRole('textbox', { name: 'Адрес' }).press('Enter');
     await loaded('Учебная форма');
-    // The agent works in the browser only in a session where the person switched it on; such a session is not remembered.
-    const allowed = panel.getByRole('switch', { name: 'Агент работает в браузере' });
-    await allowed.click();
-    await page.waitForFunction(() => document.querySelector('[aria-label="Агент работает в браузере"]')?.checked === true);
-    await panel.getByText('Сообщения этой сессии не запоминаются', { exact: false }).waitFor();
-    assert.equal((await page.evaluate(() => window.flow.chat.state('main'))).browser, true);
     await send('Заполни учебную форму во встроенном браузере');
     assert.equal(await inPage(app, origin, `document.querySelector('[name=name]').value`), '');
     let card = await inbox('Разрешение сайта');
@@ -135,6 +129,8 @@ test('the agent reads and fills pages of allowed sites only, sends a form once a
     assert.equal(await inPage(app, origin, `document.querySelector('[name=password]').value`), '');
     assert.deepEqual(site.posts, []);
     assert.equal((await active()).agent, true);
+    // The session holds what the site showed: it is not remembered.
+    assert.partialDeepStrictEqual(await page.evaluate(() => window.flow.chat.state('main')), { external: true, memoryEnabled: false });
     card = await inbox('Отправка формы');
     await card.getByText('Анна').waitFor();
     await card.getByText('скрыто').waitFor();

@@ -49,7 +49,7 @@ export function Schedule() {
   const mail = current?.workflowId === dailyMailId
   const apple = mail && mailSource === 'apple'
   const waiting = mail && current.enabled && current.available && current.nextAt !== null && current.nextAt <= now.getTime()
-  const unavailable = apple && computer && (computer.reason !== 'ready' || computer.platform !== 'darwin' || computer.simulated)
+  const unavailable = apple && computer && (computer.reason !== 'ready' || computer.simulated)
   const id = items.find(w => w.id === target)?.id ?? items[0]?.id ?? ''
   useEffect(() => {
     if (!apple || !api) return
@@ -139,8 +139,7 @@ export function Schedule() {
         <h2>{current.name}</h2>
         <a href={workflowLink(current.workflowId)}>Открыть схему · Версия {current.version.revision}</a>
         <p>{triggerText(current.trigger)}</p>
-        {unavailable && <p role="status">{computer.reason === 'serverDisabled' ? 'Codex сообщил, что сервер Computer Use выключен.' :
-          'Для сбора нужен доступный Computer Use на Mac.'} <a href="#/extensions/connections">Проверить Computer Use</a></p>}
+        {unavailable && <p role="status">Для сбора нужен Computer Use на этом Mac. <a href="#/extensions/connections">Проверить</a></p>}
         {waiting && current.nextAt !== null && <p>Сбор за {showTime(new Date(current.nextAt).toISOString(), current.trigger.timeZone)} ещё не начался.
           После восстановления доступа «Поток» выполнит его один раз.</p>}
         {mail && !mailSource && <p role="status">Не удалось проверить источник почты для этой версии.</p>}

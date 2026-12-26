@@ -135,7 +135,7 @@ export type BrowserForm = z.infer<typeof browserForm>;
 /** What the agent asks the person, in a card of the Inbox. */
 export const browserReview = z.strictObject({
   id: z.uuid(), version: z.literal(1), createdAt: z.iso.datetime(), expiresAt: z.iso.datetime(),
-  /** The chat session of the agent; a run's card has its run instead. */
+  /** The saved session of the chat, which the card leads back to; a run's card has its run instead. */
   session: z.uuid().optional(), threadId: z.uuid(), tabId: z.uuid(), site: browserSiteKey, url: plainUrl,
   /** S7-09: the card of a process run's browser step. Rejecting it cancels the run. */
   run: z.strictObject({ id: z.uuid(), name: z.string().min(1).max(100) }).optional(),

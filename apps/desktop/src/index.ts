@@ -579,6 +579,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       runCheck: subject => processes?.checkSubject(subject),
       runSending: (run, card) => !!processes?.browserSteps?.sending(run, card),
       runCard: (run, card, kind, outcome) => processes?.browserSteps?.decided(run, card, kind, outcome),
+      decided: (conversation, text, go) => agent?.decided(conversation, text, go),
       sensitive: text => redactor.containsSecret(text), changed: () => publish('browser.reviews', null),
       log: (event, data) => logs.log('info', 'browser.agent.' + event, {
         review: 'Агент ждёт решения во «Входящих»', signin: 'Агент ждёт входа человека', login: 'Вход служебной учётной записью',

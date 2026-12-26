@@ -66,8 +66,8 @@ export function ContextButton({ usage, open, toggle }: { usage?: ContextUsage; o
 }
 
 const abilities: Record<ChatRoute['kind'], string> = {
-  personal: 'Нет, только переписка',
-  mcp: 'Только чтение через подтверждённые инструменты MCP',
+  personal: 'Память, процессы, наблюдения, браузер, подключённые серверы MCP и программы на этом Mac',
+  mcp: 'Подключённые серверы MCP',
   design: 'Процессы «Потока»: просмотр, черновики и проверки. Публикация — через «Входящие»',
   watch: 'Наблюдения «Потока». Изменения — через «Входящие»',
   question: 'Чтение файлов выбранного проекта',
@@ -88,7 +88,7 @@ function useProject(route: ChatRoute | undefined, generation: number) {
 }
 
 /** What the session holds: how full the context is, where it works and what it may use. */
-export function ContextView({ state, mcp }: { state: ChatState; mcp: boolean }) {
+export function ContextView({ state, tools }: { state: ChatState; /** The chat has tools: it is the live one, with an owner. */ tools: boolean }) {
   const { context: usage, route } = state
   const project = useProject(route, state.generation)
   const part = usage && share(usage)
@@ -109,10 +109,9 @@ export function ContextView({ state, mcp }: { state: ChatState; mcp: boolean }) 
           <dt>Репозиторий</dt><dd>{!code ? 'Не подключён' : route.project ? route.project.id + ' · версия ' + route.project.revision : 'billing-api'}</dd>
           {code && <><dt>Ветка</dt><dd>{route.project ? project?.defaultBranch ?? 'Недоступна' : 'main'}</dd></>}
         </>}
-        <dt>Инструменты</dt><dd>{state.browser ? 'Встроенный браузер, пока он включён для этой сессии' :
-          mcp && (route?.kind ?? 'personal') === 'personal' ? 'Переписка. Новая сессия также читает через подтверждённые инструменты MCP' :
-          abilities[route?.kind ?? 'personal']}</dd>
-        <dt>Память</dt><dd>{state.memoryEnabled ? 'Включена для этой сессии' : state.memoryAvailable ? 'Выключена для этой сессии' : 'Недоступна в этой сессии'}</dd>
+        <dt>Инструменты</dt><dd>{(route?.kind ?? 'personal') === 'personal' && !tools ? 'Нет, только переписка' : abilities[route?.kind ?? 'personal']}</dd>
+        <dt>Память</dt><dd>{state.memoryEnabled ? 'Включена для этой сессии' : state.external ? 'Выключена: в сессии есть данные с сайтов, серверов или из программ' :
+          state.memoryAvailable ? 'Выключена для этой сессии' : 'Недоступна в этой сессии'}</dd>
       </dl>
   </div>
 }

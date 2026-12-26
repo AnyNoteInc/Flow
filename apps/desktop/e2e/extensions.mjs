@@ -114,7 +114,7 @@ testProfiles('«Расширения» show the state, rights and users of roles
       await page.setViewportSize({ width, height });
       for (const tab of ['Агенты', 'Codex', 'MCP-серверы', 'Скиллы']) {
         await openTab(page, 'Расширения', tab);
-        if (tab === 'Codex') await page.locator('.computer-checks').waitFor();
+        if (tab === 'Codex') await page.locator('.computer-card .account-status').waitFor();
         else {
           await page.locator('.extension-layout').first().waitFor();
           await block('Кто пользуется').waitFor();

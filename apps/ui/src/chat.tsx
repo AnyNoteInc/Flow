@@ -6,6 +6,10 @@ import { Briefing } from './briefing'
 import { ContextButton, ModelChoice, useModels } from './chat-context'
 import { useWidth, WorkPanel, type PanelTab } from './chat-panel'
 import { PastSession, Sessions } from './chat-sessions'
+import { Progress } from './chat-progress'
+import { ComputerApproval } from './computer-cards'
+import { BrowserApproval } from './browser-review'
+import type { InboxData } from './inbox'
 import { ArrowUp, Bot, MessageSquare, PanelOpen, RightPanel, Square, SquarePen } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
 import { sampleQuestion, type ChatRoute, smokePrompt, type ChatState, type Conversation, type SessionModel } from '@flow/shared'
@@ -23,17 +27,20 @@ const errors = {
 }
 
 // Outside the test profile there are no recordings: the prompts only show how to ask (S6-17.3e4).
-const liveExamples: Partial<Record<ChatRoute['kind'], string[]>> = {
-  mcp: ['Какие серверы MCP и инструменты доступны в этом чате?'],
-  design: ['По будням в 09:00 собирай новые ошибки Sentry и готовь сводку', 'Какие процессы у нас есть и что они делают?'],
-  watch: ['Сообщи, когда задача перейдёт в статус «Готово»', 'Покажи мои наблюдения'],
+const liveExamples = ['Что ты умеешь?', 'Открой Почту и расскажи, что там важного', 'Какие у меня есть процессы и что они делают?', 'Что ты помнишь о моих делах?']
+
+/** The cards the agent of this session waits with. They are in the Inbox as well. */
+function sessionCards(cards: InboxData['pending'], session?: string) {
+  return !session ? [] : cards.filter(card => 'computerRequest' in card ? card.computerRequest.conversation === session :
+    'browserRequest' in card && card.browserRequest.session === session).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
 // The list stands beside the chat in a wide window and over it in a narrow one.
 const roomy = '(min-width: 1100px)'
 
-export function Chat({ account, pending: decisions = 0, browser = false, browserShown }: AccountControl & {
-  pending?: number; /** A link of a text opened a page: show the browser. */ browser?: boolean; browserShown?: () => void
+const none: InboxData['pending'] = []
+export function Chat({ account, cards = none, browser = false, browserShown }: AccountControl & {
+  /** What waits for the person's decision. */ cards?: InboxData['pending']; /** A link of a text opened a page: show the browser. */ browser?: boolean; browserShown?: () => void
 }) {
   const [state, setState] = useState<ChatState>()
   const serverPrompts = useServerExamples(state?.route?.kind === 'design' && !state.messages.length ? state.generation : undefined)
@@ -79,7 +86,10 @@ export function Chat({ account, pending: decisions = 0, browser = false, browser
     }, () => { if (request === serial.current) setLoadFailed(true) })
     return () => { serial.current++; stop() }
   }, [api, retry])
-  useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [state, panel])
+  const waiting = sessionCards(cards, state?.session)
+  const [outcome, tell] = useState('')
+  useEffect(() => { tell('') }, [state?.generation, state?.busy])
+  useEffect(() => { bottom.current?.scrollIntoView({ block: 'nearest' }) }, [state, panel, waiting.length])
   useEffect(() => {
     if (!browser) return
     showPanel('browser')
@@ -196,7 +206,7 @@ export function Chat({ account, pending: decisions = 0, browser = false, browser
   }
   const list = !!state.route && listed
   // A process and a recorded question run with the models of their own steps.
-  const tunable = !past && (kind === 'personal' || kind === 'design' || kind === 'watch' || kind === 'mcp')
+  const tunable = !past && (kind === 'personal' || kind === 'design' || kind === 'watch')
   const openPanel = (tab: PanelTab) => {
     opener.current = document.activeElement as HTMLElement | null
     showPanel(value => value === tab ? undefined : tab)
@@ -204,9 +214,8 @@ export function Chat({ account, pending: decisions = 0, browser = false, browser
   const closePanel = () => { showPanel(undefined); opener.current?.focus() }
   const personal = kind === 'personal' && account.mode === 'live' && account.method === 'chatgpt'
   const note = replay ? 'Воспроизведение без сети' : smoke ? 'Только проверочный запрос' :
-    kind === 'mcp' ? 'Только чтение · личная память отключена' :
-    state.browser ? 'Агент работает в браузере · сессия не запоминается' :
-    personal ? 'После изменения подключений MCP начните новый чат' : 'Только текст · без доступа к репозиториям'
+    personal ? state.external ? 'Есть данные извне · сессия не запоминается' : 'Удаление и отправка — после вашего решения' :
+    kind === 'branch' ? 'Работает в копии ветки · без сети' : 'Только переписка'
   return <div className="chat-layout" data-list={list || undefined} data-panel={(!!panel && !past) || undefined}
     style={{ '--panel-width': panelWidth + 'px' } as CSSProperties}>
     {list && <Sessions key={state.epoch} state={state} blocked={blocked} start={() => { narrow(); void updateConversation() }} hide={() => showList(false)}
@@ -224,7 +233,7 @@ export function Chat({ account, pending: decisions = 0, browser = false, browser
         <div>
           {state.route && <RouteSelect key={state.generation} generation={state.generation} route={state.route} live={account.mode === 'live'} disabled={!!past || blocked} choose={route => void choose(route)} />}
           <Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : account.method === 'chatgpt' ? 'ChatGPT' : 'Ключ API'}</Chip>
-          {!past && kind === 'personal' && !smoke && <label className="memory-toggle" title={state?.memoryAvailable ?
+          {!past && kind === 'personal' && !smoke && <label className="memory-toggle" title={state.external ? 'В сессии есть данные с сайтов, серверов или из программ: Codex её не запоминает.' : state?.memoryAvailable ?
             'Изменение применяется к этой сессии. Уже загруженный контекст сохранится до начала новой.' :
             'Включите память в настройках, чтобы использовать её в новых сессиях.'}>
             Память
@@ -238,24 +247,22 @@ export function Chat({ account, pending: decisions = 0, browser = false, browser
       </header>
       {past ? <PastSession past={past} generation={state.generation} close={() => showPast(undefined)} /> : <>
       <div className="chat-content" role="log" aria-label="Сообщения чата">
-        {!state.messages.length && state.route && <Briefing pending={decisions} />}
+        {!state.messages.length && state.route && <Briefing pending={cards.length} />}
         {!state?.messages.length && <div className="chat-empty">
           <MessageSquare size={34} aria-hidden />
-          <h2>{kind === 'mcp' ? 'Что найти через MCP?' :
-            kind === 'watch' ? 'За чем следить?' :
+          <h2>{kind === 'watch' ? 'За чем следить?' :
             kind === 'question' ? 'Спросите об учебном проекте' :
             kind === 'process' ? 'Запустите процесс сообщением' :
             kind === 'design' ? 'Опишите задачу для процесса' : 'Начните разговор'}</h2>
-          <p>{kind === 'mcp' ? <>Доступны только подтверждённые инструменты. После изменения <a href="#/extensions/mcp">MCP-серверов</a> начните новый чат.</> :
-            kind === 'watch' ? 'Уведомление придёт во «Входящие». Срок по умолчанию — 14 дней.' :
+          <p>{kind === 'watch' ? 'Уведомление придёт во «Входящие». Срок по умолчанию — 14 дней.' :
             kind === 'question' ? 'Только чтение. Ответ из записи содержит ссылки на файлы и строки.' :
             kind === 'process' ? 'Каждое сообщение запустит выбранную версию. Отправки требуют решения во «Входящих».' :
             replay ? 'Выберите запрос из записи. Проверка и согласование процесса пройдут на этом компьютере.' :
             kind === 'design' ? 'Codex подготовит черновик процесса. Он начнёт работать только после вашего решения во «Входящих».' :
-            personal ? <>Для чтения через MCP подтвердите инструменты в разделе <a href="#/extensions/mcp">«MCP-серверы»</a>.</> :
+            personal ? <>Агент работает с <a href="#/memory">памятью</a>, <a href="#/processes">процессами</a>, браузером, <a href="#/extensions/mcp">серверами MCP</a> и <a href="#/extensions/connections">программами на этом Mac</a>.</> :
             'Для проверки используйте тестовые данные без кода, снимков экрана и секретов.'}</p>
           <div className="chat-suggestions">
-            {(replay ? examples : personal ? ['Какие у меня есть MCP-серверы?', smokePrompt] : liveExamples[kind] ?? [smokePrompt]).map(prompt =>
+            {(replay || kind === 'branch' ? examples : personal ? liveExamples : [smokePrompt]).map(prompt =>
               <Button key={prompt} disabled={changing} onClick={() => prompt === watchPrompt && kind !== 'watch' ? void choose({ kind: 'watch' }, prompt) : (prompt === design || prompt === scheduled) && kind !== 'design' ? void choose({ kind: 'design' }, prompt) : setDraft(prompt)}>
                 {prompt === scheduled ? 'Сводка по будням в 09:00' : prompt}
               </Button>)}
@@ -278,7 +285,11 @@ export function Chat({ account, pending: decisions = 0, browser = false, browser
             <Button onClick={() => setDraft('Проверь источник из записи')}>Проверить исключение внешних данных</Button>
           </div>}
         {error === 'change' && <p role="alert">Не удалось изменить настройки чата. Повторите попытку.</p>}
-        {state?.busy && <p className="waiting" role="status">Codex готовит ответ…</p>}
+        {state.busy && <Progress key={state.generation} state={state} />}
+        {waiting.map(card => 'computerRequest' in card ?
+          <ComputerApproval key={card.id} card={card} generation={state.generation} onResult={tell} /> : 'browserRequest' in card &&
+          <BrowserApproval key={card.id} card={card} generation={state.generation} onResult={tell} />)}
+        {outcome && <p className="waiting" role="status">{outcome}</p>}
         {state?.error && <p role="alert">{replay && state.error === 'failed' ?
           'Не удалось завершить записанный запрос. Проверьте доступ к инструментам и состояние черновика.' : errors[state.error]}</p>}
         <div ref={bottom} />
@@ -308,6 +319,6 @@ export function Chat({ account, pending: decisions = 0, browser = false, browser
         {error === 'send' && <p role="alert">{kind === 'process' ? 'Проверьте доступность выбранной версии и текст сообщения. Маршрут сохранён.' : kind === 'question' ? 'Проверьте доступ к выбранной версии проекта. Доступен только вопрос из записи.' : 'Не удалось отправить сообщение. Проверьте подключение и уберите возможные секреты.'}</p>}
       </form></>}
     </Card>
-    {panel && !past && <WorkPanel state={state} mcp={personal} tab={panel} choose={showPanel} close={closePanel} width={panelWidth} resize={resizePanel} />}
+    {panel && !past && <WorkPanel state={state} tools={personal} tab={panel} choose={showPanel} close={closePanel} width={panelWidth} resize={resizePanel} />}
   </div>
 }
