@@ -86,7 +86,8 @@ export function Sessions({ state, blocked, start, hide, opened, readOnly, rename
   const open = (id: string) => act(async () => {
     if (id === session) return
     // One answer at a time: while it is being written, the other sessions open for reading.
-    if (state.busy) return readOnly(await api.archive({ ...identity, id }))
+    // The core is asked: the answer may have ended since this list was drawn.
+    if (state.busy && (await api.state('main')).busy) return readOnly(await api.archive({ ...identity, id }))
     try { opened(await api.open({ ...identity, id })) }
     catch {
       // Its process or repository may be out of reach by now. The text can still be read.
