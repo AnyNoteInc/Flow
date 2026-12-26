@@ -246,6 +246,7 @@ export const eventChannels = [
   'schedules.changed',
   'rules.changed',
   'workflows.changed',
+  'workflows.testStep',
   'runs.changed',
   'runs.capacity',
   'run.step',

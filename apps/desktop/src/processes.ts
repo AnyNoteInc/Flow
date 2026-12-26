@@ -12,7 +12,7 @@ import { eventRouting } from './routing';
 import { executionTools } from './execution-tools';
 import { commandReview } from './command-review';
 import { workflowTools } from './workflow-tools';
-import type { Presets, ChatRouteOption, WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
+import type { Presets, ChatRouteOption, WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput, WorkflowTrigger } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
 import { powerMonitor, powerSaveBlocker, shell } from 'electron';
 import { join } from 'node:path';
@@ -39,7 +39,7 @@ import type { Redactor, SessionLogger } from '@flow/logging';
 import { createVerification } from './verification';
 import { companyIssueMatches, replayTarget } from '@flow/integrations';
 import type { CompanySources } from './company-sources';
-import { dailyMailId, sameRevision, requests, type ComputerUseStatus, type InterfaceCheckTask, type InterfaceCheckAnswer, type ToolSubject, type EventChannel, type FlowEvents } from '@flow/shared';
+import { dailyMailId, Refusal, sameRevision, requests, type ComputerUseStatus, type InterfaceCheckTask, type InterfaceCheckAnswer, type ToolSubject, type EventChannel, type FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
 import { companyDelivery } from './company-delivery';
 import { issueComments } from './issue-comments';
@@ -335,6 +335,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   });
   const editor = catalog && workflowEditor(home, runtime, catalog, redactor);
   const tests = catalog && workflowTests({ home, redactor, catalog, history: db.graphs, runtime, presets, bindings, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT,
+    progress: step => publish('workflows.testStep', step),
     ...(live && { company: { connection: (name: string) => db.companyConnections.get(name)?.connection, area } }) });
   let team = undefined as TeamMode | undefined;
   const deploy = catalog && tests && workflowDeployments(db, catalog, tests, queue, (item, stage) => {
@@ -361,7 +362,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       const memory = cleanup.tick(now);
       return next === undefined ? memory : Math.min(next,memory ?? Infinity);
     },
-    changed: () => publish('schedules.changed', null),
+    changed: () => publish('schedules.changed', null), blocked: askAgain,
     failed: workflowId => logs.log('warn', 'schedule.failed', 'Не удалось запустить расписание', { data: { workflowId } }),
   });
   if (schedules) {
@@ -376,6 +377,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       data: { workflowId: item.content.workflowId, itemId: item.id, revision: item.content.version.revision, action: item.content.action },
     });
   },graph=>messageGrant(db,account,graph,area), account.owner, exchange?.fingerprint);
+  /** A deadline met a process that waits for a new decision: ask for it instead of passing the deadline over in silence. */
+  function askAgain(id: string) {
+    if (shuttingDown || deploy?.blocked(id) !== 'rights') return;
+    try { reviews?.renew(id); } catch { logs.log('warn', 'publication.renew.failed', 'Не удалось подготовить запрос решения', { data: { workflowId: id } }); }
+  }
   function publications() {
     if (!reviews || shuttingDown) throw new Error('Approvals unavailable');
     return reviews;
@@ -395,6 +401,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   function drafts() {
     if (!catalog || shuttingDown) throw new Error('Drafts unavailable');
     return catalog;
+  }
+  /** A cron line may pass the schema and still never come, such as the 31st of February. */
+  function checkTrigger(trigger: WorkflowTrigger) {
+    try { firstDate(trigger); } catch { throw new Refusal('INVALID_REQUEST'); }
   }
   function saved(result: ReturnType<ReturnType<typeof drafts>['save']>) {
     reviews?.refresh(result.graph.id);
@@ -520,6 +530,12 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       ...(live && observability && observabilityTools(observability)), ...workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }), ...browser,
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && (replay ? !!sentry : builtin) && template.summary().state === 'active' }) } : {};
+  /** Which processes may start depends on the settings: tell the window, and let one go on whose approval fits again. */
+  function rightsChanged() {
+    reconcileFiles(true);
+    void deploy?.reconsider().then(() => { if (!shuttingDown) schedules?.tick(); })
+      .catch(() => logs.log('warn', 'workflow.reconsider.failed', 'Не удалось перепроверить процессы после смены прав'));
+  }
   function accessUpdated(sourcesChanged: boolean) {
     comms?.revoke(); comms?.resume(); revokeTools(); lessons.revoke(); cleanup.revoke();
     if (sourcesChanged) {
@@ -527,7 +543,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       tests?.accessChanged();
     }
     cancelForbidden();
-    reviews?.refresh();
+    rightsChanged();
     publish('settings.accessChanged', null);
   }
   const access = (replay || !!live) && controls(db, tools, id => connected.has(id),
@@ -535,7 +551,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const handlers: Handlers = {
     ...catalog && repositoryHandlers(db, account.owner, redactor,
       () => ['sentry-fix', ...catalog.list().filter(row => row.state === 'active').map(row => row.id)].slice(0, 100),
-      () => { comms?.abortPreviews(); revokeTools(); if (live) cancelForbidden(); reviews?.refresh(); publish('settings.accessChanged', null); publish('memory.changed', null); }),
+      () => { comms?.abortPreviews(); revokeTools(); if (live) cancelForbidden(); rightsChanged(); publish('settings.accessChanged', null); publish('memory.changed', null); }),
     ...access && { 'settings.access': access.read, 'settings.editAccess': access.edit },
     ...watches?.handlers,
     ...(comments ? comments.handlers : {}),
@@ -562,8 +578,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'schedules.preview': trigger => nextDates(trigger).map(date => date.toISOString()),
     'schedules.save': ({ id, version, trigger }) => {
       const draft = drafts().get(id).draft;
-      if (!draft || !sameRevision(draft, version)) throw new Error('Stale trigger');
-      firstDate(trigger);
+      if (!draft || !sameRevision(draft, version)) throw new Refusal('CONFLICT');
+      checkTrigger(trigger);
       return saved(drafts().save({ graph: withTrigger(draft.graph,trigger), expected: version }));
     },
     'schedules.control': input => {
@@ -636,9 +652,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'workflows.list': list,
 
     'workflows.builtin': () => builtin || replay ? issueTopology() : [],
-    'workflows.get': id => ({ ...drafts().get(id), deployment: deploy?.state(id) }),
+    'workflows.get': id => ({ ...drafts().get(id), deployment: deploy?.state(id), blocked: deploy?.blocked(id) }),
     'workflows.version': ({ id, revision }) => drafts().version(id, revision),
-    'workflows.saveDraft': input => saved(drafts().save(input)),
+    'workflows.saveDraft': input => { checkTrigger(input.graph.trigger); return saved(drafts().save(input)); },
     'workflows.restore': input => saved(drafts().restore(input)),
     'screen.status': id => replay && readable(id) ? playback.status(id) : null,
     'screen.takeover': async id => {

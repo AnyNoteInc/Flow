@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  appliedVersion, describeGraphChanges, editableWorkflowId, graphRevision, sameRevision, versionedWorkflow, workflowActor,
+  appliedVersion, describeGraphChanges, Refusal, editableWorkflowId, graphRevision, sameRevision, versionedWorkflow, workflowActor,
   workflowTestReport, type WorkflowTestReport, workflowChange, type AppliedVersion, type ExecutionMode, type GraphRevision, type VersionedWorkflow, type WorkflowActor,
 } from '@flow/shared';
 
-type Row = { document: string; revision: number; digest: string; status: string; ts: number; author: string; summary: string };
+/** Drafts saved while a person edits are one version for this long. */
+const savingSpan = 10 * 60_000;
+type Row = { id: string; saving_since: number | null; document: string; revision: number; digest: string; status: string; ts: number; author: string; summary: string };
 export function graphHistory(db: Database.Database, mode: ExecutionMode) {
   const key = (id: string) => 'workflows/' + mode + '/' + editableWorkflowId.parse(id) + '.json';
   function applied(id: string) {
@@ -34,21 +36,44 @@ export function graphHistory(db: Database.Database, mode: ExecutionMode) {
         actor: JSON.parse(row.author), summary: row.summary,
       }));
   }
+  /** The last draft, while automatic saves may still go over it: no test, run or card names this version. */
+  function open(id: string, now: number) {
+    const row = db.prepare<[string, string], Row>(rows + ' ORDER BY revision DESC LIMIT 1').get(mode, id);
+    if (!row || row.status !== 'draft' || row.saving_since === null || now - row.saving_since >= savingSpan || now < row.saving_since) return;
+    const used = db.prepare(`SELECT 1 FROM runtime.workflow_tests WHERE mode=@mode AND workflow_id=@id AND revision=@revision
+      UNION ALL SELECT 1 FROM runtime.runs WHERE workflow_id=@id AND graph_digest=@digest
+      UNION ALL SELECT 1 FROM runtime.inbox_items WHERE mode=@mode AND workflow_id=@id AND instr(content,@digest)`)
+      .get({ mode, id, revision: row.revision, digest: row.digest });
+    return used ? undefined : row.revision;
+  }
   function record(item: VersionedWorkflow, source: WorkflowActor, status: 'draft' | AppliedVersion['status'] = 'draft') {
     const { revision, graph, digest } = versionedWorkflow.parse(item);
     const actor = workflowActor.parse(source);
     const now = Date.now();
-    const previous = latest(graph.id);
-    const summary = describeGraphChanges(previous?.graph, graph).join(' · ').slice(0, 500) || 'Версия восстановлена';
+    const same = db.prepare<[string, string, number], Row>(rows + ' AND revision=?').get(mode, graph.id, revision);
+    const row = db.prepare<[string, string, number], Row>(rows + ' AND revision<? ORDER BY revision DESC LIMIT 1').get(mode, graph.id, revision);
+    const summary = describeGraphChanges(row && parse(row).graph, graph).join(' · ').slice(0, 500) || 'Версия восстановлена';
+    if (same) {
+      if (same.saving_since === null) throw new Refusal('CONFLICT');
+      db.prepare('UPDATE runtime.workflow_changes SET ts=?,digest=?,document=?,summary=? WHERE id=?')
+        .run(now, digest, JSON.stringify(graph), summary, same.id);
+      return item;
+    }
     db.prepare(`INSERT INTO runtime.workflow_changes
-      (id,mode,workflow_id,revision,status,ts,digest,author,document,summary) VALUES (?,?,?,?,?,?,?,?,?,?)`)
-      .run(randomUUID(), mode, graph.id, revision, status, now, digest, JSON.stringify(actor), JSON.stringify(graph), summary);
+      (id,mode,workflow_id,revision,status,ts,digest,author,document,summary,saving_since) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+      .run(randomUUID(), mode, graph.id, revision, status, now, digest, JSON.stringify(actor), JSON.stringify(graph), summary,
+        actor.tool === 'autosave' ? now : null);
     db.prepare('INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,?,?,?)')
       .run(now, actor.by, 'workflow.' + actor.tool, graph.id, JSON.stringify([revision, digest]));
     return item;
   }
+  /** The number a new draft gets: the next one, or for an automatic save the draft it goes over. */
+  function next(id: string, actor: WorkflowActor) {
+    const written = actor.tool === 'autosave' ? open(id, Date.now()) : undefined;
+    return written ?? Math.max(latest(id)?.revision ?? 0, applied(id)?.revision ?? 0) + 1;
+  }
   return {
-    applied, latest, history, get,
+    applied, latest, history, get, next,
     author(id: string, revision: number) {
       const row = db.prepare<[string, string, number], Row>(rows + ' AND revision=?').get(mode, id, revision);
       if (!row) throw new Error('Missing author');
@@ -81,8 +106,7 @@ export function graphHistory(db: Database.Database, mode: ExecutionMode) {
     remember(item: VersionedWorkflow, actor: WorkflowActor, persist?: () => void) {
       const { graph, revision, digest } = versionedWorkflow.parse(item);
       const id = graph.id;
-      const last = Math.max(latest(id)?.revision ?? 0, applied(id)?.revision ?? 0);
-      if (revision !== last + 1) throw new Error('Concurrent version');
+      if (revision !== next(id, actor)) throw new Refusal('CONFLICT');
       if (persist) {
         // Commit intent separately: a successful rename can outlive a failed
         // SQLite commit. Only the exact file can reconcile this author.

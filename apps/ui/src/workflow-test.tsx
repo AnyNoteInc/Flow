@@ -44,6 +44,7 @@ export function WorkflowTest({ draft, graph, dirty, changed }: {
   draft: VersionedWorkflow; graph: WorkflowDocument; dirty: boolean; changed: (value: WorkflowTestReport | null) => void
 }) {
   const [pending, setPending] = useState<string>()
+  const [step, setStep] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState(false)
   const [report, setReport] = useState<WorkflowTestReport | null>(null)
@@ -62,6 +63,13 @@ export function WorkflowTest({ draft, graph, dirty, changed }: {
     return () => { ++serial.current }
   }, [id, revision, digest, changed])
   useEffect(() => { setMessage('') }, [graph])
+  useEffect(() => {
+    if (!pending) return
+    const stop = window.flow?.on('workflows.testStep', item => {
+      if (item.testId === pending && item.status === 'running') setStep(graph.nodes.find(node => node.id === item.nodeId)?.name ?? '')
+    })
+    return () => { stop?.(); setStep('') }
+  }, [pending, graph])
   async function run() {
     if (!window.flow || pending) return
     const testId = crypto.randomUUID()
@@ -89,7 +97,7 @@ export function WorkflowTest({ draft, graph, dirty, changed }: {
   }
   return <>
     <div className="workflow-toolbar workflow-test">
-      <p role={message && error ? 'alert' : 'status'}>{pending ? 'Проверяем черновик…' : message ||
+      <p role={message && error ? 'alert' : 'status'}>{pending ? step ? 'Проверяем блок «' + step + '»…' : 'Готовим проверку…' : message ||
         (dirty ? 'Проверка структуры не сохраняет изменения.' : 'Тестовые данные · Без внешних запросов и отправки')}</p>
       {pending ? <Button variant="text" onClick={() => void window.flow?.workflows.cancelTest(pending).catch(() => {
         setMessage(reasons.unavailable); setError(true)

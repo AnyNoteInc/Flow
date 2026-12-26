@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import { dailyMailGraph, isDailyMail, isExchangeMail, sameRevision, workflowDocument, type EditorResult, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
+import { dailyMailGraph, isConflict, isDailyMail, isExchangeMail, sameRevision, workflowDocument, type EditorResult, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
   type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
 import { ArrowRight, Check } from './icons'
 import { Deployment, PublicationRequest } from './publication'
@@ -125,7 +125,10 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
       }
       reset()
       setTab('graph')
-    } catch { setMessage('Не удалось записать черновик. Проверьте поля и обновите версию перед повторной попыткой.') }
+    } catch (error) {
+      setMessage(isConflict(error) ? 'Черновик изменён в другом месте. Скопируйте свои правки, загрузите его с диска и повторите.' :
+        'Не удалось записать черновик. Проверьте поля и повторите.')
+    }
     finally { setBusy(false) }
   }
   return <section className="workflow-page">

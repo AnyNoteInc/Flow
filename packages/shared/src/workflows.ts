@@ -206,7 +206,8 @@ export function connectSteps(nodes: GraphNode[]): WorkflowDocument['connections'
   }]));
 }
 export const versionedWorkflow = graphRevision.extend({ graph: workflowDocument });
-export const saveDraftInput = z.strictObject({ graph: workflowDocument, expected: graphRevision.nullable() });
+/** `autosave`: the editor saved by itself. Such saves within ten minutes stay one version of the history (S8-11). */
+export const saveDraftInput = z.strictObject({ graph: workflowDocument, expected: graphRevision.nullable(), autosave: z.literal(true).optional() });
 export const publishInput = z.strictObject({ id: editableWorkflowId, version: graphRevision,
   action: z.enum(['publish', 'unpublish', 'archive']) });
 export type VersionedWorkflow = z.infer<typeof versionedWorkflow>;
@@ -257,9 +258,15 @@ export const workflowChange = graphRevision.extend({ actor: workflowActor, time:
   summary: z.string().max(500), status: z.enum(['draft', ...lifecycleState.options]) });
 export const workflowDeployment = z.enum(['applying', 'ready', 'failed', 'blocked', 'offline', 'inactive']);
 export type WorkflowDeployment = z.infer<typeof workflowDeployment>;
+/**
+ * Why a published process does not start (S8-11): the settings it uses changed, something it needs is switched off or gone,
+ * its file or its approved check changed, the draft changed while the decision was applied, or the decision is no longer for it.
+ */
+export const workflowBlock = z.enum(['rights', 'unavailable', 'file', 'check', 'draft', 'decision']);
+export type WorkflowBlock = z.infer<typeof workflowBlock>;
 export const workflowRecord = z.strictObject({
   id: editableWorkflowId, draft: versionedWorkflow.nullable(), published: versionedWorkflow.nullable(),
-  applied: appliedVersion.nullable(), deployment: workflowDeployment.optional(), changes: z.array(workflowChange).max(100),
+  applied: appliedVersion.nullable(), deployment: workflowDeployment.optional(), blocked: workflowBlock.optional(), changes: z.array(workflowChange).max(100),
   conflict: z.boolean(), damagedDraft: digest.optional(),
 });
 export const revisionRef = z.strictObject({ id: editableWorkflowId, revision: z.int().positive() });
@@ -319,6 +326,12 @@ export const workflowTestReport = workflowTestInput.extend({
 export const workflowTestResult = z.discriminatedUnion('ok', [
   workflowTestReport, z.strictObject({ ok: z.literal(false), reason: workflowTestFailure }),
 ]);
+/** A block of the draft under check started or ended. `summary` is what it answered. */
+export const workflowTestStep = z.strictObject({
+  testId: z.uuid(), workflowId: editableWorkflowId, nodeId: workflowKey,
+  status: z.enum(['running', 'completed', 'failed']), summary: z.string().max(2000).optional(),
+});
+export type WorkflowTestStep = z.infer<typeof workflowTestStep>;
 export type WorkflowTestTarget = z.infer<typeof workflowTestTarget>;
 export type WorkflowTestInput = z.infer<typeof workflowTestInput>;
 export type WorkflowValidation = z.infer<typeof workflowValidation>;
@@ -343,7 +356,9 @@ export const publicationContent = z.strictObject({
   server: z.uuid().optional(),
 }).refine(item => !!item.commGrant === ((item.trigger.kind === 'message' || item.workflowId === dailyMailId) && item.action === 'publish'))
   .refine(item => item.action !== 'publish' || (!!item.report && item.report.id === item.workflowId &&
-  sameRevision(item.report.version, item.version) && sameRevision(item.version, item.draft)));
+  sameRevision(item.report.version, item.version) &&
+  // A version that already runs is approved again as it is, whatever its draft has become (S8-11).
+  (item.draft ? sameRevision(item.version, item.draft) : sameRevision(item.version, item.previous))));
 export const publicationSnapshot = z.strictObject({
   id: z.uuid(), version: z.int().positive(), createdAt: z.iso.datetime(),
   status: z.enum(['pending', 'approved', 'rejected', 'expired']), content: publicationContent,

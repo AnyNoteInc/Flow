@@ -104,7 +104,7 @@ function scheduledFixture(alreadyDelivered = false) {
   const enqueue = vi.fn<Parameters<typeof scheduleRunner>[0]['deploy']['enqueue']>((id, version, event, priority, origin) =>
     db.runs.enqueue(id, event!, priority, version, origin));
   const clock = scheduleRunner({ db, changed: vi.fn(), failed: vi.fn(), now: () => now, mailReady: mail.scheduleReady,
-    deploy: { state: () => mail.ready(receipt) ? 'ready' : 'blocked', enqueue } });
+    deploy: { state: () => mail.ready(receipt) ? 'ready' : 'blocked', blocked: () => undefined, enqueue } });
   return { ...context, clock, enqueue };
 }
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -300,7 +300,7 @@ it.each([0, 95])('runs the approved Exchange step once at 09:00 Moscow or after 
       return created;
     });
     const clock = scheduleRunner({ db, changed: vi.fn(), failed: vi.fn(), mailReady: mail.scheduleReady,
-      deploy: { state: () => mail.ready(receipt) ? 'ready' : 'blocked', enqueue } });
+      deploy: { state: () => mail.ready(receipt) ? 'ready' : 'blocked', blocked: () => undefined, enqueue } });
     clock.connect();
     await vi.advanceTimersByTimeAsync(999);
     expect(enqueue).not.toHaveBeenCalled();

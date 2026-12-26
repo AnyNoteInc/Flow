@@ -73,7 +73,7 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
     const latest = db.publications.latest(dailyMailId);
     if (latest?.stage !== 'applied' || !ready(latest.card)) return;
     const { id, content } = latest.card;
-    if (!sameRevision(run.version, content.version) || content.rights !== db.publications.rights(dailyMailId)) return;
+    if (!sameRevision(run.version, content.version) || latest.rights !== db.publications.rights(dailyMailId, content.version.revision)) return;
     const record = catalog.get(dailyMailId);
     if (record.conflict || !record.published || record.applied?.status !== 'active' || !sameRevision(record.published, run.version) ||
         !isDailyMail(record.published.graph)) return;

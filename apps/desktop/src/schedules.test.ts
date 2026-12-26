@@ -20,13 +20,13 @@ let now: number;
 let clock: ReturnType<typeof scheduleRunner>;
 let online = true;
 let flaky = 0;
-const failed = vi.fn();
+const failed = vi.fn(), blocked = vi.fn();
 
 async function open() {
   db = await openStorage(root, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
-  clock = scheduleRunner({ db, changed: vi.fn(), failed, now: () => now,
+  clock = scheduleRunner({ db, changed: vi.fn(), blocked, failed, now: () => now,
     deploy: {
-      state: () => online ? 'ready' : 'blocked',
+      state: () => online ? 'ready' : 'blocked', blocked: () => online ? undefined : 'rights',
       enqueue: (workflow, version, input, priority, origin) => {
         if (!origin?.canStart?.()) throw new Error('Unavailable');
         if (flaky > 0) { flaky--; throw new Error('Engine restarting'); }
@@ -39,6 +39,7 @@ beforeEach(async () => {
   online = true;
   flaky = 0;
   failed.mockClear();
+  blocked.mockClear();
   now = Date.parse('2026-12-18T05:50Z');
   root = mkdtempSync(join(tmpdir(), 'flow-cron-'));
   for (const dir of ['state', 'backups', 'workflows']) mkdirSync(join(root, dir));
@@ -85,7 +86,7 @@ it('computes weekdays in the chosen zone and handles both daylight-saving transi
 
 it.each([true, false])('honors catch-up=%s across sleep and restart, once per deadline', async catchUp => {
   const card = prepare({ ...schedule, catchUp })();
-  expect(db.publications.rights(id)).toBe(card.content.rights);
+  expect(db.publications.rights(id, card.content.version.revision)).toBe(card.content.rights);
   clock.connect();
   clock.suspend();
   now = Date.parse('2026-12-21T07:00Z');
@@ -102,6 +103,20 @@ it.each([true, false])('honors catch-up=%s across sleep and restart, once per de
   clock.tick();
   expect(db.runs.list()).toHaveLength(catchUp ? 3 : 1);
   expect(failed).not.toHaveBeenCalled();
+});
+
+it('asks once per deadline about a process that waits for a new decision, and says so in the list', () => {
+  prepare()();
+  clock.connect();
+  online = false;
+  now = Date.parse('2026-12-18T06:00Z');
+  clock.tick();
+  now += 60_000;
+  clock.tick();
+  expect(blocked).toHaveBeenCalledExactlyOnceWith(id);
+  expect(clock.list()[0]).toMatchObject({ available: false, blocked: 'rights' });
+  online = true;
+  expect(clock.list()[0]).toMatchObject({ available: true, blocked: undefined });
 });
 
 it('persists a manual pause and invalidates a proposal whose previous binding was changed', async () => {

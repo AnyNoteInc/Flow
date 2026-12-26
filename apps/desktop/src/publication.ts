@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Storage } from '@flow/db';
 import {
-  dailyMailId, describeGraphChanges, isDailyMail, isExchangeMail, publicationContent, publishInput, sameRevision, type GraphRevision, type PublicationCard,
+  dailyMailId, describeGraphChanges, isDailyMail, isExchangeMail, publicationContent, publishInput, Refusal, sameRevision, type GraphRevision, type PublicationCard,
   type PublicationDecision, type PublishInput, type WorkflowDocument, type WorkflowActor,
 } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
@@ -37,12 +37,16 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     const record = catalog.get(id);
     const { applied, draft, published } = record;
     if (record.conflict || record.damagedDraft || applied?.status === 'archived') throw new Error('Unsafe source');
-    const selected = action === 'publish' ? draft : published;
-    if (!selected || !sameRevision(version, selected)) throw new Error('Unrelated version');
+    // The running version is approved again as it is: the draft may already be another one (S8-11).
+    const again = action === 'publish' && applied?.status === 'active' && sameRevision(version, applied);
+    const selected = action === 'publish' && !again ? draft : published;
+    if (!selected || !sameRevision(version, selected)) throw new Refusal('CONFLICT');
     const { graph } = selected;
-    const report = tests.checked(input);
-    const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
+    const previous = store.latest(id);
     const mail = action === 'publish' && isDailyMail(graph);
+    // Its check stays the one the person approved it with. The mail summary depends on the model of that check.
+    const report = tests.checked(input) ?? (again && !mail && sameRevision(previous?.card.content.version, version) ? previous!.card.content.report : null);
+    const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
     const exchange = mail && isExchangeMail(graph);
     const source = exchange ? exchangeSource?.() : 'com.apple.mail';
     const commGrant = mail ? source && dailyMailOwner(owner?.(), source) : message && action === 'publish' ? grant?.(graph) : undefined;
@@ -51,16 +55,17 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
       throw new Error('Apple Mail access unavailable');
     if (action === 'publish') {
       const validation = tests.validate(graph);
-      const previous = store.latest(id);
       const sameModel = !mail || previous?.card.content.report?.profiles?.[0]?.model === report?.profiles?.[0]?.model;
       if (!report || !validation.ok || report.fixture !== validation.fixture || report.steps.length !== graph.nodes.length ||
           !report.steps.every((step, index) => graph.nodes[index]?.id === step) ||
           (sameModel && applied?.status === 'active' && sameRevision(version, applied) && previous?.stage === 'applied' &&
-            previous.card.content.commGrant === commGrant && previous.card.content.rights === store.rights(id) && previous.card.content.report?.fixture === report.fixture)) throw new Error('Fresh test required');
+            previous.card.content.commGrant === commGrant && previous.rights === store.rights(id, version.revision) && previous.card.content.report?.fixture === report.fixture)) throw new Error('Fresh test required');
     } else if (!applied || (action === 'unpublish' && applied.status !== 'active')) throw new Error('Not active');
+    const renewed = again && previous?.stage === 'applied' && previous.rights !== store.rights(id, version.revision);
     const author = db.graphs.author(id, version.revision);
     const changes = action === 'publish' ? describeGraphChanges(published?.graph, graph) :
       [action === 'unpublish' ? 'Остановить новые прогоны' : 'Остановить новые прогоны и переместить процесс в архив'];
+    if (renewed) changes.push('Настройки доступа, которыми пользуется процесс, изменились. Сам процесс прежний.');
     if (exchange) changes.push(
       'Ежедневно и при ручном запуске «Поток» запускает ~/.local/bin/perry tools okno mcp serve --confirm с настройками okno. Разрешён только поиск search_mail в папке «Входящие» текущего ящика Exchange.',
       'Поиск возвращает заголовки и фрагменты уже прочитанных писем за календарные даты. «Поток» отбирает последние сутки с учётом сна и письма за предыдущие шесть дней, по которым ещё не было сводки.',
@@ -94,11 +99,11 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     }
     return publicationContent.parse({
       kind: 'publication', action, workflowId: id, name: graph.name, project: graph.project, trigger: graph.trigger,
-      version, previous: applied, draft: draft ? revisionOf(draft) : null, author, requester, report, changes,
+      version, previous: applied, draft: draft && !again ? revisionOf(draft) : null, author, requester, report, changes,
       ...commGrant && {commGrant}, bindings: store.bindings(id), routes: db.routing.list().filter(rule => rule.workflowId === id && rule.enabled)
         .map(rule => [rule.source, rule.project, rule.eventType, rule.state, rule.minimum, rule.contains,
           'приоритет ' + rule.priority, rule.inbox === 'ask' ? 'через «Входящие»' : 'в очередь'].filter(Boolean).join(' · ')),
-      rights: store.rights(id), agents: graph.nodes.filter(node => node.type === 'agent'),
+      rights: store.rights(id, version.revision), agents: graph.nodes.filter(node => node.type === 'agent'),
       connections: graphReferences(graph, exchange).connections,
       channels: graph.nodes.flatMap(node => node.type === 'communicate' && message ?
         [node.parameters.target==='origin'?message.source:node.parameters.room] : node.type === 'draft' && !delivery ? [node.parameters.channel] : []),
@@ -131,6 +136,18 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
       const item = store.create(describe(input, requester));
       changed(item);
       return { id: item.id };
+    },
+    /**
+     * The process stopped because settings it uses changed: the question goes to «Входящие» by itself (S8-11).
+     * A refusal of the same question stands, so it is not asked again.
+     */
+    renew(id: string) {
+      const { published } = catalog.get(id);
+      if (!published) return;
+      const rights = store.rights(id, published.revision);
+      if (store.list().some(({ status, content }) => content.workflowId === id && content.action === 'publish' && content.rights === rights &&
+          sameRevision(content.version, published) && (status === 'pending' || status === 'rejected'))) return;
+      this.request({ id, action: 'publish', version: revisionOf(published) }, { by: 'system', tool: 'rights' });
     },
     decide(input: PublicationDecision) {
       const card = store.get(input.id);

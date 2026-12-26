@@ -76,7 +76,7 @@ it('requires a matching complete test and immutable, single-use human receipt wi
   db.graphs.recordTest({ ...report, steps: ['analyst'] });
   expect(request).toThrow('Fresh test');
   const command = pending();
-  const rights = db.publications.rights(id);
+  const rights = db.publications.rights(id, version.revision);
   expect(request().id).toBe(command.id);
   expect(() => service.decide({ ...command, digest: 'f'.repeat(64) })).toThrow();
   expect(() => db.publications.approved(command.id)).toThrow();
@@ -84,28 +84,136 @@ it('requires a matching complete test and immutable, single-use human receipt wi
   expect(db.publications.approved(command.id).content.version).toEqual(version);
   expect(() => service.decide(command)).toThrow();
   expect(() => change('UPDATE approvals SET actor=\'other\'', true)).toThrow();
-  expect(db.publications.rights(id)).toBe(rights);
+  expect(db.publications.rights(id, version.revision)).toBe(rights);
   expect(db.runs.list()).toEqual([]);
   expect(db.graphs.applied(id)).toBeNull();
   expect(catalog.files.read(id, false)).toBeUndefined();
 });
 
-it.each(['version', 'trigger', 'report', 'rights', 'schedule', 'file', 'permission reset'] as const)(
+it.each(['version', 'trigger', 'report', 'rights', 'schedule', 'file'] as const)(
   'expires the pending decision when %s changes', reason => {
-    if (reason === 'permission reset') change("INSERT INTO permissions VALUES('role','tool','allow')");
     const command = pending();
     if (reason === 'version') catalog.save({ graph: { ...graph, name: 'Иная сводка' }, expected: version });
     if (reason === 'trigger') catalog.save({ graph: { ...graph, trigger: { kind: 'chat' } }, expected: version });
     if (reason === 'report') db.graphs.recordTest({ ...report, testId: randomUUID() });
-    if (reason === 'rights') change("INSERT INTO permissions VALUES('role','tool','deny')");
+    if (reason === 'rights') change("INSERT INTO permissions VALUES('analyst','memory_search','deny')");
     if (reason === 'schedule') change("INSERT INTO schedules(id,workflow_id,cron,time_zone,enabled) VALUES ('one','sample','0 7 * * *','UTC',1)");
     if (reason === 'file') catalog.files.write(graph, false, null);
-    if (reason === 'permission reset') change("UPDATE permissions SET policy='deny'; UPDATE permissions SET policy='allow'");
     expect(service.decide(command).status).toBe('expired');
     expect(() => db.publications.approved(command.id)).toThrow();
     expect(service.list().find(item => item.id === command.id)?.status).toBe('expired');
     expect(db.graphs.applied(id)).toBeNull();
   });
+
+// S8-11: one switch in the settings used to stop every process.
+const elsewhere = {
+  'a site allowed in the browser': "INSERT INTO permissions VALUES('browser-site','https://example.com','allow')",
+  'a tool of another role': "INSERT INTO permissions VALUES('developer','memory_search','deny')",
+  'a tool of a server for another role': "INSERT INTO permissions VALUES('peer:docs:developer','search','ask')",
+  'Computer Use': "INSERT INTO permissions VALUES('application','computer','deny')",
+  'a repository of another process': `INSERT INTO repos(id,remote,default_branch,perimeter,enabled,details)
+    VALUES('other','git@example.com:other.git','main',0,1,'{"workflows":["another"]}')`,
+};
+const own = {
+  'a tool of its role': "INSERT INTO permissions VALUES('analyst','memory_search','deny')",
+  'a tool of a server for its role': "INSERT INTO permissions VALUES('peer:docs:analyst','search','ask')",
+  'a server as a whole': "INSERT INTO permissions VALUES('peer:docs:domain','*','allow')",
+  'its repository': `INSERT INTO repos(id,remote,default_branch,perimeter,enabled,details)
+    VALUES('own','git@example.com:own.git','main',0,1,'{"workflows":["sample"]}')`,
+};
+it.each(Object.entries(elsewhere))('keeps the decision and the running process when %s changes', async (_, sql) => {
+  const command = pending();
+  change(sql);
+  expect(service.decide(command).status).toBe('approved');
+  const { api, create } = setupEngine();
+  const deploy = create();
+  await deploy.connect(api);
+  change('DELETE FROM permissions; DELETE FROM repos');
+  expect(deploy.state(id)).toBe('ready');
+  expect(deploy.blocked(id)).toBeUndefined();
+  await deploy.close();
+});
+
+it.each(Object.entries(own))('stops the process when %s changes, asks once and goes on when it is changed back', async (_, sql) => {
+  service.decide(pending());
+  const { api, create } = setupEngine();
+  const deploy = create();
+  await deploy.connect(api);
+  change(sql);
+  expect(deploy.state(id)).toBe('blocked');
+  expect(deploy.blocked(id)).toBe('rights');
+  expect(deploy.summary(id)).toMatchObject({ state: 'unavailable', blocked: 'rights' });
+  expect(() => deploy.enqueue(id, version)).toThrow();
+  service.renew(id);
+  service.renew(id);
+  expect(db.publications.list(true)).toHaveLength(1);
+  change('DELETE FROM permissions; DELETE FROM repos');
+  expect(deploy.state(id)).toBe('ready');
+  await deploy.close();
+});
+
+it('approves the running version again while its draft is already another one', async () => {
+  service.decide(pending());
+  const { api, create, copies } = setupEngine();
+  const deploy = create();
+  await deploy.connect(api);
+  const draft = revisionOf(catalog.save({ graph: { ...graph, name: 'Ещё не готово' }, expected: version }));
+  change("INSERT INTO permissions VALUES('analyst','memory_search','ask')");
+  service.renew(id);
+  const card = db.publications.list(true)[0]!;
+  expect(card.content).toMatchObject({ version, previous: { ...version, status: 'active' }, draft: null, report: { testId: report.testId },
+    requester: { by: 'system', tool: 'rights' }, changes: expect.arrayContaining([expect.stringContaining('Настройки доступа')]) });
+  service.decide({ id: card.id, digest: card.digest, version: card.version, decision: 'approve' });
+  await deploy.apply(id);
+  expect(deploy.state(id)).toBe('ready');
+  expect(catalog.get(id)).toMatchObject({ published: version, draft });
+  expect([...copies.values()].filter(copy => copy.active)).toHaveLength(1);
+  // Refused once, the same question is not asked again. Other settings are another question.
+  change("UPDATE permissions SET policy='deny'");
+  service.renew(id);
+  const next = db.publications.list(true)[0]!;
+  service.decide({ id: next.id, digest: next.digest, version: next.version, decision: 'reject' });
+  service.renew(id);
+  expect(db.publications.list(true)).toEqual([]);
+  change("INSERT INTO permissions VALUES('analyst','memory_read','deny')");
+  service.renew(id);
+  expect(db.publications.list(true)).toHaveLength(1);
+  await deploy.close();
+});
+
+it('starts a process stopped at the start of the application once its settings fit again', async () => {
+  service.decide(pending());
+  const { api, create, queue } = setupEngine();
+  const first = create();
+  await first.connect(api);
+  await first.close();
+  change("INSERT INTO permissions VALUES('analyst','memory_search','deny')");
+  const deploy = create();
+  await deploy.connect(api);
+  expect(deploy.blocked(id)).toBe('rights');
+  await deploy.reconsider();
+  expect(deploy.state(id)).toBe('blocked');
+  queue.attach.mockClear();
+  change('DELETE FROM permissions');
+  await deploy.reconsider();
+  expect(deploy.state(id)).toBe('ready');
+  expect(queue.attach).toHaveBeenCalledOnce();
+  await deploy.close();
+});
+
+it('names a changed file as the reason and refuses an outdated version as a conflict', async () => {
+  service.decide(pending());
+  const { api, create } = setupEngine();
+  const deploy = create();
+  await deploy.connect(api);
+  expect(deploy.blocked(id)).toBeUndefined();
+  catalog.files.write({ ...graph, name: 'Подмена' }, false, version.digest);
+  expect(deploy.blocked(id)).toBe('file');
+  await deploy.close();
+  expect(deploy.blocked(id)).toBeUndefined();
+  catalog.files.write(graph, false, catalog.files.read(id, false)!.digest);
+  expect(() => service.request({ id, version: { ...version, revision: 9 }, action: 'publish' })).toThrow(expect.objectContaining({ code: 'CONFLICT' }));
+});
 
 it('separates rejection, deactivation and archival from editing an unpublished revision', () => {
   const decision = pending();
@@ -188,7 +296,7 @@ it('blocks changes made after approval and while activation is in flight', async
   const command = pending();
   service.decide(command);
   const { api, queue, create, limit, copies } = setupEngine();
-  limit.hook = () => { change("INSERT INTO permissions VALUES('role','tool','deny')"); };
+  limit.hook = () => { change("INSERT INTO permissions VALUES('analyst','memory_search','deny')"); };
   const deploy = create();
   await deploy.connect(api);
   expect(deploy.state(id)).toBe('blocked');
@@ -264,7 +372,7 @@ it('rechecks current permissions at launch and before restoring a previously act
   const { api, create, copies, queue } = setupEngine();
   const deploy = create();
   await deploy.connect(api);
-  change("INSERT INTO permissions VALUES('role','tool','deny')");
+  change("INSERT INTO permissions VALUES('analyst','memory_search','deny')");
   expect(deploy.state(id)).toBe('blocked');
   expect(() => deploy.enqueue(id, version)).toThrow();
   expect(queue.enqueue).not.toHaveBeenCalled();

@@ -30,7 +30,7 @@ import { z } from 'zod';
 import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
-import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
+import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, workflowTestStep, workflowBlock, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
 import { deploymentMode, teamApprovalContent, teamEnrollInput, teamOverview, deploymentView } from './team-core.ts';
 import { issueComment, issueCommentDecision, issueCommentRequest } from './issue-comments.ts';
@@ -313,6 +313,7 @@ export type InboxDecision = z.infer<typeof decision>;
 const workflow = z.strictObject({
   id, name: text, draft: z.boolean(),
   state: z.enum(['loading', 'active', 'lastValid', 'unavailable', 'invalid', 'offline']),
+  blocked: workflowBlock.optional(),
 });
 export type WorkflowSummary = z.infer<typeof workflow>;
 const watchSession = z.strictObject({ generation: z.int().nonnegative() });
@@ -597,6 +598,7 @@ export const events = {
   'schedules.changed': done,
   'rules.changed': routeRule,
   'workflows.changed': workflow,
+  'workflows.testStep': workflowTestStep,
   'runs.changed': runSummary,
   'runs.capacity': done,
   'run.step': z.strictObject({ runId, stepId: runId, status: runStatus }),

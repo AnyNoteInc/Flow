@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { editableWorkflowId, workflowDocument, type WorkflowDocument } from '@flow/shared';
+import { editableWorkflowId, Refusal, workflowDocument, type WorkflowDocument } from '@flow/shared';
 
 const limit = 256 * 1024;
 const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -53,7 +53,8 @@ export function graphFiles(home: string) {
     try {
       try { writeFileSync(fd, bytes); fsyncSync(fd); } finally { closeSync(fd); }
       check();
-      if ((contents(path)?.hash ?? null) !== expected || contents(temp)?.hash !== sha(bytes)) throw new Error('File conflict');
+      if ((contents(path)?.hash ?? null) !== expected) throw new Refusal('CONFLICT');
+      if (contents(temp)?.hash !== sha(bytes)) throw new Error('Workflow changed');
       renameSync(temp, path);
     } catch (error) {
       try { check(); unlinkSync(temp); } catch { /* Never touch a replacement directory. */ }

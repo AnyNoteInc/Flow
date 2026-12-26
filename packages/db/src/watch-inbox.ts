@@ -18,7 +18,7 @@ function parse(row: Row) {
   return watchCard.parse({ ...snapshot, digest: hash(JSON.stringify(snapshot)) });
 }
 
-export function watchInbox(db: Database.Database, mode: ExecutionMode, rights: (workflow: string) => string) {
+export function watchInbox(db: Database.Database, mode: ExecutionMode, rights: (workflow: string, revision?: number) => string) {
   function insert(hit: WatchHit) {
     // A process consumes its own receipt. If n8n was lost, make the same
     // response visible to the owner, without giving it another execution.
@@ -31,7 +31,7 @@ export function watchInbox(db: Database.Database, mode: ExecutionMode, rights: (
           AND ((?='run' AND json_extract(h.receipt,'$.action')=json(?)) OR
                (?<>'run' AND json_extract(h.receipt,'$.action.kind')<>'run'))`)
           .get(mode,hit.eventId,hit.target,hit.action.kind,JSON.stringify(hit.action),hit.action.kind)) return;
-    const launch = hit.action.kind === 'run' ? { runId: randomUUID(), rights: rights(hit.action.id) } : undefined;
+    const launch = hit.action.kind === 'run' ? { runId: randomUUID(), rights: rights(hit.action.id, hit.action.version.revision) } : undefined;
     db.prepare(`INSERT INTO runtime.inbox_items(id,mode,title,status,created_at,content) VALUES(?,?,?,'pending',?,?)`)
       .run(hit.id, mode, hit.target, Date.parse(hit.at), JSON.stringify({ kind: 'watch', hit, launch }));
   }

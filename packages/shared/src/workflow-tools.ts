@@ -99,7 +99,7 @@ export type ExecutionAction = z.infer<typeof executionAction>;
 
 export const commandAction = z.discriminatedUnion('kind', [
   executionAction, routeAction,
-  saveDraftInput.extend({ kind: z.literal('draft'), bindings: digest.optional() }),
+  saveDraftInput.omit({ autosave: true }).extend({ kind: z.literal('draft'), bindings: digest.optional() }),
 ]);
 export const commandContent = z.strictObject({
   action: commandAction, requester: z.uuid(), role: toolRole.or(z.literal('rule')), tool: internalTool, workflowId: workflowKey,

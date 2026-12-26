@@ -101,7 +101,7 @@ export function WorkflowShelf({ live = false }: { live?: boolean }) {
           <span><strong>{item.name}</strong><small>{item.id === dailyMailId ? mailSource + ' · 09:00 МСК' :
             item.id === 'sentry-fix' ? live ? 'Встроенный процесс' : 'PAY-241 · Шаблон' : item.id}</small></span>
           <Chip>{item.state === 'invalid' ? 'Проверить файл' :
-            item.state === 'unavailable' ? 'Недоступен' : item.state === 'loading' ? 'Загрузка…' :
+            item.state === 'unavailable' ? item.blocked === 'rights' ? 'Нужно подтвердить' : 'Недоступен' : item.state === 'loading' ? 'Загрузка…' :
             item.draft ? item.state === 'active' ? 'Активен · Правки' : 'Черновик' :
             item.state === 'active' ? 'Активен' : 'Остановлен'}</Chip><ArrowRight size={18} />
         </a>

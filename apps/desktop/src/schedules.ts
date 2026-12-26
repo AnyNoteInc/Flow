@@ -28,11 +28,13 @@ export function firstDate(trigger: WorkflowTrigger, after = Date.now()) {
 
 interface Options {
   db: Storage;
-  deploy: Pick<WorkflowDeployments, 'state' | 'enqueue'>;
+  deploy: Pick<WorkflowDeployments, 'state' | 'blocked' | 'enqueue'>;
   now?: () => number;
   maintenance?: (time: number) => number | undefined;
   mailReady?: () => Promise<boolean>;
   changed: () => void;
+  /** A deadline came and the process may not start. Called once for a deadline. */
+  blocked?: (workflowId: string) => void;
   failed: (workflowId: string) => void;
 }
 
@@ -43,13 +45,14 @@ const RETRY_DELAY = 15_000;
 
 // Croner computes instants. A single wake-up in the core coordinates local
 // plans and never leaves a background timer for a stopped version.
-export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, failed, maintenance, mailReady }: Options) {
+export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, blocked, failed, maintenance, mailReady }: Options) {
   const store = db.schedules;
   let timer: NodeJS.Timeout | undefined;
   let online = false;
   let asleep = false;
   let closed = false;
   const retrying = new Set<string>();
+  const told = new Map<string, string>();
   let checking: SchedulePlan | undefined;
 
   function active(plan: SchedulePlan) {
@@ -111,8 +114,14 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, fa
       if (!plan.enabled || plan.nextAt === null) continue;
       if (plan.nextAt > time) { delay = Math.min(delay, plan.nextAt - time); continue; }
       try {
-        if (!active(plan)) continue;
         const attempt = plan.activation + '.' + plan.nextAt;
+        if (!active(plan)) {
+          if (deploy.state(plan.workflowId) === 'blocked' && told.get(plan.workflowId) !== attempt) {
+            told.set(plan.workflowId, attempt);
+            blocked?.(plan.workflowId);
+          }
+          continue;
+        }
         const retry = retrying.has(attempt) && time - plan.nextAt <= RETRY_WINDOW;
         const missed = !retry && time - plan.nextAt > (woke ? 0 : 59_999);
         const next = firstDate(plan.trigger, time)!;
@@ -144,7 +153,7 @@ export function scheduleRunner({ db, deploy, now = () => Date.now(), changed, fa
       const recent = db.runs.recent({ workflowId: plan.workflowId, limit: 100 }).filter(run => run.event.source === 'schedule')
         .slice(0, 12).map(({ id, status, event }) => ({ id, status, time: new Date(event.time).toISOString() }));
       const next = plan.enabled ? nextDates(plan.trigger, now(), 24).map(date => date.toISOString()) : [];
-      return { ...plan, available, recent, next };
+      return { ...plan, available, blocked: deploy.blocked(plan.workflowId), recent, next };
     });
   }
   return {

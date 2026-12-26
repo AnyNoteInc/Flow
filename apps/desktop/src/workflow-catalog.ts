@@ -2,7 +2,7 @@ import { graphDigest, graphFiles } from '@flow/config';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import {
-  editableWorkflowId, sameRevision, saveDraftInput, workflowRecord, type GraphRevision,
+  editableWorkflowId, Refusal, sameRevision, saveDraftInput, workflowRecord, type GraphRevision,
   type VersionedWorkflow, type WorkflowActor, type WorkflowDocument, type WorkflowSummary,
 } from '@flow/shared';
 
@@ -51,16 +51,17 @@ export function workflowCatalog(home: string, history: Storage['graphs'], redact
     return { record, hash: raw?.hash ?? damagedDraft ?? null };
   }
   function get(id: string) { return read(id).record; }
-  function save(raw: { graph: WorkflowDocument; expected: GraphRevision | null }, actor: WorkflowActor = { by: 'user', tool: 'edit' }, damaged?: string) {
+  function save(raw: { graph: WorkflowDocument; expected: GraphRevision | null; autosave?: true },
+    actor: WorkflowActor = { by: 'user', tool: raw.autosave ? 'autosave' : 'edit' }, damaged?: string) {
     const { graph, expected } = saveDraftInput.parse(raw);
     if (mailTemplate && graph.id === 'mail-digest') throw new Error('Reserved template');
     safe(graph);
     const { record, hash } = read(graph.id);
-    if (record.damagedDraft !== damaged || !sameRevision(expected, record.draft) || record.applied?.status === 'archived') throw new Error('Stale draft');
+    if (record.applied?.status === 'archived') throw new Error('Archived workflow');
+    if (record.damagedDraft !== damaged || !sameRevision(expected, record.draft)) throw new Refusal('CONFLICT');
     const digest = graphDigest(graph);
     if (record.draft?.digest === digest) return record.draft;
-    const revision = Math.max(record.changes[0]?.revision ?? 0, record.applied?.revision ?? 0) + 1;
-    return history.remember({ revision, digest, graph }, actor, () => files.write(graph, true, hash));
+    return history.remember({ revision: history.next(graph.id, actor), digest, graph }, actor, () => files.write(graph, true, hash));
   }
   function summary(id: string): WorkflowSummary {
     try {

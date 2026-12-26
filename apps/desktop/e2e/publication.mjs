@@ -95,6 +95,25 @@ test('a human reviews exactly one local publication with a verified report and n
     await open();
     await processes();
     await page.getByRole('button', { name: 'Запустить версию 1' }).waitFor({ timeout: 75_000 });
+    // S8-11: settings the process does not use leave it running, those of its own role ask for a new decision.
+    const deny = role => page.evaluate(async role => {
+      const { settings, workflows } = window.flow;
+      const { epoch, tools } = await settings.access();
+      const { name } = tools.find(tool => tool.role === role && tool.selected !== 'deny' && tool.choices.includes('deny'));
+      await settings.editAccess({ kind: 'tool', role, name, policy: 'deny', epoch });
+      const { deployment, blocked } = await workflows.get('morning-digest');
+      return { deployment, blocked };
+    }, role);
+    assert.deepEqual(await deny('developer'), { deployment: 'ready', blocked: undefined });
+    assert.deepEqual(await deny('analyst'), { deployment: 'blocked', blocked: 'rights' });
+    await page.getByText('Права процесса изменились. Подтвердите его ещё раз.').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'На согласование' }).count(), 0);
+    await click('Подтвердить ещё раз');
+    await card.getByText(/Настройки доступа, которыми пользуется процесс, изменились/).waitFor();
+    await click('Опубликовать');
+    await page.getByText(/Решение принято/).waitFor();
+    await processes();
+    await page.getByRole('button', { name: 'Запустить версию 1' }).waitFor({ timeout: 25_000 });
     await page.getByRole('textbox', { name: 'Инструкция' }).fill('Подготовь сводку для повторной проверки.');
     await click('Сохранить');
     await page.getByText(/billing-api · Версия 2/).waitFor();

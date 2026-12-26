@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  publicationCard, publicationContent, publicationDecision, publicationSnapshot, runId,
-  type ExecutionMode, type PublicationCard, type PublicationContent, type PublicationDecision,
+  isDailyMail, publicationCard, publicationContent, publicationDecision, publicationSnapshot, runId, toolRole, workflowDocument,
+  type ExecutionMode, type PublicationCard, type PublicationContent, type PublicationDecision, type ToolRole, type WorkflowDocument,
 } from '@flow/shared';
 
 type Phase = 'approved' | 'written' | 'imported' | 'activating' | 'confirmed' | 'applied' | 'blocked';
@@ -15,6 +15,11 @@ function parse({ id, status, content, createdAt, version, workflow }: Row) {
     createdAt: new Date(createdAt).toISOString() });
   if (snapshot.content.workflowId !== workflow) throw new Error('Inconsistent workflow');
   return publicationCard.parse({ ...snapshot, digest: hash(JSON.stringify(snapshot)) });
+}
+
+/** Whose tools a process can call. The mail summary calls none, and a browser step works as an analyst. */
+function graphRoles(graph: WorkflowDocument): ToolRole[] {
+  return isDailyMail(graph) ? [] : graph.nodes.flatMap(node => node.type === 'agent' ? [node.parameters.role] : node.type === 'browser' ? ['analyst'] : []);
 }
 
 export function publicationStore(db: Database.Database, mode: ExecutionMode) {
@@ -34,7 +39,29 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
         FROM schedules WHERE workflow_id=? AND mode=? ORDER BY id`).all(workflow, mode),
     }));
   }
-  function rights(workflow: string) {
+  /**
+   * The settings a version of a process uses. A change of any other setting does not touch what the person approved
+   * (S8-11), and every call checks its own permission again. A site allowed in the browser, a source and Computer Use
+   * are switches that act at once, so they are no part of it. Without a version (a tool request, an observation)
+   * nothing is known to be unused, and every role counts.
+   */
+  function rights(workflow: string, revision?: number) {
+    const document = revision === undefined ? undefined : db.prepare<[string, string, number], string>(
+      'SELECT document FROM runtime.workflow_changes WHERE mode=? AND workflow_id=? AND revision=?').pluck().get(mode, workflow, revision);
+    const graph = document === undefined ? undefined : workflowDocument.parse(JSON.parse(document));
+    const roles = graph ? graphRoles(graph) : toolRole.options;
+    const uses = (scope: string) => roles.some(role => scope === role || (scope.startsWith('peer:') && scope.endsWith(':' + role))) ||
+      (roles.length > 0 && scope.startsWith('peer:') && scope.endsWith(':domain'));
+    return hash(JSON.stringify({
+      mode, policies: db.prepare<[], { scope: string }>('SELECT scope,target,policy FROM permissions ORDER BY scope,target').all()
+        .filter(row => uses(row.scope)),
+      schedules: db.prepare('SELECT id,cron,time_zone,enabled FROM schedules WHERE workflow_id=? AND activation IS NULL ORDER BY id').all(workflow),
+      repos: db.prepare(`SELECT id,remote,default_branch,perimeter,enabled FROM repos WHERE details IS NOT NULL
+        AND EXISTS (SELECT 1 FROM json_each(details,'$.workflows') WHERE value=?) ORDER BY id`).all(workflow),
+    }));
+  }
+  /** The rule of the releases before S8-11: any change of access settings anywhere. */
+  function formerRights(workflow: string) {
     return hash(JSON.stringify({
       mode, epoch: db.prepare('SELECT epoch FROM access_revision WHERE id=1').pluck().get(),
       policies: db.prepare('SELECT scope,target,policy FROM permissions ORDER BY scope,target').all(),
@@ -42,6 +69,26 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
       connections: db.prepare('SELECT id,kind,secret_ref FROM connectors WHERE comm_owner IS NULL ORDER BY id').all(),
       repos: db.prepare('SELECT id,remote,default_branch,perimeter FROM repos ORDER BY id').all(),
     }));
+  }
+  /**
+   * Approvals of an earlier release go over to the new rule, each at most once and only while nothing has changed
+   * since the person approved it. Must run before anything of this release writes access settings.
+   */
+  function carryRights() {
+    db.transaction(() => {
+      for (const id of db.prepare<[string], string>(`SELECT d.item_id FROM runtime.workflow_deployments d
+        JOIN runtime.inbox_items i ON i.id=d.item_id WHERE i.mode=? AND d.rights IS NULL`).pluck().all(mode)) {
+        let kept = '';
+        try {
+          const card = get(id), { workflowId, version } = card.content;
+          if (card.content.rights === formerRights(workflowId)) {
+            kept = rights(workflowId, version.revision);
+            audit('system', 'carried', card);
+          }
+        } catch { /* An old card this release cannot read asks for a new approval. */ }
+        db.prepare('UPDATE runtime.workflow_deployments SET rights=? WHERE item_id=?').run(kept, id);
+      }
+    }).immediate();
   }
   function audit(actor: string, action: string, card: PublicationCard) {
     db.prepare('INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,?,?,?)')
@@ -58,7 +105,7 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
   function create(value: PublicationContent) {
     const content = publicationContent.parse(value);
     return db.transaction(() => {
-      if (content.rights !== rights(content.workflowId)) throw new Error('Permissions changed');
+      if (content.rights !== rights(content.workflowId, content.version.revision)) throw new Error('Permissions changed');
       const current = db.prepare<[string, string], Row>(select + " AND workflow_id=? AND status='pending'").get(mode, content.workflowId);
       if (current) {
         const existing = parse(current);
@@ -79,7 +126,7 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
       const card = get(command.id);
       if (card.status !== 'pending' || command.version !== card.version || command.digest !== card.digest)
         throw new Error('Invalid publication receipt');
-      if (!current || card.content.rights !== rights(card.content.workflowId) ||
+      if (!current || card.content.rights !== rights(card.content.workflowId, card.content.version.revision) ||
           JSON.stringify(publicationContent.parse(current)) !== JSON.stringify(card.content)) return expire(card.id);
       const { digest, ...snapshot } = card;
       const updated = db.prepare(`UPDATE runtime.inbox_items SET status=?,version=version+1
@@ -89,8 +136,8 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
       db.prepare(`INSERT INTO runtime.approvals(id,item_id,decision,ts,actor,snapshot,digest,version)
         VALUES (?,?,?,?,'user',?,?,?)`).run(randomUUID(), card.id, command.decision, Date.now(), JSON.stringify(snapshot), digest, card.version);
       if (command.decision === 'approve') {
-        db.prepare("INSERT INTO runtime.workflow_deployments(item_id,stage,updated_at) VALUES(?,'approved',?)")
-          .run(card.id, Date.now());
+        db.prepare("INSERT INTO runtime.workflow_deployments(item_id,stage,updated_at,rights) VALUES(?,'approved',?,?)")
+          .run(card.id, Date.now(), card.content.rights);
       }
       audit('user', command.decision, card);
       return get(card.id);
@@ -109,12 +156,14 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
     return card;
   }
   function latest(workflow: string) {
-    const row = db.prepare<[string, string], { id: string; stage: Phase }>(
-      "SELECT i.id,coalesce(d.stage,'approved') AS stage FROM runtime.inbox_items i " +
+    const row = db.prepare<[string, string], { id: string; stage: Phase; rights: string | null }>(
+      "SELECT i.id,coalesce(d.stage,'approved') AS stage,d.rights FROM runtime.inbox_items i " +
       "JOIN runtime.approvals a ON a.item_id=i.id LEFT JOIN runtime.workflow_deployments d ON d.item_id=i.id " +
       "WHERE i.mode=? AND i.workflow_id=? AND i.run_id IS NULL AND i.status='approved' AND a.decision='approve' " +
       "ORDER BY a.rowid DESC LIMIT 1").get(mode, workflow);
-    return row ? { card: approved(row.id), stage: row.stage } : null;
+    if (!row) return null;
+    const card = approved(row.id);
+    return { card, stage: row.stage, rights: row.rights ?? card.content.rights };
   }
   function checkpoint(itemId: string, stage: Phase, engineId?: string) {
     return db.transaction(() => {
@@ -124,12 +173,12 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
         throw new Error('Obsolete deployment');
       // Preserve the first activation instant even when the disposable engine
       // is rebuilt. Its durable timestamp also covers a crash before schedule sync.
-      const at = db.prepare<[string, string, string | null, number], number>(`INSERT INTO runtime.workflow_deployments
-        (item_id,stage,engine_id,updated_at) VALUES(?,?,?,?)
+      const at = db.prepare<[string, string, string | null, number, string], number>(`INSERT INTO runtime.workflow_deployments
+        (item_id,stage,engine_id,updated_at,rights) VALUES(?,?,?,?,?)
         ON CONFLICT(item_id) DO UPDATE SET stage=excluded.stage,engine_id=excluded.engine_id,
         updated_at=CASE WHEN workflow_deployments.stage='applied' AND excluded.stage='applied'
           THEN workflow_deployments.updated_at ELSE excluded.updated_at END RETURNING updated_at`).pluck()
-        .get(itemId, stage, engineId ?? null, Date.now());
+        .get(itemId, stage, engineId ?? null, Date.now(), card.content.rights);
       if (at === undefined) throw new Error('Missing checkpoint');
       audit('system', stage, card);
       return at;
@@ -139,5 +188,5 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
     return db.prepare<[string], string>("SELECT DISTINCT workflow_id FROM runtime.inbox_items WHERE mode=? " +
       "AND workflow_id IS NOT NULL AND run_id IS NULL AND status='approved'").pluck().all(mode);
   }
-  return { get, list, rights, bindings, create, decide, approved, latest, checkpoint, workflows, expire: (id: string) => db.transaction(expire).immediate(id) };
+  return { get, list, rights, carryRights, bindings, create, decide, approved, latest, checkpoint, workflows, expire: (id: string) => db.transaction(expire).immediate(id) };
 }
