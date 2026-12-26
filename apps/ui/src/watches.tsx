@@ -105,7 +105,7 @@ export function Watches({ data, selected, live = false }: { live?: boolean; data
               {' · '}{item.repeat ? 'Каждый раз' : 'Один раз'}</p>
             <div className="watch-times">
               <span><Clock size={16} />До {watchDate(item.expiresAt)}</span>
-              <span>{item.checkedAt ? 'Проверено ' + watchDate(item.checkedAt) : 'Ждём первую проверку'}</span>
+              {(active || item.checkedAt) && <span>{item.checkedAt ? 'Проверено ' + watchDate(item.checkedAt) : 'Ждём первую проверку'}</span>}
             </div>
             <footer>
               {item.runId && <a href={'#/processes?run=' + item.runId}>Связанный прогон</a>}

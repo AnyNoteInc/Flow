@@ -118,6 +118,7 @@
 }
 .workflow-external h3 { font: var(--label-large); color: var(--primary); }
 .workflow-external ul { margin: 0; padding-inline-start: 20px; }
+.workflow-external > .flow-button { justify-self: start; }
 
 .event-rules { display: grid; gap: 16px; padding: 20px; min-width: 0; }
 .event-rules > header, .event-rules > section, .event-rules footer, .event-rules label.rule-switch {
