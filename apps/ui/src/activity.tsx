@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import { Button, Card, Chip, Option, Select } from '@flow/design-system'
+import { useEffect, useState } from 'react'
+import { Button, Card, Chip, Dialog, Option, Select } from '@flow/design-system'
 import { commChannel, activityLabels, type ActivityQuery, type ActivityReport, type DayReport } from '@flow/shared'
 import { ActivityMap } from './activity-map'
 import { dateLabel, padded, today, yearStart, type Selection } from './activity-calendar'
-import { ArrowRight, Bot, Clock, Inbox, Logs, Monitor, X } from './icons'
+import { ArrowRight, Bot, Clock, Inbox, Logs, Monitor } from './icons'
 import { sourceLabels, elapsed } from './queue-display'
 import { TeamActivity, useTeamOverview } from './team-overview'
 import './activity.css'
@@ -25,16 +25,11 @@ function label(group: Group, name: string) {
 }
 const duration = (time: number) => time ? elapsed(time) : '0 с'
 function Detail({ cell, who, close }: { cell: Selection; who: Who; close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null)
   const [data, set] = useState<DayReport>()
   const [error, fail] = useState(false)
   const [loading, busy] = useState(true)
   const [attempt, retry] = useState(0)
   const [cursor, next] = useState<DayReport['next']>()
-  useEffect(() => {
-    const element = dialog.current
-    if (element && !element.open) element.showModal()
-  }, [])
   useEffect(() => {
     let active = true
     busy(true)
@@ -44,12 +39,8 @@ function Detail({ cell, who, close }: { cell: Selection; who: Who; close: () => 
     }, () => { if (active) fail(true) }).finally(() => { if (active) busy(false) })
     return () => { active = false }
   }, [cell, who, cursor, attempt])
-  return <dialog ref={dialog} className="activity-detail" aria-label="События активности" onClose={close}>
-    <header>
-      <div><h2>{dateLabel(cell.date)}{cell.hour !== undefined && ' · ' + padded(cell.hour) + ':00'}</h2>
-        <small>{actors[who]} · Время на этом компьютере</small></div>
-      <Button variant="icon" aria-label="Закрыть события" onClick={() => dialog.current?.close()}><X /></Button>
-    </header>
+  return <Dialog title={[dateLabel(cell.date), cell.hour !== undefined && padded(cell.hour) + ':00', who !== 'all' && actors[who]].filter(Boolean).join(' · ')}
+    className="activity-detail" onClose={close}>
     <div className="activity-stream">
       {data?.items.map(item => <article key={item.key} data-kind={item.kind}>
         <div><strong>{activityLabels[item.kind]}</strong>
@@ -70,7 +61,7 @@ function Detail({ cell, who, close }: { cell: Selection; who: Who; close: () => 
         data?.next && <Button disabled={loading} onClick={() => next(data.next)}>Ещё события</Button>}
       {data && !data.items.length && <p>За выбранное время нет сохранённых действий.</p>}
     </div>
-  </dialog>
+  </Dialog>
 }
 
 function Summary({ report }: { report: ActivityReport }) {
