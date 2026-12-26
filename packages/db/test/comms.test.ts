@@ -661,7 +661,7 @@ it('initializes a missing checkpoint from an existing communication cursor at up
     old.exec('DROP TABLE browser_accounts');
     old.exec('DROP TABLE company_connections');
     old.exec('ALTER TABLE connectors DROP COLUMN comm_seen');
-    old.exec('DELETE FROM __drizzle_migrations WHERE rowid IN (SELECT rowid FROM __drizzle_migrations ORDER BY rowid DESC LIMIT 6)');
+    old.exec('DELETE FROM __drizzle_migrations WHERE created_at >= 1797597100001');
   } finally {old.close();}
   await start();
   const restored=await resetRuntime();
