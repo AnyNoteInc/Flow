@@ -72,6 +72,12 @@ it('makes a branch in Flow\'s own copy, edits and commits there, and pushes only
   const conflict = await h['repos.write']({ ...branch, path: 'main.go', text: 'mine\n', version: file.version });
   expect(conflict).toMatchObject({ saved: false, current: { kind: 'text', text: 'package main // fix\n' } });
   expect((await h['repos.push'](branch)).refused).toBe('nothing');
+  // What a commit would take, before it is made (S8-12).
+  expect(await h['repos.branchChanges'](branch)).toMatchObject({ ok: true, value: { files: [{ path: 'main.go', status: 'modified' }], truncated: false } });
+  expect(await h['repos.branchDiff']({ ...branch, path: 'main.go' })).toMatchObject({ ok: true, value: { kind: 'text', text: expect.stringContaining('+package main // fix') as string } });
+  expect(await h['repos.branchDiff']({ ...branch, path: 'other.go' })).toEqual({ ok: false, reason: 'gone' });
+  expect(await h['repos.branchFind']({ ...branch, query: 'MAIN' })).toMatchObject({ ok: true, value: { files: ['main.go'], total: 1 } });
+  expect(await h['repos.branchChanges']({ ...branch, branch: randomUUID() })).toEqual({ ok: false, reason: 'missing' });
   const committed = await h['repos.commit']({ ...branch, message: 'Исправить', author: { name: 'Виктор', email: 'v@example.invalid' } });
   expect(committed.committed).toMatch(/^[0-9a-f]{40}$/);
   expect(committed.branches[0]).toMatchObject({ name: 'fix/one', ahead: 1, changes: 0, state: 'ready', pending: false });

@@ -6,7 +6,7 @@ import {
   type ChangedFile, type CommitChanges, type CommitLabel, type CommitPage, type FileDiff, type FoundFiles, type GraphCommit, type KnownBranch, type KnownBranches,
   type RepositoryActivity, type RepositoryFile, type RepositoryListing, type RepositoryStats, type ViewRefusal,
 } from '@flow/shared';
-import { diffFlags, literal, maxFileDiff, workingDiff } from './changes.js';
+import { diffFlags, literal, maxFileDiff, workingDiff, workingFiles, type WorkingCopy } from './changes.js';
 import { readFolder, readInside, readLinkInside, textOf } from './local-branches.js';
 import { distance, languageOf, remotesOf, shortRef, when, words, type OpenRepository } from './local-repos.js';
 
@@ -257,13 +257,9 @@ export async function readFile(repository: OpenRepository, commit: string | null
 }
 
 const filesSearched = 200_000;
-/** Files by their name or path, of the folder on disk (without the ones git ignores) or of a commit. */
-export async function findFiles(repository: OpenRepository, commit: string | null, query: string): Promise<FoundFiles> {
-  const { git, path } = repository;
+/** Of these files, the ones whose path holds every word of the query. `there`: git still names a file somebody removed, and a submodule by its folder. */
+async function matching(all: string[], query: string, there: (file: string) => Promise<boolean>): Promise<FoundFiles> {
   const asked = query.normalize('NFC').toLowerCase().split(/\s+/).filter(Boolean);
-  const all = commit === null ? [...new Set((await git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'], widest)).text.split('\0'))] :
-    (await git(['ls-tree', '-r', '-z', '--full-tree', await known(repository, commit)], widest)).text.split('\0')
-      .flatMap(row => /^(?:100|120)\d{3} blob [0-9a-f]+\t(.+)$/s.exec(row)?.[1] ?? []);
   const found = all.slice(0, filesSearched).flatMap(file => {
     const text = file.normalize('NFC').toLowerCase(), name = text.slice(text.lastIndexOf('/') + 1);
     return asked.every(word => text.includes(word)) && branchPath.safeParse(file).success ? [{ file, inName: asked.every(word => name.includes(word)) }] : [];
@@ -272,12 +268,21 @@ export async function findFiles(repository: OpenRepository, commit: string | nul
   let missing = 0;
   for (const { file } of found) {
     if (files.length === 100) break;
-    // Git still names a file the person removed, and a submodule by its folder.
-    const there = commit !== null || !isClosed(repository, file) && await lstat(join(path, file)).then(info => info.isFile() || info.isSymbolicLink(), () => false);
-    if (there) files.push(file); else missing++;
+    if (await there(file)) files.push(file); else missing++;
   }
   return { files, total: found.length - missing, truncated: all.length > filesSearched };
 }
+const onDisk = (path: string, file: string) => lstat(join(path, file)).then(info => info.isFile() || info.isSymbolicLink(), () => false);
+/** Files by their name or path, of the folder on disk (without the ones git ignores) or of a commit. */
+export async function findFiles(repository: OpenRepository, commit: string | null, query: string): Promise<FoundFiles> {
+  const { git, path } = repository;
+  if (commit === null) return matching([...new Set((await git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'], widest)).text.split('\0'))], query,
+    async file => !isClosed(repository, file) && onDisk(path, file));
+  const tree = (await git(['ls-tree', '-r', '-z', '--full-tree', await known(repository, commit)], widest)).text;
+  return matching(tree.split('\0').flatMap(row => /^(?:100|120)\d{3} blob [0-9a-f]+\t(.+)$/s.exec(row)?.[1] ?? []), query, async () => true);
+}
+/** The same in the working copy of a branch of Flow. */
+export const findInCopy = async (copy: WorkingCopy, query: string) => matching(await workingFiles(copy), query, file => onDisk(copy.path, file));
 
 const people = (counts: Map<string, number>) => [...counts].map(([name, commits]) => ({ name, commits })).sort((a, b) => b.commits - a.commits).slice(0, 10);
 /** Numbers about the current commit. What git cannot count in time is null, and the rest still shows. */

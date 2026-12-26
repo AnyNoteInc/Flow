@@ -152,6 +152,13 @@ export async function workingChanges(copy: WorkingCopy, only?: string) {
   return { files: files.slice(0, maxFiles), truncated: partial || files.length > maxFiles || others.length > maxFiles };
 }
 
+/** Every file of a working copy apart from the ones git is told to ignore, as git names them. */
+export async function workingFiles(copy: WorkingCopy) {
+  const { text, full } = await git(copy, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], 67_108_864);
+  if (!full) throw new Error('git output too large');
+  return [...new Set(text.split('\0'))];
+}
+
 /** The diff of one listed file, as `git diff HEAD` shows it, or why it is not shown. */
 export async function workingDiff(copy: WorkingCopy, path: string): Promise<FileDiff> {
   if (!gitPath.safeParse(path).success) throw new Error('Unknown file');

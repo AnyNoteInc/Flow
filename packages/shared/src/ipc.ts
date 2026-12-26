@@ -5,7 +5,7 @@ import { serverAuthentication, serverDecision, serverDirectory, serverImports } 
 import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
 import { localCommitId, localFolderAdded, localFolderRef, localFolders, localNodeRef, localRepository } from './local-folders.ts';
 import {
-  branchCommitInput, branchFile, branchFolder, branchListing, branchPath, branchPushCard, branchPushDecision, branchPushOutcome, branchSave, commandKind,
+  branchChanges, branchCommitInput, branchFile, branchFolder, branchListing, branchPath, branchPushCard, branchPushDecision, branchPushOutcome, branchSave, commandKind,
   fileVersion, localAuthor, localBranchRef, localBranchesResult, maxEditedFile, repositoryCommands,
 } from './local-branches.ts';
 import {
@@ -553,6 +553,10 @@ export const requests = {
   'repos.tree': { args: z.tuple([localBranchRef.extend({ dir: branchFolder })]), result: branchListing },
   'repos.read': { args: z.tuple([localBranchRef.extend({ path: branchPath })]), result: branchFile },
   'repos.write': { args: z.tuple([localBranchRef.extend({ path: branchPath, text: z.string().max(maxEditedFile), version: fileVersion.nullable() })]), result: branchSave },
+  // S8-12: what a commit of the copy would take, and its files by name.
+  'repos.branchChanges': { args: z.tuple([localBranchRef]), result: viewAnswer(branchChanges) },
+  'repos.branchDiff': { args: z.tuple([localBranchRef.extend({ path: gitPath })]), result: viewAnswer(fileDiff) },
+  'repos.branchFind': { args: z.tuple([localBranchRef.extend({ query: z.string().trim().min(1).max(200) })]), result: viewAnswer(foundFiles) },
   'repos.commit': { args: z.tuple([branchCommitInput]), result: localBranchesResult },
   'repos.push': { args: z.tuple([localBranchRef]), result: localBranchesResult },
   // S8-12: a repository of the person's folder as it is, read only. `commit` null: the folder on disk.

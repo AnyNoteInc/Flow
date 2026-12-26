@@ -77,6 +77,8 @@ export const localBranchesResult = localBranches.extend({
 });
 export const branchEntry = z.strictObject({ name: z.string().min(1).max(255), kind: z.enum(['file', 'folder']) });
 export const branchListing = z.strictObject({ entries: z.array(branchEntry).max(2000), truncated: z.boolean() });
+/** S8-12: what a working copy changed since its last commit: a commit takes all of it, apart from nested repositories. */
+export const branchChanges = z.strictObject({ files: z.array(changedFile).max(500), truncated: z.boolean() });
 /** A file's content and a digest of it: a save names the version it changed, and the core refuses a stale one. */
 export const fileVersion = z.string().regex(/^[0-9a-f]{64}$/);
 export const maxEditedFile = 1_048_576;
@@ -132,6 +134,7 @@ export type LocalAuthor = z.infer<typeof localAuthor>;
 export type BranchRefusal = z.infer<typeof branchRefusal>;
 export type BranchEntry = z.infer<typeof branchEntry>;
 export type BranchListing = z.infer<typeof branchListing>;
+export type BranchChanges = z.infer<typeof branchChanges>;
 export type BranchFile = z.infer<typeof branchFile>;
 export type BranchSave = z.infer<typeof branchSave>;
 export type BranchPush = z.infer<typeof branchPush>;

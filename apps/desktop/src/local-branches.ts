@@ -4,13 +4,13 @@ import { join } from 'node:path';
 import { closedFolders } from '@flow/config';
 import type { LocalBranchRow, Storage } from '@flow/db';
 import {
-  branchCopy, branchOutgoing, branchState, commitBranch, createBranch, fetchCommand, listFolder, localClone, personAuthor, personBranches, pushBranch,
-  readBranchFile, removeBranch, syncClone, updateBranch, writeBranchFile, type BranchBase, type BranchHome, type WorkingCopy,
+  branchCopy, branchOutgoing, branchState, commitBranch, createBranch, fetchCommand, findInCopy, listFolder, localClone, personAuthor, personBranches, pushBranch,
+  readBranchFile, removeBranch, syncClone, updateBranch, viewReason, workingChanges, workingDiff, writeBranchFile, type BranchBase, type BranchHome, type WorkingCopy,
 } from '@flow/engine';
 import {
   branchFile, branchListing, branchPushCard, branchPushOutcome, branchSave, credentialLiteral, localBranchesResult, localBranchName, sensitiveKey, workspaceLocation,
   type BranchFile, type BranchListing, type BranchPushCard, type BranchPushOutcome, type BranchRefusal, type BranchSave,
-  type LocalAuthor, type LocalBranch, type LocalBranchesResult, type RepositoryCommands, type WorkspaceLocation,
+  type LocalAuthor, type LocalBranch, type LocalBranchesResult, type RepositoryCommands, type ViewAnswer, type WorkspaceLocation,
 } from '@flow/shared';
 import type { Look } from './inspections';
 import type { localFolderHandlers, NodeRef } from './local-folders';
@@ -84,6 +84,16 @@ export function localBranchHandlers(options: Options) {
     const { copy } = await branchOf(input);
     if (!copy) throw new Error('Branch missing');
     return copy;
+  }
+
+  /** S8-12: one look into the working copy of a branch; the person reads why there is none. */
+  async function look<T>(input: BranchRef, name: string, read: (copy: WorkingCopy) => Promise<T>): Promise<ViewAnswer<T>> {
+    owner(input);
+    const ask = options.folders.asks(name, input);
+    const found = await branchOf(input).catch(() => undefined);
+    if (!found?.copy) return { ok: false, reason: 'missing' };
+    const { copy } = found;
+    try { return { ok: true, value: await options.folders.inspection(() => read(copy), ask) }; } catch (error) { return { ok: false, reason: viewReason(error) }; }
   }
 
   async function view(input: NodeRef, extra: Partial<Pick<LocalBranchesResult, 'created' | 'committed' | 'updated' | 'refused'>> = {}, look?: Look): Promise<LocalBranchesResult> {
@@ -304,6 +314,9 @@ export function localBranchHandlers(options: Options) {
       'repos.read': async (input: BranchRef & { path: string }): Promise<BranchFile> => branchFile.parse(await readBranchFile(await copyOf(input), input.path)),
       'repos.write': async (input: BranchRef & { path: string; text: string; version: string | null }): Promise<BranchSave> =>
         branchSave.parse(await writeBranchFile(await copyOf(input), input.path, input.text, input.version)),
+      'repos.branchChanges': (input: BranchRef) => look(input, 'branchChanges', copy => workingChanges(copy)),
+      'repos.branchDiff': (input: BranchRef & { path: string }) => look(input, 'branchDiff', copy => workingDiff(copy, input.path)),
+      'repos.branchFind': (input: BranchRef & { query: string }) => look(input, 'branchFind', copy => findInCopy(copy, input.query)),
       'repos.commit': commit,
       'repos.push': push,
       'inbox.pushes': ({ generation }: Session): BranchPushCard[] => {
