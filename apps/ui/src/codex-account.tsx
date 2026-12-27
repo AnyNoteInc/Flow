@@ -31,7 +31,7 @@ export function CodexAccount({ account, failed, working, run }: AccountControl) 
             <p>{replay ? 'Чат использует тестовые записи. Сообщения остаются на этом компьютере.' :
               account.mode === 'smoke' ? 'После закрытия проверочного сеанса потребуется войти снова.' :
               'Ваши личные настройки Codex не меняются.'}</p>
-            {account.memoryAccess === 'ready' && <a href="#/memory">Настройки памяти</a>}
+            {account.memoryAccess === 'ready' && <a href="#/settings?group=memory">Настройки памяти</a>}
           </div>}
           <div className="account-actions">
             {connected && <a href="#/overview"><MessageSquare size={16} aria-hidden />Открыть чат</a>}

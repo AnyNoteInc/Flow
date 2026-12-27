@@ -132,14 +132,17 @@ it.skipIf(process.platform !== 'darwin' || !existsSync(codex))('runs tests in th
   const port = (server.address() as { port: number }).port;
   try {
     const cwd = mkdtempSync(join(home, 'tree-')), temp = mkdtempSync(join(home, 'temp-'));
+    // More neighbours than the sandbox takes rules (S8-15): each stays closed, and the program still starts.
+    for (let i = 0; i < 2000; i++) writeFileSync(join(home, 'near-' + i), 'near');
     // The shared temporary folders are read by programs outside the sandbox: a cache planted there would run (S6-15).
     const planted = join('/tmp', 'flow-' + randomUUID());
-    const script = 'echo in > inside.txt && echo inside-ok; (echo out > ' + outside + '/x.txt && echo outside-written) 2>/dev/null || echo outside-denied; ' +
+    const script = 'echo in > inside.txt && echo inside-ok; cat "' + home + '/near-1999" 2>/dev/null || echo near-denied; (echo out > ' + outside + '/x.txt && echo outside-written) 2>/dev/null || echo outside-denied; ' +
       '(nc -z -w 2 127.0.0.1 ' + port + ' && echo network-open) 2>/dev/null || echo network-closed; ' +
       '(echo x > ' + planted + ' && echo shared-written) 2>/dev/null || echo shared-denied; echo "$TMPDIR"; echo x > "$TMPDIR/own" && echo own-ok';
     const result = await sandboxed(codex, join(home, 'state'), cwd, '/bin/sh', ['-c', script], { temp, timeoutMs: 30_000 });
     expect(result.output).toContain('inside-ok');
     expect(result.output).toContain('outside-denied');
+    expect(result.output).toContain('near-denied');
     expect(result.output).toContain('network-closed');
     for (const part of ['shared-denied', temp, 'own-ok']) expect(result.output).toContain(part);
     expect(existsSync(planted)).toBe(false);

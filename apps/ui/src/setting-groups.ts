@@ -14,7 +14,7 @@ export const sections: Section[] = [
   { id: 'agents', title: 'Агенты и скиллы', icon: Sparkle, source: 'agents/ · skills/ · AGENTS.md',
     terms: 'роли разработчик аналитик ревьюер инструкции профили навыки skills' },
   { id: 'memory', title: 'Память', icon: Brain, source: 'flow.db · settings',
-    terms: 'чат запоминать лимиты codex порог запас внешние инструменты папка сброс процессы бюджет контекст автоматическое принятие фактов уборка расписание' },
+    terms: 'чат запоминать лимиты codex порог запас внешние инструменты папка сброс процессы заметки контекст уборка расписание' },
   { id: 'mcp', title: 'MCP-серверы', icon: Puzzle, source: 'mcp/ · flow.db',
     terms: 'шлюз допуск права инструменты вызов доверие подключить' },
   { id: 'workflows', title: 'Процессы и правила', icon: Spline, source: 'workflows/ · flow.db',

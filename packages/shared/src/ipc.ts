@@ -2,16 +2,20 @@ import { commRequests,commRef } from './comms.ts';
 import { portableCollections, transferName, importPreview, importChoice, importReport } from './transfer.ts';
 import { editExternalPermission, toolCard, toolChoice, toolMatrix } from './tool-access.ts';
 import { serverAuthentication, serverDecision, serverDirectory, serverImports } from './trust.ts';
-import { repositoryBranch, repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
-import { localFolderAdded, localFolderRef, localFolders, localNodeRef, localRepository } from './local-folders.ts';
+import { repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
+import { localCommitId, localFolderAdded, localFolderRef, localFolders, localNodeRef, localRepository } from './local-folders.ts';
 import {
-  branchCommitInput, branchFile, branchFolder, branchListing, branchPath, branchPushCard, branchPushDecision, branchPushOutcome, branchSave,
-  fileVersion, localBranchRef, localBranchesResult, maxEditedFile,
+  branchChanges, branchCommitInput, branchFile, branchFolder, branchListing, branchPath, branchPushCard, branchPushDecision, branchPushOutcome, branchSave, commandKind,
+  fileVersion, localAuthor, localBranchRef, localBranchesResult, maxEditedFile, repositoryCommands,
 } from './local-branches.ts';
+import {
+  commandHints, commitChanges, commitPage, foundFiles, gitPath, knownBranches, maxCommits, repositoryActivity, repositoryFile, repositoryListing,
+  repositoryStats, viewAnswer,
+} from './local-history.ts';
 import { mailCard, mailDecision, mailState } from './mail.ts';
 import { profileQuery, profileRead, profileAction, profileSave, profileDirectory, profileCard, profileRow } from './profiles.ts';
 import { teamList, teamAction, material } from './packages.ts';
-import { processMemorySettings, memoryPreferences, configureMemory, memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
+import { processMemorySettings, memoryPreferences, configureMemory, memoryPage, memoryQuery, memoryUpdate, memoryRef, addMemory, memoryAreas, memoryBatchCard, memoryBatchDecision, memoryBatchResult, memoryChange, memoryPlace, codexFileRef, codexFiles, codexFileText, codexHits, indexedMemory, memorySession, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { backupList, backupRef, standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
 import { codexModels, presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { observationInput, observationPatch, observationPicked, observationProbe, observationProgram, observationReading, observationResult, observationToolChoice, observationView } from './observation-records.ts';
@@ -20,7 +24,7 @@ import { externalLimit } from './tools.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
 import { chatRoute, chatRouteOption, chatMessage, chatProgress, citation, sourceExcerpt, conversation, historyFilter, historyItem, sessionModel, contextUsage, workingCopyChanges, fileDiff, sessionChange } from './conversations.ts';
-import { maxTerminals, terminalInfo, terminalInput, terminalOutput, terminalScreen, terminalSize } from './terminal.ts';
+import { branchTerminal, maxTerminals, terminalInfo, terminalInput, terminalOutput, terminalScreen, terminalSize } from './terminal.ts';
 import { browserAccount, browserAction, browserAddress, browserCard, browserChoice, browserLogin, browserPlace, browserOpened, browserSite, browserSiteKey,
   browserSitePolicy, browserSiteRule, browserState, maxBrowserAccounts, maxBrowserCards, maxBrowserLogins, maxBrowserSites } from './browser.ts';
 import { computerCard, computerChoice, computerOutcome, computerRule, computerUseStatus, maxComputerCards, maxComputerRules } from './computer.ts';
@@ -42,6 +46,7 @@ import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 import { updatesStatus } from './updates.ts';
 
 const id = z.string().min(1).max(256);
+const refName = z.string().min(1).max(255);
 const text = z.string().min(1);
 const timestamp = z.iso.datetime({ offset: true });
 const authMethod = z.enum(['chatgpt', 'apiKey']);
@@ -53,7 +58,7 @@ const authStatus = z.strictObject({
   mode: z.enum([...executionMode.options, 'smoke']).optional(),
   pending: z.boolean().optional(),
   loginError: z.enum(['credentials', 'failed']).optional(),
-  memoryAccess: z.enum(['ready', 'unavailable', 'differentAccount']).optional(),
+  memoryAccess: z.enum(['ready', 'unavailable', 'differentAccount', 'managed']).optional(),
   online: z.boolean().optional(),
 });
 const chatIdentity = z.strictObject({ threadId: id, generation: z.int().nonnegative() });
@@ -385,9 +390,9 @@ export const requests = {
   'memory.suggest': { args: z.tuple([suggestMemory]), result: memoryOutcome },
   'inbox.memory': { args: z.tuple([memorySession]), result: z.array(memoryCard).max(150) },
   'inbox.decideMemory': { args: z.tuple([memorySession.extend({ input: memoryDecision })]), result: memoryOutcome },
-  'inbox.memoryDrafts': { args: z.tuple([memorySession]), result: z.array(memoryProposal).max(100) },
+  'inbox.memoryBatches': { args: z.tuple([memorySession]), result: z.array(memoryBatchCard).max(150) },
+  'inbox.decideMemoryBatch': { args: z.tuple([memorySession.extend({ input: memoryBatchDecision })]), result: memoryBatchResult },
   'memory.used': { args: z.tuple([memorySession.extend({ run: z.uuid() })]), result: z.array(indexedMemory).max(100) },
-  'memory.codex.notes': { args: z.tuple([memorySession]), result: z.array(memoryText).max(100) },
   'mail.status': { args: z.tuple([memorySession]), result: mailState },
   'mail.start': { args: z.tuple([memorySession.extend({ version: graphRevision })]), result: z.strictObject({ runId }) },
   'inbox.mail': { args: z.tuple([memorySession]), result: z.array(mailCard).max(100) },
@@ -420,7 +425,12 @@ export const requests = {
   'memory.codex.status': { args: none, result: memoryStatus },
   'memory.codex.setForThread': { args: z.tuple([id, z.boolean()]), result: done },
   'memory.codex.reset': { args: none, result: done },
-  'memory.codex.openFolder': { args: none, result: done },
+  'memory.codex.files': { args: z.tuple([memorySession]), result: codexFiles },
+  'memory.codex.read': { args: z.tuple([codexFileRef]), result: codexFileText },
+  'memory.codex.search': { args: z.tuple([memorySession.extend({ text: text.max(240) })]), result: codexHits },
+  'memory.openFolder': { args: z.tuple([memoryPlace]), result: done },
+  'memory.areas': { args: z.tuple([memorySession]), result: memoryAreas },
+  'memory.add': { args: z.tuple([addMemory]), result: memoryChange },
   // S6-14: Codex memory of process runs in state/codex-runs, apart from the chat.
   'memory.processes.status': { args: none, result: z.strictObject({ account: processMemoryAccount }) },
   'memory.processes.login': { args: none, result: done },
@@ -428,8 +438,8 @@ export const requests = {
   'memory.processes.reset': { args: none, result: done },
   'memory.list': { args: z.tuple([memoryQuery]), result: memoryPage },
   'memory.search': { args: z.tuple([memoryQuery.extend({ text: text.max(240) })]), result: memoryPage },
-  'memory.update': { args: z.tuple([memorySession.extend({ input: memoryUpdate })]), result: done },
-  'memory.forget': { args: z.tuple([memorySession.extend({ input: memoryRef })]), result: done },
+  'memory.update': { args: z.tuple([memorySession.extend({ input: memoryUpdate })]), result: memoryChange },
+  'memory.forget': { args: z.tuple([memorySession.extend({ input: memoryRef })]), result: memoryChange },
   'activity.day': { args: z.tuple([dayQuery]), result: dayReport },
   'activity.query': { args: z.tuple([activityQuery]), result: activityReport },
   'logs.list': { args: z.tuple([logListFilter.optional()]), result: z.array(logSource) },
@@ -561,13 +571,39 @@ export const requests = {
   'repos.local': { args: z.tuple([localNodeRef]), result: localRepository },
   'repos.branches': { args: z.tuple([localNodeRef]), result: localBranchesResult },
   'repos.perimeter': { args: z.tuple([localNodeRef.extend({ perimeter: z.boolean() })]), result: localBranchesResult },
-  'repos.createBranch': { args: z.tuple([localNodeRef.extend({ name: repositoryBranch, base: repositoryBranch })]), result: localBranchesResult },
+  // A name Git does not take is an answer the person can act on, not a rejected request. `remote`: the base is a branch of it (S8-12).
+  'repos.createBranch': { args: z.tuple([localNodeRef.extend({ name: refName, base: refName, remote: refName.nullable().optional() })]), result: localBranchesResult },
+  /** Brings later commits of the base into the branch. `author` signs a merge; without one the person's Git name is taken. */
+  'repos.updateBranch': { args: z.tuple([localBranchRef.extend({ author: localAuthor.optional() })]), result: localBranchesResult },
   'repos.removeBranch': { args: z.tuple([localBranchRef]), result: localBranchesResult },
   'repos.tree': { args: z.tuple([localBranchRef.extend({ dir: branchFolder })]), result: branchListing },
   'repos.read': { args: z.tuple([localBranchRef.extend({ path: branchPath })]), result: branchFile },
   'repos.write': { args: z.tuple([localBranchRef.extend({ path: branchPath, text: z.string().max(maxEditedFile), version: fileVersion.nullable() })]), result: branchSave },
+  // S8-12: what a commit of the copy would take, and its files by name.
+  'repos.branchChanges': { args: z.tuple([localBranchRef]), result: viewAnswer(branchChanges) },
+  'repos.branchDiff': { args: z.tuple([localBranchRef.extend({ path: gitPath })]), result: viewAnswer(fileDiff) },
+  'repos.branchFind': { args: z.tuple([localBranchRef.extend({ query: z.string().trim().min(1).max(200) })]), result: viewAnswer(foundFiles) },
   'repos.commit': { args: z.tuple([branchCommitInput]), result: localBranchesResult },
   'repos.push': { args: z.tuple([localBranchRef]), result: localBranchesResult },
+  // S8-12: a repository of the person's folder as it is, read only. `commit` null: the folder on disk.
+  'repos.log': { args: z.tuple([localNodeRef.extend({ skip: z.int().min(0).max(maxCommits), from: localCommitId.optional() })]), result: viewAnswer(commitPage) },
+  /** Counting ahead and behind may take long: the list comes without it first. */
+  'repos.refs': { args: z.tuple([localNodeRef.extend({ query: z.string().trim().max(200).optional(), counts: z.literal(true).optional() })]), result: viewAnswer(knownBranches) },
+  'repos.commitFiles': { args: z.tuple([localNodeRef.extend({ commit: localCommitId })]), result: viewAnswer(commitChanges) },
+  'repos.commitDiff': { args: z.tuple([localNodeRef.extend({ commit: localCommitId, path: gitPath })]), result: viewAnswer(fileDiff) },
+  'repos.files': { args: z.tuple([localNodeRef.extend({ commit: localCommitId.nullable(), dir: branchFolder })]), result: viewAnswer(repositoryListing) },
+  'repos.file': { args: z.tuple([localNodeRef.extend({ commit: localCommitId.nullable(), path: branchPath })]), result: viewAnswer(repositoryFile) },
+  'repos.find': { args: z.tuple([localNodeRef.extend({ commit: localCommitId.nullable(), query: z.string().trim().min(1).max(200) })]), result: viewAnswer(foundFiles) },
+  'repos.change': { args: z.tuple([localNodeRef.extend({ path: gitPath })]), result: viewAnswer(fileDiff) },
+  'repos.stats': { args: z.tuple([localNodeRef]), result: viewAnswer(repositoryStats) },
+  'repos.activity': { args: z.tuple([localNodeRef]), result: viewAnswer(repositoryActivity) },
+  // S8-12: only the person writes the commands, here; the core runs the saved text and takes none from the window.
+  'repos.commands': { args: z.tuple([localNodeRef.extend(repositoryCommands.shape)]), result: localBranchesResult },
+  'repos.commandHints': { args: z.tuple([localNodeRef]), result: viewAnswer(commandHints) },
+  /** The person's terminals in copies of branches. They outlive the chat; typing, size and closing go by `terminal.*`. */
+  'repos.terminals': { args: z.tuple([memorySession]), result: z.array(terminalInfo).max(maxTerminals) },
+  'repos.openTerminal': { args: z.tuple([localBranchRef.extend({ size: terminalSize, run: commandKind.optional() })]), result: branchTerminal },
+  'repos.attachTerminal': { args: z.tuple([memorySession.extend({ id: z.uuid() })]), result: terminalScreen },
   'repos.ask': { args: z.tuple([chatIdentity.extend({ project: repositoryRef, text: text.max(2000) })]), result: z.strictObject({ threadId: z.uuid() }) },
   'mcp.imports': { args: z.tuple([memorySession]), result: serverImports },
   'mcp.list': { args: z.tuple([memorySession]), result: serverDirectory },

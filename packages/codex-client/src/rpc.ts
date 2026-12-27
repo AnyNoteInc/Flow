@@ -2,7 +2,6 @@ import { z } from 'zod';
 import { activity, notification, protocol, readComputerPrompt, type ComputerPrompt, type Method, type Notification, type Params, type Result } from './protocol.js';
 
 export interface Transport {
-  recordedNotes?: () => string[];
   /** The app-server process, where there is one (S7-06). */
   pid?: number;
   start(receive: (message: unknown) => void, closed: () => void): void;

@@ -56,7 +56,7 @@ export function MailPage({ run }: { run: string | null }) {
     <div className="workflow-controls">
       <div className="workflow-actions">
         {detail && <><Chip>{stateNames[detail.status]}</Chip><a href={'#/processes?run=' + detail.id + '&tab=log'}>Журнал прогона</a></>}
-        <a href="#/memory?tab=processes">Память процессов</a>
+        <a href="#/memory?kind=workflow">Память процессов</a>
       </div>
       <a href="#/inbox">Перейти во «Входящие»</a>
     </div>

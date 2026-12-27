@@ -1,14 +1,16 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readlink, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
 import {
-  localAuthor, localBranchId, localCommitId, maxEditedFile, repositoryBranch,
-  type BranchEntry, type BranchFile, type BranchListing, type BranchSave, type ChangedFile, type LocalAuthor,
+  localAuthor, localBranchId, localBranchName, localCommitId, maxEditedFile,
+  type BranchFile, type BranchListing, type BranchPush, type BranchSave, type ChangedFile, type LocalAuthor,
 } from '@flow/shared';
-import { workingChanges, type WorkingCopy } from './changes.js';
-import { emptyTrees, findGit, gitFor, personRepository, quoted, remoteHost, remotesOf, shownRemote, type Git } from './local-repos.js';
+import { literal, type WorkingCopy } from './changes.js';
+import {
+  cloneFormat, emptyTrees, findGit, gitFor, personRepository, quoted, remoteHost, remotesOf, shownRemote, smallFile, words, type Git, type OpenRepository,
+} from './local-repos.js';
 
 // S7-11: Flow's own clone of a repository of the person's folder, and a working copy of each branch in it. Git reads
 // the person's repository only in its sandbox (S7-10), to write a bundle into the clone; every other command runs on the
@@ -29,97 +31,144 @@ export interface BranchHome {
 export const localClone = (home: BranchHome, repository: string) => join(home.workspace, 'repos', 'local-' + localBranchId.parse(repository));
 export const branchWorktree = (home: BranchHome, branch: string) => join(home.workspace, 'worktrees', localBranchId.parse(branch));
 
-async function program() {
-  return process.platform === 'darwin' ? await findGit() : 'git';
-}
+/** What a branch of Flow's started from: the person's own branch, or one only a remote has, as their last `git fetch` left it (S8-12). */
+export interface BranchBase { branch: string; base: string; remote: string | null }
+// In the clone the person's branches are `local/<name>`, one of a remote that a copy started from is `server/<remote>/<name>`,
+// and `refs/flow/base/<branch id>` is the last commit Flow saw on a branch's base: it stays when the person removes the base.
+const mirrored = ({ base, remote }: BranchBase) => 'refs/remotes/' + (remote === null ? 'local/' : `server/${remote}/`) + base;
+const kept = (branch: string) => 'refs/flow/base/' + localBranchId.parse(branch);
+/** Two names the disk may keep as one file: a clone has a place for one of them only. */
+const onDisk = (name: string) => name.normalize('NFC').toLowerCase();
+
 /** git on Flow's clone: no settings of the person, no hooks, no links checked out as links. */
 async function own(home: BranchHome, path: string, dir: string, env?: NodeJS.ProcessEnv, timeout = 60_000): Promise<Git> {
-  const git = await program();
-  if (!git) throw new Error('No git');
-  const format = (await gitFor(path, dir, home.quiet, { program: git })(['rev-parse', '--show-object-format'])).text.trim();
-  const tree = emptyTrees[format];
-  if (!tree) throw new Error('Unusual repository');
-  return gitFor(path, dir, home.quiet, { program: git }, ['-c', 'core.symlinks=false', '-c', 'core.autocrlf=false', '-c', 'commit.gpgSign=false',
-    '-c', 'tag.gpgSign=false', '-c', 'user.useConfigOnly=false'], tree, { env: { GIT_CEILING_DIRECTORIES: dirname(path), ...env }, timeout });
+  const program = await findGit();
+  if (!program) throw new Error('No git');
+  return gitFor(path, dir, home.quiet, { program }, ['-c', 'core.symlinks=false', '-c', 'core.autocrlf=false', '-c', 'commit.gpgSign=false',
+    '-c', 'tag.gpgSign=false', '-c', 'user.useConfigOnly=false'], emptyTrees[await cloneFormat(dir)],
+  { env: { GIT_CEILING_DIRECTORIES: dirname(path), ...env }, timeout });
 }
 async function plainFolder(path: string) {
   const info = await lstat(path).catch(() => undefined);
   return !!info?.isDirectory() && await realpath(path).catch(() => '') === path;
 }
 
-/** The person's repository and Flow's clone of it, up to date with every branch of the person's one. */
-export async function syncClone(home: BranchHome, root: string, place: string, repository: string, local = false) {
+const maxBases = 500;
+/**
+ * The person's branches and the bases of Flow's: each with the ref it has there, the one in Flow's clone and its commit.
+ * The bases come first, then the branch the person is on, the usual main ones and the rest by their last commit.
+ */
+async function personTips(git: Git, branches: readonly BranchBase[]) {
+  const bases = new Map(branches.map(item => [item.remote === null ? 'refs/heads/' + item.base : `refs/remotes/${item.remote}/${item.base}`, mirrored(item)]));
+  const listed = (await git(['for-each-ref', '--sort=-committerdate', '--format=%(HEAD)%(objectname) %(refname)', 'refs/heads',
+    ...[...bases.keys()].filter(ref => ref.startsWith('refs/remotes/'))], 33_554_432)).text.split('\n');
+  const tips = listed.flatMap(line => {
+    const [, head, commit, from] = /^([* ])([0-9a-f]{40}|[0-9a-f]{64}) (.+)$/.exec(line) ?? [];
+    const name = from?.startsWith('refs/heads/') ? from.slice('refs/heads/'.length) : null;
+    const to = from && (bases.get(from) ?? (name !== null && localBranchName.safeParse(name).success ? 'refs/remotes/local/' + name : undefined));
+    const current = head === '*';
+    return to ? [{ from: from!, to, commit: commit!, name, current, rank: bases.has(from!) ? 0 : current ? 1 : name === 'main' || name === 'master' ? 2 : 3 }] : [];
+  }).sort((a, b) => a.rank - b.rank);
+  // Nor can `Fix` stand beside `fix/refund` there: packed names of a repository may do so where files cannot.
+  const taken = new Set<string>(), folders = new Set<string>();
+  return tips.filter(({ to }) => {
+    const name = onDisk(to), above = name.split('/').slice(1, -1).map((_, at) => name.split('/').slice(0, at + 2).join('/'));
+    if (taken.has(name) || folders.has(name) || above.some(folder => taken.has(folder))) return false;
+    taken.add(name);
+    for (const folder of above) folders.add(folder);
+    return true;
+  }).slice(0, maxBases + branches.length);
+}
+/**
+ * Where a shallow clone of the person's was cut off. Flow's clone must know it before it takes commits that stand there:
+ * git would miss their parents. Only commits the clone lacks: one it has with its parents keeps them.
+ */
+async function cutOff(person: OpenRepository, git: Git, dir: string) {
+  const cut = (await smallFile(join(person.common, 'shallow'), 4_194_304) ?? '').split('\n').filter(line => commit.test(line));
+  if (!cut.length) return;
+  const answers = (await git(['cat-file', '--batch-check'], 4_194_304, undefined, cut.join('\n') + '\n')).text.split('\n');
+  const missing = answers.flatMap(line => line.endsWith(' missing') ? [line.slice(0, -' missing'.length)] : []);
+  const known = (await smallFile(join(dir, 'shallow'), 4_194_304) ?? '').split('\n').filter(Boolean);
+  if (missing.length) await writeFile(join(dir, 'shallow'), [...new Set([...known, ...missing])].join('\n') + '\n', { mode: 0o600 });
+}
+
+/**
+ * Flow's clone of the person's repository, up to date with its branches and with the bases of Flow's own `branches`.
+ * partial: the person's repository was fetched without a part of its files, so there is no whole branch to copy.
+ */
+export async function syncClone(home: BranchHome, root: string, place: string, repository: string, branches: readonly BranchBase[] = []) {
   const clone = localClone(home, repository);
   for (const folder of [join(home.workspace, 'repos'), join(home.workspace, 'worktrees')]) await mkdir(folder, { recursive: true, mode: 0o700 });
   if (!inside(clone, home.flow)) throw new Error('Unexpected clone');
   const fresh = !await plainFolder(clone);
   const target = fresh ? join(home.workspace, 'repos', `.local-${repository}-${randomUUID()}`) : clone;
-  const person = await personRepository(root, place, home.quiet, home.flow, [join(target, '.git')]);
+  const dir = join(target, '.git'), bundle = join(dir, 'flow-sync.bundle');
+  const person = await personRepository(root, place, home.quiet, home.flow, [dir]);
   if (!person.ok) return { ok: false as const, reason: person.reason };
   try {
     if (fresh) {
-      await mkdir(join(target, '.git'), { recursive: true, mode: 0o700 });
-      const git = await program();
-      if (!git) return { ok: false as const, reason: 'git' as const };
-      await gitFor(target, join(target, '.git'), home.quiet, { program: git })(['init', '-q', '--object-format=' + person.settings.format, '-b', 'flow-unused']);
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      const program = await findGit();
+      if (!program) return { ok: false as const, reason: 'git' as const };
+      const init = gitFor(target, dir, home.quiet, { program });
+      await init(['init', '-q', '--object-format=' + person.settings.format, '-b', 'flow-unused']);
       // Links of the repository come out as plain files with the link in them: nothing in a working copy leads elsewhere.
       // In the clone's own settings, so that every git that looks at a working copy (the changes, the terminal) agrees.
-      const init = gitFor(target, join(target, '.git'), home.quiet, { program: git });
       for (const [key, value] of [['core.symlinks', 'false'], ['core.autocrlf', 'false'], ['gc.auto', '0']]) await init(['config', key!, value!]);
-      await writeFile(join(target, '.git', 'info', 'attributes'), '* !working-tree-encoding !ident !diff !filter !merge\n', { mode: 0o600 });
+      await writeFile(join(dir, 'info', 'attributes'), '* !working-tree-encoding !ident !diff !filter !merge\n', { mode: 0o600 });
     }
-    const git = await own(home, target, join(target, '.git'));
-    // What the clone has already: the bundle carries only what is new.
-    const heads = new Map((await person.git(['for-each-ref', '--format=%(objectname) %(refname:lstrip=2)', 'refs/heads'], 1_048_576)).text.split('\n')
-      .flatMap(line => { const [id, name] = [line.slice(0, line.indexOf(' ')), line.slice(line.indexOf(' ') + 1)];
-        return commit.test(id) && repositoryBranch.safeParse(name).success ? [[name, id] as const] : []; }));
-    // What the clone has already: the bundle carries only what is new, and nothing when nothing is.
-    const known = new Set((await git(['for-each-ref', '--format=%(objectname)', 'refs/remotes/local'])).text.split('\n').filter(line => commit.test(line)));
-    const bundle = join(target, '.git', 'flow-sync.bundle');
-    const write = (not: string[]) => person.slow(['bundle', 'create', bundle, ...[...heads.keys()].map(name => 'refs/heads/' + name),
-      ...not.length ? ['--not', ...not] : []], 262_144);
-    let written = false;
-    if (heads.size && [...heads.values()].some(id => !known.has(id))) {
-      // A commit the clone knows may be gone from the person's repository: then everything comes again.
-      // Only a refusal of git brings the full bundle; one that ran out of time would only run out again.
-      written = await write([...known]).then(() => true, (error: Error) => {
-        if (error.message === 'git timed out') throw error;
-        return write([]).then(() => true);
-      });
+    const git = await own(home, target, dir);
+    const tips = await personTips(person.git, branches);
+    const theirs = new Map(tips.map(tip => [tip.to, tip.commit]));
+    // Only Flow's own names: the person may have added a remote in the terminal of a branch.
+    const ours = new Map((await git(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/remotes/local', 'refs/remotes/server', 'refs/flow/base'], 33_554_432)).text
+      .split('\n').filter(Boolean).map(line => line.split(' ') as [string, string]));
+    const write = async (lines: string[]) => { if (lines.length) await git(['update-ref', '--stdin'], undefined, undefined, lines.join('\n') + '\n'); };
+    // Names that left the person's repository go first: `fix` would stand in the way of `fix/refund`. The base of a branch
+    // made before S8-12 may be one of them, so its commit is kept now.
+    const older = branches.filter(item => !ours.has(kept(item.branch)) && ours.has(mirrored(item)));
+    const gone = [...ours.keys()].filter(ref => ref.startsWith('refs/remotes/') && !theirs.has(ref));
+    await write([...older.map(item => `update ${kept(item.branch)} ${ours.get(mirrored(item))}`), ...gone.map(ref => 'delete ' + ref)]);
+    // What the refs of the clone still reach: the bundle carries only what is new, and there is none when nothing is. Such a
+    // commit may be gone from the person's repository, so git passes over ids it does not have.
+    const known = new Set([...[...ours].filter(([ref]) => !gone.includes(ref)).map(([, id]) => id), ...older.map(item => ours.get(mirrored(item))!)]);
+    const beyond = (names: string[]) => [...names, ...[...known].map(id => '^' + id)].join('\n') + '\n';
+    if (tips.some(tip => !known.has(tip.commit)) &&
+        (await person.slow(['rev-list', '-n', '1', '--ignore-missing', '--stdin'], undefined, undefined, beyond(tips.map(tip => tip.commit)))).text) {
+      await person.slow(['bundle', 'create', bundle, '--ignore-missing', '--stdin'], 262_144, undefined, beyond(tips.map(tip => tip.from)));
+      await cutOff(person, git, dir);
+      // By pattern: git leaves a branch without a new commit out of the bundle, and one asked for by its name would fail the fetch.
+      await (await own(home, target, dir, { GIT_ALLOW_PROTOCOL: 'file' }, 300_000))(['-c', 'protocol.file.allow=always', 'fetch', '-q', '--no-tags',
+        '--no-write-fetch-head', '--no-recurse-submodules', bundle, '+refs/heads/*:refs/remotes/local/*', '+refs/remotes/*:refs/remotes/server/*']);
+      await rm(bundle, { force: true });
     }
-    if (written) {
-      await (await own(home, target, join(target, '.git'), { GIT_ALLOW_PROTOCOL: 'file' }, 300_000))(['-c', 'protocol.file.allow=always', 'fetch', '-q', '--no-tags',
-        '--no-write-fetch-head', '--no-recurse-submodules', bundle, ...[...heads.keys()].map(name => `+refs/heads/${name}:refs/remotes/local/${name}`)]);
-    }
-    await rm(bundle, { force: true });
-    // Branches gone from the person's repository, or moved to a commit the clone had: the refs follow.
-    const ours = (await git(['for-each-ref', '--format=%(objectname) %(refname:lstrip=3)', 'refs/remotes/local'])).text.split('\n').filter(Boolean);
-    for (const line of ours) {
-      const [id, name] = [line.slice(0, line.indexOf(' ')), line.slice(line.indexOf(' ') + 1)];
-      const wanted = heads.get(name);
-      if (!wanted) await git(['update-ref', '-d', 'refs/remotes/local/' + name]);
-      else if (wanted !== id) await git(['update-ref', 'refs/remotes/local/' + name, wanted]);
-    }
-    for (const [name, id] of heads) if (!ours.some(line => line.endsWith(' ' + name))) await git(['update-ref', 'refs/remotes/local/' + name, id]).catch(() => undefined);
+    await write([...[...theirs].filter(([ref, id]) => ours.get(ref) !== id).map(([ref, id]) => `update ${ref} ${id}`),
+      ...branches.filter(item => theirs.has(mirrored(item))).map(item => `update ${kept(item.branch)} ${theirs.get(mirrored(item))}`)]);
     if (fresh) await rename(target, clone);
-    return { ok: true as const, clone, bases: [...heads.keys()].sort().slice(0, 500), remote: pushTarget(person.settings.values, local),
-      author: authorOf(person.settings.values) };
-  } catch {
-    if (fresh) await rm(target, { recursive: true, force: true });
-    return { ok: false as const, reason: 'git' as const };
+    return { ok: true as const };
+  } catch (error) {
+    const partial = [...person.settings.values].some(([key, value]) => key === 'extensions.partialclone' || (/^remote\..+\.promisor$/.test(key) && value !== 'false'));
+    return { ok: false as const, reason: (error as Error).message === 'git timed out' ? 'time' as const : partial ? 'partial' as const : 'git' as const };
   } finally {
-    if (!fresh) await rm(join(target, '.git', 'flow-sync.bundle'), { force: true });
+    await rm(bundle, { force: true });
+    if (fresh) await rm(target, { recursive: true, force: true });
   }
 }
 
-/** What the person's repository offers without a clone: its branches, where a push goes and whose name a commit takes. */
-export async function personBranches(home: BranchHome, root: string, place: string, local = false) {
+/**
+ * What the person's repository offers without a clone: its branches, the commits the bases of Flow's `branches` are on now, where
+ * a push goes and whose name a commit takes. `git` reads on in it.
+ */
+export async function personBranches(home: BranchHome, root: string, place: string, branches: readonly BranchBase[] = [], local = false) {
   const person = await personRepository(root, place, home.quiet, home.flow);
   if (!person.ok) return { ok: false as const, reason: person.reason };
   try {
-    const bases = (await person.git(['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads'], 1_048_576)).text.split('\n')
-      .filter(name => repositoryBranch.safeParse(name).success).sort().slice(0, 500);
-    return { ok: true as const, bases, remote: pushTarget(person.settings.values, local), author: authorOf(person.settings.values) };
+    const tips = await personTips(person.git, branches);
+    const commits = new Map(tips.map(tip => [tip.to, tip.commit]));
+    const names = tips.flatMap(tip => tip.name === null ? [] : [tip.name]);
+    return { ok: true as const, git: person.git, bases: names.slice(0, maxBases).sort(), current: tips.find(tip => tip.current)?.name ?? null,
+      tips: new Map(branches.map(item => [item.branch, commits.get(mirrored(item))])),
+      remote: pushTarget(person.settings.values, local), author: authorOf(person.settings.values) };
   } catch { return { ok: false as const, reason: 'git' as const }; }
 }
 
@@ -134,7 +183,7 @@ export function pushTarget(values: ReadonlyMap<string, string>, local = false) {
     const address = values.get(`remote.${name}.pushurl`) ?? url;
     if (!pushable(address) && !(local && /^file:\/\/\//.test(address))) return undefined;
     const shown = shownRemote(address) ?? remoteHost(address);
-    return shown ? { url: address, shown, digest: pushDigest(address) } : undefined;
+    return shown ? { name, url: address, shown, digest: pushDigest(address) } : undefined;
   }
   return undefined;
 }
@@ -156,7 +205,7 @@ function authorOf(values: ReadonlyMap<string, string>): LocalAuthor | null {
 }
 /** The person's own git name and e-mail, from their git settings, when the repository names none. */
 export async function personAuthor(user: string, quiet: string): Promise<LocalAuthor | null> {
-  const git = await program();
+  const git = await findGit();
   if (!git) return null;
   const read = (key: string) => new Promise<string>(done => execFile(git, ['config', '--global', '--get', key],
     { cwd: quiet, env: { HOME: user, PATH: '/usr/bin:/bin', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1' }, timeout: 10_000, windowsHide: true },
@@ -165,25 +214,33 @@ export async function personAuthor(user: string, quiet: string): Promise<LocalAu
   return author.success ? author.data : null;
 }
 
-/** A working copy of a branch of Flow's clone, started from the person's branch `base`. */
-export async function createBranch(home: BranchHome, repository: string, branch: string, name: string, base: string) {
+/**
+ * A working copy of a branch of Flow's clone, from the commit its base had at the last sync. overlap: git keeps a branch as a
+ * file, so `fix` and `fix/refund` do not go together.
+ */
+export async function createBranch(home: BranchHome, repository: string, from: BranchBase, name: string) {
   const clone = localClone(home, repository);
-  const tree = branchWorktree(home, branch);
+  const tree = branchWorktree(home, from.branch);
   if (!await plainFolder(clone) || await lstat(tree).catch(() => undefined)) return { ok: false as const, reason: 'git' as const };
-  const git = await own(home, clone, join(clone, '.git'));
-  if ((await git(['rev-parse', '-q', '--verify', `refs/remotes/local/${repositoryBranch.parse(base)}^{commit}`])).code !== 0)
-    return { ok: false as const, reason: 'base' as const };
-  if ((await git(['rev-parse', '-q', '--verify', 'refs/heads/' + repositoryBranch.parse(name)])).code === 0) return { ok: false as const, reason: 'exists' as const };
+  const git = await own(home, clone, join(clone, '.git'), undefined, 300_000);
+  const start = (await git(['rev-parse', '-q', '--verify', kept(from.branch) + '^{commit}'])).text.trim();
+  const wanted = onDisk(localBranchName.parse(name));
+  const taken = (await git(['for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads'])).text.split('\n').filter(Boolean).map(onDisk);
+  const reason = !start ? 'base' as const : taken.includes(wanted) ? 'exists' as const :
+    taken.some(item => item.startsWith(wanted + '/') || wanted.startsWith(item + '/')) ? 'overlap' as const : undefined;
   try {
-    if ((await git(['worktree', 'add', '-q', '--no-track', '-b', name, tree, 'refs/remotes/local/' + base])).code !== 0) throw new Error('git');
+    if (reason) throw new Error(reason);
+    if ((await git(['worktree', 'add', '-q', '--no-track', '-b', name, tree, start])).code !== 0) throw new Error('git');
     // The temporary folder of a chat session in the branch: its tools write there, not in shared folders (code-access.ts).
     await mkdir(tree + '-tmp', { mode: 0o700 });
-    return { ok: true as const, copy: await branchCopy(home, repository, branch) };
-  } catch {
+    return { ok: true as const, copy: await branchCopy(home, repository, from.branch) };
+  } catch (error) {
+    await git(['update-ref', '-d', kept(from.branch)]).catch(() => undefined);
+    if (reason) return { ok: false as const, reason };
     await git(['worktree', 'remove', '--force', tree]).catch(() => undefined);
     await git(['worktree', 'prune']).catch(() => undefined);
-    await git(['branch', '-D', repositoryBranch.parse(name)]).catch(() => undefined);
-    return { ok: false as const, reason: 'git' as const };
+    await git(['branch', '-D', name]).catch(() => undefined);
+    return { ok: false as const, reason: (error as Error).message === 'git timed out' ? 'time' as const : 'git' as const };
   }
 }
 
@@ -192,33 +249,90 @@ export async function branchCopy(home: BranchHome, repository: string, branch: s
   const [clone, path] = [localClone(home, repository), branchWorktree(home, branch)];
   const dir = join(clone, '.git', 'worktrees', localBranchId.parse(branch));
   if (!await plainFolder(path) || !await plainFolder(dir)) return undefined;
-  const back = await small(join(dir, 'gitdir'));
+  const back = await smallFile(join(dir, 'gitdir'));
   return back?.trim() === join(path, '.git') ? { path, dir, quiet: home.quiet } : undefined;
 }
-async function small(path: string) {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => undefined);
-  if (!file) return undefined;
-  try {
-    const info = await file.stat();
-    return info.isFile() && info.size <= 8192 ? (await file.readFile()).toString('utf8') : undefined;
-  } finally { await file.close(); }
+
+/** The last commit Flow saw on the branch's base; for a branch made before S8-12, the base's own ref or where its copy began. */
+async function baseOf(git: Git, from: BranchBase) {
+  for (const ref of [kept(from.branch), mirrored(from)]) {
+    const { code, text } = await git(['rev-parse', '-q', '--verify', ref + '^{commit}']);
+    if (code === 0) return text.trim();
+  }
+  const began = (await git(['log', '-g', '--no-show-signature', '--format=%H', 'HEAD', '--'], 16_777_216)).text.trim().split('\n').at(-1);
+  if (!began || !commit.test(began)) throw new Error('Unknown base');
+  return began;
+}
+/** How many commits `other` has that HEAD lacks, and the other way round. */
+async function apart(git: Git, other: string) {
+  const [behind, ahead] = (await git(['rev-list', '--left-right', '--count', other + '...HEAD', '--'])).text.trim().split('\t').map(Number);
+  return { behind: behind!, ahead: ahead! };
+}
+/**
+ * Where the branch is: its last commit, how far it went from its base and how much is not committed (null: git could not
+ * list it). `tip`: the commit the base has in the person's repository now. The branch is outdated when that one is not in it.
+ */
+export async function branchState(home: BranchHome, copy: WorkingCopy, from: BranchBase, tip?: string) {
+  const git = await own(home, copy.path, copy.dir, undefined, 20_000);
+  const [head, distance, changes] = await Promise.all([
+    git(['rev-parse', '-q', '--verify', 'HEAD^{commit}']).then(({ text }) => text.trim() || null),
+    (async () => {
+      const seen = tip && await apart(git, tip).catch(() => undefined);
+      if (seen) return { ahead: seen.ahead, outdated: seen.behind > 0 };
+      // The clone does not have that commit yet, so neither does the branch.
+      const { ahead, behind } = await apart(git, await baseOf(git, from));
+      return { ahead, outdated: !!tip || behind > 0 };
+    })(),
+    // A repository inside the copy ends with a slash: Flow's commit leaves it out.
+    git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all', '--no-renames'], 33_554_432)
+      .then(({ text }) => text.split('\0').filter(entry => entry && !entry.endsWith('/')).length, () => null),
+  ]);
+  return { head, ...distance, changes };
 }
 
-/** Where the branch is: its last commit, how far it went from its base and how much is not committed. */
-export async function branchState(home: BranchHome, copy: WorkingCopy, base: string) {
-  const git = await own(home, copy.path, copy.dir);
-  const head = (await git(['rev-parse', '-q', '--verify', 'HEAD^{commit}'])).text.trim();
-  const ahead = Number((await git(['rev-list', '--count', `refs/remotes/local/${repositoryBranch.parse(base)}..HEAD`]).catch(() => ({ text: '0' }))).text.trim()) || 0;
-  const changes = await workingChanges(copy).catch(() => ({ files: [], truncated: false }));
-  return { head: commit.test(head) ? head : null, ahead, changes: changes.files.filter(file => !file.nested).length };
+const signed = ({ name, email }: LocalAuthor) => ({ GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email });
+/**
+ * S8-12: brings the later commits of the base, as the last sync left them, into the branch. A branch without commits of its
+ * own moves on to them; another gets a merge under the person's name. Nothing is touched when the copy has work that is
+ * not committed (changes), when a file of the base would replace one git does not know, or when both changed the same lines
+ * (conflict). author: a merge needs a name, and there is none.
+ */
+export async function updateBranch(home: BranchHome, copy: WorkingCopy, from: BranchBase, name: string, author: LocalAuthor | null) {
+  const git = await own(home, copy.path, copy.dir, author ? signed(localAuthor.parse(author)) : undefined, 300_000);
+  const base = await baseOf(git, from);
+  const { ahead, behind } = await apart(git, base);
+  if (!behind) return { ok: true as const, updated: 0 };
+  if ((await git(['diff', '--quiet', '--no-ext-diff', '--ignore-submodules=all', 'HEAD', '--'])).code !== 0) return { ok: false as const, reason: 'changes' as const };
+  if (ahead && !author) return { ok: false as const, reason: 'author' as const };
+  let result = base;
+  if (ahead) {
+    const merged = await git(['merge-tree', '--write-tree', '--name-only', '--no-messages', 'HEAD', base], 4_194_304);
+    if (merged.code !== 0) return { ok: false as const, reason: 'conflict' as const };
+    result = merged.text.split('\n')[0]!;
+  }
+  // git itself would silently replace a file it is told to ignore, such as a local `.env`.
+  const added = (await git(['diff', '--no-ext-diff', '--no-renames', '--name-only', '--diff-filter=A', '-z', 'HEAD', result, '--'], 33_554_432)).text.split('\0').filter(Boolean);
+  const looked = new Set<string>();
+  for (const path of added) for (let at = path.indexOf('/'); ; at = path.indexOf('/', at + 1)) {
+    const part = at < 0 ? path : path.slice(0, at);
+    // A folder on the way takes the new file in; a file there, or anything in the file's own place, stands in the way.
+    const info = looked.has(part) ? undefined : await lstat(join(copy.path, part)).catch(() => undefined);
+    looked.add(part);
+    if (info && (at < 0 || !info.isDirectory()) && (await git(['ls-files', '--others', '-z', '--', literal(part)], 33_554_432)).text)
+      return { ok: false as const, reason: 'changes' as const };
+    if (at < 0) break;
+  }
+  const shown = from.remote === null ? `branch '${from.base}'` : `remote-tracking branch '${from.remote}/${from.base}'`;
+  const done = await git(['merge', '-q', '--no-overwrite-ignore', '--no-autostash', ...ahead ?
+    ['--no-ff', '--no-edit', '--no-verify', '--no-gpg-sign', '-m', `Merge ${shown} into ${localBranchName.parse(name)}`] : ['--ff-only'], base]).catch(() => undefined);
+  if (done?.code === 0) return { ok: true as const, updated: behind };
+  await git(['merge', '--abort']).catch(() => undefined);
+  return { ok: false as const, reason: 'git' as const };
 }
 
 /** Commits everything changed in the working copy under the person's name. */
 export async function commitBranch(home: BranchHome, copy: WorkingCopy, message: string, author: LocalAuthor) {
-  const signer = localAuthor.parse(author);
-  const git = await own(home, copy.path, copy.dir, {
-    GIT_AUTHOR_NAME: signer.name, GIT_AUTHOR_EMAIL: signer.email, GIT_COMMITTER_NAME: signer.name, GIT_COMMITTER_EMAIL: signer.email,
-  });
+  const git = await own(home, copy.path, copy.dir, signed(localAuthor.parse(author)));
   // A folder with its own .git, which the agent may have made, would be committed as a link to another repository.
   // Once tracked, every plain `git status` in the copy (the terminal's prompt) goes into it and runs what its settings
   // name. So `add` skips the ones git lists, and links it adds anyway (a repository in a new folder) leave the index.
@@ -267,16 +381,26 @@ async function gitlinks(git: Git) {
   return found;
 }
 
-/** What a push of the branch would carry: its commits since the base and the files they change. */
-export async function branchOutgoing(home: BranchHome, copy: WorkingCopy, base: string, head: string) {
+/**
+ * What a push of the branch would carry: its commits since the base, the files they change and what else goes along (bug 15).
+ * `pushed`: the commit Flow sent to this very remote before. `person`: the person's repository, which knows the server as of
+ * its last `git fetch`. `hidden`: commits of the base the server does not have; null: the person's repository no longer has
+ * them, so nobody can tell. `server`: whether the branch is there; same: with this very commit.
+ */
+export async function branchOutgoing(home: BranchHome, copy: WorkingCopy, from: BranchBase, { name, head, pushed }: { name: string; head: string; pushed: string | null },
+  person: { git: Git; remote: string }) {
   const git = await own(home, copy.path, copy.dir);
-  const range = `refs/remotes/local/${repositoryBranch.parse(base)}..${localCommitId.parse(head)}`;
-  const commits = (await git(['log', '--no-show-signature', '--no-mailmap', '-n', '50', '--format=%H%x00%s', range])).text.split('\n')
-    .flatMap(line => { const [id, subject] = line.split('\0'); return id && commit.test(id) ? [{ id, subject: (subject ?? '').slice(0, 300) }] : []; });
+  const ids = (text: string) => text.split('\n').filter(line => commit.test(line));
+  const base = await baseOf(git, from);
+  const range = `${base}..${localCommitId.parse(head)}`;
+  const commits = (await git(['log', '--no-show-signature', '--no-mailmap', '--encoding=UTF-8', '-n', '50', '--format=%H%x00%s', range, '--'])).text.split('\n')
+    .flatMap(line => { const [id, subject] = line.split('\0'); return id && commit.test(id) ? [{ id, subject: words(subject, 300) }] : []; });
+  const count = Number((await git(['rev-list', '--count', range, '--'])).text.trim());
+  // Everything below these came with the base. None: the two have nothing in common, and all of it is in the list.
+  const shared = ids((await git(['merge-base', '--all', head, base])).text);
   const files: ChangedFile[] = [];
   const listed = (await git(['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-status', '-z',
-    `refs/remotes/local/${base}...${head}`], 4_194_304)).text.split('\0');
-  const count = Number((await git(['rev-list', '--count', range])).text.trim());
+    shared[0] ?? emptyTrees[await cloneFormat(copy.dir)]!, head, '--'], 16_777_216)).text.split('\0');
   let changed = 0;
   for (let at = 0; at + 1 < listed.length; at += 2) {
     const [state, path] = [listed[at]!, listed[at + 1]!];
@@ -285,7 +409,29 @@ export async function branchOutgoing(home: BranchHome, copy: WorkingCopy, base: 
     if (files.length >= 500 || path.length > 4096) continue;
     files.push({ path, binary: false, status: state === 'A' ? 'added' : state === 'D' ? 'deleted' : state === 'T' ? 'typechange' : 'modified' });
   }
-  return { commits, files, total: { commits: Number.isSafeInteger(count) && count >= commits.length ? count : commits.length, files: changed } };
+  const has = async (id: string) => (await git(['rev-parse', '-q', '--verify', id + '^{commit}'])).code === 0;
+  const within = async (id: string, other: string) => (await git(['merge-base', '--is-ancestor', id, other])).code === 0;
+  const sent = pushed && await has(pushed) ? pushed : undefined;
+  const already = sent && shared.length ? ids((await git(['merge-base', '--all', sent, ...shared])).text) : [];
+  const hidden = shared.length ? await person.git(['rev-list', '--count', ...shared, ...already.map(id => '^' + id), '--not', '--remotes=' + person.remote, '--'])
+    .then(({ text }) => Number(text.trim()), () => null) : 0;
+  const fetched = (await person.git(['rev-parse', '-q', '--verify', `refs/remotes/${person.remote}/${name}^{commit}`])).text.trim() || undefined;
+  // The later of the two is what the server has. A commit the clone has never seen is not in the branch.
+  const known = !fetched || await has(fetched);
+  const there = sent && known && (!fetched || await within(fetched, sent)) ? sent : fetched;
+  const server: NonNullable<BranchPush['server']> | 'same' = !there ? 'new' : there === head ? 'same' : known && await within(there, head) ? 'update' : 'diverged';
+  return { commits, files, total: { commits: Number.isSafeInteger(count) && count >= commits.length ? count : commits.length, files: changed }, hidden, server };
+}
+
+const plain = (value: string) => /^[A-Za-z0-9_@+:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`;
+/**
+ * S8-12: what the person types in a terminal to take a branch from Flow into their own repository at `path`, without a server.
+ * `on`: they are on that branch now, and git fetches into no branch that is checked out.
+ */
+export function fetchCommand(home: BranchHome, repository: string, name: string, path: string, on: boolean) {
+  // A sign or a word git reads in its own way at the start of a name needs the whole one.
+  const ref = /^(?:\+|(?:heads|tags|remotes)\/)/.test(name) ? 'refs/heads/' + name : name;
+  return ['git', '-C', path, ...on ? ['pull', '--ff-only', localClone(home, repository), ref] : ['fetch', localClone(home, repository), `${ref}:${ref}`]].map(plain).join(' ');
 }
 
 /**
@@ -295,7 +441,7 @@ export async function branchOutgoing(home: BranchHome, copy: WorkingCopy, base: 
 export async function pushBranch(home: BranchHome, repository: string, url: string, name: string, head: string, user: string,
   /** Training and tests only: a remote that is a folder of this computer. */
   local = false) {
-  const git = await program();
+  const git = await findGit();
   if (!git || !(pushable(url) || (local && /^file:\/\/\//.test(url)))) return { ok: false as const, reason: 'Адрес удалённого репозитория не подходит.' };
   const clone = localClone(home, repository);
   const env: NodeJS.ProcessEnv = {
@@ -305,7 +451,7 @@ export async function pushBranch(home: BranchHome, repository: string, url: stri
     ...(process.platform === 'win32' && { SystemRoot: process.env.SystemRoot }),
   };
   const args = ['-c', 'core.hooksPath=' + empty, '-c', 'push.followTags=false', '-c', 'push.recurseSubmodules=no', '-c', 'push.gpgSign=false',
-    'push', '--porcelain', '--no-verify', url, `${localCommitId.parse(head)}:refs/heads/${repositoryBranch.parse(name)}`];
+    'push', '--porcelain', '--no-verify', url, `${localCommitId.parse(head)}:refs/heads/${localBranchName.parse(name)}`];
   return new Promise<{ ok: true } | { ok: false; reason: string }>(done => execFile(git, args,
     { cwd: clone, env, timeout: 120_000, maxBuffer: 262_144, windowsHide: true }, (error, _stdout, stderr) => {
       if (!error) return done({ ok: true });
@@ -324,7 +470,8 @@ export async function removeBranch(home: BranchHome, repository: string, branch:
     const git = await own(home, clone, join(clone, '.git')).catch(() => undefined);
     await git?.(['worktree', 'remove', '--force', tree]).catch(() => undefined);
     await git?.(['worktree', 'prune']).catch(() => undefined);
-    await git?.(['branch', '-D', repositoryBranch.parse(name)]).catch(() => undefined);
+    await git?.(['branch', '-D', localBranchName.parse(name)]).catch(() => undefined);
+    await git?.(['update-ref', '-d', kept(branch)]).catch(() => undefined);
   }
   if (inside(tree, home.workspace) && tree !== home.workspace) {
     await rm(tree, { recursive: true, force: true });
@@ -333,10 +480,12 @@ export async function removeBranch(home: BranchHome, repository: string, branch:
   if (last && inside(clone, home.workspace) && clone !== home.workspace) await rm(clone, { recursive: true, force: true });
 }
 
-// Files of a working copy, for the editor: no link is followed, nothing inside `.git` is listed or read.
+// Files of a working copy, for the editor, and of the person's folder, to look at (S8-12): no link is followed, nothing
+// inside `.git` is listed or read.
+type Place = Pick<WorkingCopy, 'path'>;
 const digestOf = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 /** The path inside the copy, with every folder on the way a real folder of it; undefined when one is a link. */
-async function target(copy: WorkingCopy, path: string) {
+async function target(copy: Place, path: string) {
   const parts = path.split('/');
   let at = copy.path;
   for (const part of parts.slice(0, -1)) {
@@ -351,13 +500,14 @@ async function target(copy: WorkingCopy, path: string) {
  * The opened file is the one at the path, inside the copy. The agent of a session in the branch may change the copy
  * while the core works in it, for example put a link in place of a folder on the way, between the check and the open.
  */
-async function settled(copy: WorkingCopy, path: string, file: Awaited<ReturnType<typeof open>>) {
+async function settled(copy: Place, path: string, file: Awaited<ReturnType<typeof open>>) {
   const full = join(copy.path, ...path.split('/'));
   const opened = await file.stat();
   const found = await target(copy, path);
   const named = await lstat(full).catch(() => undefined);
+  // git names a file with whole letters where the disk may keep «й» as two: the same name to both.
   return !!found && !found.missing && !!named && named.dev === opened.dev && named.ino === opened.ino &&
-    await realpath(full).catch(() => '') === full && (await target(copy, path))?.missing === false;
+    (await realpath(full).catch(() => '')).normalize('NFC') === full.normalize('NFC') && (await target(copy, path))?.missing === false;
 }
 /**
  * macOS: a new folder or an empty new file is made by a program in a sandbox that may write only inside the copy, so
@@ -374,20 +524,25 @@ async function make(copy: WorkingCopy, kind: 'folder' | 'file', full: string) {
   await new Promise<void>((done, fail) => execFile('/usr/bin/sandbox-exec', ['-p', profile, program, ...args], { timeout: 10_000, env: { PATH: '/usr/bin:/bin' } },
     error => error && !(kind === 'folder' && (error as { code?: unknown }).code === 1) ? fail(error) : done()));
 }
-export async function listFolder(copy: WorkingCopy, folder: string): Promise<BranchListing> {
-  const found = folder ? await target(copy, folder + '/x') : { full: join(copy.path, 'x'), missing: false as const };
-  if (!found || found.missing) return { entries: [], truncated: false };
+/** A folder with the links in it, folders first; undefined: there is no such folder, or the way to it goes through a link. */
+export async function readFolder(copy: Place, folder: string) {
+  const found = await target(copy, folder ? folder + '/x' : 'x');
+  if (!found || found.missing) return undefined;
   const at = dirname(found.full);
-  if (folder && !(await lstat(at).catch(() => undefined))?.isDirectory()) return { entries: [], truncated: false };
   const before = await lstat(at).catch(() => undefined);
-  const items = await readdir(at, { withFileTypes: true }).catch(() => []);
+  if (!before?.isDirectory()) return undefined;
+  const items = await readdir(at, { withFileTypes: true }).catch(() => undefined);
   // The folder is still the one of the copy: no link took its place while it was read.
   const after = await lstat(at).catch(() => undefined);
-  if (!before || !after || before.ino !== after.ino || !after.isDirectory() || await realpath(at).catch(() => '') !== at ||
-      (folder && (await target(copy, folder + '/x'))?.missing !== false)) return { entries: [], truncated: false };
-  const entries = items.flatMap((item): BranchEntry[] => item.name === '.git' || item.name.length > 255 ? [] :
-    item.isDirectory() ? [{ name: item.name, kind: 'folder' as const }] : item.isFile() ? [{ name: item.name, kind: 'file' as const }] : [])
-    .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'folder' ? -1 : 1) || a.name.localeCompare(b.name));
+  if (!items || before.ino !== after?.ino || !after.isDirectory() || (await realpath(at).catch(() => '')).normalize('NFC') !== at.normalize('NFC') ||
+      (folder && (await target(copy, folder + '/x'))?.missing !== false)) return undefined;
+  return items.flatMap(item => {
+    const kind = item.isDirectory() ? 'folder' as const : item.isFile() ? 'file' as const : item.isSymbolicLink() ? 'link' as const : undefined;
+    return !kind || item.name === '.git' || item.name.length > 255 ? [] : [{ name: item.name, kind }];
+  }).sort((a, b) => (a.kind === 'folder' ? 0 : 1) - (b.kind === 'folder' ? 0 : 1) || a.name.localeCompare(b.name));
+}
+export async function listFolder(copy: WorkingCopy, folder: string): Promise<BranchListing> {
+  const entries = (await readFolder(copy, folder) ?? []).flatMap(({ name, kind }) => kind === 'link' ? [] : [{ name, kind }]);
   return { entries: entries.slice(0, 2000), truncated: entries.length > 2000 };
 }
 async function readOpened(file: Awaited<ReturnType<typeof open>>): Promise<BranchFile> {
@@ -396,17 +551,29 @@ async function readOpened(file: Awaited<ReturnType<typeof open>>): Promise<Branc
   if (info.size > maxEditedFile) return { kind: 'large' };
   const bytes = await file.readFile();
   if (bytes.length > maxEditedFile) return { kind: 'large' };
-  if (bytes.includes(0)) return { kind: 'binary' };
-  try { return { kind: 'text', text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), version: digestOf(bytes) }; }
-  catch { return { kind: 'binary' }; }
+  const text = textOf(bytes);
+  return text === undefined ? { kind: 'binary' } : { kind: 'text', text, version: digestOf(bytes) };
 }
-export async function readBranchFile(copy: WorkingCopy, path: string): Promise<BranchFile> {
+/** The very text of the file, a byte order mark at its start too; undefined when it is no text. */
+export function textOf(bytes: Buffer) {
+  if (bytes.includes(0)) return undefined;
+  try { return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { return undefined; }
+}
+/** What `read` finds in the file at the path; undefined when there is none, or the way to it goes through a link. */
+export async function readInside<T>(copy: Place, path: string, read: (file: Awaited<ReturnType<typeof open>>) => Promise<T>): Promise<T | undefined> {
   const found = await target(copy, path);
-  if (!found || found.missing) return { kind: 'missing' };
+  if (!found || found.missing) return undefined;
   const file = await open(found.full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => undefined);
-  if (!file) return { kind: 'missing' };
-  try { return await settled(copy, path, file) ? await readOpened(file) : { kind: 'missing' }; } finally { await file.close(); }
+  try { return file && await settled(copy, path, file) ? await read(file) : undefined; } finally { await file?.close(); }
 }
+/** Where a link at the path leads, unread; undefined: there is no link. */
+export async function readLinkInside(copy: Place, path: string) {
+  const found = await target(copy, path);
+  if (!found || found.missing || !(await lstat(found.full).catch(() => undefined))?.isSymbolicLink()) return undefined;
+  const to = await readlink(found.full).catch(() => undefined);
+  return (await target(copy, path))?.missing === false ? to : undefined;
+}
+export const readBranchFile = async (copy: Place, path: string): Promise<BranchFile> => await readInside(copy, path, readOpened) ?? { kind: 'missing' };
 /**
  * Saves the person's text only over the very version they opened: a file the agent or another program changed since
  * is not written, and its new content comes back, so that neither text is lost. `version` null: a new file.
@@ -440,8 +607,9 @@ export async function writeBranchFile(copy: WorkingCopy, path: string, text: str
     // A new file is the empty one just made; something else in its place is shown, not overwritten.
     const expected = version ?? digestOf(Buffer.alloc(0));
     if (current.kind !== 'text' || current.version !== expected) return { saved: false, current };
-    await file.truncate(0);
-    await file.write(bytes, 0, bytes.length, 0);
+    // Over the old text, and only then cut: a failure in between leaves a text, not an empty file (S8-12).
+    for (let at = 0; at < bytes.length;) at += (await file.write(bytes, at, bytes.length - at, at)).bytesWritten;
+    await file.truncate(bytes.length);
     await file.sync();
     // Something put another file in its place meanwhile (an editor that saves by rename, git checkout): the person's
     // text went to the old one, so it is not counted as saved, and what is there now comes back.

@@ -50,7 +50,6 @@ export function replayTransport(home: string, version: string, fixture: unknown,
     pending.delete(id);
   }
   return {
-    recordedNotes: preferences.preview,
     start(listener) { receive = listener; },
     send(message) {
       const request = z.object({ method: z.string(), id: z.number(), params: z.record(z.string(), z.unknown()).default({}) }).safeParse(message);
@@ -101,7 +100,7 @@ export function replayTransport(home: string, version: string, fixture: unknown,
           const prompt = marker === -1 ? raw : raw.slice(0, marker);
           const context = marker === -1 ? [] : memoryPacket.parse(JSON.parse(raw.slice(marker + memoryLabel.length)));
           const recorded = turns.find(turn => turn.input === prompt ||
-            !turn.calls?.length && ['\n\nУборка памяти (данные) ', '\n\nИтоги прогона (данные) ', '\n\nИзменения для ревью (данные) ', '\n\nЗамечание к предыдущей версии (данные) ', '\n\nСообщение процесса (данные) ']
+            !turn.calls?.length && ['\n\nИтоги прогона (данные) ', '\n\nИзменения для ревью (данные) ', '\n\nЗамечание к предыдущей версии (данные) ', '\n\nСообщение процесса (данные) ']
               .some(label => prompt.startsWith(turn.input + label)));
           if (recorded?.calls?.length || recorded?.memory?.action === 'external') preferences.external(threadId);
           const timers = (recorded?.comments ?? []).map(comment => setTimeout(() => {

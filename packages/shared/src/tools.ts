@@ -9,7 +9,7 @@ export const internalTool = z.enum([
   'workflow_create', 'workflow_update', 'workflow_validate', 'workflow_restore', 'workflow_test',
   'workflow_publish', 'workflow_unpublish', 'workflow_archive',
   'execution_list', 'execution_get', 'execution_logs', 'workflow_run', 'execution_stop', 'execution_retry',
-  'memory_search', 'memory_propose',
+  'memory_search', 'memory_get', 'memory_list', 'memory_propose', 'memory_save',
   'workflow_triggers', 'watch_create', 'watch_list', 'watch_get', 'watch_check', 'watch_update', 'watch_cancel',
   'metrics_dashboards', 'metrics_query', 'logs_search', 'traces_search', 'trace_get',
   ...browserTool.options, ...confirmTool.options,
@@ -46,9 +46,9 @@ export const toolDescription = z.strictObject({
 });
 export type ToolDescription = z.infer<typeof toolDescription>;
 export const externalServerName = z.string().regex(/^[a-z][a-z0-9-]{0,23}$/)
-  .refine(value => !credentialLiteral(value) && !['flow', 'flow-workflows', 'flow-watch', 'constructor', 'prototype'].includes(value));
+  .refine(value => !credentialLiteral(value) && !['flow', 'flow-workflows', 'flow-watch', 'flow-memory', 'constructor', 'prototype'].includes(value));
 export const remoteToolName = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/)
-  .refine(value => !credentialLiteral(value) && !internalTool.safeParse(value).success && !['constructor', 'prototype', 'memory_search', 'memory_propose'].includes(value));
+  .refine(value => !credentialLiteral(value) && !internalTool.safeParse(value).success && !['constructor', 'prototype'].includes(value));
 export const externalToolName = z.string().regex(/^ext_[a-z][a-z0-9-]{0,23}__[a-z][a-z0-9_]{0,39}$/).refine(value => {
   const i = value.indexOf('__');
   return externalServerName.safeParse(value.slice(4, i)).success && remoteToolName.safeParse(value.slice(i + 2)).success;

@@ -137,9 +137,9 @@ regressionProfiles('two n8n approvals per mail batch preserve exact EML, use the
     const source = used.find(item => item.entry.scope.key === 'mail-reviewer' && item.entry.category === 'lesson');
     assert.equal(source.entry.source.id, first);
     await page.evaluate(run => { location.hash = '#/processes?run=' + run + '&tab=log'; }, second);
-    await page.getByText(/Использованные заметки/).click();
-    await page.getByRole('link', { name: new RegExp(source.entry.id) }).click();
-    const origin = page.getByRole('link', { name: /Учебная почта ·/ });
+    await page.getByText(/Заметки из памяти/).click();
+    await page.locator('details[open]').getByRole('link', { name: /^Роль «.*почт/i }).first().click();
+    const origin = page.getByRole('article').getByRole('link', { name: 'из почты' });
     await origin.waitFor();
     assert.equal(await origin.getAttribute('href'), '#/processes?run=' + first);
     await origin.click();
@@ -269,10 +269,11 @@ regressionProfiles('forgetting the role lesson removes its effect on the next ba
     await decide(await next(first, 'remember'));
     await decide(await next(first, 'trash'));
     assert.equal((await next(first)).status, 'completed');
-    await page.evaluate(() => { location.hash = '#/memory?tab=processes'; });
-    const entry = page.getByRole('article', { name: 'Роль · mail-reviewer' });
-    await entry.getByRole('button', { name: 'Забыть' }).click();
-    await entry.getByRole('button', { name: 'Удалить заметку' }).click();
+    await page.evaluate(() => { location.hash = '#/memory?kind=agent&key=mail-reviewer'; });
+    const entry = page.getByRole('article', { name: /^Роль «/ });
+    await entry.getByRole('button', { name: 'Действия с заметкой' }).click();
+    await page.getByRole('menuitem', { name: 'Забыть' }).click();
+    await page.getByRole('dialog', { name: 'Забыть заметку?' }).getByRole('button', { name: 'Забыть' }).click();
     await entry.waitFor({ state: 'detached' });
     assert.doesNotMatch(await readFile(lesson, 'utf8'), /m-mail-/);
     const second = await start();
