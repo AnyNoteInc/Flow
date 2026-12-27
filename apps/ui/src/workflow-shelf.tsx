@@ -106,7 +106,7 @@ export function WorkflowShelf({ live = false }: { live?: boolean }) {
             item.state === 'active' ? 'Активен' : 'Остановлен'}</Chip><ArrowRight size={18} />
         </a>
       </Card>)}
-      <MailTemplate />
+      {!live && <MailTemplate />}
     </div>
   </section>
 }

@@ -20,12 +20,12 @@ export async function dispatch<C extends RequestChannel>(
         !isUiDocument(caller.senderFrame.url)) {
       return ipcFailure('FORBIDDEN');
     }
+    const handler = handlers[channel];
+    if (!handler) return ipcFailure('NOT_IMPLEMENTED');
     const request = requests[channel];
     const parsed = request.args.safeParse(args);
     if (!parsed.success) return ipcFailure('INVALID_REQUEST');
 
-    const handler = handlers[channel];
-    if (!handler) return ipcFailure('NOT_IMPLEMENTED');
     const value = await handler(...parsed.data as RequestArgs<C>);
     const result = request.result.safeParse(value);
     return result.success ? { ok: true, value: result.data } : ipcFailure('INVALID_RESPONSE');

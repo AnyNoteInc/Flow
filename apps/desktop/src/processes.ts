@@ -79,7 +79,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     withScreen?: ReturnType<typeof createScreenLock> }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
   teamOptions?: { vault: Pick<Vault, 'put' | 'resolve' | 'remove'>; version: string; deviceName: string },
   company?: CompanySources, channels?: ChannelProcesses, observability?: ObservabilitySource,
-  /** S7-08: the built-in browser's tools, so that the access settings show them with the rest. */
+  /** S7-08, S8-08: tools of the built-in browser and of programs, so that the access settings show them with the rest. */
   browser?: ToolCatalog,
   /** S7-09: what the browser step of a process needs besides the runs. */
   browserStep?: Omit<BrowserStepOptions, 'db' | 'queue'>,
@@ -536,7 +536,12 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     publish('settings.accessChanged', null);
   }
   const access = (replay || !!live) && controls(db, tools, id => connected.has(id),
-    edit => accessUpdated(edit.kind === 'domain' || edit.kind === 'source'));
+    edit => {
+      if (edit.kind !== 'tool') return accessUpdated(edit.kind === 'domain' || edit.kind === 'source');
+      // S8-13: every call reads the right anew, so the turns that go on keep their other tools.
+      reviews?.refresh();
+      publish('settings.accessChanged', null);
+    });
   const handlers: Handlers = {
     ...catalog && repositoryHandlers(db, account.owner, redactor,
       () => ['sentry-fix', ...catalog.list().filter(row => row.state === 'active').map(row => row.id)].slice(0, 100),
@@ -544,7 +549,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     ...access && { 'settings.access': access.read, 'settings.editAccess': access.edit },
     ...watches?.handlers,
     ...(comments ? comments.handlers : {}),
-    ...mail?.handlers,
+    // The training mailbox. «Входящие» ask for its cards in every build.
+    ...(mail ? mail.handlers : { 'inbox.mail': () => [] }),
     ...comms?.handlers,
     // Without the connectors profile the desktop stays in Solo and shows that.
     ...!team && {

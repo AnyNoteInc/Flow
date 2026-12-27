@@ -435,7 +435,9 @@ it('lets a chat read a company trace, and tells it the services of the connectio
   const { tools } = core.handlers['settings.access']!() as AccessSettings;
   const effective = (role: string, name: string) => tools.find(item => item.role === role && item.name === name)!.effective;
   expect(effective('chat', 'trace_get')).toBe('allow');
-  expect(effective('assistant', 'trace_get')).toBe('deny');
+  // S8-13: the assistant looks at the names its steps will use. A list to confirm belongs to the chat only.
+  expect(effective('assistant', 'trace_get')).toBe('allow');
+  expect(effective('assistant', 'confirm_action')).toBe('deny');
 });
 
 it('gives a running step its notes, without code when its thread is sealed', async () => {

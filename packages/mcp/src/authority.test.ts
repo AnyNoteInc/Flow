@@ -76,6 +76,18 @@ it('limits a running workflow to proposing a change for its own document', async
   expect(run).not.toHaveBeenCalled();
 });
 
+// S8-13: a step sees the names of all processes, and the runs of its own only.
+it.each(['analyst', 'assistant'] as const)('lets the %s look around without leaving its own process', async role => {
+  const { invoke, frame, tools, run } = setup({ ...chat(), role, workflowId: 'this', ...(role === 'analyst' && { runId: randomUUID() }) });
+  tools.execution_list = { ...tools.workflow_list!, description: { ...tools.workflow_list!.description, name: 'execution_list' } };
+  tools.workflow_validate = { ...tools.workflow_list!, description: { ...tools.workflow_list!.description, name: 'workflow_validate' } };
+  for (const request of [frame('workflow_list'), frame('execution_list'), frame('execution_list', { workflowId: 'this' }), frame('workflow_validate', { graph: { id: 'this' } })])
+    expect((await invoke(request)).type).toBe('output');
+  for (const request of [frame('execution_list', { workflowId: 'other' }), frame('workflow_validate', { graph: { id: 'other' } })])
+    expect((await invoke(request)).type).toBe('refused');
+  expect(run).toHaveBeenCalledTimes(4);
+});
+
 it('rejects every internal operation in MCP chat, even if the role allows it', async () => {
   const subject = { ...chat(), area: 'mcp' as const };
   for (const name of internalTool.options) expect(effectivePolicy(subject, name, 'allow')).toBe('deny');

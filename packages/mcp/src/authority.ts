@@ -103,16 +103,17 @@ function allowedFor(subject: Pick<ToolSubject, 'area' | 'runId' | 'role'>, name:
   // An agent in the browser gets the browser and nothing else: no memory either, since pages are untrusted.
   if (subject.area === 'browser') return 'deny';
   if (name === 'memory_search' || name === 'memory_propose') return subject.runId ? 'allow' : 'deny';
-  // Reads of the company's Grafana, Elasticsearch and Jaeger (S6-12): for chat and for steps of a run,
-  // not for observations or the assistant that builds workflows.
-  if (observabilityTool.safeParse(name).success) return subject.area === 'watch' || subject.role === 'assistant' ? 'deny' : 'allow';
+  // Reads of the company's Grafana, Elasticsearch and Jaeger (S6-12): everywhere but in observations. The assistant that
+  // builds a process sees the names and queries its steps will use (S8-13).
+  if (observabilityTool.safeParse(name).success) return subject.area === 'watch' ? 'deny' : 'allow';
   if (subject.area === 'watch') return name.startsWith('watch_') ? 'allow' : 'deny';
   if (name.startsWith('watch_') && !subject.runId) return 'deny';
   if (subject.role === 'chat') return 'allow';
-  if (subject.role === 'assistant') return ['workflow_list', 'workflow_create'].includes(name) ? 'deny' : 'allow';
+  if (subject.role === 'assistant') return name === 'workflow_create' ? 'deny' : 'allow';
   if (name === 'workflow_update') return 'ask';
-  if (name.startsWith('watch_') || ['workflow_get', 'workflow_history', 'workflow_diff', 'node_search', 'node_describe',
-    'execution_get', 'execution_logs'].includes(name)) return 'allow';
+  // S8-13: a step may look around, but only at names: `scoped` keeps its reads of a process and its runs to its own.
+  if (name.startsWith('watch_') || ['workflow_list', 'workflow_get', 'workflow_history', 'workflow_diff', 'workflow_validate',
+    'node_search', 'node_describe', 'execution_list', 'execution_get', 'execution_logs'].includes(name)) return 'allow';
   return 'deny';
 }
 
@@ -120,6 +121,9 @@ function scoped(subject: ToolSubject, name: InternalTool, value: Output) {
   if (['role', 'threadId', 'session', 'subject', 'account', 'grant', 'policy', 'actor', 'token'].some(key => Object.hasOwn(value, key)))
     return false;
   if (!subject.workflowId) return true;
+  // The names and states of all processes; it takes no arguments.
+  if (name === 'workflow_list') return true;
+  if (name === 'execution_list') return !value.workflowId || value.workflowId === subject.workflowId;
   if (name.startsWith('workflow_')) {
     const id = value.id ?? (value.graph as { id?: string } | undefined)?.id;
     if (id !== subject.workflowId || (value.graph && (value.graph as { id?: string }).id !== id)) return false;

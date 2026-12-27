@@ -68,7 +68,6 @@ export const requestChannels = [
   'settings.import',
   'config.report',
   'config.openFolder',
-  'config.trust',
   'memory.suggest',
   'inbox.memory',
   'inbox.decideMemory',

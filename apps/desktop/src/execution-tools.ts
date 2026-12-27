@@ -50,7 +50,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
       source: row.event.source, title: clean(row.event.title, 120), project: clean(row.event.project, 64) };
   }
   add('execution_list', 'Последние прогоны с фильтром по процессу и состоянию', (input, ctx) => {
-    if (ctx.subject.runId || (ctx.subject.workflowId && input.workflowId && input.workflowId !== ctx.subject.workflowId))
+    if (ctx.subject.workflowId && input.workflowId && input.workflowId !== ctx.subject.workflowId)
       throw new Error('Outside thread scope');
     return { items: db.runs.recent({ ...input, workflowId: ctx.subject.workflowId ?? input.workflowId },[]).map(preview) };
   });

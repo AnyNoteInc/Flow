@@ -88,15 +88,14 @@ describe('observability through the MCP gateway (S6-12)', () => {
 
   it('follows the role and the policy from the settings', async () => {
     const watcher = gateway({ ...step('chat'), runId: undefined, workflowId: undefined, area: 'watch' });
-    const assistant = gateway({ ...step('assistant'), runId: undefined });
-    for (const { call } of [watcher, assistant]) {
-      const listed = await call();
-      expect(listed.type === 'list' && listed.tools.length).toBe(0);
-      expect((await call('trace_get', { connection: 'traces', traceId: '4bf92f3577b34da6a3ce929d0e0e4736' })).type).toBe('refused');
+    const listed = await watcher.call();
+    expect(listed.type === 'list' && listed.tools.length).toBe(0);
+    expect((await watcher.call('trace_get', { connection: 'traces', traceId: '4bf92f3577b34da6a3ce929d0e0e4736' })).type).toBe('refused');
+    // The assistant that builds a process reads too (S8-13).
+    for (const role of ['chat', 'assistant'] as const) {
+      const { call } = gateway({ ...step(role), runId: undefined, ...(role === 'chat' && { workflowId: undefined }) });
+      expect(data(await call('trace_get', { connection: 'traces', traceId: '4bf92f3577b34da6a3ce929d0e0e4736' })).traceId).toBe('4bf92f3577b34da6a3ce929d0e0e4736');
     }
-    const chat = gateway({ ...step('chat'), runId: undefined, workflowId: undefined });
-    expect(data(await chat.call('trace_get', { connection: 'traces', traceId: '4bf92f3577b34da6a3ce929d0e0e4736' })).traceId)
-      .toBe('4bf92f3577b34da6a3ce929d0e0e4736');
     const denied = gateway(step(), new Map([['logs_search', 'deny']]));
     expect((await denied.call('logs_search', { connection: 'logs', query: 'x', from: '2026-12-18T06:00:00Z', to: '2026-12-18T07:00:00Z' })).type).toBe('refused');
     expect(denied.sent).toHaveLength(0);
