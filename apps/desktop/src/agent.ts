@@ -48,6 +48,8 @@ interface Options {
   endpoint?: McpEndpoint;
   tools?: ToolAuthority;
   conversations?: ChatServices;
+  /** S8-12: the working copy of a branch, for the person's terminal in it. */
+  branchPlace?: Parameters<typeof createTerminals>[0]['branch'];
   /** S8-08: what the agent may do in programs, and the person's switch for it. */
   programs?: Pick<ComputerAccess, 'begin' | 'reset' | 'forget'>;
   application?: () => boolean;
@@ -62,7 +64,7 @@ interface Options {
   publish: <E extends EventChannel>(channel: E, data: FlowEvents[E]) => void;
 }
 
-export function startAgent({ home, vault, logs, redactor, publish: deliver, config, readMemory, endpoint, tools, conversations, programs, application, watchSession, noteMessage, audit, removed }: Options) {
+export function startAgent({ home, vault, logs, redactor, publish: deliver, config, readMemory, endpoint, tools, conversations, branchPlace, programs, application, watchSession, noteMessage, audit, removed }: Options) {
   // A session that leaves the chat takes its terminals along (S7-06).
   const publish: Options['publish'] = (channel, data) => {
     deliver(channel, data);
@@ -135,7 +137,9 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   memory.resetChat();
   const pending = new Map<string, Pending>();
   const terminals = late.terminals = createTerminals({ invoke: (command, timeoutMs) => invoke(command, timeoutMs), copies: identity => routes.copies(identity),
-    chat: () => chat, publish, profile: () => mode === 'replay' ? testTerminalProfile(home) : terminalProfile() });
+    chat: () => chat, publish, user: generation => owner(generation), branch: branchPlace ?? (async () => undefined),
+    // A rehearsal is a test too: it never starts the login shell of whoever runs it.
+    profile: run => mode === 'replay' || rehearsalCodex ? testTerminalProfile(home, run) : terminalProfile(undefined, undefined, run) });
   const accepted = new Map<string, WorkflowTestTarget>();
   function acceptedDraft(thread: string, target: WorkflowTestTarget) {
     if (closing || !hostSession || smoke) return;
@@ -172,6 +176,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     if (!value.available) hostSession = undefined;
     currentOwner = owner;
     managed = plan;
+    // Without a connection nobody knows who is signed in: the shells ended with it and stay to be read.
+    if (value.online) terminals.signedIn(value.available ? owner : undefined);
     if (changed) {
       try { rebuild(); } catch {
         currentOwner = undefined;
@@ -1044,5 +1050,5 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   };
   // Text removed before the last exit goes now, without waiting for a sign-in.
   routes.sweep();
-  return { handlers, owner, decided, communicationQuestion, accessChanged, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, gatewayBack, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, decided, leaveBranch: terminals.leave, communicationQuestion, accessChanged, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, gatewayBack, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

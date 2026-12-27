@@ -12,7 +12,7 @@ const question = (change: object = {}, meta: object = {}) => ({ threadId: 'threa
   _meta: { codex_approval_kind: 'mcp_tool_call', connector_id: 'computer-use', connector_name: 'Computer Use', tool_name: 'click', tool_title: 'Click',
     tool_params: { app: 'com.apple.mail' }, tool_params_display: [{ name: 'app', display_name: 'App', value: 'Mail' }], riskLevel: 'high', persist: ['always'], ...meta } });
 
-function server(options: { servers?: object[]; opened?: object; together?: object } = {}) {
+function server(options: { servers?: object[]; opened?: object; first?: object[] } = {}) {
   let receive!: (raw: unknown) => void;
   const requests: Request[] = [], answers: Request[] = [];
   const transport: Transport = {
@@ -31,12 +31,7 @@ function server(options: { servers?: object[]; opened?: object; together?: objec
       }
       if (method === 'mcpServerStatus/list') return respond({ data: options.servers ?? [runtime] });
       if (method === 'thread/memory/read') return respond({ summary: null });
-      if (method === 'turn/start') {
-        respond({ turn: { id: 'turn', status: 'inProgress' } });
-        // One chunk of the pipe: everything in it is handled before the reply reaches the session.
-        if (options.together) queueMicrotask(() => receive({ id: 99, method: 'mcpServer/elicitation/request', params: options.together }));
-        return;
-      }
+      if (method === 'turn/start') return queueMicrotask(() => { for (const message of [{ id, result: { turn: { id: 'turn', status: 'inProgress' } } }, ...options.first ?? []]) receive(message); });
       if (method === 'thread/unsubscribe') return respond({ status: 'unsubscribed' });
       if (method === 'mcpServer/tool/call') return respond({ content: [{ type: 'text', text: 'state' }] });
       respond({});
@@ -87,17 +82,6 @@ it('opens a chat with the runtime under its own file profile, and questions go t
 });
 
 it.each([
-  ['asks about', 'turn', 'accept', 1],
-  ['refuses for another turn', 'other', 'decline', 0],
-] as const)('%s a call that comes in one chunk with the start of the turn (S8-06)', async (_, turnId, action, times) => {
-  const { answers, decide, finish, answer } = await chat({ together: question({ turnId }) });
-  await vi.waitFor(() => expect(answers).toContainEqual(expect.objectContaining({ id: 99, result: expect.objectContaining({ action }) })));
-  expect(decide).toHaveBeenCalledTimes(times);
-  finish();
-  expect(await answer).toBe('done');
-});
-
-it.each([
   ['a runtime from a plugin', { servers: [{ ...runtime, pluginId: 'unified-computer-use@openai-bundled' }] }],
   ['a remote runtime', { servers: [{ ...runtime, environmentId: 'cloud' }] }],
   ['another server that works with apps', { servers: [runtime, { ...runtime, name: 'computer-use' }] }],
@@ -134,6 +118,20 @@ it('passes a call in an app to the core with what the agent says it is for, and 
   await answer;
   expect(sent('mcpServer/tool/call').map(call => call.params)).toEqual([{ threadId: 'thread', server: 'cua_repl', tool: 'turn_ended',
     arguments: { hook_event_name: 'Stop', session_id: 'thread', turn_id: 'turn' } }]);
+});
+
+it('asks the person about a call that came in one piece with the start of the turn', async () => {
+  const { answers, decide, finish, answer } = await chat({ first: [
+    { method: 'item/started', params: { threadId: 'thread', turnId: 'turn', item: { type: 'mcpToolCall', id: 'call', server: 'cua_repl', tool: 'js', arguments: { title: 'Читаю письма' } } } },
+    { id: 7, method: 'mcpServer/elicitation/request', params: question() },
+    { id: 8, method: 'mcpServer/elicitation/request', params: question({ turnId: 'other' }) },
+  ] });
+  await vi.waitFor(() => expect(answers).toHaveLength(2));
+  expect(answers.find(reply => reply.id === 7)).toMatchObject({ result: { action: 'accept' } });
+  expect(answers.find(reply => reply.id === 8)).toMatchObject({ result: { action: 'decline' } });
+  expect(decide).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ purpose: 'Читаю письма' }), expect.anything());
+  finish();
+  await answer;
 });
 
 it('does not end a turn of the runtime that was never let into an app', async () => {

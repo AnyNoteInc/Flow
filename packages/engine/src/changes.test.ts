@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { runWorkingCopy, workingChanges, workingDiff } from './changes.js';
+import { findInCopy } from './local-history.js';
 import { execFile } from 'node:child_process';
 
 let home: string, run: string, tree: string;
@@ -116,4 +117,17 @@ it('reads no file outside the working copy, through a link, a hard link or a pip
   expect(files.map(file => file.path)).not.toContain('hard.txt');
   expect(files.map(file => file.path)).not.toContain('pipe');
   expect(JSON.stringify(files)).not.toContain('SECRET');
+});
+
+it('finds files of a working copy by name, new ones too, and neither ignored nor removed ones', async () => {
+  mkdirSync(join(tree, 'src'));
+  writeFileSync(join(tree, 'src', 'RefundTest.java'), 'class RefundTest {}\n');
+  writeFileSync(join(tree, '.gitignore'), 'build/\n');
+  mkdirSync(join(tree, 'build'));
+  writeFileSync(join(tree, 'build', 'Refund.class'), 'x');
+  rmSync(join(tree, 'Old notes.md'));
+  const copy = (await runWorkingCopy(home, 'workspace', run))!;
+  expect(await findInCopy(copy, 'refund')).toEqual({ files: ['Refund.java', 'src/RefundTest.java'], total: 2, truncated: false });
+  expect((await findInCopy(copy, 'src test')).files).toEqual(['src/RefundTest.java']);
+  expect((await findInCopy(copy, 'notes')).files).toEqual([]);
 });

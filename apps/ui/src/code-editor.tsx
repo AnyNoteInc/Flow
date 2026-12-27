@@ -12,7 +12,7 @@ import './code.css'
 // only inside a shadow root: the editor lives in one. Its colours are the app's CSS variables, which reach inside.
 // The text is set once: a new file or version gets a new editor.
 const theme = EditorView.theme({
-  '&': { height: '100%', maxHeight: '60vh', color: 'var(--text)', backgroundColor: 'transparent' },
+  '&': { height: '100%', maxHeight: 'var(--editor-height, 60vh)', color: 'var(--text)', backgroundColor: 'transparent' },
   '&.cm-focused': { outline: '2px solid var(--primary)', outlineOffset: '-2px' },
   '.cm-scroller': { fontFamily: 'var(--font-code)', fontSize: '13px', lineHeight: '20px' },
   '.cm-gutters': { borderRight: '1px solid var(--border-light)', backgroundColor: 'var(--md-sys-color-surface-container-low, var(--surface))', color: 'var(--secondary)' },
@@ -36,6 +36,14 @@ const theme = EditorView.theme({
   '.tok-strong, .tok-heading': { fontWeight: '650' },
   '.tok-invalid, .tok-deleted': { color: 'var(--code-error)' },
 })
+/**
+ * S8-12: the text comes back byte for byte as it was, apart from what the person typed. CodeMirror would put its own line
+ * ends into the whole file: it splits only at the file's own. A file of several kinds keeps each `\r` as a character.
+ */
+export function lineEnds(text: string) {
+  const separator = text.includes('\r\n') && !/(?:^|[^\r])\n|\r(?!\n)/.test(text) ? '\r\n' : '\n'
+  return [EditorState.lineSeparator.of(separator), EditorView.clipboardInputFilter.of(pasted => pasted.replace(/\r\n?|\n/g, separator))]
+}
 export function CodeEditor({ text, label, path, readOnly = false, onChange }: {
   text: string; label: string; /** Its extension says the language. */ path?: string; readOnly?: boolean; onChange?: (text: string) => void
 }) {
@@ -45,7 +53,7 @@ export function CodeEditor({ text, label, path, readOnly = false, onChange }: {
   useEffect(() => {
     const shadow = host.current!.shadowRoot ?? host.current!.attachShadow({ mode: 'open' })
     const parent = document.createElement('div')
-    parent.className = 'code-editor-body'
+    parent.style.height = '100%'
     shadow.replaceChildren(parent)
     const language = new Compartment()
     let open = true
@@ -55,12 +63,12 @@ export function CodeEditor({ text, label, path, readOnly = false, onChange }: {
       state: EditorState.create({
         doc: text,
         extensions: [
-          theme, language.of([]), syntaxHighlighting(classHighlighter), lineNumbers(), highlightActiveLineGutter(), history(), drawSelection(), highlightActiveLine(), highlightSelectionMatches(),
+          lineEnds(text), theme, language.of([]), syntaxHighlighting(classHighlighter), lineNumbers(), highlightActiveLineGutter(), history(), drawSelection(), highlightActiveLine(), highlightSelectionMatches(),
           // Tab indents; Escape and then Tab leaves the editor, as CodeMirror documents.
           keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
           EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly),
           EditorView.contentAttributes.of({ 'aria-label': label, spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off' }),
-          EditorView.updateListener.of(update => { if (update.docChanged) change.current?.(update.state.doc.toString()) }),
+          EditorView.updateListener.of(update => { if (update.docChanged) change.current?.(update.state.sliceDoc()) }),
         ],
       }),
     })
