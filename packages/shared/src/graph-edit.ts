@@ -22,6 +22,8 @@ export function relink(graph: WorkflowDocument, nodes: GraphNode[]): WorkflowDoc
 export function triggerIssue(nodes: Pick<GraphNode, 'type'>[], trigger: Pick<WorkflowDocument['trigger'], 'kind'>): string | undefined {
   if (nodes.some(node => node.type === 'letters') && !['manual', 'schedule'].includes(trigger.kind))
     return 'Процесс с блоком «Письма» запускается вручную или по расписанию.';
+  if (trigger.kind !== 'message' && nodes.some(node => node.type === 'communicate' || node.type === 'awaitReply'))
+    return 'Процесс «Уточнить срок» запускает только новое сообщение.';
 }
 /** Why this order is refused, in the editor's words. It repeats workflowDocument and adds what the engine requires after a wait. */
 export function orderIssue(graph: Pick<Setting, 'deployment'>, nodes: Pick<GraphNode, 'type'>[]): string | undefined {
@@ -95,7 +97,10 @@ export function removeStep(graph: WorkflowDocument, id: string): WorkflowDocumen
   if (at < 0) return graph;
   // A reminder exists only with its wait, an approval only after its agent.
   const pair = graph.nodes[at]!.type === 'awaitReply' || graph.nodes[at + 1]?.type === 'approval';
-  return relink(graph, graph.nodes.toSpliced(at, pair ? 2 : 1));
+  const rest = graph.nodes.toSpliced(at, pair ? 2 : 1);
+  // The chain closes up, so a block added and removed again leaves everything where it was.
+  const hole = Math.max(0, (rest[at]?.position[0] ?? 0) - graph.nodes[at]!.position[0]);
+  return relink(graph, rest.map((node, i) => i < at ? node : { ...node, position: [node.position[0] - hole, node.position[1]] }));
 }
 /** Also a rename: the links follow the new name. */
 export function replaceStep(graph: WorkflowDocument, step: GraphNode): WorkflowDocument {

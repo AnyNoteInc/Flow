@@ -37,8 +37,10 @@ describe('orderIssue', () => {
   it('closes a process with letters to sites, other starts and the team', () => {
     expect(orderIssue({}, [{ type: 'letters' }, { type: 'agent' }, { type: 'browser' }])).toContain('«Браузер» не работают в одном процессе');
     expect(orderIssue({ deployment: 'team' }, [{ type: 'letters' }, { type: 'agent' }])).toBe('«Письма» работают только на этом компьютере.');
-    for (const kind of workflowTrigger.options.map(option => option.shape.kind.value))
+    for (const kind of workflowTrigger.options.map(option => option.shape.kind.value)) {
       expect(!triggerIssue([{ type: 'letters' }], { kind })).toBe(kind === 'manual' || kind === 'schedule');
+      expect(!triggerIssue([{ type: 'agent' }, { type: 'communicate' }], { kind })).toBe(kind === 'message');
+    }
     const chat = graphOf(['letters', 'agent'], { trigger: { kind: 'chat' } });
     expect(workflowDocument.safeParse(chat).success).toBe(false);
     expect(graphIssues(chat)).toEqual([{ field: 'trigger', text: 'Процесс с блоком «Письма» запускается вручную или по расписанию.' }]);
@@ -65,6 +67,12 @@ describe('places', () => {
 });
 
 describe('edits', () => {
+  it('leaves every block where it was after a block is added and removed again', () => {
+    const graph = templateGraph('review', 'process');
+    graph.nodes[1]!.position = [310, 120];
+    for (const after of [null, 'author', 'reviewer'])
+      expect(removeStep(insertStep(graph, newStep(graph, 'browser'), after), 'browser')).toEqual(graph);
+  });
   it('keeps every step linked after an insert, a move, a rename and a removal', () => {
     let graph = templateGraph('review', 'process');
     graph = insertStep(graph, { ...newStep(graph, 'browser'), parameters: parameters.browser } as GraphNode, 'author');

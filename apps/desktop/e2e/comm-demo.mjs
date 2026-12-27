@@ -34,6 +34,7 @@ testComm('the guided inbox example runs from a new letter, asks before sending a
     await page.getByRole('status').filter({ hasText: 'Опубликован' }).waitFor();
     assert.equal(await button('Запустить').count(), 0);
     assert.deepEqual((await app.list()).rows, []);
+    await page.getByRole('link', { name: /^Входящие/ }).first().click();
     await link('Сообщения').click();
     await button('Обновить почту').click();
     const row = await until(page, async s => (await window.flow.comms.list(s)).rows.find(r => r.runId), app.session);
