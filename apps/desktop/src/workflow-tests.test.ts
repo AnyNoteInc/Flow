@@ -34,6 +34,26 @@ it('binds every step to one active execution, graph, version and node', async ()
   await expect(stale.perform(request(0))).rejects.toThrow('unexpectedStep');
 });
 
+it('tells which block the check is at and what the block left', async () => {
+  const progress = vi.fn();
+  const watched = () => {
+    const value = testPlan(input, { ...version, graph }, agent, new AbortController().signal, undefined, undefined, undefined, progress);
+    value.bind({ request: async () => ({ id: '2', status: 'running', workflowId: 'demo' }) }, 'demo');
+    return value;
+  };
+  const value = watched();
+  for (const index of [0, 1, 2]) await value.perform(request(index));
+  const of = (index: number, status: string) => ({ testId: input.testId, workflowId: graph.id, nodeId: graph.nodes[index]!.id, status });
+  expect(progress.mock.calls.map(([step]) => step)).toEqual([0, 1, 2].flatMap(index => [of(index, 'running'), expect.objectContaining(of(index, 'completed'))]));
+  expect(progress).toHaveBeenCalledWith({ ...of(1, 'completed'), summary: '3 ошибки' });
+  progress.mockClear();
+  agent.mockRejectedValueOnce(new Error('Codex'));
+  const failing = watched();
+  await failing.perform(request(0));
+  await expect(failing.perform(request(1))).rejects.toThrow();
+  expect(progress).toHaveBeenLastCalledWith(of(1, 'failed'));
+});
+
 it('passes a team approval in the test on recorded data without a lab step for it', async () => {
   const { draftGraph } = await import('@flow/engine');
   const nodes = [...graph.nodes.slice(0, 2), { id: 'approval-1', name: 'Одобрение 1', type: 'approval' as const, position: [500, 0] as [number, number],

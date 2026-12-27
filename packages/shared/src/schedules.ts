@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { cronParts, editableWorkflowId, graphRevision, plainInstruction, workflowTestTarget, workflowTrigger } from './workflows.ts';
+import { cronParts, editableWorkflowId, graphRevision, plainInstruction, workflowBlock, workflowTestTarget, workflowTrigger } from './workflows.ts';
 import { runStatus } from './execution.ts';
 
 export const scheduleTrigger = workflowTrigger.options[3].refine(trigger => cronParts(trigger.cron));
@@ -13,7 +13,7 @@ export const schedulePlan = z.strictObject({
 export const scheduleControl = schedulePlan.pick({ workflowId: true, activation: true, control: true, enabled: true });
 export const scheduleDates = z.array(z.iso.datetime()).max(32);
 export const scheduleView = schedulePlan.extend({
-  available: z.boolean(), next: scheduleDates,
+  available: z.boolean(), blocked: workflowBlock.optional(), next: scheduleDates,
   recent: z.array(z.strictObject({ id: z.uuid(), status: runStatus, time: z.iso.datetime() })).max(12),
 });
 export type SchedulePlan = z.infer<typeof schedulePlan>;

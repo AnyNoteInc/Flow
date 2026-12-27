@@ -95,13 +95,18 @@ export function draftGraph(graph: WorkflowDocument) {
 const inactive = z.object({ id: z.string().regex(/^[\w-]{1,128}$/), active: z.literal(false) });
 const outcome = z.object({ status: z.literal('success'), executionId: z.string().regex(/^[1-9]\d{0,18}$/) });
 
+/** Five minutes for every agent, which may think for almost that long, and one for the rest. n8n waits an hour at most. */
+export function draftSeconds(graph: WorkflowDocument) {
+  return Math.min(3600, 60 + 300 * graph.nodes.filter(node => node.type === 'agent').length);
+}
 export async function executeDraft(api: Pick<N8nApi, 'request' | 'allowTestWorkflow' | 'testTool'>, graph: WorkflowDocument, runId: string, onCreate: (id: string) => void) {
   const { id } = inactive.parse(await api.request('POST', 'workflows', draftGraph(graph)));
   onCreate(id);
   await api.allowTestWorkflow(id);
+  const seconds = draftSeconds(graph);
   const reply = await api.testTool('test_workflow', {
-    workflowId: id, pinData: { Receive: [{ json: { runId } }] }, timeout: 25,
-  });
+    workflowId: id, pinData: { Receive: [{ json: { runId } }] }, timeout: seconds,
+  }, (seconds + 10) * 1000);
   const timeout = z.object({ status: z.literal('error'), executionId: z.string().regex(/^[1-9]\d{0,18}$/),
     error: z.string().regex(/^Workflow execution timed out after \d+ seconds$/) });
   if (timeout.safeParse(reply).success) throw new EngineTimeout();

@@ -35,14 +35,14 @@ export function messageRouting({db,account,catalog,deploy,connected,checked,obse
       const approval = db.publications.latest(workflowId);
       if (approval?.stage !== 'applied') return;
       const {content,id} = approval.card;
-      const {trigger,project,version,rights,commGrant} = content;
+      const {trigger,project,version,commGrant} = content, {rights} = approval;
       if (content.action !== 'publish' || trigger.kind !== 'message' || trigger.source !== post.target.channel ||
           trigger.connection !== post.target.connection || !covers(trigger,post)) return;
       const {applied,published,conflict} = catalog.get(workflowId);
       if (conflict || !published || applied?.status !== 'active' || !sameRevision(version,applied) ||
           !sameRevision(version,published) || !isDeepStrictEqual(trigger,published.graph.trigger) ||
           published.graph.nodes.some(n=>n.type==='communicate') && checked && (!content.report || !checked(content.report)) ||
-          published.graph.project !== project || rights !== db.publications.rights(workflowId) ||
+          published.graph.project !== project || rights !== db.publications.rights(workflowId,version.revision) ||
           commGrant !== messageGrant(db,account,published.graph,area)) return;
       return messageBinding.parse({kind:'message',workflowId,version,project,trigger,activation:id,grant:commGrant,rights});
     } catch { return; }

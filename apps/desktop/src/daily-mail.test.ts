@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import { createScreenLock } from '@flow/screen';
-import { dailyMailGraph, defaultPresets, type ComputerUseStatus } from '@flow/shared';
+import { copyGraph, dailyMailGraph, defaultPresets, type GraphNode, type ComputerUseStatus } from '@flow/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { dailyMail, mailWindow, type MailReader } from './daily-mail';
 import type { ExchangeMail } from './exchange-mail';
 import { processMemories } from './process-memory';
-import { publicationService, revisionOf } from './publication';
+import { mailboxOwner, publicationService, revisionOf } from './publication';
 import { scheduleRunner } from './schedules';
 import { dailyMailFixture } from './substitute';
 import { testedProfiles } from './summary';
@@ -42,7 +42,7 @@ function fixture(scheduled = true, exchange?: ExchangeMail, graph = dailyMailGra
   const presets = { ...defaultPresets, analyst: { ...defaultPresets.analyst, model: 'test-approved' } };
   db.setSettings('codex', { presets });
   db.graphs.recordTest({ id, version, testId: randomUUID(), ok: true, sent: 0, events: 1, channel: 'mail',
-    finishedAt: new Date().toISOString(), executionId: '1', steps: [node.id], summary: 'Учебная сводка',
+    finishedAt: new Date().toISOString(), executionId: '1', steps: graph.nodes.map(step => step.id), summary: 'Учебная сводка',
     fixture: dailyMailFixture, profiles: testedProfiles(graph, presets) });
   const service = publicationService(catalog, {
     checked: () => db.graphs.tested(id, version), validate: () => ({ ok: true, fixture: dailyMailFixture }),
@@ -65,7 +65,7 @@ function fixture(scheduled = true, exchange?: ExchangeMail, graph = dailyMailGra
   const read = vi.fn<MailReader>().mockResolvedValue(answer);
   const withScreen = createScreenLock();
   const mail = dailyMail({ db, catalog, account, memories, withScreen, status, read, warn, exchange, now: time });
-  return { service, activate, run, account, status, read, warn, mail, withScreen, answer, memories, version, signal: new AbortController().signal };
+  return { id, request, service, activate, run, account, status, read, warn, mail, withScreen, answer, memories, version, signal: new AbortController().signal };
 }
 
 it('uses the missed slot after sleep, but never expands a manual request or accepts a future slot', () => {
@@ -104,7 +104,7 @@ function scheduledFixture(alreadyDelivered = false) {
   const enqueue = vi.fn<Parameters<typeof scheduleRunner>[0]['deploy']['enqueue']>((id, version, event, priority, origin) =>
     db.runs.enqueue(id, event!, priority, version, origin));
   const clock = scheduleRunner({ db, changed: vi.fn(), failed: vi.fn(), now: () => now, mailReady: mail.scheduleReady,
-    deploy: { state: () => mail.ready(receipt) ? 'ready' : 'blocked', enqueue } });
+    deploy: { state: () => mail.ready(receipt) ? 'ready' : 'blocked', blocked: () => undefined, enqueue } });
   return { ...context, clock, enqueue };
 }
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -300,7 +300,7 @@ it.each([0, 95])('runs the approved Exchange step once at 09:00 Moscow or after 
       return created;
     });
     const clock = scheduleRunner({ db, changed: vi.fn(), failed: vi.fn(), mailReady: mail.scheduleReady,
-      deploy: { state: () => mail.ready(receipt) ? 'ready' : 'blocked', enqueue } });
+      deploy: { state: () => mail.ready(receipt) ? 'ready' : 'blocked', blocked: () => undefined, enqueue } });
     clock.connect();
     await vi.advanceTimersByTimeAsync(999);
     expect(enqueue).not.toHaveBeenCalled();
@@ -339,7 +339,7 @@ it('searches Exchange only after reviewing a separate grant, even with no permis
   const card = db.publications.latest(graph.id)!.card;
   expect(card.content.connections).toEqual(['okno']);
   expect(card.content.changes.join(' ')).toMatch(/search_mail.*предыдущие шесть дней.*до 50 писем/);
-  expect(await mail.scheduleReady()).toBe(true);
+  expect(await mail.scheduleReady('daily-mail')).toBe(true);
   expect(c.search).not.toHaveBeenCalled();
   const result = await mail.forRun(run).apply(dailyMailGraph('okno').nodes[0]!, signal);
   expect(result.summary).toBe('Новых прочитанных писем — 1. Новых сводок во «Входящих» — 1.');
@@ -355,7 +355,7 @@ it('does not silently switch a published Apple Mail workflow to Exchange', async
   const { activate, mail, run, status, signal } = fixture(true, c, dailyMailGraph());
   activate();
   status.mockResolvedValue({ ...ready, reason: 'app' });
-  expect(await mail.scheduleReady()).toBe(false);
+  expect(await mail.scheduleReady('daily-mail')).toBe(false);
   await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Mail unavailable');
   expect(c.search).not.toHaveBeenCalled();
 });
@@ -371,7 +371,7 @@ it('invalidates an Exchange publication on source changes and checks again after
     return { items: c.items, complete: true, unreadable: false };
   });
   await expect(mail.forRun(run).apply(node, signal)).rejects.toThrow('Mail access revoked');
-  expect(await mail.scheduleReady()).toBe(false);
+  expect(await mail.scheduleReady('daily-mail')).toBe(false);
   expect(mail.permitted(run)).toBe(false);
   expect(read).not.toHaveBeenCalled();
 });
@@ -461,4 +461,79 @@ it.each([true, false])('explains a full inbox before reading any mail (Exchange 
   expect(warn).toHaveBeenCalledWith(run.id, expect.stringContaining('неразобранных предложений'));
   expect(c.search).not.toHaveBeenCalled();
   expect(read).not.toHaveBeenCalled();
+});
+
+// S8-11: the block «Письма» in an ordinary process.
+const copied = (source: 'apple' | 'okno', since: 'run' | 'day' = 'run') => {
+  const graph = copyGraph(dailyMailGraph(source), 'mail-copy', 'Моя сводка');
+  const [first, ...rest] = graph.nodes;
+  return { ...graph, nodes: [{ ...first, parameters: { source, since } } as GraphNode, ...rest] };
+};
+type LettersNode = Extract<GraphNode, { type: 'letters' }>;
+
+it('names the mailbox on the card of a process with letters and binds the approval to its owner and source', () => {
+  const { request, activate, mail, run, account } = fixture(true, undefined, copied('apple'));
+  expect(request.content).toMatchObject({ mailbox: 'apple', connections: [], channels: [], commGrant: expect.any(String) });
+  expect(request.content.changes.join(' ')).toMatch(/Apple Mail.*с прошлого прогона.*не старше недели.*нет инструментов, серверов MCP, браузера и памяти.*отдельное решение/);
+  expect(request.content.commGrant).not.toBe(mailboxOwner('daily-mail', account.owner()));
+  expect(mail.permitted(run)).toBe(false);
+  activate();
+  expect(mail.permitted(run)).toBe(true);
+  expect(mail.permitted({ ...run, event: { ...run.event, source: 'chat' } })).toBe(false);
+  expect(mail.permitted({ ...run, event: { ...run.event, project: 'other' } })).toBe(false);
+  db.setSettings('codex', { presets: defaultPresets }); // another model than the one checked
+  expect(mail.permitted(run)).toBe(false);
+});
+
+it('gives the letters to the owner only, counts them for the history, and stops with the approval', async () => {
+  const graph = copied('apple', 'day'), { activate, mail, run, read, signal, account } = fixture(true, undefined, graph);
+  expect(() => mail.letters(run)).toThrow('Mail publication required');
+  activate();
+  const letters = mail.letters(run);
+  expect(letters.owner).toBe(account.owner());
+  const answer = await letters.read(graph.nodes[0] as LettersNode, signal);
+  expect(answer).toMatchObject({ model: 'test-approved', summary: 'Обработана часть писем. Прочитанных писем — 1.',
+    text: '2026-12-20 13:15 МСК · Вера Летова · Сверка PAY-123 — До пятницы проверить расчёты.' });
+  expect(read.mock.calls[0]![0]).toMatchObject(mailWindow(run, now));
+  account.sessionId.mockReturnValue('session-2');
+  expect(() => letters.check(signal)).toThrow('Mail access revoked');
+  await expect(letters.read(graph.nodes[0] as LettersNode, signal)).rejects.toThrow('Mail access revoked');
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('reaches back to the last completed run, at least a day and at most a week, and leaves out letters already given', async () => {
+  const c = connector(), graph = copied('okno'), { activate, mail, run, read, signal, account, version } = fixture(true, c, graph);
+  activate();
+  const node = graph.nodes[0] as LettersNode;
+  await mail.letters(run).read(node, signal);
+  expect(c.search.mock.calls[0]).toMatchObject([mailWindow(run, now), signal, expect.anything(), expect.anything(), 0]);
+  // The last completed run gave this letter.
+  const previous = db.runs.enqueue(graph.id, { ...run.event, source: 'manual', key: 'previous' }, 5, version).run;
+  db.runs.claim(1, [graph.id]);
+  db.runs.complete(db.runs.begin(previous.id, 'collect', node.id).id, { output: '2026-12-20 13:15 МСК · Вера Летова · Сверка PAY-123 — Прежняя сводка.', owner: account.owner() });
+  db.runs.finish(previous.id, 'completed');
+  vi.spyOn(db.runs, 'outputs').mockImplementation(() => [{ time: now - 3 * 86_400_000, output: '2026-12-20 13:15 МСК · Вера Летова · Сверка PAY-123 — Прежняя сводка.' }]);
+  read.mockResolvedValueOnce({ threadId: randomUUID(), complete: true, items: [letter] });
+  expect(await mail.letters(run).read(node, signal)).toMatchObject({ text: 'Новых прочитанных писем за период нет.', summary: 'Прочитанных писем — 0.' });
+  const [window, , , known, lookback] = c.search.mock.calls[1]!;
+  expect(window).toMatchObject({ since: '2026-12-18T07:15:00.000Z' });
+  expect(known!(letter)).toBe(true);
+  expect(known!({ ...letter, subject: 'Другая тема' })).toBe(false);
+  expect(Math.round(lookback! / 86_400_000)).toBe(4);
+  expect(mailWindow(run, now, now - 30 * 86_400_000).since).toBe('2026-12-14T07:15:00.000Z');
+  expect(mailWindow(run, now, now - 60_000).since).toBe(mailWindow(run, now).since);
+});
+
+it('reads one mailbox at a time', async () => {
+  const c = connector(), graph = copied('okno', 'day'), { activate, mail, run, read, signal, answer } = fixture(true, c, graph);
+  activate();
+  let release!: () => void;
+  read.mockImplementationOnce(() => new Promise(resolve => { release = () => resolve({ ...answer, items: [] }); }));
+  const letters = mail.letters(run), node = graph.nodes[0] as LettersNode;
+  const first = letters.read(node, signal), second = letters.read(node, signal);
+  await settle();
+  expect(read).toHaveBeenCalledTimes(1);
+  release();
+  await Promise.all([first, second]);
+  expect(read).toHaveBeenCalledTimes(2);
 });

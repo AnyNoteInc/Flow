@@ -116,6 +116,12 @@ const decide = (item: CommDetail, input: object) => invoke('inbox.decideMessage'
 const runs = () => invoke<RunSummary[]>('runs.list').filter(run => run.workflowId === 'ask-date');
 const status = (id: string) => db.runs.get(id).status;
 
+it('refuses a schedule that never comes before it is saved', async () => {
+  const never = { ...graph(), trigger: { kind: 'schedule' as const, cron: '0 0 31 2 *', timeZone: 'UTC', catchUp: true } };
+  await expect(async () => invoke('workflows.saveDraft', { graph: never, expected: null })).rejects.toMatchObject({ code: 'INVALID_REQUEST' });
+  expect(invoke<{ id: string }[]>('workflows.list').map(row => row.id)).not.toContain(never.id);
+});
+
 async function saved(graph: WorkflowDocument) {
   const { revision, digest } = await invoke<Promise<{ revision: number; digest: string }>>('workflows.saveDraft', { graph, expected: null });
   return { id: graph.id, version: { revision, digest } };

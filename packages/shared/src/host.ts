@@ -9,7 +9,7 @@ import { processMemoryAccount } from './codex-profiles.ts';
 import { chatStep, contextUsage, questionAnswer, sessionModel } from './conversations.js';
 import { toolLease } from './tools.js';
 import { terminalSize } from './terminal.js';
-import { digest, workflowLinks, workflowTestTarget, plainInstruction, referenceName } from './workflows.js';
+import { digest, workflowLinks, workflowTestTarget, plainInstruction, referenceName, stepInstruction } from './workflows.js';
 import { computerAsk, desktopBundle } from './computer.js';
 import { credentialLiteral, decodeEscapes } from './sensitive.js';
 import { withoutCode } from './codex-scope.js';
@@ -34,7 +34,9 @@ export const graphAgentTask = z.strictObject({
   context: memoryPacket.optional(),
   /** A live triage of a message answers with the fields of `commAnalysis`, as JSON in the report (S6-17.5). */
   output: z.literal('triage').optional(),
-  threadId: z.uuid(), model: referenceName, prompt: plainInstruction,
+  /** An agent that is given letters (S8-11): the turn starts only in a thread without any tool, outside every repository and without memory. */
+  closed: z.literal(true).optional(),
+  threadId: z.uuid(), model: referenceName, prompt: stepInstruction,
   effort: rolePreset.shape.effort.optional(), instruction: rolePreset.shape.instruction.optional(),
   // Outside the test profile the input carries the run's events as data: longer than an instruction, links included.
   role: z.enum(['analyst', 'developer', 'reviewer']), input: z.string().min(1).max(64_000).refine(value => !credentialLiteral(value)),
