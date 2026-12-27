@@ -144,7 +144,7 @@ export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resume
       const item = hit.runId && pending.get(hit.runId);
       if (!item || !('observation' in item) || item.owner !== owner || item.outcome || hit.creator !== 'process' ||
           hit.watchId !== item.observation.id || hit.revision !== item.observation.revision) return;
-      if (hit.trouble && !['signin', 'access', 'gone', 'variable', 'unsupported'].includes(hit.trouble)) return;
+      if (hit.trouble && !['signin', 'access', 'gone', 'variable', 'sends', 'unsupported'].includes(hit.trouble)) return;
       item.found = hit;
       item.outcome = hit.trouble ? 'failed' : hit.expired ? 'timeout' : 'reply';
       settle(item);

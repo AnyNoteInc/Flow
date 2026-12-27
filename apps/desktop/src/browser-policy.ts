@@ -109,6 +109,18 @@ export function frameAllowed(address: string, asker: Asker) {
   return address === 'about:srcdoc' || /^(?:data|blob):/i.test(address) || navigationAllowed(address, asker);
 }
 
+/**
+ * S8-10: a page an observation reads may ask for things and send nothing: with the person's sign-in a request of its
+ * scripts would be the person's own deed, repeated at every check.
+ */
+export function onlyLooks({ method, resourceType }: { method: string; resourceType: string }) {
+  return ['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase()) && !['webSocket', 'ping', 'cspReport'].includes(resourceType);
+}
+/** The headers of a request or an answer without anybody's sign-in. */
+export function withoutSignIn<T>(headers: Record<string, T>): Record<string, T> {
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => !/^(?:cookie|authorization|set-cookie)$/i.test(name)));
+}
+
 /** The origin on this computer an address points to, if it does. */
 export function localOrigin(address: string) {
   const url = parse(address);

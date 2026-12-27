@@ -277,3 +277,57 @@ test('the chat proposes an observation and goes on after the decision, and a pro
     await rm(home, { recursive: true, force: true, maxRetries: 3 });
   }
 });
+
+test('a signed-in page that is read sends nothing, by itself or through a worker it left behind', { timeout: 200_000 }, async () => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-watchonly-')), build = await companyPackage();
+  // Two names of this computer are two hosts, as two sites are.
+  const got = [], other = createServer((request, response) => { got.push('other ' + request.url + ' ' + (request.headers.cookie ?? '')); response.end('ok'); });
+  const worker = `self.addEventListener('install', () => skipWaiting()); self.addEventListener('activate', event => event.waitUntil(clients.claim()));
+    self.addEventListener('fetch', event => event.waitUntil(fetch('/by-worker', { method: 'POST' }).catch(() => {})));
+    self.addEventListener('message', event => event.waitUntil(fetch('/by-message', { method: 'POST' }).catch(() => {})));`;
+  const site = createServer(({ method, url, headers }, response) => {
+    const signed = /session=person/.test(headers.cookie ?? '');
+    got.push(method + ' ' + url + (signed ? ' signed' : ''));
+    const show = (body, type = 'text/html; charset=utf-8') => { response.writeHead(200, { 'content-type': type }); response.end(body); };
+    if (url === '/worker.js') return show(worker, 'text/javascript');
+    if (url === '/install') return show(html('Вход', '<script>navigator.serviceWorker.register("/worker.js").then(() => navigator.serviceWorker.ready).then(() => { document.title = "Готов" })</script>'));
+    if (url === '/busy') return show(html('Склад', `<p>Остаток: 12 коробок на складе</p><img src="${other.origin}/picture"><iframe src="${other.origin}/frame"></iframe><script>
+      fetch('/order', { method: 'POST' }).catch(() => {});
+      try { navigator.sendBeacon('/beacon', 'x') } catch {}
+      try { new WebSocket('ws://' + location.host + '/socket') } catch {}
+      fetch('${other.origin}/taken', { credentials: 'include', mode: 'no-cors' }).catch(() => {});
+      navigator.serviceWorker?.getRegistration().then(found => found?.active?.postMessage('go'));</script>`));
+    if (url === '/silent') return show(html('Склад', '<div id="root"></div><script>fetch("/data", { method: "POST" }).then(answer => answer.text()).then(text => { document.querySelector("#root").textContent = text })</script>'));
+    if (url === '/form') return show(html('Склад', '<p>Подождите, страница откроется сама</p><form method="post" action="/data"></form><script>document.forms[0].submit()</script>'));
+    return show('Остаток: 12 коробок на складе');
+  });
+  site.on('upgrade', (request, socket) => { got.push('SOCKET ' + request.url); socket.destroy(); });
+  for (const [server, name] of [[other, 'localhost'], [site, '127.0.0.1']]) { server.listen(0, name); await once(server, 'listening'); server.origin = 'http://' + name + ':' + server.address().port; }
+  const desktop = await launchCompany(home, build);
+  try {
+    const page = await desktop.firstWindow();
+    page.setDefaultTimeout(20_000);
+    const { generation } = await until(page, async () => { const { generation, route } = await window.flow.chat.state('main'); return route && { generation }; });
+    await desktop.evaluate(async ({ session }, urls) => {
+      const { cookies } = session.fromPartition('persist:browser');
+      for (const url of urls) await cookies.set({ url, name: 'session', value: 'person' });
+    }, [site.origin, other.origin]);
+    // The person has the site open in a tab, and it left a worker of its own in their browser.
+    assert.deepEqual(await page.evaluate(address => window.flow.browser.open({ address }), site.origin + '/install'), { refused: null });
+    await until(page, async () => (await window.flow.browser.state()).tabs.some(tab => tab.title === 'Готов'));
+    got.length = 0;
+    const probe = path => page.evaluate(([generation, subject]) => window.flow.watches.probe({ generation, subject }), [generation, { ...link(site.origin + path), login: true }]);
+    const busy = await probe('/busy');
+    assert.equal(busy.ok, true, busy.reason);
+    assert.match(busy.start, /12 коробок/);
+    // The form reads twice, and each time the page itself is all there is.
+    assert.deepEqual([...new Set(got.filter(line => !line.endsWith('/worker.js signed')))], ['GET /busy signed']);
+    // What a page cannot show without sending is named so, and is no lost sign-in.
+    for (const path of ['/silent', '/form']) assert.deepEqual(await probe(path), { ok: false, reason: 'sends' }, path);
+    assert.deepEqual(got.filter(line => !line.startsWith('GET ')), []);
+  } finally {
+    await desktop.close();
+    for (const server of [site, other]) { server.closeAllConnections(); server.close(); }
+    await rm(home, { recursive: true, force: true, maxRetries: 3 });
+  }
+});

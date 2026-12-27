@@ -228,7 +228,7 @@ export function observationStore(db: Database.Database, mode: ExecutionMode, not
       const failures = found.failures + Number(trouble !== 'quota');
       db.prepare('UPDATE runtime.watch_state SET updated_at=?,next_at=?,failures=?,error=? WHERE watch_id=?').run(now, nextAt, failures, trouble, ref.id);
       const once = trouble === 'signin' && found.error !== 'signin';
-      const process = found.item.creator === 'process' && ['signin', 'access', 'gone', 'variable', 'unsupported'].includes(trouble);
+      const process = found.item.creator === 'process' && ['signin', 'access', 'gone', 'variable', 'sends', 'unsupported'].includes(trouble);
       return once || (failures === 5 && found.failures === 4) || process ? finish(found, now, { trouble, summary }) : undefined;
     }).immediate();
   }

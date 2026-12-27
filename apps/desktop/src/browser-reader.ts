@@ -5,7 +5,8 @@ import { type PageAnswer, pageScript, pageWorld } from './browser-page';
 import { apiAddress, apiAnswer, bareHost, reachable } from './watch-web';
 
 // S8-10: Chromium reads for an observation: a page that only its scripts draw, a page or an interface behind the person's
-// sign-in, and anything at all where the company's network lets only a proxy out. Only looks: no click, no form, no window.
+// sign-in, and anything at all where the company's network lets only a proxy out. Only looks: no click, no form, no window,
+// and nothing its page would send by itself.
 
 const largest = 2 * 1024 * 1024, patience = 20_000;
 /** A page with less text than this may still be drawing itself; it gets some more time. */
@@ -16,7 +17,7 @@ interface Options {
   isolated: boolean;
   person: () => Promise<Session>;
   emptyProfile: (name: string, permit: (url: string, profile: Session) => boolean | Promise<boolean>) => Session;
-  hidden: (profile: Session, opened: Set<string>, host: string) => { contents: WebContents; strayed: () => boolean; close: () => void };
+  hidden: (profile: Session, opened: Set<string>, host: string) => Promise<{ contents: WebContents; strayed: () => boolean; /** The page tried to send something. */ sends: () => boolean; close: () => void }>;
 }
 
 /** The text of a page out of what the page script sees: no marks of elements, no addresses, nothing typed in a field. */
@@ -68,7 +69,7 @@ export function browserReader({ isolated, person, emptyProfile, hidden }: Option
   async function page(url: string, options: BrowserRead): Promise<SeenPage> {
     const { profile, done } = await profileFor(url, options);
     const origin = originOf(url), stop = AbortSignal.any([options.signal, AbortSignal.timeout(patience * 2)]);
-    const view = hidden(profile, new Set(origin ? [origin] : []), new URL(url).host);
+    const view = await hidden(profile, new Set(origin ? [origin] : []), new URL(url).host);
     const { contents } = view;
     let status = 0;
     contents.on('did-navigate', (_event, _url, code) => { status = code; });
@@ -77,7 +78,7 @@ export function browserReader({ isolated, person, emptyProfile, hidden }: Option
     try {
       await Promise.race([contents.loadURL(url).catch((error: { code?: string }) => {
         // The page went on to another host by itself: the sign-in of the site is over, or it never was.
-        if (view.strayed()) throw new ReadRefused('signin');
+        if (view.strayed()) throw new ReadRefused(view.sends() ? 'sends' : 'signin');
         // A script may replace the page while it loads; what counts is what it shows in the end.
         if (error.code !== 'ERR_ABORTED') throw new ReadRefused('offline');
       }), over]);
@@ -87,7 +88,7 @@ export function browserReader({ isolated, person, emptyProfile, hidden }: Option
       while (Date.now() < until) {
         await Promise.race([new Promise(resolve => setTimeout(resolve, 700)), over]);
         if (contents.isDestroyed() || contents.isCrashed()) throw new ReadRefused('offline');
-        if (view.strayed()) throw new ReadRefused('signin');
+        if (view.strayed()) throw new ReadRefused(view.sends() ? 'sends' : 'signin');
         const answer = await Promise.race([contents.executeJavaScriptInIsolatedWorld(pageWorld, [{ code: pageScript({ op: 'read', limit: 4000 }) }]) as Promise<PageAnswer>, over]);
         if (!answer?.ok || !answer.lines) continue;
         const seen = seenText(answer.lines);
@@ -95,6 +96,7 @@ export function browserReader({ isolated, person, emptyProfile, hidden }: Option
             (seen.text.length >= unseen || seen.password || Date.now() - from > drawing)) { last = seen; break; }
         last = seen;
       }
+      if (view.sends() && (last?.text.length ?? 0) < unseen) throw new ReadRefused('sends');
       if (!last?.text) throw new ReadRefused('unsupported');
       return { ...last, title: last.title || new URL(url).hostname, url: contents.getURL() };
     } finally { view.close(); done(); }

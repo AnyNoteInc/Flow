@@ -8,7 +8,7 @@ import {
 } from '@flow/shared';
 import { pageScript, pageWorld } from './browser-page';
 import {
-  cookieSite, externalScheme, frameAllowed, localOrigin, navigationAllowed, originOf, plainUserAgent, readAddress, requestAllowed, type Asker,
+  cookieSite, externalScheme, frameAllowed, localOrigin, navigationAllowed, onlyLooks, originOf, plainUserAgent, readAddress, requestAllowed, withoutSignIn, type Asker,
 } from './browser-policy';
 import { browserReader } from './browser-reader';
 
@@ -37,10 +37,14 @@ type Tab = {
   check?: { origin: string; profile: Session };
   /** S8-10: a page an observation reads. Nobody sees it, it is in no list of tabs, and it stays on this host. */
   only?: string;
+  /** Such a page tried to send something and was not let: what it shows may be missing. */
+  sends?: true;
   /** Something was typed in the page the tab shows now; `early`: before the core's page script could watch it. */
   keyed?: true;
   early?: true;
 };
+/** Ways out of a page that belong to no tab, taken away before its own scripts run. */
+const withoutWorkers = 'delete Navigator.prototype.serviceWorker; delete Navigator.prototype.sendBeacon; delete globalThis.SharedWorker; delete globalThis.WebTransport;';
 /** A page may keep this many of the tabs it opened. */
 const maxPopups = 3;
 const quiet = 10_000;
@@ -81,7 +85,8 @@ export function createBrowser(options: BrowserOptions) {
   /** Whether the agent may take a page to this address; the browser tools set it (S7-08). */
   let siteGuard: (url: string) => boolean = () => false;
   let resumed: ((tab: string, run: string) => void) | undefined;
-  const strayed = (tab: Tab, url: string) => tab.only !== undefined ? URL.parse(url)?.host !== tab.only : tab.check ? originOf(url) !== tab.check.origin : !!tab.agent && !siteGuard(url);
+  const foreign = (tab: Tab | undefined, url: string) => tab?.only !== undefined && URL.parse(url)?.host !== tab.only;
+  const strayed = (tab: Tab, url: string) => tab.only !== undefined ? foreign(tab, url) : tab.check ? originOf(url) !== tab.check.origin : !!tab.agent && !siteGuard(url);
 
   // A persistent partition: Electron 45 keeps the cookies of a session from `session.fromPath` in memory only.
   // It lives in the folder Electron keeps its sessions in, `state/electron` of the Flow folder.
@@ -103,7 +108,7 @@ export function createBrowser(options: BrowserOptions) {
       event.preventDefault();
       notice(contents, 'download');
     });
-    profile.webRequest.onBeforeRequest(({ id, url, resourceType, webContents, initiatorOrigin }, reply) => {
+    profile.webRequest.onBeforeRequest(({ id, url, method, resourceType, webContents, initiatorOrigin }, reply) => {
       // A start that was forgotten counts as nowhere: a redirect may not pretend to begin at a guarded address.
       let first = starts.get(id);
       if (first === undefined && id <= evicted) first = 'null:';
@@ -118,9 +123,16 @@ export function createBrowser(options: BrowserOptions) {
       const tab = webContents && byContents.get(webContents.id);
       // A service worker has no tab: it reaches only its own origin, if the person typed it somewhere.
       const opened = tab ? tab.opened : new Set([...tabs.flatMap(item => [...item.opened]), ...reader.origins()]);
-      const allowed = requestAllowed(url, asker(opened, initiatorOrigin, first));
+      const allowed = looks(tab, { url, method, resourceType }) && requestAllowed(url, asker(opened, initiatorOrigin, first));
       reply({ cancel: !allowed });
       if (!allowed && resourceType === 'mainFrame' && webContents) notice(webContents, 'blocked');
+    });
+    // The sign-in an observation may use is the one of the site it names, not of whatever its page shows from elsewhere.
+    profile.webRequest.onBeforeSendHeaders(({ url, webContents, requestHeaders }, reply) => {
+      reply(webContents && foreign(byContents.get(webContents.id), url) ? { requestHeaders: withoutSignIn(requestHeaders) } : {});
+    });
+    profile.webRequest.onHeadersReceived(({ url, webContents, responseHeaders }, reply) => {
+      reply(webContents && responseHeaders && foreign(byContents.get(webContents.id), url) ? { responseHeaders: withoutSignIn(responseHeaders) } : {});
     });
     const finished = ({ id }: { id: number }) => { starts.delete(id); };
     profile.webRequest.onCompleted(finished);
@@ -128,6 +140,13 @@ export function createBrowser(options: BrowserOptions) {
     // A test profile reaches only this computer: every other address goes to a port where nothing listens.
     if (options.isolated) await profile.setProxy({ mode: 'fixed_servers', proxyRules: 'http://127.0.0.1:1' });
     return profile;
+  }
+  /** S8-10: whether the hidden page of an observation may make this request; every other tab may. */
+  function looks(tab: Tab | undefined, request: { url: string; method: string; resourceType: string }) {
+    if (tab?.only === undefined) return true;
+    if (!onlyLooks(request)) { tab.sends = true; return false; }
+    // A frame of another site has a sign-in and workers of its own, and its text is not read.
+    return request.resourceType !== 'subFrame' || !foreign(tab, request.url);
   }
   function asker(opened: ReadonlySet<string>, initiator?: string, first?: string): Asker {
     return { opened, tickets, initiator, first };
@@ -245,7 +264,7 @@ export function createBrowser(options: BrowserOptions) {
     });
     contents.on('will-frame-navigate', event => {
       const allowed = (event.isMainFrame ? navigationAllowed : frameAllowed)(event.url, asker(tab.opened, event.initiator?.origin ?? 'null'));
-      if (allowed && !(event.isMainFrame && strayed(tab, event.url))) return;
+      if (allowed && !(event.isMainFrame ? strayed(tab, event.url) : foreign(tab, event.url) && /^https?:/i.test(event.url))) return;
       event.preventDefault();
       if (event.isMainFrame) notice(contents, !allowed && externalScheme(event.url) ? 'external' : allowed ? 'site' : 'blocked', event.url);
     });
@@ -337,12 +356,12 @@ export function createBrowser(options: BrowserOptions) {
       event.preventDefault();
       notice(contents, 'download');
     });
-    profile.webRequest.onBeforeRequest(({ url, resourceType, webContents }, reply) => {
+    profile.webRequest.onBeforeRequest(({ url, method, resourceType, webContents }, reply) => {
       const answer = (allowed: boolean) => {
         reply({ cancel: !allowed });
         if (!allowed && resourceType === 'mainFrame' && webContents) notice(webContents, 'blocked');
       };
-      const allowed = permit(url, profile);
+      const allowed = looks(webContents && byContents.get(webContents.id), { url, method, resourceType }) && permit(url, profile);
       if (typeof allowed === 'boolean') answer(allowed);
       else void allowed.then(answer, () => answer(false));
     });
@@ -366,14 +385,23 @@ export function createBrowser(options: BrowserOptions) {
   /** S8-10: pages and interfaces an observation reads, with the person's sign-in only where they allowed it. */
   const reader = browserReader({
     isolated: options.isolated, person: ready, emptyProfile,
-    hidden(profile, opened, host) {
+    async hidden(profile, opened, host) {
       // A page nobody looks at must still draw itself, or half of today's sites stay empty.
       const view = guest(profile, { backgroundThrottling: false });
       const tab: Tab = { id: randomUUID(), view, opened, starts: new Map(), only: host };
       view.webContents.setAudioMuted(true);
       view.setBounds({ x: 0, y: 0, width: 1280, height: 1600 });
+      // A service worker the site left in the person's browser would send in place of the page, past the rules for this
+      // tab: the page is loaded around it and gets no way to call one.
+      await view.webContents.loadURL('about:blank');
+      const { debugger: protocol } = view.webContents;
+      protocol.attach('1.3');
+      await protocol.sendCommand('Network.enable', { maxTotalBufferSize: 0 });
+      await protocol.sendCommand('Network.setBypassServiceWorker', { bypass: true });
+      await protocol.sendCommand('Page.enable');
+      await protocol.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: withoutWorkers });
       watch(tab);
-      return { contents: view.webContents, strayed: () => tab.notice === 'site' || tab.notice === 'blocked', close() {
+      return { contents: view.webContents, strayed: () => tab.notice === 'site' || tab.notice === 'blocked', sends: () => !!tab.sends, close() {
         for (const [key, value] of byContents) if (value === tab) byContents.delete(key);
         if (!view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false });
       } };

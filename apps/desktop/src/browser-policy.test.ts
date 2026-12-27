@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cookieSite, externalScheme, frameAllowed, localOrigin, loopback, navigationAllowed, originOf, plainUserAgent, readAddress, requestAllowed, siteKey } from './browser-policy';
+import { cookieSite, externalScheme, frameAllowed, localOrigin, loopback, navigationAllowed, originOf, plainUserAgent, readAddress, requestAllowed, siteKey, onlyLooks, withoutSignIn } from './browser-policy';
 
 const host = (url: string) => new URL(url).hostname;
 
@@ -116,4 +116,11 @@ it('names the site of an address for the agent', () => {
   for (const address of ['http://example.com/', 'https://localhost.example/', 'https://anna:x@example.com/', 'file:///etc/hosts',
     'about:blank', 'https://intranet/', 'http://0.0.0.0:80/', 'http://[::ffff:7f00:1]/'])
     expect(siteKey(address), address).toBe(address === 'https://localhost.example/' ? 'localhost.example' : undefined);
+});
+
+it('lets the page of an observation ask, and send nothing (S8-10)', () => {
+  for (const [method, resourceType, allowed] of [['GET', 'mainFrame', true], ['HEAD', 'xhr', true], ['OPTIONS', 'xhr', true], ['POST', 'xhr', false], ['POST', 'mainFrame', false], ['PUT', 'xhr', false],
+    ['DELETE', 'xhr', false], ['GET', 'webSocket', false], ['POST', 'ping', false], ['GET', 'ping', false]] as const) expect(onlyLooks({ method, resourceType }), method + ' ' + resourceType).toBe(allowed);
+  expect(withoutSignIn({ Cookie: 'a=b', authorization: 'Basic x', Accept: '*/*' })).toEqual({ Accept: '*/*' });
+  expect(withoutSignIn({ 'Set-Cookie': ['a=b'], 'content-type': ['text/html'] })).toEqual({ 'content-type': ['text/html'] });
 });
