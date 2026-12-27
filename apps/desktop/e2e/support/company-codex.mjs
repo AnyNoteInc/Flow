@@ -57,8 +57,6 @@ function answer(thread, params) {
   if (fields.items) return summaries(text);
   if (roles.includes('fix') && thread.sandbox === 'workspace-write') return develop(thread.cwd);
   if (roles.includes('accept') && thread.sandbox === 'read-only') return review(text);
-  // S8-06: the step of a process in a trial run, where it has no servers.
-  if (text.includes('Событие прогона')) return { report: 'Пробный отчёт.' };
   throw new Error('Unexpected turn');
 }
 const methods = {
@@ -94,7 +92,8 @@ createInterface({ input: process.stdin }).on('line', async line => {
   if (method === 'turn/start') {
     const { threadId } = params, turnId = randomUUID();
     send({ id, result: { turn: { id: turnId, status: 'inProgress' } } });
-    if (chat.active && !params.outputSchema) return void chat.turn(threadId, turnId, params.input[0].text);
+    // S8-06: the step that leaves a comment works with the servers it was given.
+    if (chat.active && (!params.outputSchema || threads.get(threadId).instructions.includes('Оставь комментарий'))) return void chat.turn(threadId, turnId, params.input[0].text);
     let status = 'completed';
     try {
       const thread = threads.get(threadId);
