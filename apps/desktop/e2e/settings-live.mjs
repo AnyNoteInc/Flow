@@ -179,7 +179,7 @@ test('outside the training profile settings are exported and imported, copies ar
     await becomes(page, async ({ id }) => (await window.flow.workflows.get(id)).deployment === 'blocked', target);
     await assert.rejects(page.evaluate(({ id, version }) => window.flow.runs.start({ workflowId: id, version }), target));
     await page.locator('a[href*="workflow=plain-notes"]').click();
-    await page.getByText('Подтверждение устарело. Нужна повторная проверка.').waitFor();
+    await page.getByText('Прежнее решение больше не действует. Опубликуйте процесс снова.').waitFor();
     await approveNotes(page, target);
     const { runId } = await page.evaluate(({ id, version }) => window.flow.runs.start({ workflowId: id, version }), target);
     await becomes(page, async id => (await window.flow.runs.get(id)).status === 'completed', runId, { timeout: 60_000 });
