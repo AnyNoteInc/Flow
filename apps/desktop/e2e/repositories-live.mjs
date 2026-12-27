@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { companyPackage } from './support/company-package.mjs';
 import { launchCompany } from './support/launch.mjs';
-import { editInCopy, fitsNarrow, git, openRepository, personRepository, readRepository, runInCopy, snapshot } from './support/person-repository.mjs';
+import { continueBranch, editInCopy, fitsNarrow, git, openRepository, personRepository, readRepository, runInCopy, snapshot } from './support/person-repository.mjs';
 import { until } from './support/workflow.mjs';
 
 // S8-12: the core of the released application answers for the person's own repository: its history and code, a branch in
@@ -107,6 +107,7 @@ test('outside the training profile the whole workplace of a repository opens', {
     const [folder] = (await page.evaluate(generation => window.flow.repos.folders({ generation }), generation)).folders;
     const [branch] = (await page.evaluate(ref => window.flow.repos.branches(ref), { generation, folder: folder.id, node: folder.nodes.find(node => node.name === 'shop').id })).branches;
     await runInCopy(page, join(home, 'workspace', 'worktrees', branch.id));
+    await continueBranch(page);
     await fitsNarrow(page, 'shop');
     assert.deepEqual(await snapshot(shop), before);
     assert.deepEqual(errors, []);

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
-import { editInCopy, fitsNarrow, openRepository, personRepository, readRepository, runInCopy, showsReturned, snapshot } from './support/person-repository.mjs';
+import { continueBranch, editInCopy, fitsNarrow, openRepository, personRepository, readRepository, runInCopy, showsReturned, snapshot } from './support/person-repository.mjs';
 import { until } from './support/workflow.mjs';
 
 const shots = process.env.FLOW_E2E_SHOTS;
@@ -36,6 +36,7 @@ test('a repository opens as a workplace the person reads and works in', { timeou
     const copy = join(home, 'workspace', 'worktrees', branch.id);
     assert.equal(await readFile(join(copy, 'total.ts'), 'utf8'), 'export const total = 1;\nexport const half = total / 2;\n');
     await runInCopy(page, copy, shot);
+    await continueBranch(page);
     await fitsNarrow(page, 'shop', shot);
     assert.deepEqual(await snapshot(shop), before);
     await showsReturned(page, () => writeFile(join(shop, 'total.ts'), 'export const total = 3;\n'));

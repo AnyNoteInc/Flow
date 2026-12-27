@@ -242,6 +242,38 @@ export async function runInCopy(page, copy, shot = async () => {}) {
   await detail.getByRole('button', { name: 'Закрыть терминал 3' }).click();
 }
 
+/** A branch only the server has goes on under its own name in a copy: a new file, a commit, and the copy goes away when asked. */
+export async function continueBranch(page) {
+  const detail = detailOf(page);
+  await tabOf(page, 'Ветки').click();
+  await detail.getByRole('button', { name: 'Работать в ветке origin/release' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Работать в ветке' });
+  assert.equal(await dialog.getByRole('combobox', { name: 'От какой ветки' }).innerText(), 'origin/release');
+  await dialog.getByRole('button', { name: 'Продолжить эту' }).click();
+  await dialog.getByRole('button', { name: 'Начать' }).click();
+  const copy = detail.getByRole('region', { name: 'Только на сервере' }).getByRole('region', { name: 'Копия release' });
+  await copy.getByRole('button', { name: 'Код', exact: true }).click();
+  await detail.getByRole('treeitem', { name: 'version.txt', exact: true }).waitFor();
+  await detail.getByRole('button', { name: 'Новый файл' }).click();
+  await page.getByRole('dialog', { name: 'Новый файл' }).getByRole('textbox', { name: 'Путь в репозитории' }).fill('notes/release.md');
+  await page.keyboard.press('Enter');
+  await detail.getByRole('textbox', { name: 'Текст файла notes/release.md' }).click();
+  await page.keyboard.type('Выпустить в среду');
+  await page.keyboard.press('Meta+s');
+  await detail.getByText('Сохранено в копии ветки.').waitFor();
+  await detail.getByRole('treeitem', { name: 'release.md', exact: true }).waitFor();
+  await tabOf(page, 'Ветки').click();
+  await copy.getByRole('button', { name: /^notes\/release\.md · Новый/ }).waitFor();
+  await copy.getByRole('textbox', { name: 'Сообщение коммита' }).fill('Записать день выпуска');
+  await copy.getByRole('button', { name: 'Сделать коммит' }).click();
+  await copy.getByText('Копия в «Потоке» · 1 коммит', { exact: true }).waitFor();
+  await copy.locator('.copy-command').waitFor();
+  await copy.getByRole('button', { name: 'Ещё о копии release' }).click();
+  await page.getByRole('menuitem', { name: 'Удалить копию' }).click();
+  await page.getByRole('dialog', { name: 'Удалить копию release?' }).getByRole('button', { name: 'Удалить', exact: true }).click();
+  await copy.waitFor({ state: 'detached' });
+}
+
 /** Each tab fits the smallest window, where the list and the repository take turns. */
 export async function fitsNarrow(page, name, shot = async () => {}) {
   const size = page.viewportSize() ?? await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
