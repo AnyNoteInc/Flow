@@ -1,10 +1,9 @@
 #!/usr/bin/env node
-// S6-17.7: answers in place of the Codex app-server in the company rehearsal build (company-package.mjs).
-// It speaks the JSON-RPC of the pinned version and plays one developer, one reviewer and the agent of the chat
+// S6-17.7: answers in place of the Codex app-server in the rehearsal build (company-package.mjs).
+// It speaks the JSON-RPC of the pinned version and plays the agents of the processes and of the chat
 // (company-chat.mjs); no model, no account, no network. What the application asked is written next to CODEX_HOME for the test to read.
-import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -12,51 +11,23 @@ import { companyChat } from './company-chat.mjs';
 
 const args = process.argv.slice(2);
 const home = process.env.CODEX_HOME;
-const vendor = join(import.meta.dirname, '../../vendor/codex/bin/codex');
 const { codex: version } = JSON.parse(readFileSync(join(import.meta.dirname, '../../../../versions.json'), 'utf8'));
 const record = entry => appendFileSync(join(dirname(home), 'rehearsal.jsonl'), JSON.stringify(entry) + '\n');
 
-if (args[0] === 'sandbox') {
-  // The repository's own tests run in the sandbox of the real pinned binary when it is downloaded.
-  const real = existsSync(vendor);
-  record({ sandbox: real, command: args.slice(args.indexOf('--') + 1) });
-  const [file, ...rest] = real ? [vendor, ...args] : args.slice(args.indexOf('--') + 1);
-  process.exit(spawnSync(file, rest, { stdio: 'inherit' }).status ?? 1);
-}
 if (args[0] !== 'app-server') process.exit(2);
 
 const threads = new Map();
 const send = message => process.stdout.write(JSON.stringify(message) + '\n');
 const chat = companyChat({ home, args, send, record });
 
-/** The change a developer would make: the cause and a test that catches it. */
-function develop(cwd) {
-  const file = join(cwd, 'src/total.mjs');
-  const source = readFileSync(file, 'utf8');
-  const fixed = source.replace('sum + item.price)', 'sum + item.price, 0)');
-  if (fixed === source) throw new Error('Nothing to fix');
-  writeFileSync(file, fixed);
-  mkdirSync(join(cwd, 'test'), { recursive: true });
-  writeFileSync(join(cwd, 'test/empty.test.mjs'), [
-    "import assert from 'node:assert/strict';", "import test from 'node:test';", "import { total } from '../src/total.mjs';", '',
-    "test('an empty basket costs nothing', () => { assert.equal(total([]), 0); });", '',
-  ].join('\n'));
-  return { outcome: 'fix', report: 'Сумма пустой корзины считалась без начального значения. Добавлен ноль и тест.' };
-}
-function review(text) {
-  const complete = text.includes('sum + item.price, 0)') && text.includes('test/empty.test.mjs');
-  return complete ? { outcome: 'accept', report: 'Причина устранена, тест её ловит.' } : { outcome: 'return', report: 'Нет теста на пустую корзину.' };
-}
 // S8-11: an agent of a process, longer than the 500 characters a run shows, and the summary of the letters it is given.
 const report = text => ({ report: 'Разобрано. ' + 'Подробность по пункту. '.repeat(40) + 'Писем: ' + (text.match(/ МСК · /g)?.length ?? 0) + '.' });
 const summaries = text => ({ items: JSON.parse(text).map(({ id, subject }) => ({ id, summary: 'Сводка письма «' + subject + '».' })) });
-function answer(thread, params) {
-  const fields = params.outputSchema?.properties ?? {}, roles = fields.outcome?.enum ?? [];
+function answer(params) {
+  const fields = params.outputSchema?.properties ?? {};
   const text = params.input[0].text;
-  if (fields.report && !roles.length) return report(text);
   if (fields.items) return summaries(text);
-  if (roles.includes('fix') && thread.sandbox === 'workspace-write') return develop(thread.cwd);
-  if (roles.includes('accept') && thread.sandbox === 'read-only') return review(text);
+  if (fields.report && !fields.outcome) return report(text);
   throw new Error('Unexpected turn');
 }
 const methods = {
@@ -98,8 +69,8 @@ createInterface({ input: process.stdin }).on('line', async line => {
       const thread = threads.get(threadId);
       // Longer than the 25 seconds n8n once allowed for a check.
       if (thread.instructions.includes('Не торопись.')) await delay(27_000);
-      const result = answer(thread, params);
-      record({ sandbox: thread.sandbox, prompt: params.input[0].text, outcome: result.outcome, tools: chat.active, ephemeral: thread.ephemeral });
+      const result = answer(params);
+      record({ sandbox: thread.sandbox, prompt: params.input[0].text, tools: chat.active, ephemeral: thread.ephemeral });
       send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text: JSON.stringify(result) } } });
     } catch (error) { record({ failed: String(error) }); status = 'failed'; }
     return send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status } } });

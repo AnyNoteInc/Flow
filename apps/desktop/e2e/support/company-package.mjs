@@ -5,9 +5,9 @@ import { installKeyring } from '../../scripts/keyring.mjs';
 import { installSqlite } from '../../scripts/sqlite.mjs';
 
 /**
- * S6-17.7: the application as a company runs it, with recordings left out: company systems, git over
- * HTTPS, delivery to GitLab. company-codex.mjs answers for Codex, secrets stay in memory, the network
- * is loopback only, and it starts in a prepared test profile alone. Never packaged, never published.
+ * S6-17.7: the application as a person runs it, with recordings left out. company-codex.mjs answers for
+ * Codex, secrets stay in the test profile, the network is loopback only, and it starts in a prepared test
+ * profile alone. Never packaged, never published.
  */
 export async function companyPackage() {
   const stage = resolve('.turbo/company-package');
