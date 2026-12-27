@@ -41,7 +41,7 @@ import { ownBundleIds } from './own-bundle';
 import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { testEncryption, testVault } from './test-vault';
 import { localFolderHandlers } from './local-folders';
-import { localPaths, localRepositories, repositoryPerimeter } from './watch-local';
+import { localPaths, localRepositories, placePerimeter, repositoryPerimeter } from './watch-local';
 import { appReader, maskLines, observationReader, toolReader } from './watch-read';
 import { localBranchHandlers } from './local-branches';
 import { localHistoryHandlers } from './local-history';
@@ -661,7 +661,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       { home, window: () => mainWindow, dialog: () => dialog, looks: bundle => programs!.looks(bundle), readable: serverTools.readable, choices: serverTools.readable,
         program: (bundle, name) => programs!.choose(bundle, name),
         reader: observationReader({ browser: browser.read, tool: serverTools.read, path: localPaths(home),
-          repository: localRepositories({ db, home, folders }), perimeter: subject => repositoryPerimeter({ db, home, folders }, subject),
+          repository: localRepositories({ db, home, folders }), perimeter: subject => repositoryPerimeter({ db, home, folders }, subject), closed: path => placePerimeter({ db }, path),
           app: appReader({ looks: bundle => programs!.looks(bundle), withScreen, view: agent.computerView }),
           mask: text => maskLines(text, redactor.containsSecret, redactor.text) }),
         attention: ({ id, title }) => outside('Наблюдение «' + title + '»', '#/inbox?item=' + id) });

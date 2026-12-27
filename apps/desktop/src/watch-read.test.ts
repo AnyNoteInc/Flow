@@ -176,7 +176,7 @@ describe('the reader', () => {
   const page: Extract<ObservationSubject, { kind: 'page' }> = { kind: 'page', url: 'https://site.example/a', login: true };
   const browser = { proxied: async () => false, page: vi.fn(), api: vi.fn() };
   const redactor = createRedactor();
-  const reader = observationReader({ browser, tool: never, path: never, repository: never, app: never, perimeter: async () => true, github: 'http://127.0.0.1:1',
+  const reader = observationReader({ browser, tool: never, path: never, repository: never, app: never, perimeter: async () => true, closed: async () => true, github: 'http://127.0.0.1:1',
     mask: text => maskLines(text, redactor.containsSecret, redactor.text) });
   const target = { owner, subject: page, place: { own: true } };
   it('takes a sign-in form in place of the page for the end of the sign-in', async () => {

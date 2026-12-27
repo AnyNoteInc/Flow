@@ -36,5 +36,3 @@
 .decision-target summary { cursor: pointer; }
 .decision-target code { display: block; margin-block: 8px; user-select: text; }
 
-.mr-prepare { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 12px 0 18px; }
-.mr-prepare p { flex-basis: 100%; color: var(--secondary); font: var(--body-medium); }

@@ -19,6 +19,8 @@ export interface ReaderOptions {
   repository: (subject: Subject<'repository'>) => Promise<Reading>;
   /** Whether nothing of this repository may go to Codex. */
   perimeter: (subject: Subject<'repository'>) => Promise<boolean>;
+  /** The same for a chosen file or folder, by the repository it lies in. */
+  closed: (path: string) => Promise<boolean>;
   app: (subject: Subject<'app'>, signal: AbortSignal) => Promise<Reading>;
   /** What the application must never keep or send on: known secrets and what looks like one. */
   mask: (text: string) => string;
@@ -81,6 +83,7 @@ export function observationReader(options: ReaderOptions) {
       case 'tool': return options.tool(owner, subject, signal);
       case 'path':
         if (!place.path) throw new ReadRefused('gone');
+        if (rule?.kind === 'words' && await options.closed(place.path)) throw new ReadRefused('access');
         return options.path(place.path, subject.type, subject.shown, signal);
       case 'repository':
         // The setting may have changed since: what stays inside is not read for a question to Codex at all.
@@ -115,6 +118,10 @@ export function observationReader(options: ReaderOptions) {
       }
     },
     perimeter: options.perimeter,
+    /** Whether what this subject shows must stay on this computer. */
+    async inside(subject: ObservationSubject, path?: string) {
+      return subject.kind === 'repository' ? options.perimeter(subject) : subject.kind === 'path' && (!path || options.closed(path));
+    },
   };
 }
 export type ObservationReader = ReturnType<typeof observationReader>;

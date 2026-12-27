@@ -27,6 +27,12 @@ export function mailboxOwner(workflow: string, owner: string | undefined, source
   return owner && source ? createHash('sha256').update(JSON.stringify([workflow, source, owner])).digest('hex') : undefined;
 }
 
+/** Bound to the account when the version works with what belongs to it: its MCP servers, sign-ins and chosen places (S8-15). */
+export function accountOf(workflow: string, graph: WorkflowDocument, owner: string | undefined) {
+  const own = graph.nodes.some(node => node.type === 'agent' ? !!node.parameters.servers : node.type === 'wait' && observedWait(node.parameters));
+  return own ? mailboxOwner(workflow, owner, 'account') : undefined;
+}
+
 export function publicationService(catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'checked' | 'validate' | 'profiles'>,
   db: Storage, changed: (card: PublicationCard) => void, owner?: () => string | undefined,
   exchangeSource?: () => string | undefined) {
@@ -61,7 +67,7 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
       if (!report || !validation.ok || report.fixture !== validation.fixture || report.steps.length !== graph.nodes.length ||
           !report.steps.every((step, index) => graph.nodes[index]?.id === step) ||
           (sameModel && applied?.status === 'active' && sameRevision(version, applied) && previous?.stage === 'applied' &&
-            previous.card.content.commGrant === commGrant && previous.rights === store.rights(id, version.revision) && previous.card.content.report?.fixture === report.fixture)) throw new Error('Fresh test required');
+            previous.card.content.commGrant === commGrant && previous.card.content.account === accountOf(id, graph, owner?.()) && previous.rights === store.rights(id, version.revision) && previous.card.content.report?.fixture === report.fixture)) throw new Error('Fresh test required');
     } else if (!applied || (action === 'unpublish' && applied.status !== 'active')) throw new Error('Not active');
     const renewed = again && previous?.stage === 'applied' && previous.rights !== store.rights(id, version.revision);
     const author = db.graphs.author(id, version.revision);
@@ -107,6 +113,8 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
       else changes.push('Ожидание ответа · ' + parameters.source + ' · ' + parameters.target + ' · до ' + parameters.timeoutMinutes + ' мин.');
     }
     const site = graph.nodes.find(node => node.type === 'browser')?.parameters;
+    const observed = action === 'publish' && wait && observedWait(wait.parameters) ? wait.parameters : undefined;
+    const account = action === 'publish' ? accountOf(id, graph, owner?.()) : undefined;
     return publicationContent.parse({
       kind: 'publication', action, workflowId: id, name: graph.name, project: graph.project, trigger: graph.trigger,
       version, previous: applied, draft: action === 'publish' && draft && !again ? revisionOf(draft) : null, author, requester, report, changes,
@@ -122,7 +130,7 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
       repositories: mailSource(graph) ? [] : store.settings(id, version.revision).repos.map(repo => repo.id),
       ...action === 'publish' && { memory: usesMemory(graph), profiles: tests.profiles(graph), ...!checked && { earlier: true } },
       ...team && { server: settings.device!.server },
-      ...mailbox && !summary && { mailbox }, ...site && { browser: site },
+      ...mailbox && !summary && { mailbox }, ...site && { browser: site }, ...observed && { wait: observed }, ...account && { account },
     });
   }
   function now({ content }: PublicationCard) {
@@ -167,7 +175,7 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
       refresh(id);
       const rights = store.rights(id, published.revision);
       if (store.list().some(({ status, content }) => content.workflowId === id && (status === 'pending' ||
-          (status === 'rejected' && content.action === 'publish' && content.rights === rights && sameRevision(content.version, published))))) return;
+          (status === 'rejected' && content.action === 'publish' && content.rights === rights && content.account === accountOf(id, published.graph, owner?.()) && sameRevision(content.version, published))))) return;
       this.request({ id, action: 'publish', version: revisionOf(published) }, { by: 'system', tool: 'rights' });
     },
     decide(input: PublicationDecision) {

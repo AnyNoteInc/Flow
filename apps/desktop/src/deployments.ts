@@ -8,6 +8,7 @@ import {
   readsMailbox, sameRevision, teamProtocolVersion, teamPublicationResult, type AppliedVersion, type GraphRevision, type ProcessEvent, type PublicationCard,
   type TeamPublication, type TeamPublicationResult, type WorkflowBlock, type WorkflowDocument, type WorkflowDeployment, type WorkflowSummary,
 } from '@flow/shared';
+import { accountOf } from './publication';
 import type { WorkflowCatalog } from './workflow-catalog';
 import type { WorkflowTests } from './workflow-tests';
 
@@ -37,7 +38,7 @@ export function memorySwitch(before: Pick<WorkflowDocument, 'memory'> | undefine
 export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'validate' | 'checked'>,
   queue: Pick<RunQueue, 'attach' | 'detach' | 'enqueue'>, notify: (item: WorkflowSummary, state: WorkflowDeployment) => void,
   team?: () => TeamPublisher | undefined,
-  mailReady?: (card: PublicationCard) => boolean) {
+  mailReady?: (card: PublicationCard) => boolean, owner?: () => string | undefined) {
   const registry = db.publications;
   const uncertain = new Map<string, InstalledWorkflow>();
   const connections = new Map<string, InstalledWorkflow>();
@@ -60,6 +61,12 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
     try {
       const current = check(engine!, card);
       if (readsMailbox(card.content) && !mailReady?.(card)) return 'unavailable';
+      if (card.content.account && owner) {
+        const user = owner();
+        if (!user) return 'unavailable';
+        // Another person's sign-ins and servers: they are asked themselves.
+        if (accountOf(id, current.graph.graph, user) !== card.content.account) return 'decision';
+      }
       return current.completed && current.indexed && current.desired && current.goal.status === 'active' ? undefined : 'decision';
     } catch (error) { return error instanceof InvalidApproval ? error.reason : 'file'; }
   }

@@ -40,6 +40,12 @@ export interface ObservationServiceOptions {
   hit: (owner: string, hit: ObservationHit) => void;
 }
 const patience = 90_000;
+/** Where it reads, without what the person switches in the form: their sign-in, the panel and the values of a dashboard. */
+function addressOf(subject: ObservationSubject) {
+  const rest: Record<string, unknown> = { ...subject };
+  for (const name of ['login', 'panel', 'variables', 'from']) delete rest[name];
+  return rest;
+}
 
 export function observationService(options: ObservationServiceOptions) {
   const { db, reader, redactor, changed } = options;
@@ -51,9 +57,9 @@ export function observationService(options: ObservationServiceOptions) {
     },
     current: () => options.owner(),
     read: reader.read,
-    async check(owner, input, { subject }, signal) {
+    async check(owner, input, { id, subject }, signal) {
       // The person may have closed the repository since it was read.
-      if (subject.kind === 'repository' && await reader.perimeter(subject)) throw new Error('Closed repository');
+      if (await reader.inside(subject, db.observations.one(owner, id).place.path)) throw new Error('Closed repository');
       signal.throwIfAborted();
       return options.ask(owner, input, signal);
     },
@@ -81,9 +87,9 @@ export function observationService(options: ObservationServiceOptions) {
     const found = db.observations.picked(owner, subject.pick);
     return found?.type === subject.type ? { path: found.path } : undefined;
   }
-  async function barred(subject: ObservationSubject, rule: ObservationRule): Promise<ObservationRefusal | undefined> {
+  async function barred(subject: ObservationSubject, rule: ObservationRule, path?: string): Promise<ObservationRefusal | undefined> {
     if (subject.kind === 'app' && !options.looks(subject.bundle)) return 'protected';
-    return rule.kind === 'words' && subject.kind === 'repository' && await reader.perimeter(subject) ? 'perimeter' : undefined;
+    return rule.kind === 'words' && await reader.inside(subject, path) ? 'perimeter' : undefined;
   }
   // The form reads one thing at a time: the next question ends the one before.
   let probing: AbortController | undefined, picking = false;
@@ -101,7 +107,8 @@ export function observationService(options: ObservationServiceOptions) {
           return 'failed' in found ? { ok: false, reason: found.failed } :
             { ok: true, title: found.title, facts: {}, start: '', value: null, holds: null, restless: false, panels: found.panels };
         }
-        return await observer.probe({ owner, subject, rule, place }, signal);
+        const found = await observer.probe({ owner, subject, rule, place }, signal);
+        return found.ok && await reader.inside(subject, place.path) ? { ...found, closed: true } : found;
       } catch (error) {
         if (!signal.aborted && !(error instanceof ReadRefused)) options.logs.log('warn', 'watch.probe.failed', 'Не удалось прочитать адрес для формы наблюдения');
         return { ok: false, reason: error instanceof ReadRefused ? failedReading(error).failed : 'offline' };
@@ -111,7 +118,7 @@ export function observationService(options: ObservationServiceOptions) {
       const owner = user(generation), { subject, rule, action } = input, place = placed(owner, subject);
       if (!place) return refuse('pick');
       if (action.kind === 'run' && !options.runnable(action)) return refuse('stale');
-      const reason = await barred(subject, rule);
+      const reason = await barred(subject, rule, place.path);
       if (reason) return refuse(reason);
       // The perimeter was asked for outside the store; the person may be another one by now.
       return settled(observer.create(user(generation), input, { creator: 'user' }, place));
@@ -120,7 +127,7 @@ export function observationService(options: ObservationServiceOptions) {
       const owner = user(generation);
       if (!observer.has(owner, id)) return refuse('stale');
       if (patch.action?.kind === 'run' && !options.runnable(patch.action)) return refuse('stale');
-      const reason = patch.rule && await barred(observer.get(owner, id).subject, patch.rule);
+      const reason = patch.rule && await barred(observer.get(owner, id).subject, patch.rule, db.observations.one(owner, id).place.path);
       return reason ? refuse(reason) : settled(observer.update(user(generation), id, patch));
     },
     'watches.check': async ({ generation, id }) => {
@@ -179,7 +186,7 @@ export function observationService(options: ObservationServiceOptions) {
       if (subject.kind === 'path' && path?.type !== subject.type) throw new Error('Chosen place is gone');
       if (subject.kind === 'app' && !options.looks(subject.bundle)) throw new Error('Closed program');
       const author = subjectLink(subject) && db.graphs.writer(run.workflowId, run.version.revision, graph => graph.nodes.some(node =>
-        node.type === 'wait' && 'subject' in node.parameters && isDeepStrictEqual(node.parameters.subject, subject)));
+        node.type === 'wait' && 'subject' in node.parameters && isDeepStrictEqual(addressOf(node.parameters.subject), addressOf(subject))));
       const made = observer.create(owner, { version: 2, title: observationTitle.safeParse(name.trim().slice(0, 120).trim()).data ?? 'Ожидание в процессе', subject, rule, everyMinutes,
         repeat: false, action: { kind: 'notify' }, expiresAt: new Date(Date.now() + timeoutMinutes * 60_000).toISOString() },
       { creator: 'process', runId: run.id }, { ...(author && author.by === 'user' && { own: true }), ...(path && { path: path.path }) });

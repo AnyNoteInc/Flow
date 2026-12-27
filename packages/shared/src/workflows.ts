@@ -1,6 +1,7 @@
 import { rolePreset } from './preferences.ts';
 import { z } from 'zod';
 import { credentialLiteral, decodeEscapes, sensitiveKey } from './sensitive.ts';
+import { unseenIssue } from './unseen.ts';
 import { browserAddress } from './browser.ts';
 import { everyMinutes, observationFits, observationRule, observationSubject } from './observations.ts';
 import { externalServerName } from './server-name.ts';
@@ -32,16 +33,6 @@ function plainLink(token: string) {
     return protocol === 'https:' && !username && !password && !/^https:\/\/[^/?#]*@|\\|:\/\/.*:\/\//i.test(token) &&
       !unsafeAssignment(decodeEscapes(token));
   } catch { return false; }
-}
-// S8-11: a character nobody sees may hide words from the person who approves the text. Joiners and VS16 count only inside an emoji.
-const emoji = /[0-9#*]\uFE0F\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*/gu;
-const unseen = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
-/** Where an unseen character is, in the person's words. Stored texts of earlier releases may have one: they open and cannot be saved, checked or published. */
-function unseenIssue(value: string): string | undefined {
-  const at = value.replace(emoji, found => '-'.repeat(found.length)).replace(/[\n\t]/g, ' ').search(unseen);
-  if (at < 0) return;
-  const before = value.slice(0, at).replace(/\s+/g, ' ').trimEnd().slice(-20);
-  return before ? 'После «' + before + '» есть невидимый символ. Сотрите его.' : 'Текст начинается с невидимого символа. Сотрите его.';
 }
 /** Why a text cannot be an instruction, in the person's words; undefined when it can. The schemas below use the same rules. */
 export function instructionIssue(value: string, limit = 2000, links = false): string | undefined {
@@ -80,7 +71,6 @@ export function cronParts(text: string) {
 export const messageTrigger = z.strictObject({
   kind:z.literal('message'),source:commChannel,connection:referenceName,scope:referenceName,
 });
-export type MessageTrigger = z.infer<typeof messageTrigger>;
 export const workflowTrigger = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('manual') }),
   z.strictObject({ kind: z.literal('chat') }),
@@ -123,7 +113,6 @@ export const communicationTarget = z.discriminatedUnion('target',[
   z.strictObject({ target:z.literal('origin') }),
   z.strictObject({ target:z.literal('notice'),connection:referenceName,room:referenceName }),
 ]);
-export type CommunicationTarget = z.infer<typeof communicationTarget>;
 export const graphNode = z.discriminatedUnion('type', [
   z.strictObject({ ...common, type: z.literal('collect'), parameters: z.strictObject({ source: sourceKind, connection: referenceName }) }),
   z.strictObject({ ...common, type: z.literal('agent'), parameters: z.strictObject({
@@ -263,7 +252,10 @@ export function connectSteps(nodes: GraphNode[]): WorkflowDocument['connections'
 export const versionedWorkflow = graphRevision.extend({ graph: workflowDocument });
 /** Every text of a process with an unseen character: its field, and its block unless it is the name of the process. */
 export function unseenTexts(graph: WorkflowDocument): { node?: string; field: string; text: string }[] {
-  const found = (field: string, value: unknown, node?: string) => {
+  // «Ожидание» keeps its address, tool data and condition inside objects, and their keys are texts too.
+  const found = (field: string, value: unknown, node?: string): { node?: string; field: string; text: string }[] => {
+    if (value && typeof value === 'object') return Object.entries(value).flatMap(([key, item]) =>
+      [...found(field, key, node), ...found(Array.isArray(value) ? field : key, item, node)]);
     const text = typeof value === 'string' && unseenIssue(value);
     return text ? [{ ...(node && { node }), field, text }] : [];
   };
@@ -445,6 +437,10 @@ export const publicationContent = z.strictObject({
   server: z.uuid().optional(),
   /** The mailbox the block «Письма» reads, and the site, task and sign-in of the browser block (S8-11). */
   mailbox: letterSource.optional(), browser: graphNode.options[7].shape.parameters.optional(),
+  /** What the block «Ожидание» reads on a schedule (S8-10): the whole address or tool, whose sign-in, the condition and the pace. */
+  wait: waitParameters.options[1].optional(),
+  /** Whose sign-ins, servers and chosen files the version uses, when it uses any: another account is asked again (S8-15). */
+  account: digest.optional(),
   /** S8-11: whether the agents remember earlier runs, what they work with now, and whether the report is of an earlier publication. */
   memory: z.boolean().optional(), profiles: stepProfiles.optional(), earlier: z.literal(true).optional(),
 }).refine(item => !!item.commGrant === ((item.trigger.kind === 'message' || item.workflowId === dailyMailId || !!item.mailbox) &&

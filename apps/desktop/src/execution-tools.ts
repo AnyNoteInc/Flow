@@ -31,6 +31,11 @@ const consequence = {
   retry: 'Новый прогон получит те же входные данные. Предыдущие разрешения и решения не переносятся.',
 };
 
+/** What a wait found is the text of a page or a tool: the next steps of the run do not get it, and a chat gets it as such. */
+export function told(kind: string, summary: string, step: boolean) {
+  if (kind !== 'wait') return { summary };
+  return step ? { summary: summary.startsWith('Условие выполнено') ? 'Условие выполнено' : 'Ожидание закончилось' } : { summary, untrusted: true };
+}
 export function executionTools({ db, deploy, queue, catalog, commands, builtinReady, logs, redactor }: Options) {
   const { tools, add } = toolCatalog(executionInputs);
   const clean = (value: string, length: number) => {
@@ -59,7 +64,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
     const { steps } = db.runs.detail(id);
     return { ...preview(run), omitted: Math.max(0, steps.length - 30),
       steps: steps.slice(-30).map(({ kind, nodeId, status, summary, model, startedAt, finishedAt }) =>
-        ({ kind, nodeId, status, summary: summary && clean(summary, 200), model: model && clean(model, 60), startedAt, finishedAt })) };
+        ({ kind, nodeId, status, ...summary && told(kind, clean(summary, 200), !!ctx.subject.runId), model: model && clean(model, 60), startedAt, finishedAt })) };
   });
   add('execution_logs', 'Очищенные последние сообщения журнала прогона', async ({ id, limit = 30 }, ctx) => {
     scoped(id, ctx);

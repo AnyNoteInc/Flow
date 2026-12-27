@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import { dailyMailId, readsMailbox, type PublicationCard, type WorkflowActor } from '@flow/shared'
+import { dailyMailId, readsMailbox, ruleText, subjectText, usesLogin, type PublicationCard, type WorkflowActor } from '@flow/shared'
 import { Check } from './icons'
+import { paceText } from './observation-text'
 import { workflowLink } from './routes'
 import { profileText, stepNames, TestReport } from './workflow-test'
 import { roleNames } from './setting-groups'
 import { triggerText } from './trigger-text'
+import { termText } from './wait-fields'
 
 const titles = { publish: 'Публикация', unpublish: 'Снятие с публикации', archive: 'Архивация' }
 const choices = { publish: 'Опубликовать', unpublish: 'Снять с публикации', archive: 'В архив' }
@@ -51,11 +53,13 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
   }
   const names = useStepNames(content)
   const mailbox = readsMailbox(content) ? content.mailbox ?? (content.connections.includes('okno') ? 'okno' : 'apple') : undefined
-  const { browser, trigger } = content
+  const { browser, trigger, wait } = content
   const facts: [string, string | undefined][] = [
     ['Проект', content.project], ['Запуск', triggerText(trigger)],
     ['Читает почту', mailbox && mailboxes[mailbox]],
     ['Сайт', browser?.url], ['Задача на сайте', browser?.task], ['Вход на сайт', browser && signins[browser.signin]],
+    ['Следит за', wait && subjectText(wait.subject)], ['Вход при чтении', wait && usesLogin(wait.subject) ? 'Ваш, из встроенного браузера' : undefined],
+    ['Когда продолжит', wait && ruleText(wait.rule)], ['Проверяет', wait && paceText(wait.everyMinutes) + ', не дольше ' + termText(wait.timeoutMinutes)],
     ['Серверы MCP', [...new Set(content.agents.flatMap(node => node.parameters.servers ?? []))].join(', ')],
     ['Подключения', mailbox ? undefined : content.connections.join(', ')],
     ['Репозитории', content.repositories.join(', ')],

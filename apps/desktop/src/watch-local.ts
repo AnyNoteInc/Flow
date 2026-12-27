@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { type FileHandle, mkdir, open, opendir, lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { oneLine, ReadRefused } from '@flow/integrations';
 import { personRepository } from '@flow/engine';
@@ -48,6 +48,8 @@ async function file(path: string, title: string, signal: AbortSignal): Promise<R
     const hash = createHash('sha256');
     const parts: Buffer[] = [];
     let size = 0;
+    // A stream made with a signal that is already aborted throws past everybody.
+    signal.throwIfAborted();
     for await (const part of handle.createReadStream({ autoClose: false, end: largest, signal })) {
       hash.update(part as Buffer);
       if (size < readingText * 4) parts.push(part as Buffer);
@@ -82,6 +84,19 @@ export interface LocalRepositories { db: Pick<Storage, 'branches'>; home: string
 export async function repositoryPerimeter({ db, folders }: LocalRepositories, { folder, node }: RepositorySubject) {
   const found = await folders.find(folder, node).catch(() => undefined);
   return !found || (db.branches.find(folder, found.place)?.perimeter ?? true);
+}
+/** The same for a file or a folder: whether it lies in a repository whose code stays inside, or in one nobody was asked about. */
+export async function placePerimeter({ db }: { db: Pick<Storage, 'branches' | 'folders'> }, path: string) {
+  let root = path;
+  while (!await lstat(join(root, '.git')).then(() => true, () => false)) {
+    if (dirname(root) === root) return false;
+    root = dirname(root);
+  }
+  const known = db.folders.list().flatMap(folder => {
+    const place = relative(folder.path, root);
+    return place === '..' || place.startsWith('../') ? [] : [db.branches.find(folder.id, place)?.perimeter ?? true];
+  });
+  return !known.length || known.includes(true);
 }
 /** Its branches as git has them on this computer: what is on the server is as old as the person's last fetch. */
 export function localRepositories(options: LocalRepositories) {
@@ -118,7 +133,8 @@ export function localRepositories(options: LocalRepositories) {
 /** What the person sees of a chosen path: their home folder as «~». */
 export async function shownPath(path: string) {
   const user = await realpath(homedir()).catch(() => homedir());
-  return (path === user ? '~' : dirname(path) === '/' || !path.startsWith(user + '/') ? path : '~' + path.slice(user.length)).slice(0, 1024);
+  return (path === user ? '~' : dirname(path) === '/' || !path.startsWith(user + '/') ? path : '~' + path.slice(user.length))
+    .replace(/[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, '\uFFFD').slice(0, 1024);
 }
 /** What macOS calls the program at this place, and the id it is allowed or closed by. */
 export async function programAt(path: string) {

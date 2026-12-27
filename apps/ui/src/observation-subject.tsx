@@ -13,6 +13,7 @@ import './watches.css'
 export interface FoundSubject {
   title: string; facts: ObservedFacts; start: string
   /** The page changes by itself. */ restless: boolean
+  /** It lies in a repository whose code stays on this computer. */ closed?: boolean
 }
 type Failure = Extract<ObservationProbe, { ok: false }>['reason']
 type Answer = { panels: { id: number; title: string }[] } | { failed: Failure } | { found: FoundSubject }
@@ -62,10 +63,10 @@ export function SubjectField({ generation, value, onChange, disabled, autoFocus,
       if (probe.reason === 'quota') onChange(subject, { title: '', facts: {}, start: '', restless: false })
       return
     }
-    const { title, facts, start, restless, panels } = probe
+    const { title, facts, start, restless, panels, closed } = probe
     if (panels) return setAnswer({ panels })
     setAnswer({ found: { title, facts, start, restless } })
-    onChange(subject, { title, facts, start, restless })
+    onChange(subject, { title, facts, start, restless, ...(closed && { closed }) })
   }
   function clear() {
     serial.current++

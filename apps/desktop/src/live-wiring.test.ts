@@ -65,7 +65,7 @@ beforeEach(async () => {
   core = await createProcesses(db, logs, vi.fn(), redactor, home, quiet, quiet, quiet as never, answer as never, () => undefined, vi.fn(), quiet, vi.fn(),
     account as never, vi.fn(), memories, undefined, undefined, undefined, undefined, undefined,
     { home, looks: () => false, program: () => 'ask', choices: () => [], readable: () => [], attention: vi.fn(), window: () => undefined, dialog: quiet as never,
-      reader: { read: quiet, panels: quiet, perimeter: quiet } });
+      reader: { read: quiet, panels: quiet, perimeter: quiet, inside: quiet } });
 });
 afterEach(async () => {
   await core.close();

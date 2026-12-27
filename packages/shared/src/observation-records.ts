@@ -62,6 +62,7 @@ export const observationProbe = z.discriminatedUnion('ok', [
     value: z.number().nullable(), holds: z.boolean().nullable(),
     /** Two readings a few seconds apart differ: the page changes by itself. */
     restless: z.boolean(), panels: z.array(panel).max(100).optional(),
+    /** What was read lies in a repository whose code stays on this computer, so Codex cannot judge it. */ closed: z.literal(true).optional(),
   }),
   z.strictObject({ ok: z.literal(false), reason: observationTrouble }),
 ]);

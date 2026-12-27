@@ -1,15 +1,16 @@
 import { z } from 'zod';
 import { appBundleId } from './computer.ts';
 import { credentialLiteral, sensitiveKey, tokenPattern, userInfoPattern } from './sensitive.ts';
+import { unseenIssue } from './unseen.ts';
 
 // S8-10: what an observation follows and when it reports. Only this file and leaf modules, so that a process step may use it.
 
 const line = (max: number) => z.string().min(1).max(max)
-  .refine(text => text === text.trim() && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(text) && !credentialLiteral(text));
+  .refine(text => text === text.trim() && !/[\n\t]/.test(text) && !unseenIssue(text) && !credentialLiteral(text));
 /** `credentialLiteral` is for texts: it takes the filter `?state=opened` of a list of merge requests for a secret. */
 const secretLink = (url: URL) => !!url.username || !!url.password || tokenPattern.test(url.href) || userInfoPattern.test(url.href) ||
   /\/auth\/callback(?:[?#]|$)/i.test(url.href) ||
-  [...url.searchParams.keys(), ...new URLSearchParams(url.hash.slice(1)).keys()].some(key => sensitiveKey.test(key) || /^(?:code|key|auth)$/i.test(key));
+  [...url.searchParams.keys(), ...new URLSearchParams(url.hash.slice(1)).keys()].some(key => sensitiveKey.test(key) || /^(?:code|key|auth|sig)$/i.test(key));
 /** This computer: the only place a page without https is read from. */
 export const loopbackHost = (host: string) => /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/.test(host);
 function linkOf(text: string) {
@@ -19,21 +20,23 @@ function linkOf(text: string) {
 }
 export const observedLink = z.string().max(2048).refine(text => {
   const url = linkOf(text);
-  return !!url && !secretLink(url);
+  // The host as the network reads it: letters of another alphabet show as «xn--», and nothing is hidden inside it.
+  return !!url && !secretLink(url) && !unseenIssue(text) && text.toLowerCase().startsWith(url.origin);
 });
 /** Where a company system lives: its origin, with a folder when it is not at the root. */
 const site = observedLink.refine(text => {
   const url = linkOf(text);
   return !!url && !url.search && !url.hash && url.origin + (url.pathname === '/' ? '' : url.pathname) === text && !text.endsWith('/');
 });
-const ref = z.string().min(1).max(200).refine(text => !/[\s\p{Cc}?#]/u.test(text) && !text.split('/').includes('..') && !credentialLiteral(text));
+const ref = z.string().min(1).max(200).refine(text => !/[\s\p{Cc}?#]/u.test(text) && !unseenIssue(text) && !text.split('/').includes('..') && !credentialLiteral(text));
 const number = z.string().regex(/^[1-9][0-9]{0,11}$/);
 const itemRef = (item: { item: string; ref: string }) =>
   ['branch', 'release'].includes(item.item) || number.safeParse(item.ref).success;
 const smallJson = z.record(z.string().max(200), z.json()).refine(value => {
   const text = JSON.stringify(value);
-  return text.length <= 4000 && !credentialLiteral(text);
+  return text.length <= 4000 && !unseenIssue(text) && !credentialLiteral(text);
 });
+const place = (max: number) => z.string().min(1).max(max).refine(text => !unseenIssue(text));
 const known = {
   page: z.strictObject({ kind: z.literal('page'), url: observedLink, login: z.boolean() }),
   github: z.strictObject({
@@ -57,9 +60,9 @@ const known = {
     kind: z.literal('tool'), server: z.string().regex(/^[a-z][a-z0-9-]{0,23}$/), tool: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), arguments: smallJson,
   }),
   /** `pick` is the choice of the system dialog. The core alone knows the path; `shown` is what the person sees. */
-  path: z.strictObject({ kind: z.literal('path'), pick: z.uuid(), shown: z.string().min(1).max(1024), type: z.enum(['file', 'folder']) }),
+  path: z.strictObject({ kind: z.literal('path'), pick: z.uuid(), shown: place(1024), type: z.enum(['file', 'folder']) }),
   repository: z.strictObject({
-    kind: z.literal('repository'), folder: z.uuid(), node: z.string().regex(/^[0-9a-f]{32}$/), name: z.string().min(1).max(255), branch: ref.optional(),
+    kind: z.literal('repository'), folder: z.uuid(), node: z.string().regex(/^[0-9a-f]{32}$/), name: place(255), branch: ref.optional(),
   }),
   app: z.strictObject({ kind: z.literal('app'), bundle: appBundleId, name: line(100) }),
 };

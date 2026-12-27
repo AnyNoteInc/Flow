@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -13,7 +13,7 @@ import { issueStatusWatch } from '@flow/shared';
 import type { Decision } from './computer-access';
 import { processMemories } from './process-memory';
 import { createProcesses } from './processes';
-import { localPaths } from './watch-local';
+import { localPaths, placePerimeter } from './watch-local';
 import { observationReader } from './watch-read';
 
 // S8-10: observations in the core of the released application. Everything is real but the network, which is this computer,
@@ -53,7 +53,7 @@ beforeEach(async () => {
     account as never, vi.fn(), processMemories(home, db, account, redactor, logs, vi.fn()), undefined, undefined, undefined, undefined, undefined,
     { home, looks: () => false, program: () => 'ask', choices: () => [], readable: () => [{ name: 'ext_jira__get_issue', server: 'jira', tool: 'get_issue' }], attention, window: () => ({}) as never, dialog: () => ({ showOpenDialog: picked }),
       reader: observationReader({ browser: { proxied: async () => false, page: async url => ({ title: 'Премии', text: behind.text, password: false, url }), api: () => quiet }, tool: quiet, path: localPaths(home), app: quiet,
-        repository: async () => ({ title: 'pay-api, ветка main', text: behind.text, facts: { commit: behind.text } }), perimeter: async () => behind.closed, mask: text => text }) });
+        repository: async () => ({ title: 'pay-api, ветка main', text: behind.text, facts: { commit: behind.text } }), perimeter: async () => behind.closed, closed: path => placePerimeter({ db }, path), mask: text => text }) });
 });
 afterEach(async () => {
   await core.close();
@@ -123,6 +123,46 @@ it('follows a file the person chose, and never one of its own folder', async () 
   writeFileSync(file, 'готово');
   await ask('watches.check', { id: item.id });
   expect(found()).toEqual([expect.objectContaining({ kind: 'path' })]);
+});
+
+it('asks Codex about a file only when no repository around it keeps its code here', async () => {
+  const words = { rule: { kind: 'words', text: 'готов к выпуску' }, everyMinutes: 5 };
+  const file = join(folder, 'src', 'pay.ts');
+  mkdirSync(join(folder, 'src'));
+  writeFileSync(file, 'const rate = 0.2');
+  picked.mockResolvedValue({ canceled: false, filePaths: [file] });
+  const subject = { kind: 'path' as const, ...await ask<Promise<{ pick: string; shown: string; type: 'file' }>>('watches.pick', { type: 'file' }) };
+  expect(await ask('watches.probe', { subject })).not.toHaveProperty('closed');
+  expect(await observe({ subject, ...words })).toMatchObject({ ok: true });
+  // «Поток» was never told about this repository: closed until the person says otherwise.
+  mkdirSync(join(folder, '.git'));
+  expect(await ask('watches.probe', { subject })).toMatchObject({ ok: true, closed: true });
+  expect(await observe({ subject, ...words })).toEqual({ ok: false, reason: 'perimeter' });
+  const plain = await observe({ subject, rule: { kind: 'changed' } }) as { item: Item };
+  expect(await ask('watches.change', { id: plain.item.id, patch: { revision: plain.item.revision, rule: words.rule } })).toMatchObject({ ok: false });
+});
+
+it('lets an agent keep the file a person chose for a process, and neither rename it nor take it elsewhere', async () => {
+  const file = join(folder, 'report.txt');
+  writeFileSync(file, 'черновик');
+  picked.mockResolvedValue({ canceled: false, filePaths: [file] });
+  const subject = { kind: 'path' as const, ...await ask<Promise<{ pick: string; shown: string; type: 'file' }>>('watches.pick', { type: 'file' }) };
+  const parameters = { subject, rule: { kind: 'changed' as const }, everyMinutes: 5, timeoutMinutes: 60 };
+  const nodes = [{ id: 'file', name: 'Ждать отчёт', type: 'wait' as const, position: [0, 0], parameters },
+    { id: 'note', name: 'Сводка', type: 'agent' as const, position: [250, 0], parameters: { role: 'analyst', model: 'default', prompt: 'Кратко' } }];
+  const graph = { schemaVersion: 1, id: 'report', name: 'Отчёт', project: 'personal', trigger: { kind: 'manual' }, nodes, connections: { 'Ждать отчёт': { main: [[{ node: 'Сводка', type: 'main', index: 0 }]] } } };
+  const { revision, digest } = core.handlers['workflows.saveDraft']!({ graph, expected: null } as never) as { revision: number; digest: string };
+  const call = async (name: 'workflow_create' | 'workflow_update', args: object) => {
+    const operation = (core.tools as ToolCatalog)[name]!;
+    const subject = { role: 'chat' as const, area: 'personal' as const, account: user, session: randomUUID(), threadId: randomUUID(), conversation };
+    return await operation.run(operation.parse(args as never), { subject, signal: new AbortController().signal, decision: 'allow', check() {} });
+  };
+  const change = (patch: object, expected = { revision, digest }) => call('workflow_update', { id: 'report', expected,
+    changes: [{ op: 'replace', step: { ...nodes[0], parameters: { ...parameters, ...patch } } }] });
+  await expect(change({ subject: { ...subject, shown: '~/Downloads/build.log' } })).rejects.toThrow('Chosen by the person only');
+  await expect(call('workflow_create', { graph: { ...graph, id: 'other' } })).rejects.toThrow('Chosen by the person only');
+  await expect(change({ subject: { kind: 'app', bundle: 'com.apple.mail', name: 'Календарь' }, everyMinutes: 60 })).rejects.toThrow('Chosen by the person only');
+  await expect(change({ everyMinutes: 15 })).resolves.toMatchObject({ id: 'report' });
 });
 
 const conversation = randomUUID();

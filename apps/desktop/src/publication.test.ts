@@ -315,6 +315,35 @@ it('keeps a request until the account is known after a start', () => {
   expect(starting.decide(command).status).toBe('approved');
 });
 
+it('names all a wait reads as facts of the card, and asks another account again', async () => {
+  let owner: string | undefined = 'a'.repeat(64);
+  service = publicationService(catalog, { validate: fixtures.validate, checked: input => db.graphs.tested(input.id, input.version), profiles }, db, vi.fn(), () => owner);
+  const next = structuredClone(graph), wait = { subject: { kind: 'page' as const, url: 'https://portal.example.ru/plan?week=2', login: true },
+    rule: { kind: 'contains' as const, text: 'Готово' }, everyMinutes: 15, timeoutMinutes: 60 };
+  next.nodes.splice(2, 0, { id: 'page', name: 'Проверка', type: 'wait', position: [225, 0], parameters: wait });
+  next.connections = connectSteps(next.nodes);
+  version = revisionOf(catalog.save({ graph: next, expected: version }));
+  report = { ...report, testId: randomUUID(), version, steps: next.nodes.map(node => node.id) };
+  const command = pending(), { content } = db.publications.get(command.id);
+  expect(content).toMatchObject({ wait, account: expect.stringMatching(/^[a-f0-9]{64}$/) });
+  expect(JSON.stringify(content)).not.toContain(owner);
+  expect(service.decide(command).status).toBe('approved');
+  const { api, create } = setupEngine(), deploy = create(() => owner);
+  await deploy.connect(api);
+  expect(deploy.state(id)).toBe('ready');
+  owner = undefined;
+  expect(deploy.blocked(id)).toBe('unavailable');
+  owner = 'b'.repeat(64);
+  expect(deploy.blocked(id)).toBe('decision');
+  expect(() => deploy.enqueue(id, version)).toThrow();
+  service.renew(id);
+  const [asked] = db.publications.list(true);
+  expect(service.decide({ id: asked!.id, version: asked!.version, digest: asked!.digest, decision: 'approve' }).status).toBe('approved');
+  await deploy.apply(id);
+  expect(deploy.state(id)).toBe('ready');
+  await deploy.close();
+});
+
 it('starts a process stopped at the start of the application once its settings fit again', async () => {
   service.decide(pending());
   const { api, create, queue } = setupEngine();
@@ -391,10 +420,10 @@ function setupEngine() {
       return { ...copy };
     },
   };
-  function create() {
+  function create(owner?: () => string | undefined) {
     return workflowDeployments(db, catalog, {
       validate: fixtures.validate, checked: input => db.graphs.tested(input.id, input.version),
-    }, queue, vi.fn());
+    }, queue, vi.fn(), undefined, undefined, owner);
   }
   return { api, queue, create, limit, copies };
 }

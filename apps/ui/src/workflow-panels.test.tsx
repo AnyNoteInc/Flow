@@ -76,6 +76,11 @@ it('shows the site, the task and the sign-in of a browser block and nothing empt
   const served = card.content.agents.map((node, at) => ({ ...node, parameters: { ...node.parameters, servers: at ? ['docs'] : ['docs', 'tasks'] } }))
   expect(renderToStaticMarkup(<Publication item={{ ...card, content: { ...card.content, agents: served } }} onResult={nothing} />)).toContain('<dt>Серверы MCP</dt><dd>docs, tasks')
   expect(html).not.toContain('Серверы MCP')
+  // What a block «Ожидание» reads is said before the person agrees, also on a first publication.
+  const waits = renderToStaticMarkup(<Publication item={{ ...card, content: { ...card.content, browser: undefined, wait: { subject: { kind: 'page', url: 'https://portal.example.ru/plan?week=2', login: true },
+    rule: { kind: 'contains', text: 'Готово' }, everyMinutes: 15, timeoutMinutes: 240 } } }} onResult={nothing} />)
+  const [facts] = waits.split('<details')
+  for (const text of ['https://portal.example.ru/plan?week=2', 'Ваш, из встроенного браузера', 'появится текст «Готово»', 'раз в 15 минут, не дольше 4 часа']) expect(facts).toContain(text)
   // A renewed approval: today's model beside each agent, and the old check said to be old.
   const profile = { id: graph.nodes[0]!.id, model: 'fast', effort: 'low', instruction: 'standard' } as const
   const renewed = renderToStaticMarkup(<Publication item={{ ...card, content: { ...card.content, memory: true, repositories: ['billing', 'web'], profiles: [profile], earlier: true } }} onResult={nothing} />)

@@ -291,7 +291,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     }[stage], { data: { workflowId: item.id } });
   },
   // The team publisher exists only in team mode with an enrolled device (S5-09).
-  () => team?.publisher(), digest?.ready);
+  () => team?.publisher(), digest?.ready, account.owner);
   const cleanup = weeklyMemoryCleanup({
     memories,
     sessionId: () => !shuttingDown && account.owner() ? account.sessionId() : undefined,

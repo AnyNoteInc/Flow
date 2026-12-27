@@ -49,7 +49,7 @@ export function RuleField({ generation, subject, found, value, onChange, disable
 }) {
   const { semantic } = useWatchLimits()
   const perimeter = usePerimeter(generation, subject)
-  const words = semantic && !perimeter
+  const words = semantic && !perimeter && !found?.closed
   const choices = useMemo(() => ruleChoices(subject, { facts: found?.facts, words: words || value?.kind === 'words' }), [subject, found, words, value?.kind])
   const [draft, edit] = useState(() => draftOf(value, choices))
   const chosen = choices.find(item => item.id === draft.choice)

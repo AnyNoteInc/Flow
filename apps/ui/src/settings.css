@@ -67,11 +67,8 @@
 }
 
 .preferences-form .reset-state { justify-self: start; color: var(--error); }
-.preferences-form .preference-note, .repository-list .preference-note { overflow-wrap: anywhere; }
+.preferences-form .preference-note { overflow-wrap: anywhere; }
 
-.repository-list { display: grid; gap: 16px; min-width: 0; }
-.repository-list article { border: 1px solid var(--border-light); }
-.repository-list .preference-note { min-width: 0; }
 
 .import-settings { display: grid; gap: 14px; min-width: 0; overflow-wrap: anywhere; }
 .import-settings h3, .import-settings p, .import-settings ul { margin: 0; }

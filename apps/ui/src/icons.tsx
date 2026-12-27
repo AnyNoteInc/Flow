@@ -40,7 +40,6 @@ import ExternalLinkSvg from '@material-symbols/svg-400/rounded/open_in_new.svg?r
 import SquareSvg from '@material-symbols/svg-400/rounded/stop.svg?raw'
 import SquarePenSvg from '@material-symbols/svg-400/rounded/edit_square.svg?raw'
 import AccessibilitySvg from '@material-symbols/svg-400/rounded/accessibility_new.svg?raw'
-import ArrowUpRightSvg from '@material-symbols/svg-400/rounded/north_east.svg?raw'
 import CircleDashedSvg from '@material-symbols/svg-400/rounded/radio_button_unchecked.svg?raw'
 import DownloadSvg from '@material-symbols/svg-400/rounded/download.svg?raw'
 import MonitorSvg from '@material-symbols/svg-400/rounded/desktop_windows.svg?raw'
@@ -141,7 +140,6 @@ export const ExternalLink = symbol(ExternalLinkSvg)
 export const Square = symbol(SquareSvg)
 export const SquarePen = symbol(SquarePenSvg)
 export const Accessibility = symbol(AccessibilitySvg)
-export const ArrowUpRight = symbol(ArrowUpRightSvg)
 export const CircleDashed = symbol(CircleDashedSvg)
 export const Download = symbol(DownloadSvg)
 export const Monitor = symbol(MonitorSvg)

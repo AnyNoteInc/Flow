@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  observationInput, observationSubject, observationTools, ruleText, subjectFromText, subjectLink, subjectText, watchDefinition, waitParameters,
+  observationInput, observationRule, observationSubject, observationTools, ruleText, subjectFromText, subjectLink, subjectText, watchDefinition, waitParameters,
   workflowDocument, connectSteps, type GraphNode, type ObservationSubject,
 } from '../src/index.ts';
 import { z } from 'zod';
@@ -97,4 +97,17 @@ it('keeps the old wait step and its spelling and adds the wait for any subject',
   ];
   expect(workflowDocument.safeParse({ schemaVersion: 1, id: 'p', name: 'P', project: 'billing', trigger: { kind: 'manual' }, nodes, connections: connectSteps(nodes) }).success).toBe(true);
   expect(watchDefinition.safeParse({ ...next, version: 2 }).success).toBe(false);
+});
+
+it('takes no text, address or key with something nobody can see, and no signed link', () => {
+  const words = (text: string) => observationRule.safeParse({ kind: 'words', text }).success;
+  const link = (url: string) => observationSubject.safeParse(page(url)).success;
+  const args = (value: object) => observationSubject.safeParse({ kind: 'tool', server: 'docs', tool: 'find', arguments: value }).success;
+  const tag = String.fromCodePoint(0xe0041), rtl = '\u202e', gap = '\u200b';
+  expect([words('назвали дату'), link('https://example.com/a?b=1'), args({ q: 'дата' })]).toEqual([true, true, true]);
+  expect([words('дату' + tag), args({ q: 'дата' + tag }), args({ ['q' + gap]: 1 }), args({ deep: [{ q: rtl }] })]).toEqual([false, false, false, false]);
+  expect(['https://example.com/' + rtl + 'gro.knab', 'https://exam' + gap + 'ple.com/', 'https://ex\u0430mple.com/', 'https://store.example.com/f?sv=1&sig=abc']
+    .map(link)).toEqual([false, false, false, false]);
+  expect(subjectFromText('https://пример.рф/план')).toMatchObject({ subject: { url: expect.stringMatching(/^https:\/\/xn--/) } });
+  expect(observationSubject.safeParse({ kind: 'path', pick: crypto.randomUUID(), shown: '~/a' + rtl + 'txt', type: 'file' }).success).toBe(false);
 });
