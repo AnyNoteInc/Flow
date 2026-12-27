@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { commHref, responseLabels, type CommData } from './comm-data'
 import { Button, Chip } from '@flow/design-system'
-import type { Delivery, MemoryProposal, RequestResult } from '@flow/shared'
+import type { Delivery, RequestResult } from '@flow/shared'
 import { ArrowRight, GitBranch, MessagesSquare } from './icons'
 import './delivery.css'
 
@@ -38,8 +38,8 @@ export function DeliveryResult({ result, source, runId, linked }: { result: Deli
   </section>
 }
 
-export function Drafts({ memory = [], quiet, conversations, action }: {
-  memory?: MemoryProposal[]; quiet?: boolean; conversations?: CommData; action?: (runId: string) => ReactNode
+export function Drafts({ quiet, conversations, action }: {
+  quiet?: boolean; conversations?: CommData; action?: (runId: string) => ReactNode
 }) {
   const [items, setItems] = useState<RequestResult<'inbox.drafts'>>()
   const [failed, setFailed] = useState(false)
@@ -61,14 +61,11 @@ export function Drafts({ memory = [], quiet, conversations, action }: {
   }, [])
   if (failed) return <p className="inbox-notice" role="alert">Не удалось загрузить черновики.</p>
   if (!items) return <p className="inbox-notice">Загружаем…</p>
-  if (!items.length && !memory.length) return quiet ? null : <div className="empty">
+  if (!items.length) return quiet ? null : <div className="empty">
     <div className="empty-art"><MessagesSquare size={46} /></div>
     <h2>Новых сообщений нет</h2><p>Здесь появятся черновики ответов после одобрения изменений.</p>
   </div>
-  return <div className="drafts">{memory.map((proposal, i) => <article className="decision-card" key={i}>
-    <h3>Черновик MR · {'key' in proposal.scope && proposal.scope.key}</h3>
-    <code>.flow/memory.md</code><p>+ {proposal.text}</p><Chip>Не отправлен</Chip>
-  </article>)}{items.map(({ result, runId }) =>
+  return <div className="drafts">{items.map(({ result, runId }) =>
     <section key={runId}><DeliveryResult result={result} source={runId} runId={runId} linked={!!conversations?.candidates?.find(c => c.runId === runId)?.conversation} />
       {action ? action(runId) : conversations && <PrepareReply runId={runId} data={conversations}/>}</section>)}</div>
 }

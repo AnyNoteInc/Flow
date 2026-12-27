@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { manageMemory } from './agent-memory';
 
 const confirm = vi.hoisted(() => vi.fn());
-vi.mock('electron', () => ({ dialog: { showMessageBox: confirm }, shell: {} }));
+vi.mock('electron', () => ({ dialog: { showMessageBox: confirm } }));
 
 function controller() {
   const invoke = vi.fn(async () => ({ id: 'r', type: 'ok' as const }));
@@ -10,7 +10,7 @@ function controller() {
   const chat = { threadId: 'main', generation, busy: false, memoryEnabled: true, memoryAvailable: true,
     messages: [{ role: 'user' as const, text: 'hello' }] };
   const rebuild = vi.fn();
-  const memory = manageMemory({ home: '', smoke: false, chat, read: () => ({ memoryEnabled: true }),
+  const memory = manageMemory({ smoke: false, chat, read: () => ({ memoryEnabled: true }),
     invoke, rebuild, generation: () => generation, online: () => true, publish: vi.fn() });
   return { memory, chat, invoke, rebuild, changeUser() { generation++; } };
 }

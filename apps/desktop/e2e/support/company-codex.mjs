@@ -26,7 +26,7 @@ if (args[0] === 'sandbox') {
 }
 if (args[0] !== 'app-server') process.exit(2);
 
-const threads = new Map();
+const threads = new Map(), signedOut = join(home, 'rehearsal-signed-out');
 const send = message => process.stdout.write(JSON.stringify(message) + '\n');
 const chat = companyChat({ home, args, send, record });
 // S8-12: the person's terminals, on pipes. The rehearsal build names a plain shell with a home in the test profile.
@@ -65,7 +65,9 @@ function answer(thread, params) {
 }
 const methods = {
   initialize: () => ({ userAgent: 'flow/' + version + ' (rehearsal)', codexHome: home }),
-  'account/read': () => ({ account: { type: 'chatgpt', planType: 'plus' }, userId: 'rehearsal-employee' }),
+  // A mark in CODEX_HOME: every app-server started after the sign-out has to know about it.
+  'account/read': () => existsSync(signedOut) ? { account: null, requiresOpenaiAuth: true } : { account: { type: 'chatgpt', planType: 'plus' }, userId: 'rehearsal-employee' },
+  'account/logout': () => { writeFileSync(signedOut, ''); return {}; },
   'model/list': () => ({ data: [{ id: 'gpt-6.3-astra', displayName: 'GPT-6.3-Astra', hidden: false, isDefault: true,
     supportedReasoningEfforts: ['low', 'medium', 'high'].map(reasoningEffort => ({ reasoningEffort, description: '' })), defaultReasoningEffort: 'medium' }] }),
   'plugin/installed': () => ({ marketplaces: [] }),

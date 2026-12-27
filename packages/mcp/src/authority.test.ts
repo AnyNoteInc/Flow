@@ -277,6 +277,23 @@ it('gives the browser tools only to a personal chat session with the browser swi
   }
 });
 
+// S8-09: a step of a run reads notes and proposes one; several at once are saved only from the person's chat.
+it('names the notes with secrets instead of refusing all of them, and never lets a run save several', async () => {
+  const run: ToolSubject = { ...chat(), role: 'analyst', runId: randomUUID(), workflowId: 'this' };
+  expect((['memory_search', 'memory_get', 'memory_list', 'memory_propose', 'memory_save'] as const).map(name => effectivePolicy(run, name, defaultPolicy(name))))
+    .toEqual(['allow', 'allow', 'allow', 'ask', 'deny']);
+  const { tools, invoke, frame, ask } = setup({ ...chat(), area: 'personal', conversation: randomUUID() });
+  const described = (name: InternalTool) => ({ description: { name, description: 'Test', inputSchema: { type: 'object' as const } }, parse: (args: Record<string, unknown>) => args, run: ask, ask });
+  tools.memory_save = { ...described('memory_save'), namesSecrets: true };
+  tools.memory_search = described('memory_search');
+  ask.mockReturnValueOnce({ id: 'rejected' as never });
+  expect(await invoke(frame('memory_save', { items: ['private-data'] }))).toMatchObject({ type: 'output', data: { id: 'rejected' } });
+  expect((await invoke(frame('memory_search', { query: 'private-data' }))).type).toBe('refused');
+  // An answer that would repeat the secret is still dropped.
+  ask.mockReturnValueOnce({ id: 'private-data' as never });
+  expect((await invoke(frame('memory_save', { items: ['private-data'] }))).type).toBe('refused');
+});
+
 // S8-07: one chat works with everything the application has; what cannot be undone still asks.
 it('gives the ordinary chat every internal tool, asks for decisions and binds only a chat to a saved session', () => {
   const personal = { role: 'chat', area: 'personal' } as const;
@@ -286,6 +303,7 @@ it('gives the ordinary chat every internal tool, asks for decisions and binds on
     expect(effectivePolicy(personal, name, 'deny'), name).toBe('deny');
   }
   expect(effectivePolicy(personal, 'workflow_publish', 'allow')).toBe('ask');
+  expect(effectivePolicy(personal, 'memory_save', 'allow')).toBe('ask');
   const subject = { ...chat(), area: 'personal' as const, conversation: randomUUID() };
   expect(toolSubject.safeParse(subject).success).toBe(true);
   expect(toolSubject.safeParse({ ...subject, area: 'watch' }).success).toBe(false);
