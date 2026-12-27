@@ -85,7 +85,7 @@ export function Settings({ values, error, retry, account, initial, start }: Retu
       </div>}
       {section ? (
         <Card className="preferences-form" key={section.id}>
-          <header><h2>{section.title}</h2><small>{section.source}</small></header>
+          <header><h2>{section.title}</h2>{section.source && <small>{section.source}</small>}</header>
           {section.id === 'general' && <GeneralSettings value={values.general} {...props} />}
           {section.id === 'agents' && (initial ? <AgentsTab presets={values.codex.presets} account={account} api={api} /> :
             account?.mode === 'replay' && <ProfileEditor />)}

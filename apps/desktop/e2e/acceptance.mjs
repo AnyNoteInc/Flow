@@ -55,7 +55,7 @@ async function prepareAccount(page, migrated) {
   for (const group of await groups.all()) {
     await group.click();
     assert.equal(await group.getAttribute('aria-current'), 'true');
-    assert.ok((await page.locator('.preferences-form header small').textContent()).trim());
+    assert.equal(await page.locator('.preferences-form header h2').textContent(), (await group.textContent()).trim());
     assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), await group.innerText());
   }
   await press('Codex и модели');
