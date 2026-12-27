@@ -8,6 +8,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { replayTerminalTransport } from '../../../../packages/codex-client/dist/terminal.js';
 import { companyChat } from './company-chat.mjs';
 
 const args = process.argv.slice(2);
@@ -28,6 +29,9 @@ if (args[0] !== 'app-server') process.exit(2);
 const threads = new Map(), signedOut = join(home, 'rehearsal-signed-out');
 const send = message => process.stdout.write(JSON.stringify(message) + '\n');
 const chat = companyChat({ home, args, send, record });
+// S8-12: the person's terminals, on pipes. The rehearsal build names a plain shell with a home in the test profile.
+const terminals = replayTerminalTransport();
+terminals.start(send);
 
 /** The change a developer would make: the cause and a test that catches it. */
 function develop(cwd) {
@@ -87,8 +91,9 @@ const methods = {
       sandbox: sandbox === 'workspace-write' ? { type: 'workspaceWrite', networkAccess: false, writableRoots: [cwd] } : { type: 'readOnly', networkAccess: false } };
   },
 };
-createInterface({ input: process.stdin }).on('line', async line => {
+createInterface({ input: process.stdin }).on('close', () => void terminals.close()).on('line', async line => {
   const { id, method, params = {}, result } = JSON.parse(line);
+  if (method?.startsWith('command/exec')) return terminals.send({ id, method, params });
   if (id === undefined) return;
   if (!method) return chat.answered({ id, result });
   if (method === 'turn/start') {

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { chatFiles, codeEnvironment, codeFiles, codeProfile, threadSkills, questionProject, questionSlot, readCitation, trainingExcerpt } from '@flow/config';
-import { instructionPresets, questionAnswer, sampleQuestion, watchVerdict } from '@flow/shared';
+import { instructionPresets, maxTerminals, questionAnswer, sampleQuestion, watchVerdict } from '@flow/shared';
 import { playTools, type RecordedTurn } from './recorded-tools.js';
 import { createScreenReplay } from './screen.js';
 import { mailPreviews, mailSummary } from './computer-mail.js';
@@ -76,7 +76,8 @@ export function createHost(options: HostOptions) {
   const terminals = options.terminal && createTerminals(options.terminal, {
     output: (terminal, data) => send({ type: 'terminalOutput', terminal, data }),
     exit: (terminal, code) => send({ type: 'terminalExit', terminal, code }),
-  });
+    // As many of the open session as of the branches of the person's repositories (S8-12).
+  }, 2 * maxTerminals);
 
   const bindings = new Map<string, (lease?: ToolLease) => void>();
   const grants = new Map<string, ToolLease>();

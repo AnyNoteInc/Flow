@@ -13,11 +13,15 @@ let sent: AgentCommand[];
 let events: [string, unknown][];
 let home: string;
 let tree: string;
+let user: string | undefined;
+let commands: { setup: string | null; build: string | null; test: string | null };
 const registration = '/flow/workspace/repos/pay-api/.git/worktrees/run';
 beforeEach(() => {
   chat = { threadId: 'b1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e', generation: 3, session: 'c2d3e4f5-a6b7-4c8d-9e0f-1a2b3c4d5e6f' };
   sent = [];
   events = [];
+  user = 'person';
+  commands = { setup: null, build: 'make build', test: null };
   home = mkdtempSync(join(tmpdir(), 'flow-terminals-'));
   tree = join(home, 'workspace', 'worktrees', 'run');
   mkdirSync(tree, { recursive: true });
@@ -35,7 +39,9 @@ function setup(reply: (command: AgentCommand) => HostMessage = () => ({ type: 'o
   const terminals = createTerminals({
     invoke: async command => { sent.push(command); return reply(command); },
     copies, chat: () => chat, publish: (channel, data) => { events.push([channel, data]); },
-    profile: () => ({ command: ['/bin/zsh', '-l'], env: { HOME: '/Users/person' } }),
+    user: generation => generation === undefined || generation === chat.generation ? user : undefined,
+    branch: async ({ branch }) => branch === copy ? { title: 'fix/refund', copy: { path: tree, dir: registration }, commands } : undefined,
+    profile: run => ({ command: run ? ['/bin/zsh', '-lic', run] : ['/bin/zsh', '-l'], env: { HOME: '/Users/person' } }),
   });
   return { terminals, copies, handlers: terminals.handlers as Record<string, (input: never) => unknown> };
 }
@@ -122,6 +128,9 @@ it('starts the person\'s login shell with their home and none of Flow\'s variabl
     TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Flow' });
   // A shell the system does not list is not started.
   expect(terminalProfile({ SHELL: '/tmp/evil' }, { homedir: '/h', shell: '/tmp/evil', username: 'p', uid: 1, gid: 1 }).command[0]).toMatch(/^\/bin\/(zsh|sh)$/);
+  // A saved command goes to the same shell as one word, with what the person's interactive shell sets up.
+  expect(terminalProfile({}, { homedir: '/h', shell: '/bin/sh', username: 'p', uid: 1, gid: 1 }, 'make test | tail -3').command).toEqual(['/bin/sh', '-lic', 'make test | tail -3']);
+  expect(testTerminalProfile(home, 'make test').command).toEqual(['/bin/sh', '-c', 'make test']);
 });
 
 it('gives a test shell no profile of the person and a home inside the test FLOW_HOME', () => {
@@ -183,4 +192,69 @@ it('opens nothing when the saved session changes while the copies are looked up'
   await expect(call(next, 'terminal.open', { ...chat, copy, size })).rejects.toThrow('Чат недоступен.');
   expect(sent.map(command => command.method)).toEqual(['terminalOpen', 'terminalClose']);
   expect(await call(next, 'terminal.list', chat)).toEqual([]);
+});
+
+const node = { folder: '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f', node: 'a'.repeat(32) };
+type Opened = { ok: boolean; reason?: string; terminal?: { id: string } };
+it('keeps a terminal of a branch through another chat, and closes it with the branch or the sign-in (S8-12)', async () => {
+  const { terminals, handlers } = setup();
+  const ask = (more: object = {}) => call<Opened>(handlers, 'repos.openTerminal', { generation: chat.generation, ...node, branch: copy, size, ...more });
+  const { terminal } = await ask();
+  const id = terminal!.id;
+  expect(terminal).toEqual({ id, copy, title: 'fix/refund' });
+  expect(sent[0]).toEqual({ method: 'terminalOpen', terminal: id, start: { cwd: tree, size, command: ['/bin/zsh', '-l'], env: { HOME: '/Users/person' } } });
+  terminals.receive({ type: 'terminalOutput', terminal: id, data: Buffer.from('готово\n').toString('base64') });
+  // Another chat takes over: the terminal is listed under its generation and works on.
+  chat = { ...chat, threadId: 'c1c2d3e4-f5a6-4b7c-8d9e-0f1a2b3c4d5e', generation: 4 };
+  terminals.sync();
+  await expect(call(handlers, 'repos.terminals', { generation: 3 })).rejects.toThrow('Терминал недоступен.');
+  expect(await call(handlers, 'repos.terminals', { generation: 4 })).toEqual([terminal]);
+  expect(await call(handlers, 'repos.attachTerminal', { generation: 4, id })).toEqual({ data: 'готово\n', end: 7 });
+  await call(handlers, 'terminal.input', { id, data: 'ls\r' });
+  expect(sent.at(-1)!.method).toBe('terminalWrite');
+  // The two kinds do not mix: the panel of a chat does not list or attach it, and a session's one is not a branch's.
+  expect(await call(handlers, 'terminal.list', chat)).toEqual([]);
+  await expect(call(handlers, 'terminal.attach', { ...chat, id })).rejects.toThrow('Терминал недоступен.');
+  const session = await call<{ id: string }>(handlers, 'terminal.open', { ...chat, copy, size });
+  await expect(call(handlers, 'repos.attachTerminal', { generation: 4, id: session.id })).rejects.toThrow('Терминал недоступен.');
+  // Four of each.
+  for (let index = 0; index < 3; index++) expect((await ask()).ok).toBe(true);
+  expect(await ask()).toEqual({ ok: false, reason: 'limit' });
+  expect((await call<{ id: string }[]>(handlers, 'repos.terminals', { generation: 4 }))).toHaveLength(4);
+
+  // The branch goes: every shell in its copy ends first, the chat's too.
+  sent = [];
+  await terminals.leave(copy);
+  expect(sent.map(command => command.method)).toEqual(Array(5).fill('terminalClose'));
+  expect(await call(handlers, 'repos.terminals', { generation: 4 })).toEqual([]);
+  // Without a connection the person is not known, and nothing closes; somebody else's sign-in closes it.
+  const last = (await ask()).terminal!.id;
+  user = undefined;
+  terminals.sync();
+  await expect(call(handlers, 'terminal.input', { id: last, data: 'x' })).rejects.toThrow('Терминал недоступен.');
+  user = 'person';
+  terminals.signedIn('person');
+  expect(await call(handlers, 'repos.terminals', { generation: 4 })).toHaveLength(1);
+  user = 'other';
+  expect(await call(handlers, 'repos.terminals', { generation: 4 })).toEqual([]);
+  terminals.signedIn('other');
+  expect(sent.at(-1)).toEqual({ method: 'terminalClose', terminal: last });
+});
+
+it('runs only a saved command, reads it from the core and says why a terminal did not open', async () => {
+  const { terminals, handlers } = setup(command => command.method === 'terminalOpen' && command.start.command.includes('make fail') ? { type: 'fault', id: 'x', code: 'failed' } : { type: 'ok', id: 'x' });
+  const ask = (more: object = {}) => call<Opened>(handlers, 'repos.openTerminal', { generation: 3, ...node, branch: copy, size, ...more });
+  const built = await ask({ run: 'build' });
+  expect(built).toMatchObject({ ok: true, terminal: { run: 'build', title: 'fix/refund' } });
+  expect(sent[0]).toMatchObject({ start: { command: ['/bin/zsh', '-lic', 'make build'] } });
+  terminals.receive({ type: 'terminalExit', terminal: built.terminal!.id, code: 2 });
+  expect(await call(handlers, 'repos.terminals', { generation: 3 })).toEqual([{ id: built.terminal!.id, copy, title: 'fix/refund', run: 'build', ended: { code: 2 } }]);
+  expect(await ask({ run: 'test' })).toEqual({ ok: false, reason: 'command' });
+  expect(await ask({ branch: other })).toEqual({ ok: false, reason: 'missing' });
+  commands = { ...commands, test: 'make fail' };
+  expect(await ask({ run: 'test' })).toEqual({ ok: false, reason: 'failed' });
+  writeFileSync(join(tree, '.git'), 'gitdir: /tmp/agent-made\n');
+  expect(await ask()).toEqual({ ok: false, reason: 'changed' });
+  await expect(ask({ generation: 2 })).rejects.toThrow('Терминал недоступен.');
+  expect(await call(handlers, 'repos.terminals', { generation: 3 })).toHaveLength(1);
 });

@@ -48,6 +48,7 @@ export * from './mail.js';
 export * from './repositories.js';
 export * from './local-folders.js';
 export * from './local-branches.js';
+export * from './local-history.js';
 
 export * from './trust.js';
 
