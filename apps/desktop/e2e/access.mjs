@@ -38,7 +38,7 @@ test('the settings matrix applies tool, project, source and watch restrictions a
     assert.equal(tools.length, 240);
     assert.equal(tools.find(row => row.name === 'browser_read' && row.role === 'chat').effective, 'allow');
     assert.equal(tools.find(row => row.name === 'browser_submit' && row.role === 'developer').effective, 'deny');
-    assert.equal(tools.find(row => row.name === 'trace_get' && row.role === 'assistant').effective, 'allow');
+    assert.equal(tools.find(row => row.name === 'trace_get' && row.role === 'assistant').effective, 'deny');
     assert.equal(tools.find(row => row.name === 'browser_read' && row.role === 'analyst').effective, 'allow');
     assert.equal(tools.find(row => row.name === 'memory_search' && row.role === 'chat').effective, 'allow');
     assert.equal(tools.find(row => row.name === 'memory_save' && row.role === 'chat').effective, 'ask');

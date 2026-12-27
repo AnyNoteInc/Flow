@@ -60,7 +60,8 @@ export function companyChat({ home, args, send, record }) {
       '## Готово\n\n| Письмо | Итог |\n| --- | --- |\n| Счёт за ноябрь | удалено |\n| Скидки недели | удалено |\n\n```mermaid\ngraph LR\n  A[Входящие] --> B[Корзина]\n```' :
       'Доступ к Почте отозван, письма на месте.'],
     // S8-06: a server of the person, switched on in this very session. Its tools are named by the alias in the catalog.
-    [/^Найди PAY-241/, async ({ tool, names }) => {
+    // A refusal comes in front of the next message.
+    [/(?:^|\n)Найди PAY-241/, async ({ tool, names }) => {
       const name = part => names().then(all => all.find(item => item.startsWith('ext_') && item.endsWith('__' + part)));
       const { untrustedText } = await tool(await name('search'), { query: 'PAY-241' });
       const comment = await name('add_comment');

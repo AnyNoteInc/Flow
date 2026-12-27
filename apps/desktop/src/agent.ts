@@ -119,6 +119,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   // S8-07: what became of the cards since the agent's last answer, by session. Nothing of it outlives the application:
   // neither do the cards. `told`: the chat shows it already.
   const notes = new Map<string, (Decision & { told?: boolean })[]>();
+  let notesOwner: string | undefined;
   /** Which turn of the chat runs: a late answer of a stopped one ends nothing. */
   let turnSerial = 0;
   // The host request of the current chat turn: only its thread belongs to the open session.
@@ -166,6 +167,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     // SQLite has closed. Never rebuild the profile or reset chat on exit.
     if (closing) return;
     const changed = currentOwner !== owner || managed !== plan;
+    // Decisions wait out a broken connection, never a sign-out or another account.
+    if (value.online && owner !== notesOwner) { notes.clear(); notesOwner = owner; }
     if (!value.available) hostSession = undefined;
     currentOwner = owner;
     managed = plan;
@@ -181,7 +184,6 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       tools?.clear();
       tools?.resetChats();
       programs?.reset();
-      notes.clear();
       accepted.clear();
       chat.generation = ++generation;
       playback?.disconnected();

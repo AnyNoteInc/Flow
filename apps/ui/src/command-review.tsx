@@ -11,6 +11,9 @@ export function CommandReview({ item, onResult }: { item: CommandCard; onResult:
   const [failure, setFailure] = useState(false)
   const { id, version, digest, command: { workflowId, action, changes, conversation } } = item
   const title = action.kind === 'draft' ? 'Правка черновика' : action.kind === 'route' ? 'Запуск по правилу' : operations[action.operation]
+  const priority = action.kind === 'route' ? action.rule.priority : action.kind === 'execution' ? action.priority : 0
+  // The run that is stopped or repeated; one that is only going to start has nothing to open yet.
+  const named = action.kind !== 'execution' || item.status === 'approved' ? undefined : action.operation === 'stop' ? action.runId : action.priorId
   async function decide(decision: 'approve' | 'reject' | 'retry') {
     if (!window.flow || busy) return
     setFailure(false)
@@ -34,11 +37,11 @@ export function CommandReview({ item, onResult }: { item: CommandCard; onResult:
       {action.kind === 'draft' && item.command.tool === 'workflow_triggers' && <p>
         Новый способ запуска · {triggerText(action.graph.trigger)}
       </p>}
-      <ul>{changes.map((line, i) => <li key={i}>{line}</li>)}</ul>
+      {changes.length > 1 ? <ul>{changes.map((line, i) => <li key={i}>{line}</li>)}</ul> : changes.map(line => <p key={line}>{line}</p>)}
       {action.kind === 'draft' ? <details><summary>Вся схема</summary>
         <pre className="command-graph">{JSON.stringify(action.graph, null, 2)}</pre></details> : <>
-        <p>{action.event.project} · {action.version ? 'Версия ' + action.version.revision : 'Встроенный процесс'} · Приоритет {action.kind === 'route' ? action.rule.priority : action.priority}</p>
-        <p>Прогон {action.runId.slice(0, 8)}{action.kind === 'execution' && action.priorId && <> · Повтор <a href={workflowLink(workflowId, action.priorId)}>{action.priorId.slice(0, 8)}</a></>}</p>
+        <p>{action.event.project} · {action.version ? 'Версия ' + action.version.revision : 'Встроенный процесс'}{!!priority && ' · Приоритет ' + priority}</p>
+        {named && <a href={workflowLink(workflowId, named)}>Открыть прогон</a>}
         <details><summary>Входные данные</summary><pre className="command-graph">{JSON.stringify(action.event, null, 2)}</pre></details>
       </>}
     </section>
