@@ -27,11 +27,11 @@ import { extensionUsage } from './extensions.ts';
 import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
 import { telegramChatList, telegramLeft, telegramSession, telegramSubmit } from './company-comms.ts';
 import { z } from 'zod';
-import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
+import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
 import { createProcess } from './process-templates.ts';
-import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, workflowTestStep, workflowBlock, graphRevision, graphStep, publishInput, removeDraft, removeResult, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
+import { digest, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, workflowTestStep, workflowBlock, graphRevision, graphStep, publishInput, removeDraft, removeResult, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
 import { deploymentMode, teamApprovalContent, teamEnrollInput, teamOverview, deploymentView } from './team-core.ts';
 import { issueComment, issueCommentDecision, issueCommentRequest } from './issue-comments.ts';
@@ -517,7 +517,6 @@ export const requests = {
   'workflows.test': { args: z.tuple([workflowTestInput]), result: workflowTestResult },
   'workflows.lastTest': { args: z.tuple([workflowTestTarget]), result: workflowTestReport.nullable() },
   'workflows.cancelTest': { args: z.tuple([z.uuid()]), result: done },
-  'workflows.edit': { args: z.tuple([workflowTestTarget]), result: editorResult },
   'workflows.assist': { args: z.tuple([assistantRequest]), result: assistantReply },
   'workflows.requestPublication': { args: z.tuple([publishInput]), result: created },
   'connectors.sample': { args: z.tuple([sourceExample]), result: z.array(z.uuid()).max(100) },
@@ -526,7 +525,6 @@ export const requests = {
   'rules.save': { args: z.tuple([routeRule]), result: routeRule },
   'schedules.list': { args: none, result: z.array(scheduleView) },
   'schedules.preview': { args: z.tuple([scheduleTrigger]), result: scheduleDates },
-  'schedules.save': { args: z.tuple([triggerInput]), result: versionedWorkflow },
   'schedules.control': { args: z.tuple([scheduleControl]), result: done },
   'inbox.watchRequests': { args: z.tuple([watchSession]), result: z.array(watchProposalCard) },
   'inbox.decideWatchRequest': { args: z.tuple([watchSession.extend({ input: watchDecision })]), result: watchProposalCard },

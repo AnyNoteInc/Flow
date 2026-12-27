@@ -17,7 +17,7 @@ afterEach(async () => { await rm(home, { recursive: true, force: true }); });
 
 it('removes abandoned lab profiles but never uses a name alone as proof of ownership', async () => {
   await ephemeralProfile(root, 'lab-test');
-  await ephemeralProfile(root, 'lab-editor');
+  await ephemeralProfile(root, 'replay');
   const foreign = join(root, 'lab-test-ABC123');
   await mkdir(foreign);
   await writeFile(join(foreign, '.flow-ephemeral'), '1'.repeat(64));
@@ -37,7 +37,7 @@ it('checks directory identities when the profile or state ancestor is replaced',
   await rename(join(home, 'state'), join(home, 'other'));
   await symlink(join(home, 'other'), join(home, 'state'), 'junction');
   await expect(cleanLabs(root)).rejects.toThrow();
-  await expect(ephemeralProfile(root, 'lab-editor')).rejects.toThrow();
+  await expect(ephemeralProfile(root, 'replay')).rejects.toThrow();
 });
 
 it('clears the profile on component and startup failures', async () => {

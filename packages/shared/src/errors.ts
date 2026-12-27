@@ -20,8 +20,6 @@ export class Refusal extends Error {
     this.code = code;
   }
 }
-/** Whether a call of `window.flow` failed because somebody changed the same data first. */
-export function isConflict(error: unknown) { return error instanceof Error && error.message.startsWith('CONFLICT'); }
 
 export const ipcErrorSchema = z.strictObject({
   code: z.enum(Object.keys(messages) as IpcErrorCode[]),

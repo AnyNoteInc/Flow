@@ -17,7 +17,8 @@ export interface Runtime {
 }
 export interface SidecarOptions {
   runtime: Runtime;
-  isolated?: 'test' | 'editor';
+  /** A lab for one check: an empty profile, the tools of n8n and no second start. */
+  isolated?: boolean;
   profile: string;
   slots: number;
   vault: EngineVault;
@@ -192,9 +193,8 @@ export function startSidecar(options: SidecarOptions) {
         const initialSlots = slots;
         const env = n8nEnvironment(profile, runtime, slots, port, broker);
         if (options.isolated) {
-          const test = options.isolated === 'test';
-          Object.assign(env, { N8N_MCP_MANAGED_BY_ENV: 'true', N8N_DISABLE_UI: String(test),
-            N8N_MCP_ACCESS_ENABLED: String(test), N8N_MCP_PREFERENCES_ENABLED: 'false', N8N_MCP_BUILDER_ENABLED: String(test) });
+          Object.assign(env, { N8N_MCP_MANAGED_BY_ENV: 'true', N8N_MCP_ACCESS_ENABLED: 'true',
+            N8N_MCP_PREFERENCES_ENABLED: 'false', N8N_MCP_BUILDER_ENABLED: 'true' });
         }
         const processHandle = spawn(runtime.node, ['-e', runtime.launcher], {
           cwd: dirname(runtime.node), windowsHide: true, env,

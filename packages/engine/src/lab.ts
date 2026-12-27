@@ -19,10 +19,10 @@ function latch<T>() {
   return { promise, resolve, reject };
 }
 export async function withLab<T>(runtime: Runtime, root: string, signal: AbortSignal, action: (api: N8nApi) => Promise<T>,
-  perform?: PerformStep, purpose: 'test' | 'editor' = 'test') {
+  perform?: PerformStep) {
   signal.throwIfAborted();
   if (!runtime.extensions) throw new Error('Unsafe lab');
-  const temporary = await ephemeralProfile(root, purpose === 'test' ? 'lab-test' : 'lab-editor');
+  const temporary = await ephemeralProfile(root, 'lab-test');
   const profile = temporary.path;
   let instance: Sidecar | undefined;
   let bridge: Awaited<ReturnType<typeof openBridge>> | undefined;
@@ -36,7 +36,7 @@ export async function withLab<T>(runtime: Runtime, root: string, signal: AbortSi
     // and no production queue. It cannot start again after an error.
     let running = false;
     instance = startSidecar({
-      runtime, profile, slots: 1, isolated: purpose, bridge: bridge?.credentials,
+      runtime, profile, slots: 1, isolated: true, bridge: bridge?.credentials,
       vault: { get: async () => undefined, put: async () => {} },
       onReady: async api => { running = true; ready.resolve(api); },
       onStatus(status) {

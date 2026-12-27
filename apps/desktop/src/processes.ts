@@ -1,10 +1,9 @@
 import type { ToolCatalog } from '@flow/mcp';
 import { localDispatch } from '@flow/integrations';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
-import { withTrigger, commChannel, companyArea, deploymentView, pollableConnection, sourceKind, type ChannelConnection, type ServiceConnection, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
+import { commChannel, companyArea, deploymentView, pollableConnection, sourceKind, type ChannelConnection, type ServiceConnection, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
 import { sessionRuns } from './session-runs';
 import { watchService, type WatchAccount } from './watch-service';
-import { workflowEditor } from './editor';
 import { firstDate, nextDates, scheduleRunner } from './schedules';
 import { communicationRuns } from './comm-workflow';
 import { messageRouting, messageGrant, type MessageAreas } from './message-routing';
@@ -339,7 +338,6 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }
     },
   });
-  const editor = catalog && workflowEditor(home, runtime, catalog, redactor);
   const tests = catalog && workflowTests({ home, redactor, catalog, history: db.graphs, runtime, presets, bindings, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT,
     progress: step => publish('workflows.testStep', step),
     ...(live && { company: { connection: (name: string) => db.companyConnections.get(name)?.connection, area } }) });
@@ -582,12 +580,6 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     'schedules.list': () => schedules?.list() ?? [],
     'schedules.preview': trigger => nextDates(trigger).map(date => date.toISOString()),
-    'schedules.save': ({ id, version, trigger }) => {
-      const draft = drafts().get(id).draft;
-      if (!draft || !sameRevision(draft, version)) throw new Refusal('CONFLICT');
-      checkTrigger(trigger);
-      return saved(drafts().save({ graph: withTrigger(draft.graph,trigger), expected: version }));
-    },
     'schedules.control': input => {
       if (!schedules || shuttingDown) throw new Error('Unavailable');
       schedules.control(input);
@@ -624,7 +616,6 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       routing?.flush();
       return result;
     },
-    'workflows.edit': target => editor && !shuttingDown ? editor.open(target) : { status: 'unavailable' },
     'workflows.assist': input => {
       const record = drafts().get(input.id);
       if (!sameRevision(input.version, record.draft) || record.conflict || record.applied?.status === 'archived')
@@ -886,7 +877,6 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     screenClosed() {
       viewed.clear();
-      void editor?.close();
       const run = playback.heldBy();
       if (run && !shuttingDown && db.runs.get(run).status === 'running') queue.cancel(run);
     },
@@ -951,7 +941,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }
       const stopping = sources?.close();
       sentry = undefined;
-      try { await Promise.allSettled([cleanup.close(), queue.close(), stopping, watches?.close(), tests?.close(), deploy?.close(), inspect?.close(), editor?.close()]); }
+      try { await Promise.allSettled([cleanup.close(), queue.close(), stopping, watches?.close(), tests?.close(), deploy?.close(), inspect?.close()]); }
       finally {
         power.close();
         await Promise.all([checks.close(), bridge?.close()]);

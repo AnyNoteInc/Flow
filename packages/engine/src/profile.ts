@@ -4,6 +4,7 @@ import { lstat, mkdtemp, open, readdir, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
 const stamp = '.flow-ephemeral';
+// Earlier versions could leave «lab-editor» profiles behind after a crash.
 const name = /^(?:lab-(?:test|editor)|replay)-[a-zA-Z0-9]{6}$/;
 
 async function identity(path: string) {
@@ -42,7 +43,7 @@ async function remove(path: string, value: string) {
   await rm(path, { recursive: true, force: true, maxRetries: 4 });
 }
 
-export async function ephemeralProfile(root: string, kind: 'lab-test' | 'lab-editor' | 'replay') {
+export async function ephemeralProfile(root: string, kind: 'lab-test' | 'replay') {
   const parent = await lineage(root);
   const path = await mkdtemp(join(root, kind + '-'));
   const value = await fingerprint(path, parent);
