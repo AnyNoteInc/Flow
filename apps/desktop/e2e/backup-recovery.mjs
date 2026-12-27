@@ -3,6 +3,7 @@ import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { testProfiles } from './support/stage-three.mjs';
+import { proposeNote } from './support/memory.mjs';
 import { until } from './support/workflow.mjs';
 import { chosen } from './support/select.mjs';
 
@@ -32,16 +33,14 @@ testProfiles('recovery only after a verified close, then state reset retains Mar
   }
   try {
     let user = await open();
-    const checked = await page.evaluate(async who => {
-      const { settings, memory, inbox } = window.flow;
+    const saved = await page.evaluate(async who => {
+      const { settings, memory } = window.flow;
       await settings.set('general', { theme: 'dark' });
-      const origin = { kind: 'manual', scope: { kind: 'user' } };
-      await memory.suggest({ ...who, origin, text: 'Сначала показывать ответственного.' });
-      const [{ id, digest, version }] = await inbox.memory(who);
-      await inbox.decideMemory({ ...who, input: { id, version, digest, decision: 'approve' } });
-      await memory.suggest({ ...who, origin, text: 'Это ещё не подтверждено.' });
-      return memory.list(who);
+      return memory.add({ ...who, target: { kind: 'user' }, text: 'Сначала показывать ответственного.' });
     }, user);
+    assert.equal(saved.ok, true);
+    await proposeNote(page, home, 'Это ещё не подтверждено.');
+    const checked = await page.evaluate(who => window.flow.memory.list(who), user);
     assert.equal(checked.items.length, 1);
     assert.equal(checked.pending, 1);
     const original = await readFile(file);
@@ -87,8 +86,10 @@ testProfiles('recovery only after a verified close, then state reset retains Mar
     assert.equal(after.items[0].entry.id, checked.items[0].entry.id);
     assert.equal(after.items[0].lastUsed, null);
     assert.equal(after.items[0].lastRun, null);
-    await page.evaluate(() => { location.hash = '#/memory?tab=processes'; });
-    await page.getByText('Нет данных об использовании', { exact: true }).waitFor();
+    await page.evaluate(() => { location.hash = '#/memory'; });
+    const note = page.getByRole('article', { name: 'Предпочтения' });
+    await note.getByText('Сначала показывать ответственного.').waitFor();
+    assert.equal(await note.getByText(/Пригодилась/).count(), 0);
   } finally {
     await desktop?.close();
     await rm(home, { recursive: true, force: true });

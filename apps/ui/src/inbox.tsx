@@ -6,7 +6,7 @@ import { ComputerApproval, useComputerCards } from './computer-cards'
 import { PushApproval, usePushCards } from './push-review'
 import './repos.css'
 import { MailReview, useMailCards } from './mail-review'
-import { MemoryReview, useMemoryCards } from './memory-review'
+import { MemoryBatchReview, MemoryReview, useMemoryCards } from './memory-review'
 import { useWatches, type WatchData } from './watch-data'
 import { FollowIssue, ObservationCard, ObservationProposal } from './watch-inbox'
 import { CommandReview } from './command-review'
@@ -78,7 +78,7 @@ export function useInbox() {
   const all = [...[...new Map(combined.map(item => [item.id, item])).values()], ...team]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   return {
-    watches, drafts, memoryDrafts: notes.drafts, memoryError: notes.error, failed, reload: () => { setFailed(false); setLoading(true); retry(value => value + 1) }, runs: runsFor === watches.generation ? runs : [], loading, pending: all.filter(undecided),
+    watches, drafts, memoryError: notes.error, failed, reload: () => { setFailed(false); setLoading(true); retry(value => value + 1) }, runs: runsFor === watches.generation ? runs : [], loading, pending: all.filter(undecided),
     history: all.filter(item => !undecided(item)),
   }
 }
@@ -312,7 +312,7 @@ export function Inbox({ tab, data, replay, itemId }: {
         <a href="#/inbox" aria-current={tab === 'pending' ? 'page' : undefined}>Нужно ваше решение
           {data.pending.length > 0 && <Badge>{data.pending.length}</Badge>}
         </a>
-        {(tab === 'drafts' || !!data.drafts.items?.length || data.memoryDrafts.length > 0) &&
+        {(tab === 'drafts' || !!data.drafts.items?.length) &&
           <a href="#/inbox/drafts" aria-current={tab === 'drafts' ? 'page' : undefined}>Черновики</a>}
         <a href="#/inbox/history" aria-current={tab === 'history' ? 'page' : undefined}>История</a>
       </nav>
@@ -321,12 +321,14 @@ export function Inbox({ tab, data, replay, itemId }: {
       {data.memoryError && <p className="inbox-notice" role="status">Предложения памяти недоступны для этого профиля.</p>}
       {data.failed ? <p className="inbox-notice" role="alert">Не удалось загрузить «Входящие». <Button variant="text" onClick={data.reload}>Повторить</Button></p> :
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
-          tab === 'drafts' ? <Drafts {...data.drafts} memory={data.memoryDrafts} /> :
+          tab === 'drafts' ? <Drafts {...data.drafts} /> :
             cards.length > 0 ? cards.map(item => 'toolRequest' in item ?
             <ToolApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'browserRequest' in item ?
             <BrowserApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'computerRequest' in item ?
             <ComputerApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'push' in item ?
             <PushApproval key={item.id + '-' + item.version} card={item} generation={data.watches.generation!} onResult={setMessage} /> :
+            'items' in item ?
+            <MemoryBatchReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
             'mail' in item ?
             <MailReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
             'fileRevision' in item ?

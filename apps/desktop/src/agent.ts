@@ -48,6 +48,8 @@ interface Options {
   endpoint?: McpEndpoint;
   tools?: ToolAuthority;
   conversations?: ChatServices;
+  /** S8-12: the working copy of a branch, for the person's terminal in it. */
+  branchPlace?: Parameters<typeof createTerminals>[0]['branch'];
   /** S8-08: what the agent may do in programs, and the person's switch for it. */
   programs?: Pick<ComputerAccess, 'begin' | 'reset' | 'forget'>;
   application?: () => boolean;
@@ -62,7 +64,7 @@ interface Options {
   publish: <E extends EventChannel>(channel: E, data: FlowEvents[E]) => void;
 }
 
-export function startAgent({ home, vault, logs, redactor, publish: deliver, config, readMemory, endpoint, tools, conversations, programs, application, watchSession, noteMessage, audit, removed }: Options) {
+export function startAgent({ home, vault, logs, redactor, publish: deliver, config, readMemory, endpoint, tools, conversations, branchPlace, programs, application, watchSession, noteMessage, audit, removed }: Options) {
   // A session that leaves the chat takes its terminals along (S7-06).
   const publish: Options['publish'] = (channel, data) => {
     deliver(channel, data);
@@ -74,9 +76,11 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   const mode = QA_REPLAY ? 'replay' : !app.isPackaged && (requested === 'replay' || requested === 'smoke') ? requested : 'live';
   const smoke = mode === 'smoke';
   let currentOwner: string | undefined;
+  let managed = false;
+  // Codex's own memory: only with a personal plan (S0-10). The notes of «Поток» need just an owner.
   function canUseMemory(claim = false) {
     if (mode === 'replay') return true;
-    if (smoke || !currentOwner) return false;
+    if (smoke || !currentOwner || managed) return false;
     try { return memoryOwnership(home, currentOwner, claim); } catch { return false; }
   }
   function effectiveMemory() {
@@ -100,8 +104,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   let hostSession: string | undefined;
   let generation = 0;
   const chat: ChatState = { threadId: 'main', generation, busy: false, messages: [], memoryEnabled: false, memoryAvailable: false };
-  const memory = manageMemory({ home, smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
-    fixtureOwner: mode === 'replay' ? () => currentOwner ?? '' : undefined,
+  const memory = manageMemory({ smoke, chat, read: effectiveMemory, rebuild, invoke, generation: () => generation,
     thread: () => routes.thread(), remember: () => routes.remember(),
     renewed: () => { leaving = undefined; showed = false; tools?.resetChats(); routes.renew(); chat.generation = ++generation; },
     publish: () => publish('chat.changed', chat), online: () => !changingAuth && account.available && canUseMemory(), busy: () => changingAuth });
@@ -133,7 +136,9 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   memory.resetChat();
   const pending = new Map<string, Pending>();
   const terminals = late.terminals = createTerminals({ invoke: (command, timeoutMs) => invoke(command, timeoutMs), copies: identity => routes.copies(identity),
-    chat: () => chat, publish, profile: () => mode === 'replay' ? testTerminalProfile(home) : terminalProfile() });
+    chat: () => chat, publish, user: generation => owner(generation), branch: branchPlace ?? (async () => undefined),
+    // A rehearsal is a test too: it never starts the login shell of whoever runs it.
+    profile: run => mode === 'replay' || rehearsalCodex ? testTerminalProfile(home, run) : terminalProfile(undefined, undefined, run) });
   const accepted = new Map<string, WorkflowTestTarget>();
   function acceptedDraft(thread: string, target: WorkflowTestTarget) {
     if (closing || !hostSession || smoke) return;
@@ -153,13 +158,16 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   let restarts = 0;
   let scheduled: NodeJS.Timeout | undefined;
 
-  function updateAccount(value: AuthStatus, reset = false, owner?: string) {
+  function updateAccount(value: AuthStatus, reset = false, owner?: string, plan = false) {
     // Completing a shutdown request or reaping a child may happen after
     // SQLite has closed. Never rebuild the profile or reset chat on exit.
     if (closing) return;
-    const changed = currentOwner !== owner;
+    const changed = currentOwner !== owner || managed !== plan;
     if (!value.available) hostSession = undefined;
     currentOwner = owner;
+    managed = plan;
+    // Without a connection nobody knows who is signed in: the shells ended with it and stay to be read.
+    if (value.online) terminals.signedIn(value.available ? owner : undefined);
     if (changed) {
       try { rebuild(); } catch {
         currentOwner = undefined;
@@ -167,7 +175,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       }
     }
     value = { ...value, memoryAccess: !value.available ? 'unavailable' : canUseMemory() ?
-      'ready' : currentOwner && !smoke ? 'differentAccount' : 'unavailable' };
+      'ready' : !currentOwner || smoke ? 'unavailable' : managed ? 'managed' : 'differentAccount' };
     if (changed || reset || (account.available && (!value.available || value.method !== account.method))) {
       tools?.clear();
       tools?.resetChats();
@@ -306,7 +314,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     }
     if (message.type === 'account') {
       hostSession = message.session;
-      updateAccount({ ...offline, online: true, method: message.method, available: !!message.method, pending: message.pending, loginError: message.loginError }, message.reset, message.owner);
+      updateAccount({ ...offline, online: true, method: message.method, available: !!message.method, pending: message.pending, loginError: message.loginError }, message.reset, message.owner, message.managed);
     }
     if (message.type === 'restarted') {
       logs.log('warn', 'server.restarted', 'Сервер Codex перезапущен', { source: 'codex-host' });
@@ -863,17 +871,6 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       return;
     return currentOwner;
   }
-  async function personalNotes(expected: number) {
-    const user = owner(expected);
-    const session = hostSession;
-    if (!user || !session || memory.changing()) throw new Error('Нет доступа к памяти чата.');
-    // Only a recorded session can list what Codex remembered; the app-server has no such request.
-    if (mode !== 'replay') return [];
-    const result = await invoke({ method: 'personalNotes', session }, 5000);
-    if (result.type !== 'personalNotes' || user !== owner(expected) || hostSession !== session || memory.changing())
-      throw new Error('Сеанс изменился.');
-    return result.lines.filter(line => !redactor.containsSecret(line));
-  }
   async function checkWatch(user: string, input: WatchCheck, signal: AbortSignal) {
     const session = hostSession;
     if (owner() !== user || !session || changingAuth || redactor.containsSecret(JSON.stringify(input))) throw new Error('Watch disabled');
@@ -962,5 +959,5 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   };
   // Text removed before the last exit goes now, without waiting for a sign-in.
   routes.sweep();
-  return { handlers, owner, decided, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, decided, leaveBranch: terminals.leave, accessChanged, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

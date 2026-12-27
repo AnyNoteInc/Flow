@@ -75,15 +75,15 @@ it('checks the perimeter again before dispatch, on exit and before showing team 
   const running = pool.run(id, 2, allowed, async () => { started.resolve(); await hold.promise; });
   await started.promise;
   const next = pool.run(id, 2, allowed, blocked);
-  expect(memories.library.list().items.some(note => note.entry.scope.kind === 'team')).toBe(true);
+  expect(memories.library.list().some(note => note.entry.scope.kind === 'team')).toBe(true);
   const team = join(home, localLocation(config), '.flow/memory.md');
   const original = readFileSync(team, 'utf8');
   writeFileSync(team, original.replace('Перед возвратом', 'Подмена'));
-  expect(memories.library.list().items).toEqual([]);
+  expect(memories.library.list()).toEqual([]);
   expect(readFileSync(team, 'utf8')).toContain('Подмена');
   writeFileSync(team, original);
   save({ perimeter: true });
-  expect(memories.library.list().items).toEqual([]);
+  expect(memories.library.list()).toEqual([]);
   hold.resolve();
   const result = await Promise.allSettled([running, next]);
   expect(result.map(item => item.status)).toEqual(['rejected', 'rejected']);

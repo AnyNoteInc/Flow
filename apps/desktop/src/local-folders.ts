@@ -1,13 +1,14 @@
-import { mkdir, realpath } from 'node:fs/promises';
+import { lstat, mkdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, parse, sep } from 'node:path';
 import type { BrowserWindow, Dialog } from 'electron';
 import type { Storage } from '@flow/db';
-import { folderIdentity, localRepository, walkFolder, type FolderWalk } from '@flow/engine';
+import { folderIdentity, localRepository, personRepository, viewReason, ViewRefused, walkFolder, type FolderWalk, type FoundRepository, type OpenRepository } from '@flow/engine';
 import {
   localFolderAdded, localFolders, localRepository as localRepositorySchema,
-  type FolderRefusal, type LocalFolder, type LocalFolderAdded, type LocalFolders, type LocalRepository,
+  type FolderRefusal, type LocalFolder, type LocalFolderAdded, type LocalFolders, type LocalRepository, type ViewAnswer,
 } from '@flow/shared';
+import { inspections, type Inspection, type Look } from './inspections';
 
 // S7-10: the person's folders of repositories. The core opens the system window, keeps the real path it gives and
 // walks that folder only while it is still that folder. The interface gets names and opaque ids; nothing of these
@@ -24,6 +25,7 @@ interface Options {
   user?: string;
 }
 type Session = { generation: number };
+export type NodeRef = Session & { folder: string; node: string };
 
 const inside = (path: string, root: string) => path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 /** The disk, the system and the folders that hold everyone's homes or disks: not a folder of repositories. */
@@ -46,7 +48,8 @@ export function refusedFolder(path: string, flow: string, user?: string): Folder
 /** Folders the person may add, but not walked: other apps' data in the home folder's Library. */
 const notWalked = (user: string) => [join(user, 'Library')];
 const walkLimit = 12_000;
-const inspections = 2, waiting = 16;
+/** How long a repository that passed its checks is read again without them: one screen asks for many views of it. */
+const openedFor = 30_000, openedMost = 8;
 
 export function localFolderHandlers(options: Options) {
   const { db } = options;
@@ -55,17 +58,11 @@ export function localFolderHandlers(options: Options) {
   let flow: string | undefined, person: string | undefined;
   const flowHome = async () => flow ??= await realpath(options.home);
   const personal = async () => person ??= await realpath(user).catch(() => user);
-  // Few git inspections at a time; a renderer that asks without end is refused.
-  let active = 0;
-  const queue: (() => void)[] = [];
-  async function inspection<T>(work: () => Promise<T>) {
-    if (active >= inspections) {
-      if (queue.length >= waiting) throw new Error('Repositories busy');
-      await new Promise<void>(done => queue.push(done));
-    }
-    active++;
-    try { return await work(); } finally { active--; queue.shift()?.(); }
-  }
+  const inspection = inspections(2);
+  /** Work that may take minutes in a large repository: counting it, or a bundle of it. The screen does not wait behind it. */
+  const long = inspections(2);
+  let asked = 0;
+  const asks = (view: string, input: NodeRef): Look => ({ view, of: JSON.stringify(input), order: ++asked });
   const shown = (path: string) => inside(path, user) && path !== user ? '~' + path.slice(user.length) : path;
   function session({ generation }: Session) {
     if (!options.owner(generation)) throw new Error('Repositories unavailable');
@@ -134,7 +131,7 @@ export function localFolderHandlers(options: Options) {
     return localFolderAdded.parse({ ...await list(), added: result.id });
   }
   /** S7-11: the repository a node of a tree names, while its folder is still the one the person picked. */
-  async function locate(input: Session & { folder: string; node: string }) {
+  async function locate(input: NodeRef) {
     session(input);
     const { row, walk } = await current(input.folder);
     const place = walk?.places.get(input.node);
@@ -143,18 +140,50 @@ export function localFolderHandlers(options: Options) {
     const path = place ? join(row.path, place) : row.path;
     return { folder: row.id, root: row.path, place, name: node.name, shown: shown(path), flow: await flowHome(), user: await personal() };
   }
-  async function repository(input: Session & { folder: string; node: string }): Promise<LocalRepository> {
-    session(input);
-    const { row, walk } = await current(input.folder);
-    const place = walk?.places.get(input.node);
-    const node = walk?.nodes.find(item => item.id === input.node);
-    if (!walk || place === undefined || node?.kind !== 'repository')
-      return localRepositorySchema.parse({ state: 'unavailable', name: node?.name ?? (basename(row.path) || '/'), reason: 'missing' });
-    const flow = await flowHome();
+  type Located = NonNullable<Awaited<ReturnType<typeof locate>>>;
+  // S8-12: repositories opened a moment ago, in memory only. Their settings are looked at each time: a filter named since
+  // would not be among those overruled.
+  const opened = new Map<string, { until: number; stamp: string; repository: OpenRepository }>();
+  const openedKey = (folder: string, place: string) => folder + '\0' + place;
+  const forget = (folder: string) => { for (const key of opened.keys()) if (key.startsWith(openedKey(folder, ''))) opened.delete(key); };
+  const stampOf = async ({ common, dir }: OpenRepository) => JSON.stringify(await Promise.all([join(common, 'config'), join(dir, 'config.worktree'), dir]
+    .map(async (path, at) => { const info = await lstat(path).catch(() => undefined); return info && (at < 2 ? [info.ino, info.ctimeMs] : info.ino); })));
+  async function openRepository({ folder, root, place, flow, user }: Located, fresh = false): Promise<FoundRepository> {
+    const key = openedKey(folder, place), kept = opened.get(key);
+    if (!fresh && kept && kept.until > Date.now() && kept.stamp === await stampOf(kept.repository)) return kept.repository;
+    opened.delete(key);
     const quiet = join(flow, 'workspace', 'git-home');
     await mkdir(quiet, { recursive: true, mode: 0o700 });
-    const path = place ? join(row.path, place) : row.path;
-    return localRepositorySchema.parse(await inspection(() => localRepository(row.path, place, quiet, shown(path), flow)));
+    const found = await personRepository(root, place, quiet, flow);
+    if (!found.ok) return found;
+    const repository = { ...found, closed: [flow, join(user, '.codex')] };
+    if (opened.size >= openedMost) opened.delete(opened.keys().next().value!);
+    opened.set(key, { until: Date.now() + openedFor, stamp: await stampOf(repository), repository });
+    return repository;
+  }
+  /** One view of a repository. The person reads why there is none: a thrown reason would not reach the window. */
+  async function look<T>(input: NodeRef, view: string, read: (repository: OpenRepository) => Promise<T>, lane: Inspection = inspection): Promise<ViewAnswer<T>> {
+    session(input);
+    const ask = asks(view, input);
+    try {
+      const at = await locate(input).catch(() => undefined);
+      if (!at) return { ok: false, reason: 'missing' };
+      return { ok: true, value: await lane(async () => {
+        const found = await openRepository(at);
+        if (!found.ok) throw new ViewRefused(found.reason);
+        return read(found);
+      }, ask) };
+    } catch (error) { return { ok: false, reason: viewReason(error) }; }
+  }
+  async function repository(input: NodeRef): Promise<LocalRepository> {
+    const ask = asks('local', input);
+    const at = await locate(input);
+    if (!at) {
+      const { row, walk } = await current(input.folder);
+      return localRepositorySchema.parse({ state: 'unavailable', name: walk?.nodes.find(item => item.id === input.node)?.name ?? (basename(row.path) || '/'), reason: 'missing' });
+    }
+    // The person opens the repository or asks for news of it: its checks run again.
+    return localRepositorySchema.parse(await inspection(async () => localRepository(await openRepository(at, true), at.shown), ask));
   }
 
   return {
@@ -163,6 +192,7 @@ export function localFolderHandlers(options: Options) {
       'repos.addFolder': add,
       'repos.scanFolder': async (input: Session & { folder: string }) => {
         session(input);
+        forget(input.folder);
         await view(input.folder, true);
         return list();
       },
@@ -172,11 +202,12 @@ export function localFolderHandlers(options: Options) {
         if (db.branches.inFolder(input.folder)) return localFolderAdded.parse({ ...await list(), refused: 'branches' });
         db.folders.remove(input.folder);
         walks.delete(input.folder);
+        forget(input.folder);
         return list();
       },
       'repos.local': repository,
     },
-    locate, inspection, session,
+    locate, inspection, long, look, asks, session,
     /** The repository at a place of a folder, from Flow's own record of it: when the folder is still the one picked. */
     async at(folder: string, place: string) {
       const { row, walk } = await current(folder).catch(() => ({ row: undefined, walk: undefined }));

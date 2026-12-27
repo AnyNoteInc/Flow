@@ -40,12 +40,14 @@ export type { LogIndex, IndexedLog, LogOffset } from './log-search.js';
 export * from './activity.js';
 
 export * from './memory.js';
+export * from './memory-search.js';
 
 export * from './mail.js';
 
 export * from './repositories.js';
 export * from './local-folders.js';
 export * from './local-branches.js';
+export * from './local-history.js';
 
 export * from './trust.js';
 

@@ -3,6 +3,7 @@ import { appendFile, copyFile, mkdtemp, readFile, readdir, realpath, rm } from '
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { regressionProfiles, verifyRun } from './support/stage-four.mjs';
+import { proposeNote } from './support/memory.mjs';
 import { until } from './support/workflow.mjs';
 
 regressionProfiles('exports only a stable root snapshot from the active training account', { timeout: 45_000 }, async launch => {
@@ -13,9 +14,8 @@ regressionProfiles('exports only a stable root snapshot from the active training
     const page = await desktop.firstWindow();
     page.setDefaultTimeout(12_000);
     const file = join(home, 'flow.export.toml');
-    const generation = await until(page, async () => (await window.flow.chat.state('main')).generation);
-    await page.evaluate(generation => window.flow.memory.suggest({ generation, origin: { kind: 'manual', scope: { kind: 'user' } },
-      text: 'Текст кандидата не переносится.' }), generation);
+    await until(page, async () => (await window.flow.chat.state('main')).generation);
+    assert.equal(await proposeNote(page, home, 'Текст кандидата не переносится.'), 'pending');
     await page.getByRole('link', { name: 'Настройки', exact: true }).click();
     await page.getByRole('button', { name: 'Данные и журналы' }).click();
     await page.getByRole('button', { name: 'Экспорт всех настроек' }).click();

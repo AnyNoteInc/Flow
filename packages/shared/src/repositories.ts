@@ -11,6 +11,16 @@ export const repositoryRemote = z.string().max(256)
   .refine(value => !value.includes('..') && safe(value));
 export const repositoryBranch = z.string().max(80).regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*)*$/)
   .refine(value => !value.includes('..') && !value.endsWith('.') && !value.split('/').some(part => part.endsWith('.lock')) && safe(value));
+/**
+ * S8-12: a branch of the person's own repository or Flow's copy of one: any name Git takes (`git check-ref-format`), so
+ * that `feature/#12-fix` or «правка» does not vanish. Left out: characters that do not show, what looks like a token,
+ * and `$` or a backtick, which a shell prompt that prints the branch could run.
+ */
+export const localBranchName = z.string().min(1).max(200).refine(value =>
+  !/[\p{C}\p{Z}~^:?*[\\`$]/u.test(value) && !value.includes('..') && !value.includes('@{') && value !== '@' && value !== 'HEAD' &&
+  !value.startsWith('-') && !value.endsWith('.') && !credentialLiteral(value) &&
+  // A part is a file name in Git's folder, with `.lock` added for a while.
+  value.split('/').every(part => part !== '' && !part.startsWith('.') && !part.endsWith('.lock') && new TextEncoder().encode(part).length <= 240));
 // Descriptive settings only. The renderer cannot submit a program or a path to execute.
 // No shell, no path: words of letters, digits and . _ - : =, run as a program and its arguments.
 const command = z.string().max(160).regex(/^(?:[A-Za-z0-9][A-Za-z0-9_.-]*(?: [A-Za-z0-9_.:=-]+)*)?$/)

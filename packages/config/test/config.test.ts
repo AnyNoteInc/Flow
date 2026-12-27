@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { requests, summaryGraph } from '@flow/shared';
-import { createConfigService, readIssueWorkflow } from '../src/index.js';
+import { createConfigService, readIssueWorkflow, watchMemory } from '../src/index.js';
 
 let home: string;
 let service: ReturnType<typeof createConfigService>;
@@ -29,7 +29,7 @@ afterEach(async () => {
 
 it('creates an isolated home and preserves edits on a second startup', async () => {
   service = createConfigService(home, changed);
-  for (const path of ['state/electron', 'state/codex', 'logs/sessions', 'workspace/worktrees', 'memory/repos']) {
+  for (const path of ['state/electron', 'state/codex', 'logs/sessions', 'workspace/worktrees', 'memory/repos', 'memory/topics']) {
     expect(existsSync(join(home, path))).toBe(true);
   }
   expect(readFileSync(join(home, '.gitignore'), 'utf8')).toContain('flow.db*');
@@ -41,6 +41,23 @@ it('creates an isolated home and preserves edits on a second startup', async () 
   expect(service.get('AGENTS.md')).toBe('Командные инструкции');
   expect(readFileSync(join(home, '.gitignore'), 'utf8')).toBe('local');
 });
+
+it('reports a note written by hand, whatever program saved it', async () => {
+  service = createConfigService(home, vi.fn());
+  const watcher = watchMemory(home, changed);
+  try {
+    // The watcher needs a moment to begin; writing again until it answers keeps the test independent of that time.
+    await vi.waitFor(() => { if (!changed.mock.calls.length) write('memory/topics/otpusk.md', '- Билеты куплены ' + Date.now() + '.\n'); expect(changed).toHaveBeenCalled(); }, { timeout: 8000, interval: 700 });
+    await new Promise(resolve => setTimeout(resolve, 500));
+    changed.mockClear();
+    write('memory/topics/.otpusk.md.swp', 'x');
+    write('memory/topics/notes.txt', 'x');
+    await new Promise(resolve => setTimeout(resolve, 500));
+    expect(changed).not.toHaveBeenCalled();
+    unlinkSync(join(home, 'memory/topics/otpusk.md'));
+    await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  } finally { await watcher.close(); }
+}, 15_000);
 
 it('extends only the original ignore template on upgrade and never follows a link', async () => {
   const old = 'flow.db*\nbackups/\nlogs/\nstate/\nworkspace/\n';

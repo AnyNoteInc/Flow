@@ -189,7 +189,6 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('runsReset') }),
   /** The models of the signed-in account, for the role presets outside the test profile. */
   z.strictObject({ id, method: z.literal('models') }),
-  z.strictObject({ id, method: z.literal('personalNotes'), session: z.uuid() }),
   z.strictObject({ id, method: z.literal('newThread'), threadId: id }),
   z.strictObject({ id, method: z.literal('cancel'), threadId: id }),
   z.strictObject({ id, method: z.literal('terminalOpen'), terminal, start: terminalStart }),
@@ -206,7 +205,8 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('bindTools'), id, threadId: z.uuid(), session: z.uuid(), verified: z.literal(true).optional() }),
   z.strictObject({ type: z.literal('revokeTools'), session: z.uuid(), threadId: z.uuid().optional() }),
   z.strictObject({ type: z.literal('account'), id: id.optional(), session: z.uuid(), method: method.nullable(), pending: z.boolean(),
-    loginError: z.enum(['credentials', 'failed']).optional(), reset: z.boolean().optional(), owner: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
+    loginError: z.enum(['credentials', 'failed']).optional(), reset: z.boolean().optional(), owner: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    managed: z.literal(true).optional() }),
   z.strictObject({ type: z.literal('loginUrl'), id, url: z.url({ protocol: /^https$/ }) }),
   z.strictObject({ type: z.literal('runsAccount'), id, state: processMemoryAccount }),
   z.strictObject({ type: z.literal('graphAgent'), id, answer: graphAgentAnswer }),
@@ -230,7 +230,6 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('progress'), id, text: z.string().max(256_000).optional(), step: chatStep.nullable().optional() }),
   z.strictObject({ type: z.literal('models'), id, models: codexModels }),
   z.strictObject({ type: z.literal('usage'), id, context: contextUsage }),
-  z.strictObject({ type: z.literal('personalNotes'), id, lines: z.array(memoryText).max(100) }),
   /** The Codex thread behind a chat turn, so that the session can continue it later. */
   z.strictObject({ type: z.literal('thread'), id, thread: id }),
   z.strictObject({ type: z.literal('ok'), id }),

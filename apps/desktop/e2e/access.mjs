@@ -33,11 +33,13 @@ test('the settings matrix applies tool, project, source and watch restrictions a
   try {
     await open();
     const { epoch, tools } = await controls();
-    // 40 internal tools, among them the request for a decision (S8-08) and eleven of the built-in browser (S7-08), for five roles.
-    assert.equal(tools.length, 200);
+    // 43 internal tools, among them eleven of the built-in browser (S7-08) and five of the notes (S8-09), for five roles.
+    assert.equal(tools.length, 215);
     assert.equal(tools.find(row => row.name === 'browser_read' && row.role === 'chat').effective, 'allow');
     assert.equal(tools.find(row => row.name === 'browser_submit' && row.role === 'developer').effective, 'deny');
-    assert.equal(tools.find(row => row.name === 'memory_search' && row.role === 'chat').effective, 'deny');
+    assert.equal(tools.find(row => row.name === 'memory_search' && row.role === 'chat').effective, 'allow');
+    assert.equal(tools.find(row => row.name === 'memory_save' && row.role === 'chat').effective, 'ask');
+    assert.equal(tools.find(row => row.name === 'memory_save' && row.role === 'reviewer').effective, 'deny');
     assert.equal(tools.find(row => row.name === 'memory_propose' && row.role === 'reviewer').effective, 'ask');
     assert.equal(tools.find(row => row.name === 'workflow_create' && row.role === 'developer').effective, 'deny');
     const forbidden = { epoch, kind: 'tool', name: 'workflow_publish', role: 'chat', policy: 'allow' };

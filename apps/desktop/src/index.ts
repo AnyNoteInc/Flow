@@ -13,6 +13,7 @@ import { roleBindings, type RoleBindings } from './role-bindings';
 import { profileService, type ProfileService } from './profiles';
 import { teamPackages, type TeamPackages } from './team-packages';
 import { processMemories } from './process-memory';
+import { codexMemoryFiles } from './codex-files';
 import { localProject, toolRules } from './access';
 import { preferences, systemPreferences } from './preferences';
 import { menuBar } from './menu-bar';
@@ -22,7 +23,7 @@ import { lstat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, protocol, safeStorage, session, shell, Tray } from 'electron';
-import { createConfigService, smokeHome } from '@flow/config';
+import { createConfigService, smokeHome, watchMemory } from '@flow/config';
 import { supportArchive } from './support';
 import { localNetwork } from '@flow/integrations';
 import { createScreenLock } from '@flow/screen';
@@ -42,6 +43,7 @@ import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { testEncryption, testVault } from './test-vault';
 import { localFolderHandlers } from './local-folders';
 import { localBranchHandlers } from './local-branches';
+import { localHistoryHandlers } from './local-history';
 import { authorizedBrowserStep } from './agent-scope';
 import { authorizeOldDelivery } from './delivery';
 import { clearRetiredConnections } from './retired-connections';
@@ -243,6 +245,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     report.loaded.sort();
     return report;
   }
+  let notes: ReturnType<typeof watchMemory> | undefined;
   const config = createConfigService(home, onlyProcesses => {
     let report;
     try { report = configReport(); } catch {
@@ -298,7 +301,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     await updates?.close();
     await upkeep?.drain();
     await finalize([
-      [() => config.close(), () => processes?.browserSteps?.close(), () => browserAgent?.close(), () => browser.close(), () => pendingBackup, () => processes?.close(), () => engine?.close(), () => agent?.close()],
+      [() => config.close(), () => notes?.close(), () => processes?.browserSteps?.close(), () => browserAgent?.close(), () => browser.close(), () => pendingBackup, () => processes?.close(), () => engine?.close(), () => agent?.close()],
       [() => projects?.close(), async () => { await imports?.drain(); await vault.drain(); }, () => gateway?.close()],
       [() => activity?.close()],
       [() => logs.log('info', 'core.stop', 'Сеанс завершён')],
@@ -503,7 +506,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     // S7-11: Flow's branches of those repositories, in its own clone; a push waits in «Входящие».
     db.branches.recover();
     const branches = localBranchHandlers({ db, home, folders, owner: generation => agent?.owner(generation), local: replay,
-      changed: () => publish('inbox.pushes', null), sensitive: text => redactor.containsSecret(text),
+      changed: () => publish('inbox.pushes', null), leaving: async branch => { await agent?.leaveBranch(branch); }, sensitive: text => redactor.containsSecret(text),
       // The code of the repository no longer goes to Codex: a turn of a session in one of its branches stops now.
       sealed: repository => void Promise.resolve().then(async () => {
         const state = await agent?.handlers['chat.state']!('main');
@@ -536,6 +539,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         },
         branch: id => branches.chat(id),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) },
+      branchPlace: branches.place,
       readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint, programs, application: db.access.application,
       removed: conversation => browserAgent?.forget(conversation),
       audit: action => db.trackProcessMemory(action, 'codex-runs') });
@@ -579,7 +583,10 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       changed: () => publish('tools.changed', null),
       permissionsChanged: () => { tools?.refresh(); publish('mcp.changed', null); publish('settings.accessChanged', null); },
     });
-    const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null));
+    const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null),() => processes?.workflowNames() ?? []);
+    notes = watchMemory(home, () => publish('memory.changed', null));
+    const codexFiles = codexMemoryFiles({ home, replay, redactor, owner: agent.owner, open: path => shell.openPath(path),
+      processes: async () => (await agent!.handlers['memory.processes.status']!()).account });
     // S7-08: the agent's tools of the built-in browser. S7-09: the test build keeps service-account passwords, the seal
     // of browser steps, the n8n credentials and the secrets of connections as safeStorage ciphers in a file of its FLOW_HOME, so that a run goes on
     // after a restart; the OS keychain is not touched.
@@ -716,7 +723,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
     });
     updates.start();
-    const handlers = { ...createHandlers(db, () => tools?.clear()), ...folders.handlers, ...branches.handlers, ...browser.handlers, ...browserAgent.handlers, ...programs.handlers,
+    const handlers = { ...createHandlers(db, () => tools?.clear()), ...folders.handlers, ...branches.handlers, ...localHistoryHandlers(folders), ...browser.handlers, ...browserAgent.handlers, ...programs.handlers,
       ...(!replay && { 'mcp.imports': importedServers(home, agent.owner, redactor.containsSecret) }),
       // S7-12: read only, in the live and the training build. Profiles exist in the training build only:
       // the live build shows the skills loaded in Codex and changes nothing of what Codex gets.
@@ -734,7 +741,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           servers: () => { try { return registry?.scan(user).items.map(item => item.server) ?? []; } catch { return []; } },
           chat: replay ? [] : ['personal'],
         });
-      }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...imports?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+      }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...imports?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...codexFiles, ...processes.handlers };
     // Monotonic timers stop while a laptop sleeps: check hourly and run once
     // per calendar day instead of after 24 hours of uptime.
     let upkeepDay = new Date().toDateString();
@@ -762,6 +769,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       });
     }
 
+    // Who is signed in decides whether a schedule or a waiting run may go on: the core asks itself, a window may be closed at once.
+    void agent.status();
     openWindow();
     app.on('activate', () => {
       if (!mainWindow) openWindow();

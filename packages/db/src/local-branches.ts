@@ -1,13 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  branchPush, branchPushCard, digest, localBranchId, localCommitId, localFolderId, maxLocalBranches, repositoryBranch,
-  type BranchPush, type BranchPushCard,
+  branchPush, branchPushCard, digest, localBranchId, localCommitId, localBranchName, localFolderId, maxLocalBranches, savedCommand,
+  type BranchPush, type BranchPushCard, type RepositoryCommands,
 } from '@flow/shared';
 
-export interface LocalRepositoryRow { id: string; folder: string; place: string; perimeter: boolean }
+export interface LocalRepositoryRow { id: string; folder: string; place: string; perimeter: boolean; commands: RepositoryCommands }
 export interface LocalBranchRow {
-  id: string; repository: string; name: string; base: string; createdAt: number; pushedCommit: string | null; pushedAt: number | null;
+  id: string; repository: string; name: string; base: string;
+  /** The remote that has the base, when the person's repository has no such branch of its own. */
+  remote: string | null; createdAt: number; pushedCommit: string | null; pushedAt: number | null;
 }
 const placeOk = (place: string) => place.length <= 4096 && !place.startsWith('/') && !place.split('/').includes('..');
 const fingerprint = (push: BranchPush) => createHash('sha256').update(JSON.stringify(branchPush.parse(push))).digest('hex');
@@ -19,21 +21,24 @@ const fingerprint = (push: BranchPush) => createHash('sha256').update(JSON.strin
 export function localBranchStore(db: Database.Database, mode: string) {
   const audit = (action: string, target: string, fields: unknown[], actor = 'user') =>
     db.prepare('INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,?,?,?)').run(Date.now(), actor, action, target, JSON.stringify(fields));
-  const repository = (row: { id: string; folder: string; place: string; perimeter: number } | undefined): LocalRepositoryRow | undefined =>
-    row && placeOk(row.place) ? { id: row.id, folder: row.folder, place: row.place, perimeter: row.perimeter !== 0 } : undefined;
+  const saved = (text: unknown) => { const command = savedCommand.safeParse(text); return command.success ? command.data : null; };
+  const repository = (row: { id: string; folder: string; place: string; perimeter: number; setup_command: unknown; build_command: unknown; test_command: unknown } | undefined):
+    LocalRepositoryRow | undefined => row && placeOk(row.place) ? { id: row.id, folder: row.folder, place: row.place, perimeter: row.perimeter !== 0,
+    commands: { setup: saved(row.setup_command), build: saved(row.build_command), test: saved(row.test_command) } } : undefined;
   const branchRow = (row: Record<string, unknown> | undefined): LocalBranchRow | undefined => {
-    if (!row || !localBranchId.safeParse(row.id).success || !repositoryBranch.safeParse(row.name).success || !repositoryBranch.safeParse(row.base).success) return;
+    if (!row || !localBranchId.safeParse(row.id).success || !localBranchName.safeParse(row.name).success || !localBranchName.safeParse(row.base).success) return;
     const pushed = typeof row.pushed_commit === 'string' && localCommitId.safeParse(row.pushed_commit).success ? row.pushed_commit : null;
     return { id: row.id as string, repository: row.repository as string, name: row.name as string, base: row.base as string,
+      remote: localBranchName.safeParse(row.base_remote).success ? row.base_remote as string : null,
       createdAt: row.created_at as number, pushedCommit: pushed, pushedAt: pushed ? row.pushed_at as number : null };
   };
 
   function find(folder: string, place: string) {
-    return repository(db.prepare('SELECT id, folder, place, perimeter FROM local_repositories WHERE folder=? AND place=?')
+    return repository(db.prepare('SELECT * FROM local_repositories WHERE folder=? AND place=?')
       .get(localFolderId.parse(folder), place) as never);
   }
   function get(id: string) {
-    return repository(db.prepare('SELECT id, folder, place, perimeter FROM local_repositories WHERE id=?').get(localBranchId.parse(id)) as never);
+    return repository(db.prepare('SELECT * FROM local_repositories WHERE id=?').get(localBranchId.parse(id)) as never);
   }
   /** The repository's row, made the first time the person works with it: the perimeter is on until they turn it off. */
   function ensure(folder: string, place: string): LocalRepositoryRow {
@@ -44,13 +49,21 @@ export function localBranchStore(db: Database.Database, mode: string) {
       const id = randomUUID();
       db.prepare('INSERT INTO local_repositories(id,folder,place,perimeter,created_at) VALUES(?,?,?,1,?)').run(id, localFolderId.parse(folder), place, Date.now());
       audit('repos.local.repository', id, ['added', folder]);
-      return { id, folder, place, perimeter: true };
+      return { id, folder, place, perimeter: true, commands: { setup: null, build: null, test: null } };
     }).immediate();
   }
   function setPerimeter(id: string, perimeter: boolean) {
     db.transaction(() => {
       if (db.prepare('UPDATE local_repositories SET perimeter=? WHERE id=?').run(perimeter ? 1 : 0, localBranchId.parse(id)).changes)
         audit('repos.local.perimeter', id, [perimeter]);
+    }).immediate();
+  }
+  /** The person's own commands. The audit says which are set, not what they are. */
+  function setCommands(id: string, commands: RepositoryCommands) {
+    const [setup, build, test] = [commands.setup, commands.build, commands.test].map(text => text === null ? null : savedCommand.parse(text));
+    db.transaction(() => {
+      if (db.prepare('UPDATE local_repositories SET setup_command=?, build_command=?, test_command=? WHERE id=?').run(setup, build, test, localBranchId.parse(id)).changes)
+        audit('repos.local.commands', id, [setup !== null, build !== null, test !== null]);
     }).immediate();
   }
   function branches(repositoryId: string): LocalBranchRow[] {
@@ -62,7 +75,7 @@ export function localBranchStore(db: Database.Database, mode: string) {
   }
   /** The repositories of a folder Flow keeps a record of. */
   function repositories(folder: string): LocalRepositoryRow[] {
-    return (db.prepare('SELECT id, folder, place, perimeter FROM local_repositories WHERE folder=? ORDER BY created_at, id').all(localFolderId.parse(folder)) as never[])
+    return (db.prepare('SELECT * FROM local_repositories WHERE folder=? ORDER BY created_at, id').all(localFolderId.parse(folder)) as never[])
       .flatMap(row => { const found = repository(row); return found ? [found] : []; });
   }
   /** Every branch of the folder's repositories: a folder with branches is not removed. */
@@ -70,14 +83,15 @@ export function localBranchStore(db: Database.Database, mode: string) {
     return db.prepare(`SELECT count(*) FROM local_branches b JOIN local_repositories r ON r.id=b.repository WHERE r.folder=?`)
       .pluck().get(localFolderId.parse(folder)) as number;
   }
-  function addBranch(repositoryId: string, name: string, base: string): { id: string } | { refused: 'exists' | 'limit' } {
-    const [branchName, baseName] = [repositoryBranch.parse(name), repositoryBranch.parse(base)];
+  function addBranch(repositoryId: string, name: string, base: string, remote: string | null = null): { id: string } | { refused: 'exists' | 'limit' } {
+    const [branchName, baseName, from] = [localBranchName.parse(name), localBranchName.parse(base), remote === null ? null : localBranchName.parse(remote)];
     return db.transaction(() => {
       if (db.prepare('SELECT 1 FROM local_branches WHERE repository=? AND name=?').get(repositoryId, branchName)) return { refused: 'exists' as const };
       if ((db.prepare('SELECT count(*) FROM local_branches WHERE repository=?').pluck().get(repositoryId) as number) >= maxLocalBranches)
         return { refused: 'limit' as const };
       const id = randomUUID();
-      db.prepare('INSERT INTO local_branches(id,repository,name,base,created_at) VALUES(?,?,?,?,?)').run(id, localBranchId.parse(repositoryId), branchName, baseName, Date.now());
+      db.prepare('INSERT INTO local_branches(id,repository,name,base,base_remote,created_at) VALUES(?,?,?,?,?,?)')
+        .run(id, localBranchId.parse(repositoryId), branchName, baseName, from, Date.now());
       audit('repos.local.branch', id, ['added', repositoryId]);
       return { id };
     }).immediate();
@@ -137,6 +151,13 @@ export function localBranchStore(db: Database.Database, mode: string) {
     const found = digest.safeParse(row?.target);
     return found.success ? found.data : undefined;
   }
+  /** The last commit of the branch Flow sent to this very address; undefined: none it still has the card of. */
+  function sent(branchId: string, target: string) {
+    const found = localCommitId.safeParse(db.prepare(`SELECT json_extract(content,'$.push.commit') FROM runtime.inbox_items WHERE mode=? AND status='pushed'
+      AND json_extract(content,'$.kind')='push' AND json_extract(content,'$.branch')=? AND json_extract(content,'$.target')=? ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+      .pluck().get(mode, localBranchId.parse(branchId), digest.parse(target)));
+    return found.success ? found.data : undefined;
+  }
   /** Spends the card once: false when it was decided already, changed or is not this person's. */
   function decidePush(owner: string, id: string, version: number, token: string, decision: 'approve' | 'reject') {
     return db.transaction(() => {
@@ -165,6 +186,6 @@ export function localBranchStore(db: Database.Database, mode: string) {
     return db.prepare(`UPDATE runtime.inbox_items SET status='failed' WHERE mode=? AND status='approved' AND json_extract(content,'$.kind')='push'`)
       .run(mode).changes;
   }
-  return { find, get, ensure, setPerimeter, repositories, branches, branch, inFolder, addBranch, removeBranch, pending, createPush, pushes, push, pushTarget, decidePush, finishPush, recover };
+  return { find, get, ensure, setPerimeter, setCommands, repositories, branches, branch, inFolder, addBranch, removeBranch, pending, createPush, pushes, push, pushTarget, sent, decidePush, finishPush, recover };
 }
 export type LocalBranchStore = ReturnType<typeof localBranchStore>;

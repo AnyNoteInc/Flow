@@ -1,5 +1,5 @@
 import { codexEffort, codexModel } from './preferences.ts';
-import { repositoryBranch, repositoryCommit, repositoryRef } from './repositories.ts';
+import { localBranchName, repositoryCommit, repositoryRef } from './repositories.ts';
 import { z } from 'zod';
 import { editableWorkflowId, graphRevision, plainInstruction, workflowLinks } from './workflows.ts';
 
@@ -12,7 +12,7 @@ export const chatRoute = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('mcp') }),
   /** S7-11: a session in a branch of the person's own repository, in its working copy. */
   // S7-11: a session in Flow's branch of the person's own repository. The names are for showing; the core checks them.
-  z.strictObject({ kind: z.literal('branch'), branch: z.uuid(), name: repositoryBranch, repository: z.string().min(1).max(255) }),
+  z.strictObject({ kind: z.literal('branch'), branch: z.uuid(), name: localBranchName, repository: z.string().min(1).max(255) }),
 ]);
 export const chatRouteOption = chatRoute.options[3].extend({ name: plainInstruction.max(100) });
 export const sampleQuestion = 'Почему возврат не проходит после удаления заказа?';

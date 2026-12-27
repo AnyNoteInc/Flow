@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { basename, join, relative, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { watch } from 'chokidar';
@@ -144,6 +144,16 @@ export function createConfigService(home: string, onChange: (onlyProcesses: bool
       await watcher.close();
     },
   };
+}
+/** The notes of the person: a file they change by hand shows up at once (S8-09). */
+export function watchMemory(home: string, onChange: () => void) {
+  let timer: NodeJS.Timeout | undefined;
+  const root = join(home, 'memory');
+  const watcher = watch(root, { depth: 1, followSymlinks: false, ignoreInitial: true,
+    ignored: (path, stats) => path !== root && (basename(path).startsWith('.') || (!!stats?.isFile() && !/\.md$/i.test(path))) });
+  // Without the watcher the page still reads the files when it is opened.
+  watcher.on('all', () => { clearTimeout(timer); timer = setTimeout(onChange, 200); }).on('error', () => {});
+  return { async close() { clearTimeout(timer); await watcher.close(); clearTimeout(timer); } };
 }
 export { prepareCodex, prepareCodexRuns, processMemoryFolder, chatMemory, memoryFolder, memoryOwnership, smokeHome } from './codex.js';
 export * from './computer-runtime.js';
