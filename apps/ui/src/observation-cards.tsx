@@ -1,7 +1,7 @@
 import { useContext, useState } from 'react'
 import { Button } from '@flow/design-system'
-import { ruleText, subjectLink, subjectText, usesLogin, type ObservationSubject, type ObservedCard, type ObservedOperation, type WatchDecision, type WatchProposalCard } from '@flow/shared'
-import { observedKinds, paceText, shortDate } from './observation-text'
+import { subjectLink, subjectText, usesLogin, type ObservationSubject, type ObservedCard, type ObservedOperation, type WatchDecision, type WatchProposalCard } from '@flow/shared'
+import { observedKinds, paceText, shortDate, whenText } from './observation-text'
 import { OpenAddress } from './open-address'
 import { workflowLink } from './routes'
 
@@ -69,7 +69,7 @@ export function ObservedProposalCard({ generation, item, operation, onResult }: 
     <header className="decision-source"><span>{title}</span><time dateTime={item.createdAt}>{shortDate(item.createdAt)}</time></header>
     <h2>{input.title}</h2>
     <ObservedAddress kind={input.subject.kind} shown={subjectText(input.subject)} link={subjectLink(input.subject)} />
-    <p>Когда сообщить: {ruleText(input.rule)}{input.repeat && ', каждый раз'}.</p>
+    <p>Когда сообщить: {whenText(input.rule)}{input.repeat && ', каждый раз'}.</p>
     <p>Читать {paceText(input.everyMinutes)}{input.expiresAt ? ', до ' + shortDate(input.expiresAt) : ''}.</p>
     {usesLogin(input.subject) && <p>«Поток» откроет адрес с вашим входом, только для чтения.</p>}
     {input.rule.kind === 'words' && <p>После каждого изменения прочитанный текст получит Codex.</p>}

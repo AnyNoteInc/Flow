@@ -131,5 +131,5 @@ export async function programAt(path: string) {
   ]);
   const bundle = appBundleId.safeParse(id), own = basename(real, '.app');
   const name = computerAppName.safeParse(shown && shown !== '(null)' ? shown.replace(/\.app$/, '') : own);
-  return bundle.success ? { bundle: bundle.data, name: name.data ?? own.slice(0, 100) } : undefined;
+  return bundle.success ? { bundle: bundle.data, name: name.data ?? bundle.data.slice(0, 100) } : undefined;
 }

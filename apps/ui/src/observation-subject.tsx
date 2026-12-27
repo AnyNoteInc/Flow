@@ -149,7 +149,7 @@ export function SubjectField({ generation, value, onChange, disabled, autoFocus,
     {problem && <Notice kind="warning">{problem}</Notice>}
     {reading && <p className="observe-note" role="status">{value?.kind === 'app' ? 'Смотрим, что в окне программы. Это может занять минуту…' : 'Читаем…'}</p>}
     {answer && 'found' in answer && <Found found={answer.found} kind={value?.kind} />}
-    {answer && 'panels' in answer && linked?.kind === 'grafana' && (answer.panels.length ? <Row label="Какой график">
+    {answer && 'panels' in answer && linked?.kind === 'grafana' && (answer.panels.length ? <Row label="Выберите график">
       <SearchSelect aria-label="Какой график" value={undefined} options={answer.panels.map(({ id, title }) => ({ value: String(id), label: title }))}
         onChange={id => void read({ ...linked, panel: Number(id) })} />
     </Row> : <Notice action={<WholePage subject={linked} read={read} />}>На этой доске нет графиков, которые можно прочитать.</Notice>)}
@@ -234,9 +234,10 @@ function RepositoryChoice({ generation, choose }: { generation: number; choose: 
 }
 
 type Input = { name: string; type: 'text' | 'number' | 'boolean' | 'json'; options?: string[]; about?: string; required: boolean }
-/** The fields a tool takes, from its schema; what is not a plain value is written as JSON. */
+/** The fields a tool takes, from its schema; what is not a plain value is written as JSON. A tool that does not name its fields gets one for all of them. */
 export function toolInputs(schema: Record<string, unknown>): Input[] {
   const properties = schema.properties && typeof schema.properties === 'object' ? Object.entries(schema.properties as Record<string, unknown>) : []
+  if (!properties.length && schema.additionalProperties === true) return [{ name: '', type: 'json', required: false, about: 'Например {"query": "текст"}. Названия полей есть в описании сервера.' }]
   const required = Array.isArray(schema.required) ? schema.required : []
   return properties.slice(0, 20).map(([name, raw]) => {
     const { type, enum: list, description } = (raw ?? {}) as { type?: unknown; enum?: unknown; description?: unknown }
@@ -254,7 +255,13 @@ export function toolArguments(inputs: readonly Input[], values: Record<string, s
     if (type === 'text') result[name] = text
     else if (type === 'boolean') result[name] = text === 'true'
     else {
-      try { result[name] = JSON.parse(text) } catch { return undefined }
+      let data: unknown
+      try { data = JSON.parse(text) } catch { return undefined }
+      if (!name) {
+        if (!data || typeof data !== 'object' || Array.isArray(data)) return undefined
+        return data as Record<string, unknown>
+      }
+      result[name] = data
       if (type === 'number' && typeof result[name] !== 'number') return undefined
     }
   }
@@ -281,11 +288,11 @@ function ToolChoice({ generation, choose }: { generation: number; choose: (subje
   return <div className="observe-choice">
     <Row label="Инструмент" hint={tool?.about}><SearchSelect aria-label="Инструмент" value={name} options={tools.map(item => ({ value: key(item), label: item.server + ' · ' + item.tool, description: item.about.slice(0, 120) }))}
       onChange={next => { pick(next); fill({}) }} /></Row>
-    {inputs.map(input => <Row key={input.name} label={input.name + (input.required ? '' : ', не обязательно')} hint={input.about}>
+    {inputs.map(input => <Row key={input.name} label={(input.name || 'Данные') + (input.required ? '' : ', не обязательно')} hint={input.about}>
       {input.options || input.type === 'boolean' ? <Select aria-label={input.name} value={values[input.name] ?? ''} onChange={next => put(input.name, next)}>
         <Option value="">Не задано</Option>
         {(input.options ?? ['true', 'false']).map(option => <Option key={option} value={option}>{input.options ? option : option === 'true' ? 'Да' : 'Нет'}</Option>)}
-      </Select> : input.type === 'json' ? <Textarea aria-label={input.name} rows={2} placeholder="JSON" value={values[input.name] ?? ''} onChange={event => put(input.name, event.target.value)} /> :
+      </Select> : input.type === 'json' ? <Textarea aria-label={input.name || 'Данные'} rows={2} placeholder="JSON" value={values[input.name] ?? ''} onChange={event => put(input.name, event.target.value)} /> :
         <Field aria-label={input.name} inputMode={input.type === 'number' ? 'decimal' : undefined} value={values[input.name] ?? ''} onChange={event => put(input.name, event.target.value)} />}
     </Row>)}
     {subject && !subject.success && <Notice kind="warning">Данные слишком большие или в них есть ключ. Наблюдение хранит их, поэтому ключ здесь указывать нельзя.</Notice>}

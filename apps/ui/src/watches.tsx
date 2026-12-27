@@ -1,12 +1,12 @@
 import { useContext, useEffect, useState } from 'react'
 import { Button, Empty, ListDetail, Notice, type ListItem } from '@flow/design-system'
-import { ruleText, subjectLink, subjectText, usesLogin, type ObservationReading, type ObservationView, type WatchView } from '@flow/shared'
+import { subjectLink, subjectText, usesLogin, type ObservationReading, type ObservationView, type WatchView } from '@flow/shared'
 import type { CommData } from './comm-data'
 import { EventWatches } from './event-watches'
 import { Add } from './icons'
 import { ObservedAddress } from './observation-cards'
 import { hasUnfinished, ObservationForm } from './observation-form'
-import { lastValue, nearTime, outcomeText, paceText, readingLine, refusalText, shortDate, troubleLabels, troubleText } from './observation-text'
+import { lastValue, nearTime, outcomeText, paceText, readingLine, refusalText, shortDate, troubleLabels, troubleText, whenText } from './observation-text'
 import { OpenAddress } from './open-address'
 import { watchLabels, watchSources, type WatchData } from './watch-data'
 import './watches.css'
@@ -104,7 +104,7 @@ function Details({ item, generation, card, edit, result, tell }: {
     </header>
     {waiting && error && <Notice kind="warning" action={error === 'signin' && link && openAddress && <Button variant="text" onClick={() => openAddress(link)}>Открыть и войти</Button>}>{troubleText(item)}</Notice>}
     <div className="watch-summary">
-      <p>Когда сообщить: {ruleText(rule)}{item.repeat && ', каждый раз'}.</p>
+      <p>Когда сообщить: {whenText(rule)}{item.repeat && ', каждый раз'}.</p>
       {item.action.kind === 'run' && <p>На карточке предложить процесс <a href={'#/processes?workflow=' + encodeURIComponent(item.action.id)}>{item.action.id}</a>.</p>}
       {waiting ? <p>Читаем {paceText(item.everyMinutes)}, до {shortDate(item.expiresAt)}.{nextAt && ' Следующий раз — ' + nearTime(nextAt) + '.'}</p> : <p>{watchLabels[status]}.</p>}
       {item.creator !== 'user' && <p>{process ? 'Этого ждёт прогон процесса.' : 'Предложил агент в чате, разрешили вы.'} {item.runId && <a href={'#/processes?run=' + item.runId}>Открыть прогон</a>}</p>}

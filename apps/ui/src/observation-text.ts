@@ -1,5 +1,5 @@
 import {
-  factName, factText, observableFacts, type ObservationReading, type ObservationRefusal, type ObservationRule, type ObservationSubject, type ObservationTrouble, type ObservationView, type ObservedFacts,
+  factName, factText, observableFacts, ruleText, type ObservationReading, type ObservationRefusal, type ObservationRule, type ObservationSubject, type ObservationTrouble, type ObservationView, type ObservedFacts,
 } from '@flow/shared'
 
 // S8-10: how the screen, the cards and the process editor speak about observations.
@@ -83,6 +83,9 @@ export function lastValue(item: Pick<ObservationView, 'last' | 'subject' | 'rule
   const text = factText(name, /^-?\d+(?:\.\d+)?$/.test(value) && name === 'last' ? Number(value) : value)
   return name === 'checks' ? 'проверки ' + text : name === 'comments' ? 'комментариев: ' + text : name === 'commit' ? 'коммит ' + text : text
 }
+
+/** The condition after «Когда сообщить:». */
+export const whenText = (rule: ObservationRule) => rule.kind === 'words' ? '«' + rule.text + '»' : ruleText(rule)
 
 const outcomes: Record<ObservationReading['outcome'], string> = {
   base: 'С этого начали', changed: 'Изменилось', match: 'Условие выполнено', ask: 'Проверяет Codex', no: 'Codex: условие не выполнено',

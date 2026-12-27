@@ -75,6 +75,8 @@ test('the settings matrix applies tool, project, source and watch restrictions a
     await select('Срок по умолчанию', '3');
     await toggle('Условия своими словами');
     await until(page, async () => !(await window.flow.settings.get('watches')).watchLimits.semantic);
+    // One switch turns every notification off; the card still comes.
+    await page.evaluate(() => window.flow.settings.set('general', { notifications: false }));
     const session = await page.evaluate(async () => ({ generation: (await window.flow.chat.state('main')).generation }));
     const input = { source: 'jira', project: 'billing', target: 'PAY-241', action: { kind: 'notify' }, onExpiry: 'notify',
       repeat: false, condition: { event: 'issue.status', value: 'Done' } };
