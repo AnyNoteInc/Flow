@@ -134,8 +134,9 @@ export function BranchesTab({ repo }: { repo: Repo }) {
   const shown = known.map(branch => ({ branch, copies: copiesOf(branch, copies) }))
   const words = asked.toLowerCase().split(/\s+/)
   const placed = new Set(shown.flatMap(row => row.copies.map(copy => copy.id)))
-  // Their branch is gone, or the search did not find it: a copy is never lost from sight.
-  const alone = copies.filter(copy => !placed.has(copy.id) && words.every(word => copy.name.toLowerCase().includes(word)))
+  // Their branch is gone, or the search did not find it: a copy is never lost from sight. Before the branches are read nobody
+  // can tell, and a copy that moves to its branch a moment later would drop what the person has open in it.
+  const alone = !view.value && !view.reason ? [] : copies.filter(copy => !placed.has(copy.id) && words.every(word => copy.name.toLowerCase().includes(word)))
   const local = shown.filter(row => row.branch.kind === 'local'), remote = shown.filter(row => row.branch.kind === 'remote')
   const list = (rows: typeof shown) => <ul className="branch-list">{rows.map(row => <BranchRow key={row.branch.name} repo={repo} branch={row.branch} base={view.value?.base ?? null} copies={row.copies} />)}</ul>
   return <div className="branches">
