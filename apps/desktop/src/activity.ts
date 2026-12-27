@@ -36,11 +36,12 @@ export function activityService(db: Storage, logs: SessionLogger, changed: () =>
   let timer: NodeJS.Timeout | undefined;
   let closed = false;
   const zone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
-  function sync(history: RetainedActivity[] = [], full = false) {
+  function sync(history: RetainedActivity[] = [], full = false, starting = false) {
     clearTimeout(timer);
     timer = undefined;
     const updated = store.refresh(zone(), history, full);
-    if (!updated) return;
+    // A stop may have left records without their line in the log: the start writes them even when nothing is new.
+    if (!updated && !starting) return;
     for (const fact of store.unlinked()) {
       if (writing.has(fact.key)) continue;
       writing.add(fact.key);
@@ -75,19 +76,23 @@ export function activityService(db: Storage, logs: SessionLogger, changed: () =>
       const history: RetainedActivity[] = [];
       const hiddenRuns=new Set<string>(),knownRuns=new Set<string>();
       try {
-        if (!store.recovered()) {
-          await logs.visit(line => {
-            if (line.event==='run.progress' && line.run) hiddenRuns.add(line.run);
-            if (line.event!=='activity.record') return;
-            const fact=activityFact.safeParse(line.data?.fact);
-            if (fact.success && fact.data.runId && commChannel.safeParse(fact.data.channel).success)
-              hiddenRuns.add(fact.data.runId);
-            const item=retainedActivity(line,db.runs.mode);
-            if (item?.fact.runId && inputSource.safeParse(item.fact.channel).success)
-              knownRuns.add(item.fact.runId);
-            if (item) history.push(item);
-          });
+        // The totals are kept: a usual start takes only what came after the cursor (S8-15). A new time zone, a new day of
+        // an open app and a damaged history still count everything again.
+        if (store.recovered()) {
+          sync([], false, true);
+          return;
         }
+        await logs.visit(line => {
+          if (line.event==='run.progress' && line.run) hiddenRuns.add(line.run);
+          if (line.event!=='activity.record') return;
+          const fact=activityFact.safeParse(line.data?.fact);
+          if (fact.success && fact.data.runId && commChannel.safeParse(fact.data.channel).success)
+            hiddenRuns.add(fact.data.runId);
+          const item=retainedActivity(line,db.runs.mode);
+          if (item?.fact.runId && inputSource.safeParse(item.fact.channel).success)
+            knownRuns.add(item.fact.runId);
+          if (item) history.push(item);
+        });
         // Older releases recorded conversation waits as ordinary Inbox
         // events. Reconstruct provenance before accepting those log rows.
         sync(history.filter(({fact})=>!fact.runId ||

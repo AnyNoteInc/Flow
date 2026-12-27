@@ -24,7 +24,7 @@ const sections = [
   { name: 'Процессы и правила', ready: page => page.getByRole('link', { name: 'Маршрут чата' }) },
   { name: 'Наблюдения', ready: page => page.getByRole('combobox', { name: 'Проверок через Codex в день' }) },
   // Only what can be chosen is here, so nothing is off.
-  { name: 'Права и безопасность', ready: page => page.getByText('Браузер', { exact: true }) },
+  { name: 'Права и безопасность', ready: page => page.getByText('Программы на Mac', { exact: true }) },
   { name: 'Данные и журналы', ready: page => page.getByRole('button', { name: 'Создать копию' }) },
   // «Проверка работает в установленном приложении.» stands above the button.
   { name: 'Обновления', ready: page => page.getByText('Проверка работает в установленном приложении.'), off: ['Проверить обновления'] },
