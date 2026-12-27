@@ -394,7 +394,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       window.show();
       logs.log('info', 'window.ready', 'Главное окно открыто');
     });
-    void window.loadURL(uiUrl + address).catch(() => {
+    void window.loadURL(uiUrl + address).catch((error: NodeJS.ErrnoException) => {
+      // The page was loaded again before it was ready: that load goes on in its place, nothing is broken.
+      if (error.code === 'ERR_ABORTED') return;
       // Closing the window while it loads fails the load too (ERR_FAILED), a moment before the
       // window is gone. Only a window that is still there means the interface itself is broken.
       setTimeout(() => {
