@@ -158,6 +158,7 @@ it('describes every block and start, and offers only what still works', () => {
 
 it('starts from a template or a copy that can be saved as it is', () => {
   for (const template of processTemplate.options) expect(graphIssues(templateGraph(template, 'process'))).toEqual([]);
+  expect(templateGraph('day', 'process').trigger).toEqual({ kind: 'schedule', cron: '0 9 * * 1-5', timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, catchUp: true });
   for (const source of ['apple', 'okno'] as const) {
     const copy = copyGraph(dailyMailGraph(source), 'mail-copy', 'Моя сводка');
     expect(copy).toMatchObject({ id: 'mail-copy', name: 'Моя сводка', memory: false, trigger: { kind: 'schedule', cron: '0 9 * * *' },

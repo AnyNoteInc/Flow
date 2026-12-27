@@ -82,7 +82,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   /** S7-08: the built-in browser's tools, so that the access settings show them with the rest. */
   browser?: ToolCatalog,
   /** S7-09: what the browser step of a process needs besides the runs. */
-  browserStep?: Omit<BrowserStepOptions, 'db' | 'queue'>) {
+  browserStep?: Omit<BrowserStepOptions, 'db' | 'queue' | 'redactor'>) {
   const replay = db.runs.mode === 'replay';
   // S6-17.3a: outside the test profile, events come from the company connectors process.
   const live = replay ? undefined : company;
@@ -245,7 +245,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const diagnostics = new Map<string, () => void>();
   const lessons = runLessons(db, memories, work.checkSession, graphAgent, redactor, logs);
   // S7-09: the browser step; the test profile and the pilot run it on this computer, never the team server.
-  const steps = browserStep && (replay || live) ? browserSteps({ ...browserStep, db, queue: () => queue, presets }) : undefined;
+  const steps = browserStep && (replay || live) ? browserSteps({ ...browserStep, db, redactor, queue: () => queue, presets }) : undefined;
   const queue: ReturnType<typeof createRunQueue> = createRunQueue({
     store: db.runs, slots, redactor, canRun: permitted, recoveryIds: work.recoveryIds,
     // On the way out too: the run then goes on after the next start.

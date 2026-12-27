@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import type { Storage } from '@flow/db';
 import type { RunQueue, StepContext } from '@flow/engine';
+import type { Redactor } from '@flow/logging';
 import {
   defaultPresets, graphAgentAnswer, type GraphNode, type Presets, type RunSummary,
 } from '@flow/shared';
@@ -29,6 +30,8 @@ export interface BrowserStepOptions {
   tools: Tools;
   agent: BrowserStepAgent;
   vault: Pick<Vault, 'put' | 'resolve'>;
+  /** A page can show a password the vault knows. The report goes to the run and to the next steps past the queue, which cleans the others. */
+  redactor: Redactor;
   restoreTokens: (tokens: string[]) => Promise<void>;
   presets?: () => Presets | undefined;
   log: (level: 'info' | 'warn', event: string, message: string, run: string) => void;
@@ -248,7 +251,10 @@ export function browserSteps(options: BrowserStepOptions) {
       // A form sent before a restart is not sent again: the step only goes on.
       const sent = db.browserSteps.get(stepId)?.phase === 'sent';
       const meta = sent ? { summary: 'Форма шага отправлена после одобрения во «Входящих» до перезапуска приложения.' } :
-        await work(runId, stepId, signal).then(answer => ({ summary: answer.report.slice(0, 500), output: answer.report, model: answer.model, threadId: answer.threadId }));
+        await work(runId, stepId, signal).then(({ report, model, threadId }) => {
+          const output = options.redactor.text(report);
+          return { summary: output.slice(0, 500), output, model, threadId };
+        });
       await parked(runId, signal);
       const queue = options.queue();
       if (!queue) throw new Error('No queue');
