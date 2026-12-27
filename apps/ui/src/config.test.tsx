@@ -9,13 +9,13 @@ const sample: ConfigReport = {
   errors: [{ path: 'mcp/invalid.toml', line: 4, message: 'Ожидалось <значение>' }],
 }
 
-it('keeps navigation available without a desktop bridge', () => {
+it('says nothing beside the Inbox without a desktop bridge and explains itself on its own page', () => {
   vi.stubGlobal('window', {})
   try {
-    const html = renderToStaticMarkup(<ConfigPanel summary />)
+    expect(renderToStaticMarkup(<ConfigPanel summary />)).toBe('')
+    const html = renderToStaticMarkup(<ConfigPanel />)
     expect(html).toContain('настольном приложении')
-    expect(html).toContain('href="#/extensions"')
-    expect(renderToStaticMarkup(<ConfigPanel />)).not.toContain('Открыть папку')
+    expect(html).not.toContain('Открыть папку')
   } finally {
     vi.unstubAllGlobals()
   }

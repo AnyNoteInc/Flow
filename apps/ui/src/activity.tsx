@@ -76,7 +76,7 @@ function Summary({ report }: { report: ActivityReport }) {
     <div><span><Clock size={18} />Ждали решения</span><strong>{duration(row.waitMs)}</strong>
       <small>Правок во «Входящих» · {row.edit}</small></div>
     <div><span><Monitor size={18} />Экран агента</span><strong>{duration(row.screenMs)}</strong>
-      <small>Без времени перехвата</small></div>
+    </div>
   </section>
 }
 
@@ -141,7 +141,6 @@ export function Activity({ available }: { available: boolean }) {
         {Object.entries(actors).map(([id, name]) => <Button key={id} variant="text" aria-pressed={id === who}
           onClick={() => selectActor(id as Who)}>{name}</Button>)}
       </div>
-      <p>«Я» объединяет действия человека в этом локальном профиле при всех входах.</p>
     </header>
     {error ? <Card role="alert">Не удалось загрузить активность. <Button onClick={() => retry(i => i + 1)}>Повторить</Button></Card> :
       view?.query.who === who && view.query.groupBy === group ? <>

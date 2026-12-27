@@ -64,6 +64,21 @@ describe('the state of Computer Use (S8-08)', () => {
     expect(start).toHaveBeenCalledTimes(1);
     await expect(computer.handlers['computerUse.check']!()).resolves.toMatchObject({ reason: 'ready' });
   });
+  it('follows a sign-in and a sign-out by itself, also while a check of the account before is running', async () => {
+    const { computer, state, start, publish } = fixture({ ...signedIn, available: false, method: null });
+    await computer.accountChanged();
+    expect(publish).toHaveBeenLastCalledWith({ reason: 'signedOut', simulated: false });
+    let finish: (ready: boolean) => void = () => {};
+    start.mockReturnValueOnce(new Promise<boolean>(resolve => { finish = resolve; }));
+    state.account = signedIn;
+    const signed = computer.accountChanged();
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    state.account = { ...signedIn, available: false, method: null };
+    const left = computer.accountChanged();
+    finish(true);
+    await Promise.all([signed, left]);
+    expect(publish).toHaveBeenLastCalledWith({ reason: 'signedOut', simulated: false });
+  });
   it('is off when the person switched work in programs off, and starts nothing', async () => {
     const { computer, state, start, find } = fixture();
     state.enabled = false;

@@ -148,12 +148,13 @@ function ChatRun({ id, archive }: { id: string; archive: boolean }) {
 
 /** What the person decided on a card, as the agent got it. A long list stays folded. */
 function Decision({ text }: { text: string }) {
-  const [first, ...rest] = text.split('\n')
-  return rest.length < 6 ? <p>{text}</p> : <details><summary>{first}</summary><p>{rest.join('\n')}</p></details>
+  const [first, ...rest] = text.replace(/^- /gm, '• ').split('\n')
+  return rest.length < 6 ? <p>{[first, ...rest].join('\n')}</p> : <details><summary>{first}</summary><p>{rest.join('\n')}</p></details>
 }
 
-export function Transcript({ generation, messages, archive }: {
+export function Transcript({ generation, messages, archive, waiting = [] }: {
   generation: number; messages: ChatMessage[]; archive?: string
+  /** Cards that stand below the words themselves: a link to the Inbox would name them twice. */ waiting?: string[]
 }) {
   return messages.map((message, index) =>
     <article key={index} data-role={message.role}>
@@ -162,6 +163,6 @@ export function Transcript({ generation, messages, archive }: {
       {message.commit && <small>Коммит · <code>{message.commit.slice(0, 10)}</code></small>}
       {message.references?.map(citation => <CitationView key={citation.file + citation.line} citation={citation} generation={generation} archive={archive} commit={message.commit} />)}
       {message.links?.map(item => item.kind === 'run' && <ChatRun key={item.runId} id={item.runId} archive={!!archive} />)}
-      {message.links && <WorkflowLinks links={message.links} />}
+      {message.links && <WorkflowLinks links={message.links.filter(item => item.kind !== 'decision' || !waiting.includes(item.cardId))} />}
     </article>)
 }

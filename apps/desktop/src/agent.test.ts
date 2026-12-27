@@ -16,7 +16,7 @@ import { startAgent } from './agent';
 
 const fork = vi.hoisted(() => vi.fn());
 vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: false, on: vi.fn(), off: vi.fn() }, shell: {}, dialog: {} }));
-vi.mock('./computer', () => ({ computerStatus: () => ({ handlers: {}, usable: async () => undefined, status: vi.fn(async () => ({})), close: vi.fn() }) }));
+vi.mock('./computer', () => ({ computerStatus: () => ({ handlers: {}, usable: async () => undefined, status: vi.fn(async () => ({})), close: vi.fn(), accountChanged: vi.fn() }) }));
 
 it('serializes authentication, blocks sends during logout, and propagates failed cancellation', async () => {
   vi.stubGlobal('QA_REPLAY', true);
