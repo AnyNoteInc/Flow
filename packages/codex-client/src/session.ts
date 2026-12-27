@@ -121,7 +121,9 @@ export class CodexSession {
   private async decide({ threadId, turnId, ask }: ComputerPrompt) {
     if (threadId === this.mailThread) return ask.app === 'com.apple.mail' && ask.call === 'get_app_state';
     const turn = this.active.get(threadId);
-    if (!turn?.id || !turn.chat?.ask || !turn.chat.desktop || turn.cancel || turn.terminal || (turnId && turnId !== turn.id)) return false;
+    // A question can come in one piece with the answer to turn/start: it waits for the turn to get its name, as notes do.
+    if (turn && !turn.id) await turn.started;
+    if (this.active.get(threadId) !== turn || !turn?.id || !turn.chat?.ask || !turn.chat.desktop || turn.cancel || turn.terminal || (turnId && turnId !== turn.id)) return false;
     const purpose = [...turn.steps.values()].findLast(step => step.server === computerServerName)?.title;
     turn.touch(1);
     try {
