@@ -101,6 +101,7 @@ test('a profile of the released app opens without its connections: their secrets
     await page.getByRole('button', { name: 'Убрать эти шаги', exact: true }).click();
     await until(page, async id => (await window.flow.workflows.get(id)).draft.graph.trigger.kind === 'manual', left.trigger);
     await saved(page);
+    await page.getByText(/^В опубликованной версии есть шаги, которых в «Потоке» больше нет/).waitFor();
     await tile(page, 'Запуск').click();
     await page.getByRole('combobox', { name: 'Как запускать' }).click();
     assert.deepEqual(await page.getByRole('option').allTextContents(), ['Вручную', 'По расписанию', 'Из чата']);

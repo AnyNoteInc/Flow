@@ -70,8 +70,8 @@ test('stage 6: a schedule works with the window closed, stands still asleep and 
       again.setDefaultTimeout(30_000);
       await again.getByRole('link', { name: 'Процессы', exact: true }).click();
       await again.getByRole('link', { name: 'Открыть схему «План»' }).click();
-      await again.getByRole('button', { name: 'Прогоны', exact: true }).click();
-      await again.getByText(/Выполнено/).first().waitFor();
+      await again.getByRole('tab', { name: 'Прогоны' }).click();
+      await again.getByRole('list', { name: 'Прогоны процесса' }).locator('[data-run=completed]').first().waitFor();
     } finally {
       await desktop?.close();
       await rm(home, { recursive: true, force: true, maxRetries: 4 });

@@ -119,7 +119,7 @@
 .step-panel dd { margin: 0; }
 .step-settings { display: grid; gap: 16px; padding-top: 16px; border-top: 1px solid var(--border-light); }
 .step-setting { display: grid; gap: 4px; min-width: 0; }
-.step-setting label { display: grid; gap: 8px; font: var(--label-large); }
+.step-setting label:not(.flow-row) { display: grid; gap: 8px; font: var(--label-large); }
 .step-setting .flow-field { width: 100%; }
 .step-setting small { color: var(--secondary); font: var(--body-small); overflow-wrap: anywhere; }
 .step-servers { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font: var(--body-medium); overflow-wrap: anywhere; }

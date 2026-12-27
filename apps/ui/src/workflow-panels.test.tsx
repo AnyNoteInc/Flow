@@ -27,6 +27,7 @@ it('closes the agent of a process with letters and explains it', () => {
   const graph = templateGraph('letters', 'mail')
   const html = renderToStaticMarkup(<StepPanel step={graph.nodes[1]!} graph={graph} live edit={edit} close={nothing} />)
   expect(html).toContain('агент закрыт')
+  expect(html).not.toContain('Спросит вас')
 })
 it('shows the servers of an agent and takes them away where they cannot work', () => {
   const agent = (graph: WorkflowDocument) => { const node = graph.nodes.find(item => item.type === 'agent')!; return { ...node, parameters: { ...node.parameters, servers: ['docs'] } } as GraphNode }

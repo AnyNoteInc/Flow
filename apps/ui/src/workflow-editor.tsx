@@ -139,10 +139,10 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
     const found = new Map<string, string>()
     for (const { node, field, text } of issues) {
       const at = node ?? (startFields.includes(field) ? startTile : '')
-      if (!found.has(at)) found.set(at, field === 'type' ? 'Больше не работает' : text)
+      if (!found.has(at)) found.set(at, field === 'type' || at === startTile && removedTrigger(graph.trigger, live) ? 'Не работает' : text)
     }
     return found
-  }, [issues])
+  }, [issues, graph.trigger, live])
   const states = useMemo(() => check?.blocks.size ? new Map([...check.blocks].map(([node, { status }]) => [node, status])) : undefined, [check])
   const nameOf = (node?: string) => graph.nodes.find(item => item.id === node)?.name
   const explain = (issue: GraphIssue, { nodes }: WorkflowDocument) => (issue.node ? 'Блок «' + nodes.find(item => item.id === issue.node)?.name + '». ' : '') + issue.text
@@ -249,6 +249,7 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
       notices={<Notices {...{ record, saving, saver, pending, busy: idle }} scheduled={graph.trigger.kind === 'schedule'}
         checked={!!report && saving === 'saved' && changed && !checking && !pending} failed={check && !check.running && check.failed ? check.failed : undefined}
         block={nameOf([...check?.blocks ?? []].find(([, item]) => item.status === 'failed')?.[0])} close={() => forgetCheck(id)}
+        replaced={!!published && usesRemovedSteps(published.graph, live)}
         retired={!archived && usesRemovedSteps(graph, live) ? { live, manual: removedTrigger(graph.trigger, live), clear: editing ? () => actions.apply(withoutRemovedSteps(graph, live)) : undefined } : undefined}
         notice={notice || (!step && !side ? problems.get('') : '') || ''} dismiss={() => tell('')}
         renew={() => void request('publish', true)} retry={() => void act(async () => { await window.flow!.workflows.retryDeployment(id) }, 'Не удалось повторить публикацию.')}
@@ -260,7 +261,7 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
             side?.kind === 'settings' ? <ProcessSettings {...{ graph, problems }} issues={issues} apply={editing ? actions.apply : undefined} seal={() => change({ kind: 'seal' })} close={closeSide} /> :
             side?.kind === 'codex' && draft && !checking ? <WorkflowAssistant {...{ live, asking, setAsking }} flush={async () => (await saver.flush()).version} graph={graph}
               canRun={runnable && !changed} close={closeSide} /> :
-            selected === startTile ? <StartPanel trigger={graph.trigger} live={live} update={editing ? actions.trigger : undefined} seal={() => change({ kind: 'seal' })} issue={problems.get(startTile)} run={run} close={closeSide} /> :
+            selected === startTile ? <StartPanel trigger={graph.trigger} live={live} update={editing ? actions.trigger : undefined} seal={() => change({ kind: 'seal' })} issue={removedTrigger(graph.trigger, live) ? undefined : problems.get(startTile)} run={run} close={closeSide} /> :
             step && <StepPanel key={step.id} {...{ step, graph, live, issues, run }} edit={editing ? actions.panel : undefined} check={check?.blocks.get(step.id)} close={closeSide} info={mail ? mailInfo(graph) : undefined}
               locked={mail ? undefined : checking ? 'Пока идёт проверка, настройки менять нельзя.' : archived ? 'Процесс в архиве. Чтобы изменить его, сделайте копию.' : undefined}>
               {mail ? <MailBlock graph={graph} busy={idle || checking} copy={() => void copy()} change={live && !archived && !record.conflict ? () => void switchMail() : undefined} /> : undefined}
@@ -274,11 +275,13 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
 }
 
 /** One line about what needs the person now; the most pressing one, not all of them. */
-function Notices({ record, saving, saver, scheduled, pending, checked, failed, block, retired, notice, busy, dismiss, close, renew, retry, versions }: {
+function Notices({ record, saving, saver, scheduled, pending, checked, failed, block, retired, replaced, notice, busy, dismiss, close, renew, retry, versions }: {
   record: WorkflowRecord; saving: keyof typeof saveStates; saver: ReturnType<typeof useDraft>['saver']; scheduled: boolean; pending?: PublicationCard; checked: boolean
   failed?: keyof typeof checkFailures; block?: string; notice: string
   /** The process is built on what «Поток» no longer has. `manual`: its start goes too. */
   retired?: { live: boolean; manual: boolean; clear?: () => void }; busy: boolean
+  /** The version that was published is built on it, and the draft no longer is. */
+  replaced: boolean
   dismiss: () => void; close: () => void; renew: () => void; retry: () => void; versions: () => void
 }) {
   const { blocked, deployment } = record
@@ -296,8 +299,8 @@ function Notices({ record, saving, saver, scheduled, pending, checked, failed, b
   if (record.conflict) return <Notice kind="error">Файл опубликованного процесса изменили не в «Потоке». Новые запуски остановлены: проверьте схему и опубликуйте её снова.</Notice>
   if (pending) return <Notice action={<a href={'#/inbox?item=' + pending.id}>Открыть решение</a>}>
     {pending.content.action === 'publish' ? 'Публикация ждёт вашего решения. Если изменить процесс, её нужно будет запросить снова.' : 'Процесс работает, пока вы не примете решение во «Входящих».'}</Notice>
-  if (deployment === 'blocked') return <Notice kind="warning" action={blocked === 'rights' && record.published ? <Button variant="tonal" disabled={busy} onClick={renew}>Подтвердить ещё раз</Button> : undefined}>
-    {blockTexts[blocked ?? 'decision']}</Notice>
+  if (deployment === 'blocked' && !(replaced && checked)) return <Notice kind="warning" action={blocked === 'rights' && record.published ? <Button variant="tonal" disabled={busy} onClick={renew}>Подтвердить ещё раз</Button> : undefined}>
+    {replaced ? 'В опубликованной версии есть шаги, которых в «Потоке» больше нет, поэтому она не запускается. Проверьте черновик и опубликуйте его.' : blockTexts[blocked ?? 'decision']}</Notice>
   if (checked) return <Notice>Проверка пройдена. Нажмите на блок, чтобы увидеть его ответ, или опубликуйте процесс.</Notice>
   return null
 }

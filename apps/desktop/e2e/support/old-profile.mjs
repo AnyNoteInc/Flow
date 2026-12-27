@@ -151,7 +151,7 @@ export async function meetOldProcess(home, page, run) {
     await page.getByRole('link', { name: /^Открыть схему «Уточнить срок»/ }).click();
   };
   await open();
-  await page.getByText(/^Этот процесс работал с каналами связи.* Их в «Потоке» больше нет, поэтому он не запускается\.$/).waitFor();
+  await page.getByText(/^Этот процесс работал с каналами связи.* Их в «Потоке» больше нет, поэтому он не запускается\./).waitFor();
   await page.getByRole('status').filter({ hasText: /^Не запускается/ }).waitFor();
   for (const name of ['Запустить', 'Запустить версию 1', 'Опубликовать'])
     assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, name);

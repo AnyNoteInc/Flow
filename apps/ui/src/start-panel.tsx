@@ -70,7 +70,7 @@ export function StartPanel({ trigger, live, update, seal, issue, run, close }: {
   return <SidePanel title="Запуск" icon={<span className="workflow-tile-icon"><Icon size={20} /></span>} close={close}>
     <div className="step-panel">
       <p>{info.does}</p>
-      {!issue && removedTrigger(trigger, live) && <p role="alert">{info.retired}</p>}
+      {removedTrigger(trigger, live) && <p role="alert">{info.retired}</p>}
       <section className="step-settings" aria-label="Настройки запуска">
         <Setting label="Как запускать" issue={issue}>
           <Select className="flow-field" value={trigger.kind} disabled={!update} onChange={kind => {

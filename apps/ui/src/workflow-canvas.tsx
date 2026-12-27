@@ -21,7 +21,7 @@ export const triggerIcons: Record<WorkflowTrigger['kind'], MaterialIcon> = { man
 export const stepIcon = (type: StepType) => stepIcons[type]
 /** The setting a person knows the block by, on its tile. */
 function stepNote(step: GraphNode, live: boolean) {
-  if (removedStep(step, live)) return 'Больше не работает'
+  if (removedStep(step, live)) return 'Не работает'
   switch (step.type) {
     case 'agent': return roleNames[step.parameters.role]
     case 'letters': return step.parameters.source === 'apple' ? 'Apple Mail' : 'Exchange через okno'

@@ -31,7 +31,7 @@ test('a training profile with the removed channels opens, repairs its old proces
     await page.getByRole('link', { name: /^Открыть схему «Утренняя сводка»/ }).click();
     await page.getByRole('status').filter({ hasText: /^Опубликован/ }).waitFor({ timeout: 60_000 });
     await page.getByRole('button', { name: 'Запустить', exact: true }).click();
-    await page.locator('.run-detail > header [data-run=completed]').first().waitFor({ timeout: 40_000 });
+    await page.getByRole('status').filter({ hasText: /Прогон .* Завершён/ }).waitFor({ timeout: 40_000 });
     await meetOldProcess(home, page, run);
     assert.deepEqual(errors, []);
   } finally {

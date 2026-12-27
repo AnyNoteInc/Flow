@@ -18,7 +18,7 @@ const hints = {
 const done = { publish: 'Решение принято. Процесс публикуется.', unpublish: 'Решение принято. Процесс снимается с публикации.', archive: 'Решение принято. Процесс уходит в архив.' }
 
 function actor({ by, tool }: WorkflowActor) {
-  return { user: 'Вы', thread: 'Codex', file: 'Из файла', system: 'Система' }[by] + ' · ' + (tool === 'rights' ? 'изменились права' : tool)
+  return { user: 'Вы', thread: 'Codex', file: 'Из файла', system: 'Система' }[by] + (tool === 'rights' ? ' · изменились права' : '')
 }
 
 const mailboxes = { apple: 'Apple Mail', okno: 'Exchange через okno' }

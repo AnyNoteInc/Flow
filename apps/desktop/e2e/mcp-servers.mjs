@@ -280,6 +280,19 @@ test('a step of a process works only with the servers it names, and its run wait
       await log.getByText('Разрешено: запуск процесса «Разбор обращений».').waitFor();
       await log.getByText('Процесс запущен.').waitFor();
       await until(page, async count => (await window.flow.runs.list()).length === count, before + 1);
+
+      // S8-11: another right on the server reaches the open page of the process that names it, and leaves the other one alone.
+      await page.evaluate(id => { window.location.hash = '#/processes?workflow=' + id; }, 'named-notes');
+      await page.getByRole('button', { name: 'Запустить', exact: true }).waitFor();
+      await page.evaluate(async () => {
+        const { chat, mcp } = window.flow, { generation } = await chat.state('main');
+        const [{ path, revision, digest }] = (await mcp.list({ generation })).items, { epoch } = await mcp.permissions({ generation });
+        await mcp.setPermission({ generation, epoch, path, revision, digest, change: { kind: 'tools', tools: ['add_comment'], policy: 'deny' } });
+      });
+      await page.getByText('Права процесса изменились. Подтвердите его ещё раз.').waitFor();
+      assert.deepEqual(await page.evaluate(async () => Promise.all(['plain-notes', 'named-notes'].map(async id => (await window.flow.workflows.get(id)).deployment))), ['ready', 'blocked']);
+      await page.getByRole('button', { name: 'Подтвердить ещё раз' }).click();
+      await page.getByRole('article', { name: 'Разбор обращений' }).getByText(/изменились права на инструменты серверов MCP/).waitFor();
     } finally {
       await app?.close();
       await rm(home, { recursive: true, force: true, maxRetries: 3 });

@@ -213,7 +213,7 @@ export function StepPanel({ step, graph, live, issues = [], edit, locked, check,
       <dl>
         <div><dt>Получает</dt><dd>{info.takes}</dd></div>
         <div><dt>Отдаёт</dt><dd>{info.gives}</dd></div>
-        {info.asks && <div><dt>Спросит вас</dt><dd>{info.asks}</dd></div>}
+        {info.asks && !(step.type === 'agent' && mailSource(graph)) && <div><dt>Спросит вас</dt><dd>{info.asks}</dd></div>}
       </dl>
       {last && <section className="step-result" aria-label="Ответ в проверке">
         <h3>{check ? 'Ответ в проверке' : 'Ответ в прошлой проверке'}</h3><p data-state={last.status}>{blockStates[last.status]}</p>
