@@ -168,6 +168,10 @@ test('S8-11: a copy of the mail summary reads recorded letters, gives them to a 
       await page.evaluate(id => { window.location.hash = '#/processes?run=' + id; }, next.detail.id);
       await page.getByText('Результат целиком').first().click();
       await page.getByText(/Новый договор — Сводка/).first().waitFor();
+      // The blocks have their own names, and a neutral line is nothing to remember.
+      await page.locator('.run-steps strong').getByText('Сводка', { exact: true }).waitFor();
+      assert.deepEqual(await page.locator('.run-steps strong').allTextContents(), ['Запуск процесса', 'Письма', 'Сводка', 'Результат']);
+      assert.equal(await page.getByRole('button', { name: 'Запомнить', exact: true }).count(), 0);
     } finally {
       await desktop?.close();
       await rm(home, { recursive: true, force: true, maxRetries: 3 });
