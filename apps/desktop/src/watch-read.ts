@@ -187,8 +187,8 @@ export function appReader({ looks, withScreen, view }: AppReader, patience = scr
     try {
       const text = await withScreen(AbortSignal.any([signal, waiting.signal]), () => { started = true; clearTimeout(timer); check(); return view(bundle, signal); });
       check();
-      // The number of an element belongs to one look, not to what the window shows.
-      const lines = text.split('\n').map(line => oneLine(line.replace(/^\s*\[?\d+\]?\s+/, ''), 500)).filter(Boolean);
+      // The number and the role of an element belong to one look, not to what the window shows.
+      const lines = text.split('\n').map(line => oneLine(line.replace(/^\s*\[?\d+\]?\s+/, '').replace(/^AX[A-Z]\w*\s*/, '').replace(/^"(.*)"$/, '$1'), 500)).filter(Boolean);
       if (!lines.length) throw new ReadRefused('unsupported');
       return { title: name, text: lines.join('\n').slice(0, readingText), facts: {} };
     } catch (error) {

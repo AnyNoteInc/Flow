@@ -145,9 +145,9 @@ describe('a program', () => {
   it('is looked at only while the person allows that, and by one task at a time', async () => {
     const withScreen = createScreenLock();
     let looks = true;
-    const view = vi.fn(async () => 'Окно\n  [12] AXStaticText "Встреча"\n  13 кнопка\n\n');
+    const view = vi.fn(async () => 'Окно\n  [12] AXStaticText "Встреча"\n  [14] AXGroup\n  13 кнопка\n\n');
     const read = appReader({ looks: () => looks, withScreen, view }, 30);
-    expect(await read(subject, signal)).toEqual({ title: 'Календарь', text: 'Окно\nAXStaticText "Встреча"\nкнопка', facts: {} });
+    expect(await read(subject, signal)).toEqual({ title: 'Календарь', text: 'Окно\nВстреча\nкнопка', facts: {} });
     // The chat works in the programs now: the look is put off, not failed.
     let release!: () => void;
     const chat = withScreen(signal, () => new Promise<void>(done => { release = done; }));

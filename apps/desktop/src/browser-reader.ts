@@ -7,7 +7,9 @@ import { apiAddress, apiAnswer, bareHost, reachable } from './watch-web';
 // S8-10: Chromium reads for an observation: a page that only its scripts draw, a page or an interface behind the person's
 // sign-in, and anything at all where the company's network lets only a proxy out. Only looks: no click, no form, no window.
 
-const largest = 2 * 1024 * 1024, patience = 20_000, unseen = 20;
+const largest = 2 * 1024 * 1024, patience = 20_000;
+/** A page with less text than this may still be drawing itself; it gets some more time. */
+const unseen = 20, drawing = 8000;
 export interface BrowserRead { /** With the sign-in saved in the built-in browser. */ login: boolean; /** The person typed the address themselves. */ own: boolean; signal: AbortSignal }
 export interface SeenPage { title: string; text: string; password: boolean; url: string }
 interface Options {
@@ -81,7 +83,7 @@ export function browserReader({ isolated, person, emptyProfile, hidden }: Option
       }), over]);
       if (status >= 400) throw refusal({ status, headers: {} });
       let last: ReturnType<typeof seenText> | undefined;
-      const until = Date.now() + patience;
+      const from = Date.now(), until = from + patience;
       while (Date.now() < until) {
         await Promise.race([new Promise(resolve => setTimeout(resolve, 700)), over]);
         if (contents.isDestroyed() || contents.isCrashed()) throw new ReadRefused('offline');
@@ -89,7 +91,8 @@ export function browserReader({ isolated, person, emptyProfile, hidden }: Option
         const answer = await Promise.race([contents.executeJavaScriptInIsolatedWorld(pageWorld, [{ code: pageScript({ op: 'read', limit: 4000 }) }]) as Promise<PageAnswer>, over]);
         if (!answer?.ok || !answer.lines) continue;
         const seen = seenText(answer.lines);
-        if (last && last.text === seen.text && last.title === seen.title && !contents.isLoadingMainFrame() && seen.text.length >= unseen) { last = seen; break; }
+        if (last && last.text === seen.text && last.title === seen.title && !contents.isLoadingMainFrame() &&
+            (seen.text.length >= unseen || seen.password || Date.now() - from > drawing)) { last = seen; break; }
         last = seen;
       }
       if (!last?.text) throw new ReadRefused('unsupported');
