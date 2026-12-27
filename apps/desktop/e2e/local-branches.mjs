@@ -62,7 +62,7 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
     // The copy opens on the branch it came from.
     const row = detail.getByRole('region', { name: 'Копия fix/refund' });
     await row.getByRole('button', { name: 'Терминал' }).waitFor();
-    assert.equal(await detail.locator('.branch-list > li', { has: page.getByRole('region', { name: 'Копия fix/refund' }) }).locator('.branch-row code').innerText(), 'main');
+    assert.equal(await detail.locator('.branch-list > li', { has: page.getByRole('region', { name: 'Копия fix/refund' }) }).locator('.branch-row code').textContent(), 'main');
     const { generation } = await page.evaluate(() => window.flow.chat.state('main'));
     const folders = await page.evaluate(generation => window.flow.repos.folders({ generation }), generation);
     const folder = folders.folders[0];
@@ -107,7 +107,7 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
     await row.getByRole('textbox', { name: 'Сообщение коммита' }).fill('Учесть сумму возврата');
     await row.getByRole('button', { name: 'Сделать коммит' }).click();
     await row.getByText('Коммит сделан в копии ветки fix/refund.').waitFor();
-    const fetching = await row.locator('.copy-command').innerText();
+    const fetching = await row.locator('.copy-command').textContent();
     await row.getByRole('button', { name: 'Отправить' }).click();
     await row.getByRole('status').filter({ hasText: 'Запрос на отправку ждёт вашего решения во «Входящих».' }).waitFor();
     assert.throws(() => git(remote, 'rev-parse', '--verify', '-q', 'refs/heads/fix/refund'));

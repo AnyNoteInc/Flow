@@ -123,11 +123,12 @@ export async function readRepository(page, shot = async () => {}) {
   await tab('История');
   const log = detail.getByRole('list', { name: 'Коммиты' });
   await log.waitFor();
-  const subjects = () => log.locator('.commit-subject > span:last-child').allInnerTexts();
+  // Rows draw their text a moment after they come (content-visibility): read what they hold, not what is drawn.
+  const subjects = () => log.locator('.commit-subject > span:last-child').allTextContents();
   assert.deepEqual(await subjects(), ['Проверить итог', 'Выпуск', 'Влить налог', 'Описать запуск', 'Учесть налог', 'Начало']);
   const merge = log.getByRole('listitem').filter({ hasText: 'Влить налог' });
   assert.equal(await merge.locator('circle[data-merge]').count(), 1);
-  assert.deepEqual((await merge.locator('.commit-label').allInnerTexts()).sort(), ['old', 'origin/main', 'v1']);
+  assert.deepEqual((await merge.locator('.commit-label').allTextContents()).sort(), ['old', 'origin/main', 'v1']);
   await shot('repository-history');
   await merge.getByRole('button').focus();
   await page.keyboard.press('ArrowDown');
