@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { joinTeam } from './support/team-device.mjs';
+import { becomes } from './support/becomes.mjs';
 
 // S5-15: the control scenario of stage 5 with the real desktop against the stand in colima
 // (`pnpm stand up`). It needs the stand, so it runs only with FLOW_STAND_ACCEPT=1:
@@ -115,7 +116,7 @@ test('stage 5: a published team process runs on the server from a relay hook and
           throw new Error('Publication not approved: ' + JSON.stringify(state), { cause: error });
         });
       }
-      await page.waitForFunction(async () => {
+      await becomes(page, async () => {
         const items = await Promise.all(['error-triage', 'morning-errors'].map(id => window.flow.workflows.get(id)));
         return items.every(item => item.applied?.revision === 1);
       }, null, { timeout: 60_000, polling: 500 });
@@ -163,7 +164,7 @@ test('stage 5: a published team process runs on the server from a relay hook and
       await page.getByText(/Решение отправлено: отклонено/).waitFor();
 
       // Both runs end on the server: the approved one after its draft, kept without sending.
-      await page.waitForFunction(async () => {
+      await becomes(page, async () => {
         const overview = await window.flow.team.overview();
         const mine = overview?.runs.filter(run => ['error-triage', 'morning-errors'].includes(run.workflowId));
         return mine?.length === 2 && mine.every(run => run.phase === 'completed');

@@ -49,9 +49,8 @@ export function ComputerApproval({ card, generation, onResult }: { card: Compute
       <p>Программа · <code>{request.app}</code></p>
       {request.purpose && <p>Агент пишет: «{request.purpose}»</p>}
       {request.risk && <p role="note">{risks[request.risk]}</p>}
-      <p className="decision-hint">{request.wants === 'look' ? '«Разрешить» — смотреть и нажимать, ' : 'Разрешение действует '}до конца этого ответа.
-        {request.wants === 'look' && '«Только смотреть» — видеть окно и прокручивать: открыть другое письмо агент не сможет. '}
-        «Поток» видит программу, но не отдельные нажатия. Перед удалением и отправкой агент должен показать вам перечень.</p>
+      <p className="decision-hint">{'Действует до конца этого ответа. ' + (request.wants === 'look' ? '«Только смотреть» — без нажатий и ввода. ' : '') +
+        'Отдельных нажатий «Поток» не видит: перед удалением и отправкой агент должен показать вам перечень.'}</p>
     </> : <>
       <h2>{request.title}</h2>
       {program && <p>Программа · {program}</p>}

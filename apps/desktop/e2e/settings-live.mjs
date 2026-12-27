@@ -16,8 +16,8 @@ const sections = [
   // Both buttons wait for an address.
   { name: 'Computer use', ready: page => page.getByText('Сохранённых входов нет.'), off: ['Разрешить сайт', 'Сохранить'] },
   { name: 'Агенты и скиллы', ready: page => page.getByText('AGENTS.md', { exact: true }) },
-  // Nothing is changed yet.
-  { name: 'Память', title: 'Память Codex', ready: page => page.getByRole('button', { name: 'Сбросить память процессов', disabled: false }), off: ['Сохранить правила'] },
+  // Nothing is changed yet. The memory of the processes can be reset once its account is known.
+  { name: 'Память', title: 'Память Codex', ready: page => page.locator('button:enabled', { hasText: 'Сбросить память процессов' }), off: ['Сохранить правила'] },
   { name: 'MCP-серверы', ready: page => page.getByText('Серверов пока нет.'), off: ['memory_search', 'memory_propose', 'confirm_action'] },
   { name: 'Процессы и правила', ready: page => page.getByRole('link', { name: 'Маршрут чата' }) },
   { name: 'Наблюдения', ready: page => page.getByRole('combobox', { name: 'Куда уведомлять' }) },
@@ -39,7 +39,8 @@ test('outside the training profile the settings show only what works, and old li
     page.on('pageerror', error => errors.push(error.message));
     const main = page.getByRole('main');
 
-    // The tab holds the sign-in and Computer Use, and nothing else.
+    // The tab «Codex» holds the sign-in and Computer Use, and nothing else. The menu names Codex only when it needs the person.
+    assert.equal(await page.locator('.rail-note').count(), 0);
     await openTab(page, 'Расширения', 'Codex');
     const tabs = page.getByRole('navigation', { name: 'Раздел «Расширения»' });
     const current = tabs.locator('[aria-current=page]');

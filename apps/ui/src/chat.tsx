@@ -234,8 +234,7 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
   const closePanel = () => { showPanel(undefined); opener.current?.focus() }
   const personal = kind === 'personal' && account.mode === 'live' && account.method === 'chatgpt'
   const note = replay ? 'Воспроизведение без сети' : smoke ? 'Только проверочный запрос' :
-    personal ? state.external ? 'Есть данные извне · сессия не запоминается' : 'Перед удалением и отправкой агент спросит' :
-    kind === 'branch' ? 'Работает в копии ветки · без сети' : 'Только переписка'
+    personal ? state.external && 'Сессия не запоминается' : kind === 'branch' ? 'В копии ветки, без сети' : 'Только переписка'
   return <div className="chat-layout" data-list={list || undefined} data-panel={(!!panel && !past) || undefined}
     style={{ '--panel-width': panelWidth + 'px' } as CSSProperties}>
     {list && <Sessions key={state.epoch} state={state} blocked={blocked} start={() => { narrow(); void updateConversation() }} hide={() => showList(false)}
@@ -252,7 +251,7 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
         </div>
         <div>
           {state.route && <RouteSelect key={state.generation} generation={state.generation} route={state.route} live={account.mode === 'live'} disabled={!!past || blocked} choose={route => void choose(route)} />}
-          <Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : account.method === 'chatgpt' ? 'ChatGPT' : 'Ключ API'}</Chip>
+          {(replay || smoke || account.method !== 'chatgpt') && <Chip>{replay ? 'Тестовая запись' : smoke ? 'Проверка подключения' : 'Ключ API'}</Chip>}
           {!past && kind === 'personal' && !smoke && <label className="memory-toggle" title={state.external ? 'В сессии есть данные с сайтов, серверов или из программ: Codex её не запоминает.' : state?.memoryAvailable ?
             'Изменение применяется к этой сессии. Уже загруженный контекст сохранится до начала новой.' :
             'Включите память в настройках, чтобы использовать её в новых сессиях.'}>
@@ -284,7 +283,7 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
             replay ? 'Выберите запрос из записи. Проверка и согласование процесса пройдут на этом компьютере.' :
             kind === 'design' ? 'Codex подготовит черновик процесса. Он начнёт работать только после вашего решения во «Входящих».' :
             personal ? <>Агент работает с <a href="#/memory">памятью</a>, <a href="#/processes">процессами</a>, браузером, <a href="#/extensions/mcp">серверами MCP</a>{!programs || programs.reason === 'ready' ?
-              <> и <a href="#/extensions/connections">программами на этом Mac</a>.</> : <>. <a href="#/extensions/connections">Программы на этом Mac</a> сейчас недоступны.</>}</> :
+              <> и <a href="#/extensions/connections">программами на этом Mac</a>. Перед удалением и отправкой он спросит.</> : <>. <a href="#/extensions/connections">Программы на этом Mac</a> сейчас недоступны.</>}</> :
             'Для проверки используйте тестовые данные без кода, снимков экрана и секретов.'}</p>
           <div className="chat-suggestions">
             {(replay || kind === 'branch' ? examples : personal ? liveExamples.filter(prompt => prompt !== mailExample || !programs || programs.reason === 'ready') : [smokePrompt]).map(prompt =>
@@ -293,7 +292,7 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
               </Button>)}
           </div>
         </div>}
-        <Transcript key={'messages-' + state.generation} generation={state.generation} messages={state.messages} />
+        <Transcript key={'messages-' + state.generation} generation={state.generation} messages={state.messages} waiting={waiting.map(card => card.id)} />
         {state.route?.kind === 'process' && !state.busy && lastRun && state.messages.at(-2)?.role === 'user' &&
           <Remember key={state.generation + '-' + state.messages.length} generation={state.generation}
             origin={{ kind: 'chat', run: lastRun.runId }} text={state.messages.at(-2)!.text} />}
@@ -321,7 +320,7 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
         <div ref={bottom} />
       </div>
       <form className="composer" onSubmit={event => { event.preventDefault(); void send() }}>
-        <textarea ref={composer} aria-label="Сообщение" placeholder="Введите сообщение…" rows={3} value={draft} maxLength={kind === 'process' ? 320 : 16000}
+        <textarea ref={composer} aria-label="Сообщение" placeholder="Сообщение" rows={1} value={draft} maxLength={kind === 'process' ? 320 : 16000}
           readOnly={smoke} disabled={sending} onChange={event => setDraft(event.target.value)}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -331,13 +330,14 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
           }} />
         <div>
           {tunable && !!models?.length && <ModelChoice choice={choice ?? state.model} models={models} disabled={sending || changing} choose={chooseModel} />}
-          <small title={note}>{note}</small>
+          <small title={note || undefined}>{note}</small>
           <ContextButton usage={state.context} open={panel === 'context'} toggle={() => openPanel('context')} />
           {state?.busy ? <Button type="button" onClick={() => void cancel()}>
             <Square size={14} aria-hidden />Остановить
           </Button> :
-            <Button type="submit" variant="primary" disabled={!draft.trim() || sending || changing || !state} aria-label="Отправить сообщение">
-              <ArrowUp size={19} aria-hidden />Отправить
+            <Button type="submit" variant="primary" className="composer-send" disabled={!draft.trim() || sending || changing || !state}
+              aria-label="Отправить сообщение" title="Отправить">
+              <ArrowUp size={20} aria-hidden />
             </Button>}
         </div>
         {error === 'model' && <p role="alert">Не удалось сменить модель. Прежний выбор сохранён.</p>}

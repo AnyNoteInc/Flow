@@ -7,7 +7,7 @@ import { workflowLink } from './routes'
 import { TestReport } from './workflow-test'
 
 export function WorkflowLinks({ links }: { links: WorkflowChatLink[] }) {
-  return <div className="workflow-links">
+  return links.length > 0 && <div className="workflow-links">
     {links.map((item, i) => item.kind === 'watch' ?
       <a key={i} href={'#/watches?id=' + item.watchId}><Eye size={18} />Открыть наблюдение</a> : item.kind === 'decision' ?
       <a key={i} href={'#/inbox?item=' + item.cardId}><Inbox size={18} />Решение во «Входящих»</a> :

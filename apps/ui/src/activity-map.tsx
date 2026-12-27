@@ -52,9 +52,8 @@ export function ActivityMap({ query, report, select }: Input) {
       </div>
       {(unavailable || report.recovered > 0) && <p className="activity-coverage">
         {report.recovered > 0 && <>Восстановлено из журналов · {report.recovered}. </>}
-        {report.first && unavailable ? <>До {dateLabel(report.first)} нет сохранённых данных.</> :
+        {report.first && unavailable ? <>История начинается {dateLabel(report.first)}</> :
           !report.first ? 'Сохранённых данных пока нет.' : null}
-        {' '}После сброса доступны только события, оставшиеся в журналах.
       </p>}
     </Card>
     <Card className="activity-hours" aria-label="Неделя по часам">

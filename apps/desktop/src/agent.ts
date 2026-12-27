@@ -186,10 +186,12 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       logs.log('info', 'codex.ready', 'Соединение с сервером Codex установлено', { source: 'codex-host' });
     }
     const ready = !account.available && value.available;
+    const signed = account.available !== value.available || account.method !== value.method || account.online !== value.online;
     account = value;
     if (ready) routes.sweep();
     if (changed || reset) watchSession?.();
     publish('auth.changed', account);
+    if (signed && !smoke) void computer.accountChanged();
   }
   /** What a broken answer had written stays in the session (S8-07). */
   function keepWritten() {
