@@ -76,8 +76,9 @@ test('a new Sentry error becomes a merge request in the company GitLab only afte
       const codex = said.filter(item => !item.thread);
       assert.deepEqual(codex.map(item => item.outcome ?? item.command?.join(' ') ?? item), ['fix', 'npm test', 'accept']);
       assert.ok(codex[0].prompt.includes(issue.shortId));
+      // The check of Computer Use (S8-08) opens a thread too, but never with this repository.
       // S6-15: threads with code cannot read what the app stores, and nothing the repository names is started.
-      const clone = join(home, 'workspace/repos', project.split('/').at(-1)), threads = said.filter(item => item.closed);
+      const clone = join(home, 'workspace/repos', project.split('/').at(-1)), threads = said.filter(item => item.trust?.[clone]);
       assert.deepEqual(threads.map(item => item.thread), ['workspace-write', 'read-only']);
       for (const { closed, trust } of threads) {
         assert.ok(closed.includes(join(home, 'state')) && closed.includes(join(home, 'flow.db')) && !closed.some(path => clone.startsWith(path)));
