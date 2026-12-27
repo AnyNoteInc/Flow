@@ -97,7 +97,7 @@
 .file-row > svg { flex: none; color: var(--secondary); }
 .file-row > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-note { padding: 8px; color: var(--secondary); font: var(--body-small); }
-.file-found button { display: grid; width: 100%; min-height: 40px; padding: 4px 8px; border: 0; border-radius: var(--radius-control); background: transparent; font: var(--body-medium); text-align: start; overflow-wrap: anywhere; }
+.file-found button { display: grid; align-content: center; width: 100%; min-height: 40px; padding: 4px 8px; border: 0; border-radius: var(--radius-control); background: transparent; font: var(--body-medium); text-align: start; overflow-wrap: anywhere; }
 .file-found small { color: var(--secondary); font: var(--body-small); }
 .file-view { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 12px 0 0 16px; border-left: 1px solid var(--border-light); }
 .file-view > header { display: flex; align-items: center; gap: 12px; min-height: 44px; }

@@ -113,7 +113,7 @@ export const When = ({ date }: { date: string }) => <time dateTime={date} title=
 /** The state of the folder in one line: «main · 3 изменения · впереди на 2». */
 export function stateLine({ branch, head, changes, upstream }: Info) {
   const count = changes.files.length
-  return [branch ?? 'HEAD не на ветке', !head && 'коммитов пока нет',
+  return [branch ?? 'не на ветке', !head && 'коммитов пока нет',
     count > 0 ? plural(count, 'изменение', 'изменения', 'изменений') + (changes.truncated ? ' или больше' : '') : changes.truncated && 'Git не смог перечислить изменения',
     upstream?.gone && 'на сервере ветки больше нет',
     !!upstream?.track?.ahead && 'впереди на ' + upstream.track.ahead, !!upstream?.track?.behind && 'позади на ' + upstream.track.behind].filter(Boolean).join(' · ')

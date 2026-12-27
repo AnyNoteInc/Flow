@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { flushSync } from 'react-dom'
 import { Button, Chip, Notice } from '@flow/design-system'
 import type { BranchFile } from '@flow/shared'
 import { CodeEditor } from './code-editor'
@@ -100,7 +101,8 @@ export function FileEditor({ repo, copy, path, fresh, say, saved }: {
           <Button variant="tonal" disabled={busy} onClick={() => void save(true)}>Сохранить мою поверх</Button>
         </>}>Файл изменился на диске, пока вы его правили. Ваш текст остался в редакторе, версия с диска — ниже.</Notice>}
         <CodeEditor key={opened.serial} text={opened.draft} path={path} label={'Текст файла ' + path}
-          onChange={draft => setOpened(current => current && { ...current, draft })} />
+          // Drawn at once: Cmd+S right after a letter saves that letter too.
+          onChange={draft => flushSync(() => setOpened(current => current && { ...current, draft }))} />
         {conflict && <details className="file-disk" open>
           <summary>Версия на диске</summary>
           <CodeEditor key={conflict.version} text={conflict.text} path={path} label={'Версия на диске ' + path} readOnly />

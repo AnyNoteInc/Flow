@@ -109,12 +109,14 @@ export function WorkDialog({ repo, seed, onClose }: { repo: Repo; seed: WorkSeed
   </Dialog>
 }
 
+/** The branch the others are counted against, or the person's own one that follows it. */
+const isBase = (branch: KnownBranch, base: string | null) => base !== null && (base === branch.name || base === branch.upstream)
 /** «впереди на 2, позади на 1» in signs, with the words for whoever asks. */
 function Distance({ branch, base }: { branch: KnownBranch; base: string | null }) {
-  if (!branch.base || !base || base === branch.name || base === branch.upstream) return null
+  if (!branch.base || !base || isBase(branch, base)) return null
   const { ahead, behind } = branch.base
   const words = ahead || behind ? [ahead && 'впереди на ' + ahead, behind && 'позади на ' + behind].filter(Boolean).join(', ') : 'совпадает'
-  return <span className="branch-distance" title={`Против ${base}: ${words}`} aria-label={`Против ${base}: ${words}`} role="img">{ahead || behind ? <>↑{ahead} ↓{behind}</> : '='}</span>
+  return <span className="branch-distance" title={`Против ${base}: ${words}`} aria-label={`Против ${base}: ${words}`} role="img">{[ahead && '↑' + ahead, behind && '↓' + behind].filter(Boolean).join(' ') || '='}</span>
 }
 
 export function BranchesTab({ repo }: { repo: Repo }) {
@@ -154,7 +156,7 @@ export function BranchesTab({ repo }: { repo: Repo }) {
 
 function BranchRow({ repo, branch, base, copies }: { repo: Repo; branch: KnownBranch; base: string | null; copies: LocalBranch[] }) {
   const { name, track } = branch
-  const state = [branch.gone && 'на сервере удалена', !!track?.ahead && 'не отправлено: ' + track.ahead, !!track?.behind && 'не забрано: ' + track.behind].filter(Boolean).join(' · ')
+  const state = [isBase(branch, base) && 'основная', branch.gone && 'на сервере удалена', !!track?.ahead && 'не отправлено: ' + track.ahead, !!track?.behind && 'не забрано: ' + track.behind].filter(Boolean).join(' · ')
   return <li>
     <div className="branch-row">
       <GitBranch size={20} />

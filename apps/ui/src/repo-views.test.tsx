@@ -15,7 +15,7 @@ it('says the state of the folder in one line, and never takes a failure of git f
     .toBe('main · 3 изменения · впереди на 2')
   expect(stateLine(info({ changes: { files: [change], truncated: true } }))).toBe('main · 1 изменение или больше')
   expect(stateLine(info({ changes: { files: [], truncated: true } }))).toBe('main · Git не смог перечислить изменения')
-  expect(stateLine(info({ branch: null, upstream: { name: 'origin/main', gone: true, track: null } }))).toBe('HEAD не на ветке · на сервере ветки больше нет')
+  expect(stateLine(info({ branch: null, upstream: { name: 'origin/main', gone: true, track: null } }))).toBe('не на ветке · на сервере ветки больше нет')
   expect(stateLine(info({ head: null }))).toBe('main · коммитов пока нет')
 })
 

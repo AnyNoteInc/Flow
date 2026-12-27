@@ -36,10 +36,10 @@ export function CodeTab({ repo }: { repo: Repo }) {
   return <div className="repo-code">
     <div className="repo-bar">
       <SearchSelect aria-label="Что показать" value={valueOf(source)} options={options} search="Найти ветку" empty="Такой ветки нет" onChange={value => show(sourceOf(value))} />
-      <p>{source.kind === 'disk' ? <>На диске{info.branch && <> · <code>{info.branch}</code></>}</> :
-        source.kind === 'copy' ? <>Копия ветки <code>{copy!.name}</code>: правки остаются в «Потоке»</> :
-          source.kind === 'commit' ? <>Коммит <code>{source.id.slice(0, 8)}</code></> :
-            <>Ветка <code>{branch!.name}</code> · коммит <code>{branch!.commit.slice(0, 8)}</code> · <When date={branch!.date} /></>}</p>
+      {/* The field names the branch or the commit itself. */}
+      {source.kind !== 'commit' && <p>{source.kind === 'disk' ? info.branch && <>Сейчас на ветке <code>{info.branch}</code></> :
+        source.kind === 'copy' ? 'Копия в «Потоке»: ваша папка не меняется' :
+          <>Коммит <code>{branch!.commit.slice(0, 8)}</code> · <When date={branch!.date} /></>}</p>}
     </div>
     {source.kind === 'copy' && changed > 0 && copy!.base === info.branch && <p className="repos-quiet">
       В вашей папке без коммита {files(changed)}: в этой копии их изменений нет.</p>}

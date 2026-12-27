@@ -300,7 +300,6 @@ const unavailable: Record<Extract<LocalRepository, { state: 'unavailable' }>['re
 function Workplace({ generation, folder, node, care, back }: ViewProps) {
   const [info, setInfo] = useState<LocalRepository>()
   const [failed, setFailed] = useState(false)
-  const [asked, ask] = useState(0)
   const [serial, renew] = useState(0)
   const [at, setAt] = useKept<RepoPlace>('place ' + folder.id + node.id, { tab: 'overview', code: { source: { kind: 'disk' } }, history: {} })
   const [work, setWork] = useState<WorkSeed>()
@@ -308,28 +307,24 @@ function Workplace({ generation, folder, node, care, back }: ViewProps) {
   const branches = useBranches(ref)
   const ready = info?.state === 'ready' ? info : undefined
   const refs = useView(ready && 'refs', () => api().repos.refs(ref), serial)
-  // Back in the window after work in another program: what changed there shows. The rest is read again only if something did.
-  const seen = useRef('')
   useEffect(() => {
     let live = true
     Promise.resolve().then(() => api().repos.local(ref)).then(value => {
       if (!live) return
       setInfo(value)
       setFailed(false)
-      const now = JSON.stringify(value)
-      if (seen.current && seen.current !== now) renew(count => count + 1)
-      seen.current = now
     }, () => { if (live) setFailed(true) })
     return () => { live = false }
-  }, [ref, asked])
+  }, [ref, serial])
   const reload = branches.reload
+  const refresh = () => { renew(value => value + 1); reload() }
+  // Back in the window after work in another program: what is open is read again, also a file whose state in git is the same.
   useEffect(() => {
     let last = Date.now()
-    const back = () => { if (Date.now() - last > 5000) { last = Date.now(); ask(value => value + 1); reload() } }
+    const back = () => { if (Date.now() - last > 5000) { last = Date.now(); refresh() } }
     window.addEventListener('focus', back)
     return () => window.removeEventListener('focus', back)
   }, [])
-  const refresh = () => { ask(value => value + 1); renew(value => value + 1); reload() }
   const go = useCallback((place: Partial<RepoPlace>) => {
     // The folder may be asked about on another tab: the question is put anew after it.
     if (place.tab) care.release()
