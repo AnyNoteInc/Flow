@@ -47,14 +47,16 @@ export function externalTools(options: Options) {
     if (!value) throw new ToolRefusal('denied');
     return value;
   }
-  function entry(actor: string, card: ServerCard, role: ToolRole, tool: Pick<StoredTool, 'name' | 'access' | 'unusable'>): ExternalPermission {
+  /** A right belongs to the server's own tool in its own file, whatever short names the model sees now. */
+  const rightOf = (card: ServerCard, role: ToolRole, { name, wire }: Pick<StoredTool, 'name' | 'wire'>) => ({ role, path: card.path, wire, name: toolAlias(card.name, name) });
+  function entry(actor: string, card: ServerCard, role: ToolRole, tool: Pick<StoredTool, 'name' | 'wire' | 'access' | 'unusable'>): ExternalPermission {
     const { revision, path, digest } = card;
     const name = toolAlias(card.name, tool.name);
     const domain = card.transport === 'http' ? new URL(card.target).origin : 'stdio/' + card.name;
     const domainPolicy = db.toolActions.policy(actor, domain) ?? 'allow';
     // A tool that says it changes something always waits for the person. One that says nothing waits until they decide otherwise.
     const requiresReview = tool.access === 'write';
-    const chosen = db.toolActions.policy(actor, name, role, path) ?? (tool.access === 'read' ? 'allow' : 'ask');
+    const chosen = db.toolActions.policy(actor, rightOf(card, role, tool)) ?? (tool.access === 'read' ? 'allow' : 'ask');
     const selected = requiresReview && chosen === 'allow' ? 'ask' : chosen;
     const denied = role === 'assistant' || (role === 'chat' && !!(card.projects.length || card.workflows.length)) ||
       domainPolicy === 'deny' || !card.roles.includes(role) || tool.unusable || selected === 'deny';
@@ -73,7 +75,8 @@ export function externalTools(options: Options) {
     else {
       const named = new Set(change.tools), chosen = rows.filter(row => named.has(row.tool));
       if (new Set(chosen.map(row => row.tool)).size !== named.size || change.policy === 'allow' && chosen.some(row => row.requiresReview)) throw new ToolRefusal('denied');
-      db.toolActions.setAll(actor, epoch, change.policy, chosen.map(row => ({ target: row.name, role: row.role, path })));
+      const { card, tools } = servers.active(actor).find(item => item.card.path === path)!;
+      db.toolActions.setAll(actor, epoch, change.policy, chosen.map(row => rightOf(card, row.role, tools.find(tool => tool.name === row.tool)!)));
     }
     permissionsChanged();
     calls.refresh();
@@ -172,14 +175,14 @@ export function externalTools(options: Options) {
     if (actor !== owner()) throw new ToolRefusal('denied');
     return servers.known(actor).flatMap(({ card, tools }) => card.roles.flatMap(role => tools.map(tool => {
       const { name, domain: endpoint } = entry(actor, card, role, tool);
-      return { origin: card.origin, endpoint, name, role, path: card.path, digest: card.digest, revision: card.revision };
+      return { origin: card.origin, endpoint, name, role, wire: tool.wire, path: card.path, digest: card.digest, revision: card.revision };
     })));
   }
   function policies(actor: string) {
     // Restrictions survive switching a server off. Never infer a grant or transfer a
     // trust decision. Only account-bound, declared operations are projected.
-    return declarations(actor).flatMap(({ origin, endpoint, name, role, path }) => {
-      const policy = db.toolActions.policy(actor, name, role, path);
+    return declarations(actor).flatMap(({ origin, endpoint, name, role, path, wire }) => {
+      const policy = db.toolActions.policy(actor, { name, role, path, wire });
       const domain = db.toolActions.policy(actor, endpoint);
       const restrictive = policy && policy !== 'allow' ? { policy } : {};
       const limit = domain && domain !== 'allow' ? { domain } : {};

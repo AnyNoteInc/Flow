@@ -37,15 +37,22 @@ export function answer({ method, params = {} }, { collection = 'billing', notes,
     name === 'getIssue' ? record : { target: args.target, added: true };
   return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
 }
-/** The provider of sign-ins of the same server. Whoever opens its page is let in at once. */
-function provider(origin, tokens) {
-  const codes = new Map();
-  const give = () => { const token = randomUUID(); tokens.add(token); return { access_token: token, token_type: 'bearer', expires_in: 3600 }; };
+/** The provider of sign-ins of the same server. Whoever opens its page is let in at once. `secrets` collects all it ever gave. */
+function provider(origin, tokens, secrets, refresh) {
+  const codes = new Map(), renewals = new Set();
+  const secret = () => { const value = randomUUID(); secrets.add(value); return value; };
+  const give = first => {
+    const token = secret();
+    tokens.add(token);
+    const next = refresh && secret();
+    if (next) renewals.add(next);
+    return { access_token: token, token_type: 'bearer', expires_in: 3600, ...(next && { refresh_token: next }), ...(refresh && first && { id_token: secret() }) };
+  };
   return ({ pathname, searchParams }, body) => {
     if (pathname.startsWith('/.well-known/oauth-protected-resource')) return { resource: origin + '/mcp', authorization_servers: [origin] };
     if (pathname === '/.well-known/oauth-authorization-server') return { issuer: origin, authorization_endpoint: origin + '/authorize', token_endpoint: origin + '/token',
       registration_endpoint: origin + '/register', response_types_supported: ['code'], code_challenge_methods_supported: ['S256'] };
-    if (pathname === '/register') return { ...JSON.parse(body), client_id: randomUUID() };
+    if (pathname === '/register') return { ...JSON.parse(body), client_id: randomUUID(), ...(refresh && { client_secret: secret() }) };
     if (pathname === '/authorize') {
       const code = randomUUID(), back = new URL(searchParams.get('redirect_uri'));
       codes.set(code, searchParams.get('code_challenge'));
@@ -54,12 +61,13 @@ function provider(origin, tokens) {
       return back;
     }
     const form = new URLSearchParams(body);
-    if (pathname === '/token' && codes.get(form.get('code')) === createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url')) return give();
+    if (pathname === '/token' && form.get('grant_type') === 'refresh_token') return renewals.delete(form.get('refresh_token')) ? give() : undefined;
+    if (pathname === '/token' && codes.get(form.get('code')) === createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url')) return give(true);
   };
 }
 /** `requests` collects what came, so that a test can see what a server was told and what it was not. `lost`: the tool whose answer never arrives. */
-export async function httpServer({ key, signIn = false, lost, port = 0, requests = [], ...options } = {}) {
-  const tokens = new Set();
+export async function httpServer({ key, signIn = false, refresh = false, lost, port = 0, requests = [], ...options } = {}) {
+  const tokens = new Set(), secrets = new Set();
   let origin = '', pages;
   const server = createServer((request, response) => {
     const chunks = [];
@@ -86,8 +94,8 @@ export async function httpServer({ key, signIn = false, lost, port = 0, requests
   });
   await new Promise(resolve => server.listen(port, '127.0.0.1', resolve));
   origin = 'http://127.0.0.1:' + server.address().port;
-  pages = provider(origin, tokens);
-  return { url: origin + '/mcp', requests, tokens,
+  pages = provider(origin, tokens, secrets, refresh);
+  return { url: origin + '/mcp', requests, tokens, secrets,
     close: () => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }) };
 }
 

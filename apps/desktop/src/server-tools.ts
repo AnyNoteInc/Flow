@@ -14,12 +14,18 @@ export function plainText(value: unknown, max: number) {
   return text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
 }
 
+const letters = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 24).replace(/-+$/, '');
+/** The short name of a server when nobody else has it, if its title gives one. */
+export const plainAlias = (title: string) => externalServerName.safeParse(letters(title)).data;
 /** The part of a tool name that stands for the server. */
 export function serverAlias(title: string, taken: ReadonlySet<string>, path: string) {
-  const plain = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 24).replace(/-+$/, '');
-  if (externalServerName.safeParse(plain).success && !taken.has(plain)) return plain;
-  const base = plain.slice(0, 17).replace(/-+$/, '') || 'server';
-  return (externalServerName.safeParse(base + '-' + mark(path)).success ? base : 'server') + '-' + mark(path);
+  const plain = plainAlias(title);
+  if (plain && !taken.has(plain)) return plain;
+  const base = letters(title).slice(0, 17).replace(/-+$/, '') || 'server';
+  for (let turn = 0; ; turn++) {
+    const end = '-' + mark(turn ? path + '/' + turn : path), name = (externalServerName.safeParse(base + end).success ? base : 'server') + end;
+    if (!taken.has(name)) return name;
+  }
 }
 
 /** The proxy of a company names tools `<server>-<tool>` or `<server>_<tool>`. */

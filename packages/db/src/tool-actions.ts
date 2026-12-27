@@ -8,38 +8,49 @@ const reviewRecord = toolReview.pick({ id: true, threadId: true, runId: true }).
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
 const fingerprint = (item: ToolReview) => hash(JSON.stringify(toolReview.parse(item)));
 
+/** A tool of a server for one caller. `wire` is the server's own name of it, `name` the one the model sees: rights follow the first. */
+export interface ToolRight { role: ToolRole; name: string; path?: string; wire?: string }
+const ownerOf = (account: string, mode: string) => hash(digest.parse(account) + mode);
+const scopeOf = (owner: string, role: ToolRole, path?: string) => 'peer:' + (path ? hash(owner + '/' + sourceKey.parse(path)) : owner) + ':' + toolRole.parse(role);
+/** «Разрешить» was given to a server that is no longer there or has changed. What limits it stays (S8-06). */
+export function withdrawAllowed(db: Database.Database, account: string, mode: string, path: string) {
+  const remove = db.prepare("DELETE FROM permissions WHERE scope=? AND policy='allow'");
+  for (const role of toolRole.options) remove.run(scopeOf(ownerOf(account, mode), role, path));
+}
+
 export function toolActions(db: Database.Database, mode: string) {
-  function resolve(account: string, domain: string, role?: ToolRole, path?: string) {
-    const owner = hash(digest.parse(account) + mode);
-    const partition = path && role ? hash(owner + '/' + sourceKey.parse(path)) : owner;
-    const scope = 'peer:' + partition + ':' + (role ? toolRole.parse(role) : 'domain');
-    const key = role ? externalToolName.parse(domain) : hash(domain);
-    return { scope, key };
+  /** `target`: a whole address or program, or one tool. */
+  function resolve(account: string, target: string | ToolRight) {
+    const owner = ownerOf(account, mode);
+    if (typeof target === 'string') return { scope: 'peer:' + owner + ':domain', key: hash(target) };
+    const { role, name, path, wire } = target;
+    return { scope: scopeOf(owner, role, path), key: wire === undefined ? externalToolName.parse(name) : 'wire/' + hash(wire) };
   }
-  function policy(user: string, target: string, role?: ToolRole, path?: string): ToolPolicy | undefined {
-    const { scope, key } = resolve(user, target, role, path);
+  function policy(user: string, target: string | ToolRight): ToolPolicy | undefined {
+    const { scope, key } = resolve(user, target);
     const row = db.prepare('SELECT policy FROM permissions WHERE scope=? AND target=?').pluck().get(scope, key);
     if (row !== undefined) return toolPolicy.parse(row);
-    if (path && role) {
-      const previous = policy(user, target, role);
-      return previous === 'allow' ? undefined : previous;
-    }
+    if (typeof target === 'string' || !target.path) return;
+    // Earlier versions kept a right by the visible name, with the file or without it. Only a limit still counts.
+    const { role, name, path } = target;
+    const previous = target.wire === undefined ? policy(user, { role, name }) : policy(user, { role, name, path });
+    return previous === 'allow' ? undefined : previous;
   }
   /** All of them or none. */
-  function setAll(user: string, epoch: number, value: ToolPolicy, targets: { target: string; role?: ToolRole; path?: string }[]) {
+  function setAll(user: string, epoch: number, value: ToolPolicy, targets: (string | ToolRight)[]) {
     db.transaction(() => {
       if (db.prepare('SELECT epoch FROM access_revision WHERE id=1').pluck().get() !== epoch) throw new Error('Stale access');
       const save = db.prepare(`INSERT INTO permissions(scope,target,policy) VALUES(?,?,?)
         ON CONFLICT(scope,target) DO UPDATE SET policy=excluded.policy`);
       const audit = db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user','mcp.policy',?,?)");
-      for (const { target, role, path } of targets) {
-        const { scope, key } = resolve(user, target, role, path);
+      for (const target of targets) {
+        const { scope, key } = resolve(user, target);
         save.run(scope, key, toolPolicy.parse(value));
-        audit.run(Date.now(), key, JSON.stringify([role ?? 'domain', value]));
+        audit.run(Date.now(), key, JSON.stringify([typeof target === 'string' ? 'domain' : target.role, value]));
       }
     }).immediate();
   }
-  const set = (user: string, epoch: number, target: string, value: ToolPolicy, role?: ToolRole, path?: string) => { setAll(user, epoch, value, [{ target, role, path }]); };
+  const set = (user: string, epoch: number, target: string | ToolRight, value: ToolPolicy) => { setAll(user, epoch, value, [target]); };
   /** `stored` marks a call the core makes after the approval (S8-06). In older rows an approval let a waiting call go on. */
   function create(owner: string, raw: ToolReview) {
     const review = toolReview.parse(raw);

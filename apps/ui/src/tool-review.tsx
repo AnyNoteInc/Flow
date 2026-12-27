@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { visible, type ToolCard, type ToolCardReason, type ToolCardStatus } from '@flow/shared'
+import { addressShown, visible, type ToolCard, type ToolCardReason, type ToolCardStatus } from '@flow/shared'
 import { Button, Chip } from '@flow/design-system'
 
 export function useToolCards(generation?: number) {
@@ -54,7 +54,7 @@ export function ToolApproval({ card, generation, onResult }: {
       {status !== 'pending' && <Chip>{states[status]}</Chip>}
       {review.runId && <a href={'#/processes?run=' + review.runId}>Открыть прогон</a>}</header>
     <h2>{status === 'pending' ? 'Разрешить «' + target.tool + '»?' : target.tool}</h2>
-    {/^https?:/.test(review.endpoint) ? <p>Куда · <code>{visible(review.endpoint)}</code></p> :
+    {/^https?:/.test(review.endpoint) ? <p>Куда · <code>{visible(addressShown(review.endpoint))}</code></p> :
       <details><summary>Команда сервера</summary><code>{visible(review.endpoint)}</code></details>}
     {review.workflow && <p>Процесс · {review.workflow}</p>}
     <div className="decision-draft">{Object.keys(input).length ? Object.entries(input).map(([key, value]) =>

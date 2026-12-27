@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Dialog, Empty, Field, ListDetail, Menu, Notice, Row, Rows, Textarea } from '@flow/design-system'
+import { addressShown } from '@flow/shared'
 import type { AuthStatus, FlowApi, ServerCard, ServerDirectory, ServerDraft, ServerOutcome, ServerReason } from '@flow/shared'
 import { MoreVertical } from './icons'
 import { useOwnerGeneration } from './owner'
@@ -108,7 +109,7 @@ function KeyForm({ label, disabled, save }: { label?: string; disabled: boolean;
 export function ServerNotice({ card, refusal }: { card: ServerCard; refusal?: Refusal }) {
   const missing = !card.reason && card.keys.some(key => !key.saved)
   const { reason, detail }: Partial<Refusal> = refusal ?? (missing ? { reason: 'key' } : card)
-  if (!reason) return card.status === 'changed' ? <Notice kind="warning">Команда или адрес изменились. Включите сервер снова: сначала покажем, что в нём теперь.</Notice> : null
+  if (!reason) return card.status === 'changed' ? <Notice kind="warning">Подключение или его программа изменились. Включите сервер снова: сначала покажем, что в нём теперь.</Notice> : null
   const asks = ['key', 'signIn', 'declined', 'desktop'].includes(reason)
   return <Notice kind={asks ? 'info' : 'error'}>{reasons[reason]}{detail && <><br /><code>{detail}</code></>}</Notice>
 }
@@ -161,7 +162,7 @@ function ServerHead({ api, generation, card, servers, removed }: { api: Api; gen
 /** What the file of the server says: what runs, and where it may be used. */
 export function ServerFacts({ card }: { card: ServerCard }) {
   return <dl className="extension-facts">
-    <dt>{card.transport === 'http' ? 'Адрес' : 'Команда'}</dt><dd><code>{card.target}</code></dd>
+    <dt>{card.transport === 'http' ? 'Адрес' : 'Команда'}</dt><dd><code>{card.transport === 'http' ? addressShown(card.target) : card.target}</code></dd>
     {card.folder && <><dt>Папка запуска</dt><dd><code>{card.folder}</code></dd></>}
     {!!card.variables.length && <><dt>Переменные</dt><dd>{card.variables.join(', ')}</dd></>}
     <dt>Файл</dt><dd><code>{card.path}</code></dd>
@@ -219,7 +220,7 @@ function AddServer({ api, generation, servers, close, added }: { api: Api; gener
   const field = ({ draft, index }: { draft: Draft; index: number }) => <Rows key={index}>
     <Row label="Имя"><Field aria-label={'Имя сервера ' + draft.name} value={names[index] ?? draft.name} disabled={busy}
       onChange={event => { name({ ...names, [index]: event.target.value }); agree(undefined) }} /></Row>
-    <Row label={draft.transport === 'http' ? 'Адрес' : 'Команда'} hint={<code>{draft.target}</code>} />
+    <Row label={draft.transport === 'http' ? 'Адрес' : 'Команда'} hint={<code>{draft.transport === 'http' ? addressShown(draft.target) : draft.target}</code>} />
     {draft.keys.filter(item => !item.given).map(({ label }) => <Row key={label} label={'Ключ ' + label}>
       <Field type="password" autoComplete="off" aria-label={'Ключ ' + label} value={keys[index + ' ' + label] ?? ''} disabled={busy}
         onChange={event => key({ ...keys, [index + ' ' + label]: event.target.value })} /></Row>)}

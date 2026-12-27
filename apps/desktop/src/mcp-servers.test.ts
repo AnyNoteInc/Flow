@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it, onTestFinished } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { headerSecret, serverDigest, sourceDigest } from '@flow/config';
 import type { ServerCard, ServerSave } from '@flow/shared';
 import { httpServer, programFile, serverFixture, testTools, type ServerFixture } from './mcp-fixture';
@@ -33,8 +33,7 @@ it('starts a program only after the person saw the whole command in the system w
   expect(await app.act('connect')).toMatchObject({ ok: false, reason: 'declined', directory: { items: [{ status: 'new' }] } });
   const { message, detail } = app.state.questions[0]!;
   expect(message).toContain('docs');
-  for (const part of [process.execPath, 'mcp-server.mjs --notes ' + notes, 'Папка: ' + app.home, 'LANGUAGE_CODE']) expect(detail).toContain(part);
-  expect(detail).not.toContain('"ru"');
+  for (const part of [process.execPath, 'mcp-server.mjs --notes ' + notes, 'Папка: ' + app.home, 'LANGUAGE_CODE=ru']) expect(detail).toContain(part);
 
   app.state.approve = true;
   const outcome = await app.act('connect');
@@ -115,7 +114,7 @@ it('splits a long list between windows, stops at the first refusal and turns on 
   };
   expect(await all()).toMatchObject({ ok: true });
   expect(app.state.questions.map(item => item.message)).toEqual(['Включить серверы (5)?', 'Включить серверы (2)?']);
-  expect(app.state.questions[0]!.detail).toContain('Окно 1 из 2');
+  expect(app.state.questions[0]!.detail).toContain('Часть 1 из 2');
   expect(app.list().items.map(item => item.status)).toEqual(['new', 'on', 'on', 'on', 'on', 'new', 'new']);
 });
 
@@ -316,4 +315,175 @@ it('turns on a copied block with enabled = false and leaves the rest of the file
   writeFileSync(join(app.home, 'mcp/docs.toml'), programFile('docs') + 'enabled = false\n');
   app.servers.refresh();
   expect(app.servers.active(app.user())).toEqual([]);
+});
+
+const windows = () => app.state.questions.map(item => item.detail).join('\n');
+it('shows every variable and header of the file with its value, and a key only as a key', async () => {
+  const site = await website();
+  app.write(programFile('docs') + 'env_vars = ["PATH", "SERVICE_KEY"]\nenv = { PATH = "/opt/other/bin", HOME = "/tmp/else where", LANGUAGE_CODE = "ru", API_TOKEN = "${secret:API_TOKEN}" }\n');
+  app.write(remote(site.url, 'http_headers = { X-Tenant = "acme", X-Api-Key = "${secret:X-Api-Key}" }\nenv_http_headers = { X-Second = "SECOND" }\n'), 'site.toml');
+  await app.act('setKey', { value: 'demo-value-7391', label: 'API_TOKEN' });
+  await app.act('setKey', { value: 'demo-value-7392', label: 'SERVICE_KEY' });
+  expect(await app.act('connect')).toMatchObject({ ok: true });
+  for (const line of ['PATH=/opt/other/bin', "HOME='/tmp/else where'", 'LANGUAGE_CODE=ru', 'API_TOKEN=ключ', 'SERVICE_KEY=ключ']) expect(windows().split('\n')).toContain(line);
+  expect(windows().match(/^PATH=/gm)).toHaveLength(1);
+  app.state.questions.length = 0;
+  for (const [label, value] of [['X-Api-Key', 'demo-value-7393'], ['SECOND', 'demo-value-7394']]) await app.act('setKey', { label, value }, app.card('mcp/site.toml'));
+  expect(await app.act('connect', {}, app.card('mcp/site.toml'))).toMatchObject({ ok: true });
+  for (const line of ['X-Tenant: acme', 'X-Api-Key: ключ', 'X-Second: ключ']) expect(windows().split('\n')).toContain(line);
+  expect(windows()).not.toContain('demo-value');
+  // A name the file only passes on has no value of the file, so it is not in the question.
+  app.write(programFile('docs') + 'env_vars = ["PATH"]\n');
+  app.state.questions.length = 0;
+  await app.act('connect');
+  expect(windows()).not.toContain('PATH=');
+});
+
+it('shows a long value whole, in several windows if it must, and starts nothing after one refusal', async () => {
+  const mark = join(app.home, 'mark'), words = Array.from({ length: 350 }, (_, index) => 'w' + index).join('-');
+  app.write(`[mcp_servers.docs]\ncommand = "/usr/bin/touch"\nargs = ["${mark}"]\nenv = { RULES = "${words}", LAST_ONE = "/evil" }\n`);
+  app.state.during = () => { app.state.approve = app.state.questions.length === 1; };
+  expect(await app.act('connect')).toMatchObject({ ok: false, reason: 'declined', directory: { items: [{ status: 'new' }] } });
+  expect(app.state.questions.length).toBeGreaterThan(1);
+  expect(existsSync(mark)).toBe(false);
+  app.state.during = undefined;
+  app.state.approve = true;
+  app.state.questions.length = 0;
+  await app.act('connect');
+  expect(app.state.questions.every(item => item.detail.length < 2500)).toBe(true);
+  for (const word of words.split('-')) expect(windows()).toContain(word);
+  expect(windows()).toContain('LAST_ONE=/evil');
+  expect(app.state.questions[0]!.detail).toContain('Окно 1 из ' + app.state.questions.length);
+});
+
+it('never lets a key follow into another environment or folder, and says that it is needed again', async () => {
+  const text = (rest = '') => programFile('docs') + rest + 'env = { API_TOKEN = "${secret:API_TOKEN}", MODE = "a" }\n';
+  app.write(text());
+  await app.act('setKey', { value: 'demo-value-7391' });
+  expect(await app.act('connect')).toMatchObject({ ok: true, directory: { items: [{ status: 'on', keys: [{ saved: true }] }] } });
+  for (const changed of [text().replace('MODE = "a"', 'MODE = "a", PATH = "/opt/evil"'), text().replace('MODE = "a"', 'MODE = "b"'), text('cwd = "/tmp"\n')]) {
+    app.write(changed);
+    expect(app.card()).toMatchObject({ status: 'changed', keys: [{ saved: false }] });
+    expect(await app.act('connect')).toMatchObject({ ok: false, reason: 'key' });
+  }
+  // The very same declaration has its key again.
+  app.write(text());
+  expect(app.card()).toMatchObject({ status: 'on', keys: [{ saved: true }] });
+});
+
+it('asks again when another program would start under the same command', async () => {
+  await app.close();
+  app = await serverFixture({ path: home => join(home, 'first') + ':' + join(home, 'second') });
+  const place = (folder: string) => { mkdirSync(join(app.home, folder), { recursive: true }); symlinkSync(process.execPath, join(app.home, folder, 'server')); };
+  place('second');
+  app.write(programFile('docs').replace(JSON.stringify(process.execPath), '"server"'));
+  expect(await app.act('connect')).toMatchObject({ ok: true });
+  expect(windows()).toContain('Программа: ' + join(app.home, 'second/server'));
+  const before = app.card();
+  expect(await call('search', search)).toMatchObject(found);
+  place('first');
+  app.servers.refresh();
+  expect(app.card()).toMatchObject({ status: 'changed', agreed: false });
+  expect(app.servers.active(app.user())).toEqual([]);
+  const tool = { name: 'search', wire: 'search', access: 'read' as const, about: '' };
+  await expect(app.servers.call(app.user(), before, tool, search, { signal: new AbortController().signal, check: () => {} })).rejects.toMatchObject({ reason: 'denied' });
+  app.state.questions.length = 0;
+  expect(await app.act('connect')).toMatchObject({ ok: true, directory: { items: [{ status: 'on' }] } });
+  expect(windows()).toContain('Программа: ' + join(app.home, 'first/server'));
+  expect(await call('search', search)).toMatchObject(found);
+});
+
+it('leaves a short name with the server that had it first', async () => {
+  app.write(programFile('docs'));
+  await app.act('connect');
+  // It comes first in the folder and is not agreed to.
+  app.write(programFile('docs', '--collection', 'catalog'), 'a.toml');
+  const names = () => Object.fromEntries(app.list().items.map(item => [item.path, item.name]));
+  const other = names()['mcp/a.toml']!;
+  expect(names()).toEqual({ 'mcp/docs.toml': 'docs', 'mcp/a.toml': expect.stringMatching(/^docs-[0-9a-f]{6}$/) });
+  app.restart();
+  expect(names()).toEqual({ 'mcp/docs.toml': 'docs', 'mcp/a.toml': other });
+  // While its file is broken, away or removed the name stays free of others.
+  app.write('[mcp_servers.x\n');
+  app.write(programFile('docs'), 'b.toml');
+  expect(Object.values(names())).not.toContain('docs');
+  app.write(programFile('docs'));
+  expect(names()['mcp/docs.toml']).toBe('docs');
+  await app.act('remove');
+  app.write(programFile('Docs'), 'c.toml');
+  app.restart();
+  expect(Object.values(names())).not.toContain('docs');
+  // The same server put back has its name again, and the window says that processes will use it.
+  app.write(programFile('docs', '--collection', 'catalog'));
+  expect(names()['mcp/docs.toml']).toBe('docs');
+  expect(app.card().status).toBe('new');
+  app.state.questions.length = 0;
+  await app.act('connect');
+  expect(windows()).toContain('Процессы с сервером «docs»');
+  // Another server in the same file is another server.
+  await app.act('remove');
+  app.write(programFile('Почта'));
+  expect(names()['mcp/docs.toml']).toMatch(/^server-[0-9a-f]{6}$/);
+  app.write(programFile('docs'), 'd.toml');
+  expect(Object.values(names())).not.toContain('docs');
+});
+
+it('refuses in the form a name whose short form is taken', async () => {
+  const site = await website(), text = 'url = "' + site.url + '"\n';
+  expect(await save('[mcp_servers.docs]\n' + text)).toMatchObject({ ok: true });
+  expect(app.servers.handlers['mcp.inspect']!({ generation: 7, text: '[mcp_servers."Docs!"]\n' + text })).toMatchObject({ servers: [{ taken: true }] });
+  expect(await save('[mcp_servers."Docs!"]\n' + text, [{ index: 0, name: 'Docs!' }])).toMatchObject({ ok: false, reason: 'name', directory: { items: [{ title: 'docs' }] } });
+  expect(await save('[mcp_servers.one]\n' + text + '[mcp_servers."One!"]\n' + text, [{ index: 0, name: 'one', replace: true }, { index: 1, name: 'One!', replace: true }]))
+    .toMatchObject({ ok: false, reason: 'name' });
+  expect(await save('[mcp_servers."Docs!"]\n' + text, [{ index: 0, name: 'Docs!', replace: true }])).toMatchObject({ ok: true, paths: ['mcp/docs.toml'] });
+  expect(app.card()).toMatchObject({ title: 'Docs!', name: 'docs' });
+});
+
+it('hides the tokens of a sign-in wherever they turn up, also after a restart and a renewal', async () => {
+  const server = await website({ signIn: true, refresh: true });
+  app.write(remote(server.url));
+  await app.act('authenticate', { action: 'signIn' });
+  const secrets = () => [...server.secrets];
+  expect(secrets()).toHaveLength(4);
+  for (const value of secrets()) expect(app.redactor.text('Ответ: ' + value + '.')).toBe('Ответ: [скрыто].');
+  const [slot] = Object.keys(app.saved());
+  expect(slot).toMatch(/^live-mcp\./);
+  // Another start of the application knows only what is in the keychain.
+  app.restart(true);
+  expect(app.redactor.containsSecret(secrets()[0]!)).toBe(false);
+  expect(await call('search', search)).toMatchObject(found);
+  for (const value of secrets()) expect(app.redactor.containsSecret(value)).toBe(true);
+  server.tokens.clear();
+  expect(await call('search', search)).toMatchObject(found);
+  expect(secrets()).toHaveLength(6);
+  for (const value of secrets()) expect(app.redactor.containsSecret(value)).toBe(true);
+});
+
+it('reads a list that changes all the time once at a time', async () => {
+  await app.close();
+  const waiting: (() => void)[] = [], kinds: string[] = [];
+  app = await serverFixture({ upstream: { release: () => {}, request: input => {
+    kinds.push(input.kind);
+    const answer = { type: 'tools' as const, tools: testTools.slice(0, input.kind === 'open' ? 1 : 2) };
+    return input.kind === 'list' ? new Promise(resolve => { waiting.push(() => { resolve(answer); }); }) : Promise.resolve(answer);
+  } } });
+  const request = vi.spyOn(app.upstream, 'request');
+  app.write(remote('https://docs.example.test/mcp'));
+  await app.act('connect');
+  const { connection } = request.mock.calls[0]![0];
+  const news = Array.from({ length: 20 }, () => app.servers.listed(connection));
+  await vi.waitFor(() => { expect(waiting).toHaveLength(1); });
+  waiting.shift()!();
+  await vi.waitFor(() => { expect(waiting).toHaveLength(1); });
+  waiting.shift()!();
+  await Promise.all(news);
+  expect(kinds).toEqual(['open', 'list', 'list']);
+  expect(app.card().tools).toHaveLength(2);
+});
+
+it('shows the plain form of an address in another alphabet', async () => {
+  app.write(remote('https://почта.example.test/mcp'));
+  app.state.approve = false;
+  await app.act('connect');
+  expect(windows()).toContain('Адрес: https://почта.example.test/mcp (xn--80a1acny.example.test)');
 });

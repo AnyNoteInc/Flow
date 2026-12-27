@@ -43,7 +43,17 @@ export const serverMemory = z.strictObject({
   keys: z.record(digest, z.boolean()).default({}), signedIn: z.boolean().default(false), checkedAt: z.iso.datetime().optional(),
   tools: z.array(serverTool.omit({ description: true }).extend({ about: z.string().max(1024), schema: z.object({ type: z.literal('object') }).catchall(z.json()).optional() })).max(maxServerTools).default([]),
   removed: z.array(shown(128)).max(maxServerTools).default([]),
+  /** The program the person saw when they agreed: another one under the same command is asked about again. */
+  program: z.string().max(4096).optional(),
+  /** Another server had this place and its short name before. */
+  replaced: z.boolean().default(false),
 });
+/** The short name of a server for good: `former` are those its file had for other servers, which nobody gets again (S8-06). */
+export const serverAliasRecord = z.strictObject({
+  name: externalServerName, layer: z.string().max(80), title: shown(128),
+  former: z.array(externalServerName).max(64).default([]), removed: z.literal(true).optional(),
+});
+export type ServerAliasRecord = z.infer<typeof serverAliasRecord>;
 export type ServerMemory = z.infer<typeof serverMemory>;
 export const serverKeyLabel = shown(128);
 export const serverCard = sourceRef.extend({

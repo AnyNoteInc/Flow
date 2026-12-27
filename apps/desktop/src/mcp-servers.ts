@@ -1,20 +1,21 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
-  commandLine, findProgram, headerSecret, launchFolder, parseServers, pinnedDirectory, readServerSources, serverDigest, serverFiles, serverTarget,
+  canonical, commandLine, findProgram, givenValues, headerSecret, launchFolder, parseServers, pinnedDirectory, readServerSources, serverDigest, serverFiles, serverTarget,
   maxServerFiles, serverVariables, sourceDigest, type ServerSource,
 } from '@flow/config';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import { ExternalReadError, ToolRefusal, type UpstreamClient } from '@flow/mcp';
 import {
-  addressProblem, inheritedVariables, serverCard, serverDirectory, serverDraft, serverKeys, serverOutcome, type ExternalReadFailure, type RemoteServer,
+  addressProblem, addressShown, serverCard, serverDirectory, serverDraft, serverKeys, serverOutcome, type ExternalReadFailure, type RemoteServer,
   type ServerAction, type ServerActions, type ServerAuthentication, type ServerCard, type ServerDirectory, type ServerDraft, type ServerInspection, type ServerKeyInput,
   type ServerOutcome, type ServerReason, type ServerSave, type ServerText, type SourceIssue, type ToolRole, type UpstreamAnswer,
 } from '@flow/shared';
 import type { Handlers } from './gateway';
 import { readResult } from './mcp-reads';
+import { oneWindow, pageMark, questionPages } from './question-pages';
 import { SecretError, type Vault } from './secrets';
-import { describeTools, plainText, serverAlias, type StoredTool } from './server-tools';
+import { describeTools, plainAlias, plainText, serverAlias, type StoredTool } from './server-tools';
 import type { TeamPackages } from './team-packages';
 
 export interface ServerQuestion { message: string; detail: string; button: string }
@@ -32,7 +33,13 @@ export interface ServersOptions {
   changed(): void;
   teams?: Pick<TeamPackages, 'servers'>;
 }
-type Entry = { source: ServerSource; digest: string; card: ServerCard; tools: StoredTool[] };
+type Entry = {
+  source: ServerSource; digest: string; card: ServerCard; tools: StoredTool[];
+  /** The program found for the command now. */
+  program?: string;
+  /** Processes may know another server under this name. */
+  replaced: boolean;
+};
 type Failure = { digest: string; reason: ServerReason; detail?: string };
 class Refused extends Error {
   constructor(readonly reason: ServerReason, readonly detail?: string) { super(reason); }
@@ -46,6 +53,8 @@ const readFailures: Partial<Record<ServerReason, ExternalReadFailure>> = {
 };
 /** A server that is on, whatever its last answer was: the next call tries again and says what is wrong. */
 export const serverActive = (card: ServerCard) => ['on', 'key', 'signIn', 'failed'].includes(card.status);
+/** What the file itself says to the server: it is shown to the person, so it may hold no key. */
+const literals = (value: ServerSource['value']) => Object.values(('url' in value ? value.http_headers : value.env) ?? {}).filter(text => !text.includes('${secret:'));
 const cut = (value: number, low: number, high: number) => Math.round(Math.min(high, Math.max(low, value)));
 
 /** The MCP servers of the person: their files, the agreement to each of them, its keys, its connection and its tools (S8-06). */
@@ -62,8 +71,10 @@ export function mcpServers(options: ServersOptions) {
   let cached: { user: string; at: number; entries: Entry[]; errors: SourceIssue[] } | undefined;
   const sensitive = redactor.containsSecret;
 
-  // Keys. A key belongs to one account, one file and one address or command: a changed address never gets it.
-  const destination = ({ value }: ServerSource) => 'url' in value ? new URL(value.url).origin : commandLine(value);
+  // Keys. A key belongs to one account, one file and one address, or one command with all that decides what it runs as: its
+  // folder and variables. Whatever of it changes, the key is asked for again.
+  const destination = ({ value }: ServerSource) => 'url' in value ? new URL(value.url).origin :
+    JSON.stringify([commandLine(value), value.cwd ?? '', canonical(value.env ?? {}), canonical(value.env_vars ?? [])]);
   const slotOf = (...parts: string[]) => sourceDigest(JSON.stringify(parts));
   function keySlot(user: string, source: ServerSource, label: string) {
     const { name, value } = source;
@@ -90,6 +101,14 @@ export function mcpServers(options: ServersOptions) {
     }
   }
   const save = (slot: string, value: string) => vault.put(vaultName(slot), value).catch(() => { throw new Refused('vault'); });
+  /** A sign-in is one text in the keychain, but its tokens turn up one by one. */
+  function hideSession(text: string) {
+    try {
+      const { tokens, client } = JSON.parse(text) as { tokens?: Record<string, unknown>; client?: Record<string, unknown> };
+      for (const value of [tokens?.access_token, tokens?.refresh_token, tokens?.id_token, client?.client_secret]) if (typeof value === 'string') redactor.protect(value);
+    } catch { /* Not a sign-in: the gateway refuses it. */ }
+    return text;
+  }
   const erase = (slots: string[]) => Promise.all(slots.map(slot => vault.remove(vaultName(slot)).catch(() => false)));
 
   // Files.
@@ -115,22 +134,25 @@ export function mcpServers(options: ServersOptions) {
     });
     const failed = failures.get(path);
     const failure = !options.online() ? { reason: 'gateway' as const, detail: undefined } : failed?.digest === digest ? failed : undefined;
+    const program = 'url' in value ? undefined : findProgram(value.command, person.env.PATH ?? '', launchFolder(value, person.home));
+    // The word was given for the program that was shown. When another one is found now, it has to be given again.
+    const agreed = row.confirmed && (!program || memory.program === program);
     const wrong = failure && { reason: failure.reason, ...(failure.detail && { detail: failure.detail }) };
     const state: Pick<ServerCard, 'status' | 'reason' | 'detail'> =
       flow?.desktop_only ? { status: 'off', reason: 'desktop' } :
-      !row.confirmed ? { status: row.changed ? 'changed' : value.enabled === false ? 'off' : 'new', ...wrong } :
+      !agreed ? { status: row.changed || row.confirmed ? 'changed' : value.enabled === false ? 'off' : 'new', ...wrong } :
       row.off || value.enabled === false ? { status: 'off', ...wrong } :
       keys.some(key => !key.saved) ? { status: 'key', reason: 'key' } :
       wrong ? { status: waitsForKey.has(wrong.reason) ? 'key' : wrong.reason === 'signIn' ? 'signIn' : 'failed', ...wrong } : { status: 'on' };
     const card = serverCard.parse({
-      path, revision: row.revision, digest, name, title, origin, ...state, agreed: row.confirmed, keys, signedIn: memory.signedIn,
+      path, revision: row.revision, digest, name, title, origin, ...state, agreed, keys, signedIn: memory.signedIn,
       ...('url' in value ? { transport: 'http', target: value.url } : { transport: 'stdio', target: commandLine(value), folder: launchFolder(value, person.home) }),
       variables: serverVariables(value), removed: memory.removed, ...(memory.checkedAt && { checkedAt: memory.checkedAt }),
       tools: memory.tools.map(({ about, name, wire, title, access, unusable }) =>
         ({ name, wire, ...(title && { title }), access, ...(unusable && { unusable }), description: plainText(about, 500) })),
       roles: [...new Set(flow?.agents ?? roles)], projects: origin.kind === 'repo' ? [origin.key] : flow?.projects ?? [], workflows: flow?.workflows ?? [],
     });
-    return { source, digest, card, tools: memory.tools };
+    return { source, digest, card, tools: memory.tools, program, replaced: memory.replaced || (row.confirmed && !agreed) };
   }
   function read(user: string, fresh = false) {
     if (!fresh && cached?.user === user && Date.now() - cached.at < 300 && Date.now() >= cached.at) return cached;
@@ -138,18 +160,14 @@ export function mcpServers(options: ServersOptions) {
     for (const { path } of all.slice(maxServerFiles)) errors.push({ path, line: 1, retained: false, message: 'В «Потоке» доступно до ' + maxServerFiles + ' серверов.' });
     const kept = all.slice(0, maxServerFiles).map(source => ({ source, digest: serverDigest(source) }));
     db.servers(user).observe(kept.map(({ source, digest }) => ({ path: source.path, digest })));
-    const layers = new Map<string, Set<string>>();
     const entries = kept.flatMap<Entry>(({ source, digest }) => {
       const { origin, path } = source;
       const layer = origin.kind === 'repo' ? 'repo/' + origin.key : '';
-      const taken = layers.get(layer) ?? new Set();
-      layers.set(layer, taken);
-      const name = serverAlias(source.name, taken, path);
-      taken.add(name);
       try {
+        const name = db.servers(user).alias(path, { layer, title: source.name }, taken => serverAlias(source.name, taken, path));
         const entry = describe(user, source, digest, name);
         const { target, title, folder = '', variables, projects, workflows } = entry.card;
-        if ([target, title, folder, ...variables, ...projects, ...workflows].some(sensitive)) throw new Refused('file');
+        if ([target, title, folder, ...variables, ...projects, ...workflows, ...literals(source.value)].some(sensitive)) throw new Refused('file');
         return [entry];
       } catch (error) {
         errors.push({ path, line: 1, retained: false, message: error instanceof Refused ? hidden : 'Проверьте имя сервера, роли, проекты и процессы в его файле.' });
@@ -228,6 +246,7 @@ export function mcpServers(options: ServersOptions) {
     const slot = sessionSlot(user, source);
     const signedIn = entry.card.signedIn;
     const session = signedIn ? await secret(slot, signal) : undefined;
+    if (session !== undefined) hideSession(session);
     if (lost.length || (signedIn && session === undefined)) {
       facts(user, path, digest, memory => ({ keys: { ...memory.keys, ...Object.fromEntries(lost.map(item => [item, false])) }, signedIn: session !== undefined }));
       throw new Refused(lost.length ? 'key' : 'signIn');
@@ -236,6 +255,7 @@ export function mcpServers(options: ServersOptions) {
     if (target.transport === 'stdio') {
       const program = findProgram(target.command, person.env.PATH ?? '', target.cwd);
       if (!program) throw new Refused('program');
+      if (program !== db.servers(user).read(path)?.memory.program) throw new Refused('stale');
       target.command = program;
     }
     signal.throwIfAborted();
@@ -276,15 +296,13 @@ export function mcpServers(options: ServersOptions) {
     return entry;
   }
   const refOf = ({ card: { path, digest, revision } }: Entry) => ({ path, digest, revision });
-  /** Everything the person agrees to: the exact address, or the whole command with the program, the folder and the variables it gets. */
-  function terms({ source: { value }, card }: Entry) {
-    const secrets = card.keys.map(key => key.label).join(', ');
-    if ('url' in value) return ['Адрес: ' + value.url, ...(secrets ? ['Ключи, которые получит этот адрес: ' + secrets] : [])];
-    const folder = launchFolder(value, person.home);
-    const program = findProgram(value.command, person.env.PATH ?? '', folder);
+  /** Everything the person agrees to: the exact address with its headers, or the whole command with the program, the folder and the variables of its file. */
+  function terms({ source: { value }, card, program, replaced }: Entry) {
+    const given = givenValues(value).join('\n');
+    const before = replaced ? ['Процессы с сервером «' + card.name + '» после этого будут работать с тем, что показано здесь.'] : [];
+    if ('url' in value) return ['Адрес: ' + addressShown(value.url), ...(given ? ['Заголовки:\n' + given] : []), ...before];
     if (!program) throw new Refused('program');
-    const inherited = card.variables.filter(name => !inheritedVariables.includes(name));
-    return ['Команда:\n' + card.target, 'Программа: ' + program, 'Папка: ' + folder, 'Переменные: ' + (inherited.join(', ') || 'нет')];
+    return ['Команда:\n' + card.target, 'Программа: ' + program, 'Папка: ' + launchFolder(value, person.home), given ? 'Переменные:\n' + given : 'Переменные: нет', ...before];
   }
   function question(entry: Entry): ServerQuestion {
     const { source: { value }, card } = entry;
@@ -293,7 +311,14 @@ export function mcpServers(options: ServersOptions) {
       { message: 'Запускать программу «' + card.title + '»?', button: 'Запускать',
         detail: [...terms(entry), 'Она будет работать на этом компьютере с вашими правами. Запускайте только программы, которым доверяете.'].join('\n\n') };
   }
-  const asked = (user: string, { source }: Entry) => db.servers(user).read(source.path)?.confirmed !== true;
+  const asked = (user: string, { source }: Entry) => find(user, source.path)?.card.agreed !== true;
+  /** A long question takes several windows, and a refusal in any of them is a refusal of all. */
+  async function confirmed({ detail, ...rest }: ServerQuestion) {
+    const pages = questionPages(detail);
+    for (const [index, page] of pages.entries())
+      if (!await options.confirm({ ...rest, button: index + 1 < pages.length ? 'Дальше' : rest.button, detail: [pageMark(index, pages.length), page].filter(Boolean).join('\n\n') })) return false;
+    return true;
+  }
   /** What is there now must be what the person has just seen. */
   function unchanged(user: string, before: Entry) {
     const now = find(user, before.source.path);
@@ -303,20 +328,20 @@ export function mcpServers(options: ServersOptions) {
   async function agree(user: string, before: Entry, generation: number) {
     if (before.source.value.flow?.desktop_only) throw new Refused('desktop');
     if (asked(user, before)) {
-      if (!await options.confirm(question(before))) throw new Refused('declined');
+      if (!await confirmed(question(before))) throw new Refused('declined');
       if (owner(generation) !== user) throw new Refused('account');
       unchanged(user, before);
     }
     switchOn(user, before);
   }
-  function switchOn(user: string, { source, digest }: Entry) {
+  function switchOn(user: string, { source, digest, program }: Entry) {
     if (source.value.enabled === false) {
       if (source.origin.kind !== 'user') throw new Refused('file');
       files.enable(source);
     }
     const now = find(user, source.path);
     if (now?.digest !== digest) throw new Refused('stale');
-    if (['new', 'changed', 'off'].includes(now.card.status)) db.servers(user).confirm(refOf(now));
+    if (['new', 'changed', 'off'].includes(now.card.status)) db.servers(user).confirm(refOf(now), program);
   }
   /** Opens a server that is on. The reason of a failure stays on its card. */
   async function start(user: string, path: string) {
@@ -345,6 +370,7 @@ export function mcpServers(options: ServersOptions) {
     facts(user, input.path, entry.digest, () => ({ removed: [] }));
     await start(user, input.path);
   });
+  const warning = 'Программы будут работать на этом компьютере с вашими правами, а чат сможет отправлять серверам запросы. Включайте только то, чему доверяете.';
   /**
    * Many servers with one press. The window of the system still shows every command and address in full: a few servers at a time,
    * because a longer window would not fit the screen and its end would be agreed to unseen.
@@ -363,16 +389,17 @@ export function mcpServers(options: ServersOptions) {
         if (!asked(user, entry)) continue;
         let text: string;
         try { text = [entry.card.title, ...terms(entry)].join('\n'); } catch (error) { failed(user, entry, error); continue; }
+        // One that does not fit has windows of its own.
         const page = pages.at(-1);
-        if (page && page.length < 5 && page.reduce((size, item) => size + item.text.length, text.length) <= 1200) page.push({ entry, text });
+        if (page && page.length < 5 && oneWindow([warning, ...page.map(item => item.text), text].join('\n\n'))) page.push({ entry, text });
         else pages.push([{ entry, text }]);
       }
       let agreed = !pages.length;
       for (const [index, page] of pages.entries()) {
-        const many = pages.length > 1 ? ' Окно ' + (index + 1) + ' из ' + pages.length + '.' : '';
-        if (!await options.confirm({ message: page.length > 1 ? 'Включить серверы (' + page.length + ')?' : 'Включить сервер «' + page[0]!.entry.card.title + '»?',
+        const many = pages.length > 1 ? ' Часть ' + (index + 1) + ' из ' + pages.length + '.' : '';
+        if (!await confirmed({ message: page.length > 1 ? 'Включить серверы (' + page.length + ')?' : 'Включить сервер «' + page[0]!.entry.card.title + '»?',
           button: page.length > 1 ? 'Включить все' : 'Включить',
-          detail: ['Программы будут работать на этом компьютере с вашими правами, а чат сможет отправлять серверам запросы. Включайте только то, чему доверяете.' + many,
+          detail: [warning + many,
             ...page.map(item => item.text)].join('\n\n') })) break;
         if (owner(generation) !== user) throw new Refused('account');
         agreed = true;
@@ -407,12 +434,13 @@ export function mcpServers(options: ServersOptions) {
   const slots = (user: string, source: ServerSource) => serverKeys(source.value).map(label => keySlot(user, source, label).slot);
   const remove = (input: ServerAction) => act(input.generation, undefined, async user => {
     const { source } = exactly(user, input);
+    const saved = Object.keys(db.servers(user).read(input.path)?.memory.keys ?? {});
     if (source.origin.kind !== 'user') throw new Refused('file');
     files.remove(source);
     failures.delete(input.path);
     stop(input.path);
     db.servers(user).forget(input.path);
-    await erase([...slots(user, source), sessionSlot(user, source)]);
+    await erase([...new Set([...saved, ...slots(user, source), sessionSlot(user, source)])]);
   });
 
   /** `Authorization` is sent as `Bearer <key>` unless the file says otherwise, so a pasted «Bearer» is not needed twice. */
@@ -476,7 +504,7 @@ export function mcpServers(options: ServersOptions) {
     } })).catch(() => { throw new Refused('stale'); });
     if (answer.type !== 'signedIn') throw answer.type === 'failed' ? new Refused(answer.reason, answer.detail) : new Refused('protocol');
     if (owner(input.generation) !== user) throw new Refused('account');
-    await save(slot, answer.session);
+    await save(slot, hideSession(answer.session));
     facts(user, path, digest, () => ({ signedIn: true }));
     disconnect(path);
     failures.delete(path);
@@ -486,7 +514,11 @@ export function mcpServers(options: ServersOptions) {
   // Adding.
   const origin = { kind: 'user' as const };
   const pasted = (text: string) => parseServers(text, person.home);
-  const own = (user: string, name: string) => read(user, true).entries.find(item => item.source.origin.kind === 'user' && item.source.name.toLowerCase() === name.toLowerCase());
+  /** The server that already has this name, or the short name it gives. */
+  function own(user: string, name: string) {
+    const mine = read(user, true).entries.filter(item => item.source.origin.kind === 'user'), short = plainAlias(name);
+    return mine.find(item => item.source.name.toLowerCase() === name.toLowerCase()) ?? mine.find(item => item.card.name === short);
+  }
   function inspect({ generation, text }: ServerText): ServerInspection {
     const user = owner(generation);
     if (!user) throw new Error('No current account');
@@ -510,7 +542,7 @@ export function mcpServers(options: ServersOptions) {
       const labels = serverKeys(value);
       const values = [...new Map([...item.given, ...Object.entries(keys)])].filter(([label]) => labels.includes(label)).map(([label, text]) => [label, cleanKey(text, 'url' in value)] as const);
       const previous = own(user, name);
-      if (previous && !replace) throw new Refused('name');
+      if (previous && (!replace || paths.includes(previous.source.path))) throw new Refused('name');
       if (previous && busy.has(previous.source.path)) throw new Refused('busy');
       let path: string;
       try { path = files.save(name, value, previous?.source); } catch (error) {
@@ -597,6 +629,16 @@ export function mcpServers(options: ServersOptions) {
     },
     'mcp.inspect': inspect, 'mcp.save': add, 'mcp.connect': turnOn, 'mcp.connectAll': turnOnAll, 'mcp.disable': turnOff, 'mcp.setKey': setKey, 'mcp.authenticate': authenticate, 'mcp.remove': remove,
   };
+  const lists = new Map<string, { again: boolean; done: Promise<void> }>();
+  async function relist(connection: string) {
+    const item = connections.get(connection);
+    if (!item || !upstream || owner() !== item.user) return;
+    const answer = await upstream.request({ kind: 'list', connection, timeout: 30_000 }, { signal: AbortSignal.timeout(60_000) }).catch(() => undefined);
+    const entry = find(item.user, item.path);
+    if (answer?.type !== 'tools' || entry?.digest !== item.digest || !connections.has(connection)) return;
+    remember(item.user, entry, answer.tools);
+    news();
+  }
   return {
     handlers, scan, offered, call,
     /** Every server with the parameters of its tools, and those of them that are on: only these are for agents. */
@@ -622,16 +664,17 @@ export function mcpServers(options: ServersOptions) {
     /** News from the gateway about a connection. */
     renewed(connection: string, session: string) {
       const item = connections.get(connection);
-      if (item) void save(item.slot, session).catch(() => { failures.set(item.path, { digest: item.digest, reason: 'vault' }); news(); });
+      if (item) void save(item.slot, hideSession(session)).catch(() => { failures.set(item.path, { digest: item.digest, reason: 'vault' }); news(); });
     },
-    async listed(connection: string) {
-      const item = connections.get(connection);
-      if (!item || !upstream || owner() !== item.user) return;
-      const answer = await upstream.request({ kind: 'list', connection, timeout: 30_000 }, { signal: AbortSignal.timeout(60_000) }).catch(() => undefined);
-      const entry = find(item.user, item.path);
-      if (answer?.type !== 'tools' || entry?.digest !== item.digest || !connections.has(connection)) return;
-      remember(item.user, entry, answer.tools);
-      news();
+    /** A server may say so all the time: one list is read at a time, and one more for all that came meanwhile. */
+    listed(connection: string) {
+      const now = lists.get(connection);
+      if (now) { now.again = true; return now.done; }
+      const work = { again: false, done: Promise.resolve() };
+      lists.set(connection, work);
+      return work.done = (async () => {
+        try { do { work.again = false; await relist(connection); } while (work.again); } finally { lists.delete(connection); }
+      })();
     },
   };
 }

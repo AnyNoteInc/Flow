@@ -332,14 +332,14 @@ it('leaves room for every server when one has hundreds of tools', async () => {
 
 it('isolates policies for two origins sharing one alias and preserves older prohibitions', async () => {
   const name = toolAlias('docs', 'search');
-  db.toolActions.set(app.user(), db.access.epoch(), name, 'deny', 'analyst');
-  expect(db.toolActions.policy(app.user(), name, 'analyst', 'mcp/docs.toml')).toBe('deny');
-  db.toolActions.set(app.user(), db.access.epoch(), name, 'allow', 'analyst', 'repo/catalog-api/mcp/docs.toml');
-  expect(db.toolActions.policy(app.user(), name, 'analyst', 'repo/catalog-api/mcp/docs.toml')).toBe('allow');
-  expect(db.toolActions.policy(app.user(), name, 'analyst', 'mcp/docs.toml')).toBe('deny');
-  db.toolActions.set(app.user(), db.access.epoch(), name, 'ask', 'analyst', 'mcp/docs.toml');
-  expect(db.toolActions.policy(app.user(), name, 'analyst', 'mcp/docs.toml')).toBe('ask');
-  expect(db.toolActions.policy(app.user(), name, 'analyst', 'repo/catalog-api/mcp/docs.toml')).toBe('allow');
+  db.toolActions.set(app.user(), db.access.epoch(), { role: 'analyst', name }, 'deny');
+  expect(db.toolActions.policy(app.user(), { role: 'analyst', name, path: 'mcp/docs.toml', wire: 'search' })).toBe('deny');
+  db.toolActions.set(app.user(), db.access.epoch(), { role: 'analyst', name, path: 'repo/catalog-api/mcp/docs.toml', wire: 'search' }, 'allow');
+  expect(db.toolActions.policy(app.user(), { role: 'analyst', name, path: 'repo/catalog-api/mcp/docs.toml', wire: 'search' })).toBe('allow');
+  expect(db.toolActions.policy(app.user(), { role: 'analyst', name, path: 'mcp/docs.toml', wire: 'search' })).toBe('deny');
+  db.toolActions.set(app.user(), db.access.epoch(), { role: 'analyst', name, path: 'mcp/docs.toml', wire: 'search' }, 'ask');
+  expect(db.toolActions.policy(app.user(), { role: 'analyst', name, path: 'mcp/docs.toml', wire: 'search' })).toBe('ask');
+  expect(db.toolActions.policy(app.user(), { role: 'analyst', name, path: 'repo/catalog-api/mcp/docs.toml', wire: 'search' })).toBe('allow');
 });
 
 it('exports different role policies and one shared domain restriction across identical project aliases', async () => {
@@ -350,8 +350,8 @@ it('exports different role policies and one shared domain restriction across ide
   const scan = vi.spyOn(app.servers, 'known').mockReturnValue([entry!, { ...entry!, card: project }]);
   try {
     const name = toolAlias('docs', 'search');
-    db.toolActions.set(app.user(), db.access.epoch(), name, 'deny', 'analyst', user.path);
-    db.toolActions.set(app.user(), db.access.epoch(), name, 'ask', 'analyst', project.path);
+    db.toolActions.set(app.user(), db.access.epoch(), { role: 'analyst', name, path: user.path, wire: 'search' }, 'deny');
+    db.toolActions.set(app.user(), db.access.epoch(), { role: 'analyst', name, path: project.path, wire: 'search' }, 'ask');
     db.toolActions.set(app.user(), db.access.epoch(), 'stdio/docs', 'deny');
     db.memory(app.user()).claim();
     const rules = portableSnapshot(db, app.user(), handler).permissions.external;
@@ -367,8 +367,8 @@ it('exports different role policies and one shared domain restriction across ide
 it('keeps source and domain restrictions after switching a server off without exporting grants or approval metadata', async () => {
   const { path } = app.card();
   const name = toolAlias('docs', 'search');
-  db.toolActions.set(app.user(), db.access.epoch(), name, 'deny', 'analyst', path);
-  db.toolActions.set(app.user(), db.access.epoch(), name, 'allow', 'chat', path);
+  db.toolActions.set(app.user(), db.access.epoch(), { role: 'analyst', name, path: path, wire: 'search' }, 'deny');
+  db.toolActions.set(app.user(), db.access.epoch(), { role: 'chat', name, path: path, wire: 'search' }, 'allow');
   db.toolActions.set(app.user(), db.access.epoch(), 'stdio/docs', 'deny');
   const original = handler.policies(app.user());
   expect(await app.act('disable')).toMatchObject({ ok: true });
@@ -376,4 +376,32 @@ it('keeps source and domain restrictions after switching a server off without ex
   expect(result).toEqual(original);
   expect(result.find(row => row.role === 'analyst' && row.name === name)).toMatchObject({ domain: 'deny', policy: 'deny' });
   expect(JSON.stringify(result)).not.toMatch(/allow|approved|digest|revision|toml/);
+});
+
+it('gives neither a right nor the place in a published step to a newcomer with the same name', async () => {
+  const id = 'daily', plain = summaryGraph(id, 'billing-api', 'billing');
+  const graph = { ...plain, nodes: plain.nodes.map(node => node.id === 'analyst' && node.type === 'agent' ? { ...node, parameters: { ...node.parameters, servers: ['docs'] } } : node) };
+  const item = workflowCatalog(home, db.graphs, createRedactor()).save({ graph, expected: null });
+  const version = { revision: item.revision, digest: item.digest };
+  db.graphs.apply(id, version, 'active');
+  const { run } = db.runs.enqueue(id, { source: 'manual', time: new Date().toISOString(), title: 'Сводка', key: randomUUID(), project: 'billing-api' }, 0, version);
+  db.runs.claim(1, [id]);
+  db.runs.begin(run.id, 'agent', 'analyst');
+  const target = { workflowId: id, runId: run.id, role: 'analyst' as const };
+  const step = async () => (await connect(target).frame() as { tools: { name: string }[] }).tools.map(tool => tool.name).sort();
+  await policy('search', 'deny');
+  const own = [toolAlias('docs', 'add_comment')];
+  expect(await step()).toEqual(own);
+  // Earlier in the folder, the same name and tools, and the person even switched it on.
+  app.write(demo, 'a.toml');
+  expect(await app.act('connect', {}, app.card('mcp/a.toml'))).toMatchObject({ ok: true });
+  expect(await step()).toEqual(own);
+  const selected = async (path: string) => (await handler.handlers['mcp.permissions']!({ generation })).entries.find(entry => entry.path === path && entry.role === 'chat' && entry.tool === 'search')!;
+  expect((await selected('mcp/docs.toml')).selected).toBe('deny');
+  await policy('search', 'allow', 'mcp/a.toml');
+  expect((await selected('mcp/docs.toml')).selected).toBe('deny');
+  // Without the first one the step has no server at all.
+  await app.act('remove', {}, app.card('mcp/docs.toml'));
+  app.restart();
+  expect(app.card('mcp/a.toml').name).not.toBe('docs');
 });
