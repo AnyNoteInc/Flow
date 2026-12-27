@@ -29,7 +29,7 @@ describe('the addresses', () => {
     // The address of cloud machines' keys, and what is no host at all: nobody's.
     ['169.254.169.254', 'a.example', false, false], ['fe80::1', 'a.example', false, false], ['0.0.0.0', 'a.example', false, false], ['224.0.0.1', 'a.example', false, false],
     // This computer answers to its own name only, so that no name on the web leads there.
-    ['127.0.0.1', 'rebind.example', false, false], ['::1', 'rebind.example', false, false], ['127.0.0.1', '127.0.0.1', false, true], ['127.0.0.1', 'localhost', false, true],
+    ['127.0.0.1', 'rebind.example', false, false], ['::1', 'rebind.example', false, false], ['127.0.0.1', '127.0.0.1', false, true], ['127.0.0.1', 'localhost', false, true], ['::1', '::1', false, true],
   ])('%s of %s', (address, host, anybody, person) => {
     expect([reachable(address, host, false), reachable(address, host, true)]).toEqual([anybody, person]);
   });
@@ -53,6 +53,15 @@ describe('a page', () => {
     expect(first).toEqual({ url: origin + '/x', page: { title: 'Сборка', text: 'Готово: 3 < 5', facts: {}, tag: '"1"', password: false, empty: false } });
     expect(await webPage(origin + '/x', true, signal, '"1"')).toBe('same');
     for (const { headers } of seen) for (const name of ['cookie', 'authorization', 'referer', 'origin']) expect(headers[name]).toBeUndefined();
+  });
+  it('is read at the other address of this computer when the person typed it', async () => {
+    const six = createServer((request, response) => { html('<p>Шесть</p>')(request, response); });
+    await new Promise<void>(done => six.listen(0, '::1', done));
+    try {
+      const address = 'http://[::1]:' + (six.address() as AddressInfo).port + '/';
+      expect(await webPage(address, true, signal)).toMatchObject({ page: { text: 'Шесть' } });
+      expect(await reason(webPage(address, false, signal))).toBe('access');
+    } finally { six.close(); }
   });
   it('is followed to another place of the same site', async () => {
     answer = (request, response) => request.url === '/a' ? response.writeHead(302, { location: '/b' }).end() : html('<p>Там</p>', { etag: '"2"' })(request, response);

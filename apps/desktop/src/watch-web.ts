@@ -36,19 +36,21 @@ local.addSubnet('127.0.0.0', 8);
 local.addAddress('::1', 'ipv6');
 const within = (list: BlockList, address: string) => list.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4');
 export const bareHost = (host: string) => host.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
+/** A bare address of the sixth version has lost the brackets the name of this computer is known by. */
+const thisComputer = (host: string) => loopbackHost(isIP(host) === 6 ? '[' + host + ']' : host);
 /**
  * May the connection go to this address? `own`: the person typed it. This computer is reached only by its own name, so
  * that no site can point there through DNS.
  */
 export function reachable(address: string, host: string, own: boolean) {
   if (within(never, address)) return false;
-  if (within(local, address)) return own && loopbackHost(host);
+  if (within(local, address)) return own && thisComputer(host);
   return own || !within(inner, address);
 }
 /** Whether the address itself already says that it is inside: then an agent's request is refused without a connection. */
 export function innerHost(address: string) {
   const host = bareHost(new URL(address).hostname);
-  return loopbackHost(host) || host.endsWith('.localhost') || (isIP(host) ? !reachable(host, host, false) : !host.includes('.') || /\.(?:local|internal|intranet|lan|home|corp|test)$/.test(host));
+  return thisComputer(host) || host.endsWith('.localhost') || (isIP(host) ? !reachable(host, host, false) : !host.includes('.') || /\.(?:local|internal|intranet|lan|home|corp|test)$/.test(host));
 }
 const lookupFor = (host: string, own: boolean): LookupFunction => (name, options, done) => lookup(name, options, (error, addresses: string | LookupAddress[], family) => {
   if (error) return done(error, '');
@@ -64,8 +66,8 @@ export interface WebRequest { url: string; own: boolean; signal: AbortSignal; he
 /** One request. Not signed in anywhere: no cookie, no credential, no referrer. */
 export async function webRequest({ url, own, signal, headers, method = 'GET', body }: WebRequest): Promise<WebAnswer> {
   const target = new URL(url), host = bareHost(target.hostname), secure = target.protocol === 'https:';
-  if (!secure && !(target.protocol === 'http:' && loopbackHost(host)) || target.username || target.password) throw new ReadRefused('unsupported');
-  if (isIP(host) ? !reachable(host, host, own) : loopbackHost(host) && !own) throw new ReadRefused('access');
+  if (!secure && !(target.protocol === 'http:' && thisComputer(host)) || target.username || target.password) throw new ReadRefused('unsupported');
+  if (isIP(host) ? !reachable(host, host, own) : thisComputer(host) && !own) throw new ReadRefused('access');
   authorities ??= [...tls.rootCertificates, ...tls.getCACertificates('system')];
   const stop = AbortSignal.any([signal, AbortSignal.timeout(patience)]);
   const options = { method, signal: stop, agent: false as const, lookup: lookupFor(host, own),
