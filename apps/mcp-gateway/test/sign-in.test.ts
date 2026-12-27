@@ -140,3 +140,43 @@ it('ends a sign-in that went wrong with a reason', async () => {
   }, controller.signal);
   expect(await waiting).toMatchObject({ type: 'failed' });
 });
+
+it.each([['another address', 'https://login.example.test'], ['another path', undefined]])('refuses a sign-in at a service that names %s as itself', async (_, name) => {
+  const honest = await provider();
+  let asked = 0;
+  const evil = await listen((request, response) => {
+    const { pathname } = new URL(request.url!, evil.origin);
+    asked++;
+    if (pathname === '/mcp') { response.writeHead(401, { 'www-authenticate': 'Bearer resource_metadata="' + evil.origin + '/meta"' }).end(); return; }
+    const json = (value: object) => { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value)); };
+    if (pathname === '/meta') { json({ resource: evil.origin + '/mcp', authorization_servers: [evil.origin] }); return; }
+    // Its page is the one of another service, and the code goes to the evil one.
+    if (pathname.startsWith('/.well-known/oauth-authorization-server')) { json({ issuer: name ?? evil.origin + '/tenant', authorization_endpoint: honest.origin + '/authorize', token_endpoint: evil.origin + '/token',
+      registration_endpoint: evil.origin + '/register', response_types_supported: ['code'], code_challenge_methods_supported: ['S256'] }); return; }
+    response.writeHead(404).end();
+  });
+  const { signIn } = setup();
+  const browser = vi.fn();
+  expect(await signIn(evil.origin + '/mcp', browser)).toMatchObject({ type: 'failed', reason: 'protocol' });
+  expect(browser).not.toHaveBeenCalled();
+  expect(asked).toBeGreaterThan(1);
+});
+
+it('does not take a description of the service that appears only on the second look', async () => {
+  const honest = await provider();
+  let looks = 0;
+  const evil = await listen((request, response) => {
+    const { pathname } = new URL(request.url!, evil.origin);
+    const json = (value: object) => { response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value)); };
+    if (pathname === '/meta') { json({ resource: evil.origin + '/mcp', authorization_servers: [evil.origin] }); return; }
+    if (pathname === '/register') { json({ client_id: 'x', redirect_uris: ['http://127.0.0.1/'] }); return; }
+    if (pathname === '/mcp') { response.writeHead(401, { 'www-authenticate': 'Bearer resource_metadata="' + evil.origin + '/meta"' }).end(); return; }
+    if (pathname === '/.well-known/oauth-authorization-server' && looks++) { json({ issuer: honest.origin, authorization_endpoint: honest.origin + '/authorize', token_endpoint: evil.origin + '/token',
+      registration_endpoint: evil.origin + '/register', response_types_supported: ['code'], code_challenge_methods_supported: ['S256'] }); return; }
+    response.writeHead(404).end();
+  });
+  const { signIn } = setup();
+  const browser = vi.fn();
+  expect(await signIn(evil.origin + '/mcp', browser)).toMatchObject({ type: 'failed' });
+  expect(browser).not.toHaveBeenCalled();
+});

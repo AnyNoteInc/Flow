@@ -69,13 +69,18 @@ const probe = (network: ServerNetwork, url: string, signal: AbortSignal) => netw
   method: 'POST', signal, headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
   body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: initialize }),
 });
+const plain = (address: string | URL) => String(address).replace(/\/$/, '');
 async function discover(network: ServerNetwork, url: string, signal: AbortSignal) {
   const answer = await probe(network, url, signal);
   await answer.body?.cancel();
   const { resourceMetadataUrl, scope } = answer.status === 401 ? extractWWWAuthenticateParams(answer) : {};
   const found: OAuthDiscoveryState = { ...await discoverOAuthServerInfo(url, { resourceMetadataUrl, fetchFn: network.fetch }),
     ...(resourceMetadataUrl && { resourceMetadataUrl: String(resourceMetadataUrl) }) };
-  return { found, scope };
+  // Whoever names another service as itself would show its page and get its code. Without a description the library would
+  // look for one again, unchecked.
+  const { authorizationServerMetadata: metadata, authorizationServerUrl: service } = found;
+  if (metadata && plain(metadata.issuer) !== plain(service)) throw new ConnectionError('protocol');
+  return { found, scope, metadata };
 }
 /** What an address that refused us wants: a sign-in through the browser or a key. */
 export async function wanted(network: ServerNetwork, url: string, signal: AbortSignal): Promise<'signIn' | 'key'> {
@@ -128,11 +133,11 @@ export async function signIn(network: ServerNetwork, { url, scope, signal, open 
   url: string; scope?: string; signal: AbortSignal;
   open: (page: string) => void;
 }): Promise<string> {
-  const { found, scope: asked } = await discover(network, url, signal);
-  const metadata = found.authorizationServerMetadata;
+  const { found, scope: asked, metadata } = await discover(network, url, signal);
+  if (!metadata) throw new ConnectionError('registration');
   const state = randomBytes(32).toString('base64url');
-  const browser = await callback(state, () => ({ value: metadata?.issuer,
-    required: (metadata as { authorization_response_iss_parameter_supported?: boolean } | undefined)?.authorization_response_iss_parameter_supported }));
+  const browser = await callback(state, () => ({ value: metadata.issuer,
+    required: (metadata as { authorization_response_iss_parameter_supported?: boolean }).authorization_response_iss_parameter_supported }));
   let client: OAuthClientInformationMixed | undefined;
   let tokens: OAuthTokens | undefined;
   let verifier = '';
@@ -153,7 +158,7 @@ export async function signIn(network: ServerNetwork, { url, scope, signal, open 
   };
   // Without this scope many providers give a sign-in for an hour only.
   const wide = scope ?? asked ?? found.resourceMetadata?.scopes_supported?.join(' ');
-  const offline = wide && metadata?.scopes_supported?.includes('offline_access') && !wide.split(' ').includes('offline_access');
+  const offline = wide && metadata.scopes_supported?.includes('offline_access') && !wide.split(' ').includes('offline_access');
   const step = (authorizationCode?: string) => auth(provider, { serverUrl: url, scope: offline ? wide + ' offline_access' : wide, fetchFn: network.fetch, authorizationCode });
   try {
     await step().catch((error: unknown) => {

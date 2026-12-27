@@ -27,6 +27,8 @@ type Connection = {
 export type PoolEvents = {
   session?: (connection: string, session: string) => void;
   changed?: (connection: string) => void;
+  /** A program began or ended. */
+  program?: (pid: number, running: boolean) => void;
 };
 type Turn = {
   signal: AbortSignal;
@@ -96,7 +98,7 @@ export function upstreamPool({ loopback = false, events = {} }: { loopback?: boo
       client.onclose = () => { void drop(id, connection.program?.failure ?? new ConnectionError('refused', undefined, true), connection); };
     };
     if (target.transport === 'stdio') {
-      connection.program = new ProgramTransport(target);
+      connection.program = new ProgramTransport(target, undefined, events.program);
       await attempt(connection.program);
       return;
     }

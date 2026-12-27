@@ -1,9 +1,11 @@
 import { upstreamClient, type ToolAuthority, type UpstreamClient } from '@flow/mcp';
 import { gatewayDelivery, gatewayMessage, type McpEndpoint } from '@flow/shared';
 import type { Redactor, SessionLogger } from '@flow/logging';
+import { programGroups } from './program-groups';
 
 /** The gateway as a process: `utilityProcess` in the application. */
 export interface GatewayProcess {
+  readonly pid?: number;
   postMessage(message: unknown): void;
   on(event: 'message', receive: (message: unknown) => void): unknown;
   once(event: 'exit', ended: () => void): unknown;
@@ -31,10 +33,12 @@ const source = 'mcp-gateway';
 /** Keeps the gateway running: after a crash it starts again, later and later while it keeps failing (S8-06). */
 export async function startMcp({ fork, logs, redactor, tools, lost, back, ...news }: Options) {
   let worker: GatewayProcess | undefined, upstream: UpstreamClient | undefined, endpoint: McpEndpoint | undefined;
+  let groups: ReturnType<typeof programGroups> | undefined;
   let stopping = false, failures = 0, missed = 0, starting: GatewayProcess | undefined, timer: NodeJS.Timeout | undefined;
 
   function start() {
     const child = starting = fork(), since = Date.now();
+    const programs = programGroups(() => child.pid);
     const client = upstreamClient(frame => {
       if (stopping || worker !== child) throw new Error('Unavailable');
       child.postMessage(frame);
@@ -59,12 +63,13 @@ export async function startMcp({ fork, logs, redactor, tools, lost, back, ...new
         lost();
         again();
       }
-      child.once('exit', ended);
+      child.once('exit', () => { programs.sweep(); ended(); });
       child.on('message', raw => {
         if (over || stopping || client.receive(raw)) return;
         const result = gatewayMessage.safeParse(raw);
         if (!result.success || result.data.type === 'error') { child.kill(); ended(); return; }
         const message = result.data;
+        if (message.type === 'program') { if (message.running) programs.started(message.pid); else programs.ended(message.pid); return; }
         if (message.type === 'request') {
           if (!online()) return;
           const { frame, correlation } = message;
@@ -81,6 +86,7 @@ export async function startMcp({ fork, logs, redactor, tools, lost, back, ...new
           starting = undefined;
           missed = 0;
           upstream = client;
+          groups = programs;
           redactor.protect(message.endpoint.token);
           logs.log('info', 'gateway.ready', 'Локальный шлюз MCP готов', { source });
           resolve(endpoint = message.endpoint);
@@ -111,6 +117,8 @@ export async function startMcp({ fork, logs, redactor, tools, lost, back, ...new
   const available = () => !!worker && !stopping;
   return {
     endpoint: () => endpoint, available,
+    /** Programs of the person that run now. */
+    programs: () => groups?.size() ?? 0,
     /** The connections of the gateway that works now. */
     upstream: {
       request: (...args: Parameters<UpstreamClient['request']>) => upstream && available() ? upstream.request(...args) :

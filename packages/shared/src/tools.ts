@@ -78,5 +78,7 @@ export const gatewayMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('ready'), endpoint: mcpEndpoint }),
   z.strictObject({ type: z.literal('request'), correlation: z.uuid(), frame: gatewayFrame }),
   z.strictObject({ type: z.literal('denied') }),
+  /** S8-06: a program of the person began or ended. The core ends it when the gateway no longer can. */
+  z.strictObject({ type: z.literal('program'), pid: z.int().min(2), running: z.boolean() }),
   z.strictObject({ type: z.literal('error') }),
 ]);

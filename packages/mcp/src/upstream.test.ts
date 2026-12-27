@@ -55,7 +55,11 @@ it('answers for a gateway that hangs, stops or takes no more', async () => {
   client.receive({ type: 'confirm', id: id() });
   await vi.advanceTimersByTimeAsync(7000);
   expect(await hung).toEqual({ type: 'failed', reason: 'timeout', dispatched: true });
-  const many = Array.from({ length: 64 }, () => client.request(call, { signal }));
+  const from = (index: number) => ({ ...call, connection: String(index % 10).repeat(64) });
+  // One server that never answers leaves room for the others.
+  const many = Array.from({ length: 16 }, () => client.request(from(0), { signal }));
+  expect(await client.request(from(0), { signal })).toEqual({ type: 'failed', reason: 'busy' });
+  many.push(...Array.from({ length: 48 }, (_, index) => client.request(from(1 + index % 3), { signal })));
   expect(await client.request(call, { signal })).toEqual({ type: 'failed', reason: 'busy' });
   client.close();
   expect(await Promise.all(many)).toEqual(many.map(() => ({ type: 'failed', reason: 'gateway' })));

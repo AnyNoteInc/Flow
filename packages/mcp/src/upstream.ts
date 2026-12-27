@@ -13,8 +13,10 @@ type Listener = {
   session?: (connection: string, session: string) => void;
   changed?: (connection: string) => void;
 };
-type Pending = UpstreamTurn & { finish(answer: UpstreamAnswer | Error): void; confirmed?: true };
+type Pending = UpstreamTurn & { connection: string;  finish(answer: UpstreamAnswer | Error): void; confirmed?: true };
 const most = 64;
+/** One server that does not answer may not hold the places of all. */
+const share = 16;
 
 /** The core's end of the private channel to the connections of the gateway (S8-06). */
 export function upstreamClient(post: (frame: unknown) => void, events: Listener = {}) {
@@ -26,7 +28,7 @@ export function upstreamClient(post: (frame: unknown) => void, events: Listener 
   function request(input: UpstreamRequest, turn: UpstreamTurn): Promise<UpstreamAnswer> {
     if (turn.signal.aborted) return Promise.reject(new ToolRefusal('cancelled'));
     if (closed) return Promise.resolve({ type: 'failed', reason: 'gateway' });
-    if (pending.size >= most) return Promise.resolve({ type: 'failed', reason: 'busy' });
+    if (pending.size >= most || [...pending.values()].filter(item => item.connection === input.connection).length >= share) return Promise.resolve({ type: 'failed', reason: 'busy' });
     const id = randomUUID();
     return new Promise((resolve, reject) => {
       const stop = () => { tell({ type: 'abort', id }); entry.finish(new ToolRefusal('cancelled')); };
@@ -35,7 +37,7 @@ export function upstreamClient(post: (frame: unknown) => void, events: Listener 
         tell({ type: 'abort', id });
         entry.finish({ type: 'failed', reason: 'timeout', ...(entry.confirmed && { dispatched: true }) });
       }, input.timeout * 2 + 5000);
-      const entry: Pending = { ...turn, finish(answer) {
+      const entry: Pending = { ...turn, connection: input.connection, finish(answer) {
         if (!pending.delete(id)) return;
         clearTimeout(timer);
         turn.signal.removeEventListener('abort', stop);

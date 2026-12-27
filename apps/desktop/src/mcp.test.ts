@@ -1,6 +1,7 @@
-import { fork, type ChildProcess } from 'node:child_process';
+import { execFileSync, fork, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createRedactor, type SessionLogger } from '@flow/logging';
@@ -24,7 +25,7 @@ function gatewayProcess(): GatewayProcess & { child: ChildProcess } {
   const child = fork(join(import.meta.dirname, '../../mcp-gateway/dist/index.js'), [], {
     execArgv: ['--import', 'data:text/javascript,' + encodeURIComponent(port)], env: { FLOW_MCP_LOOPBACK: '1' }, stdio: 'ignore' });
   child.setMaxListeners(20);
-  return { child, postMessage: message => { child.send(message as object); }, on: (event, receive) => child.on(event, receive), once: (event, ended) => child.once(event, ended), kill: () => child.kill() };
+  return { child, pid: child.pid, postMessage: message => { child.send(message as object); }, on: (event, receive) => child.on(event, receive), once: (event, ended) => child.once(event, ended), kill: () => child.kill() };
 }
 /** What Codex does: one request with the lease of its conversation. */
 async function ask({ endpoint, grantToken, threadId, session }: ToolLease, method: string, params: object = {}) {
@@ -153,3 +154,25 @@ it('starts the gateway again later and later, tells once that it will not be bac
   await vi.advanceTimersByTimeAsync(120_000);
   expect(children).toHaveLength(7);
 });
+
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+it.each(['SIGTERM', 'SIGKILL'] as const)('ends the programs of a gateway that is gone · %s', async signal => {
+  const children: ChildProcess[] = [], lost = vi.fn();
+  const gateway = await startMcp({ logs, redactor: createRedactor(), lost, back: vi.fn(), session: vi.fn(), changed: vi.fn(),
+    fork: () => { const started = gatewayProcess(); children.push(started.child); return started; }, tools: { respond: vi.fn(), denied: vi.fn(), clear: vi.fn() } });
+  over.push(() => gateway.close());
+  const app = await serverFixture({ mode: 'live', upstream: gateway.upstream });
+  over.push(() => app.close());
+  // It hears neither the end of its input nor a polite signal, and has a child of its own, as npx does.
+  const file = join(app.home, 'pids'), program = join(import.meta.dirname, '../../mcp-gateway/test/support/program.mjs');
+  app.write(`[mcp_servers.docs]\ncommand = ${JSON.stringify(process.execPath)}\nargs = ${JSON.stringify([program, 'child', file])}\n`);
+  expect(await app.act('connect')).toMatchObject({ ok: true });
+  const child = Number(readFileSync(file, 'utf8')), parent = Number(execFileSync('/bin/ps', ['-o', 'ppid=', '-p', String(child)], { encoding: 'utf8' }));
+  over.push(() => { for (const pid of [parent, child]) try { process.kill(pid, 'SIGKILL'); } catch { /* Gone, as it should be. */ } });
+  expect([alive(parent), alive(child)]).toEqual([true, true]);
+  await vi.waitFor(() => { expect(gateway.programs()).toBe(1); });
+  children[0]!.kill(signal);
+  await vi.waitFor(() => { expect(lost).toHaveBeenCalledOnce(); });
+  await vi.waitFor(() => { expect([alive(parent), alive(child)]).toEqual([false, false]); }, 3000);
+  expect(gateway.programs()).toBe(0);
+}, 30_000);

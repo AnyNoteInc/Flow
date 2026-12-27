@@ -28,7 +28,7 @@ export class ProgramTransport implements Transport {
   private log = '';
   private readonly buffer = new ReadBuffer({ maxBufferSize: maxMessage });
   private broken?: ConnectionError;
-  constructor(private readonly target: Program, private readonly grace = 1500) {}
+  constructor(private readonly target: Program, private readonly grace = 1500, private readonly report: (pid: number, running: boolean) => void = () => { /* Nobody asks. */ }) {}
 
   /** Why the program is gone, with the last line it wrote about itself. */
   get failure() { return this.broken; }
@@ -44,7 +44,7 @@ export class ProgramTransport implements Transport {
     this.ended = new Promise(resolve => {
       child.once('exit', () => { stop(child, 'SIGKILL'); });
       child.once('close', () => {
-        running.delete(child);
+        if (running.delete(child)) this.report(child.pid!, false);
         this.broken ??= new ConnectionError('exited', this.log.split('\n').map(line => line.trim()).findLast(Boolean), true);
         this.buffer.clear();
         resolve();
@@ -52,7 +52,7 @@ export class ProgramTransport implements Transport {
       });
     });
     await new Promise<void>((resolve, reject) => {
-      child.once('spawn', () => { running.add(child); resolve(); });
+      child.once('spawn', () => { running.add(child); this.report(child.pid!, true); resolve(); });
       child.once('error', () => { reject(this.broken ??= new ConnectionError('program')); });
     });
   }

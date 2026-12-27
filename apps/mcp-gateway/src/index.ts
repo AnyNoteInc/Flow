@@ -15,6 +15,8 @@ const port = parent;
 const running = new Map<string, AbortController>();
 const confirm = new Map<string, (accepted: boolean) => void>();
 let closing = false;
+// Asked to stop at once: the programs end with the process (program.ts).
+process.once('SIGTERM', () => { process.exit(0); });
 const post = (message: unknown) => port.postMessage(gatewayMessage.parse(message));
 const tell = (event: UpstreamEvent) => { if (!closing) port.postMessage(upstreamEvent.parse(event)); };
 const upstream = upstreamPool({
@@ -23,6 +25,7 @@ const upstream = upstreamPool({
   events: {
     session: (connection, session) => { tell({ type: 'session', connection, session }); },
     changed: connection => { tell({ type: 'changed', connection }); },
+    program: (pid, running) => { post({ type: 'program', pid, running }); },
   },
 });
 const requests = gatewayRequests((correlation, frame) => post({ type: 'request', correlation, frame }));
