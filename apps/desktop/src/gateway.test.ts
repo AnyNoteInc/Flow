@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ipcFailure } from '@flow/shared';
+import { ipcFailure, Refusal } from '@flow/shared';
 import { dispatch } from './gateway';
 import { uiUrl } from './ui-protocol';
 
@@ -53,6 +53,11 @@ describe('IPC gateway', () => {
   it('fails closed for future channels', async () => {
     const result = await dispatch(caller, sender, {}, 'computerUse.check', []);
     expect(result).toEqual(ipcFailure('NOT_IMPLEMENTED'));
+  });
+
+  it('names a refusal the person can act on', async () => {
+    const refusing = { 'auth.status': () => { throw new Refusal('CONFLICT'); } };
+    expect(await dispatch(caller, sender, refusing, 'auth.status', [])).toEqual(ipcFailure('CONFLICT'));
   });
 
   it('discards extra response properties and internal error details', async () => {

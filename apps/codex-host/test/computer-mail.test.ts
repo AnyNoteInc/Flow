@@ -170,7 +170,8 @@ async function setup(options: Options = {}) {
   for (const dir of [home, cwd]) await mkdir(dir, { recursive: true });
   const instructions = join(home, 'AGENTS.md');
   await writeFile(instructions, 'Test');
-  const fixture = { turns: [{ input: JSON.stringify([source]), answer: JSON.stringify(options.answer ?? report), duration: 5 }] };
+  const fixture = { turns: [{ input: JSON.stringify([source]), answer: JSON.stringify(options.answer ?? report), duration: 5 },
+    { input: 'Письма', answer: '{"report":"Две задачи."}', duration: 5 }] };
   type Request = { method?: string; id: string | number; params?: Record<string, unknown> };
   const sent: (Request & { sealed: boolean })[] = [];
   let readerClosed = false;
@@ -237,7 +238,7 @@ async function setup(options: Options = {}) {
       ...(options.verified ?? !options.exchange ? { computer } : {}), task: options.exchange ? { ...task, exchange } : task });
     return posted.findLast(item => 'id' in item && item.id === 'read');
   };
-  return { root, sent, live, posted, run };
+  return { root, host, sent, live, posted, run };
 }
 
 it.each([true, false])('pins the reader after the initial account announcement (Exchange %s)', async exchange => {
@@ -389,4 +390,28 @@ it('drops only the letters whose summary is missing, repeated or unsafe', () => 
   const surplus = [...full.map((_, i) => ({ id: String(i + 1), summary: letter.summary })), good];
   expect(mailSummary(full, 'gpt-test').result(task.threadId, answer(surplus)).items).toHaveLength(49);
   for (const rows of [[], bad]) expect(() => result(task.threadId, answer(rows))).toThrow();
+});
+
+// S8-11: the agents of a process with the block «Письма».
+const closed = { closed: true as const, role: 'analyst' as const, model: 'gpt-test', prompt: 'Собери задачи.', input: 'Письма', scope: { code: false as const, reason: 'none' as const } };
+async function agent(context: Awaited<ReturnType<typeof setup>>, change: object = {}) {
+  await context.host.handle({ id: 'agent', method: 'graphAgent', task: { ...closed, threadId: randomUUID(), ...change } });
+  return context.posted.findLast(item => 'id' in item && item.id === 'agent');
+}
+it('runs an agent that is given letters in a sealed thread that leaves no trace', async () => {
+  const context = await setup({ exchange: true });
+  expect(await agent(context)).toMatchObject({ type: 'graphAgent', answer: { report: 'Две задачи.' } });
+  expect(context.live.mock.calls).toEqual([[false, undefined]]);
+  expect(context.sent.find(call => call.method === 'thread/start')!.params).toMatchObject({ ephemeral: true, sandbox: 'read-only', cwd: expect.stringContaining('/workspace/sealed/'),
+    config: { 'features.memories': false, 'features.apps': false, 'features.shell_tool': false, web_search: 'disabled' } });
+});
+it.each([{ extraAnalyst: server }, { otherAccount: true }, { update: 'bound' as const }])('does not start it with a tool or another account (%#)', async options => {
+  const context = await setup({ exchange: true, ...options });
+  expect(await agent(context)).toMatchObject({ type: 'fault' });
+  expect(context.sent.some(call => call.method === 'turn/start')).toBe(false);
+});
+it.each([{ memory: true }, { scope: undefined }, { context: [] }])('refuses to open a closed agent (%#)', async change => {
+  const context = await setup({ exchange: true });
+  expect(await agent(context, change)).toMatchObject({ type: 'fault' });
+  expect(context.live).not.toHaveBeenCalled();
 });

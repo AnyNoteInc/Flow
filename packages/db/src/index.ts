@@ -44,7 +44,7 @@ export { type LocalFolderRow, type LocalFolderStore } from './local-folders.js';
 export { type LocalBranchRow, type LocalBranchStore, type LocalRepositoryRow } from './local-branches.js';
 export type { RunAccess } from './overview.js';
 export type { MessageRoutes, MessageNotice } from './comm-events.js';
-export type { RunOrigin, RunStore } from './runs.js';
+export type { RunOrigin, RunStore, StepReport } from './runs.js';
 import { settings } from './schema.js';
 
 const defaults: Partial<Record<SettingsGroup, SettingsValues>> = settingsDefaults;
@@ -77,6 +77,12 @@ export async function openStorage(home: string, options: DatabaseOptions & {
         if (runtimePlan.pending && checkDatabasePath(runtimeFile)?.size) await backup(runtime, backupFolder, true, 'runtime-before-migration');
       }
       if (runtimePlan.pending) runtimePlan.apply();
+      // S8-11: before any migration or cleanup of this release changes the settings the old approvals were given for.
+      if (runtime.prepare("SELECT 1 FROM pragma_table_info('workflow_deployments') WHERE name='rights'").get() &&
+          runtime.prepare('SELECT 1 FROM workflow_deployments WHERE rights IS NULL').get()) {
+        flow.prepare('ATTACH DATABASE ? AS runtime').run(runtimeFile);
+        try { publicationStore(flow, mode).carryRights(); } finally { flow.exec('DETACH DATABASE runtime'); }
+      }
       if (configPlan.pending) configPlan.apply();
     } finally {
       runtime.close();

@@ -5,13 +5,15 @@ import {
 } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
-  dailyMailId, sameRevision, teamProtocolVersion, teamPublicationResult, type AppliedVersion, type GraphRevision, type ProcessEvent, type PublicationCard,
-  type TeamPublication, type TeamPublicationResult, type WorkflowDocument, type WorkflowDeployment, type WorkflowSummary,
+  readsMailbox, sameRevision, teamProtocolVersion, teamPublicationResult, type AppliedVersion, type GraphRevision, type ProcessEvent, type PublicationCard,
+  type TeamPublication, type TeamPublicationResult, type WorkflowBlock, type WorkflowDocument, type WorkflowDeployment, type WorkflowSummary,
 } from '@flow/shared';
 import type { WorkflowCatalog } from './workflow-catalog';
 import type { WorkflowTests } from './workflow-tests';
 
-class InvalidApproval extends Error {}
+class InvalidApproval extends Error {
+  constructor(readonly reason: WorkflowBlock) { super(reason); }
+}
 const equal = (a: AppliedVersion | null, b: AppliedVersion | null) => sameRevision(a, b) && a?.status === b?.status;
 const outcome = { publish: 'active', unpublish: 'inactive', archive: 'archived' } as const;
 type Engine = Pick<N8nApi, 'request' | 'resume' | 'port' | 'webhook'>;
@@ -40,6 +42,7 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
   const uncertain = new Map<string, InstalledWorkflow>();
   const connections = new Map<string, InstalledWorkflow>();
   const progress = new Map<string, WorkflowDeployment>();
+  const refused = new Map<string, WorkflowBlock>();
   const tasks = new Map<string, Promise<void>>();
   let engine: Engine | undefined;
   let closed = false;
@@ -47,15 +50,33 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
   function state(id: string): WorkflowDeployment {
     if (!engine) return 'offline';
     const phase = progress.get(id);
-    if (phase === 'ready' && !connections.get(id)?.canStart?.()) return 'blocked';
+    if (phase === 'ready' && obstacle(id)) return 'blocked';
     return phase ?? 'inactive';
+  }
+  /** Why a running version may not start now. Read again every time: a switch turned back on opens the process. */
+  function obstacle(id: string): WorkflowBlock | undefined {
+    const card = connections.has(id) && engine && registry.latest(id)?.card;
+    if (!card) return 'decision';
+    try {
+      const current = check(engine!, card);
+      if (readsMailbox(card.content) && !mailReady?.(card)) return 'unavailable';
+      return current.completed && current.indexed && current.desired && current.goal.status === 'active' ? undefined : 'decision';
+    } catch (error) { return error instanceof InvalidApproval ? error.reason : 'file'; }
+  }
+  /** What the person has to do about a process that does not start. */
+  function blocked(id: string): WorkflowBlock | undefined {
+    const phase = engine && progress.get(id);
+    return phase === 'blocked' ? refused.get(id) ?? 'decision' : phase === 'ready' ? obstacle(id) : undefined;
   }
   function summary(id: string) {
     const result = catalog.summary(id);
     if (result.state !== 'invalid') {
       const current = state(id);
       if (current === 'applying') result.state = 'loading';
-      else if (current === 'failed' || current === 'blocked') result.state = 'unavailable';
+      else if (current === 'failed' || current === 'blocked') {
+        result.state = 'unavailable';
+        if (current === 'blocked') result.blocked = blocked(id);
+      }
       else if (current !== 'ready') result.state = 'offline';
     }
     return result;
@@ -70,36 +91,41 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
     const { workflowId: id, version, previous, report, action } = content;
     const latest = registry.latest(id);
     if (!latest || latest.card.id !== receipt.id || latest.card.digest !== receipt.digest || latest.stage === 'blocked')
-      throw new InvalidApproval();
+      throw new InvalidApproval('decision');
     const graph = catalog.version(id, version.revision);
-    if (!sameRevision(graph, version)) throw new InvalidApproval();
+    if (!sameRevision(graph, version)) throw new InvalidApproval('decision');
     // A team decision holds only for the server it named: after enrolling elsewhere it needs a new one (S5-14).
     if ((graph.graph.deployment === 'team' || content.server) && (!content.server || content.server !== db.team.get().device?.server))
-      throw new InvalidApproval();
+      throw new InvalidApproval('decision');
     const applied = db.graphs.applied(id);
     const goal = { ...version, status: outcome[action] };
     const completed = latest.stage === 'applied';
     const indexed = equal(applied, goal);
-    if (!indexed && !equal(applied, previous)) throw new InvalidApproval();
+    if (!indexed && !equal(applied, previous)) throw new InvalidApproval('decision');
     if (action === 'publish') {
       const validation = tests.validate(graph.graph);
-      if (!validation.ok || validation.fixture !== report?.fixture || registry.rights(id) !== content.rights) throw new InvalidApproval();
+      if (!validation.ok) throw new InvalidApproval(validation.reason === 'forbidden' ? 'decision' : 'unavailable');
+      if (validation.fixture !== report?.fixture) throw new InvalidApproval('check');
+      if (registry.rights(id, version.revision) !== latest.rights) throw new InvalidApproval('rights');
     }
-    if ((!completed || !indexed) && content.bindings && content.bindings !== registry.bindings(id)) throw new InvalidApproval();
+    if ((!completed || !indexed) && content.bindings && content.bindings !== registry.bindings(id)) throw new InvalidApproval('decision');
     if (!completed || !indexed) {
       if (action==='publish' && graph.graph.trigger.kind==='message') {
         let current:string|undefined;
-        try { current=grant?.(graph.graph); } catch { throw new InvalidApproval(); }
-        if (!current || content.commGrant!==current) throw new InvalidApproval();
+        try { current=grant?.(graph.graph); } catch { throw new InvalidApproval('unavailable'); }
+        if (!current || content.commGrant!==current) throw new InvalidApproval('rights');
       }
       const record = catalog.get(id);
-      if (record.damagedDraft || !sameRevision(record.draft, content.draft) || registry.rights(id) !== content.rights ||
-          JSON.stringify(tests.checked({ id, version })) !== JSON.stringify(report)) throw new InvalidApproval();
+      if (registry.rights(id, version.revision) !== latest.rights) throw new InvalidApproval('rights');
+      // The version that already runs was approved again as it is: neither its draft nor a newer check matters.
+      const again = action === 'publish' && !content.draft && sameRevision(version, previous);
+      if (record.damagedDraft || (!again && !sameRevision(record.draft, content.draft))) throw new InvalidApproval('draft');
+      if (!again && JSON.stringify(tests.checked({ id, version })) !== JSON.stringify(report)) throw new InvalidApproval('check');
     }
     const file = catalog.files.read(id, false);
     const desired = file?.digest === version.digest;
     if (!desired && (completed || latest.stage !== 'approved' || action !== 'publish' || file?.digest !== previous?.digest))
-      throw new InvalidApproval();
+      throw new InvalidApproval('file');
     return { graph, completed, indexed, goal, file, desired };
   }
 
@@ -225,13 +251,7 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
       const activated = registry.checkpoint(card.id, 'applied', installed?.id);
       db.schedules.sync(card, card.content.action === 'publish' ? firstDate(card.content.trigger, activated) : null);
       if (installed) {
-        installed.canStart = () => {
-          try {
-            if (id === dailyMailId && !mailReady?.(card)) return false;
-            const current = check(client, card);
-            return current.completed && current.indexed && current.desired && current.goal.status === 'active';
-          } catch { return false; }
-        };
+        installed.canStart = () => engine === client && connections.get(id) === installed && !obstacle(id);
         queue.attach(client, installed);
         connections.set(id, installed);
       }
@@ -244,6 +264,7 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
       if (closed || client !== engine) return;
       if (error instanceof InvalidApproval) {
         undoPending(card);
+        refused.set(id, error.reason);
         update(id, 'blocked');
       } else update(id, 'failed');
     }
@@ -270,9 +291,9 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
         latest?.stage !== 'applied' || latest.card.content.action !== 'publish' ||
         !sameRevision(latest.card.content.version, version)) throw new Error('Workflow unavailable');
     const graph = record.published.graph;
-    // Only the scheduler can supply an event for Apple Mail. A person starting
+    // Only the scheduler can supply an event for a process that reads letters. A person starting
     // the published version directly supplies no input. Reject tools and rules.
-    if (id === dailyMailId && input && (input.source !== 'schedule' || !origin?.canStart || origin.retryOf ||
+    if (readsMailbox(latest.card.content) && input && (input.source !== 'schedule' || !origin?.canStart || origin.retryOf ||
         input.key !== 'schedule.' + latest.card.id + '.' + Date.parse(input.time))) throw new Error('Unexpected mail trigger');
     if (graph.trigger.kind === 'message' && (!origin?.sourceEventId || !origin.canStart ||
         input?.source !== graph.trigger.source || input.externalId !== origin.sourceEventId)) throw new Error('Source event required');
@@ -284,11 +305,12 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
   function disconnect() {
     engine = undefined;
     progress.clear();
+    refused.clear();
     connections.clear();
     uncertain.clear();
   }
   return {
-    state, summary, apply, enqueue, disconnect,
+    state, blocked, summary, apply, enqueue, disconnect,
     busy: (id: string) => tasks.has(id),
     async retry(id: string, restart: () => void) {
       if (closed || state(id) !== 'failed') throw new Error('Not retryable');
@@ -305,6 +327,17 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
       engine = client;
       for (const id of registry.workflows()) {
         if (closed || engine !== client) return;
+        await apply(id);
+      }
+    },
+    /** Access settings changed: a process they had stopped goes on when its approval fits them again. */
+    async reconsider() {
+      const client = engine;
+      if (closed || !client) return;
+      for (const id of registry.workflows()) {
+        const latest = registry.latest(id);
+        if (progress.get(id) !== 'blocked' || latest?.stage !== 'applied' || tasks.has(id)) continue;
+        try { check(client, latest.card); } catch { continue; }
         await apply(id);
       }
     },

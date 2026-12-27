@@ -10,7 +10,7 @@ type Sensitive = (value: string) => boolean;
 type Known = (letter: Pick<ExchangePreview, 'date' | 'sender' | 'subject'>) => boolean;
 const day = 86_400_000;
 // Letters read after their day was summarized, and days lost to a failed run, are looked up again for a week.
-const lookback = 6 * day;
+const earlierDays = 6 * day;
 const moscow = (time: number) => new Date(time + 3 * 3_600_000).toISOString();
 const localDay = (time: number) => moscow(time).slice(0, 10);
 const clean = (value: string) => value.replace(/\s+/gu, ' ').trim();
@@ -94,7 +94,7 @@ export function exchangeMail(home: string, sensitive: Sensitive, user = homedir(
       return sourceDigest(JSON.stringify(['okno.search_mail.v2', source.fingerprint, cached, stamp(config, false)]));
     } catch { return; }
   }
-  async function search(window: Window, signal: AbortSignal, authorized: () => boolean, isKnown?: Known) {
+  async function search(window: Window, signal: AbortSignal, authorized: () => boolean, isKnown?: Known, lookback = earlierDays) {
     const since = Date.parse(window.since), until = Date.parse(window.until);
     if (!(since < until) || signal.aborted || !authorized()) throw new Error('Mail unavailable');
     async function page(from: number, to: number) {
@@ -104,7 +104,7 @@ export function exchangeMail(home: string, sensitive: Sensitive, user = homedir(
     }
     const recent = await page(since, until);
     // A long or failed search of the earlier days must not cost the summary of the last one.
-    const earlier = await page(since - lookback, since).catch(() => ({ messages: [], partial: true }));
+    const earlier = !lookback ? { messages: [], partial: false } : await page(since - lookback, since).catch(() => ({ messages: [], partial: true }));
     if (signal.aborted || !authorized()) throw new Error('Mail access revoked');
     const { complete, items, known } = readPreviews(
       { messages: [...recent.messages, ...earlier.messages], partial: recent.partial || earlier.partial },

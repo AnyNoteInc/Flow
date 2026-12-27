@@ -1,3 +1,4 @@
+import { createRedactor } from '@flow/logging';
 import { describe, expect, it, vi } from 'vitest';
 import type { RunCardKind, RunCardOutcome } from './browser-tools';
 import { browserSteps, type BrowserStepOptions } from './browser-step';
@@ -62,14 +63,15 @@ function world(phase = 'open') {
       return value;
     },
   };
+  const redactor = createRedactor();
   const make = (agent: BrowserStepOptions['agent']) => browserSteps({
-    db: db as never, queue: () => queue as never, tools: tools as never, agent, vault: vault as never,
+    db: db as never, queue: () => queue as never, tools: tools as never, agent, vault: vault as never, redactor,
     restoreTokens: vi.fn(async () => {}), log: () => {},
   });
   const context = { run, request: { nodeId: 'site', executionId: '41',
     resumeUrl: 'http://127.0.0.1:4200/webhook-waiting/41?signature=' + token }, signal: new AbortController().signal, previous: [] };
   const answer = { threadId: '33333333-3333-4333-8333-333333333333', model: 'gpt-5.5', report: 'Сводка записана.' };
-  return { db, queue, tools, pending, make, context, answer, rows };
+  return { redactor, db, queue, tools, pending, make, context, answer, rows };
 }
 const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 
@@ -87,6 +89,17 @@ describe('browser step', () => {
     await settle();
     expect(w.queue.cancel).toHaveBeenCalledWith(runId);
     expect(w.queue.resume).not.toHaveBeenCalled();
+  });
+
+  it('keeps the whole report without a password the vault knows (S8-11)', async () => {
+    const w = world(), report = 'На странице открыт доступ весна-река-42. ' + 'Прочитана заявка. '.repeat(60).trim();
+    w.redactor.protect('весна-река-42');
+    await w.make(async () => ({ ...w.answer, report })).start(w.context as never);
+    await settle();
+    const [, meta] = w.db.runs.resume.mock.calls[0]!;
+    expect(meta.output).toHaveLength(report.length - 'весна-река-42'.length + '[скрыто]'.length);
+    expect(meta.output).not.toContain('весна-река');
+    expect(meta.summary).toBe(meta.output.slice(0, 500));
   });
 
   it.each<[RunCardOutcome, 'cancel' | 'fail']>([['expire', 'cancel'], ['unknown', 'fail']])(

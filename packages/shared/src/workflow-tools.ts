@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { appliedVersion, connectSteps, digest, editableWorkflowId, graphNode, graphRevision, plainInstruction, saveDraftInput, workflowDocument,
-  workflowKey, workflowTestTarget, type WorkflowDocument } from './workflows.ts';
+import { appliedVersion, digest, editableWorkflowId, graphNode, graphRevision, plainInstruction, saveDraftInput, stepInstruction,
+  workflowDocument, workflowKey, workflowTestTarget, type WorkflowDocument } from './workflows.ts';
+import { insertStep, moveStep, removeStep, replaceStep } from './graph-edit.ts';
 import { triggerInput } from './schedules.ts';
 import { routeAction } from './routing.ts';
 import { incomingEvent, runPriority, runStatus } from './execution.ts';
@@ -12,7 +13,7 @@ const revision = z.int().positive();
 const node = workflowKey;
 export const patchAction = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('rename'), name: plainInstruction.max(100) }),
-  z.strictObject({ op: z.literal('instruction'), node, prompt: plainInstruction }),
+  z.strictObject({ op: z.literal('instruction'), node, prompt: stepInstruction }),
   z.strictObject({ op: z.literal('add'), after: node, step: graphNode }),
   z.strictObject({ op: z.literal('replace'), step: graphNode }),
   z.strictObject({ op: z.literal('remove'), node }),
@@ -22,38 +23,33 @@ export const graphPatch = z.strictObject({ id, expected: graphRevision, changes:
 export type GraphPatch = z.infer<typeof graphPatch>;
 
 export function patchGraph(value: WorkflowDocument, patch: GraphPatch) {
-  const graph = workflowDocument.parse(value);
+  let graph = workflowDocument.parse(value);
   const input = graphPatch.parse(patch);
   if (input.id !== graph.id) throw new Error('Unrelated workflow');
   function find(id: string) {
-    const index = graph.nodes.findIndex(item => item.id === id);
-    if (index < 0) throw new Error('Unknown node');
-    return index;
+    const step = graph.nodes.find(item => item.id === id);
+    if (!step) throw new Error('Unknown node');
+    return step;
   }
   for (const edit of input.changes) {
     switch (edit.op) {
-      case 'rename': graph.name = edit.name; break;
+      case 'rename': graph = { ...graph, name: edit.name }; break;
       case 'instruction': {
-        const step = graph.nodes[find(edit.node)];
-        if (step?.type !== 'agent') throw new Error('Not an agent');
-        step.parameters.prompt = edit.prompt;
+        const step = find(edit.node);
+        if (step.type !== 'agent') throw new Error('Not an agent');
+        graph = replaceStep(graph, { ...step, parameters: { ...step.parameters, prompt: edit.prompt } });
         break;
       }
       case 'add':
         if (graph.nodes.some(item => item.id === edit.step.id)) throw new Error('Duplicate node');
-        graph.nodes.splice(find(edit.after) + 1, 0, edit.step);
+        graph = insertStep(graph, edit.step, find(edit.after).id);
         break;
-      case 'remove': graph.nodes.splice(find(edit.node), 1); break;
-      case 'replace': graph.nodes[find(edit.step.id)] = edit.step; break;
-      case 'move': {
-        const positions = graph.nodes.map(step => step.position);
-        const [step] = graph.nodes.splice(find(edit.node), 1);
-        graph.nodes.splice(find(edit.after) + 1, 0, step!);
-        graph.nodes.forEach((item, index) => { item.position = positions[index]!; });
-      }
+      case 'remove': graph = removeStep(graph, find(edit.node).id); break;
+      case 'replace': find(edit.step.id); graph = replaceStep(graph, edit.step); break;
+      case 'move': graph = moveStep(graph, find(edit.node).id, find(edit.after).id);
     }
   }
-  return workflowDocument.parse({ ...graph, connections: connectSteps(graph.nodes) });
+  return workflowDocument.parse(graph);
 }
 
 export const workflowToolInputs = {
@@ -99,7 +95,7 @@ export type ExecutionAction = z.infer<typeof executionAction>;
 
 export const commandAction = z.discriminatedUnion('kind', [
   executionAction, routeAction,
-  saveDraftInput.extend({ kind: z.literal('draft'), bindings: digest.optional() }),
+  saveDraftInput.omit({ autosave: true }).extend({ kind: z.literal('draft'), bindings: digest.optional() }),
 ]);
 export const commandContent = z.strictObject({
   action: commandAction, requester: z.uuid(), role: toolRole.or(z.literal('rule')), tool: internalTool, workflowId: workflowKey,

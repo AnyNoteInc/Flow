@@ -55,11 +55,13 @@ export function memoryTools(home: string, db: Storage, memory: ProcessMemories) 
     if (!flow.index.inbox.hasCapacity(ctx.subject.threadId)) return { status: 'received' };
     const key = kind === 'agent' ? task.role : kind === 'repo' ? task.repo : task.workflow;
     const external = ctx.external || !['manual', 'schedule'].includes(run.event.source) ||
-      graph.nodes.some(node => ['collect', 'wait'].includes(node.type)) ? 'yes' : 'unknown';
+      graph.nodes.some(node => ['collect', 'wait', 'browser'].includes(node.type)) ? 'yes' : 'unknown';
     ctx.check();
+    // S8-11: a process of one's own names no repository, and a note must not claim to come from one.
+    const repo = db.runs.mode === 'replay' || db.repos.get(task.repo) ? task.repo : undefined;
     flow.propose({
       scope: { kind, key }, by: task.role, category, text,
-      source: { kind: 'step', id: run.id, step: step.id, repo: task.repo, internal: false, external },
+      source: { kind: 'step', id: run.id, step: step.id, ...(repo && { repo }), internal: false, external },
     }, reason);
     // A duplicate can be an expired, rejected, or differently scoped note.
     // Do not turn a proposal into an existence probe for the agent.

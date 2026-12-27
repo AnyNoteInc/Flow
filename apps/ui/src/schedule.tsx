@@ -5,6 +5,7 @@ import { CalendarDays, Clock } from './icons'
 import { defaultSchedule, showTime, TriggerForm } from './schedule-form'
 import { workflowLink } from './routes'
 import { schedulePresets, triggerText } from './trigger-text'
+import { blockTexts } from './workflow-status'
 import './schedule.css'
 
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -127,7 +128,7 @@ export function Schedule() {
         <div className="timeline-axis"><span>Процесс</span><div>{labels[week ? 'week' : 'today'].map(v => <span key={v}>{v}</span>)}</div></div>
         {plans.map(plan => <button key={plan.workflowId} type="button" aria-pressed={plan.workflowId === current.workflowId}
           onClick={() => choose(plan.workflowId)}><span><strong>{plan.name}</strong>
-            <small>{!plan.enabled ? 'На паузе' : !plan.available ? 'Недоступно' : schedulePresets.get(plan.trigger.cron) ?? plan.trigger.cron}</small></span>
+            <small>{!plan.enabled ? 'На паузе' : !plan.available ? plan.blocked === 'rights' ? 'Нужно подтвердить' : 'Недоступно' : schedulePresets.get(plan.trigger.cron) ?? plan.trigger.cron}</small></span>
           <Timeline plan={plan} now={now} week={week} />
         </button>)}
         <footer><span>Выполнено</span><span>Ошибка</span><span>Запланировано</span>
@@ -139,6 +140,7 @@ export function Schedule() {
         <h2>{current.name}</h2>
         <a href={workflowLink(current.workflowId)}>Открыть схему · Версия {current.version.revision}</a>
         <p>{triggerText(current.trigger)}</p>
+        {current.blocked && !unavailable && <p role="status">{blockTexts[current.blocked]}</p>}
         {unavailable && <p role="status">Для сбора нужен Computer Use на этом Mac. <a href="#/extensions/connections">Проверить</a></p>}
         {waiting && current.nextAt !== null && <p>Сбор за {showTime(new Date(current.nextAt).toISOString(), current.trigger.timeZone)} ещё не начался.
           После восстановления доступа «Поток» выполнит его один раз.</p>}

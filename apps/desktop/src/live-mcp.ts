@@ -4,7 +4,7 @@ import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import { ExternalReadError, ToolRefusal, type ExternalOperation } from '@flow/mcp';
 import {
-  serverDirectory, toolAlias, type ServerAuthentication, type ServerCard, type ServerDecision, type ToolRole, type ToolSubject,
+  mailSource, serverDirectory, toolAlias, type ServerAuthentication, type ServerCard, type ServerDecision, type ToolRole, type ToolSubject,
 } from '@flow/shared';
 import { authorizedStep } from './agent-scope';
 import { context7Access, context7Login, context7Resource } from './context7-oauth';
@@ -230,12 +230,12 @@ export function liveMcp(options: Settings) {
   function operations(subject: ToolSubject): ExternalOperation[] {
     const user = subject.account;
     if (!user || !online() || session() !== user || subject.profileSlot || subject.role === 'assistant' ||
-        (subject.role === 'chat' ? subject.area !== 'mcp' : !subject.runId || subject.area || subject.workflowId === 'daily-mail')) return [];
-    function project() {
-      if (subject.role === 'chat') return;
-      return authorizedStep(home, db, subject).graph.project;
-    }
-    const id = project();
+        (subject.role === 'chat' ? subject.area !== 'mcp' : !subject.runId || subject.area)) return [];
+    const process = () => subject.role === 'chat' ? undefined : authorizedStep(home, db, subject).graph;
+    const graph = process();
+    // A process that reads letters has no servers (S8-11).
+    if (graph && mailSource(graph)) return [];
+    const id = graph?.project;
     return scan(user).items.flatMap(card => {
       const { server, path } = card;
       if (card.status !== 'approved' || !server.roles.includes(subject.role) ||
@@ -266,7 +266,7 @@ export function liveMcp(options: Settings) {
           async run(args, ctx) {
             const check = () => {
               ctx.check();
-              if (project() !== id || lookup(user, card).status !== 'approved') throw denied();
+              if (process()?.project !== id || lookup(user, card).status !== 'approved') throw denied();
             };
             check();
             const { source, transport } = connect(user, card);
