@@ -52,6 +52,12 @@ import ClockSvg from '@material-symbols/svg-400/rounded/schedule.svg?raw'
 import FolderOpenSvg from '@material-symbols/svg-400/rounded/folder_open.svg?raw'
 import FolderSvg from '@material-symbols/svg-400/rounded/folder.svg?raw'
 import FileSvg from '@material-symbols/svg-400/rounded/draft.svg?raw'
+import LinkSvg from '@material-symbols/svg-400/rounded/link.svg?raw'
+import CodeSvg from '@material-symbols/svg-400/rounded/code.svg?raw'
+import HistorySvg from '@material-symbols/svg-400/rounded/history.svg?raw'
+import TerminalSvg from '@material-symbols/svg-400/rounded/terminal.svg?raw'
+import NewFileSvg from '@material-symbols/svg-400/rounded/note_add.svg?raw'
+import PlaySvg from '@material-symbols/svg-400/rounded/play_arrow.svg?raw'
 import CommitSvg from '@material-symbols/svg-400/rounded/commit.svg?raw'
 import UploadSvg from '@material-symbols/svg-400/rounded/upload.svg?raw'
 import SaveSvg from '@material-symbols/svg-400/rounded/save.svg?raw'
@@ -83,7 +89,6 @@ import ArrowForwardSvg from '@material-symbols/svg-400/rounded/arrow_forward.svg
 import AddSvg from '@material-symbols/svg-400/rounded/add.svg?raw'
 import UndoSvg from '@material-symbols/svg-400/rounded/undo.svg?raw'
 import RedoSvg from '@material-symbols/svg-400/rounded/redo.svg?raw'
-import PlaySvg from '@material-symbols/svg-400/rounded/play_arrow.svg?raw'
 import MailSvg from '@material-symbols/svg-400/rounded/mail.svg?raw'
 import FlagSvg from '@material-symbols/svg-400/rounded/flag.svg?raw'
 import PanelOpenSvg from '@material-symbols/svg-400/rounded/left_panel_open.svg?raw'
@@ -148,6 +153,12 @@ export const Clock = symbol(ClockSvg)
 export const FolderOpen = symbol(FolderOpenSvg)
 export const Folder = symbol(FolderSvg)
 export const File = symbol(FileSvg)
+export const Link = symbol(LinkSvg)
+export const Code = symbol(CodeSvg)
+export const History = symbol(HistorySvg)
+export const Terminal = symbol(TerminalSvg)
+export const NewFile = symbol(NewFileSvg)
+export const Play = symbol(PlaySvg)
 export const Commit = symbol(CommitSvg)
 export const Upload = symbol(UploadSvg)
 export const Save = symbol(SaveSvg)
@@ -178,7 +189,6 @@ export const ArrowForward = symbol(ArrowForwardSvg)
 export const Add = symbol(AddSvg)
 export const Undo = symbol(UndoSvg)
 export const Redo = symbol(RedoSvg)
-export const Play = symbol(PlaySvg)
 export const Mail = symbol(MailSvg)
 export const Flag = symbol(FlagSvg)
 export { CheckCircle2 as CircleCheck, CircleAlert as AlertCircle }

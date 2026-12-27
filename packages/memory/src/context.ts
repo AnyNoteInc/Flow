@@ -16,7 +16,8 @@ export function visibleToTask(entry: MemoryEntry, task: Pick<MemoryTask, 'role' 
   const { source, scope, expiresAt } = entry;
   if (source.internal || (source.repo && source.repo !== task.repo) || (expiresAt && Date.parse(expiresAt) <= task.now))
     return false;
-  return scope.kind !== 'people' && (!('key' in scope) || scope.key ===
+  // A matter holds mail and other texts of the person; a process may have tools that send (S8-09).
+  return !['people', 'topic'].includes(scope.kind) && (!('key' in scope) || scope.key ===
     (scope.kind === 'agent' ? task.role : scope.kind === 'workflow' ? task.workflow : task.repo));
 }
 

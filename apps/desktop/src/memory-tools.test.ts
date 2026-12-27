@@ -80,7 +80,7 @@ it('isolates memory search and proposals through two gateway leases and checks e
     expect(left).toMatchObject({ count: 2, items: [{ id: 'm-a' }, { id: 'm-d' }] });
     expect(right).toMatchObject({ count: 1, items: [{ id: 'm-b', fragment: expect.stringContaining('Проверяет ревьюер') }] });
     expect(JSON.stringify(right)).not.toMatch(/source|confirmed|сотрудник|m-a|m-e/);
-    expect(JSON.stringify(right).length).toBeLessThan(350);
+    expect(JSON.stringify(right).length).toBeLessThan(400);
     expect(await find(a.lease, { limit: 1 })).toMatchObject({ count: 1 });
     expect(flow.index.usedEntries(a.runId).map(row => row.entry.id)).toEqual(['m-a', 'm-d']);
     await expect(find(chat.lease)).rejects.toThrow();

@@ -30,6 +30,16 @@ it('closes everything personal one entry at a time and leaves the build tools, t
     for (const path of list) expect(open === path || open.startsWith(path + '/'), path).toBe(false);
 });
 
+it('closes a crowded folder by how its names begin, and nothing on the way to what stays open (S8-15)', () => {
+  put(...Array.from({ length: 3000 }, (_, i) => join(user, 'tools', 'x' + i, 'a')), ...['.hidden', 'b', 'bi', 'bin2', 'binary', 'b[1]'].map(name => join(user, 'tools', name)));
+  const tools = denied().filter(path => path.startsWith(join(user, 'tools')));
+  expect(tools.length).toBeLessThan(40);
+  const closed = (path: string) => tools.some(rule => new RegExp('^' + rule.replace(/[.+^$()|]/g, '\\$&').replaceAll('?', '[^/]')
+    .replace(/\*\*|\*/g, any => any === '**' ? '.+' : '[^/]*') + '$').test(path) || path.startsWith(rule + '/'));
+  for (const name of ['token', '.hidden', 'x0', 'x2999/a', 'b', 'bi', 'bin2', 'binary', 'b[1]', 'to-come']) expect(closed(join(user, 'tools', name)), name).toBe(true);
+  for (const name of ['', 'bin', 'bin/task', 'bin/new']) expect(closed(join(user, 'tools', name)), name).toBe(false);
+});
+
 it('closes the app folder outside the home folder too, and what a link in the home folder leads to', () => {
   const outside = join(folder, 'elsewhere');
   put(join(outside, 'flow.db'), join(outside, 'workspace/worktrees/run/a'));

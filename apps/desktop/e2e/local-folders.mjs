@@ -108,16 +108,24 @@ test('a folder of repositories shows as a tree with what each repository holds, 
 
     await item('pay-api').click();
     const detail = page.getByRole('region', { name: 'Сведения' });
-    await detail.getByText('feature/refund').waitFor();
+    await detail.getByText(/^feature\/refund · 3 изменения/).waitFor();
     await detail.getByText('Добавить возврат платежа').waitFor();
-    await detail.getByText('https://gitlab.example.com/pay/pay-api.git', { exact: true }).waitFor();
     await detail.getByText('Java 100%').waitFor();
-    await detail.getByText('src/Refund.java').waitFor();
-    await detail.getByText('Новый.java').waitFor();
+    const changes = detail.getByRole('region', { name: 'Изменения без коммита' });
+    await changes.getByRole('button', { name: /^src\/Refund\.java · Изменён/ }).click();
+    await changes.locator('[data-kind=added]', { hasText: 'long amount' }).waitFor();
+    await changes.getByRole('button', { name: /^Новый\.java · Новый/ }).waitFor();
+    // Every other view reads through the same git: none of them runs what the repository names either.
+    for (const [tab, seen] of [['Код', detail.getByRole('treeitem', { name: 'Новый.java' })], ['Ветки', detail.getByText('сейчас в папке')],
+      ['История', detail.getByRole('list', { name: 'Коммиты' })]]) {
+      await detail.getByRole('tab', { name: tab }).click();
+      await seen.waitFor();
+    }
+    await detail.getByRole('tab', { name: 'Параметры' }).click();
+    await detail.getByText('Codex не видит код этого репозитория').waitFor();
+    await detail.getByText('https://gitlab.example.com/pay/pay-api.git', { exact: true }).waitFor();
     assert.equal(await detail.getByText(/glpat-|robot/).count(), 0);
     assert.equal(existsSync(marker), false, 'git ran a program the repository named');
-    await detail.getByRole('tab', { name: 'Параметры' }).click();
-    await detail.getByText('Код этого репозитория не передаётся в Codex').waitFor();
 
     // A new repository shows after «Обновить»; the folder outlasts a restart.
     await repository(join(code, 'docs-site'), { 'index.ts': 'export {}\n' });
@@ -164,6 +172,7 @@ test('a folder of repositories shows as a tree with what each repository holds, 
     await pick(single);
     await page.getByRole('button', { name: 'Добавить папку' }).click();
     await shown.getByText('Go 100%').waitFor();
+    await shown.getByRole('tab', { name: 'Параметры' }).click();
     await shown.getByRole('button', { name: 'Убрать из списка' }).waitFor();
     await app.close();
     app = undefined;

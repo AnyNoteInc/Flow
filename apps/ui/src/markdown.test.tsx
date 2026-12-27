@@ -23,6 +23,14 @@ it('keeps HTML of a text as text and loads no pictures', () => {
   expect(result).toContain('Изображение: план')
 })
 
+it('leaves HTML out where the text is a file of a repository', () => {
+  const text = '<p align="center"><img src="logo.png"></p>\n\n# Поток\n\nНажмите <kbd>K</kbd>.<br>'
+  const page = renderToStaticMarkup(<Markdown text={text} html={false} />)
+  expect(page).toContain('Поток</h3>')
+  expect(page).toContain('Нажмите K.')
+  expect(page).not.toMatch(/img|kbd|align/)
+})
+
 it('opens only web addresses, and shows where a misleading link leads', () => {
   for (const address of ['javascript:alert(1)', 'file:///etc/passwd', 'flow://ui/index.html', '#/settings', 'src/index.ts', 'https://user:pass@example.org/'])
     expect(linked('[текст](' + address + ')')).not.toContain('<a ')

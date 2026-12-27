@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { openStorage, type Storage } from '../src/index.js';
 
@@ -42,6 +43,31 @@ it('keeps a repository with its perimeter on, its branches and the folder they h
   expect(db.branches.get(repository.id)).toBeUndefined();
 });
 
+it('keeps the commands the person saved, the remote of a base and any name Git takes (S8-12)', async () => {
+  const { folder, repository } = setup();
+  expect(repository.commands).toEqual({ setup: null, build: null, test: null });
+  const commands = { setup: 'pnpm install', build: null, test: 'pnpm test | tail -40' };
+  db.branches.setCommands(repository.id, commands);
+  expect(() => db.branches.setCommands(repository.id, { ...commands, build: 'a\nb' })).toThrow();
+  const added = db.branches.addBranch(repository.id, 'правка/#7', 'team/theirs', 'origin');
+  expect(() => db.branches.addBranch(repository.id, 'a b', 'main')).toThrow();
+  db.close();
+  db = await open();
+  expect(db.branches.find(folder, 'team/pay-api')).toMatchObject({ id: repository.id, perimeter: true, commands });
+  expect(db.branches.branch('id' in added ? added.id : '')).toMatchObject({ name: 'правка/#7', base: 'team/theirs', remote: 'origin' });
+  expect(db.branches.branches(repository.id)[0]).toMatchObject({ name: 'fix/refund', remote: null });
+  db.close();
+  // A text an older or a later version left and this one does not take is no command, and the start goes on.
+  const raw = new Database(join(home, 'flow.db'));
+  raw.prepare("UPDATE local_repositories SET setup_command='a' || char(27)").run();
+  raw.close();
+  const runtime = new Database(join(home, 'state', 'runtime.db'), { readonly: true });
+  expect(runtime.prepare("SELECT fields FROM audit_log WHERE action='repos.local.commands'").pluck().all()).toEqual(['[true,false,true]']);
+  runtime.close();
+  db = await open();
+  expect(db.branches.get(repository.id)?.commands).toEqual({ ...commands, setup: null });
+});
+
 const target = 'f'.repeat(64);
 it('spends a push card once, for its owner and its very content, and does not repeat an unfinished push', async () => {
   const { branch } = setup();
@@ -67,6 +93,9 @@ it('spends a push card once, for its owner and its very content, and does not re
   db.branches.decidePush(owner, next.id, next.version, next.digest, 'approve');
   db.branches.finishPush(next.id, 'pushed', branch, 'd'.repeat(40));
   expect(db.branches.branch(branch)?.pushedCommit).toBe('d'.repeat(40));
+  // What went to one address says nothing about another.
+  expect(db.branches.sent(branch, target)).toBe('d'.repeat(40));
+  expect(db.branches.sent(branch, other)).toBeUndefined();
   // A card waiting for its branch goes with it.
   const waiting = db.branches.createPush(owner, push(branch, 'e'.repeat(40)), target);
   db.branches.removeBranch(branch);

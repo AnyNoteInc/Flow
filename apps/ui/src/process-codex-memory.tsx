@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ExternalLink, Trash2, X } from './icons'
-import { Button, Chip } from '@flow/design-system'
+import { Button, Notice, Row, Rows } from '@flow/design-system'
 import type { ProcessMemoryAccount } from '@flow/shared'
 
 const titles: Record<ProcessMemoryAccount, string> = {
@@ -8,7 +8,7 @@ const titles: Record<ProcessMemoryAccount, string> = {
   otherAccount: 'Другой аккаунт', otherMemory: 'Чужая память', unavailable: 'Недоступна',
 }
 const hints: Record<ProcessMemoryAccount, string> = {
-  ready: 'Прогоны процессов с включённой памятью используют и пополняют её.',
+  ready: 'Процессы используют и пополняют её.',
   signedOut: 'Codex хранит вход отдельно для каждого профиля. Войдите тем же аккаунтом ChatGPT, что и в чате. До входа прогоны работают без памяти.',
   pending: 'Завершите вход на открывшейся странице ChatGPT.',
   otherAccount: 'Профиль процессов вошёл под другим аккаунтом, поэтому прогоны работают без памяти. Выйдите и войдите тем же аккаунтом, что и в чате.',
@@ -42,24 +42,19 @@ export function ProcessCodexMemory() {
     finally { setBusy(false); refresh(value => value + 1) }
   }
   const current = state ?? 'unavailable'
-  return <section className="process-codex-memory" aria-label="Память Codex в процессах">
-    <h3>Память Codex в процессах</h3>
-    <p>Прогоны процессов запоминают в отдельном профиле Codex и не смешиваются с чатом. В настройках каждого процесса есть
-      переключатель «Память Codex», по умолчанию он включён. Проверка процесса работает без памяти. Процессы запоминают и прогоны с
-      внешними данными: письмами, ошибками и логами.</p>
-    <div className="preference-row">
-      <span>Профиль процессов<small>{state ? hints[current] : 'Проверяем вход…'}</small></span>
-      <Chip>{state ? titles[current] : 'Проверяем'}</Chip>
-    </div>
-    <div className="memory-actions">
-      {current === 'signedOut' &&
-        <Button disabled={busy} onClick={() => void act('login')}><ExternalLink size={17} aria-hidden />Войти для процессов</Button>}
-      {(current === 'ready' || current === 'pending' || current === 'otherAccount' || current === 'otherMemory') &&
-        <Button disabled={busy} onClick={() => void act('logout')}><X size={17} aria-hidden />
-          {current === 'pending' ? 'Отменить вход' : 'Выйти из профиля процессов'}</Button>}
-      <Button disabled={busy || current === 'unavailable'} onClick={() => void act('reset')}>
-        <Trash2 size={17} aria-hidden />Сбросить память процессов</Button>
-    </div>
-    {failed && <p role="alert">Не удалось выполнить действие с памятью процессов. Повторите попытку.</p>}
-  </section>
+  return <Rows title="Память Codex в процессах">
+    <Row label={state ? titles[current] : 'Проверяем вход…'} hint={state && hints[current]}>
+      <div className="memory-actions">
+        {current === 'signedOut' &&
+          <Button disabled={busy} onClick={() => void act('login')}><ExternalLink size={17} aria-hidden />Войти для процессов</Button>}
+        {(current === 'ready' || current === 'pending' || current === 'otherAccount' || current === 'otherMemory') &&
+          <Button disabled={busy} onClick={() => void act('logout')}><X size={17} aria-hidden />
+            {current === 'pending' ? 'Отменить вход' : 'Выйти'}</Button>}
+        {state && current !== 'unavailable' && <Button disabled={busy} onClick={() => void act('reset')}>
+          <Trash2 size={17} aria-hidden />Сбросить память процессов</Button>}
+      </div>
+    </Row>
+    <p className="preference-caption">Это память самого Codex, отдельная от чата. Её можно выключить у каждого процесса. Процессы запоминают и то, что пришло извне: письма, ошибки, логи. Тестовые прогоны ничего не запоминают.</p>
+    {failed && <Notice kind="error">Не удалось выполнить действие с памятью процессов. Повторите попытку.</Notice>}
+  </Rows>
 }

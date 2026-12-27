@@ -215,8 +215,8 @@ export function memoryFolder(home: string, fixtureOwner?: string) {
   }
   const codex = join(home, 'state', 'codex');
   for (const dir of [home, join(home, 'state'), codex]) directory(dir);
-  const legacy = join(codex, 'memories');
-  const path = lstatSync(legacy, { throwIfNoEntry: false }) ? legacy : join(codex, 'memories_v2');
+  const present = (name: string) => !!lstatSync(join(codex, name), { throwIfNoEntry: false });
+  const path = join(codex, !present('memories_v2') && present('memories') ? 'memories' : 'memories_v2');
   directory(path);
   return path;
 }

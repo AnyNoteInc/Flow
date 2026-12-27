@@ -48,7 +48,7 @@ export function MailPage({ run }: { run: string | null }) {
     status={state && ('Учебный ящик на этом Mac · Входящие ' + state.inbox + ' · Пропущено ' + state.ignored + ' · Корзина ' + state.trash + (detail ? ' · ' + states[detail.status] : ''))}
     actions={<>
       {detail && <a className="flow-button" data-variant="text" href={'#/processes?run=' + detail.id + '&tab=log'}>Журнал прогона</a>}
-      <a className="flow-button" data-variant="text" href="#/memory?tab=processes">Память процессов</a>
+      <a className="flow-button" data-variant="text" href="#/memory?kind=workflow">Память процессов</a>
       <a className="flow-button" data-variant="text" href="#/inbox">Входящие</a>
       {state && !run && <Button variant="primary" onClick={() => void start()} disabled={busy || state.busy || !state.ready}>{state.busy ? 'Разбор идёт' : 'Запустить разбор'}</Button>}
     </>}
