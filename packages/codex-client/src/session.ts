@@ -110,9 +110,7 @@ export class CodexSession {
   // Ephemeral binding for main ↔ host. Contains no account identifiers.
   get accountRevision() { return this.accountEpoch; }
 
-  private readonly preview?: () => string[];
   constructor(transport: Transport, private readonly options: SessionOptions) {
-    this.preview = transport.recordedNotes;
     this.rpc = new RpcClient(transport, message => this.notify(message), () => {
       this.invalidate();
       this.options.onExit?.();
@@ -285,11 +283,6 @@ export class CodexSession {
         return { id: item.id, name: item.displayName.trim().slice(0, 80), isDefault: item.isDefault, efforts,
           ...(efforts.includes(item.defaultReasoningEffort) && { effort: item.defaultReasoningEffort }) };
       });
-  }
-
-  recordedNotes(session: string) {
-    if (this.options.smoke || !this.preview || session !== this.accountEpoch) throw new CodexError('unauthorized');
-    return this.preview();
   }
 
   // The process profile may be reset while signed out: the store is local.

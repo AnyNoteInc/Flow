@@ -8,7 +8,7 @@ import { createRedactor } from '@flow/logging';
 import {
   companySummaryGraph, connectSteps, dailyMailGraph, graphOperation, workflowDocument, type GraphAgentTask, type GraphNode, type NodeRequest, type ServiceConnection,
 } from '@flow/shared';
-import { dailyMailOwner, publicationService } from './publication';
+import { mailboxOwner, publicationService } from './publication';
 import { summaryFixture, testedProfiles } from './summary';
 import { dailyMailFixture, substituteData, substituteFixture, substituteValidation } from './substitute';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
@@ -102,7 +102,7 @@ it('rehearses the Apple Mail graph without any live agent or connector, then bin
   expect(request).toThrow('Apple Mail access unavailable');
   owner = 'a'.repeat(64);
   const first = request();
-  expect(first.content.commGrant).toEqual(dailyMailOwner(owner));
+  expect(first.content.commGrant).toEqual(mailboxOwner('daily-mail', owner));
   expect(JSON.stringify(first)).not.toContain(owner);
   expect(first.content.changes.join(' ')).toMatch(/ручном запуске.*Computer Use.*Apple Mail.*Exchange.*Модель.*фрагмент.*до 50 видимых.*отдельное подтверждение/);
   owner = undefined;
@@ -116,7 +116,7 @@ it('rehearses the Apple Mail graph without any live agent or connector, then bin
   const second = request();
   expect(second.content.commGrant).not.toEqual(first.content.commGrant);
   expect(approve(second).status).toBe('approved');
-  expect(db.publications.approved(second.id).content.commGrant).toEqual(dailyMailOwner(owner));
+  expect(db.publications.approved(second.id).content.commGrant).toEqual(mailboxOwner('daily-mail', owner));
   expect(db.runs.list()).toEqual([]);
 });
 

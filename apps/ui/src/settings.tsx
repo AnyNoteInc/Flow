@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, FolderOpen, Search, Trash2 } from './icons'
+import { Check, Search } from './icons'
 import { Button, Card, Field, Option, Select } from '@flow/design-system'
 import { MemorySettings } from './memory-settings'
 import { ProfileEditor } from './profile-editor'
@@ -10,7 +10,6 @@ import { BrowserAccounts, BrowserLogins, BrowserSites } from './browser'
 import { GeneralSettings, RoleSettings } from './profile-settings'
 import { GroupActions, FileSources, GroupLinks } from './setting-details'
 import { groupsFor, directories, type SettingsSection } from './setting-groups'
-import { ProcessCodexMemory } from './process-codex-memory'
 import type { usePreferences } from './preferences'
 import type { SystemSettings, AuthStatus, RequestArgs, SettingsValues } from '@flow/shared'
 import { UpdateSettings } from './updates'
@@ -64,16 +63,8 @@ export function Settings({ values, error, retry, account, initial, start }: Retu
     }
   }
   const change = (...args: Update) => perform(() => api.settings.set(...args))
-  const memoryAction = (method: 'openFolder' | 'reset') => perform(async () => {
-    if (method === 'reset') return api.memory.codex.reset()
-    return api.memory.openFolder({ generation: (await api.chat.state('main')).generation, place: 'chat' })
-  }, true)
   const retention = values.data.logRetentionDays ?? 30
-  const reserve = values.memory.memoryMinRemaining ?? 30
   const props = { busy, change, system, api, account }
-  const smoke = account?.mode === 'smoke'
-  const available = account?.memoryAccess === 'ready'
-  const remember = available && values.memory.memoryEnabled === true
   return (
     <div className={initial ? 'preferences preferences-standalone' : 'preferences'}>
       {!initial && <div className="preferences-groups">
@@ -93,7 +84,7 @@ export function Settings({ values, error, retry, account, initial, start }: Retu
       </div>}
       {section ? (
         <Card className="preferences-form" key={section.id}>
-          <header><h2>{section.id === 'memory' ? 'Память Codex' : section.title}</h2><small>{section.source}</small></header>
+          <header><h2>{section.title}</h2><small>{section.source}</small></header>
           {section.id === 'general' && <GeneralSettings value={values.general} {...props} />}
           {section.id === 'agents' && (initial ? <AgentsTab presets={values.codex.presets} account={account} api={api} /> :
             account?.mode === 'replay' && <ProfileEditor />)}
@@ -114,42 +105,7 @@ export function Settings({ values, error, retry, account, initial, start }: Retu
             </div>
           </>}
           {section.id === 'updates' && <UpdateSettings api={api} values={values.updates} busy={busy} save={patch => void change('updates', patch)} system={system} />}
-          {section.id === 'memory' && (
-            <>
-              {account?.mode === 'replay' && <p className="memory-example">Договорённость в записи действует до перезапуска. Для проверки открывается отдельная тестовая папка.
-                В личном чате выберите «Показывай суммы в рублях». Затем начните новую сессию и спросите о валюте.
-                В примере осталось 65 % лимита. <a href="#/overview">Перейти в чат</a></p>}
-              {!available && !smoke && <p className="memory-warning">{account?.memoryAccess === 'differentAccount'
-                ? 'Память этого профиля принадлежит другому аккаунту. Войдите через исходный аккаунт ChatGPT.'
-                : account?.memoryAccess === 'managed' ? 'Память Codex работает только с личным планом ChatGPT. Заметки «Потока» доступны и с этим аккаунтом.'
-                : 'Для работы с памятью нужен подтверждённый аккаунт ChatGPT.'}</p>}
-              <label className="preference-row">
-                <span>Запоминать чаты<small>{smoke ? 'В проверочном режиме память всегда выключена.' :
-                  'Применять память к новым личным чатам и запоминать завершённые разговоры. Память процессов хранится отдельно.'}</small></span>
-                <input className="flow-switch" type="checkbox" role="switch" aria-label="Память Codex"
-                  disabled={busy || !available} checked={remember}
-                  onChange={event => void change('memory', { memoryEnabled: event.target.checked })} />
-              </label>
-              <div className="preference-row">
-                <span>Защита от внешних данных<small>Чаты с веб-поиском или вызовами инструментов MCP исключаются из запоминания.</small></span>
-                <strong className="memory-protected"><Check size={17} aria-hidden />Всегда включена</strong>
-              </div>
-              <label className="preference-row">
-                <span>Запас лимита<small>Для новых чатов. При меньшем остатке Codex отложит фоновое обновление памяти.</small></span>
-                <Select aria-label="Запас лимита" disabled={busy || !remember} value={reserve}
-                  onChange={next => void change('memory', { memoryMinRemaining: Number(next) })}>
-                  {[...new Set([10, 20, 30, 40, 50, 75, reserve])].sort((a, b) => a - b).map(percent =>
-                    <Option value={percent} key={percent}>{percent} %</Option>)}
-                </Select>
-              </label>
-              <div className="memory-actions">
-                <Button disabled={busy || !available} onClick={() => void memoryAction('openFolder')}><FolderOpen size={17} aria-hidden />Открыть папку</Button>
-                <Button disabled={busy || !available} onClick={() => void memoryAction('reset')}><Trash2 size={17} aria-hidden />Сбросить память Codex</Button>
-              </div>
-              <ProcessCodexMemory />
-              <MemorySettings />
-            </>
-          )}
+          {section.id === 'memory' && <MemorySettings value={values.memory} act={action => void perform(action, true)} {...props} />}
           {section.id === 'data' && (
             <>
               <label className="preference-row">

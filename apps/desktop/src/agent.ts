@@ -1,5 +1,6 @@
 import { chatRoutes, type BranchChat, type ChatServices } from './conversations';
 import { noteReceipt, type ToolAuthority, type ToolTurn } from '@flow/mcp';
+import type { AgentJob } from './summary';
 import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply, ComputerMailTask } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -188,10 +189,12 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       logs.log('info', 'codex.ready', 'Соединение с сервером Codex установлено', { source: 'codex-host' });
     }
     const ready = !account.available && value.available;
+    const signed = account.available !== value.available || account.method !== value.method || account.online !== value.online;
     account = value;
     if (ready) routes.sweep();
     if (changed || reset) watchSession?.();
     publish('auth.changed', account);
+    if (signed && !smoke) void computer.accountChanged();
   }
   /** What a broken answer had written stays in the session (S8-07). */
   function keepWritten() {
@@ -868,17 +871,6 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       return;
     return currentOwner;
   }
-  async function personalNotes(expected: number) {
-    const user = owner(expected);
-    const session = hostSession;
-    if (!user || !session || memory.changing()) throw new Error('Нет доступа к памяти чата.');
-    // Only a recorded session can list what Codex remembered; the app-server has no such request.
-    if (mode !== 'replay') return [];
-    const result = await invoke({ method: 'personalNotes', session }, 5000);
-    if (result.type !== 'personalNotes' || user !== owner(expected) || hostSession !== session || memory.changing())
-      throw new Error('Сеанс изменился.');
-    return result.lines.filter(line => !redactor.containsSecret(line));
-  }
   async function checkWatch(user: string, input: WatchCheck, signal: AbortSignal) {
     const session = hostSession;
     if (owner() !== user || !session || changingAuth || redactor.containsSecret(JSON.stringify(input))) throw new Error('Watch disabled');
@@ -962,7 +954,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       return reply.answer;
     } finally { signal.removeEventListener('abort', abort); }
   }
-  async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: { workflowId: string; runId: string; memory?: boolean; area?: 'browser' }) {
+  async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: AgentJob & { area?: 'browser' }) {
     // Live graph threads run in the employee's Codex; codex-host seals any
     // thread whose scope does not name one repository without the perimeter flag.
     if (mode === 'smoke' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Graph agent disabled');
@@ -972,7 +964,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     try {
       // A recorded test answer is quick; a live Codex gets the time of a run, test runs included (S6-17.3c).
       const reply = await invoke({ method: 'graphAgent', task }, mode === 'live' ? 300_000 : job ? 100_000 : 20_000, undefined, job && {
-        workflowId: job.workflowId, runId: job.runId, role: task.role, profileSlot: task.binding?.slot, externalContext: task.context?.some(row => row.source.external !== 'no'),
+        workflowId: job.workflowId, runId: job.runId, role: task.role, profileSlot: task.binding?.slot, externalContext: job.external || task.context?.some(row => row.source.external !== 'no'),
         // S7-09: the agent of a browser step gets the browser tools of its run and nothing else.
         ...(job.area && { area: job.area }),
       });
@@ -1011,5 +1003,5 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   };
   // Text removed before the last exit goes now, without waiting for a sign-in.
   routes.sweep();
-  return { handlers, owner, decided, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, decided, communicationQuestion, accessChanged, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

@@ -83,7 +83,8 @@ function scan(home: string, previous: ReadonlyMap<string, Loaded>) {
   return { active, pendingChanges, report };
 }
 
-export function createConfigService(home: string, onChange: () => void, sensitive: (path: string) => boolean = credentialLiteral) {
+/** `onlyProcesses`: nothing but the files of processes changed, which the editor saves every few seconds (S8-11). */
+export function createConfigService(home: string, onChange: (onlyProcesses: boolean) => void, sensitive: (path: string) => boolean = credentialLiteral) {
   prepareHome(home);
   let current = scan(home, new Map());
   let timer: NodeJS.Timeout | undefined;
@@ -103,23 +104,28 @@ export function createConfigService(home: string, onChange: () => void, sensitiv
   });
 
   let inspectLayers = false;
+  let elsewhere = false;
   function scheduleScan(_event?: string, path?: string) {
-    if (path && ['packages', 'skills', 'agents'].includes(relative(home, path).split(sep)[0]!)) inspectLayers = true;
+    const root = path && relative(home, path).split(sep)[0]!;
+    if (root && ['packages', 'skills', 'agents'].includes(root)) inspectLayers = true;
+    if (root !== 'workflows') elsewhere = true;
     if (closed) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       const next = scan(home, current.active);
+      const onlyProcesses = !elsewhere;
+      elsewhere = false;
       if (!inspectLayers && isDeepStrictEqual(current, next)) return;
       inspectLayers = false;
       current = next;
-      onChange();
+      onChange(onlyProcesses);
     }, 100);
   }
 
   // Reconcile edits made between the initial scan and watcher startup.
   watcher.on('ready', scheduleScan).on('all', scheduleScan).on('error', () => {
     current.report.errors.push({ path: '.', message: 'Не удалось отследить изменения файлов.' });
-    onChange();
+    onChange(false);
   });
 
   return {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Chip, Switch } from '@flow/design-system'
-import { dailyMailGraph, isDailyMail, isExchangeMail, sameRevision, workflowDocument, type EditorResult, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
+import { dailyMailGraph, isConflict, isDailyMail, isExchangeMail, sameRevision, workflowDocument, type EditorResult, type GraphRevision, type WorkflowTestReport, type RunDetail, type TemplateTopology,
   type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
 import { ArrowRight, Check } from './icons'
 import { Deployment, PublicationRequest } from './publication'
@@ -124,7 +124,10 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
       }
       reset()
       setTab('graph')
-    } catch { setMessage('Не удалось записать черновик. Проверьте поля и обновите версию перед повторной попыткой.') }
+    } catch (error) {
+      setMessage(isConflict(error) ? 'Черновик изменён в другом месте. Скопируйте свои правки, загрузите его с диска и повторите.' :
+        'Не удалось записать черновик. Проверьте поля и повторите.')
+    }
     finally { setBusy(false) }
   }
   return <section className="workflow-page">
@@ -166,7 +169,7 @@ export function WorkflowPage({ id, run,scope, live = false }: Props) {
           Computer Use проверит только видимые строки с отметкой о прочтении.</>}
         {' '}Модель получит темы и фрагменты до 50 прочитанных писем {exchange ? 'за неделю, по которым ещё не было сводки' : 'за сутки'}. Дату и отправителя добавит «Поток».
         После сна учтём пропущенное время. Процесс не открывает и не меняет письма. Подтвердите сохранение сводок
-        во <a href="#/inbox">«Входящих»</a>, чтобы найти их в <a href="#/memory?tab=processes">памяти процессов</a>.</p>}
+        во <a href="#/inbox">«Входящих»</a>, чтобы найти их в <a href="#/memory?kind=workflow">памяти процессов</a>.</p>}
       {mail && live && testable && !record.conflict && <p>Смена источника создаёт черновик. Для перехода протестируйте его
         и подтвердите публикацию во <a href="#/inbox">«Входящих»</a>.</p>}
       {graph?.trigger.kind === 'message' && record?.draft && !sameRevision(record.applied, record.draft) &&

@@ -97,6 +97,8 @@ export function ConfigPanel({ summary = false }: { summary?: boolean }) {
     if (api) return observeConfig(api, setResult)
   }, [api, attempt])
 
+  // Beside the Inbox the files are named only when they need the person.
+  if (summary && (!api || result === 'loading' || typeof result === 'object' && !result.pending.length && !result.errors.length)) return null
   return (
     <Card className="config">
       <header>

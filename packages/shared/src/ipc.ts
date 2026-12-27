@@ -11,7 +11,7 @@ import {
 import { mailCard, mailDecision, mailState } from './mail.ts';
 import { profileQuery, profileRead, profileAction, profileSave, profileDirectory, profileCard, profileRow } from './profiles.ts';
 import { teamList, teamAction, material } from './packages.ts';
-import { processMemorySettings, memoryPreferences, configureMemory, memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, addMemory, memoryAreas, memoryBatchCard, memoryBatchDecision, memoryBatchResult, memoryChange, memoryPlace, codexFileRef, codexFiles, codexFileText, codexHits, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
+import { processMemorySettings, memoryPreferences, configureMemory, memoryPage, memoryQuery, memoryUpdate, memoryRef, addMemory, memoryAreas, memoryBatchCard, memoryBatchDecision, memoryBatchResult, memoryChange, memoryPlace, codexFileRef, codexFiles, codexFileText, codexHits, indexedMemory, memorySession, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { backupList, backupRef, standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
 import { codexModels, presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
@@ -30,7 +30,8 @@ import { z } from 'zod';
 import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
-import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, graphRevision, graphStep, publishInput, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
+import { createProcess } from './process-templates.ts';
+import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, workflowTestStep, workflowBlock, graphRevision, graphStep, publishInput, removeDraft, removeResult, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
 import { deploymentMode, teamApprovalContent, teamEnrollInput, teamOverview, deploymentView } from './team-core.ts';
 import { issueComment, issueCommentDecision, issueCommentRequest } from './issue-comments.ts';
@@ -314,6 +315,7 @@ export type InboxDecision = z.infer<typeof decision>;
 const workflow = z.strictObject({
   id, name: text, draft: z.boolean(),
   state: z.enum(['loading', 'active', 'lastValid', 'unavailable', 'invalid', 'offline']),
+  blocked: workflowBlock.optional(),
 });
 export type WorkflowSummary = z.infer<typeof workflow>;
 const watchSession = z.strictObject({ generation: z.int().nonnegative() });
@@ -382,9 +384,7 @@ export const requests = {
   'inbox.decideMemory': { args: z.tuple([memorySession.extend({ input: memoryDecision })]), result: memoryOutcome },
   'inbox.memoryBatches': { args: z.tuple([memorySession]), result: z.array(memoryBatchCard).max(150) },
   'inbox.decideMemoryBatch': { args: z.tuple([memorySession.extend({ input: memoryBatchDecision })]), result: memoryBatchResult },
-  'inbox.memoryDrafts': { args: z.tuple([memorySession]), result: z.array(memoryProposal).max(100) },
   'memory.used': { args: z.tuple([memorySession.extend({ run: z.uuid() })]), result: z.array(indexedMemory).max(100) },
-  'memory.codex.notes': { args: z.tuple([memorySession]), result: z.array(memoryText).max(100) },
   'mail.status': { args: z.tuple([memorySession]), result: mailState },
   'mail.start': { args: z.tuple([memorySession.extend({ version: graphRevision })]), result: z.strictObject({ runId }) },
   'inbox.mail': { args: z.tuple([memorySession]), result: z.array(mailCard).max(100) },
@@ -455,6 +455,10 @@ export const requests = {
   'runs.control': { args: z.tuple([queueControl]), result: done },
   'runs.list': { args: none, result: z.array(runSummary).max(100) },
   'runs.get': { args: z.tuple([runId]), result: runDetail },
+  /** The runs of one process, newest first (S8-11); `runs.list` holds the last hundred of all. */
+  'runs.recent': { args: z.tuple([z.strictObject({ workflowId, limit: z.int().min(1).max(100) })]), result: z.array(runSummary).max(100) },
+  /** The whole answer of a block: `summary` of the step is its first 500 characters. Null when there is none, or it is not for this account. */
+  'runs.output': { args: z.tuple([z.strictObject({ runId, stepId: runId })]), result: z.string().max(65_536).nullable() },
   /** The merge request of a run in the browser; the core takes the address from its own receipt (S6-17.4). */
   'runs.openMergeRequest': { args: z.tuple([runId]), result: done },
   'runs.cancel': { args: z.tuple([runId]), result: done },
@@ -509,6 +513,9 @@ export const requests = {
   'workflows.get': { args: z.tuple([editableWorkflowId]), result: workflowRecord },
   'workflows.version': { args: z.tuple([revisionRef]), result: versionedWorkflow },
   'workflows.restore': { args: z.tuple([restoreDraft]), result: versionedWorkflow },
+  /** A new draft from a template or a copy; the core gives it a free id and name (S8-11). */
+  'workflows.create': { args: z.tuple([createProcess]), result: versionedWorkflow },
+  'workflows.remove': { args: z.tuple([removeDraft]), result: removeResult },
   'workflows.saveDraft': { args: z.tuple([saveDraftInput]), result: versionedWorkflow },
   'workflows.retryDeployment': { args: z.tuple([editableWorkflowId]), result: done },
   'workflows.validate': { args: z.tuple([workflowDocument]), result: workflowValidation },
@@ -605,6 +612,7 @@ export const events = {
   'schedules.changed': done,
   'rules.changed': routeRule,
   'workflows.changed': workflow,
+  'workflows.testStep': workflowTestStep,
   'runs.changed': runSummary,
   'runs.capacity': done,
   'run.step': z.strictObject({ runId, stepId: runId, status: runStatus }),

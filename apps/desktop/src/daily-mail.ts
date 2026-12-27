@@ -2,14 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { Storage } from '@flow/db';
 import type { createScreenLock } from '@flow/screen';
 import {
-  computerMailAnswer, dailyMailId, defaultPresets, isDailyMail, isExchangeMail, sameRevision,
+  computerMailAnswer, defaultPresets, mailSource, readsMailbox, sameRevision,
   type ComputerMailAnswer, type ComputerMailTask, type ComputerUseStatus, type GraphNode, type PublicationCard, type RunSummary,
 } from '@flow/shared';
 import type { CommSession } from './comm-triage';
+import type { Letters } from './company-summary';
 import { knownMail, proposeMailNotes } from './daily-mail-notes';
 import type { ExchangeMail } from './exchange-mail';
 import type { ProcessMemories } from './process-memory';
-import { dailyMailOwner } from './publication';
+import { mailboxOwner } from './publication';
 import type { WorkflowCatalog } from './workflow-catalog';
 
 export type MailReader = (task: ComputerMailTask, signal: AbortSignal, authorized: () => boolean) => Promise<ComputerMailAnswer>;
@@ -27,6 +28,7 @@ interface Options {
 }
 
 const day = 86_400_000;
+const week = 7 * day;
 const minute = (time: number) => Math.floor(time / 60_000) * 60_000;
 const canRead = (state: ComputerUseStatus) => !state.simulated && state.reason === 'ready';
 
@@ -34,16 +36,22 @@ function unavailable({ reason }: ComputerUseStatus) {
   return 'Почта не открывалась: ' + (reason === 'off' ? 'работа в программах выключена в «Настройки → Права и безопасность».' :
     'Computer Use сейчас недоступен. Причина — в «Расширения → Codex».');
 }
+/** `known` letters are left out; `lookback` is how much further than `since` the search in Exchange goes for letters read late. */
+interface Period { since: string; until: string; known?: Parameters<ExchangeMail['search']>[3]; lookback?: number }
 
 // A missed deadline is delivered once, with its original timestamp. Include the
 // time spent asleep, and never let a manual invocation request an arbitrary range.
-export function mailWindow(run: RunSummary, now: number) {
+// S8-11: «since the last run» reaches back to that run and at least a day: a letter is found only once it is read.
+export function mailWindow(run: Pick<RunSummary, 'event'>, now: number, previous?: number) {
   const end = minute(now);
   const due = run.event.source === 'schedule' ? minute(Date.parse(run.event.time)) : end;
   if (!Number.isFinite(due) || due > end) throw new Error('Invalid mail deadline');
-  return { since: new Date(due - day).toISOString(), until: new Date(end).toISOString() };
+  const since = previous === undefined ? due - day : Math.min(due - day, Math.max(minute(previous), end - week));
+  return { since: new Date(since).toISOString(), until: new Date(end).toISOString() };
 }
+const head = ({ date, sender, subject }: { date: string; sender: string; subject: string }) => `${date} МСК · ${sender} · ${subject} — `;
 
+// The built-in summary and the block «Письма» (S8-11) read the mailbox the same way.
 // The approved publication is the grant to read this one mailbox. A browser
 // permission, a draft, a role binding or an agent's prompt cannot grant it.
 export function dailyMail({ db, catalog, account, memories, withScreen, status, read, exchange, warn, now = Date.now }: Options) {
@@ -52,49 +60,57 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
   function ready({ content }: PublicationCard) {
     const okno = content.connections.includes('okno');
     const source = okno ? exchange?.fingerprint() : 'com.apple.mail';
-    const owner = source && dailyMailOwner(account.owner(), source);
-    const model = content.report?.profiles?.find(profile => profile.id === 'mail-summary')?.model;
+    const owner = source && mailboxOwner(content.workflowId, account.owner(), source);
+    // The first block reads the mailbox: its model is the analyst's of the approved check.
+    const model = content.report?.profiles?.[0]?.model;
     return db.runs.mode === 'live' && !!owner && !!account.sessionId() && (okno || db.access.application()) &&
-      content.workflowId === dailyMailId && content.action === 'publish' && content.commGrant === owner &&
+      readsMailbox(content) && content.action === 'publish' && content.commGrant === owner &&
       !!model && model === (db.getSettings('codex').presets ?? defaultPresets).analyst.model;
   }
   // Probe metadata only. An unavailable plugin must not consume the day's
   // scheduled event. The actual read repeats this check under the screen lock.
-  async function scheduleReady() {
+  async function scheduleReady(id: string) {
     const owner = account.owner(), session = account.sessionId();
     if (!owner || !session) return false;
-    const current = db.publications.latest(dailyMailId);
+    const current = db.publications.latest(id);
     if (current?.card.content.connections.includes('okno')) return current.stage === 'applied' && ready(current.card);
     const state = await status();
     return owner === account.owner() && session === account.sessionId() && canRead(state);
   }
   function grant(run: RunSummary) {
-    if (run.workflowId !== dailyMailId || !run.version || run.event.project !== 'mail') return;
-    const latest = db.publications.latest(dailyMailId);
+    if (!run.version) return;
+    const { workflowId } = run;
+    const latest = db.publications.latest(workflowId);
     if (latest?.stage !== 'applied' || !ready(latest.card)) return;
     const { id, content } = latest.card;
-    if (!sameRevision(run.version, content.version) || content.rights !== db.publications.rights(dailyMailId)) return;
-    const record = catalog.get(dailyMailId);
+    if (!sameRevision(run.version, content.version) || latest.rights !== db.publications.rights(workflowId, content.version.revision)) return;
+    const record = catalog.get(workflowId);
     if (record.conflict || !record.published || record.applied?.status !== 'active' || !sameRevision(record.published, run.version) ||
-        !isDailyMail(record.published.graph)) return;
+        run.event.project !== record.published.graph.project) return;
     if (run.event.source === 'schedule') {
-      const plan = db.schedules.get(dailyMailId);
+      const plan = db.schedules.get(workflowId);
       if (!plan?.enabled || plan.activation !== id || !sameRevision(plan.version, run.version) ||
           run.event.key !== 'schedule.' + id + '.' + Date.parse(run.event.time)) return;
     } else if (run.event.source !== 'manual') return;
-    const model = content.report?.profiles?.find(profile => profile.id === 'mail-summary')?.model;
-    const okno = isExchangeMail(record.published.graph);
-    return model && okno === content.connections.includes('okno') ? { id, model, okno } : undefined;
+    const model = content.report?.profiles?.[0]?.model;
+    const source = mailSource(record.published.graph);
+    return model && source && (source === 'okno') === content.connections.includes('okno') ? { id, model, okno: source === 'okno' } : undefined;
+  }
+  // The host reads one mailbox at a time, and two processes may be due at the same minute.
+  let line: Promise<unknown> = Promise.resolve();
+  function inTurn<T>(work: () => Promise<T>) {
+    const next = line.then(work);
+    line = next.catch(() => undefined);
+    return next;
   }
   function permitted(run: RunSummary) {
     try { return !!grant(run); } catch { return false; }
   }
-  function forRun(run: RunSummary) {
+  function open(run: RunSummary) {
     const activation = grant(run);
     const session = account.sessionId();
     if (!activation || !session) throw new Error('Mail publication required');
     const { id, model, okno } = activation;
-    let done = false;
     const barred = () => !okno && db.computer.policy('com.apple.mail') === 'deny';
     function authorized() {
       try {
@@ -106,7 +122,7 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
       signal.throwIfAborted();
       if (!authorized()) throw new Error('Mail access revoked');
     }
-    async function collect(signal: AbortSignal): Promise<ComputerMailAnswer> {
+    async function collect(signal: AbortSignal, period: Period): Promise<ComputerMailAnswer> {
       check(signal);
       if (!okno) {
         const state = await status();
@@ -121,14 +137,7 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
           throw new Error('Mail unavailable');
         }
       }
-      // Do not send letters to the model when their summaries cannot be saved. Reading the cards discards stale ones.
-      const session = memories.session();
-      session.cards();
-      if (!session.index.inbox.hasCapacity()) {
-        warn(run.id, 'Во «Входящих» слишком много неразобранных предложений памяти. Почта не читалась. Разберите их и запустите сводку снова.');
-        throw new Error('Memory inbox full');
-      }
-      const task = { runId: run.id, threadId: randomUUID(), model, ...mailWindow(run, now()) };
+      const task = { runId: run.id, threadId: randomUUID(), model, since: period.since, until: period.until };
       if (!okno) {
         const answer = computerMailAnswer.parse(await read(task, signal, authorized));
         if (!answer.complete && !answer.items.length) {
@@ -139,7 +148,7 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
         return answer;
       }
       if (!exchange) throw new Error('Exchange unavailable');
-      const batch = await exchange.search(task, signal, authorized, knownMail(memories)).catch(() => {
+      const batch = await exchange.search(task, signal, authorized, period.known, period.lookback).catch(() => {
         warn(run.id, 'Не удалось прочитать «Входящие» Exchange. Проверьте подключение okno и доступ к сети.');
         throw new Error('Exchange unavailable');
       });
@@ -164,9 +173,42 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
       }
       return { ...answer, complete: batch.complete && answer.items.length === batch.items.length };
     }
+    return { model, okno, check, collect: (signal: AbortSignal, period: Period) => inTurn(() =>
+      okno ? collect(signal, period) : withScreen(signal, () => collect(signal, period))) };
+  }
+  /** The mailbox for the block «Письма» of one run. The texts stay with the owner: the run history gets a count. */
+  function letters(run: RunSummary): Letters {
+    const { model, check, collect } = open(run);
+    const owner = account.owner()!;
+    return {
+      owner, check,
+      async read(node, signal) {
+        check(signal);
+        const time = now();
+        const given = node.parameters.since === 'run' ? db.runs.outputs(run.workflowId, node.id, time - week, owner) : [];
+        const known: Period['known'] = letter => given.some(({ output }) => ('\n' + output).includes('\n' + head(letter)));
+        const window = mailWindow(run, time, given[0]?.time);
+        const answer = await collect(signal, { ...window, known, lookback: given.length ? Math.max(0, week - (time - Date.parse(window.since))) : 0 });
+        const items = answer.items.filter(item => !known(item));
+        return { model, threadId: answer.threadId, text: items.map(item => head(item) + item.summary).join('\n') || 'Новых прочитанных писем за период нет.',
+          summary: (answer.complete ? '' : 'Обработана часть писем. ') + 'Прочитанных писем — ' + items.length + '.' };
+      },
+    };
+  }
+  function forRun(run: RunSummary) {
+    const { model, okno, check, collect } = open(run);
+    let done = false;
     async function apply(node: GraphNode, signal: AbortSignal) {
       if (done || node.type !== 'agent' || node.id !== 'mail-summary') throw new Error('Unexpected mail step');
-      const answer = await (okno ? collect(signal) : withScreen(signal, () => collect(signal)));
+      check(signal);
+      // Do not send letters to the model when their summaries cannot be saved. Reading the cards discards stale ones.
+      const session = memories.session();
+      session.cards();
+      if (!session.index.inbox.hasCapacity()) {
+        warn(run.id, 'Во «Входящих» слишком много неразобранных предложений памяти. Почта не читалась. Разберите их и запустите сводку снова.');
+        throw new Error('Memory inbox full');
+      }
+      const answer = await collect(signal, { ...mailWindow(run, now()), known: knownMail(memories) });
       check(signal);
       // One unusable note must not cost the others. Exchange finds the letters without a note again tomorrow.
       let count = 0, saved = 0;
@@ -189,5 +231,5 @@ export function dailyMail({ db, catalog, account, memories, withScreen, status, 
     }
     return { apply, result };
   }
-  return { ready, scheduleReady, permitted, forRun };
+  return { ready, scheduleReady, permitted, forRun, letters };
 }

@@ -21,9 +21,29 @@ export const referenceName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$
 function unsafeAssignment(value: string) {
   return [...value.matchAll(/([\w-]+)["']?\s*[:=]/g)].some(([, key]) => sensitiveKey.test(key!));
 }
-export const plainInstruction = z.string().min(1).max(2000).refine(value =>
-  value === value.trim() && !credentialLiteral(value) && !/[\p{Cc}]/u.test(value.replace(/[\n\t]/g, '')) && !/\{\{|\$\{|^\s*=|:\/\//.test(value) &&
-  !unsafeAssignment(value) && !unsafeAssignment(decodeEscapes(value)));
+// S8-11: a link in an instruction is a whole https address without a user name or a password, and nothing else that looks like one.
+const instructionLink = /(?<![\w+.-])https:\/\/[^\s<>"'`«»]+/gi;
+function plainLink(token: string) {
+  try {
+    const { protocol, username, password } = new URL(token);
+    return protocol === 'https:' && !username && !password && !/^https:\/\/[^/?#]*@|\\|:\/\/.*:\/\//i.test(token) &&
+      !unsafeAssignment(decodeEscapes(token));
+  } catch { return false; }
+}
+/** Why a text cannot be an instruction, in the person's words; undefined when it can. The schemas below use the same rules. */
+export function instructionIssue(value: string, limit = 2000, links = false): string | undefined {
+  if (!value.trim()) return 'Заполните это поле.';
+  if (value.length > limit) return 'Не больше ' + limit + ' символов.';
+  if (credentialLiteral(value) || unsafeAssignment(value) || unsafeAssignment(decodeEscapes(value)))
+    return 'Похоже на ключ или пароль. Уберите его из текста.';
+  if ((links ? value.replace(instructionLink, token => plainLink(token) ? '' : token) : value).includes('://'))
+    return links ? 'Ссылка может быть только вида https://адрес, без имени и пароля.' : 'Здесь нельзя писать ссылки.';
+  if (/\{\{|\$\{|^\s*=/.test(value)) return 'Уберите выражение: «{{», «${» или «=» в начале.';
+  if (/[\p{Cc}]/u.test(value.replace(/[\n\t]/g, ''))) return 'Уберите служебные символы.';
+}
+export const plainInstruction = z.string().min(1).max(2000).refine(value => value === value.trim() && !instructionIssue(value));
+/** What a person writes for an agent in a process: a plain instruction that may name https pages. Reports and names stay without links. */
+export const stepInstruction = z.string().min(1).max(2000).refine(value => value === value.trim() && !instructionIssue(value, 2000, true));
 const label = plainInstruction.max(100).refine(value => !/[\r\n]/.test(value) && !Object.hasOwn(Object.prototype, value));
 export const timeZoneName = z.string().min(1).max(80).regex(/^[\w/+-]+$/).refine(timeZone => {
   try { new Intl.DateTimeFormat('ru', { timeZone }); return true; } catch { return false; }
@@ -71,6 +91,12 @@ export const browserStepUrl = browserAddress.max(2048).refine(value => !credenti
 /** How a browser step signs in: the profile's saved sign-in, a service account from the settings, or the person each time. */
 export const browserSignin = z.enum(['saved', 'account', 'person']);
 export type BrowserSignin = z.infer<typeof browserSignin>;
+/** Where «Письма» reads: Apple Mail on this Mac, or Exchange through okno. And how far back: since the last run, or the last day. */
+export const letterSource = z.enum(['apple', 'okno']);
+export type LetterSource = z.infer<typeof letterSource>;
+export const letterPeriod = z.enum(['run', 'day']);
+/** Where «Результат» puts the last report: on the page of the run, or also as a note for the memory of the process (S8-11). */
+export const resultPlace = z.enum(['run', 'memory']);
 const common = { id: workflowKey, name: label, position: z.tuple([coordinate, coordinate]) };
 export const watchTarget = z.string().regex(/^[A-Za-z0-9][\w./!#-]{0,120}$/).refine(s => !s.includes('..') && !credentialLiteral(s));
 export const communicationTarget = z.discriminatedUnion('target',[
@@ -81,7 +107,7 @@ export type CommunicationTarget = z.infer<typeof communicationTarget>;
 export const graphNode = z.discriminatedUnion('type', [
   z.strictObject({ ...common, type: z.literal('collect'), parameters: z.strictObject({ source: sourceKind, connection: referenceName }) }),
   z.strictObject({ ...common, type: z.literal('agent'), parameters: z.strictObject({
-    role: z.enum(['analyst', 'reviewer', 'developer']), model: referenceName, prompt: plainInstruction,
+    role: z.enum(['analyst', 'reviewer', 'developer']), model: referenceName, prompt: stepInstruction,
   }) }),
   z.strictObject({ ...common, type: z.literal('draft'), parameters: z.strictObject({ channel: referenceName }) }),
   z.strictObject({ ...common, type: z.literal('wait'), parameters: z.strictObject({
@@ -93,10 +119,12 @@ export const graphNode = z.discriminatedUnion('type', [
   })}),
   /** Team workflows only (S5-08): the run stops until a person decides in the team inbox. */
   z.strictObject({ ...common, type: z.literal('approval'), parameters: z.strictObject({}) }),
-  // S7-09: a task in the built-in browser. It stays last in this union: publication cards pick variants by index.
+  // S7-09: a task in the built-in browser. Publication cards pick variants of this union by index: a new one goes to the end.
   z.strictObject({ ...common, type: z.literal('browser'), parameters: z.strictObject({
-    url: browserStepUrl, task: plainInstruction, signin: browserSignin,
+    url: browserStepUrl, task: stepInstruction, signin: browserSignin,
   }) }),
+  /** S8-11: read letters of the person's own mailbox, given on as data. The publication is bound to that mailbox. */
+  z.strictObject({ ...common, type: z.literal('letters'), parameters: z.strictObject({ source: letterSource, since: letterPeriod }) }),
 ]);
 export type GraphNode = z.infer<typeof graphNode>;
 const link = z.strictObject({ node: label, type: z.literal('main'), index: z.literal(0) });
@@ -172,6 +200,11 @@ export const workflowDocument = graphShape.refine(graph => {
   if (browsing > (graph.deployment === 'team' ? 0 : 1)) return false;
   // The message template has its own fixed path (S6-17.5): no browser in it.
   if (browsing && nodes.some(node => node.type === 'communicate' || node.type === 'awaitReply')) return false;
+  // «Письма» opens a process whose agents are closed (S8-11): nothing in it reaches a site, a tracker or another person,
+  // and no outside text starts it.
+  const letters = nodes.filter(node => node.type === 'letters').length;
+  if (letters && (letters > 1 || nodes[0]!.type !== 'letters' || graph.deployment === 'team' ||
+    !['manual', 'schedule'].includes(graph.trigger.kind) || nodes.some(node => !['letters', 'agent', 'draft'].includes(node.type)))) return false;
   return nodes.every((node, i) => {
     if ((node.type === 'draft' && i !== nodes.length - 1) || (node.type === 'collect' && i !== 0)) return false;
     const next = nodes[i + 1];
@@ -179,7 +212,7 @@ export const workflowDocument = graphShape.refine(graph => {
   });
 }, 'Нужна непрерывная последовательность шагов с одним выходом и хотя бы одним агентом.');
 export type WorkflowDocument = z.infer<typeof workflowDocument>;
-export function dailyMailGraph(source: 'apple' | 'okno' = 'apple'): WorkflowDocument {
+export function dailyMailGraph(source: LetterSource = 'apple'): WorkflowDocument {
   return structuredClone(source === 'okno' ? exchangeMail : dailyMail);
 }
 export function isExchangeMail(graph: WorkflowDocument): boolean {
@@ -187,6 +220,12 @@ export function isExchangeMail(graph: WorkflowDocument): boolean {
 }
 export function isDailyMail(graph: WorkflowDocument): boolean {
   return graph.id === dailyMailId && workflowDocument.safeParse(graph).success;
+}
+
+/** The mailbox a process reads: the built-in summary, or the block «Письма». Its publication is bound to the owner of that mailbox. */
+export function mailSource(graph: WorkflowDocument): LetterSource | undefined {
+  if (graph.id === dailyMailId) return isExchangeMail(graph) ? 'okno' : 'apple';
+  return graph.nodes.find(node => node.type === 'letters')?.parameters.source;
 }
 
 export function withTrigger(graph: WorkflowDocument, trigger: WorkflowTrigger): WorkflowDocument {
@@ -206,14 +245,16 @@ export function connectSteps(nodes: GraphNode[]): WorkflowDocument['connections'
   }]));
 }
 export const versionedWorkflow = graphRevision.extend({ graph: workflowDocument });
-export const saveDraftInput = z.strictObject({ graph: workflowDocument, expected: graphRevision.nullable() });
+/** `autosave`: the editor saved by itself. Such saves within ten minutes stay one version of the history (S8-11). */
+export const saveDraftInput = z.strictObject({ graph: workflowDocument, expected: graphRevision.nullable(), autosave: z.literal(true).optional() });
 export const publishInput = z.strictObject({ id: editableWorkflowId, version: graphRevision,
   action: z.enum(['publish', 'unpublish', 'archive']) });
 export type VersionedWorkflow = z.infer<typeof versionedWorkflow>;
 export const graphStepLabels = { communicate:'Связь', collect: 'Сбор событий', agent: 'Агент Codex', compose: 'Черновик', wait: 'Ожидание ответа', browser: 'Браузер' };
 export const graphStep = z.enum(['collect', 'agent', 'compose', 'wait','communicate', 'browser']);
-export function graphOperation(node: GraphNode) { return node.type === 'draft' ? 'compose' : node.type === 'awaitReply' ? 'wait' : node.type; }
-
+export function graphOperation(node: GraphNode) {
+  return node.type === 'draft' ? 'compose' : node.type === 'awaitReply' ? 'wait' : node.type === 'letters' ? 'collect' : node.type;
+}
 
 export function communicationGraph(id:string,project:string,trigger:MessageTrigger,destination:CommunicationTarget={target:'origin'},timeoutSeconds?:number):WorkflowDocument {
   const nodes:GraphNode[] = [
@@ -257,13 +298,27 @@ export const workflowChange = graphRevision.extend({ actor: workflowActor, time:
   summary: z.string().max(500), status: z.enum(['draft', ...lifecycleState.options]) });
 export const workflowDeployment = z.enum(['applying', 'ready', 'failed', 'blocked', 'offline', 'inactive']);
 export type WorkflowDeployment = z.infer<typeof workflowDeployment>;
+/**
+ * Why a published process does not start (S8-11): the settings it uses changed, something it needs is switched off or gone,
+ * its file or its approved check changed, the draft changed while the decision was applied, or the decision is no longer for it.
+ */
+export const workflowBlock = z.enum(['rights', 'unavailable', 'file', 'check', 'draft', 'decision']);
+export type WorkflowBlock = z.infer<typeof workflowBlock>;
 export const workflowRecord = z.strictObject({
   id: editableWorkflowId, draft: versionedWorkflow.nullable(), published: versionedWorkflow.nullable(),
-  applied: appliedVersion.nullable(), deployment: workflowDeployment.optional(), changes: z.array(workflowChange).max(100),
+  applied: appliedVersion.nullable(), deployment: workflowDeployment.optional(), blocked: workflowBlock.optional(), changes: z.array(workflowChange).max(100),
   conflict: z.boolean(), damagedDraft: digest.optional(),
 });
 export const revisionRef = z.strictObject({ id: editableWorkflowId, revision: z.int().positive() });
 export const restoreDraft = revisionRef.extend({ expected: graphRevision.nullable(), damagedDraft: digest.optional() });
+/** «Удалить черновик» (S8-11): only for a process that was never published and never ran. */
+export const removeDraft = z.strictObject({ id: editableWorkflowId, expected: graphRevision.nullable(), damagedDraft: digest.optional() });
+export type RemoveDraft = z.infer<typeof removeDraft>;
+export const removeResult = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true) }),
+  z.strictObject({ ok: z.literal(false), reason: z.enum(['published', 'runs', 'changed']) }),
+]);
+export type RemoveResult = z.infer<typeof removeResult>;
 export type WorkflowRecord = z.infer<typeof workflowRecord>;
 export type WorkflowChange = z.infer<typeof workflowChange>;
 
@@ -319,6 +374,12 @@ export const workflowTestReport = workflowTestInput.extend({
 export const workflowTestResult = z.discriminatedUnion('ok', [
   workflowTestReport, z.strictObject({ ok: z.literal(false), reason: workflowTestFailure }),
 ]);
+/** A block of the draft under check started or ended. `summary` is what it answered. */
+export const workflowTestStep = z.strictObject({
+  testId: z.uuid(), workflowId: editableWorkflowId, nodeId: workflowKey,
+  status: z.enum(['running', 'completed', 'failed']), summary: z.string().max(2000).optional(),
+});
+export type WorkflowTestStep = z.infer<typeof workflowTestStep>;
 export type WorkflowTestTarget = z.infer<typeof workflowTestTarget>;
 export type WorkflowTestInput = z.infer<typeof workflowTestInput>;
 export type WorkflowValidation = z.infer<typeof workflowValidation>;
@@ -332,7 +393,7 @@ export const publicationContent = z.strictObject({
   kind: z.literal('publication'), action: publishInput.shape.action, workflowId: editableWorkflowId,
   name: label, project: projectName, trigger: workflowTrigger, version: graphRevision,
   previous: appliedVersion.nullable(), draft: graphRevision.nullable(), rights: digest,
-  /** Binds a message subscription or the read-only Apple Mail workflow to its approved account. */
+  /** Binds a message subscription, the mail summary or a process with «Письма» to its approved account. */
   commGrant: digest.optional(), bindings: digest.optional(), routes: z.array(z.string().max(420)).max(100).optional(),
   author: workflowActor, requester: workflowActor, report: workflowTestReport.nullable(),
   changes: z.array(z.string().max(240)).max(100),
@@ -341,9 +402,14 @@ export const publicationContent = z.strictObject({
   codeNodes: z.array(label).max(24), agents: z.array(graphNode.options[1]).max(24),
   /** The team server the decision is for (S5-14): a team copy is never sent to another one. */
   server: z.uuid().optional(),
-}).refine(item => !!item.commGrant === ((item.trigger.kind === 'message' || item.workflowId === dailyMailId) && item.action === 'publish'))
+  /** The mailbox the block «Письма» reads, and the site, task and sign-in of the browser block (S8-11). */
+  mailbox: letterSource.optional(), browser: graphNode.options[7].shape.parameters.optional(),
+}).refine(item => !!item.commGrant === ((item.trigger.kind === 'message' || item.workflowId === dailyMailId || !!item.mailbox) &&
+  item.action === 'publish'))
   .refine(item => item.action !== 'publish' || (!!item.report && item.report.id === item.workflowId &&
-  sameRevision(item.report.version, item.version) && sameRevision(item.version, item.draft)));
+  sameRevision(item.report.version, item.version) &&
+  // A version that already runs is approved again as it is, whatever its draft has become (S8-11).
+  (item.draft ? sameRevision(item.version, item.draft) : sameRevision(item.version, item.previous))));
 export const publicationSnapshot = z.strictObject({
   id: z.uuid(), version: z.int().positive(), createdAt: z.iso.datetime(),
   status: z.enum(['pending', 'approved', 'rejected', 'expired']), content: publicationContent,
@@ -352,6 +418,8 @@ export const publicationCard = publicationSnapshot.extend({ digest });
 export const publicationDecision = publicationCard.pick({ id: true, version: true, digest: true })
   .extend({ decision: z.enum(['approve', 'reject']) });
 export type PublicationContent = z.infer<typeof publicationContent>;
+/** The approved version reads the person's mailbox: the built-in summary or a process with «Письма». */
+export const readsMailbox = (content: Pick<PublicationContent, 'workflowId' | 'mailbox'>) => content.workflowId === dailyMailId || !!content.mailbox;
 export type PublicationCard = z.infer<typeof publicationCard>;
 export type PublicationDecision = z.infer<typeof publicationDecision>;
 

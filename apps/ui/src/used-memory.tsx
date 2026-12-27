@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import type { IndexedMemory } from '@flow/shared'
-import { scopeLabel } from './memory-review'
+import { areaName, useMemoryAreas } from './memory-data'
 import { useOwnerGeneration } from './owner'
 
 export function UsedMemory({ run }: { run: string }) {
   const generation = useOwnerGeneration()
+  const { areas } = useMemoryAreas(generation)
   const [data, set] = useState<{ generation: number; items: IndexedMemory[] }>()
   useEffect(() => {
     const api = window.flow
@@ -23,9 +24,9 @@ export function UsedMemory({ run }: { run: string }) {
   }, [generation, run])
   if (!data || data.generation !== generation || !data.items.length) return null
   return <details className="decision-draft">
-    <summary>Использованные заметки · {data.items.length}</summary>
+    <summary>Заметки из памяти · {data.items.length}</summary>
     {data.items.map(({ entry }) => <p key={entry.id}>
-      <a href={'#/memory?id=' + entry.id}>{scopeLabel(entry.scope)} · {entry.id}</a> — {entry.text}
+      <a href={'#/memory?id=' + entry.id}>{areaName(entry.scope, areas?.state === 'ready' ? areas.areas : undefined)}</a> — {entry.text}
     </p>)}
   </details>
 }

@@ -49,7 +49,7 @@ testProfiles('weekly maintenance survives sleep and restart and only a reviewed 
     assert.deepEqual((await cards()).map(item => item.id), [first.id]);
     await page.evaluate(() => { location.hash = '#/inbox'; });
     const article = page.getByRole('article', { name: 'Предложение памяти' });
-    await article.getByText('Оставить одну запись?').waitFor();
+    await article.getByText('Оставить одну заметку?').waitFor();
     await article.getByRole('button', { name: 'Забыть', exact: true }).click();
     await article.waitFor({ state: 'detached' });
     const remaining = await readFile(path, 'utf8');

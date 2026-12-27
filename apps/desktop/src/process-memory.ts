@@ -15,12 +15,14 @@ import { processScope, repoAvailability, repositoryTargets } from './repositorie
 import type { Decision } from './computer-access';
 import type { Handlers } from './gateway';
 
-type Account = { personalNotes?(generation: number): Promise<string[]>; owner(expected?: number): string | undefined; sessionId(): string | undefined;
+type Account = { owner(expected?: number): string | undefined; sessionId(): string | undefined;
   /** Tells a conversation what the person decided on its card (S8-07). */
   decided?(conversation: string, decision: Decision): void };
 type Index = ReturnType<Storage['memory']>;
 
 const roles = { developer: 'Разработчик', reviewer: 'Ревьюер', analyst: 'Аналитик' };
+/** A role of the training mail only: it is named when it has notes, and is not offered for new ones. */
+const trainingRole = { key: 'mail-reviewer', title: 'Разбор почты' };
 class OtherOwner extends Error {}
 /** The notes of the daily mail are kept by week: «daily-mail-2026-12-21». */
 const mailWeek = new RegExp('^' + dailyMailId + '-(\\d{4})-(\\d\\d)-(\\d\\d)$');
@@ -65,7 +67,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
     return scope.kind !== 'repo' && scope.kind !== 'team' || project(scope.key);
   }
   function safe(input: MemoryProposal) {
-    return !input.source.internal && (!input.source.repo || project(input.source.repo)) &&
+    return !input.source.internal && input.scope.kind !== 'team' && (!input.source.repo || project(input.source.repo)) &&
       allowed(input.scope) && !sensitive(JSON.stringify(input));
   }
   function create(owner: string, index: Index) {
@@ -75,11 +77,6 @@ export function processMemories(home: string, db: Storage, account: Account, red
     const current = () => account.owner() === owner;
     const library = memoryLibrary({ home, index, current, sensitive, project, teams, verifiesRule: index.inbox.verifiesRule,
       teamContent: (key, data) => trainingFiles(key)['.flow/memory.md'] === data });
-    // The legacy three-file question example has no .flow directory.
-    function snapshot(scope: MemoryScope) {
-      if (scope.kind === 'team' && scope.key === localProject.id && allowed(scope)) return { scope, entries: [], revision: null };
-      return library.snapshot(scope);
-    }
     function targetValid(card: MemoryCard, matches = cleanupFindings(library.list(), Date.now())) {
       const { target, proposal } = card;
       return !!target && matches.some(({ item, issue, keep }) => item.entry.id === target.id &&
@@ -119,12 +116,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
       if (!available(card.proposal) || card.status !== 'applying') throw new Error('Нет доступа к памяти.');
       const { scope } = card.proposal;
       const { confirmedAt, confirmedBy } = index.inbox.approval(card.id, card.version, card.digest);
-      const document = snapshot(scope);
-      if (scope.kind === 'team') {
-        const valid = document.revision === card.fileRevision;
-        index.inbox.finish(card.id, valid);
-        return valid ? 'draft' : 'conflict';
-      }
+      const document = library.snapshot(scope);
       const id = card.target?.id ?? 'm-' + card.id;
       const previous = document.entries.find(item => item.id === id);
       const entry = card.target?.operation === 'forget' ? null : memoryEntry.parse({
@@ -150,16 +142,20 @@ export function processMemories(home: string, db: Storage, account: Account, red
     }
     function decide(command: MemoryDecision): MemoryOutcome {
       const card = index.inbox.get(command.id);
-      if (!available(card.proposal) || sensitive(command.text ?? '')) throw new Error('Нет доступа к памяти.');
+      if (!available(card.proposal)) throw new Error('Нет доступа к памяти.');
       if (card.status === 'applying') {
         if (card.digest !== command.digest || card.version !== command.version || command.decision !== 'approve')
           throw new Error('Different receipt');
         return apply(card);
       }
-      const file = command.decision === 'reject' ? null : snapshot(card.proposal.scope);
+      const text = command.text === undefined ? undefined : noteText(command.text), problem = text !== undefined && unsafe(text);
+      if (problem) return problem;
+      let file = null;
+      // Refuse before the decision is recorded: the card then stays and can be decided again.
+      try { if (command.decision !== 'reject') file = library.snapshot(card.proposal.scope); } catch { return 'file'; }
       if (card.target && file && !targetValid(card)) return index.inbox.invalidateTarget(command);
 
-      const result = index.inbox.decide(command, file?.revision ?? null);
+      const result = index.inbox.decide({ ...command, text }, file?.revision ?? null);
       if (result === 'duplicate' || result === 'conflict') return result;
       if (result === 'reject') return 'rejected';
       if (result === 'edit') return 'pending';
@@ -168,7 +164,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
     function submit(input: MemoryProposal, reason: string, diagnosticRevision?: number, sourceIdentity?: string): MemoryOutcome {
       const parsed = memoryProposal.parse(input);
       if (!available(parsed) || sensitive(reason)) throw new Error('Недопустимая заметка.');
-      const file = snapshot(parsed.scope);
+      const file = library.snapshot(parsed.scope);
       if (file.entries.some(entry => entry.text === parsed.text)) return 'duplicate';
       if (!index.inbox.hasCapacity()) index.inbox.list().forEach(discardStale);
       const data = { proposal: parsed, reason: memoryText.parse(reason), fileRevision: file.revision };
@@ -202,14 +198,6 @@ export function processMemories(home: string, db: Storage, account: Account, red
       };
     }
     async function suggest({ origin, text, generation }: SuggestMemory): Promise<MemoryOutcome> {
-      if (origin.kind === 'codex') {
-        const notes = await account.personalNotes?.(generation);
-        if (!notes?.includes(text) || account.owner(generation) !== owner) throw new Error('Список записей изменился.');
-        return propose({ text, by: 'user', category: 'preference', scope: { kind: 'user' },
-          source: { kind: 'chat', id: 'personal', internal: false, external: 'unknown' } }, 'Вы выбрали строку из памяти Codex.');
-      }
-      if (origin.kind === 'manual') return propose({ text, by: 'user', category: 'lesson', scope: origin.scope,
-        source: { kind: 'chat', id: 'manual', internal: false, external: 'unknown' } }, 'Вы предложили сохранить эту заметку.');
       if (origin.kind==='message') {
         const store=db.comms(owner),item=store.get(origin.id);
         if (item.digest!==origin.digest || item.version!==origin.version || sensitive(JSON.stringify(item)))
@@ -278,7 +266,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
       for (const { entry: { scope, confirmedAt } } of items) {
         const key = 'key' in scope ? scope.key : '';
         const week = scope.kind === 'workflow' && mailWeek.exec(key);
-        if (!rows.has(scopeName(scope))) known(scope, week ? `Почта, неделя с ${week[3]}.${week[2]}.${week[1]}` : key);
+        if (!rows.has(scopeName(scope))) known(scope, week ? `Почта, неделя с ${week[3]}.${week[2]}.${week[1]}` : scope.kind === 'agent' && key === trainingRole.key ? trainingRole.title : key);
         const row = rows.get(scopeName(scope))!;
         row.count++;
         if (!row.changedAt || Date.parse(confirmedAt) > Date.parse(row.changedAt)) row.changedAt = confirmedAt;
@@ -367,7 +355,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
       const refusal = written(() => { applyBatch(card); });
       if (refusal) return refusal;
       tell(card, { go: true, text: 'Человек согласился с карточкой ' + card.id + ': записи сохранены, всего ' + card.items.length + '.',
-        shown: 'Сохранено в дело «' + card.title + '», записей: ' + card.items.length + '.' });
+        shown: 'Сохранено в дело «' + card.title + '», заметок: ' + card.items.length + '.' });
       return { ok: true, outcome: 'saved' };
     }
     function decideBatch(command: MemoryBatchDecision): MemoryBatchResult {
@@ -391,7 +379,7 @@ export function processMemories(home: string, db: Storage, account: Account, red
       index.inbox.decideBatch(command);
       changed();
       tell(card, { text: 'Человек отклонил карточку ' + card.id + ': ничего не сохранено. Не предлагай эти записи снова.',
-        shown: 'Отклонено: записи для дела «' + card.title + '».' });
+        shown: 'Отклонено: заметки для дела «' + card.title + '».' });
       return { ok: true, outcome: 'rejected' };
     }
     const recover = () => index.recoverChanges(scope => library.snapshot(scope).revision);
@@ -462,7 +450,6 @@ export function processMemories(home: string, db: Storage, account: Account, red
       changed();
       return index.preferences();
     },
-    'memory.codex.notes': ({ generation }) => account.personalNotes?.(generation) ?? [],
     'memory.list': input => session(input.generation).page(input),
     'memory.search': input => session(input.generation).page(input, input.text),
     'memory.update': input => session(input.generation).change(input.input),
@@ -484,7 +471,6 @@ export function processMemories(home: string, db: Storage, account: Account, red
     },
     'inbox.memoryBatches': ({ generation }) => session(generation).batches(),
     'inbox.decideMemoryBatch': ({ input, generation }) => session(generation).decideBatch(input),
-    'inbox.memoryDrafts': ({ generation }) => session(generation).index.inbox.drafts().filter(safe),
     'inbox.memory': ({ generation }) => session(generation).cards(),
     'inbox.decideMemory': ({ input, generation }) => {
       try { return session(generation).decide(input); }

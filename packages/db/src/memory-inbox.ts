@@ -247,12 +247,10 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
     db.transaction(() => {
       const card = get(id);
       if (card.status !== 'applying') throw new Error('Unexpected memory state');
-      const draft = applied && card.proposal.scope.kind === 'team';
       db.prepare('UPDATE runtime.memory_candidates SET status=?,card=NULL WHERE ' + key)
         .run(applied ? 'accepted' : 'superseded', owner, mode, id);
-      const content = draft ? { kind: 'memoryDraft', owner, proposal: card.proposal } : { kind: 'memory', owner };
       db.prepare('UPDATE runtime.inbox_items SET status=?,content=? WHERE id=?')
-        .run(applied ? 'approved' : 'expired', JSON.stringify(content), id);
+        .run(applied ? 'approved' : 'expired', JSON.stringify({ kind: 'memory', owner }), id);
       // Only a known append by the core can advance sibling previews. An old UI
       // receipt cannot authorize the new version, and unrelated changes still conflict.
       if (applied && appendedRevision && !card.target && card.proposal.by === 'mail-reviewer' &&
@@ -266,15 +264,10 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
           audit('refreshed', other.id, next.version, next.digest, 'system');
         }
       }
-      audit(draft ? 'draft' : applied ? 'accepted' : 'expired', id, card.version, card.digest, 'system');
+      audit(applied ? 'accepted' : 'expired', id, card.version, card.digest, 'system');
     }).immediate();
-  }
-  function drafts() {
-    return db.prepare(`SELECT content FROM runtime.inbox_items WHERE mode=? AND json_extract(content,'$.kind')='memoryDraft'
-      AND json_extract(content,'$.owner')=? ORDER BY created_at DESC LIMIT 100`).pluck().all(mode, owner)
-      .map(value => memoryProposal.parse(JSON.parse(String(value)).proposal));
   }
   return { batches, batch, proposeBatch, decideBatch, finishBatch, list, get, hasCapacity, known, propose, diagnostic, decide,
     invalidateTarget:(card:Pick<MemoryDecision,'id'|'version'|'digest'>)=>expire(card),
-    invalidateSource:(card:MemoryCard)=>expire(card,true),finish, drafts, approvedAt, approval, verifiesRule };
+    invalidateSource:(card:MemoryCard)=>expire(card,true),finish, approvedAt, approval, verifiesRule };
 }

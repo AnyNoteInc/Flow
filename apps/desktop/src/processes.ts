@@ -12,7 +12,7 @@ import { eventRouting } from './routing';
 import { executionTools } from './execution-tools';
 import { commandReview } from './command-review';
 import { workflowTools } from './workflow-tools';
-import type { Presets, ChatRouteOption, WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput } from '@flow/shared';
+import type { Presets, ChatRouteOption, RunSummary, WorkflowTestTarget, AssistantRequest, AssistantReply, PublishInput, WorkflowActor, WorkflowTestInput, WorkflowTrigger } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
 import { powerMonitor, powerSaveBlocker, shell } from 'electron';
 import { join } from 'node:path';
@@ -28,6 +28,7 @@ import type { GraphAgent } from './summary';
 import { publicationService } from './publication';
 import { workflowTests } from './workflow-tests';
 import { graphRuns } from './graph-run';
+import { proposeResult } from './run-result';
 import { workflowDeployments } from './deployments';
 import { workflowCatalog } from './workflow-catalog';
 import { closedFolders, issueTopology } from '@flow/config';
@@ -39,7 +40,7 @@ import type { Redactor, SessionLogger } from '@flow/logging';
 import { createVerification } from './verification';
 import { companyIssueMatches, replayTarget } from '@flow/integrations';
 import type { CompanySources } from './company-sources';
-import { dailyMailId, sameRevision, requests, type ComputerUseStatus, type InterfaceCheckTask, type InterfaceCheckAnswer, type ToolSubject, type EventChannel, type FlowEvents } from '@flow/shared';
+import { mailSource, Refusal, sameRevision, requests, type ComputerUseStatus, type InterfaceCheckTask, type InterfaceCheckAnswer, type ToolSubject, type EventChannel, type FlowEvents } from '@flow/shared';
 import { replayDelivery } from './delivery';
 import { companyDelivery } from './company-delivery';
 import { issueComments } from './issue-comments';
@@ -81,7 +82,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   /** S7-08: the built-in browser's tools, so that the access settings show them with the rest. */
   browser?: ToolCatalog,
   /** S7-09: what the browser step of a process needs besides the runs. */
-  browserStep?: Omit<BrowserStepOptions, 'db' | 'queue'>) {
+  browserStep?: Omit<BrowserStepOptions, 'db' | 'queue' | 'redactor'>) {
   const replay = db.runs.mode === 'replay';
   // S6-17.3a: outside the test profile, events come from the company connectors process.
   const live = replay ? undefined : company;
@@ -219,11 +220,16 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     watches.waits.register(ctx, node);
   }, id => profiles.get(id), db.access.enabled, bindings,communication,
   live && { mail: digest, recent: db.routing.recent, connection: name => db.companyConnections.get(name)?.connection,
-    comment: (run, body) => comments ? comments.propose(run, body) : undefined, area: area! }, () => steps);
+    comment: (run, body) => comments ? comments.propose(run, body) : undefined, area: area!,
+    note: (run, plan, report) => proposeResult(db, memories, run, plan, report) }, () => steps, (run, step) => db.runs.output(run, step, account.owner()));
   const mail = replay && catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
-  function permitted(run: ReturnType<typeof db.runs.get>):boolean {
-    if (run.workflowId === dailyMailId) return !!digest?.permitted(run);
+  /** The built-in mail summary, or a process with the block «Письма» (S8-11). The training mailbox keeps no graph of its own. */
+  function readsLetters(of: Pick<RunSummary, 'workflowId' | 'version'> | undefined) {
+    return !!of?.version && !mail?.matches(of) && !!mailSource(db.graphs.get(of.workflowId, of.version.revision).graph);
+  }
+  function permitted(run: RunSummary):boolean {
+    if (readsLetters(run)) return !!digest?.permitted(run);
     if (mail?.matches(run)) return mail.permitted(run);
     if (fix && run.workflowId === 'sentry-fix' && !fix.repository(run)) return false;
     return (!commChannel.safeParse(run.event.source).success || !!routing?.messages?.permitted(run)) && runPermitted(db,run);
@@ -239,7 +245,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const diagnostics = new Map<string, () => void>();
   const lessons = runLessons(db, memories, work.checkSession, graphAgent, redactor, logs);
   // S7-09: the browser step; the test profile and the pilot run it on this computer, never the team server.
-  const steps = browserStep && (replay || live) ? browserSteps({ ...browserStep, db, queue: () => queue, presets }) : undefined;
+  const steps = browserStep && (replay || live) ? browserSteps({ ...browserStep, db, redactor, queue: () => queue, presets }) : undefined;
   const queue: ReturnType<typeof createRunQueue> = createRunQueue({
     store: db.runs, slots, redactor, canRun: permitted, recoveryIds: work.recoveryIds,
     // On the way out too: the run then goes on after the next start.
@@ -335,6 +341,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   });
   const editor = catalog && workflowEditor(home, runtime, catalog, redactor);
   const tests = catalog && workflowTests({ home, redactor, catalog, history: db.graphs, runtime, presets, bindings, available: db.access.enabled, agent: graphAgent, transcript: TEST_TRANSCRIPT,
+    progress: step => publish('workflows.testStep', step),
     ...(live && { company: { connection: (name: string) => db.companyConnections.get(name)?.connection, area } }) });
   let team = undefined as TeamMode | undefined;
   const deploy = catalog && tests && workflowDeployments(db, catalog, tests, queue, (item, stage) => {
@@ -360,7 +367,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       const memory = cleanup.tick(now);
       return next === undefined ? memory : Math.min(next,memory ?? Infinity);
     },
-    changed: () => publish('schedules.changed', null),
+    changed: () => publish('schedules.changed', null), blocked: askAgain,
     failed: workflowId => logs.log('warn', 'schedule.failed', 'Не удалось запустить расписание', { data: { workflowId } }),
   });
   if (schedules) {
@@ -375,6 +382,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       data: { workflowId: item.content.workflowId, itemId: item.id, revision: item.content.version.revision, action: item.content.action },
     });
   },graph=>messageGrant(db,account,graph,area), account.owner, exchange?.fingerprint);
+  /** A deadline met a process that waits for a new decision: ask for it instead of passing the deadline over in silence. */
+  function askAgain(id: string) {
+    if (shuttingDown || deploy?.blocked(id) !== 'rights') return;
+    try { reviews?.renew(id); } catch { logs.log('warn', 'publication.renew.failed', 'Не удалось подготовить запрос решения', { data: { workflowId: id } }); }
+  }
   function publications() {
     if (!reviews || shuttingDown) throw new Error('Approvals unavailable');
     return reviews;
@@ -394,6 +406,10 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   function drafts() {
     if (!catalog || shuttingDown) throw new Error('Drafts unavailable');
     return catalog;
+  }
+  /** A cron line may pass the schema and still never come, such as the 31st of February. */
+  function checkTrigger(trigger: WorkflowTrigger) {
+    try { firstDate(trigger); } catch { throw new Refusal('INVALID_REQUEST'); }
   }
   function saved(result: ReturnType<ReturnType<typeof drafts>['save']>) {
     reviews?.refresh(result.graph.id);
@@ -519,6 +535,12 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       ...(live && observability && observabilityTools(observability)), ...workflowTools({ catalog, list, inspect, tests, test, saved, request, commands }), ...browser,
       ...deploy && executionTools({ db, deploy, queue, catalog, commands, logs, redactor,
         builtinReady: () => !shuttingDown && (replay ? !!sentry : builtin) && template.summary().state === 'active' }) } : {};
+  /** Which processes may start depends on the settings: tell the window, and let one go on whose approval fits again. */
+  function rightsChanged() {
+    reconcileFiles(true);
+    void deploy?.reconsider().then(() => { if (!shuttingDown) schedules?.tick(); })
+      .catch(() => logs.log('warn', 'workflow.reconsider.failed', 'Не удалось перепроверить процессы после смены прав'));
+  }
   function accessUpdated(sourcesChanged: boolean) {
     comms?.revoke(); comms?.resume(); revokeTools(); lessons.revoke();
     if (sourcesChanged) {
@@ -526,7 +548,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       tests?.accessChanged();
     }
     cancelForbidden();
-    reviews?.refresh();
+    rightsChanged();
     publish('settings.accessChanged', null);
   }
   const access = (replay || !!live) && controls(db, tools, id => connected.has(id),
@@ -534,7 +556,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const handlers: Handlers = {
     ...catalog && repositoryHandlers(db, account.owner, redactor,
       () => ['sentry-fix', ...catalog.list().filter(row => row.state === 'active').map(row => row.id)].slice(0, 100),
-      () => { comms?.abortPreviews(); revokeTools(); if (live) cancelForbidden(); reviews?.refresh(); publish('settings.accessChanged', null); publish('memory.changed', null); }),
+      () => { comms?.abortPreviews(); revokeTools(); if (live) cancelForbidden(); rightsChanged(); publish('settings.accessChanged', null); publish('memory.changed', null); }),
     ...access && { 'settings.access': access.read, 'settings.editAccess': access.edit },
     ...watches?.handlers,
     ...(comments ? comments.handlers : {}),
@@ -561,14 +583,14 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'schedules.preview': trigger => nextDates(trigger).map(date => date.toISOString()),
     'schedules.save': ({ id, version, trigger }) => {
       const draft = drafts().get(id).draft;
-      if (!draft || !sameRevision(draft, version)) throw new Error('Stale trigger');
-      firstDate(trigger);
+      if (!draft || !sameRevision(draft, version)) throw new Refusal('CONFLICT');
+      checkTrigger(trigger);
       return saved(drafts().save({ graph: withTrigger(draft.graph,trigger), expected: version }));
     },
     'schedules.control': input => {
       if (!schedules || shuttingDown) throw new Error('Unavailable');
       schedules.control(input);
-      if (input.workflowId === dailyMailId && !input.enabled) cancelForbidden();
+      if (!input.enabled && readsLetters(db.schedules.get(input.workflowId))) cancelForbidden();
       reviews?.refresh(input.workflowId);
       return null;
     },
@@ -620,7 +642,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (!deploy || deploy.busy(db.publications.get(command.id).content.workflowId)) throw new Error('Unavailable');
       const item = publications().decide(command);
       if (item.status === 'approved') {
-        if (item.content.workflowId === dailyMailId) cancelForbidden();
+        if (readsLetters(item.content)) cancelForbidden();
         checkMessageRuns();
         await deploy.apply(item.content.workflowId);
         schedules?.tick();
@@ -635,9 +657,21 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'workflows.list': list,
 
     'workflows.builtin': () => builtin || replay ? issueTopology() : [],
-    'workflows.get': id => ({ ...drafts().get(id), deployment: deploy?.state(id) }),
+    'workflows.get': id => ({ ...drafts().get(id), deployment: deploy?.state(id), blocked: deploy?.blocked(id) }),
     'workflows.version': ({ id, revision }) => drafts().version(id, revision),
-    'workflows.saveDraft': input => saved(drafts().save(input)),
+    'workflows.saveDraft': input => { checkTrigger(input.graph.trigger); return saved(drafts().save(input)); },
+    'workflows.create': input => saved(drafts().create(input)),
+    'workflows.remove': input => {
+      if (deploy?.busy(input.id)) return { ok: false, reason: 'changed' };
+      const result = drafts().remove(input);
+      if (result.ok) {
+        // A card that asked to publish the draft has nothing to publish.
+        reviews?.refresh(input.id);
+        publish('workflows.changed', drafts().summary(input.id));
+        logs.log('info', 'workflow.removed', 'Черновик процесса удалён', { data: { workflowId: input.id } });
+      }
+      return result;
+    },
     'workflows.restore': input => saved(drafts().restore(input)),
     'screen.status': id => replay && readable(id) ? playback.status(id) : null,
     'screen.takeover': async id => {
@@ -739,6 +773,11 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (!detail.finishedAt) viewed.set(id, detail.controlRevision);
       return detail;
     },
+    'runs.recent': query => replay || live ? db.runs.recent(query, runAccess()) : [],
+    'runs.output': ({ runId, stepId }) => {
+      if ((!replay && !live) || !readable(runId)) throw new Error('Unknown run');
+      return db.runs.output(runId, stepId, account.owner()) ?? null;
+    },
     // S6-17.4: the merge request of a run in the person's browser. The address comes from the receipt and the saved connection.
     'runs.openMergeRequest': async id => {
       if (!live || !readable(id)) throw new Error('Unknown run');
@@ -818,7 +857,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     },
     closeSessionRuns() {
       if (shuttingDown) return;
-      for (const run of [...db.runs.stranded(), ...db.runs.unstarted()]) if (run.workflowId === dailyMailId) queue.cancel(run.id);
+      for (const run of [...db.runs.stranded(), ...db.runs.unstarted()]) if (readsLetters(run)) queue.cancel(run.id);
       comms?.revoke(); viewed.clear(); diagnostics.clear(); lessons.revoke(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
       for (const id of work.expiredSessions()) queue.cancel(id);
     },

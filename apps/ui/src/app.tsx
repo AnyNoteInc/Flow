@@ -13,7 +13,7 @@ import { sectionId } from './setting-groups'
 const Chat = lazy(() => import('./chat').then(module => ({ default: module.Chat })))
 const Connections = lazy(() => import('./connections').then(module => ({ default: module.Connections })))
 const WorkflowReportPage = lazy(() => import('./workflow-links').then(module => ({ default: module.WorkflowReportPage })))
-const Memory = lazy(() => import('./process-memory').then(module => ({ default: module.Memory })))
+const Memory = lazy(() => import('./memory').then(module => ({ default: module.Memory })))
 const Settings = lazy(() => import('./settings').then(module => ({ default: module.Settings })))
 const Processes = lazy(() => import('./engine').then(module => ({ default: module.Processes })))
 const ConfigPanel = lazy(() => import('./config').then(module => ({ default: module.ConfigPanel })))
@@ -53,7 +53,11 @@ function Toast({ refused }: { refused?: { reason: BrowserRefusal } }) {
     timer.current = window.setTimeout(() => show(undefined), time)
   }, [])
   useEffect(() => {
-    const stop = window.flow?.on('settings.notice', (kind: NoticeKind) => say('info', notices[kind], 4000))
+    const stop = window.flow?.on('settings.notice', (kind: NoticeKind) => {
+      // The Inbox and the chat show the card itself, and the menu counts it.
+      if (kind === 'inbox' && /^(overview|inbox)/.test(resolveRoute(window.location.hash).id)) return
+      say('info', notices[kind], 4000)
+    })
     return () => { stop?.(); clearTimeout(timer.current) }
   }, [say])
   useEffect(() => { if (refused) say('warning', refusals[refused.reason], 8000) }, [refused, say])
@@ -130,7 +134,7 @@ export function App() {
           {route.id === 'watches' && <Suspense fallback={<p>Открываем наблюдения…</p>}>
             <Watches live={account.account?.mode === 'live'} conversations={decisions.conversations} key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
           </Suspense>}
-          {route.id === 'overview' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} cards={decisions.pending} browser={browsing} browserShown={() => setBrowsing(false)} /></Suspense>}
+          {route.id === 'overview' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} cards={decisions.pending} open={params.get('session') ?? undefined} browser={browsing} browserShown={() => setBrowsing(false)} /></Suspense>}
           {route.id === 'processes/runs' && <Suspense fallback={<p>Открываем прогоны…</p>}>
             <Overview key={runScope} pending={decisions.pending.length} available={working} />
             <Processes history conversations={decisions.conversations} replay={account.account?.mode === 'replay'} live={account.account?.mode === 'live'} />
@@ -152,9 +156,7 @@ export function App() {
               sequence={Number(params.get('seq')) || undefined} />
           </Suspense>}
           {route.id === 'memory' && <Suspense fallback={<p>Читаем память…</p>}>
-            <Memory processes={params.get('tab') === 'processes' || params.has('id')} target={params.get('id')}>
-              <Settings {...preferences} account={account.account} initial="memory" />
-            </Memory>
+            <Memory params={params} />
           </Suspense>}
           {route.id === 'repos' && <Suspense fallback={<p>Читаем репозитории…</p>}>
             <RepositoriesScreen />

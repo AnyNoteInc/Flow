@@ -44,7 +44,7 @@ testComm('audits two real local receipts and links an edit to a separately appro
     await page.getByText('Запомнить правило из правки').click();
     await panel.getByRole('textbox').fill(note);
     await panel.getByRole('button',{name:'Запомнить',exact:true}).click();
-    await panel.getByText('Проверьте предложение во «Входящих».').waitFor();
+    await panel.getByText('Проверьте заметку во «Входящих».').waitFor();
     const file=join(home,'memory','people.md');
     await assert.rejects(access(file),{code:'ENOENT'});
     const cards=await page.evaluate(s=>window.flow.inbox.memory(s),session);
@@ -52,8 +52,8 @@ testComm('audits two real local receipts and links an edit to a separately appro
     assert.deepEqual(cards[0].proposal.source,{kind:'message',internal:false,external:'yes',id:original.id,decision:correction.decision});
     await page.evaluate(()=>{location.hash='#/inbox';});
     const card=page.getByRole('article',{name:'Предложение памяти'});
-    await card.getByRole('link',{name:'Правка ответа в беседе'}).waitFor();
-    await card.getByRole('button',{name:'Принять заметку'}).click();
+    await card.getByText('Вы, из переписки',{exact:false}).waitFor();
+    await card.getByRole('button',{name:'Сохранить',exact:true}).click();
     await card.waitFor({state:'detached'});
     const written=await readFile(file,'utf8');
     assert.ok(written.includes(note));

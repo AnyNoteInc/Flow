@@ -13,7 +13,9 @@ const common = new Set(fold('как какой какая какое какие 
 function stem(word: string) {
   if (/\d/.test(word) || word.length < 4) return word;
   if (word.length === 4) return word.replace(/[аеиоуыэюяь]$/u, '');
-  return word.slice(0, Math.min(word.length - 1, Math.max(5, word.length - 3)));
+  // «счетами» and «сроков» are longer than the word itself by more than the general cut allows.
+  const plain = /^\p{L}{3,}(?=[ая]ми$)|^\p{L}{4,}(?=(?:[ая][мх]|[ое][вм]|ей)$)/u.exec(word)?.[0].length ?? word.length;
+  return word.slice(0, Math.min(plain, word.length - 1, Math.max(5, word.length - 3)));
 }
 
 export interface SearchTerm { word: string; stem: string }

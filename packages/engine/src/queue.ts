@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { z } from 'zod';
 import { createRedactor, type Redactor } from '@flow/logging';
-import type { RunOrigin, RunStore } from '@flow/db';
+import type { RunOrigin, RunStore, StepReport } from '@flow/db';
 import {
   commChannel, queueControl, type QueueControl, graphStepLabels, sameRevision, type GraphRevision, executionId, slotCount, nodeRequest, nodeResult, type NodeRequest, type NodeResult, type ProcessEvent,
   type ReplyOutcome, type RunStep, type RunSummary, type StepKind, type WorkflowId,
@@ -11,7 +11,8 @@ import type { InstalledWorkflow } from './workflow.js';
 
 type Terminal = 'failed' | 'cancelled' | 'interrupted' | 'completed';
 type Client = Pick<N8nApi, 'request' | 'webhook' | 'resume' | 'port'>;
-type StepMetadata = Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>;
+/** The longest full answer kept for a step: fifty letters with their summaries fit. */
+const outputLimit = 64 * 1024;
 interface QueueEvents {
   capacity: [];
   changed: [RunSummary];
@@ -31,7 +32,7 @@ export interface RunOptions {
   redactor?: Redactor;
   canRun?: (run: RunSummary) => boolean;
   authorize?: (context: StepContext) => boolean;
-  execute: (ctx: StepContext) => Promise<{ result: NodeResult; meta?: StepMetadata }>;
+  execute: (ctx: StepContext) => Promise<{ result: NodeResult; meta?: StepReport }>;
   cleanup?: (run: RunSummary) => Promise<void>;
   recoveryIds?: () => Promise<Set<string>>;
   validateCompletion?: (run: RunSummary, steps: RunStep[]) => boolean;
@@ -279,7 +280,8 @@ export function createRunQueue(options: RunOptions) {
       if (pauses && !(request.kind === 'permission' && output.outcome === 'skipped')) lease.resumeUrl = request.resumeUrl;
       else emitStep(store.complete(step.id, {
         model: meta?.model && redactor.text(meta.model, 256), threadId: meta?.threadId && redactor.text(meta.threadId, 256),
-        summary: meta?.summary && redactor.text(meta.summary, 500),
+        summary: meta?.summary && redactor.text(meta.summary, outputLimit).slice(0, 500),
+        output: meta?.output && redactor.text(meta.output, outputLimit), owner: meta?.owner,
       }));
       return output;
     });

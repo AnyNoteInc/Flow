@@ -6,6 +6,7 @@ import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { card, teamCore } from './support/team-core.mjs';
 import { joinTeam, teamState } from './support/team-device.mjs';
+import { becomes } from './support/becomes.mjs';
 
 // S5-13: the team server fails while a card waits. A decision is never lost and never taken
 // twice, and the person's own processes in «Соло» keep running on the local engine.
@@ -56,7 +57,7 @@ test('keeps a team decision through an n8n outage and a server restart while per
       await page.getByRole('link', { name: 'Процессы', exact: true }).click();
       await page.locator('.engine-panel [data-state=ready]').waitFor({ timeout: 90_000 });
       const runId = await page.evaluate(async () => (await window.flow.runs.start({ workflowId: 'engine-check' })).runId);
-      await page.waitForFunction(async id => (await window.flow.runs.get(id))?.status === 'completed', runId, { timeout: 90_000, polling: 500 });
+      await becomes(page, async id => (await window.flow.runs.get(id))?.status === 'completed', runId, { timeout: 90_000, polling: 500 });
 
       // The server comes back on the same address with its database: the decision goes through once.
       n8n = 'waiting';

@@ -9,6 +9,7 @@ import { companyPackage } from './support/company-package.mjs';
 import { launch, launchCompany } from './support/launch.mjs';
 import { openTab } from './support/navigate.mjs';
 import { choose } from './support/select.mjs';
+import { proposeNote } from './support/memory.mjs';
 import { until } from './support/workflow.mjs';
 
 // The rehearsal account has no Computer Use plugin. The test only publishes a
@@ -88,14 +89,15 @@ test('Apple Mail rehearsal uses n8n without opening Mail and schedules only afte
         if (error.code !== 'ENOENT') throw error;
         return '';
       });
-      assert.doesNotMatch(recorded, /"thread"|"prompt"|"failed"/);
+      // The check of Computer Use opens a thread of its own and says nothing in it (S8-08).
+      assert.doesNotMatch(recorded, /"prompt"|"failed"/);
     } finally {
       await app?.close();
       await rm(home, { recursive: true, force: true, maxRetries: 3 });
     }
   });
 
-test('a manually proposed mail summary is searchable in its workflow only after review and survives restart',
+test('a mail summary is searchable in its workflow only after review and survives restart',
   { timeout: 80_000 }, async () => {
     const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-mailnote-'));
     const scope = 'daily-mail-2026-12-14';
@@ -106,37 +108,38 @@ test('a manually proposed mail summary is searchable in its workflow only after 
       app = await launch(home);
       const page = await app.firstWindow();
       page.setDefaultTimeout(12_000);
-      await until(page, async () => (await window.flow.chat.state('main')).generation);
+      await until(page, async () => (await window.flow.chat.state('main')).route);
       await page.getByRole('link', { name: 'Память', exact: true }).click();
-      await page.locator('.memory-sections').getByText('Процессы').click();
       await page.getByLabel('Поиск в памяти').waitFor();
       return page;
     }
     try {
       let page = await openMemory();
-      await page.getByRole('button', { name: 'Добавить заметку' }).click();
-      await choose(page.getByLabel('Область заметки'), 'workflow');
-      await page.getByLabel('Идентификатор').fill(scope);
-      await page.getByLabel('Новая заметка').fill(note);
-      await page.getByRole('button', { name: 'Предложить во «Входящие»' }).click();
-      await page.getByText('Проверьте предложение во «Входящих».').waitFor();
+      await proposeNote(page, home, note, { kind: 'workflow', key: scope });
+      await page.reload();
       await page.getByLabel('Поиск в памяти').fill('PAY-123');
-      await page.getByText('Запись не найдена').waitFor();
+      await page.getByText('Среди заметок этого нет.').waitFor();
       await assert.rejects(readFile(file), { code: 'ENOENT' });
-      await page.getByRole('link', { name: 'Входящие', exact: true }).click();
+      // The cards wait on the same screen.
+      await page.getByText('Ждут решения · 1').waitFor();
+      await page.getByRole('button', { name: 'Показать', exact: true }).click();
       const card = page.getByRole('article', { name: 'Предложение памяти' });
       await card.getByText(note).waitFor();
-      await card.getByRole('button', { name: 'Принять заметку' }).click();
+      await card.getByRole('button', { name: 'Сохранить', exact: true }).click();
       await page.getByText('Заметка сохранена.').waitFor();
       assert.ok((await readFile(file, 'utf8')).includes(note));
       await app.close();
       app = undefined;
       page = await openMemory();
       await page.getByLabel('Поиск в памяти').fill('нетсовпадений');
-      await page.getByText('Запись не найдена').waitFor();
+      await page.getByText('Среди заметок этого нет.').waitFor();
       await page.getByLabel('Поиск в памяти').fill('2026-12-18 Летова PAY-123 пятниц');
-      await page.locator('.note-entry').getByText(note, { exact: true }).waitFor();
-      assert.equal(await page.locator('.note-entry').count(), 1);
+      const found = page.getByRole('article', { name: 'Процесс «Почта, неделя с 14.12.2026»' });
+      await found.getByText(note, { exact: true }).waitFor();
+      assert.equal(await found.count(), 1);
+      await found.getByRole('link', { name: 'Процесс «Почта, неделя с 14.12.2026»' }).click();
+      await page.getByRole('tab', { name: 'Процессы', selected: true }).waitFor();
+      await page.getByRole('option', { name: /Почта, неделя с 14\.12\.2026/, selected: true }).waitFor();
     } finally {
       await app?.close();
       await rm(home, { recursive: true, force: true, maxRetries: 3 });

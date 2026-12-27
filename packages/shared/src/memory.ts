@@ -97,9 +97,7 @@ export const memoryPreferences = z.strictObject({
 export const configureMemory = memorySession.extend(memoryPreferences.shape);
 export type MemoryPreferences = z.infer<typeof memoryPreferences>;
 const origin = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('codex') }),
   z.strictObject({ kind: z.literal('chat'), run: z.uuid() }),
-  z.strictObject({ kind: z.literal('manual'), scope: memoryScope }),
   z.strictObject({ kind:z.literal('message'),id:z.uuid(),decision:z.uuid(),version:z.int().positive(),digest }),
   z.strictObject({ kind: z.literal('step'), run: z.uuid(), step: z.uuid() }),
   z.strictObject({ kind: z.literal('log'), run: z.uuid(), session: z.uuid(), seq: z.int().positive() }),
@@ -108,19 +106,20 @@ export const suggestMemory = memorySession.extend({ origin, text: memoryText });
 export const memoryCard = memoryCandidate.extend({
   kind: z.literal('memory'), status: z.enum(['pending', 'applying']),
 });
+// What the person or the agent wrote, as it is. The core turns it into the text of a note.
+const rawText = z.string().min(1).max(20_000);
 export const memoryDecision = z.strictObject({
   id: z.uuid(), version: z.int().positive(), digest,
-  decision: z.enum(['approve', 'reject', 'edit']), text: memoryText.optional(),
+  decision: z.enum(['approve', 'reject', 'edit']), text: rawText.optional(),
 }).refine(value => (value.decision === 'edit') === (value.text !== undefined));
 // `closed`: the repository of the process does not lend its code to Codex, so its notes are not kept either.
-export const memoryOutcome = z.enum(['pending', 'accepted', 'rejected', 'draft', 'duplicate', 'conflict', 'closed']);
+// `text` to `file`: the card stays as it was, for one of the reasons of `memoryRefusal`.
+export const memoryOutcome = z.enum(['pending', 'accepted', 'rejected', 'duplicate', 'conflict', 'closed', 'text', 'long', 'secret', 'file']);
 export type SuggestMemory = z.infer<typeof suggestMemory>;
 export type MemoryCard = z.infer<typeof memoryCard>;
 export type MemoryDecision = z.infer<typeof memoryDecision>;
 export type MemoryOutcome = z.infer<typeof memoryOutcome>;
 
-// What the person or the agent wrote, as it is. The core turns it into the text of a note.
-const rawText = z.string().min(1).max(20_000);
 /** Why a note was not saved: something the person can act on, never an internal error. */
 export const memoryRefusal = z.enum([
   'text', 'long', 'secret', 'duplicate', 'area', 'changed', 'full', 'file']);

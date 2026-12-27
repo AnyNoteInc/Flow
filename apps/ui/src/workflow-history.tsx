@@ -63,8 +63,8 @@ export function WorkflowRuns({ id }: { id: string }) {
     let seq = 0
     const refresh = () => {
       const ticket = ++seq
-      api.runs.list().then(items => {
-        if (ticket === seq) { setRuns(items.filter(row => row.workflowId === id)); setError(false) }
+      api.runs.recent({ workflowId: id, limit: 50 }).then(items => {
+        if (ticket === seq) { setRuns(items); setError(false) }
       }, () => { if (ticket === seq) setError(true) })
     }
     const off = api.on('runs.changed', item => { if (item.workflowId === id) refresh() })

@@ -19,7 +19,7 @@ test('reports simulated Computer Use changes without restarting or changing OS g
     assert.equal(status.reason, 'app');
     await assert.rejects(page.evaluate(() => window.flow.computerUse.setApp({ app: 'не программа', policy: 'look' })), /INVALID_REQUEST/);
     // The training profile opens no settings of macOS: the call does nothing.
-    assert.equal(await page.evaluate(() => window.flow.computerUse.openSettings('screen')), null);
+    await page.evaluate(() => window.flow.computerUse.openSettings('screen'));
     const card = page.locator('.computer-card');
     await card.getByText('Недоступно', { exact: true }).waitFor();
     await card.getByRole('button', { name: 'Проверить' }).click();

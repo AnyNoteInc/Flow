@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRedactor } from '@flow/logging';
 import { openStorage, type Storage } from '@flow/db';
+import type { MemoryProposal, MemoryScope } from '@flow/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { processMemories } from './process-memory';
 
@@ -12,9 +13,11 @@ let home: string;
 const owner = 'a'.repeat(64);
 const other = 'b'.repeat(64);
 const scope = { kind: 'workflow', key: 'digest' } as const;
-const origin = { kind: 'manual', scope } as const;
 const text = 'Сроки идут в начале сообщения.';
 const generation = 1;
+const note = (text: string, area: MemoryScope = scope): MemoryProposal => ({ text, scope: area, by: 'user', category: 'lesson',
+  source: { kind: 'chat', id: 'manual', internal: false, external: 'unknown' } });
+const reason = 'Проверка.';
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'flow-candidates-'));
   for (const dir of ['state', 'backups', 'memory/repos', 'memory/workflows', 'memory/agents'])
@@ -34,11 +37,11 @@ it('guards metadata, attribution, account changes and the immutable receipt time
   const test = fixture();
   const flow = test.session();
   test.redactor.protect('demo-private');
-  await expect(flow.suggest({ generation, origin: { kind: 'manual', scope: { ...scope, key: 'demo-private' } }, text })).rejects.toThrow();
+  expect(() => flow.propose(note(text, { ...scope, key: 'demo-private' }), reason)).toThrow();
   expect(flow.cards()).toEqual([]);
   expect(readdirSync(join(home, 'memory/workflows'))).toEqual([]);
   const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-01-01T01:00:00Z'));
-  await flow.suggest({ generation, origin, text });
+  flow.propose(note(text), reason);
   const { id, digest, version } = flow.cards()[0]!;
   const choice = { id, digest, version, decision: 'approve' as const };
   clock.mockReturnValue(Date.parse('2026-01-02T01:00:00Z'));
@@ -86,9 +89,26 @@ it('checks stored step, chat and log content without trusting renderer claims', 
 });
 
 
+it('says why a decision was not taken and keeps the card for the next try', () => {
+  const flow = fixture().session();
+  flow.propose(note(text), reason);
+  const edit = (text: string) => { const { id, version, digest } = flow.cards()[0]!; return flow.decide({ id, version, digest, decision: 'edit', text }); };
+  expect(['password: hunter2', 'x'.repeat(1201), ' \n '].map(edit)).toEqual(['secret', 'long', 'text']);
+  expect(flow.cards()).toMatchObject([{ version: 1, status: 'pending', proposal: { text } }]);
+  // What a file cannot hold is replaced, not refused.
+  expect(edit('Срок < недели,\nпотом итог.')).toBe('pending');
+  expect(flow.cards()).toMatchObject([{ version: 2, proposal: { text: 'Срок ‹ недели, потом итог.' } }]);
+  const { id, version, digest } = flow.cards()[0]!, file = join(home, 'memory/workflows/digest.md');
+  writeFileSync(file, '---\nscope: workflow\nworkflow: other\n---\n- Чужая.\n');
+  expect(flow.decide({ id, version, digest, decision: 'approve' })).toBe('file');
+  expect(flow.cards()).toMatchObject([{ version: 2, status: 'pending' }]);
+  rmSync(file);
+  expect(flow.decide({ id, version, digest, decision: 'approve' })).toBe('accepted');
+});
+
 it('does not adopt a changed pin as part of a recovered approval', async () => {
   const flow = fixture().session();
-  await flow.suggest({ generation, origin, text });
+  flow.propose(note(text), reason);
   const { id, version, digest } = flow.cards()[0]!;
   const choice = { id, version, digest, decision: 'approve' as const };
   vi.spyOn(flow.index.inbox, 'finish').mockImplementationOnce(() => { throw new Error('Interrupted'); });
@@ -106,8 +126,7 @@ it('records only the notes actually supplied to a successful process thread', as
   const flow = test.session();
   const { id } = db.runs.enqueue('sentry-fix', { source: 'sentry', key: 'x', project: 'billing', title: 'PAY-241',
     time: new Date().toISOString() }).run;
-  const suggestion = { ...origin, scope: { kind: 'agent' as const, key: 'developer' } };
-  await flow.suggest({ generation, origin: suggestion, text });
+  flow.propose(note(text, { kind: 'agent', key: 'developer' }), reason);
   const [card] = flow.cards();
   const seen: string[] = [];
   const work = async (notes?: { text: string }[]) => {
@@ -141,7 +160,7 @@ it('records only the notes actually supplied to a successful process thread', as
 it('recovers a forgotten note after a crash between replacement and indexing without retaining text in the audit', async () => {
   const service = fixture();
   const flow = service.session();
-  await flow.suggest({ generation, origin, text });
+  flow.propose(note(text), reason);
   const card = flow.cards()[0]!;
   flow.decide({ id: card.id, version: card.version, digest: card.digest, decision: 'approve' });
   const [{ entry, revision }] = flow.library.list() as [ReturnType<typeof flow.index.get>];
@@ -163,17 +182,6 @@ it('recovers a forgotten note after a crash between replacement and indexing wit
   } finally { check.close(); }
 });
 
-
-it('rejects an old personal preview when the account changes during the read', async () => {
-  let user = owner;
-  const service = processMemories(home, db, {
-    owner: () => user, sessionId: () => owner,
-    personalNotes: async () => { user = other; return [text]; },
-  }, createRedactor(), { query: vi.fn() }, vi.fn());
-  await expect(service.session().suggest({ generation, origin: { kind: 'codex' }, text })).rejects.toThrow();
-  expect(db.memory(owner).inbox.list()).toEqual([]);
-  expect(db.memory(other).inbox.list()).toEqual([]);
-});
 
 function diagnostic(test: ReturnType<typeof fixture>, extra = {}) {
   const flow = test.session();
@@ -250,14 +258,14 @@ it('checks the complete receipt for a rule on every read, including after a file
 
 it('rebuilds search after runtime reset without treating missing usage data as inactivity', async () => {
   const first = fixture().session();
-  await first.suggest({ origin, text, generation });
+  first.propose(note(text), reason);
   const { id, version, digest } = first.cards()[0]!;
   first.decide({ id, version, digest, decision: 'approve' });
   const [item] = first.library.list();
   const ref = { id: item!.entry.id, revision: item!.revision };
   first.index.record([{ ...ref, thread: randomUUID(), run: randomUUID() }]);
   expect(first.index.get(ref.id).lastUsed).not.toBeNull();
-  await first.suggest({ origin, text: 'Черновая заметка.', generation });
+  first.propose(note('Черновая заметка.'), reason);
   expect(first.cards()).toHaveLength(1);
   db.close();
   rmSync(join(home, 'state', 'runtime.db'));

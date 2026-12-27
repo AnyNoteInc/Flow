@@ -48,6 +48,7 @@
   font: var(--body-medium);
 }
 .run-steps p { margin-top: 4px; }
+.run-steps .step-output { white-space: pre-wrap; overflow-wrap: anywhere; }
 .run-steps svg { color: var(--primary); }
 .run-steps li[data-step=completed] svg { color: var(--success); }
 .flow-chip[data-run=completed] { color: var(--success); background: var(--success-container); }

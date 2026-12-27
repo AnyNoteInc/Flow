@@ -84,7 +84,7 @@ it('keeps a summary of the mail with one decision and finds it later by a questi
   expect(decide({ ...receipt(card!), decision: 'approve' })).toEqual({ ok: true, outcome: 'saved' });
   // The agent of that conversation learns the decision and may go on with the rest of the request.
   expect(decided.mock.calls).toEqual([[conversation, { go: true, text: 'Человек согласился с карточкой ' + card!.id + ': записи сохранены, всего 20.',
-    shown: 'Сохранено в дело «Почта», записей: 20.' }]]);
+    shown: 'Сохранено в дело «Почта», заметок: 20.' }]]);
   expect(cards()).toEqual([]);
   expect(file('topics/pochta.md')).toContain('title: Почта');
   expect(list({ kind: 'topic', key: 'pochta' }).total).toBe(20);
@@ -118,7 +118,7 @@ it('saves exactly what the person left on the card, and nothing after a stale or
   // A refused save may be offered again: the person asked for it.
   await call('memory_save', { topic: 'Проект Альфа', items: ['Вторая.'] });
   expect(decide({ ...receipt(cards()[0]!), decision: 'reject' })).toEqual({ ok: true, outcome: 'rejected' });
-  expect(decided.mock.lastCall).toEqual([expect.any(String), { text: expect.stringContaining('ничего не сохранено'), shown: 'Отклонено: записи для дела «Проект Альфа».' }]);
+  expect(decided.mock.lastCall).toEqual([expect.any(String), { text: expect.stringContaining('ничего не сохранено'), shown: 'Отклонено: заметки для дела «Проект Альфа».' }]);
   expect(await call('memory_save', { topic: 'Проект Альфа', items: ['Вторая.'] })).toMatchObject({ status: 'waiting', notes: 1 });
   expect(await call('memory_save', { topic: 'Проект Альфа', items: ['Вторая.'] })).toEqual({ status: 'known', topic: 'Проект Альфа' });
   expect(cards()).toHaveLength(1);

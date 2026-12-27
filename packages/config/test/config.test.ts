@@ -4,7 +4,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { requests } from '@flow/shared';
+import { requests, summaryGraph } from '@flow/shared';
 import { createConfigService, readIssueWorkflow, watchMemory } from '../src/index.js';
 
 let home: string;
@@ -135,6 +135,22 @@ it('observes edits, keeps the last valid content, recovers and handles removal',
   unlinkSync(join(home, path));
   await waitFor(() => expect(service.get(path)).toBeUndefined());
   expect(changed).toHaveBeenCalled();
+});
+
+it('tells a saved process from a change of anything else', async () => {
+  const draft = 'workflows/' + summaryGraph('sample', 'billing-api', 'billing').id + '.draft.json';
+  const text = (name: string) => JSON.stringify({ ...summaryGraph('sample', 'billing-api', 'billing'), name });
+  write(draft, text('Первая'));
+  service = createConfigService(home, changed);
+  await new Promise(resolve => setTimeout(resolve, 400));
+  changed.mockClear();
+  write(draft, text('Вторая'));
+  await waitFor(() => expect(changed).toHaveBeenCalledExactlyOnceWith(true));
+  changed.mockClear();
+  write(draft, text('Третья'));
+  write('agents/reviewer.md', '---\nname: reviewer\n---\nReview');
+  await waitFor(() => expect(service.get('agents/reviewer.md')).toBeDefined());
+  expect(changed).toHaveBeenLastCalledWith(false);
 });
 
 it.each(['scripts', 'Scripts', 'SCRIPTS'])('withdraws a skill immediately when %s appear', async folder => {
