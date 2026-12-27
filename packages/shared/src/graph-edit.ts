@@ -102,20 +102,32 @@ export function replaceStep(graph: WorkflowDocument, step: GraphNode): WorkflowD
   return relink(graph, graph.nodes.map(node => node.id === step.id ? step : node));
 }
 
+/** The word itself or with the first free number. The id and the name are counted apart: a renamed block keeps its id. */
+function free(graph: WorkflowDocument, key: 'id' | 'name', word: string) {
+  const taken = new Set(graph.nodes.map(node => node[key]));
+  let value = word;
+  for (let n = 2; taken.has(value); n++) value = word + (key === 'id' ? '-' : ' ') + n;
+  return value;
+}
 /** A new block may be unfinished: empty fields are for the person to fill, and graphIssues names them. */
 export function newStep(graph: WorkflowDocument, type: OfferedStep): GraphNode {
   const title = { letters: 'Письма', agent: 'Агент', browser: 'Браузер', draft: 'Результат' }[type];
-  let n = 1;
-  const id = () => n === 1 ? type : type + '-' + n;
-  const name = () => n === 1 ? title : title + ' ' + n;
-  while (graph.nodes.some(node => node.id === id() || node.name === name())) n++;
-  const common = { id: id(), name: name(), position: [0, 0] as GraphNode['position'] };
+  const common = { id: free(graph, 'id', type), name: free(graph, 'name', title), position: [0, 0] as GraphNode['position'] };
   switch (type) {
     case 'letters': return { ...common, type, parameters: { source: 'apple', since: 'run' } };
     case 'agent': return { ...common, type, parameters: { role: 'analyst', model: 'default', prompt: '' } };
     case 'browser': return { ...common, type, parameters: { url: '', task: '', signin: 'saved' } };
     case 'draft': return { ...common, type, parameters: { channel: 'run' } };
   }
+}
+/** The same settings in a new block right after this one, or the reason there can be only one of its kind. */
+export function duplicateStep(graph: WorkflowDocument, id: string): { graph: WorkflowDocument; id: string } | { refused: string } {
+  const source = graph.nodes.find(node => node.id === id)!;
+  const refused = orderIssue(graph, graph.nodes.flatMap(node => node === source ? [node, node] : [node]));
+  if (refused) return { refused };
+  const base = source.name.replace(/ \d+$/, '').slice(0, 95).trim();
+  const step = { ...structuredClone(source), id: free(graph, 'id', source.type), name: free(graph, 'name', base) };
+  return { graph: insertStep(graph, step, id), id: step.id };
 }
 
 /** The saved copy: spaces around the texts go, what the person is typing stays as it is on the screen. */

@@ -47,7 +47,7 @@ it('builds the run and the collected events from the process, all marked as test
   expect(data.run.event).toMatchObject({ source: 'sentry', eventType: 'issue.created', project: 'checkout' });
   const events = data.recent('sentry', 'checkout', now - 60_000 * 60);
   expect(events).toHaveLength(3);
-  expect(events.every(event => event.title.startsWith('Тестовое событие') && event.project === 'checkout')).toBe(true);
+  expect(events.every(event => event.title.startsWith('Пример события') && event.project === 'checkout')).toBe(true);
   expect(data.recent('sentry', 'other', 0)).toEqual([]);
   expect(data.recent('gitlab', 'checkout', now - 60_000 * 15)).toHaveLength(1);
 });
@@ -60,7 +60,7 @@ it('runs every step on substitute data through the live executor', async () => {
   for (const index of [0, 1, 2]) await value.perform(request(index));
   expect(value.finish('2')).toMatchObject({ events: 3, sent: 0, summary: 'Три тестовые ошибки', channel: 'checkout' });
   const task = agent.mock.calls[0]![0];
-  expect(task.input).toContain('Тестовое событие 1 · sentry · checkout');
+  expect(task.input).toContain('Пример события 1 · sentry · checkout');
   expect(task.input).not.toMatch(/PAY-241|billing/);
 });
 
@@ -89,7 +89,7 @@ it('rehearses the Apple Mail graph without any live agent or connector, then bin
   expect(() => plan.finish('2')).toThrow('unexpectedStep');
   await plan.perform({ runId: target.testId, executionId: '2', nodeId: mail.nodes[0]!.id, kind: 'agent' });
   const result = plan.finish('2');
-  expect(result).toMatchObject({ events: 1, sent: 0, summary: expect.stringContaining('Учебная сводка') });
+  expect(result).toMatchObject({ events: 1, sent: 0, summary: expect.stringContaining('не открывала почту') });
   expect(source.connection).not.toHaveBeenCalled();
   expect(external).not.toHaveBeenCalled();
   const report = { ...target, ...result, ok: true as const, profiles: testedProfiles(mail), finishedAt: new Date().toISOString() };

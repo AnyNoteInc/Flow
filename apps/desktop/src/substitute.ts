@@ -11,7 +11,7 @@ import { firstDate } from './schedules';
  * S6-17.3c: data for a test run outside the test profile. It is built from the process itself:
  * the trigger gives the run's event, each collect step gets three events of its system for the
  * process's project. Nothing is read from the company or recorded from a real system; every
- * title says the event is a test one. Change the version when the data changes, so earlier
+ * title says the event is an example. Change the version when the data changes, so earlier
  * reports stop counting as a fresh test.
  */
 export const substituteVersion = 'company-substitute-1';
@@ -20,15 +20,16 @@ export const substituteFixture = createHash('sha256').update(JSON.stringify({ su
 // A draft may never request a real computer turn, even in a live profile.
 export const dailyMailPreview = {
   events: 1, sent: 0,
-  summary: 'Учебная сводка по вымышленному письму. 15 мая · Анна · План встречи. Согласовать повестку до 16 мая. ' +
-    'Проверили схему без обращения к почте, экрану и Codex. Память не менялась.',
+  summary: 'Процесс готов к работе. Проверка не открывала почту и не обращалась к Codex. ' +
+    'Пример заметки: 15 мая · Анна · План встречи — согласовать повестку до 16 мая.',
 } as const;
-export const dailyMailFixture = createHash('sha256').update(JSON.stringify(dailyMailPreview)).digest('hex');
+/** Not derived from the words above: a new wording must not make the approved check of a running process stale (S8-11). */
+export const dailyMailFixture = '6f125ab0fac5300f8017dde425a72803282d7fb95cb11702d6f2e079d05f3ada';
 
 const substituteLetters = [
-  '2026-05-15 10:20 МСК · Анна (учебное письмо) · План встречи — Просит согласовать повестку до 16 мая.',
-  '2026-05-15 12:05 МСК · Игорь (учебное письмо) · Договор с подрядчиком — Правки внесены, до 18 мая нужна ваша подпись.',
-  '2026-05-15 16:40 МСК · Рассылка (учебное письмо) · Новости отдела — Итоги недели, действий не требуется.',
+  '2026-05-15 10:20 МСК · Анна (пример) · План встречи — Просит согласовать повестку до 16 мая.',
+  '2026-05-15 12:05 МСК · Игорь (пример) · Договор с подрядчиком — Правки внесены, до 18 мая нужна ваша подпись.',
+  '2026-05-15 16:40 МСК · Рассылка (пример) · Новости отдела — Итоги недели, действий не требуется.',
 ];
 const kinds: Record<SourceKind, { type: string; state: string; level?: ProcessEvent['level'] }> = {
   sentry: { type: 'issue.created', state: 'unresolved', level: 'error' },
@@ -40,10 +41,10 @@ export function substituteData(graph: WorkflowDocument, now: () => number = Date
   const { trigger, project } = graph;
   const time = (offset: number) => new Date(now() - offset * 60_000).toISOString();
   const event: ProcessEvent = trigger.kind === 'event'
-    ? { source: trigger.source, eventType: trigger.event, project, key: 'substitute-run', title: 'Тестовое событие · ' + trigger.event,
+    ? { source: trigger.source, eventType: trigger.event, project, key: 'substitute-run', title: 'Пример события · ' + trigger.event,
       time: time(0), externalId: 'substitute-run' }
     : { source: trigger.kind === 'schedule' ? 'schedule' : 'manual', project, key: 'substitute-run',
-      title: 'Тестовый запуск · ' + graph.name, time: time(0) };
+      title: 'Проверка · ' + graph.name, time: time(0) };
   function recent(source: SourceKind, of: string, since: number): RoutedEvent[] {
     if (of !== project) return [];
     const kind = kinds[source];
@@ -51,11 +52,11 @@ export function substituteData(graph: WorkflowDocument, now: () => number = Date
       source, eventType: kind.type, project, state: kind.state, ...(kind.level && { level: kind.level }),
       key: 'substitute-' + source + '-' + index, externalId: 'substitute-' + index,
       fingerprint: createHash('sha256').update('substitute:' + source + ':' + index).digest('hex'),
-      title: 'Тестовое событие ' + index + ' · ' + source + ' · ' + project, time: time(index * 10),
+      title: 'Пример события ' + index + ' · ' + source + ' · ' + project, time: time(index * 10),
     })).filter(item => Date.parse(item.time) >= since);
   }
   // S8-11: a check never opens the mailbox. Its letters are made up, and so is their date.
-  const letters: Letters = { check() {}, read: async () => ({ summary: 'Учебных писем — ' + substituteLetters.length, text: substituteLetters.join('\n') }) };
+  const letters: Letters = { check() {}, read: async () => ({ summary: 'Писем-примеров — ' + substituteLetters.length, text: substituteLetters.join('\n') }) };
   return { run: { event }, recent, ...(mailSource(graph) && { letters }) };
 }
 

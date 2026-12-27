@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cleanGraph, copyGraph, dailyMailGraph, graphIssues, insertStep, mailSource, moveStep, newStep, offeredSteps, orderIssue, patchGraph, placeAt, places,
+  cleanGraph, copyGraph, dailyMailGraph, duplicateStep, graphIssues, insertStep, mailSource, moveStep, newStep, offeredSteps, orderIssue, patchGraph, placeAt, places,
   processTemplate, relink, removeStep, replaceStep, stepCatalog, summaryGraph, templateGraph, triggerCatalog, triggerIssue, whyNot, workflowDocument, workflowTrigger,
   type GraphNode, type StepType, type WorkflowDocument,
 } from '../src/index.js';
@@ -169,4 +169,20 @@ it('starts from a template or a copy that can be saved as it is', () => {
   const graph = summaryGraph('digest', 'billing', 'billing');
   expect(copyGraph(graph, 'digest-2', 'Копия')).toEqual({ ...graph, id: 'digest-2', name: 'Копия' });
   expect(mailSource(graph)).toBeUndefined();
+});
+
+it('duplicates a block right after itself under a free name, and refuses what may stand only once', () => {
+  const graph = templateGraph('review', 'process');
+  const first = duplicateStep(graph, 'author');
+  if ('refused' in first) throw new Error(first.refused);
+  const second = duplicateStep(first.graph, first.id);
+  if ('refused' in second) throw new Error(second.refused);
+  expect(second.graph.nodes.map(node => node.name)).toEqual(['Автор', 'Автор 2', 'Автор 3', 'Проверка', 'Результат']);
+  expect(second.graph.nodes[2]!.parameters).toEqual(graph.nodes[0]!.parameters);
+  expect(graphIssues(second.graph)).toEqual([]);
+  // The id a renamed block keeps does not make a hole in the names.
+  const renamed = { ...graph, nodes: graph.nodes.map((node, i) => i ? node : { ...node, id: 'agent-2' }) };
+  expect(duplicateStep(renamed, 'agent-2')).toMatchObject({ graph: { nodes: [{ name: 'Автор' }, { name: 'Автор 2' }, {}, {}] } });
+  expect(newStep(renamed, 'agent')).toMatchObject({ id: 'agent', name: 'Агент' });
+  expect(duplicateStep(templateGraph('letters', 'mail'), 'letters')).toHaveProperty('refused');
 });

@@ -80,7 +80,7 @@ export function workflowTools(options: Options): ToolCatalog {
   add('workflow_restore', 'Восстановить сохранённую версию как новый черновик', ({ id, revision, expected }, ctx) => {
     return save('workflow_restore', ctx, catalog.version(id, revision).graph, expected);
   }, true);
-  add('workflow_test', 'Проверить версию на тестовых данных без внешних действий', async (target, ctx) => {
+  add('workflow_test', 'Проверить версию: агенты отвечают по-настоящему, почта и сайты не открываются, наружу ничего не уходит', async (target, ctx) => {
     const testId = randomUUID();
     const cancel = () => tests.cancel(testId);
     ctx.signal.addEventListener('abort', cancel, { once: true });

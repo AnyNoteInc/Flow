@@ -86,7 +86,7 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
       execution = request.executionId;
       report(node.id, 'running');
       const done = delivery ? await delivery.apply(node,cancellation,undefined,request.response && {outcome:request.response}) :
-        mail ? undefined : await summary.apply(node, cancellation, request.response);
+        mail ? dailyMailPreview : await summary.apply(node, cancellation, request.response);
       cancellation.throwIfAborted();
       steps.push(node.id);
       report(node.id, 'completed', done?.summary);
