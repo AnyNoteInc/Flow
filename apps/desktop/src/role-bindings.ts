@@ -7,14 +7,14 @@ import {
   type Presets, type ServerCard, type ToolSubject, type WorkflowDocument, type RolePreset,
 } from '@flow/shared';
 import type { ProfileService } from './profiles';
-import type { ServerTrust } from './server-trust';
+import { serverActive, type McpServers } from './mcp-servers';
 import type { GraphAgent } from './summary';
 import { localProject } from './access';
 
 interface Active {
   user: string; role: AgentRole; project: string; profile: BoundProfile; workflow?: string; run?: string; revoked: boolean;
 }
-export function roleBindings(home: string, db: Storage, profiles: ProfileService, servers: ServerTrust, redactor: Redactor) {
+export function roleBindings(home: string, db: Storage, profiles: ProfileService, servers: Pick<McpServers, 'scan'>, redactor: Redactor) {
   const root = pinnedDirectory(home);
   const state = pinnedDirectory(checkedFolder(join(root(), 'state')));
   const profileRoot = pinnedDirectory(checkedFolder(join(state(), 'codex')));
@@ -46,12 +46,10 @@ export function roleBindings(home: string, db: Storage, profiles: ProfileService
     });
     const pool = details.mcp.length ? servers.scan(user).items : [];
     const peers = details.mcp.map(name => {
-      const named = pool.filter(item => item.server.name === name);
-      const server = named.find(item => item.server.origin.kind === 'repo' && item.server.origin.key === project) ??
-        named.find(item => item.server.origin.kind !== 'repo');
-      if (!server || server.status !== 'approved' || !server.server.roles.includes(role) ||
-          server.server.projects.length && !server.server.projects.includes(project) ||
-          server.server.workflows.length && (!workflow || !server.server.workflows.includes(workflow))) throw new Error('Unavailable MCP server');
+      const named = pool.filter(item => item.name === name);
+      const server = named.find(({ origin }) => origin.kind === 'repo' && origin.key === project) ?? named.find(({ origin }) => origin.kind !== 'repo');
+      if (!server || !serverActive(server) || !server.roles.includes(role) || server.projects.length && !server.projects.includes(project) ||
+          server.workflows.length && (!workflow || !server.workflows.includes(workflow))) throw new Error('Unavailable MCP server');
       return server;
     });
     const common = documentText.parse(checkedText(root(), 'AGENTS.md').text);
@@ -92,7 +90,7 @@ export function roleBindings(home: string, db: Storage, profiles: ProfileService
   }
   function permits(subject: ToolSubject, server: ServerCard) {
     if (!subject.profileSlot) return subject.role === 'chat';
-    return live(subject) && active.get(subject.profileSlot)!.profile.servers.includes(server.server.name);
+    return live(subject) && active.get(subject.profileSlot)!.profile.servers.includes(server.name);
   }
 
   async function withRole<T>(role: AgentRole, project: string, slot: string, prompt: string,

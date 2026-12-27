@@ -5,8 +5,7 @@ import {
   computerMailAnswer, defaultPresets, mailSource, readsMailbox, sameRevision,
   type ComputerMailAnswer, type ComputerMailTask, type ComputerUseStatus, type GraphNode, type PublicationCard, type RunSummary,
 } from '@flow/shared';
-import type { CommSession } from './comm-triage';
-import type { Letters } from './company-summary';
+import type { Letters } from './graph-steps';
 import { knownMail, proposeMailNotes } from './daily-mail-notes';
 import type { ExchangeMail } from './exchange-mail';
 import type { ProcessMemories } from './process-memory';
@@ -14,10 +13,11 @@ import { mailboxOwner } from './publication';
 import type { WorkflowCatalog } from './workflow-catalog';
 
 export type MailReader = (task: ComputerMailTask, signal: AbortSignal, authorized: () => boolean) => Promise<ComputerMailAnswer>;
+export type MailSession = { owner: (generation?: number) => string | undefined; sessionId: () => string | undefined };
 interface Options {
   db: Storage;
   catalog: WorkflowCatalog;
-  account: CommSession;
+  account: MailSession;
   memories: ProcessMemories;
   withScreen: ReturnType<typeof createScreenLock>;
   status: () => Promise<ComputerUseStatus>;

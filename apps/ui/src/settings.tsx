@@ -5,6 +5,7 @@ import { MemorySettings } from './memory-settings'
 import { ProfileEditor } from './profile-editor'
 import { AgentsTab } from './agents-tab'
 import { AccessPanel, accessGroups } from './access-settings'
+import { McpServers } from './mcp-servers'
 import { ObservationSettings, DataSettings } from './data-settings'
 import { BrowserAccounts, BrowserLogins, BrowserSites } from './browser'
 import { GeneralSettings, RoleSettings } from './profile-settings'
@@ -84,7 +85,7 @@ export function Settings({ values, error, retry, account, initial, start }: Retu
       </div>}
       {section ? (
         <Card className="preferences-form" key={section.id}>
-          <header><h2>{section.title}</h2><small>{section.source}</small></header>
+          <header><h2>{section.title}</h2>{section.source && <small>{section.source}</small>}</header>
           {section.id === 'general' && <GeneralSettings value={values.general} {...props} />}
           {section.id === 'agents' && (initial ? <AgentsTab presets={values.codex.presets} account={account} api={api} /> :
             account?.mode === 'replay' && <ProfileEditor />)}
@@ -126,7 +127,8 @@ export function Settings({ values, error, retry, account, initial, start }: Retu
               </label>
             </>
           )}
-          {accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} standalone={!!initial} {...props} />}
+          {section.id === 'mcp' && <McpServers account={account} />}
+          {accessGroups.includes(section.id) && <AccessPanel group={section.id} value={values[section.id]} {...props} />}
           {section.id === 'watches' && <ObservationSettings value={values.watches} {...props} />}
           {section.id === 'computerUse' && <><BrowserSites /><BrowserAccounts /><BrowserLogins /></>}
           {section.id === 'data' && <DataSettings value={values.data} {...props} />}

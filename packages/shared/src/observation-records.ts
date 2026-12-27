@@ -88,7 +88,7 @@ export const observationProgram = z.union([
 ]).nullable();
 export type ObservationProgram = z.infer<typeof observationProgram>;
 /** A tool of a connected server an observation may call: it only reads and stands on «Разрешить». */
-export const observationToolChoice = z.strictObject({ server: z.string(), tool: z.string(), about: z.string().max(500), inputs: z.record(z.string(), z.unknown()) });
+export const observationToolChoice = z.strictObject({ server: z.string(), tool: z.string(), label: z.string().max(200), about: z.string().max(500), inputs: z.record(z.string(), z.unknown()) });
 export type ObservationToolChoice = z.infer<typeof observationToolChoice>;
 
 /** A file, a program or a page behind a sign-in: only the person may open it, so no chat reads it through an observation of theirs. */

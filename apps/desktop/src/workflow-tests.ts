@@ -1,22 +1,18 @@
-import type { Redactor } from '@flow/logging';
-import { communicationPlan } from './comm-workflow';
 import { isDeepStrictEqual } from 'node:util';
 import { join } from 'node:path';
 import { EngineTimeout, confirmLabStep, draftSeconds, executeDraft, withLab, type N8nApi, type PerformStep, type Runtime } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
   dailyMailId, isDailyMail, mailSource, type Presets, type SourceKind, sameRevision, stepSource, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
-  type WorkflowTestStep, type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation, type ServiceConnection,
+  type WorkflowTestStep, type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation,
 } from '@flow/shared';
 import { testedProfiles, expectedNode, localSummary, summaryFixture, TestFailure, type GraphAgent } from './summary';
 import type { RoleBindings } from './role-bindings';
-import { companySummary } from './company-summary';
-import { dailyMailFixture, dailyMailPreview, substituteData, substituteValidation } from './substitute';
-import type { MessageAreas } from './message-routing';
+import { graphSteps } from './graph-steps';
+import { dailyMailFixture, dailyMailPreview, substituteData, substituteFixture, substituteValidation } from './substitute';
 import type { WorkflowCatalog } from './workflow-catalog';
 
 interface Options {
-  redactor?:Redactor;
   home: string;
   catalog: WorkflowCatalog;
   history: Storage['graphs'];
@@ -27,27 +23,26 @@ interface Options {
   available?: (source: SourceKind) => boolean;
   transcript: string;
   timeout?: number;
-  /** S6-17.3c: outside the test profile a test runs on data built from the process (substitute.ts). */
-  company?: Company;
+  /** S6-17.3c: outside the test profile a test runs on data built from the process (substitute.ts), never on the training fixture. */
+  live: boolean;
   /** S8-11: each block as the check reaches and leaves it. */
   progress?: (step: WorkflowTestStep) => void;
 }
-interface Company { connection: (name: string) => ServiceConnection | undefined; area?: MessageAreas }
 
 /** The live executor on substitute data, reporting in the shape of a test report. */
-function substituteSummary(document: VersionedWorkflow, agent: GraphAgent, company: Company, presets?: Presets) {
-  const steps = companySummary({ agent, ...substituteData(document.graph), connection: company.connection, ...(presets && { presets }) });
+function substituteSummary(document: VersionedWorkflow, agent: GraphAgent, presets?: Presets) {
+  const steps = graphSteps({ agent, ...substituteData(document.graph), ...(presets && { presets }) });
   return {
     apply: steps.apply,
     result() {
-      const { summary, channel, events } = steps.result();
+      const { summary, channel } = steps.result();
       if (!summary) throw new TestFailure('unexpectedStep');
-      return { summary, ...(channel && { channel }), events, sent: 0 as const };
+      return { summary, ...(channel && { channel }), events: 0, sent: 0 as const };
     },
   };
 }
 
-export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, agent: GraphAgent, signal: AbortSignal, presets?: Presets,redactor?:Redactor, company?: Company,
+export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, agent: GraphAgent, signal: AbortSignal, presets?: Presets, live = false,
   progress?: Options['progress']) {
   const steps: string[] = [];
   let execution: string | undefined;
@@ -56,8 +51,7 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
   let failure: TestFailure | undefined;
   const mail = isDailyMail(document.graph);
   if (document.graph.id === dailyMailId && !mail) throw new TestFailure('forbidden');
-  const delivery = document.graph.nodes.some(node=>node.type==='communicate') ? communicationPlan(document.graph,agent,presets,redactor,company && (company.area ?? (() => false))) : undefined;
-  const summary = company ? substituteSummary(document, agent, company, presets) : localSummary(agent, undefined, presets);
+  const summary = live ? substituteSummary(document, agent, presets) : localSummary(agent, undefined, presets);
   // A team approval waits for a person on the server. The test on recorded data has no
   // team inbox: the lab graph leaves the approval out and the plan records it as passed.
   const passApprovals = () => {
@@ -79,14 +73,15 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
       passApprovals();
       node = expectedNode(document, input.version, steps.length, request);
       const previous = document.graph.nodes[steps.length - 1];
-      const preview = previous?.type==='wait' || previous?.type==='awaitReply';
-      if ((node.type === 'wait' || node.type==='awaitReply' || node.type==='communicate' || node.type === 'browser') !== !!request.preview || request.resumeUrl ||
+      const preview = previous?.type === 'wait';
+      if ((node.type === 'wait' || node.type === 'browser') !== !!request.preview ||
+          // An agent always brings its resume endpoint (S8-06); in a trial run it has no servers and so nothing to wait for.
+          (request.resumeUrl && node.type !== 'agent') ||
           request.response !== (preview ? 'reply' : undefined)) throw new TestFailure('unexpectedStep');
       await confirmLabStep(engine.api, request.executionId, engine.id);
       execution = request.executionId;
       report(node.id, 'running');
-      const done = delivery ? await delivery.apply(node,cancellation,undefined,request.response && {outcome:request.response}) :
-        mail ? undefined : await summary.apply(node, cancellation, request.response);
+      const done = mail ? undefined : await summary.apply(node, cancellation, request.response);
       cancellation.throwIfAborted();
       steps.push(node.id);
       report(node.id, 'completed', done?.summary);
@@ -107,17 +102,19 @@ export function testPlan(input: WorkflowTestInput, document: VersionedWorkflow, 
       if (failure) throw failure;
       if (!running) passApprovals();
       if (id !== execution || running || steps.length !== document.graph.nodes.length) throw new TestFailure('unexpectedStep');
-      return { executionId: id, steps, ...(mail ? dailyMailPreview : (delivery ?? summary).result()) };
+      return { executionId: id, steps, ...(mail ? dailyMailPreview : summary.result()) };
     },
   };
 }
 
 export function workflowTests(options: Options) {
   const { history, catalog } = options;
-  const fixtures = options.company ? substituteValidation(options.company.connection, options.company.area) : summaryFixture(options.transcript);
+  const { live } = options;
+  const fixtures = live ? { validate: substituteValidation, fixture: substituteFixture } : summaryFixture(options.transcript);
   let pending: { id: string; controller: AbortController; result: Promise<WorkflowTestResult> } | undefined;
   let closed = false;
   function validate(graph: WorkflowDocument): WorkflowValidation {
+    if (catalog.removed(graph)) return { ok: false, reason: 'removed' };
     if (closed || graph.nodes.some(node => { const source = stepSource(node); return !!source && options.available?.(source) === false; })) return { ok: false, reason: 'unavailable' };
     return fixtures.validate(graph);
   }
@@ -129,7 +126,7 @@ export function workflowTests(options: Options) {
   }
   function checked(target: WorkflowTestTarget) {
     const saved = history.tested(target.id, target.version);
-    if (saved?.fixture !== (options.company && target.id === dailyMailId ? dailyMailFixture : fixtures.fixture)) return null;
+    if (saved?.fixture !== (live && target.id === dailyMailId ? dailyMailFixture : fixtures.fixture)) return null;
     const { graph } = catalog.version(target.id, target.version.revision);
     try {
       const next = configuration(graph);
@@ -157,9 +154,8 @@ export function workflowTests(options: Options) {
       history.forgetTest(input.id, input.version);
       const { presets: snapshot, revision: profileRevision } = configuration(document.graph);
       const profiles = testedProfiles(document.graph, snapshot);
-      const fixed = !!mailSource(document.graph) || document.graph.nodes.some(node => node.type === 'communicate');
-      const agent = fixed ? options.agent : options.bindings?.forGraph(options.agent, document.graph, profileRevision) ?? options.agent;
-      const guard = testPlan(input, document, agent, signal, snapshot,options.redactor, options.company, options.progress);
+      const agent = mailSource(document.graph) ? options.agent : options.bindings?.forGraph(options.agent, document.graph, profileRevision) ?? options.agent;
+      const guard = testPlan(input, document, agent, signal, snapshot, live, options.progress);
       plan = guard;
       const execution = await withLab(runtime, join(options.home, 'state', 'n8n'), signal,
         api => executeDraft(api, document.graph, input.testId, id => guard.bind(api, id)), guard.perform);

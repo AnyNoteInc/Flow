@@ -87,7 +87,7 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
     const destinations = {
       'Настройки': '.preferences-groups', 'Чат': '.chat-shell', 'Входящие': '.inbox',
       'Процессы': '.engine-panel', 'Процессы/Прогоны': '.queue-stats', 'Процессы/Расписание': '.schedule-page',
-      'Расширения/Codex': '.connection-grid', 'Расширения/MCP-серверы': '.settings-policies', 'Расширения/Скиллы': '.extension-layout',
+      'Расширения/Codex': '.connection-grid', 'Расширения/MCP-серверы': '.mcp-servers', 'Расширения/Скиллы': '.extension-layout',
       'Наблюдения': '.observe-form', 'Активность': '.activity-days', 'Репозитории': '.flow-empty',
       'Расширения': '[role=tablist]', 'Память': '.memory-bar', 'Журналы': '.log-book',
     };

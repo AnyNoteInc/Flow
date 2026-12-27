@@ -90,6 +90,19 @@ it('opens a profile with observations of every former kind and closes them once 
   expect(again.notices.list(owner)).toHaveLength(1);
 });
 
+it('shows the card about closed observations also to a person who followed only conversations', async () => {
+  await open('live');
+  raw('flow.db', db => {
+    const id = randomUUID();
+    db.prepare('INSERT INTO watches(id,owner,mode,source,target,expires_at,definition) VALUES(?,?,?,?,?,?,?)').run(id, owner, 'live', 'mail', randomUUID(), at + 1, JSON.stringify({ id, status: 'waiting', creator: 'user' }));
+  });
+  const db = await open();
+  expect(db.observations.retire(at)).toHaveLength(1);
+  // The badge at the icon counts it, so the Inbox has to show it. It quotes nothing of the conversation.
+  expect(db.observations.pending(owner)).toBe(1);
+  expect(db.notices.list(owner)).toMatchObject([{ status: 'pending', hit: { kind: 'removed', shown: 'Переписка' } }]);
+});
+
 it('keeps the training observations and tells both kinds apart', async () => {
   await open('replay');
   raw('flow.db', db => { oldRows(db, 'replay'); });

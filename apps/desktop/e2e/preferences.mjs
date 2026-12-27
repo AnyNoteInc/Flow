@@ -28,7 +28,10 @@ test('11 settings groups expose scoped sources, conflicts and applied preference
     assert.equal(await groups.getByRole('button').count(), 11);
     for (const label of await groups.getByRole('button').allTextContents()) {
       await groups.getByRole('button', { name: label.trim(), exact: true }).click();
-      assert.ok((await page.locator('.preferences-form header small').textContent()).trim());
+      const header = page.locator('.preferences-form header');
+      assert.equal(await header.getByRole('heading').textContent(), label.trim());
+      // These screens speak to the person only, without the names of files and tables (S8-06).
+      if (['MCP-серверы', 'Права и безопасность', 'Данные и журналы'].includes(label.trim())) assert.equal(await header.locator('small').count(), 0);
       assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth), label);
     }
     await button('Общие').click();

@@ -288,7 +288,7 @@ function ToolChoice({ generation, choose }: { generation: number; choose: (subje
   const subject = tool && args && observationSubject.safeParse({ kind: 'tool', server: tool.server, tool: tool.tool, arguments: args })
   const put = (field: string, next: string) => fill(value => ({ ...value, [field]: next }))
   return <div className="observe-choice">
-    <Row label="Инструмент" hint={tool?.about}><SearchSelect aria-label="Инструмент" value={name} options={tools.map(item => ({ value: key(item), label: item.server + ' · ' + item.tool, description: item.about.slice(0, 120) }))}
+    <Row label="Инструмент" hint={tool?.about}><SearchSelect aria-label="Инструмент" value={name} options={tools.map(item => ({ value: key(item), label: item.label, description: item.about.slice(0, 120) }))}
       onChange={next => { pick(next); fill({}) }} /></Row>
     {inputs.map(input => <Row key={input.name} label={(input.name || 'Данные') + (input.required ? '' : ', не обязательно')} hint={input.about}>
       {input.options || input.type === 'boolean' ? <Select aria-label={input.name} value={values[input.name] ?? ''} onChange={next => put(input.name, next)}>

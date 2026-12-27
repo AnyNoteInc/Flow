@@ -4,7 +4,7 @@ import { visibleField } from './execution.ts';
 import {
   observationDefinition, observationHit, observationInput, observationPatch, type ObservationDefinition, type ObservationHit, type ObservationInput, type ObservationPatch,
 } from './observation-records.ts';
-import { commChannel, type CommChannel, digest, editableWorkflowId, graphRevision, plainInstruction, projectName, referenceName, sourceKind } from './workflows.ts';
+import { commChannel, digest, editableWorkflowId, graphRevision, plainInstruction, projectName, referenceName, sourceKind } from './workflows.ts';
 
 const time = z.iso.datetime({ offset: true });
 const revision = z.int().positive();
@@ -77,9 +77,8 @@ export type WatchVerdict = z.infer<typeof watchVerdict>;
 export type WatchAction = z.infer<typeof watchAction>;
 
 export const watchTools = {
-  watch_create: z.strictObject(watchInput.shape).refine(input=>watchSource(input.condition.event)===input.source &&
-    (!commChannel.safeParse(input.source).success || input.project==='messages')),
-  watch_list: z.strictObject({ source: watchChannels.optional(), target: referenceName.optional(), limit: z.int().min(1).max(50).optional() }),
+  watch_create: z.strictObject({ ...watchInput.shape, source: sourceKind }).refine(input => watchSource(input.condition.event) === input.source),
+  watch_list: z.strictObject({ source: sourceKind.optional(), target: referenceName.optional(), limit: z.int().min(1).max(50).optional() }),
   watch_get: watchRef.pick({ id: true }),
   watch_update: z.strictObject({ id: z.uuid(), patch: watchPatch }),
   watch_cancel: watchRef,
@@ -103,11 +102,6 @@ export type EventCard = WatchCard & { hit: WatchHit };
 export const observedCard = (card: WatchCard): card is ObservedCard => 'version' in card.hit;
 export const eventCard = (card: WatchCard): card is EventCard => !('version' in card.hit);
 
-export function messageWatch(channel:CommChannel,thread:string) {
-  const events = {mattermost:'mattermost.reply',mail:'mail.reply',telegram:'telegram.reply'} as const;
-  return watchInput.parse({source:channel,project:'messages',target:thread,condition:{event:events[channel]},
-    repeat:false,action:{kind:'notify'},onExpiry:'notify'});
-}
 export function issueStatusWatch(project: string, target: string, value: string) {
   return watchInput.parse({
     source: 'jira', project, target, repeat: false,

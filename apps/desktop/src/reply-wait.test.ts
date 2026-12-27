@@ -144,7 +144,7 @@ function observing() {
     action: { kind: 'notify' }, creator: 'process', runId: run.id, status: 'waiting', createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 1000).toISOString(),
     checkedAt: null, nextAt: null, error: null, last: null, timeoutMinutes: undefined }) as never);
   const cancelRun = vi.fn(), fail = vi.fn();
-  const waits = replyWaits(db.runs, { resumeWait, cancel, fail }, engine, () => owner, failed, db, { start, cancelRun });
+  const waits = replyWaits(db.runs, { resumeWait, cancel, fail }, engine, () => owner, failed, { start, cancelRun });
   const { run } = db.runs.enqueue('daily', { source: 'manual', key: 'observed', title: 'Проверка', project: 'billing', time: new Date().toISOString() },
     0, { revision: 1, digest: 'c'.repeat(64) });
   waits.changed(run);
@@ -189,16 +189,4 @@ it('withdraws the observation with its run, and stops the run when the person st
   const { run } = db.runs.finish(stopped.run.id, 'cancelled')!;
   stopped.waits.changed(run);
   expect(stopped.cancelRun).toHaveBeenCalledExactlyOnceWith(owner, stopped.start.mock.results[0]!.value.id, run.id);
-});
-it('no longer waits for the objects of the former connections', () => {
-  pending.revoke();
-  const live = replyWaits({ ...db.runs, mode: 'live' }, { resumeWait, cancel, fail: vi.fn() }, engine, () => owner, failed, db, { start: vi.fn(), cancelRun: vi.fn() });
-  const { run } = db.runs.enqueue('daily', { source: 'manual', key: 'old', title: 'Проверка', project: 'payments', time: new Date().toISOString() },
-    0, { revision: 1, digest: 'c'.repeat(64) });
-  live.changed(run);
-  const started = db.runs.claim(10, ['daily'])!;
-  db.runs.bind(run.id, '61', 'flow');
-  db.runs.begin(run.id, 'wait', 'response');
-  expect(() => live.register({ run: started, previous: [], signal: new AbortController().signal, request: { runId: run.id, executionId: '61', nodeId: 'response', kind: 'wait' } },
-    { id: 'response', name: 'Ожидание', type: 'wait', position: [0, 0], parameters: { source: 'gitlab', target: 'mr-58', timeoutMinutes: 30 } })).toThrow('Inactive wait');
 });

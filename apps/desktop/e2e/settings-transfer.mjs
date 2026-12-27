@@ -46,12 +46,7 @@ regressionProfiles('imports the reviewed file on another profile with native con
       return chat.route && { generation: chat.generation };
     });
     await page.evaluate(async owner => {
-      const { settings, repos, memory, comms } = window.flow;
-      for (const {channel,connection,revision,purpose} of await comms.accounts(owner)) {
-        await comms.configure({ ...owner,access:{ channel,connection,revision,enabled:true,allowReply:true } });
-        if (purpose==='personal') await comms.refresh({ ...owner,channel });
-      }
-      if ((await comms.list(owner)).rows.length!==9) throw new Error('Missing training messages');
+      const { settings, repos, memory } = window.flow;
       await settings.set('general', { theme: 'dark', layout: 'compact' });
       await settings.set('codex', { slots: 2 });
       await settings.set('memory', { memoryMinRemaining: 55, memoryEnabled: false });
@@ -71,9 +66,7 @@ regressionProfiles('imports the reviewed file on another profile with native con
     const file = join(destination, 'flow.export.toml');
     await copyFile(join(source, 'flow.export.toml'), file);
     const exported = await readFile(file,'utf8');
-    for (const channel of ['mattermost','mail','telegram','notices']) assert.ok(exported.includes(channel));
-    for (const text of ['tg-personal','mm-personal','mm-notices','training-mail','Мария','9101','7864320','Когда выйдет',
-      'Олег','Вера','support@example.invalid','allowReply','comm_seen']) assert.ok(!exported.includes(text));
+    assert.ok(!exported.includes('communications'));
     desktop = await launch(destination, { engine: true });
     page = await desktop.firstWindow();
     page.setDefaultTimeout(15_000);
@@ -95,17 +88,22 @@ regressionProfiles('imports the reviewed file on another profile with native con
     await compare();
     await appendFile(file, '\n# Изменён после проверки\n');
     await button('Подтвердить импорт').click();
-    await page.getByText(/Импорт остановлен/).waitFor();
+    await page.getByText(/изменились после сравнения/).waitFor();
     assert.equal((await page.evaluate(() => window.flow.settings.get('general'))).theme, 'light');
     await desktop.evaluate(({ dialog }) => {
-      dialog.showMessageBox = async (_window, options) => ({
-        response: options.defaultId === 0 && options.detail.includes('Код внутри периметра') &&
-          options.detail.includes('Ещё изменений доступа') ? 1 : 0,
-      });
+      dialog.showMessageBox = async (_window, options) => {
+        (globalThis.asked ??= []).push(options.detail);
+        return { response: options.defaultId === 0 && options.cancelId === 0 ? 1 : 0 };
+      };
     });
     await compare();
     await button('Подтвердить импорт').click();
     await page.getByText(/Настройки перенесены/).waitFor();
+    // S8-06: every row that opens more is named, in as many windows as it takes.
+    const asked = (await desktop.evaluate(() => globalThis.asked)).join('\n');
+    const [, count] = /Станет доступно больше · (\d+)/.exec(asked);
+    assert.equal(asked.split('\n').filter(line => line.includes(' → ')).length, Number(count) + (asked.includes('Срок хранения') ? asked.match(/^Хранение .* → /gm).length : 0));
+    assert.match(asked, /Код внутри периметра · Да → Нет|Код внутри периметра · — → Нет/);
     const check = async profile => page.evaluate(async input => {
       const { settings, memory, repos, runs, inbox, engine } = window.flow;
       const access = await settings.access();
@@ -121,14 +119,6 @@ regressionProfiles('imports the reviewed file on another profile with native con
     const expected = { theme: 'dark', slots: 2, engine: 2, budget: 2300, personal: false, profile: false,
       project: 'catalog-api', access: 'deny', active: [], decisions: [] };
     assert.deepEqual(await check(credentials), expected);
-    const imported = await page.evaluate(async s => {
-      const {comms} = window.flow;
-      const accounts=await comms.accounts(s);
-      return [accounts.length,accounts.every(row=>row.imported && !row.enabled && !row.allowReply && !row.lastSync),
-        (await comms.list(s)).rows.length];
-    },credentials);
-    assert.deepEqual(imported,[4,true,0]);
-    assert.deepEqual(await readdir(join(destination,'state','telegram')),[]);
     const backups = (await readdir(join(destination, 'backups'))).filter(name => name.startsWith('before-import-'));
     assert.equal(backups.length, 1);
     assert.deepEqual(await readdir(join(destination, 'workspace/repos')), []);

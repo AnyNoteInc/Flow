@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { answerDialogs, programFile } from './support/mcp-server.mjs';
 import { testProfiles } from './support/stage-three.mjs';
 import { proposeNote } from './support/memory.mjs';
 import { until } from './support/workflow.mjs';
@@ -51,7 +52,7 @@ testProfiles('stage three forms work with the keyboard, recover from bad input a
         assert.deepEqual(problems, [], name + ' at ' + page.viewportSize().width + 'px');
       }
       const path = join(home, 'mcp/docs.toml');
-      const config = '[mcp_servers.docs]\ncommand="flow-search"\nenabled_tools=["search","add_comment"]\n' +
+      const config = programFile('docs') + 'enabled_tools=["search","add_comment"]\n' +
         '[mcp_servers.docs.flow]\nagents=["chat","analyst"]\n';
       for (const [theme, width, height] of [['dark', 860, 600], ['light', 1440, 960]]) {
         await page.setViewportSize({ width, height });
@@ -75,17 +76,18 @@ testProfiles('stage three forms work with the keyboard, recover from bad input a
         await group('MCP-серверы');
         const servers = region('Внешние MCP-серверы');
         if (theme === 'dark') {
-          await servers.getByText(/Добавьте TOML-файл/).waitFor();
+          await servers.getByText('Серверов пока нет.').waitFor();
+          await answerDialogs(app, 1);
           await writeFile(path, '[invalid');
           await servers.getByRole('alert').first().waitFor();
           await writeFile(path, config);
-          await activate(button('Подтвердить версию', servers));
+          await activate(button('Включить', servers));
         }
-        await button('Отозвать доступ', servers).waitFor();
+        await button('Выключить', servers).waitFor();
         assert.equal(await servers.getByRole('alert').count(), 0);
         await fits('MCP sources');
         await group('Права и безопасность');
-        await region('Права внешних серверов').getByLabel('Узел stdio/flow-search').waitFor();
+        await page.getByRole('combobox', { name: 'Чьи права' }).waitFor();
         await fits('MCP policies');
         await group('Данные и журналы');
         await activate(button('Создать копию'));

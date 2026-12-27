@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@flow/design-system'
 import type { SourceExample, WatchCondition, WatchView } from '@flow/shared'
-import { commHref, type CommData } from './comm-data'
-import { MessageWatchForm } from './comm-watch'
 import { Science } from './icons'
 import { shortDate } from './observation-text'
 import { actionLabels, watchCreators, watchLabels, watchSources, type WatchData } from './watch-data'
@@ -39,8 +37,7 @@ function scenarioFor(item: WatchView) {
     row.condition.field === item.condition.field)
 }
 
-export function EventWatches({ data, selected, conversations }: { data: WatchData; conversations: CommData; selected: string | null }) {
-  const [form, edit] = useState<WatchView>()
+export function EventWatches({ data, selected }: { data: WatchData; selected: string | null }) {
   const [busy, wait] = useState(false)
   const [failed, fail] = useState(false)
   const [result, show] = useState('')
@@ -61,26 +58,22 @@ export function EventWatches({ data, selected, conversations }: { data: WatchDat
       }
     } catch { fail(true) } finally { wait(false) }
   }
-  const message = form && conversations.rows.find(row => row.id === form.target)
   return <section className="flow-card watch-events" aria-label="Учебные события">
     <h2>Учебные события</h2>
-    {form && message && <MessageWatchForm item={form} message={message} generation={generation} finish={saved => { if (saved) show('Изменения сохранены.'); edit(undefined) }} />}
     {failed && <p role="alert">Источник или версия наблюдения недоступны.</p>}
     {result && <p role="status">{result}</p>}
     {items.map(item => {
       const active = item.status === 'waiting', scenario = scenarioFor(item)
-      const message = conversations.rows.find(row => row.id === item.target)
-      const title = message?.subject ?? (item.project === 'messages' ? 'Недоступная беседа' : item.target)
+      // A conversation of the removed channels stays in the list as stopped, without a word of it (S8-03).
+      const title = item.project === 'messages' ? 'Беседа' : item.target
       const notice = cards.find(card => card.hit.watchId === item.id)
       return <article key={item.id} ref={selected === item.id ? focus : null} aria-label={watchSources[item.source] + ' · ' + title}>
         <strong>{title} · {scenario?.label ?? 'Новый ответ'}</strong>
         <p><span>{watchLabels[active ? item.error ?? 'waiting' : item.status]}</span> · {watchSources[item.source]} · {watchCreators[item.creator]} · {actionLabels[item.action.kind]} · до {shortDate(item.expiresAt)}</p>
         <footer>
-          {message && <a href={commHref(message.id)}>Открыть беседу</a>}
           {item.runId && <a href={'#/processes?run=' + item.runId}>Связанный прогон</a>}
           {notice && <a href={'#/inbox?item=' + notice.id}>Открыть карточку</a>}
           {active && scenario && !item.error && <Button disabled={busy} variant="tonal" onClick={() => void act(item, scenario.sample)}><Science size={17} />{scenario.button}</Button>}
-          {active && message && item.creator !== 'process' && <Button variant="text" disabled={busy} onClick={() => { edit(item); fail(false); show('') }}>Изменить</Button>}
           {active && <Button variant="text" disabled={busy} onClick={() => void act(item)}>{item.creator === 'process' ? 'Снять и остановить прогон' : 'Снять'}</Button>}
         </footer>
       </article>

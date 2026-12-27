@@ -3,16 +3,22 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { defaultProcessMemory, standardLimits } from '@flow/shared';
+import { defaultProcessMemory, runsForever, standardLimits } from '@flow/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '../src/index.js';
 
 let db: Storage, home: string, dir: string, now: number;
 const owner = 'f'.repeat(64);
 const day = 86_400_000;
+// What a restore does with each table of flow.db: brings it back, keeps it as it is now, or joins both.
+const restored = ['ui'];
+const kept = ['access_revision', 'backup_receipts', 'browser_accounts', 'chat_routes', 'comm_rules', 'company_connections', 'computer_apps',
+  'config_index', 'connectors', 'local_branches', 'local_folders', 'local_repositories', 'memory_library', 'memory_settings', 'permissions',
+  'rules', 'schedules', 'team_packages', 'trust', 'watch_message_refs', 'watched_threads', 'watches'];
+const mixed = ['project_roots', 'repos', 'settings'];
 let eligible: boolean;
-const open = (enabled = true) => openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../migrations'),
-  authorizeRestore: enabled ? (root, mode) => eligible && root === home && mode === 'replay' : undefined, now: () => now });
+const open = (enabled = true, mode: 'replay' | 'live' = 'replay') => openStorage(home, { mode, migrationsFolder: join(import.meta.dirname, '../migrations'),
+  authorizeRestore: enabled ? (root, current) => eligible && root === home && current === mode : undefined, now: () => now });
 const read = (path: string) => readFileSync(join(home, path));
 const entry = (path: string) => {
   const result = db.restoreChoices(true).entries.find(item => item.path === path)!;
@@ -103,6 +109,37 @@ it('restores final WAL settings after close, retaining last-minute revocations a
   expect(entry(chosen.path)).toEqual(chosen);
 });
 
+it('brings back what a copy is for and no decision about access made since', async () => {
+  const site = 'ci.flow.test', app = 'com.example.Notes', other = 'com.example.Calendar';
+  db.browser.setAccount(site, { username: 'robot', secret: 'browser-account-1' });
+  db.computer.met(app, 'Notes'); db.computer.setPolicy(app, 'look');
+  const chosen = entry(await db.snapshot('manual'));
+  db.browser.setAccount(site, null);
+  db.computer.setPolicy(app, 'deny'); db.computer.met(other, 'Calendar'); db.computer.setPolicy(other, 'deny');
+  const recover = db.prepareRestore(chosen, await db.snapshot('before-restore'));
+  db.close(); recover();
+  // Every table is either brought back by a copy or kept as it is now. A new one has to choose.
+  const raw = new Database(join(home, 'flow.db'), { readonly: true });
+  const tables = raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%migrations%' ORDER BY name").pluck().all();
+  raw.close();
+  expect(tables).toEqual([...restored, ...kept, ...mixed].sort());
+  db = await open();
+  expect(db.browser.accounts()).toEqual([]);
+  expect(db.computer.rules().map(rule => [rule.app, rule.policy])).toEqual([[other, 'deny'], [app, 'deny']]);
+});
+
+it('removes nothing of the history until the person of a released build chooses a term', async () => {
+  expect(db.getSettings('data').runRetentionDays).not.toBe(runsForever);
+  const live = mkdtempSync(join(tmpdir(), 'flow-term-'));
+  for (const part of ['state', 'backups']) mkdirSync(join(live, part));
+  const store = await openStorage(live, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../migrations') });
+  try {
+    expect(store.getSettings('data').runRetentionDays).toBe(runsForever);
+    store.setSettings('data', { runRetentionDays: 90 });
+    expect(store.getSettings('data').runRetentionDays).toBe(90);
+  } finally { store.close(); rmSync(live, { recursive: true, force: true }); }
+});
+
 it.each(['digest', 'unregistered', 'hardlink', 'symlink', 'wal', 'late', 'final', 'prior', 'active', 'audit', 'revoked'])(
   'keeps the working database on an unsafe restore · %s', async cause => {
     db.setSettings('general', { theme: 'dark' });
@@ -180,33 +217,37 @@ it('honours revocation while the application is closing without replacing the cu
   expect(db.getSettings('general').theme).toBe('dark');
 });
 
-it('keeps a messaging revocation made after a backup, including its higher decision revision', async () => {
-  const profile = { channel:'telegram',connection:'training' } as const;
-  const store = db.comms(owner);
-  store.configure({ ...store.access(profile),enabled:true,allowReply:true });
-  const enabled = store.access(profile);
+// S8-04: the secrets of a removed connection are gone from the keychain, so a copy made before that does not bring its row back.
+it('does not bring back a connection of an older Flow with a copy that still has it', async () => {
+  const file = new Database(join(home, 'flow.db'), { fileMustExist: true });
+  file.prepare('INSERT INTO company_connections(name,kind,document,revision,updated_at) VALUES(?,?,?,1,?)').run('gitlab', 'gitlab', '{}', now);
+  file.close();
   const chosen = entry(await db.snapshot('manual'));
-  const safety = await db.snapshot('before-restore');
-  const restore = db.prepareRestore(chosen,safety);
-  store.configure({ ...enabled,enabled:false,allowReply:false });
-  const revoked = store.access(profile);
-  db.close();
-  restore();
-  db = await open();
-  expect(db.comms(owner).access(profile)).toEqual(revoked);
-  expect(() => db.comms(owner).configure(enabled)).toThrow('Stale permissions');
-});
-
-// S6-15: the keychain keeps the current token, so an old address must not come back with a backup.
-it('keeps the current company addresses when an older copy is restored', async () => {
-  const gitlab = { kind: 'gitlab', name: 'gitlab', origin: 'https://old.company.test/', projects: ['shop/checkout'], token: '${secret:company.gitlab.token}' } as const;
-  db.companyConnections.save({ ...gitlab, projects: [...gitlab.projects] }, null);
-  const chosen = entry(await db.snapshot('manual'));
-  db.companyConnections.save({ ...gitlab, projects: [...gitlab.projects], origin: 'https://new.company.test/' }, 1);
-  const current = db.companyConnections.list();
+  expect(db.retiredConnections.list()).toEqual([{ name: 'gitlab', kind: 'gitlab' }]);
+  db.retiredConnections.remove('gitlab');
   const restore = db.prepareRestore(chosen, await db.snapshot('before-restore'));
   db.close();
   restore();
   db = await open();
-  expect(db.companyConnections.list()).toEqual(current);
+  expect(db.retiredConnections.list()).toEqual([]);
+});
+
+it.each([
+  ['the current one is longer', { runRetentionDays: 30, logRetentionDays: 7 }, { runRetentionDays: 365, logRetentionDays: 90 }, { runRetentionDays: 365, logRetentionDays: 90 }],
+  ['the copied one is longer', { runRetentionDays: 365, logRetentionDays: 90 }, { runRetentionDays: 30, logRetentionDays: 7 }, { runRetentionDays: 365, logRetentionDays: 90 }],
+  ['now it is without a term', { runRetentionDays: 30 }, { runRetentionDays: runsForever }, { runRetentionDays: runsForever }],
+  ['the copy is without a term', {}, { runRetentionDays: 30 }, { runRetentionDays: runsForever }],
+])('never deletes more after a restore than before it · %s', async (_, copied, now, after) => {
+  db.close();
+  db = await open(true, 'live');
+  if (Object.keys(copied).length) db.setSettings('data', copied);
+  db.setSettings('general', { theme: 'dark' });
+  const selected = entry(await db.snapshot('manual'));
+  db.setSettings('data', now);
+  db.setSettings('general', { theme: 'light' });
+  const recover = db.prepareRestore(selected, await db.snapshot('before-restore'));
+  db.close(); recover();
+  db = await open(true, 'live');
+  expect(db.getSettings('data')).toMatchObject(after);
+  expect(db.getSettings('general').theme).toBe('dark');
 });

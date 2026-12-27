@@ -145,7 +145,7 @@ export function profileService(home: string, db: Storage, owner: (generation?: n
       teamSnapshot(pin(), backup, files);
     }
     selected(input);
-    db.confirmations(actor, row.kind, input.project).decide(sourceRef.parse(input.ref), input.action, undefined, backup);
+    db.confirmations(actor, row.kind, input.project).decide(sourceRef.parse(input.ref), input.action, backup);
     changed();
     return catalog(actor, input.project).entries.find(entry => entry.row.path === row.path)!.row;
   }

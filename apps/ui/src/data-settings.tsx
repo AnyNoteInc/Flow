@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Button, Option, Select, Switch } from '@flow/design-system'
-import { standardChecks, standardLimits, type StorageSummary, type WatchLimits } from '@flow/shared'
+import { Button, Notice, Option, Row, Rows, Select, Switch } from '@flow/design-system'
+import { runsForever, standardChecks, standardLimits, type StorageSummary, type WatchLimits } from '@flow/shared'
 import type { SettingProps } from './profile-settings'
 import { RecoverySettings } from './recovery-settings'
-import { ImportSettings } from './import-settings'
-import { Database, Trash2 } from './icons'
+import { ImportSettings, refusals } from './import-settings'
 
 function numbers(options: number[], value: number, unit = '') {
   return [...new Set([...options, value])].sort((a, b) => a - b).map(option =>
@@ -40,21 +39,22 @@ export function ObservationSettings({ busy, value, system, change }: SettingProp
 export function DataSettings({ api, busy, change, value, system }: SettingProps) {
   const [info, show] = useState<StorageSummary>()
   const [pending, set] = useState(false)
-  const [error, fail] = useState(false)
+  const [error, fail] = useState('')
   const [note, tell] = useState('')
   const [attempt, refresh] = useState(0)
   useEffect(() => {
     let live = true
-    api.settings.storage().then(data => { if (live) show(data) }, () => { if (live) fail(true) })
+    api.settings.storage().then(data => { if (live) show(data) }, () => { if (live) fail('Не удалось прочитать сведения о хранении. Откройте раздел ещё раз.') })
     return () => { live = false }
   }, [api, attempt])
   async function run(action: 'backup' | 'reset' | 'export') {
     if (busy || pending) return
-    set(true); tell(''); fail(false)
+    set(true); tell(''); fail('')
     try {
       if (action === 'export') {
         const saved = await api.settings.export()
-        tell('Сохранено в папке «Потока» · ' + saved)
+        if (typeof saved === 'string') tell('Сохранено в папке «Потока» · ' + saved)
+        else fail(refusals[saved.refused])
       } else if (action === 'backup') {
         const path = await api.settings.backup()
         tell('Копия проверена · ' + path)
@@ -63,48 +63,45 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
         const result = await api.settings.reset()
         tell(result.confirmed ? 'Состояние будет сброшено при закрытии. Копия · ' + result.backup : 'Сброс отменён')
       }
-    } catch { fail(true) }
+    } catch { fail('Не удалось завершить операцию. Проверьте доступ к папке «Потока» и повторите.') }
     finally { set(false) }
   }
   const locked = busy || pending
   return <>
-    {/* The core refuses these four outside the training profile. */}
-    {system?.simulated && <>
+    {/* The copies of the person's repositories are bound to their folder, so only the training profile moves them. */}
+    {system?.simulated &&
       <label className="preference-row"><span>Рабочая папка прогонов<small>Для новых рабочих копий в папке «Потока».</small></span>
         <Select disabled={locked} aria-label="Рабочая папка прогонов" value={value.workspace}
           onChange={next => void change('data', { workspace: next === 'workspace-alt' ? 'workspace-alt' : 'workspace' })}>
           <Option value="workspace">workspace/</Option><Option value="workspace-alt">workspace-alt/</Option>
         </Select>
-      </label>
-      <label className="preference-row"><span>Хранение истории прогонов<small>Скрываем завершённые прогоны, удаляем сводки шагов и проверенные снимки. Решения, события и статистика сохраняются.</small></span>
-        <Select disabled={locked} aria-label="Хранение истории прогонов" value={value.runRetentionDays}
-          onChange={next => void change('data', { runRetentionDays: Number(next) })}>
-          {numbers([1, 7, 14, 30, 60, 90, 180, 365], value.runRetentionDays ?? 30, ' дн.')}
-        </Select>
-      </label>
-      <h3>Перенос настроек</h3>
-      <div className="preference-row">
-        <span>flow.export.toml<small>Снимок в папке «Потока». Включает настройки, проекты, права и ссылки на подключения. Пароли, доверие, тексты заметок и история остаются на этом устройстве.</small></span>
+      </label>}
+    <label className="preference-row"><span>Хранение истории прогонов<small>Потом прогон исчезнет вместе с отчётами и снимками. Решения и статистика останутся.</small></span>
+      <Select disabled={locked} aria-label="Хранение истории прогонов" value={value.runRetentionDays}
+        onChange={next => void change('data', { runRetentionDays: Number(next) })}>
+        {[...new Set([1, 7, 14, 30, 60, 90, 180, 365, runsForever, value.runRetentionDays ?? runsForever])].sort((a, b) => a - b).map(days =>
+          <Option value={days} key={days}>{days === runsForever ? 'Без срока' : days + ' дн.'}</Option>)}
+      </Select>
+    </label>
+    <Rows title="Перенос на другой компьютер">
+      <Row label="Все настройки одним файлом" hint="Без паролей, заметок, истории и согласия на серверы.">
         <Button variant="tonal" disabled={locked} onClick={() => void run('export')}>Экспорт всех настроек</Button>
-      </div>
+      </Row>
       <ImportSettings api={api} disabled={locked} refresh={() => { tell(''); refresh(count => count + 1) }} />
-      <p className="preference-caption">Для переноса одной группы используйте отдельный экспорт ниже.</p>
-    </>}
-    <h3>Резервное копирование</h3>
-    <div className="preference-row">
-      <span>Настройки flow.db<small>{!info?.lastBackup ? 'Копии сохраняются в backups/.' :
-        'Последняя копия · ' + new Date(info.lastBackup).toLocaleString('ru-RU') + ' · Всего ' + info.backups}</small></span>
-      <Button disabled={locked} variant="tonal" onClick={() => void run('backup')}><Database size={17} />Создать копию</Button>
-    </div>
-    <RecoverySettings key={attempt} api={api} disabled={locked} />
-    {info?.resetAvailable && <div className="preference-note">
-      <strong>Сброс временного состояния</strong>
-      <p>После подтверждения проверим копию настроек и закроем приложение. Удалятся прогоны, чаты, переписка, квитанции, учебная почта, память Codex, кандидаты и статистика использования. Учебный Telegram потребуется подключить заново. Заметки Markdown, настройки, файлы процессов и журналы сохранятся.</p>
-      <Button className="reset-state" disabled={locked} variant="text"
-        onClick={() => void run('reset')}><Trash2 size={17} />Сбросить состояние</Button>
-    </div>}
+    </Rows>
+    <Rows title="Копии">
+      <Row label="Копия настроек" hint={info?.lastBackup ? 'Последняя копия · ' + new Date(info.lastBackup).toLocaleString('ru-RU') : 'Копий пока нет.'}>
+        <Button disabled={locked} variant="tonal" onClick={() => void run('backup')}>Создать копию</Button>
+      </Row>
+      <RecoverySettings key={attempt} api={api} disabled={locked} />
+    </Rows>
+    {info?.resetAvailable && <Rows title="Начать заново">
+      <Row label="Сброс состояния" hint="Удалим чаты, прогоны, «Входящие», статистику и память Codex. Настройки, заметки, процессы и серверы останутся. Перед сбросом спросим ещё раз и сделаем копию.">
+        <Button className="reset-state" disabled={locked} variant="text" onClick={() => void run('reset')}>Сбросить состояние</Button>
+      </Row>
+    </Rows>}
     {pending && <p role="status">Выполняем операцию…</p>}
-    {error && <p role="alert">Не удалось завершить операцию. Проверьте профиль и доступ к файлам.</p>}
-    {note && <p role="status" className="storage-result">{note}</p>}
+    {error && <Notice kind="error">{error}</Notice>}
+    {note && <Notice>{note}</Notice>}
   </>
 }

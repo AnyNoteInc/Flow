@@ -30,11 +30,6 @@ type Tab = {
   waiting?: 'signin';
   /** S7-09: the tab of a process run's browser step. Only that step's agent uses it. */
   run?: { id: string; name: string };
-  /**
-   * S7-13: the tab of a run's interface check. It has a profile of its own, in memory, and its pages reach this origin
-   * only: the application on this computer the person approved starting. It opens no other tab.
-   */
-  check?: { origin: string; profile: Session };
   /** S8-10: a page an observation reads. Nobody sees it, it is in no list of tabs, and it stays on this host. */
   only?: string;
   /** Such a page tried to send something and was not let: what it shows may be missing. */
@@ -55,7 +50,6 @@ export type BrowserOptions = {
   window: () => BrowserWindow | undefined;
   publish: (state: BrowserState) => void;
   log: (event: 'blocked' | 'external' | 'download' | 'crashed', data?: Record<string, string>) => void;
-  /** Hosts the system sends the person's Kerberos ticket to without asking (Exchange with Negotiate). */
 };
 
 /** Chromium's network errors: the code only, never the address. */
@@ -70,8 +64,6 @@ export function createBrowser(options: BrowserOptions) {
   /** Where a redirected request started. Request ids only grow: an id at or below `evicted` lost its start. */
   const starts = new Map<number, string>();
   let evicted = 0;
-  /** Hosts the system sends the person's Kerberos ticket to without asking (Exchange with Negotiate). */
-  let tickets = new Set<string>();
   const logged = new Map<string, number>();
   let active: string | null = null;
   let bounds: BrowserBounds = null;
@@ -86,7 +78,7 @@ export function createBrowser(options: BrowserOptions) {
   let siteGuard: (url: string) => boolean = () => false;
   let resumed: ((tab: string, run: string) => void) | undefined;
   const foreign = (tab: Tab | undefined, url: string) => tab?.only !== undefined && URL.parse(url)?.host !== tab.only;
-  const strayed = (tab: Tab, url: string) => tab.only !== undefined ? foreign(tab, url) : tab.check ? originOf(url) !== tab.check.origin : !!tab.agent && !siteGuard(url);
+  const strayed = (tab: Tab, url: string) => tab.only !== undefined ? foreign(tab, url) : !!tab.agent && !siteGuard(url);
 
   // A persistent partition: Electron 45 keeps the cookies of a session from `session.fromPath` in memory only.
   // It lives in the folder Electron keeps its sessions in, `state/electron` of the Flow folder.
@@ -149,7 +141,7 @@ export function createBrowser(options: BrowserOptions) {
     return request.resourceType !== 'subFrame' || !foreign(tab, request.url);
   }
   function asker(opened: ReadonlySet<string>, initiator?: string, first?: string): Asker {
-    return { opened, tickets, initiator, first };
+    return { opened, initiator, first };
   }
 
   const ready = () => profile ??= prepare().catch(error => { profile = undefined; throw error; });
@@ -235,7 +227,6 @@ export function createBrowser(options: BrowserOptions) {
     if (active === tab.id) active = (tabs[index] ?? tabs[index - 1])?.id ?? null;
     if (shown?.view === tab.view) hide();
     if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close({ waitForBeforeUnload: false });
-    if (tab.check) void tab.check.profile.clearStorageData().catch(() => undefined);
     arrange();
     changed();
   }
@@ -246,8 +237,7 @@ export function createBrowser(options: BrowserOptions) {
     // A window a page opens becomes a tab of its own, without a handle on the page that opened it.
     // A guarded address opens only from a page of its own origin, and only when the frame that asks is that page too.
     contents.setWindowOpenHandler(({ url, referrer }) => {
-      // A check's tab keeps to its own profile: a window of its page would open in the person's.
-      if (tab.check || tab.only !== undefined) {
+      if (tab.only !== undefined) {
         notice(contents, 'popups');
         return { action: 'deny' };
       }
@@ -341,9 +331,7 @@ export function createBrowser(options: BrowserOptions) {
     contents.once('destroyed', () => forget(tab));
   }
 
-  /** S7-13: a profile for one interface check, in memory: no cookies of the person, no permissions, only `origin`. */
-  const checkProfile = (origin: string) => emptyProfile('flow-check-', url => originOf(url) === origin || url.startsWith('data:') || url.startsWith('blob:' + origin + '/'));
-  /** A profile in memory without anybody's sign-in, for an interface check (S7-13) or a reading (S8-10). */
+  /** A profile in memory without anybody's sign-in, for a reading (S8-10). */
   function emptyProfile(name: string, permit: (url: string, profile: Session) => boolean | Promise<boolean>) {
     const profile = session.fromPartition(name + randomUUID(), { cache: false });
     profile.setPermissionCheckHandler(() => false);
@@ -414,11 +402,9 @@ export function createBrowser(options: BrowserOptions) {
   });
 
   async function open(url?: string, opened: Set<string> = new Set(), opener?: string, agent = false,
-    run?: Tab['run'], check?: string): Promise<{ refused: BrowserRefusal } | { id: string }> {
+    run?: Tab['run']): Promise<{ refused: BrowserRefusal } | { id: string }> {
     if (closed) throw new Error('Closed');
-    if (check && tabs.length >= maxBrowserTabs) return { refused: 'full' };
-    const own = check ? checkProfile(check) : undefined;
-    const profile = own ?? await ready();
+    const profile = await ready();
     if (tabs.length >= maxBrowserTabs) return { refused: 'full' };
     const view = guest(profile);
     // A window the page of an agent's tab opens is the agent's too: its sites stay as limited.
@@ -427,7 +413,7 @@ export function createBrowser(options: BrowserOptions) {
     // A page of a run's tab opens windows of that run.
     const owner = run ?? parent?.run;
     const tab: Tab = { id: randomUUID(), view, opened, starts: new Map(), ...(opener && { opener }), ...(driven && { agent: true as const }),
-      ...(owner && { run: { ...owner } }), ...(check && own && { check: { origin: check, profile: own } }) };
+      ...(owner && { run: { ...owner } }) };
     tabs.push(tab);
     // A tab opened while the window is closed is as silent as the others.
     if (!options.window()) view.webContents.setAudioMuted(true);
@@ -500,22 +486,11 @@ export function createBrowser(options: BrowserOptions) {
     async open(url: string, local?: string, run?: { id: string; name: string }) {
       return open(url, new Set(local ? [local] : []), undefined, true, run);
     },
-    /**
-     * S7-13: the tab of a run's interface check, on the address of the application the person approved starting.
-     * Its profile is its own and lives in memory; its pages reach that application only.
-     */
-    async openCheck(url: string, run: { id: string; name: string }) {
-      const origin = localOrigin(url);
-      if (!origin || originOf(url) !== origin) return { refused: 'address' as const };
-      return open(url, new Set([origin]), undefined, true, run, origin);
-    },
     /** A tab the core opened for a run, once its work is done. */
     close(id: string) {
       const tab = tabs.find(item => item.id === id);
       if (tab) forget(tab);
     },
-    /** The origin a check's tab keeps to; undefined for every other tab. */
-    checkOrigin: (id: string) => tabs.find(item => item.id === id)?.check?.origin,
     /** The person signed in: the tab no longer waits (S7-09). */
     release(id: string) {
       const tab = tabs.find(item => item.id === id);
@@ -571,10 +546,6 @@ export function createBrowser(options: BrowserOptions) {
     state,
     agent,
     read: reader.read,
-    /** The hosts the system gives the Kerberos ticket to, as the core configured them. */
-    setTickets(hosts: readonly string[]) {
-      tickets = new Set(hosts.map(name => name.trim().toLowerCase().replace(/\.$/, '')).filter(Boolean));
-    },
     /** The window closed, or its page went away and the window stays: no tab is shown until the interface places one again. */
     detach(window?: BrowserWindow) {
       bounds = null;

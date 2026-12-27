@@ -11,6 +11,8 @@ import Database from 'better-sqlite3';
 import { becomes } from './support/becomes.mjs';
 import { companyPackage } from './support/company-package.mjs';
 import { launchCompany } from './support/launch.mjs';
+import { answerDialogs, httpServer } from './support/mcp-server.mjs';
+import { openTab } from './support/navigate.mjs';
 import { choose, open as openList } from './support/select.mjs';
 import { until } from './support/workflow.mjs';
 
@@ -272,6 +274,78 @@ test('a person watches a page, a private page, a chart, a file, a branch and a p
     await desktop?.close();
     site.close();
     await Promise.all([home, base].map(folder => rm(folder, { recursive: true, force: true, maxRetries: 3 })));
+  }
+});
+
+test('a tool of a connected server is read by the clock only while its right is «Разрешить»', { timeout: 200_000 }, async () => {
+  const home = await profile('watchtool'), build = await companyPackage();
+  const record = { id: 'PAY-241', title: 'Повторное списание', status: 'На проверке' }, server = await httpServer({ record });
+  const calls = () => server.requests.filter(item => item.method === 'tools/call').map(item => item.params);
+  let desktop;
+  try {
+    const app = await start(home, build), { page, generation, shot } = app;
+    desktop = app.desktop;
+    await mkdir(join(home, 'mcp'), { recursive: true });
+    await writeFile(join(home, 'mcp/tasks.toml'), '[mcp_servers."Задачи"]\nurl = "' + server.url + '"\n');
+    await answerDialogs(desktop, 1);
+    const card = page.getByRole('article', { name: 'Сервер Задачи' });
+    const permit = async (tool, decision, label = tool) => {
+      await openTab(page, 'Расширения', 'MCP-серверы');
+      await choose(card.getByRole('combobox', { name: label }), decision);
+      await until(page, async ({ generation, tool, decision }) => (await window.flow.mcp.permissions({ generation })).entries
+        .filter(row => row.tool === tool).every(row => row.selected === decision), { generation, tool, decision });
+      await page.getByRole('link', { name: 'Наблюдения', exact: true }).click();
+    };
+    const saved = () => page.evaluate(async generation => (await window.flow.watches.list({ generation }))[0], generation);
+    await openTab(page, 'Расширения', 'MCP-серверы');
+    await card.getByRole('button', { name: 'Включить', exact: true }).click();
+    await card.getByText('Включён', { exact: true }).waitFor();
+    // One the server says nothing about is not offered even with the right, and neither is one that changes something.
+    await permit('getIssue', 'allow', 'Прочитать обращение');
+    await page.getByRole('link', { name: 'Наблюдения', exact: true }).click();
+    const offered = () => page.evaluate(async generation => (await window.flow.watches.tools({ generation })).map(item => item.tool), generation);
+    assert.deepEqual(await offered(), ['search']);
+    await button(page, 'Инструмент MCP').click();
+    await search(page, 'Инструмент', 'Задачи · search');
+    await page.getByRole('textbox', { name: 'query' }).fill('PAY-241');
+    assert.deepEqual(calls(), []);
+    await button(page, 'Прочитать').click();
+    await page.getByText(/На проверке/).waitFor();
+    await shot('23-tool');
+    await page.getByText('Название и повтор').click();
+    await page.getByRole('switch', { name: 'Следить дальше после первого раза' }).click();
+    await button(page, 'Следить').click();
+    await becomes(page, async generation => (await window.flow.watches.list({ generation }))[0]?.checkedAt, generation);
+    assert.equal((await saved()).title, 'Задачи · search');
+    assert.ok(calls().every(({ name, arguments: args }) => name === 'search' && args.query === 'PAY-241'));
+    record.status = 'Готово';
+    await button(page, 'Проверить сейчас').click();
+    await until(page, async generation => (await window.flow.inbox.watches({ generation })).some(item => item.status === 'pending'), generation);
+
+    // «Спросить» has nobody to ask at night: the server is not called, and the observation says why.
+    await permit('search', 'ask');
+    const before = calls().length;
+    record.status = 'Закрыто';
+    await button(page, 'Проверить сейчас').click();
+    await page.getByText('Инструмент больше не стоит на «Разрешить». Верните право в «Расширения → MCP-серверы».').waitFor();
+    await shot('24-tool-asks');
+    assert.equal(calls().length, before);
+    assert.equal((await saved()).error, 'access');
+    assert.deepEqual(await offered(), []);
+    const refused = await page.evaluate(([generation, subject]) => window.flow.watches.probe({ generation, subject }), [generation, (await saved()).subject]);
+    assert.equal(refused.ok, false);
+    assert.equal(calls().length, before);
+    // Given back, it goes on from where it was.
+    await permit('search', 'allow');
+    await button(page, 'Проверить сейчас').click();
+    await until(page, async ([generation, id]) => (await window.flow.watches.readings({ generation, id })).some(item => item.start.includes('Закрыто')), [generation, (await saved()).id]);
+    assert.equal((await saved()).error, null);
+    assert.equal(calls().length, before + 1);
+    assert.deepEqual(app.errors, []);
+  } finally {
+    await desktop?.close();
+    await server.close();
+    await rm(home, { recursive: true, force: true, maxRetries: 3 });
   }
 });
 

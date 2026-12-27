@@ -1,17 +1,46 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Redactor } from '@flow/logging';
 import { secretName } from '@flow/shared';
 import { createVault, type Vault } from './secrets';
-import { trainingStorage } from './telegram-session';
+
+type Boundary = Pick<Electron.SafeStorage,'isAsyncEncryptionAvailable' | 'encryptStringAsync' | 'decryptStringAsync'>;
+
+// Public deterministic fixture material allows the same disposable home to
+// reopen offline. This test double must never wrap a real secret.
+export function trainingStorage(home: string): Boundary {
+  const derive = () => createHash('sha256').update('Flow disposable recording v1\n' + home).digest();
+  return {
+    async isAsyncEncryptionAvailable() { return true; },
+    async encryptStringAsync(plaintext) {
+      const key = derive(), nonce = randomBytes(12);
+      try {
+        const cipher = createCipheriv('aes-256-gcm',key,nonce);
+        const body = Buffer.concat([cipher.update(plaintext,'utf8'),cipher.final()]);
+        return Buffer.concat([nonce,cipher.getAuthTag(),body]);
+      } finally { key.fill(0); }
+    },
+    async decryptStringAsync(blob) {
+      const key = derive();
+      try {
+        const decipher = createDecipheriv('aes-256-gcm',key,blob.subarray(0,12));
+        decipher.setAuthTag(blob.subarray(12,28));
+        const value = Buffer.concat([decipher.update(blob.subarray(28)),decipher.final()]);
+        try { return { result: value.toString('utf8'), shouldReEncrypt: false }; }
+        finally { value.fill(0); }
+      } finally { key.fill(0); }
+    },
+  };
+}
 
 type Encryption = Parameters<typeof createVault>[0]['encryption'];
 
 /**
  * What the test vault encrypts with. macOS and Windows have safeStorage in the test build. A Linux machine without a
  * keyring, such as a CI runner, has not, and createVault rightly refuses it there; the test build then takes the training
- * cipher of the recorded Telegram, whose key comes from the temporary home. It is for training secrets only.
+ * cipher above, whose key comes from the temporary home. It is for training secrets only.
  */
 export function testEncryption(home: string, system: Encryption, platform: NodeJS.Platform = process.platform): Encryption {
   return platform === 'linux' ? { ...trainingStorage(home), getSelectedStorageBackend: () => 'gnome_libsecret' } : system;

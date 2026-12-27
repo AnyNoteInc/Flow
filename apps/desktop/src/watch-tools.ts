@@ -1,6 +1,5 @@
-import {sampleArea} from '@flow/integrations';
 import type { Storage } from '@flow/db';
-import { commChannel,type CommChannel,commThreadKey,eventOperation,watchInput,watchDefinition,type WatchInput, watchTools, type WatchOperation, type WatchProposal, type WatchView } from '@flow/shared';
+import { commChannel, eventOperation, watchDefinition, type WatchInput, watchTools, type WatchOperation, type WatchProposal, type WatchView } from '@flow/shared';
 import type { Watcher } from '@flow/watch';
 import type { ToolContext } from '@flow/mcp';
 import { toolCatalog } from './tool-catalog';
@@ -13,28 +12,14 @@ function snapshot(item: WatchView) {
 }
 
 /** The tools of the training profile, for its recorded events. The person's chat has observation-tools.ts (S8-10). */
-export function eventTools(engine: Watcher, current: () => string | undefined, db: Storage, changed: () => void,
-  available:(owner:string,item:WatchInput)=>boolean=()=>false) {
-  const readable = (owner:string,item:WatchInput) => !commChannel.safeParse(item.source).success || available(owner,item);
-  function resolve(owner:string,channel:CommChannel,scope:string) {
-    if (db.runs.mode!=='replay') throw new Error('Unavailable area');
-    const {post,trigger}=sampleArea(channel);
-    if (scope!==trigger.scope) throw new Error('Wrong scope');
-    const store=db.comms(owner);
-    const matches=store.list({generation:0,channel},target=>store.access(target).enabled &&
-      commThreadKey(target)===commThreadKey(post.target)).rows;
-    if (matches.length!==1) throw new Error('No unique source');
-    const thread=store.get(matches[0]!.id);
-    if (thread.posts.findLast(p=>!p.self)?.actor!==post.actor || !thread.posts.some(p=>p.externalId===post.externalId &&
-        p.actor===post.actor && p.kind!=='deleted')) throw new Error('Unrelated conversation');
-    return thread.id;
-  }
+export function eventTools(engine: Watcher, current: () => string | undefined, db: Storage, changed: () => void) {
+  const removed = (item: WatchInput) => commChannel.safeParse(item.source).success;
   const { tools, add } = toolCatalog(watchTools);
   function context(ctx: ToolContext) {
     ctx.check();
     const { account, role, runId, threadId } = ctx.subject;
     if (!account || current() !== account || (!runId && ctx.subject.area !== 'watch') || role === 'assistant') throw new Error('Watch denied');
-    const visible = (item: WatchView) => item.creator !== 'process' && readable(account,item) &&
+    const visible = (item: WatchView) => item.creator !== 'process' && !removed(item) &&
       (role === 'chat' ? (!item.runId || item.creator === 'user') : item.runId === runId && item.threadId === threadId);
     function get(id: string) {
       const item = engine.get(account!, id);
@@ -56,25 +41,15 @@ export function eventTools(engine: Watcher, current: () => string | undefined, d
   }
   add('watch_list', 'Наблюдения доступного профиля с фильтрами по источнику и объекту', (args, ctx) => {
     const { owner, visible } = context(ctx);
-    const source=commChannel.safeParse(args.source);
-    const target=source.success && args.target && args.target===sampleArea(source.data).trigger.scope ?
-      resolve(owner,source.data,args.target) : args.target;
     const matches = engine.list(owner).filter(item => visible(item) &&
-      (!args.source || item.source === args.source) && (!target || item.target === target));
+      (!args.source || item.source === args.source) && (!args.target || item.target === args.target));
     return { items: matches.slice(0, args.limit ?? 30).map(project), count: matches.length };
   });
   add('watch_get', 'Текущее условие, срок и состояние наблюдения', ({ id }, ctx) => project(context(ctx).get(id)));
-  add('watch_create', 'Поставить наблюдение. Запуск процесса требует решения человека', (input, ctx) => {
+  add('watch_create', 'Поставить наблюдение. Запуск процесса требует решения человека', (args, ctx) => {
     const { owner, threadId, runId, propose } = context(ctx);
-    let args:WatchInput;
-    const channel=commChannel.safeParse(input.source);
-    if (channel.success && !watchInput.safeParse(input).success) {
-      if (db.runs.mode!=='replay' || runId) throw new Error('Missing message context');
-      args=watchInput.parse({...input,target:resolve(owner,channel.data,input.target)});
-    } else args=input;
-    if (!readable(owner,args) || commChannel.safeParse(args.source).success && runId &&
-        db.comms(owner).stepFor(runId)?.id!==args.target) throw new Error('Missing access');
-    if (ctx.decision === 'ask' || commChannel.safeParse(args.source).success && args.condition.meaning || args.action.kind !== 'notify' || args.onExpiry !== 'notify')
+    if (removed(args)) throw new Error('Unavailable object');
+    if (ctx.decision === 'ask' || args.action.kind !== 'notify' || args.onExpiry !== 'notify')
       return propose({ op: 'create', input: args });
     return project(engine.create(owner, args, { creator: 'agent', threadId, runId }));
   }, true);
@@ -82,7 +57,7 @@ export function eventTools(engine: Watcher, current: () => string | undefined, d
     const { owner, get, propose } = context(ctx);
     const item = get(id);
     if (item.revision !== patch.revision || item.status !== 'waiting') throw new Error('Stale watch');
-    if (ctx.decision === 'ask' || commChannel.safeParse(item.source).success && (patch.condition??item.condition).meaning || item.creator !== 'agent' || (patch.action ?? item.action).kind !== 'notify' ||
+    if (ctx.decision === 'ask' || item.creator !== 'agent' || (patch.action ?? item.action).kind !== 'notify' ||
         (patch.onExpiry ?? item.onExpiry) !== 'notify' || item.action.kind !== 'notify' || item.onExpiry !== 'notify')
       return propose({ op: 'update', previous: snapshot(item), patch });
     return project(engine.update(owner, id, patch));
@@ -97,7 +72,7 @@ export function eventTools(engine: Watcher, current: () => string | undefined, d
   function apply(owner: string, { operation, role, threadId, runId }: WatchProposal, requestId: string) {
     if (current() !== owner || db.permissions.policy(role, ('watch_' + operation.op) as keyof typeof watchTools) === 'deny') return false;
     if (runId && db.runs.find(runId)?.status !== 'running') return false;
-    if (!eventOperation(operation) || !readable(owner,operation.op==='create'?operation.input:operation.previous)) return false;
+    if (!eventOperation(operation) || removed(operation.op === 'create' ? operation.input : operation.previous)) return false;
     if (operation.op === 'create') {
       if (operation.input.expiresAt && Date.parse(operation.input.expiresAt) <= Date.now()) return false;
       engine.create(owner, operation.input, { creator: 'agent', threadId, runId }, requestId);

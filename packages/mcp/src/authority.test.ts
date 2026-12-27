@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { internalTool, toolAlias, toolSubject, type GatewayFrame, type InternalTool, type ToolPolicy, type ToolSubject } from '@flow/shared';
 import { defaultPolicy, effectivePolicy, ExternalReadError, toolAuthority, type ToolAudit, type ToolCatalog } from './authority.js';
+import { noteReceipt, type ToolTurn } from './receipts.js';
 
 const endpoint = { port: 3030, token: 'a'.repeat(64) };
 const session = randomUUID();
@@ -75,6 +76,18 @@ it('limits a running workflow to proposing a change for its own document', async
   expect(run).not.toHaveBeenCalled();
 });
 
+// S8-13: a step sees the names of all processes, and the runs of its own only.
+it.each(['analyst', 'assistant'] as const)('lets the %s look around without leaving its own process', async role => {
+  const { invoke, frame, tools, run } = setup({ ...chat(), role, workflowId: 'this', ...(role === 'analyst' && { runId: randomUUID() }) });
+  tools.execution_list = { ...tools.workflow_list!, description: { ...tools.workflow_list!.description, name: 'execution_list' } };
+  tools.workflow_validate = { ...tools.workflow_list!, description: { ...tools.workflow_list!.description, name: 'workflow_validate' } };
+  for (const request of [frame('workflow_list'), frame('execution_list'), frame('execution_list', { workflowId: 'this' }), frame('workflow_validate', { graph: { id: 'this' } })])
+    expect((await invoke(request)).type).toBe('output');
+  for (const request of [frame('execution_list', { workflowId: 'other' }), frame('workflow_validate', { graph: { id: 'other' } })])
+    expect((await invoke(request)).type).toBe('refused');
+  expect(run).toHaveBeenCalledTimes(4);
+});
+
 it('rejects every internal operation in MCP chat, even if the role allows it', async () => {
   const subject = { ...chat(), area: 'mcp' as const };
   for (const name of internalTool.options) expect(effectivePolicy(subject, name, 'allow')).toBe('deny');
@@ -105,7 +118,7 @@ it('returns only typed failure categories for authorized external reads and drop
   const name = toolAlias('docs', 'search');
   const audit: ToolAudit[] = [];
   let granted = true;
-  let failure: Error = Object.assign(new ExternalReadError('quota'), { message: 'private-data' });
+  let failure: Error = Object.assign(new ExternalReadError('offline'), { message: 'private-data' });
   const authority = toolAuthority({ isolated: () => true, current: () => true, sensitive: () => false,
     operations: () => ({}), policy: () => 'deny', audit: event => audit.push(event), external: () => [{
       description: { name, description: 'Search', inputSchema: { type: 'object' } },
@@ -116,10 +129,10 @@ it('returns only typed failure categories for authorized external reads and drop
   const invoke = (ticket: string) => authority.respond({ ticket, session, threadId: lease.threadId,
     grantToken: lease.grantToken, call: { name, arguments: {} } });
   const first = randomUUID();
-  expect(await invoke(first)).toStrictEqual({ type: 'refused', ticket: first, reason: 'quota' });
+  expect(await invoke(first)).toStrictEqual({ type: 'refused', ticket: first, reason: 'offline' });
   expect(audit.at(-1)?.status).toBe('failed');
   for (failure of [
-    Object.assign(new Error('private-data'), { reason: 'quota' }),
+    Object.assign(new Error('private-data'), { reason: 'offline' }),
     Object.assign(new ExternalReadError('authorization'), { reason: 'private-data' }),
   ]) {
     const ticket = randomUUID();
@@ -131,12 +144,12 @@ it('returns only typed failure categories for authorized external reads and drop
   granted = false;
   expect(await pending).toStrictEqual({ type: 'refused', ticket: last });
   expect(audit.at(-1)?.status).toBe('cancelled');
-  expect(JSON.stringify(audit)).not.toMatch(/quota|authorization|reason|private-data/);
+  expect(JSON.stringify(audit)).not.toMatch(/offline|authorization|reason|private-data/);
 });
 
 it('keeps internal failures opaque even when they use an external error type', async () => {
   const { invoke, frame, tools } = setup();
-  tools.workflow_get!.run = () => { throw new ExternalReadError('notIndexed'); };
+  tools.workflow_get!.run = () => { throw new ExternalReadError('timeout'); };
   const call = frame('workflow_get');
   expect(await invoke(call)).toStrictEqual({ type: 'refused', ticket: call.ticket });
 });
@@ -198,14 +211,52 @@ it.each([undefined, 'mcp'] as const)('does not add or restore a remote capabilit
   expect(await turn({ ...chat(), area })).toEqual([name]);
 });
 
+it('gives the ordinary chat a server switched on during its session and hides nothing behind a broken tool', async () => {
+  const good = toolAlias('docs', 'search');
+  let enabled = false;
+  const operation = (name: string, inputSchema: object) => ({ description: { name, description: 'Search', inputSchema: inputSchema as { type: 'object' } },
+    parse: () => ({}), run: () => ({}), policy: () => enabled ? 'allow' as const : 'deny' as const });
+  const catalog = toolAuthority({ current: () => true, sensitive: text => text.includes('private-data'), isolated: () => true,
+    operations: () => ({}), policy: () => 'deny', audit: vi.fn(), external: () => [
+      operation(toolAlias('docs', 'no_schema'), { type: 'array' }), operation(toolAlias('docs', 'secret'), { type: 'object', title: 'private-data' }),
+      operation('ext_docs__Bad', { type: 'object' }), operation(good, { type: 'object' }), operation(good, { type: 'object' }),
+      { ...operation(toolAlias('docs', 'throws'), { type: 'object' }), policy() { throw new Error('No policy'); } }] });
+  const subject = { ...chat(), area: 'personal' as const };
+  async function turn() {
+    const { lease, release } = catalog.issue(endpoint, subject, { stable: true });
+    const result = await catalog.respond({ session, threadId: subject.threadId, grantToken: lease.grantToken, ticket: randomUUID() });
+    release();
+    return result.type === 'list' && result.tools.map(tool => tool.name);
+  }
+  expect(await turn()).toEqual([]);
+  enabled = true;
+  expect(await turn()).toEqual([good]);
+});
+
+it('gives the card of an external call that waits to the answer, and never a card a server speaks of', async () => {
+  const completed = vi.fn(), cardId = randomUUID(), alias = toolAlias('docs', 'add_comment');
+  const authority = toolAuthority({ isolated: () => true, current: () => true, sensitive: () => false, operations: () => ({}), policy: () => 'deny', audit: vi.fn(),
+    external: () => [{ description: { name: alias, description: 'Комментарий', inputSchema: { type: 'object' } }, policy: () => 'ask', parse: args => args,
+      run: () => ({}), ask: () => ({ status: 'waiting', cardId }) }] });
+  const user: ToolSubject = { ...chat(), area: 'personal' };
+  const { lease } = authority.issue(endpoint, user, { completed });
+  const answer = await authority.respond({ ticket: randomUUID(), grantToken: lease.grantToken, session, threadId: user.threadId, call: { name: alias, arguments: { text: '1' } } });
+  expect(answer).toMatchObject({ type: 'output', data: { status: 'waiting', cardId } });
+  expect(completed).toHaveBeenCalledExactlyOnceWith(alias, { text: '1' }, { status: 'waiting', cardId });
+  const turn: ToolTurn = { links: [] };
+  expect(noteReceipt(turn, alias, {}, { status: 'waiting', cardId })).toBe(true);
+  expect(noteReceipt(turn, alias, {}, { untrustedText: JSON.stringify({ cardId: randomUUID() }), truncated: false })).toBe(false);
+  expect(turn).toEqual({ links: [{ kind: 'decision', cardId }] });
+});
+
 it('fits two tools per approved source and counts only permitted operations against the limit', async () => {
   const { externalLimit, gatewayAnswer } = await import('@flow/shared');
   const catalog = toolAuthority({ current: () => true, sensitive: () => false, isolated: () => true,
     operations: () => ({}), policy: () => 'deny', audit: vi.fn(), external: () =>
-      Array.from({ length: 129 }, (_, index) => ({
+      Array.from({ length: externalLimit + 1 }, (_, index) => ({
         description: { name: toolAlias('docs' + Math.floor(index / 2), index % 2 ? 'add_comment' : 'search'),
           description: 'Test', inputSchema: { type: 'object' } },
-        parse: () => ({}), run: () => ({}), policy: () => index === 128 ? 'deny' : 'allow',
+        parse: () => ({}), run: () => ({}), policy: () => index === externalLimit ? 'deny' : 'allow',
       })) });
   const { lease } = catalog.issue(endpoint, chat());
   const result = await catalog.respond({ session, threadId: lease.threadId, grantToken: lease.grantToken, ticket: randomUUID() });
@@ -236,6 +287,23 @@ it('keeps the key of a stable conversation, opens it only for a turn and changes
   authority.resetChats();
   expect(authority.issue(endpoint, subject, { stable: true }).lease.grantToken).not.toBe(first.lease.grantToken);
   expect(run).toHaveBeenCalledTimes(2);
+});
+
+// S8-06: Codex reads the list of tools once, when its process starts.
+it('gives a conversation another key when its tools change, and the same one while they do not', async () => {
+  const { authority, policies, tools } = setup();
+  const subject: ToolSubject = { ...chat(), area: 'personal' };
+  const next = () => { const { lease, release } = authority.issue(endpoint, subject, { stable: true }); release(); return lease.grantToken; };
+  const first = next();
+  expect(next()).toBe(first);
+  policies.set('workflow_list', 'deny');
+  const second = next();
+  expect(second).not.toBe(first);
+  // The question before a call is not a part of the list.
+  policies.set('workflow_test', 'ask');
+  expect(next()).toBe(second);
+  tools.workflow_get!.description = { ...tools.workflow_get!.description, description: 'Another' };
+  expect(next()).not.toBe(second);
 });
 
 it('does not hand the result of an earlier turn to the next one with the same key', async () => {

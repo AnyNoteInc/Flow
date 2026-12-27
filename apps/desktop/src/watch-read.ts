@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { ExternalReadError, type ExternalOperation, type ToolAudit } from '@flow/mcp';
+import { ExternalReadError, ToolRefusal, type ExternalOperation, type ToolAudit } from '@flow/mcp';
 import {
   failedReading, githubReading, gitlabReading, grafanaPanels, grafanaReading, jiraReading, oneLine, ReadRefused, type ObserveTransport, type Wanted,
 } from '@flow/integrations';
 import {
-  readingText, toolAlias, type ObservationRule, type ObservationSubject, type Reading, type ReadFailure, type ToolSubject,
+  readingText, toolAlias, type ExternalReadFailure, type ObservationRule, type ObservationSubject, type Reading, type ReadFailure, type ToolSubject,
 } from '@flow/shared';
 import type { ReadResult, ReadTarget } from '@flow/watch';
 import type { BrowserReading } from './browser-reader';
@@ -131,24 +131,30 @@ export function maskLines(text: string, containsSecret: (text: string) => boolea
   return lines.map(line => containsSecret(line) ? '***' : line).join('\n');
 }
 
-/**
- * Tools the person connected and set to «Разрешить», called under the rights they have now (S8-10). `operations` is the
- * catalogue of the read-only servers; every call is written down like the others.
- */
-export function toolReader(operations: (subject: ToolSubject) => ExternalOperation[], audit: (entry: ToolAudit) => void) {
+/** `label`: the server and the tool as the person named them. */
+export type ScheduledOperation = ExternalOperation & { label: string };
+interface ToolSource {
+  /** What may be called without a turn: tools that only read, with the right «Разрешить», asked again on every call. */
+  operations: (subject: ToolSubject) => ScheduledOperation[];
+  /** The gateway answers. While it starts again nothing is lost, only late. */
+  ready: () => boolean;
+  /** The server has such a tool, whatever its right is. */
+  known: (owner: string, name: string) => boolean;
+}
+/** Tools of the servers the person connected, called by the clock (S8-10). Every call is written down like the others. */
+export function toolReader({ operations, ready, known }: ToolSource, audit: (entry: ToolAudit) => void) {
   const caller = (owner: string): ToolSubject => ({ role: 'chat', area: 'mcp', account: owner, session: randomUUID(), threadId: randomUUID() });
   return {
-    /** What may be called on a schedule: nothing that waits for the person, and not the lists of tools. */
     readable(owner: string) {
-      return operations(caller(owner)).filter(item => item.policy() === 'allow').flatMap(({ description: { name, description: about, inputSchema: inputs } }) => {
+      return operations(caller(owner)).flatMap(({ label, description: { name, description: about, inputSchema: inputs } }) => {
         const [, server, tool] = /^ext_(.+?)__(.+)$/.exec(name) ?? [];
-        return server && tool && tool !== 'list_tools' ? [{ name, server, tool, about, inputs }] : [];
+        return server && tool ? [{ name, server, tool, label, about, inputs }] : [];
       });
     },
     async read(owner: string, { server, tool, arguments: args }: Subject<'tool'>, signal: AbortSignal): Promise<Reading> {
       const name = toolAlias(server, tool), subject = caller(owner);
       const operation = operations(subject).find(item => item.description.name === name);
-      if (!operation) throw new ReadRefused('gone');
+      if (!operation) throw new ReadRefused(!ready() ? 'offline' : known(owner, name) ? 'access' : 'gone');
       const note = (status: ToolAudit['status']) => audit({ subject: { role: subject.role, threadId: subject.threadId }, name, status });
       const check = () => { signal.throwIfAborted(); if (operation.policy() !== 'allow') throw new ReadRefused('access'); };
       try { check(); } catch (error) { note('denied'); throw error; }
@@ -156,13 +162,17 @@ export function toolReader(operations: (subject: ToolSubject) => ExternalOperati
       try {
         const result = await operation.run(operation.parse(structuredClone(args)), { subject, signal, decision: 'allow', check });
         check();
+        // The server's word about its own error is not what the tool reads: it must never look like a change.
+        if (result.failed === true) throw new ReadRefused('unsupported');
         note('completed');
         const text = typeof result.untrustedText === 'string' ? result.untrustedText : JSON.stringify(result, null, 1);
-        return { title: server + ' · ' + tool, text: text.slice(0, readingText), facts: {} };
+        return { title: operation.label, text: text.slice(0, readingText), facts: {} };
       } catch (error) {
         note(signal.aborted ? 'cancelled' : 'failed');
         if (signal.aborted || error instanceof ReadRefused) throw error;
-        const reasons: Partial<Record<string, ReadFailure>> = { authorization: 'signin', credentialStore: 'signin', quota: 'quota', offline: 'offline', timeout: 'offline' };
+        // The right went away between the look at it and the call.
+        if (error instanceof ToolRefusal && error.reason === 'denied') throw new ReadRefused('access');
+        const reasons: Partial<Record<ExternalReadFailure, ReadFailure>> = { authorization: 'signin', credentialStore: 'signin', offline: 'offline', timeout: 'offline' };
         throw new ReadRefused(error instanceof ExternalReadError ? reasons[error.reason] ?? 'unsupported' : 'offline');
       }
     },

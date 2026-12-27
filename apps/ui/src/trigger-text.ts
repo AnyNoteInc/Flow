@@ -1,5 +1,7 @@
 import type { WorkflowTrigger } from '@flow/shared'
-import { channelNames } from './comm-data'
+
+// Channels «Поток» no longer has (S8-03): an old process still names one in its trigger.
+const channelNames = { mattermost: 'Mattermost', mail: 'Почта', telegram: 'Telegram' }
 
 export const schedulePresets = new Map([
   ['0 9 * * 1-5', 'По будням в 09:00'],

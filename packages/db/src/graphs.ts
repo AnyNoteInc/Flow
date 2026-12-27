@@ -79,6 +79,7 @@ export function graphHistory(db: Database.Database, mode: ExecutionMode) {
     return db.prepare('SELECT 1 FROM runtime.runs WHERE mode=? AND workflow_id=?').get(mode, id) ? 'runs' : undefined;
   }
   return {
+    mode,
     applied, latest, history, get, next, kept,
     /** Whether anything still speaks of this id: a new process never takes the name of an old one. */
     known: (id: string) => !!applied(id) || !!db.prepare(`SELECT 1 FROM runtime.workflow_changes WHERE workflow_id=@id

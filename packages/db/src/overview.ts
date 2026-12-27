@@ -1,19 +1,11 @@
 import type Database from 'better-sqlite3';
-import { commChannel, type CommAccess, queueControl, type QueueControl, type QueueOverview, type ExecutionMode, type OverviewEntry } from '@flow/shared';
+import { commChannel, queueControl, type QueueControl, type QueueOverview, type ExecutionMode, type OverviewEntry } from '@flow/shared';
 
 type Period = QueueOverview['periods'][number];
 
-// Kernel scheduling sees all work. UI queries pass the owner's currently
-// readable connections and filter before ranking, pagination and counting.
-export type RunAccess = readonly (CommAccess & {owner:string})[];
-export const visibleRun = ` AND EXISTS (SELECT 1 FROM runtime.events origin WHERE origin.id=r.event_id AND
-  (origin.source NOT IN ('${commChannel.options.join("','")}') OR EXISTS (
-    SELECT 1 FROM runtime.comm_incoming incoming JOIN runtime.threads t ON incoming.thread_id=t.id
-    JOIN json_each(?) grant_row ON t.owner=json_extract(grant_row.value,'$.owner')
-    WHERE incoming.id=origin.origin_id AND t.mode=r.mode AND t.source=origin.source
-    AND t.source=json_extract(grant_row.value,'$.channel') AND t.connection=json_extract(grant_row.value,'$.connection')
-    AND json_extract(grant_row.value,'$.enabled')=1 AND incoming.access_revision=json_extract(grant_row.value,'$.revision')
-  )))`;
+/** Runs started by a message of the removed channels may hold a private conversation (S8-03). No screen, list or total shows them. */
+export const visibleRun = ` AND EXISTS (SELECT 1 FROM runtime.events origin WHERE origin.id=r.event_id
+  AND origin.source NOT IN ('${commChannel.options.join("','")}'))`;
 
 export function overviewStore(db: Database.Database, mode: ExecutionMode) {
   function state() {
@@ -55,11 +47,11 @@ export function overviewStore(db: Database.Database, mode: ExecutionMode) {
       .run(run, phase, last?.until ?? now);
   }
 
-  function summary(now = Date.now(), scope?:RunAccess) {
+  function summary(now = Date.now()) {
     const cutoff = now - 86_400_000;
     const filter = ` FROM runtime.runs r WHERE r.mode=? AND r.history_pruned_at IS NULL
-      AND (r.finished_at IS NULL OR r.finished_at>=?)` + (scope ? visibleRun : '');
-    const params = [mode,cutoff,...scope ? [JSON.stringify(scope)] : []];
+      AND (r.finished_at IS NULL OR r.finished_at>=?)` + visibleRun;
+    const params = [mode, cutoff];
     const totals = db.prepare<unknown[], QueueOverview['totals']>(`SELECT
       count(*) FILTER(WHERE status='running') AS running,
       count(*) FILTER(WHERE status='queued') AS queued,

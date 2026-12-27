@@ -4,15 +4,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { graphDigest } from '@flow/config';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { sampleArea } from '@flow/integrations';
-import { messageGrant } from './message-routing';
-import { communicationGraph,connectSteps, dailyMailGraph, isExchangeMail, stepSource, summaryGraph, type GraphRevision, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared';
+import { connectSteps, dailyMailGraph, isExchangeMail, stepSource, summaryGraph, type GraphRevision, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { workflowDeployments } from './deployments';
 import { graphReferences, publicationService, revisionOf, type PublicationService } from './publication';
 import { summaryFixture } from './summary';
+import { oldConversation } from './test-conversation';
 
 const graph = summaryGraph('sample', 'billing-api', 'billing');
 const fixtures = summaryFixture('b'.repeat(64));
@@ -186,7 +186,7 @@ it('keeps a request until the account is known after a start', () => {
   let owner = '';
   // Without the account the profile of the agent, and with it the check, cannot be confirmed.
   const starting = publicationService(catalog, { validate: fixtures.validate,
-    checked: input => owner ? db.graphs.tested(input.id, input.version) : null }, db, vi.fn(), undefined, () => owner || undefined);
+    checked: input => owner ? db.graphs.tested(input.id, input.version) : null }, db, vi.fn(), () => owner || undefined);
   starting.refresh();
   expect(starting.list()).toEqual([]);
   expect(db.publications.get(command.id).status).toBe('pending');
@@ -244,7 +244,7 @@ it('separates rejection, deactivation and archival from editing an unpublished r
 });
 
 
-function setupEngine(grant?:Parameters<typeof workflowDeployments>[5]) {
+function setupEngine() {
   const copies = new Map<string, { id: string; name: string; active: boolean }>();
   const limit = { max: 0, fail: '', hook: () => {} };
   const queue = { attach: vi.fn(), detach: vi.fn(), enqueue: vi.fn() };
@@ -274,7 +274,7 @@ function setupEngine(grant?:Parameters<typeof workflowDeployments>[5]) {
   function create() {
     return workflowDeployments(db, catalog, {
       validate: fixtures.validate, checked: input => db.graphs.tested(input.id, input.version),
-    }, queue, vi.fn(),grant);
+    }, queue, vi.fn());
   }
   return { api, queue, create, limit, copies };
 }
@@ -432,6 +432,23 @@ it('repairs the history if the index survived a cross-WAL interruption', async (
 });
 
 
+it('asks for a new publication after the state was reset, and never starts the process by itself', async () => {
+  service.decide(pending());
+  const { api, create } = setupEngine(), first = create();
+  await first.connect(api);
+  expect(first.state(id)).toBe('ready');
+  await first.close();
+  db.close();
+  for (const name of ['runtime.db', 'runtime.db-wal', 'runtime.db-shm']) rmSync(join(home, 'state', name), { force: true });
+  db = await openStorage(home, { migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations'), mode: 'replay' });
+  catalog = workflowCatalog(home, db.graphs, createRedactor());
+  const deploy = create();
+  await deploy.connect(api);
+  expect(db.graphs.applied(id)?.status).toBe('active');
+  expect(deploy.state(id)).toBe('blocked');
+  expect(() => deploy.enqueue(id, version)).toThrow('Workflow unavailable');
+});
+
 it('retains the first applied timestamp through a crash before schedule sync', async () => {
   const trigger = { kind: 'schedule' as const, cron: '0 9 * * 1-5', timeZone: 'UTC', catchUp: true };
   version = revisionOf(catalog.save({ graph: { ...graph, trigger }, expected: version }));
@@ -470,48 +487,35 @@ it('retires a historical schedule with extra spaces even though it cannot be act
   } finally { await deploy.close(); }
 });
 
-it.each(['owner','source','independent','restart'])('rechecks the message grant before finishing activation (%s)',async reason=>{
-  let owner='a'.repeat(64);
-  const account={owner:()=>owner,sessionId:()=>'active'};
-  const store=db.comms(owner);
-  const {trigger,post}=sampleArea('mail');
-  store.configure({...store.access(post.target),enabled:true,allowReply:true});
-  const grant:NonNullable<Parameters<typeof workflowDeployments>[5]>=value=>messageGrant(db,account,value);
-  service=publicationService(catalog,{validate:fixtures.validate,checked:q=>db.graphs.tested(q.id,q.version)},db,vi.fn(),grant);
-  const plan=communicationGraph(id,'billing-api',trigger,undefined,90);
-  version=revisionOf(catalog.save({graph:plan,expected:version}));
-  report={...report,version,steps:plan.nodes.map(n=>n.id)};
+// S8-03: an old process of the removed channels must neither start nor stop the others from starting.
+it('leaves a published conversation process blocked and still starts the ordinary one', async () => {
+  const old = oldConversation();
+  const revision = { revision: 1, digest: graphDigest(old) };
+  db.graphs.remember({ ...revision, graph: old }, { by: 'user', tool: 'edit' }, () => catalog.files.write(old, false, null));
+  // The decision of that time: published, applied, and started by a new letter.
+  const graphReport = { ...report, id: old.id, version: revision, channel: 'mail', steps: old.nodes.map(node => node.id) };
+  const actor = { by: 'user' as const, tool: 'edit' };
+  const past = db.publications.create({ kind: 'publication', action: 'publish', workflowId: old.id, name: old.name, project: old.project,
+    trigger: old.trigger, version: revision, previous: null, draft: revision, rights: db.publications.rights(old.id), commGrant: 'c'.repeat(64),
+    author: actor, requester: actor, report: graphReport, changes: [], channels: ['mail'], repositories: [], addresses: [], connections: ['work-mail'], codeNodes: [], agents: [] });
+  db.publications.decide({ id: past.id, version: past.version, digest: past.digest, decision: 'approve' }, past.content);
+  db.publications.checkpoint(past.id, 'applied', 'engine-old');
+  db.graphs.apply(old.id, revision, 'active');
   service.decide(pending());
-  const {api,queue,create,limit,copies}=setupEngine(grant);
-  limit.hook=()=>{
-    if (reason==='owner') {
-      owner='b'.repeat(64);
-      const second=db.comms(owner);
-      second.configure({...second.access(post.target),enabled:true,allowReply:true});
-      expect(second.access(post.target)).toEqual(store.access(post.target));
-    }
-    if (reason==='source') store.configure({...store.access(post.target),enabled:false,allowReply:false});
-    if (reason==='independent') store.configure({...store.access(sampleArea('telegram').post.target),enabled:true,allowReply:true});
-  };
-  const deploy=create();
+  const { api, queue, create, copies } = setupEngine();
+  const deploy = create();
   try {
     await deploy.connect(api);
-    if (reason==='source' || reason==='owner') {
-      expect(deploy.state(id)).toBe('blocked');
-      expect(db.publications.latest(id)?.stage).toBe('blocked');
-      expect(queue.attach).not.toHaveBeenCalled();
-      expect([...copies.values()].every(v=>!v.active)).toBe(true);
-    } else {
-      expect(deploy.state(id)).toBe('ready');
-      expect(db.publications.latest(id)?.stage).toBe('applied');
-      if (reason==='restart') {
-        owner='';
-        deploy.disconnect();
-        await deploy.connect(api);
-        expect(deploy.state(id)).toBe('ready');
-      }
-    }
-  } finally {await deploy.close();}
+    expect([deploy.state(old.id), deploy.state(id)]).toEqual(['blocked', 'ready']);
+    expect([...copies.values()].filter(copy => copy.active)).toHaveLength(1);
+    expect(queue.attach).toHaveBeenCalledOnce();
+    expect(() => deploy.enqueue(old.id, revision)).toThrow('Workflow unavailable');
+    expect(() => service.request({ id: old.id, version: revision, action: 'publish' })).toThrow();
+    const card = db.publications.get(service.request({ id: old.id, version: revision, action: 'archive' }).id);
+    expect(service.decide({ id: card.id, version: card.version, digest: card.digest, decision: 'approve' }).status).toBe('approved');
+    await deploy.apply(old.id);
+    expect(db.graphs.applied(old.id)?.status).toBe('archived');
+  } finally { await deploy.close(); }
 });
 
 it('sends an approved team workflow to the team core only after the inbox decision, never to the local sidecar', async () => {
@@ -541,7 +545,7 @@ it('sends an approved team workflow to the team core only after the inbox decisi
     const { api, queue, copies } = setupEngine();
     const tests = { validate: fixtures.validate, checked: (input: { id: string; version: GraphRevision }) => db.graphs.tested(input.id, input.version) };
 
-    const offline = workflowDeployments(db, catalog, tests, queue, vi.fn(), undefined, () => undefined);
+    const offline = workflowDeployments(db, catalog, tests, queue, vi.fn(), () => undefined);
     await offline.connect(api);
     service.decide(pending());
     await offline.apply(id);
@@ -549,7 +553,7 @@ it('sends an approved team workflow to the team core only after the inbox decisi
     expect(store.publication(id)).toBeUndefined();
     await offline.close();
 
-    const deploy = workflowDeployments(db, catalog, tests, queue, vi.fn(), undefined, () => ({ publish, current }));
+    const deploy = workflowDeployments(db, catalog, tests, queue, vi.fn(), () => ({ publish, current }));
     await deploy.connect(api);
     expect(publish).toHaveBeenCalledOnce();
     expect(publish.mock.calls[0]![0]).toMatchObject({ action: 'publish', previous: null, version: { revision: version.revision, digest: version.digest } });
@@ -570,7 +574,7 @@ it('sends an approved team workflow to the team core only after the inbox decisi
       service.decide(pending());
     };
     approve({ ...graph, name: 'Сводка соло' });
-    const stranded = workflowDeployments(db, catalog, tests, queue, vi.fn(), undefined, () => undefined);
+    const stranded = workflowDeployments(db, catalog, tests, queue, vi.fn(), () => undefined);
     await stranded.connect(api);
     expect(stranded.state(id)).toBe('offline');
     expect([...copies.values()].some(copy => copy.active)).toBe(false);
@@ -618,19 +622,14 @@ it('sends an approved team workflow to the team core only after the inbox decisi
 it('names the same roles and connections as the publication card did before S7-12', () => {
   // The expression describe() used inline before graphReferences took its place.
   function before(graph: WorkflowDocument) {
-    const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
-    const delivery = graph.nodes.find(n => n.type === 'communicate')?.parameters;
-    return [...isExchangeMail(graph) ? ['okno'] : [], ...message ? [message.connection] : [], ...delivery?.target === 'notice' ? [delivery.connection] : [],
+    return [...isExchangeMail(graph) ? ['okno'] : [],
       ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] : stepSource(node) ?? [])];
   }
-  const { trigger } = sampleArea('mattermost');
   const waiting = structuredClone(graph);
   waiting.nodes.splice(2, 0, { id: 'response', name: 'Проверка', type: 'wait', position: [450, 0],
     parameters: { source: 'gitlab', target: 'mr-17', timeoutMinutes: 5 } });
   waiting.connections = connectSteps(waiting.nodes);
-  const graphs = [graph, waiting, communicationGraph('origin', 'billing-api', trigger, { target: 'origin' }, 60),
-    communicationGraph('notice', 'billing-api', trigger, { target: 'notice', connection: 'mm-notices', room: 'pay-dev' }),
-    dailyMailGraph('apple'), dailyMailGraph('okno')];
+  const graphs = [graph, waiting, dailyMailGraph('apple'), dailyMailGraph('okno')];
   for (const item of graphs) {
     expect(graphReferences(item).connections).toEqual(before(item));
     expect(graphReferences(item).roles).toEqual(item.nodes.flatMap(node => node.type === 'agent' ? [node.parameters.role] : []));

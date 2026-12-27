@@ -64,7 +64,7 @@ x-n8n: &n8n
     N8N_LOG_OUTPUT: console
     EXECUTIONS_DATA_PRUNE: "true"
     EXECUTIONS_DATA_MAX_AGE: "168"
-    NODES_INCLUDE: '["n8n-nodes-base.webhook","n8n-nodes-base.respondToWebhook","n8n-nodes-base.noOp","n8n-nodes-base.if","n8n-nodes-base.wait","n8n-nodes-base.set","CUSTOM.flowAgent","CUSTOM.flowApproval","CUSTOM.flowWorktree","CUSTOM.flowWait","CUSTOM.flowMessage","CUSTOM.flowStep"]'
+    NODES_INCLUDE: '["n8n-nodes-base.webhook","n8n-nodes-base.respondToWebhook","n8n-nodes-base.noOp","n8n-nodes-base.if","n8n-nodes-base.wait","n8n-nodes-base.set","CUSTOM.flowAgent","CUSTOM.flowApproval","CUSTOM.flowWorktree","CUSTOM.flowWait","CUSTOM.flowStep"]'
   tmpfs: ["/home/node/.n8n:uid=1000,gid=1000,mode=0700"]
 
 services:

@@ -5,6 +5,8 @@ import { sourceKind } from './workflows.ts';
 export const pollMinutes = z.int().min(1).max(5);
 export const workspaceLocation = z.enum(['workspace', 'workspace-alt']);
 export const runRetentionDays = z.int().min(1).max(3650);
+/** The longest term: nothing is removed. Outside the training profile this is the default, until the person chooses a term (S8-13). */
+export const runsForever = 3650;
 export const watchLimits = z.strictObject({
   days: z.int().min(1).max(365), maximum: z.int().min(1).max(500), semantic: z.boolean(),
   minutes: pollMinutes, location: z.enum(['inbox', 'both']),

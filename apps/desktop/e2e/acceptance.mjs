@@ -55,7 +55,7 @@ async function prepareAccount(page, migrated) {
   for (const group of await groups.all()) {
     await group.click();
     assert.equal(await group.getAttribute('aria-current'), 'true');
-    assert.ok((await page.locator('.preferences-form header small').textContent()).trim());
+    assert.equal(await page.locator('.preferences-form header h2').textContent(), (await group.textContent()).trim());
     assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), await group.innerText());
   }
   await press('Codex и модели');
@@ -178,7 +178,7 @@ for (const migrated of [false, true]) test('local acceptance on ' + (migrated ? 
     await page.getByText(/Новый способ запуска · По будням в 09:00 · 0 9 \* \* 1-5 · Europe\/Moscow/).waitFor();
     assert.deepEqual(await plans(), []);
     await button('Принять правку').click();
-    await page.getByText('Предложение принято.').waitFor();
+    await page.getByText('Принято.', { exact: true }).waitFor();
     await link('К процессу').click();
     await page.getByText(/Расписание · По будням в 09:00 · 0 9 \* \* 1-5 · Europe\/Moscow/).waitFor();
     await page.getByRole('heading', { name: 'Утренняя сводка', level: 1 }).waitFor();

@@ -13,7 +13,7 @@ import { createComputerRuntime, prepareCodex, prepareCodexRuns, memoryOwnership,
 import type { OpenReplay } from '@flow/screen';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import { hostMessage, hostRequest, plainText, sampleQuestion, smokePrompt, type HostMessage,
-  type AuthStatus, type ChatMessage, type ChatState, type ChatStep, type WorkflowTask, type GraphAgentTask, type InterfaceCheckTask, type McpEndpoint, type DesktopBundle, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
+  type AuthStatus, type ChatMessage, type ChatState, type ChatStep, type WorkflowTask, type GraphAgentTask, type McpEndpoint, type DesktopBundle, type SettingsValues, type FlowEvents, type EventChannel } from '@flow/shared';
 import { codexBinary, rehearsalCodex } from './codex-binary';
 import { computerStatus } from './computer';
 import type { ComputerAccess, Decision } from './computer-access';
@@ -121,6 +121,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   // S8-07: what became of the cards since the agent's last answer, by session. Nothing of it outlives the application:
   // neither do the cards. `told`: the chat shows it already.
   const notes = new Map<string, (Decision & { told?: boolean })[]>();
+  let notesOwner: string | undefined;
   /** Which turn of the chat runs: a late answer of a stopped one ends nothing. */
   let turnSerial = 0;
   // The host request of the current chat turn: only its thread belongs to the open session.
@@ -156,6 +157,13 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   let worker: Electron.UtilityProcess | undefined;
   let closing = false;
   let restarts = 0;
+  // S8-06: the gateway stopped. The host reads its address and key once, so it starts after the gateway is back. `renewal` is
+  // an address that came later: it waits until nothing runs in the host.
+  let gatewayDown = false;
+  let renewal: McpEndpoint | undefined;
+  let leavingHost: Electron.UtilityProcess | undefined;
+  /** The session that was open when the connection to Codex broke: the person comes back to it, not to an empty chat. */
+  let interrupted: { owner: string; session: string } | undefined;
   let scheduled: NodeJS.Timeout | undefined;
 
   function updateAccount(value: AuthStatus, reset = false, owner?: string, plan = false) {
@@ -163,6 +171,8 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     // SQLite has closed. Never rebuild the profile or reset chat on exit.
     if (closing) return;
     const changed = currentOwner !== owner || managed !== plan;
+    // Decisions wait out a broken connection, never a sign-out or another account.
+    if (value.online && owner !== notesOwner) { notes.clear(); notesOwner = owner; }
     if (!value.available) hostSession = undefined;
     currentOwner = owner;
     managed = plan;
@@ -180,7 +190,6 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       tools?.clear();
       tools?.resetChats();
       programs?.reset();
-      notes.clear();
       accepted.clear();
       chat.generation = ++generation;
       playback?.disconnected();
@@ -198,6 +207,11 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     const signed = account.available !== value.available || account.method !== value.method || account.online !== value.online;
     account = value;
     if (ready) routes.sweep();
+    if (ready && interrupted) {
+      const { owner: before, session: id } = interrupted;
+      interrupted = undefined;
+      if (before === currentOwner) void Promise.resolve(handlers['chat.open']!({ threadId: 'main', generation: chat.generation, id })).catch(() => { /* It is in the list. */ });
+    }
     if (changed || reset) watchSession?.();
     publish('auth.changed', account);
     if (signed && !smoke) void computer.accountChanged();
@@ -211,6 +225,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   function disconnect() {
     // The account goes with the connection, and the chat with the account: saved while there is still an owner.
     if (chat.busy && keepWritten()) try { routes.record(); } catch { /* The question is saved already. */ }
+    if (currentOwner && chat.session && chat.messages.length) interrupted = { owner: currentOwner, session: chat.session };
     playback?.disconnected();
     for (const settle of [...pending.values()]) settle({ type: 'fault', code: 'offline' });
     updateAccount(offline);
@@ -324,7 +339,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     else if (message.type === 'fault') disconnect();
   }
   function spawnHost() {
-    if (closing || worker || (mode !== 'replay' && !existsSync(binary))) return;
+    if (closing || worker || gatewayDown || (mode !== 'replay' && !existsSync(binary))) return;
     const env: NodeJS.ProcessEnv = {
       HOME: paths.profile, USERPROFILE: paths.profile, CODEX_HOME: paths.home, FLOW_USER_HOME: homedir(),
       FLOW_CODEX_MODE: mode, FLOW_CODEX_VERSION: CODEX_VERSION, FLOW_CODEX_BINARY: binary, FLOW_CHAT_CWD: paths.cwd,
@@ -346,6 +361,11 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       terminals.lost();
       disconnect();
       if (closing) return;
+      if (leavingHost === child) {
+        leavingHost = undefined;
+        if (!gatewayDown) void status();
+        return;
+      }
       logs.log('error', 'host.exit', 'Процесс Codex остановлен', { source: 'codex-host' });
       if (++restarts <= 3) scheduled = setTimeout(() => { void status(); }, 500 * 2 ** (restarts - 1));
     });
@@ -361,7 +381,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     const id = randomUUID();
     begun?.(id);
     const canBind = !!scope && !smoke && !!tools && !!endpoint && !!hostSession &&
-      (command.method === 'send' || command.method === 'graphAgent' || command.method === 'interfaceCheck');
+      (command.method === 'send' || command.method === 'graphAgent');
     const raw = hostRequest.parse({ ...command, id, ...(canBind ? { tools: true, session: hostSession } : {}) });
     const turn: ToolTurn = { links: [] };
     if (canBind) contexts.set(id, { scope, session: hostSession!, turn });
@@ -373,6 +393,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
         pending.delete(id);
         resumes.delete(id);
         clearTimeout(timer);
+        if (renewal && !pending.size) setImmediate(renew);
         // One link per thing, the latest twelve: a live turn may call many tools.
         const links = mode === 'live' ? turn.links.filter((link, i) => !turn.links.slice(0, i).some(prior => JSON.stringify(prior) === JSON.stringify(link))).slice(-12) : [];
         resolve(links.length && (reply.type === 'answer' || reply.type === 'fault') ? { ...reply, links } : reply);
@@ -505,7 +526,6 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     const started = generation, session = hostSession!, conversation = chat.session;
     const mine = ++turnSerial;
     const settle = (reply: HostMessage) => { if (generation === started && turnSerial === mine) finish(reply); };
-    const facts = live && personal ? conversations?.facts?.() : undefined;
     const scope: Scope | undefined = personal ? { role: 'chat', area: 'personal', conversation } :
       chat.route?.kind === 'design' ? { role: 'chat' } : chat.route?.kind === 'watch' ? { role: 'chat', area: 'watch' } : undefined;
     const ask = (work: { code?: BranchChat['code']; computer?: DesktopBundle }) => {
@@ -514,7 +534,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
         used: () => { if (chatTurn) outside(chatTurn); },
       });
       return invoke({ method: 'send', session, threadId: chat.threadId, text: input, memory: policy, ...past(),
-        ...(personal && { purpose: 'personal' as const, ...(facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) }),
+        ...(personal && { purpose: 'personal' as const }),
         ...(work.code && { code: work.code }), ...(work.computer && desk && { computer: work.computer }), ...(chat.model && { choice: chat.model }) },
       live && personal ? chatTime : turnTime, undefined, scope, undefined, request => { chatTurn = request; });
     };
@@ -623,13 +643,9 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     memory.resetChat();
   }
 
-  // A live helper of a process gets the time of a run, and the names of the company's connections as data.
+  // A live helper of a process gets the time of a run.
   const turnTime = mode === 'live' ? 300_000 : 205_000;
-  function assistant() {
-    if (mode !== 'live') return {};
-    const facts = conversations?.facts?.();
-    return { purpose: 'assistant', ...(facts && !redactor.containsSecret(facts) && { facts: facts.slice(0, 16_000) }) } as const;
-  }
+  const assistant = mode === 'live' ? { purpose: 'assistant' as const } : {};
   async function models() {
     if (smoke) return [];
     const reply = await invoke({ method: 'models' }, 15_000);
@@ -827,19 +843,38 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   function gatewayLost() {
     if (closing) return;
     tools?.clear();
-    endpoint = undefined;
+    endpoint = renewal = undefined;
+    gatewayDown = true;
+    // The processes of Codex know the old address. Whatever answers there now is not Flow.
+    leavingHost = worker;
     worker?.kill();
     rebuild();
   }
+  /** The gateway works again, or, without an address, will not soon: then Codex works without the tools for now. */
+  function gatewayBack(next?: McpEndpoint) {
+    if (closing) return;
+    gatewayDown = false;
+    renewal = next;
+    if (!next || !worker) { renew(); void status(); }
+    else if (!pending.size) renew();
+  }
+  function renew() {
+    if (closing || !renewal || worker && pending.size) return;
+    endpoint = renewal;
+    renewal = undefined;
+    tools?.resetChats();
+    rebuild();
+    leavingHost = worker;
+    worker?.kill();
+  }
   async function workflow(task: WorkflowTask, signal: AbortSignal) {
-    // Outside the test profile (S6-17.3d2) only a task the core scoped to one repository and one error.
-    if (mode === 'smoke' || closing || redactor.containsSecret(JSON.stringify(task)) ||
-        mode === 'live' && (task.scope?.code !== true || !task.issue || !task.model)) throw new Error('Workflow disabled');
+    // «Разбор ошибок» works on its recordings only (S8-04).
+    if (mode !== 'replay' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Workflow disabled');
     signal.throwIfAborted();
     const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000); };
     signal.addEventListener('abort', abort, { once: true });
     try {
-      const reply = await invoke({ method: 'workflow', task }, mode === 'live' ? 960_000 : 30_000);
+      const reply = await invoke({ method: 'workflow', task }, 30_000);
       signal.throwIfAborted();
       if (reply.type !== 'workflow' || redactor.containsSecret(JSON.stringify(reply.answer)) ||
           (task.binding && reply.answer.model !== (task.binding.model === 'default' ? 'replay-' + task.role : task.binding.model))) {
@@ -858,7 +893,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     try {
       const result = await invoke({
         method: 'send', session, threadId, text, focus: { id, version },
-        memory: { enabled: false, disableOnExternalContext: true, minimumRemaining: 0 }, ...assistant(),
+        memory: { enabled: false, disableOnExternalContext: true, minimumRemaining: 0 }, ...assistant,
       }, turnTime, undefined, { role: 'assistant', workflowId: id });
       if (generation !== expected || session !== hostSession) throw new Error('Account changed');
       if (result.type === 'fault' && result.links?.length) return {
@@ -892,50 +927,6 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
         throw new Error('Watch check failed');
       }
       return reply.verdict;
-    } finally { signal.removeEventListener('abort', abort); }
-  }
-  // A separate read-only question in a verified training worktree. It never
-  // borrows a personal chat, its history, or an inbound message as a prompt.
-  async function communicationQuestion(revision: number, current: () => boolean, signal: AbortSignal) {
-    const user = owner(), session = hostSession, projects = conversations?.projects;
-    if (mode !== 'replay' || !user || !session || !projects || closing) throw new Error('Unavailable');
-    const active = () => !closing && !signal.aborted && user === owner() && session === hostSession && current();
-    const project = 'catalog-api';
-    const result = await projects.run(project,revision,active,async lease => {
-      const threadId = randomUUID();
-      const abort = () => { void invoke({ method:'cancel', threadId },4000).catch(() => {}); };
-      signal.addEventListener('abort',abort,{ once:true });
-      try {
-        lease.verify();
-        if (!active()) throw new Error('Profile changed');
-        const reply = await invoke({ method:'question', session,threadId,slot:lease.slot,text:sampleQuestion });
-        if (!active() || reply.type !== 'question' || redactor.containsSecret(JSON.stringify(reply.answer)))
-          throw new Error('Question failed');
-        const citation = reply.answer.references[0]!;
-        if (citation.file !== 'src/RefundService.ts' || citation.line !== 4) throw new Error('Unrelated reference');
-        trainingExcerpt(project,citation);
-        return { project,revision,commit:lease.slot.commit,citation,explanation:reply.answer.text,workspace:lease.slot.workspace };
-      } finally { signal.removeEventListener('abort',abort); }
-    });
-    const { workspace,...proof } = result;
-    if (!active() || !projects.allowed({ id:project,revision,workspace },proof.commit)) throw new Error('Stale reference');
-    return proof;
-  }
-  /**
-   * S6-17.3d3, S7-13: the live interface check after the person approved starting the application. Its thread gets
-   * the browser tools of its run's check tab through the gateway, and nothing else: no computer use.
-   */
-  async function interfaceCheck(task: InterfaceCheckTask, signal: AbortSignal, job: { workflowId: string }) {
-    if (mode !== 'live' || closing || redactor.containsSecret(JSON.stringify(task))) throw new Error('Interface check disabled');
-    signal.throwIfAborted();
-    const abort = () => { void invoke({ method: 'cancel', threadId: task.threadId }, 4000).catch(() => {}); };
-    signal.addEventListener('abort', abort, { once: true });
-    try {
-      const reply = await invoke({ method: 'interfaceCheck', task }, 300_000, undefined,
-        { workflowId: job.workflowId, runId: task.runId, role: 'reviewer', area: 'browser' });
-      signal.throwIfAborted();
-      if (reply.type !== 'interfaceCheck' || redactor.containsSecret(reply.answer.report)) { abort(); throw new Error('Interface check failed'); }
-      return reply.answer;
     } finally { signal.removeEventListener('abort', abort); }
   }
   /** S6-18. No chat, gateway or arbitrary text can be used to request the private mail turn. */
@@ -1030,5 +1021,5 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   };
   // Text removed before the last exit goes now, without waiting for a sign-in.
   routes.sweep();
-  return { handlers, owner, decided, leaveBranch: terminals.leave, communicationQuestion, accessChanged, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, computerView, wrote, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, decided, leaveBranch: terminals.leave, accessChanged, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, computerMail, computerView, wrote, close, rebuild, saveMemory: memory.save, gatewayLost, gatewayBack, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

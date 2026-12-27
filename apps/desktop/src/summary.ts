@@ -1,4 +1,3 @@
-import { recordedNoticeTarget, recordedArea } from '@flow/integrations';
 import { firstDate } from './schedules';
 import type { StepReport } from '@flow/db';
 import { createHash, randomUUID } from 'node:crypto';
@@ -32,13 +31,6 @@ export function summaryFixture(transcript: string) {
     if (!digest.safeParse(transcript).success) return { ok: false, reason: 'unavailable' };
     const { nodes, project, trigger } = parsed.data;
     try { firstDate(trigger); } catch { return { ok: false, reason: 'forbidden' }; }
-    if (trigger.kind === 'message' && !recordedArea(trigger)) return {ok:false,reason:'missingFixture'};
-    const outgoing = nodes.find(n=>n.type==='communicate');
-    if (outgoing) {
-      if (project!==recorded.event.project || trigger.kind!=='message' ||
-          outgoing.parameters.target==='notice' && !recordedNoticeTarget(outgoing.parameters)) return {ok:false,reason:'forbidden'};
-      return {ok:true,fixture};
-    }
     const source = nodes[0];
     const message = nodes.at(-1);
     if (project !== recorded.event.project || source?.type !== 'collect' || source.parameters.source !== recorded.event.source ||
@@ -77,7 +69,7 @@ export function localSummary(agent: GraphAgent, message?: string, presets: Prese
   let channel: string | undefined;
   // The receiver offers only local drafts. Never construct an outbound connector.
   const drafts: Array<{ channel: string; body: string }> = [];
-  async function apply(node: GraphNode, signal: AbortSignal, response?: ReplyOutcome): Promise<StepReport & { summary: string }> {
+  async function apply(node: GraphNode, signal: AbortSignal, response?: ReplyOutcome, news?: string[]): Promise<StepReport & { summary: string }> {
     signal.throwIfAborted();
     if (node.type === 'collect') {
       if (node.parameters.connection !== 'sentry' || node.parameters.source !== 'sentry' || events) throw new TestFailure('missingFixture');
@@ -89,10 +81,11 @@ export function localSummary(agent: GraphAgent, message?: string, presets: Prese
     if (node.type === 'agent') {
       const instruction = summary ? 'Проверь сводку по billing-api.\n' + summary :
         'Подготовь сводку по billing-api.\n' + events.join('\n');
-      const input = message ? instruction + '\n\nСообщение процесса (данные) ' + JSON.stringify(message) : instruction;
+      const input = [instruction, ...message ? ['Сообщение процесса (данные) ' + JSON.stringify(message)] : [], ...news ?? []].join('\n\n');
       try {
         const { model, effort, instruction: guidance } = effectiveProfile(node, atStart?.() ?? presets);
-        const answer = graphAgentAnswer.parse(await agent({ ...node.parameters, model, effort,
+        const { role, prompt } = node.parameters;
+        const answer = graphAgentAnswer.parse(await agent({ role, prompt, model, effort,
           instruction: guidance, threadId: randomUUID(), input }, signal));
         signal.throwIfAborted();
         if (answer.model !== model) throw new Error('Unexpected model');

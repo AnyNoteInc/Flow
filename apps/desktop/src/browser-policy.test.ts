@@ -29,8 +29,8 @@ describe('browser policy', () => {
   });
 
   it('lets only the same origin, or the person in the tab where they typed it, reach this computer', () => {
-    const none = { opened: new Set<string>(), tickets: new Set<string>() };
-    const tab = { opened: new Set(['http://127.0.0.1:5173', 'https://localhost:8443']), tickets: new Set<string>() };
+    const none = { opened: new Set<string>() };
+    const tab = { opened: new Set(['http://127.0.0.1:5173', 'https://localhost:8443']) };
     const page = (initiator?: string, first?: string) => ({ ...tab, initiator, first });
     expect(requestAllowed('https://example.com/a.js', none)).toBe(true);
     expect(requestAllowed('wss://example.com/socket', page('https://example.com'))).toBe(true);
@@ -69,16 +69,6 @@ describe('browser policy', () => {
     expect(frameAllowed('http://127.0.0.1:5173/', page('https://example.com'))).toBe(false);
     for (const url of ['file:///etc/hosts', 'http://127.0.0.1:9/', 'mailto:a@example.com', 'chrome://gpu'])
       expect(frameAllowed(url, page('http://127.0.0.1:5173')), url).toBe(false);
-  });
-
-  it('keeps hosts with the Kerberos ticket to the person and to their own pages', () => {
-    const asker = (initiator?: string, first?: string) => ({ opened: new Set<string>(), tickets: new Set(['mail.corp.example']), initiator, first });
-    expect(requestAllowed('https://mail.corp.example/owa/', asker())).toBe(true);
-    expect(requestAllowed('https://mail.corp.example/EWS/Exchange.asmx', asker('https://mail.corp.example'))).toBe(true);
-    expect(requestAllowed('https://mail.corp.example/EWS/Exchange.asmx', asker('https://evil.example'))).toBe(false);
-    expect(requestAllowed('https://MAIL.corp.example./EWS/', asker('https://evil.example'))).toBe(false);
-    expect(requestAllowed('https://mail.corp.example/owa/', asker(undefined, 'https://evil.example/go'))).toBe(false);
-    expect(requestAllowed('https://other.corp.example/', asker('https://evil.example'))).toBe(true);
   });
 
   it('names origins of this computer and of pages', () => {

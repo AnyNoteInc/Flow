@@ -2,6 +2,7 @@ import { credentialLiteral } from './sensitive.ts';
 import { z } from 'zod';
 import { browserTool } from './browser.ts';
 import { confirmTool } from './computer.ts';
+import { externalServerName } from './server-name.ts';
 import { editableWorkflowId, workflowTestTarget } from './workflows.ts';
 
 export const internalTool = z.enum([
@@ -11,7 +12,6 @@ export const internalTool = z.enum([
   'execution_list', 'execution_get', 'execution_logs', 'workflow_run', 'execution_stop', 'execution_retry',
   'memory_search', 'memory_get', 'memory_list', 'memory_propose', 'memory_save',
   'workflow_triggers', 'watch_create', 'watch_list', 'watch_get', 'watch_check', 'watch_update', 'watch_cancel',
-  'metrics_dashboards', 'metrics_query', 'logs_search', 'traces_search', 'trace_get',
   ...browserTool.options, ...confirmTool.options,
 ]);
 export type InternalTool = z.infer<typeof internalTool>;
@@ -45,8 +45,7 @@ export const toolDescription = z.strictObject({
   inputSchema: z.object({ type: z.literal('object') }).catchall(z.unknown()),
 });
 export type ToolDescription = z.infer<typeof toolDescription>;
-export const externalServerName = z.string().regex(/^[a-z][a-z0-9-]{0,23}$/)
-  .refine(value => !credentialLiteral(value) && !['flow', 'flow-workflows', 'flow-watch', 'flow-memory', 'constructor', 'prototype'].includes(value));
+export { externalServerName };
 export const remoteToolName = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/)
   .refine(value => !credentialLiteral(value) && !internalTool.safeParse(value).success && !['constructor', 'prototype'].includes(value));
 export const externalToolName = z.string().regex(/^ext_[a-z][a-z0-9-]{0,23}__[a-z][a-z0-9_]{0,39}$/).refine(value => {
@@ -56,15 +55,15 @@ export const externalToolName = z.string().regex(/^ext_[a-z][a-z0-9-]{0,23}__[a-
 export function toolAlias(server: string, name: string) {
   return externalToolName.parse('ext_' + externalServerName.parse(server) + '__' + remoteToolName.parse(name));
 }
-export const externalDescription = toolDescription.extend({ name: externalToolName });
+export const externalDescription = toolDescription.extend({ name: externalToolName, description: z.string().min(1).max(1024) });
 export type ExternalDescription = z.infer<typeof externalDescription>;
-// At most 64 reviewed sources with two supported operations each.
-export const externalLimit = 128;
+/** Tools of MCP servers one conversation gets at most; the catalog of a turn goes to the model as a whole. */
+export const externalLimit = 256;
 /** A picture a tool shows the agent, such as a page of the built-in browser. */
 export const toolImage = z.strictObject({ mimeType: z.literal('image/jpeg'), data: z.string().min(4).max(400_000).regex(/^[A-Za-z0-9+/]+={0,2}$/) });
 export type ToolImage = z.infer<typeof toolImage>;
 // Only these categories may cross the gateway. Never forward upstream diagnostics.
-export const externalReadFailure = z.enum(['authorization', 'credentialStore', 'quota', 'notIndexed']);
+export const externalReadFailure = z.enum(['authorization', 'credentialStore', 'offline', 'timeout', 'tooLarge', 'withheld']);
 export type ExternalReadFailure = z.infer<typeof externalReadFailure>;
 export const gatewayAnswer = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('list'), ticket: z.uuid(), tools: z.array(z.union([toolDescription, externalDescription])).max(externalLimit + internalTool.options.length) }),
@@ -78,5 +77,7 @@ export const gatewayMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('ready'), endpoint: mcpEndpoint }),
   z.strictObject({ type: z.literal('request'), correlation: z.uuid(), frame: gatewayFrame }),
   z.strictObject({ type: z.literal('denied') }),
+  /** S8-06: a program of the person began or ended. The core ends it when the gateway no longer can. */
+  z.strictObject({ type: z.literal('program'), pid: z.int().min(2), running: z.boolean() }),
   z.strictObject({ type: z.literal('error') }),
 ]);

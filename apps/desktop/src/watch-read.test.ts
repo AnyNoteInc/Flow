@@ -6,14 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { ReadRefused } from '@flow/integrations';
 import { createRedactor } from '@flow/logging';
-import { ExternalReadError, type ExternalOperation } from '@flow/mcp';
+import { ExternalReadError, ToolRefusal, type ExternalOperation } from '@flow/mcp';
 import { createScreenLock } from '@flow/screen';
 import type { ObservationSubject, ToolPolicy } from '@flow/shared';
 import { seenText } from './browser-reader';
 import { localFolderHandlers } from './local-folders';
 import { namesHost } from './observation-tools';
 import { programAt, localPaths, localRepositories, refusedPlace, repositoryPerimeter } from './watch-local';
-import { appReader, maskLines, observationReader, toolReader } from './watch-read';
+import { appReader, maskLines, observationReader, toolReader, type ScheduledOperation } from './watch-read';
 
 const signal = new AbortController().signal, owner = 'a'.repeat(64);
 const reason = (work: Promise<unknown>) => work.then(() => 'read', error => error instanceof ReadRefused ? error.reason : error);
@@ -114,29 +114,40 @@ describe('a tool of a connected server', () => {
   const subject = { kind: 'tool' as const, server: 'jira', tool: 'get_issue', arguments: { key: 'PAY-1' } };
   function tools(run: ExternalOperation['run'], policy: () => ToolPolicy = () => 'allow') {
     const audit = vi.fn();
-    const operation = (name: string, rule: () => ToolPolicy): ExternalOperation => ({ description: { name, description: 'x', inputSchema: { type: 'object' } }, parse: args => args, policy: rule, run });
-    return { audit, ...toolReader(() => [operation('ext_jira__list_tools', () => 'allow'), operation('ext_jira__get_issue', policy), operation('ext_jira__search', () => 'ask')], audit) };
+    const operation = (name: string, rule: () => ToolPolicy): ScheduledOperation => ({ label: 'Задачи · get_issue', description: { name, description: 'x', inputSchema: { type: 'object' } }, parse: args => args, policy: rule, run });
+    const state = { ready: true };
+    return { audit, state, ...toolReader({ operations: () => state.ready ? [operation('ext_jira__get_issue', policy)] : [], ready: () => state.ready,
+      known: (_, name) => ['ext_jira__get_issue', 'ext_jira__search'].includes(name) }, audit) };
   }
   it('is called with the saved data and written down like every other call', async () => {
     const run = vi.fn(async () => ({ untrustedText: 'Готово', truncated: false }));
     const { read, readable, audit } = tools(run);
-    expect(readable(owner)).toEqual([{ name: 'ext_jira__get_issue', server: 'jira', tool: 'get_issue', about: expect.any(String), inputs: expect.objectContaining({ type: 'object' }) }]);
-    expect(await read(owner, subject, signal)).toEqual({ title: 'jira · get_issue', text: 'Готово', facts: {} });
+    expect(readable(owner)).toEqual([{ name: 'ext_jira__get_issue', server: 'jira', tool: 'get_issue', label: 'Задачи · get_issue', about: expect.any(String), inputs: expect.objectContaining({ type: 'object' }) }]);
+    expect(await read(owner, subject, signal)).toEqual({ title: 'Задачи · get_issue', text: 'Готово', facts: {} });
     expect(run).toHaveBeenCalledExactlyOnceWith({ key: 'PAY-1' }, expect.objectContaining({ decision: 'allow', subject: expect.objectContaining({ account: owner, role: 'chat', area: 'mcp' }) }));
     expect(audit.mock.calls.map(([entry]) => entry.status)).toEqual(['allowed', 'completed']);
   });
   it('is not called without the right it had, and its answer is dropped when the right went meanwhile', async () => {
     const run = vi.fn(async () => ({ untrustedText: 'x' }));
     expect(await reason(tools(run, () => 'ask').read(owner, subject, signal))).toBe('access');
+    // A tool the server has but the person did not allow is not «not found», and a gateway that starts again loses nothing.
+    expect(await reason(tools(run).read(owner, { ...subject, tool: 'search' }, signal))).toBe('access');
     expect(await reason(tools(run).read(owner, { ...subject, tool: 'create_issue' }, signal))).toBe('gone');
+    const starting = tools(run);
+    starting.state.ready = false;
+    expect(await reason(starting.read(owner, subject, signal))).toBe('offline');
     expect(run).not.toHaveBeenCalled();
     let policy: ToolPolicy = 'allow';
     const late = tools(async () => { policy = 'deny'; return { untrustedText: 'x' }; }, () => policy);
     expect(await reason(late.read(owner, subject, signal))).toBe('access');
   });
   it('says what the person can do about a failure', async () => {
-    for (const [error, expected] of [[new ExternalReadError('authorization'), 'signin'], [new ExternalReadError('quota'), 'quota'], [new Error('x'), 'offline']] as const)
+    for (const [error, expected] of [[new ExternalReadError('authorization'), 'signin'], [new ExternalReadError('tooLarge'), 'unsupported'], [new ToolRefusal('denied'), 'access'], [new Error('x'), 'offline']] as const)
       expect(await reason(tools(async () => { throw error; }).read(owner, subject, signal))).toBe(expected);
+    // What a tool says about its own error is not a reading: it would look like a change.
+    const { read, audit } = tools(async () => ({ failed: true, untrustedText: 'Too many requests' }));
+    expect(await reason(read(owner, subject, signal))).toBe('unsupported');
+    expect(audit.mock.calls.map(([entry]) => entry.status)).toEqual(['allowed', 'failed']);
   });
 });
 

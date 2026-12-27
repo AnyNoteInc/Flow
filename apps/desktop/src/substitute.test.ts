@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import {
-  companySummaryGraph, connectSteps, dailyMailGraph, graphOperation, workflowDocument, type GraphAgentTask, type GraphNode, type NodeRequest, type ServiceConnection,
+  connectSteps, dailyMailGraph, graphOperation, workflowDocument, type GraphAgentTask, type GraphNode, type NodeRequest,
 } from '@flow/shared';
 import { mailboxOwner, publicationService } from './publication';
 import { summaryFixture, testedProfiles } from './summary';
@@ -14,53 +14,33 @@ import { dailyMailFixture, substituteData, substituteFixture, substituteValidati
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { testPlan, workflowTests } from './workflow-tests';
 
-const sentry: ServiceConnection = { kind: 'sentry', name: 'company-sentry', origin: 'https://sentry.corp.example',
-  organization: 'acme', projects: ['checkout'], token: '${secret:company.company-sentry.token}' };
-const gitlab: ServiceConnection = { kind: 'gitlab', name: 'company-gitlab', origin: 'https://gitlab.corp.example',
-  projects: ['shop/checkout'], token: '${secret:company.company-gitlab.token}' };
-const saved = new Map<string, ServiceConnection>([[sentry.name, sentry], [gitlab.name, gitlab]]);
-const company = { connection: (name: string) => saved.get(name) };
-const graph = companySummaryGraph('checkout-summary', sentry.name, 'checkout');
+const nodes: GraphNode[] = [
+  { id: 'agent', name: 'Аналитик', type: 'agent', position: [0, 0], parameters: { role: 'analyst', model: 'default', prompt: 'Составь план дня.' } },
+  { id: 'result', name: 'Результат', type: 'draft', position: [250, 0], parameters: { channel: 'checkout' } },
+];
+const graph = workflowDocument.parse({ schemaVersion: 1, id: 'checkout-summary', name: 'План дня', project: 'checkout', trigger: { kind: 'manual' },
+  nodes, connections: connectSteps(nodes) });
 const version = { revision: 1, digest: 'a'.repeat(64) };
 const input = { id: graph.id, version, testId: randomUUID() };
 const agent = vi.fn(async ({ model }: GraphAgentTask) => ({ model, threadId: randomUUID(), report: 'Три тестовые ошибки' }));
-const withNodes = (nodes: GraphNode[]) => workflowDocument.parse({ ...graph, nodes, connections: connectSteps(nodes) });
-const waiting = (parameters: Extract<GraphNode, { type: 'wait' }>['parameters']): GraphNode => ({ id: 'wait', name: 'Ожидание', type: 'wait', position: [400, 0], parameters });
-const observed = waiting({ subject: { kind: 'page', url: 'https://status.example/', login: false }, rule: { kind: 'changed' }, everyMinutes: 15, timeoutMinutes: 60 });
 
-it('checks a process against saved company connections, not the recorded fixture', () => {
-  const { validate, fixture } = substituteValidation(company.connection);
-  expect(validate(graph)).toEqual({ ok: true, fixture: substituteFixture });
-  expect(fixture).not.toBe(summaryFixture('b'.repeat(64)).fixture);
-  expect(substituteValidation(() => undefined).validate(graph)).toEqual({ ok: false, reason: 'missingFixture' });
-  expect(substituteValidation(() => gitlab).validate(graph)).toEqual({ ok: false, reason: 'missingFixture' });
-  const [source, analyst, message] = graph.nodes as [GraphNode, GraphNode, GraphNode];
-  expect(validate(withNodes([source, analyst, observed, message]))).toMatchObject({ ok: true });
-  // S8-10: a step written by an older version opens, but it waited for a connection that is gone.
-  expect(validate(withNodes([source, analyst, waiting({ source: 'gitlab', target: 'mr-42', timeoutMinutes: 60 }), message]))).toEqual({ ok: false, reason: 'removed' });
-  expect(validate({ ...graph, nodes: [{ ...source, type: 'code' } as never] })).toEqual({ ok: false, reason: 'forbidden' });
-});
-
-it('builds the run and the collected events from the process, all marked as test data', () => {
-  const now = Date.parse('2026-12-20T10:00:00Z');
-  const data = substituteData({ ...graph, trigger: { kind: 'event', source: 'sentry', event: 'issue.created' } }, () => now);
-  expect(data.run.event).toMatchObject({ source: 'sentry', eventType: 'issue.created', project: 'checkout' });
-  const events = data.recent('sentry', 'checkout', now - 60_000 * 60);
-  expect(events).toHaveLength(3);
-  expect(events.every(event => event.title.startsWith('Тестовое событие') && event.project === 'checkout')).toBe(true);
-  expect(data.recent('sentry', 'other', 0)).toEqual([]);
-  expect(data.recent('gitlab', 'checkout', now - 60_000 * 15)).toHaveLength(1);
+it('checks a process on data made up from the process itself, not on the recorded fixture', () => {
+  expect(substituteValidation(graph)).toEqual({ ok: true, fixture: substituteFixture });
+  expect(substituteFixture).not.toBe(summaryFixture('b'.repeat(64)).fixture);
+  expect(substituteValidation({ ...graph, nodes: [{ ...nodes[0], type: 'code' } as never] })).toEqual({ ok: false, reason: 'forbidden' });
+  expect(substituteData(graph).run.event).toMatchObject({ source: 'manual', project: 'checkout', title: 'Тестовый запуск · План дня' });
+  expect(substituteData({ ...graph, trigger: { kind: 'schedule', cron: '0 9 * * *', timeZone: 'Europe/Moscow', catchUp: false } }).run.event.source).toBe('schedule');
 });
 
 it('runs every step on substitute data through the live executor', async () => {
   agent.mockClear();
-  const value = testPlan(input, { ...version, graph }, agent, new AbortController().signal, undefined, undefined, company);
+  const value = testPlan(input, { ...version, graph }, agent, new AbortController().signal, undefined, true);
   value.bind({ request: async () => ({ id: '2', status: 'running', workflowId: 'demo' }) }, 'demo');
-  const request = (i: number): NodeRequest => ({ runId: input.testId, executionId: '2', nodeId: graph.nodes[i]!.id, kind: graphOperation(graph.nodes[i]!) });
-  for (const index of [0, 1, 2]) await value.perform(request(index));
-  expect(value.finish('2')).toMatchObject({ events: 3, sent: 0, summary: 'Три тестовые ошибки', channel: 'checkout' });
+  const request = (i: number): NodeRequest => ({ runId: input.testId, executionId: '2', nodeId: graph.nodes[i]!.id, kind: graphOperation(graph.nodes[i]!) as NodeRequest['kind'] });
+  for (const index of [0, 1]) await value.perform(request(index));
+  expect(value.finish('2')).toMatchObject({ sent: 0, summary: 'Три тестовые ошибки', channel: 'checkout' });
   const task = agent.mock.calls[0]![0];
-  expect(task.input).toContain('Тестовое событие 1 · sentry · checkout');
+  expect(task.input).toContain('Тестовый запуск · План дня');
   expect(task.input).not.toMatch(/PAY-241|billing/);
 });
 
@@ -79,25 +59,23 @@ it('rehearses the Apple Mail graph without any live agent or connector, then bin
   const mail = dailyMailGraph();
   const { revision, digest } = catalog.save({ graph: mail, expected: null });
   const target = { id: mail.id, version: { revision, digest }, testId: randomUUID() };
-  const source = { connection: vi.fn() };
   const external = vi.fn(async () => { throw new Error('No external access'); });
-  const tests = workflowTests({ home, catalog, history: db.graphs, runtime: () => undefined, agent: external, transcript: '', company: source });
+  const tests = workflowTests({ live: true, home, catalog, history: db.graphs, runtime: () => undefined, agent: external, transcript: '' });
   expect(tests.validate(mail)).toEqual({ ok: true, fixture: dailyMailFixture });
   expect(tests.validate({ ...mail, memory: true })).toEqual({ ok: false, reason: 'forbidden' });
-  const plan = testPlan(target, { ...target.version, graph: mail }, external, new AbortController().signal, undefined, undefined, source);
+  const plan = testPlan(target, { ...target.version, graph: mail }, external, new AbortController().signal, undefined, true);
   plan.bind({ request: async () => ({ id: '2', status: 'running', workflowId: 'lab' }) }, 'lab');
   expect(() => plan.finish('2')).toThrow('unexpectedStep');
   await plan.perform({ runId: target.testId, executionId: '2', nodeId: mail.nodes[0]!.id, kind: 'agent' });
   const result = plan.finish('2');
   expect(result).toMatchObject({ events: 1, sent: 0, summary: expect.stringContaining('Учебная сводка') });
-  expect(source.connection).not.toHaveBeenCalled();
   expect(external).not.toHaveBeenCalled();
   const report = { ...target, ...result, ok: true as const, profiles: testedProfiles(mail), finishedAt: new Date().toISOString() };
   db.graphs.recordTest({ ...report, fixture: substituteFixture });
   expect(tests.checked(target)).toBeNull();
   db.graphs.recordTest({ ...report, fixture: dailyMailFixture });
   let owner: string | undefined;
-  const service = publicationService(catalog, tests, db, vi.fn(), undefined, () => owner);
+  const service = publicationService(catalog, tests, db, vi.fn(), () => owner);
   const request = () => db.publications.get(service.request({ id: mail.id, version: target.version, action: 'publish' }).id);
   expect(request).toThrow('Apple Mail access unavailable');
   owner = 'a'.repeat(64);
@@ -122,10 +100,10 @@ it('rehearses the Apple Mail graph without any live agent or connector, then bin
 
 it('publishes after a test on substitute data and not after one on the recorded fixture', () => {
   const { revision, digest } = catalog.save({ graph, expected: null });
-  const tests = workflowTests({ home, catalog, history: db.graphs, runtime: () => undefined, agent, transcript: '', company });
+  const tests = workflowTests({ live: true, home, catalog, history: db.graphs, runtime: () => undefined, agent, transcript: '' });
   const service = publicationService(catalog, tests, db, vi.fn());
   const target = { id: graph.id, version: { revision, digest } };
-  const report = { ...target, testId: randomUUID(), executionId: '1', ok: true as const, sent: 0 as const, events: 3,
+  const report = { ...target, testId: randomUUID(), executionId: '1', ok: true as const, sent: 0 as const, events: 0,
     finishedAt: new Date().toISOString(), steps: graph.nodes.map(node => node.id), summary: 'Отчёт', channel: 'checkout',
     profiles: testedProfiles(graph) };
   db.graphs.recordTest({ ...report, fixture: summaryFixture('a'.repeat(64)).fixture });
@@ -134,8 +112,5 @@ it('publishes after a test on substitute data and not after one on the recorded 
   db.graphs.recordTest({ ...report, fixture: substituteFixture });
   expect(tests.checked(target)).toMatchObject({ fixture: substituteFixture });
   const card = db.publications.get(service.request({ ...target, action: 'publish' }).id);
-  expect(card.content.connections).toEqual([sentry.name]);
-  saved.delete(sentry.name);
-  try { expect(() => service.request({ ...target, action: 'publish' })).toThrow('Fresh test'); }
-  finally { saved.set(sentry.name, sentry); }
+  expect(card.content.connections).toEqual([]);
 });

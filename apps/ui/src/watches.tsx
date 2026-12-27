@@ -1,7 +1,6 @@
 import { useContext, useEffect, useState } from 'react'
 import { Button, Empty, ListDetail, Notice, type ListItem } from '@flow/design-system'
 import { subjectLink, subjectText, usesLogin, type ObservationReading, type ObservationView, type WatchView } from '@flow/shared'
-import type { CommData } from './comm-data'
 import { EventWatches } from './event-watches'
 import { Add } from './icons'
 import { ObservedAddress } from './observation-cards'
@@ -11,7 +10,7 @@ import { OpenAddress } from './open-address'
 import { watchLabels, watchSources, type WatchData } from './watch-data'
 import './watches.css'
 
-export function Watches({ data, selected, conversations, live = false }: { live?: boolean; data: WatchData; conversations: CommData; selected: string | null }) {
+export function Watches({ data, selected, live = false }: { live?: boolean; data: WatchData; selected: string | null }) {
   const { generation, observations: items } = data
   const [form, open] = useState<'new' | 'edit' | undefined>(() => selected || !hasUnfinished() ? undefined : 'new')
   const [ended, showEnded] = useState(false)
@@ -32,7 +31,7 @@ export function Watches({ data, selected, conversations, live = false }: { live?
   const saved = (item: ObservationView, text: string) => { go(item.id); tell(text) }
   const create = <ObservationForm generation={generation} done={item => saved(item, 'Готово. «Поток» уже читает.')}
     cancel={items.length || old.length ? () => open(undefined) : undefined} />
-  const recorded = !live && <EventWatches data={data} conversations={conversations} selected={selected} />
+  const recorded = !live && <EventWatches data={data} selected={selected} />
   if (!items.length && !old.length) return <><section className="flow-card watch-first">
     {create}
   </section>{recorded}</>

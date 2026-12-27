@@ -1,14 +1,16 @@
-import { activityKey, audience,records } from './comm-history.js';
+import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { commChannel,activityFact, type ActionKind, type ActivityFact, type ExecutionMode } from '@flow/shared';
 
 type Data = Omit<ActivityFact, 'key' | 'mode' | 'duration'> & { duration?: number };
 type Scope = Pick<ActivityFact, 'runId' | 'workflowId' | 'repo' | 'channel'>;
-type Run = Required<Scope> & { created: number; finished: number | null; status: string;
-  owner:string|null;connection:string|null;revision:number|null };
+type Run = Required<Scope> & { created: number; finished: number | null; status: string };
 type Approval = { id: string; itemId: string; kind: string; type: string; at: number; created: number;
   run: string | null; workflow: string | null; version: number };
 type Audit = { id: number; ts: number; action: string; target: string; fields: string };
+/** The primary key of a stored activity row. */
+export const activityKey = (mode: ExecutionMode, id: string, kind: string, at: number) =>
+  createHash('sha256').update([mode, id, kind, at].join(':')).digest('hex');
 export type Progress = { approvals: number; audit: number; zone: string };
 
 function outcome(value: string): value is 'completed' | 'failed' | 'interrupted' | 'cancelled' {
@@ -30,20 +32,16 @@ export function projectActivity(db: Database.Database, mode: ExecutionMode, curs
   }
 
   const runFields = `SELECT r.id AS runId,r.workflow_id AS workflowId,json_extract(e.payload,'$.project') AS repo,
-    json_extract(e.payload,'$.source') AS channel,r.started_at AS created,r.finished_at AS finished,r.status,
-    t.owner,t.connection,i.access_revision AS revision
-    FROM runtime.runs r JOIN runtime.events e ON e.id=r.event_id LEFT JOIN runtime.comm_incoming i ON i.id=e.origin_id
-    LEFT JOIN runtime.threads t ON t.id=i.thread_id AND t.mode=r.mode WHERE r.mode=?`;
+    json_extract(e.payload,'$.source') AS channel,r.started_at AS created,r.finished_at AS finished,r.status
+    FROM runtime.runs r JOIN runtime.events e ON e.id=r.event_id WHERE r.mode=?`;
   const lookup = db.prepare<[string, string], Run>(runFields + ' AND r.id=?');
-  function contextOf(row:Run) {
-    const {runId,workflowId,repo,channel,owner,connection,revision}=row;
-    const tag=commChannel.safeParse(channel).success ? owner && connection && revision!==null ?
-      audience(mode,owner,channel,connection,revision) : 'unavailable' : undefined;
-    return {runId,workflowId,repo,channel,audience:tag};
-  }
-  function scope(run?:string|null):Scope & {audience?:string} {
+  // A run started by the removed channels may quote a private conversation (S8-03): nothing of it is projected.
+  const closed = (row: Run) => commChannel.safeParse(row.channel).success;
+  function scope(run?: string | null): Scope | undefined {
     const record = run && lookup.get(mode, run);
-    return record ? contextOf(record) : {};
+    if (!record) return {};
+    const { runId, workflowId, repo, channel } = record;
+    return closed(record) ? undefined : { runId, workflowId, repo, channel };
   }
 
   const pending = db.prepare<[string], Run>(runFields + ' AND r.id IN (SELECT run_id FROM runtime.activity_dirty)').all(mode);
@@ -53,12 +51,13 @@ export function projectActivity(db: Database.Database, mode: ExecutionMode, curs
         WHERE w.mode=r.mode AND w.workflow_id=r.workflow_id AND w.revision=r.graph_revision AND w.digest=r.graph_digest
           AND n.type='object' AND json_extract(n.value,'$.type')='agent' AND json_extract(n.value,'$.id')=s.node_id LIMIT 1) AS role
     FROM runtime.steps s JOIN runtime.runs r ON r.id=s.run_id WHERE s.run_id=? AND s.finished_at IS NOT NULL`);
-  const waits = db.prepare<[string], { id: number; since: number; until: number;phase:string }>(
-    "SELECT id,since,until,phase FROM runtime.run_periods WHERE run_id=? AND phase IN ('waiting','reply') AND until IS NOT NULL");
+  const waits = db.prepare<[string], { id: number; since: number; until: number }>(
+    "SELECT id,since,until FROM runtime.run_periods WHERE run_id=? AND phase='waiting' AND until IS NOT NULL");
   const clean = db.prepare('DELETE FROM runtime.activity_dirty WHERE run_id=?');
   for (const row of pending) {
-    const {runId,channel,created,status,finished}=row;
-    const context=contextOf(row);
+    const { runId, workflowId, repo, channel, created, status, finished } = row;
+    if (closed(row)) { clean.run(runId); continue; }
+    const context = { runId, workflowId, repo, channel };
     if (channel === 'manual') emit(runId, { ...context, actor: 'me', kind: 'manual', at: created });
     if (finished !== null && outcome(status)) emit(runId, {
       ...context, actor: 'agents', kind: status, at: finished, agent: 'process',
@@ -66,31 +65,14 @@ export function projectActivity(db: Database.Database, mode: ExecutionMode, curs
     for (const step of steps.all(runId)) {
       if (step.kind === 'dispatch') continue;
       emit(step.id, { ...context, actor: 'agents', agent: role(step.kind, step.role), at: step.at, stepId: step.id,
-        kind: !context.audience && step.kind === 'compose' && step.status === 'completed' ? 'draft' : 'step' });
+        kind: step.kind === 'compose' && step.status === 'completed' ? 'draft' : 'step' });
     }
     for (const wait of waits.all(runId)) {
-      if (wait.phase==='reply' && !context.audience) continue;
       emit(runId + ':' + wait.id, {
-        ...context, actor:'agents',agent:'process',channel:context.audience?channel:'inbox',
-        kind:wait.phase==='reply'?'replyWait':'wait',at:wait.until,duration:wait.until-wait.since,
+        ...context, actor: 'agents', agent: 'process', channel: 'inbox', kind: 'wait', at: wait.until, duration: wait.until - wait.since,
       });
     }
     clean.run(runId);
-  }
-
-  for (const row of records(db,mode,cursor)) {
-    const {kind,thread,at,id,created,run}=row;
-    if (kind==='later' || kind==='resume') continue;
-    // A bot receipt and its originating workflow may have different grants.
-    // Keep run references in the independently authorized run projection.
-    const context={channel:row.source,itemId:thread,audience:row.audience};
-    if (kind==='draft' || kind==='sent') emit(id,{...context,actor:'agents',agent:'process',kind,at});
-    else {
-      emit(id,{...context,actor:'me',kind,at});
-      // Process approval time is already measured by its confirmed pause.
-      if (!run && kind!=='edit' && created<=at)
-        emit(id,{...context,actor:'agents',agent:'process',kind:'wait',at,duration:at-created});
-    }
   }
 
   // Decisions live in approvals. Their accompanying audit rows are not another action.
@@ -103,6 +85,7 @@ export function projectActivity(db: Database.Database, mode: ExecutionMode, curs
   for (const row of approvals) {
     if (row.type==='comm' || !['approve','reject','return','edit'].includes(row.kind)) continue;
     const context = row.run ? scope(row.run) : row.workflow ? { workflowId: row.workflow } : {};
+    if (!context) continue;
     // Account-scoped cards are visible only through their owner's Inbox.
     const privateItem = row.type?.startsWith('watch') || row.type?.startsWith('memory') || row.type === 'mail' || row.type === 'tool' ||
       row.type === 'browser' || row.type === 'computerAsk';
@@ -125,20 +108,22 @@ export function projectActivity(db: Database.Database, mode: ExecutionMode, curs
     } else if (action === 'chat.message') {
       emit('message:' + target, { actor: 'me', at, kind: 'chat', channel: 'chat' });
     } else if (action.startsWith('queue.')) {
-      emit(key, { ...scope(target), actor: 'me', at, kind: 'control', channel: 'desktop' });
+      const context = scope(target);
+      if (context) emit(key, { ...context, actor: 'me', at, kind: 'control', channel: 'desktop' });
     } else if (action === mode + '.mr' || action === mode + '.draft') {
       const context = scope(target);
-      if (context.runId) emit(key, { ...context, actor: 'agents', agent: 'process', at, kind: action.endsWith('.mr') ? 'mr' : 'draft',
+      if (context?.runId) emit(key, { ...context, actor: 'agents', agent: 'process', at, kind: action.endsWith('.mr') ? 'mr' : 'draft',
         channel: action.endsWith('.mr') ? 'gitlab' : 'inbox' });
     } else if (action === 'screen.use' || action === 'screen.takeover' || action === 'screen.release') {
       const context = scope(target);
-      if (!context.runId) continue;
+      if (!context?.runId) continue;
       const base = { ...context, channel: 'desktop' as const, at };
       if (action === 'screen.use') emit(key, { ...base, actor: 'agents', agent: 'tester', kind: 'screen', duration: JSON.parse(fields)[0] });
       else emit(key, { ...base, actor: 'me', kind: action === 'screen.release' ? 'release' : 'takeover' });
     } else if (['mcp.completed', 'mcp.failed', 'mcp.denied'].includes(action)) {
       const [, agent, run, workflowId] = JSON.parse(fields);
-      emit(key, { ...scope(run), channel: 'mcp', at, actor: 'agents', kind: 'tool',
+      const context = scope(run);
+      if (context) emit(key, { ...context, channel: 'mcp', at, actor: 'agents', kind: 'tool',
         ...(agent && { agent }), ...(workflowId && { workflowId }) });
     }
   }

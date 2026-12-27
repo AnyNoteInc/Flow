@@ -5,18 +5,19 @@ import { tmpdir } from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { connectSteps, graphOperation, summaryGraph, workflowDocument, type GraphAgentTask, type NodeRequest } from '@flow/shared';
+import { connectSteps, graphOperation, summaryGraph, usesRemovedSteps, workflowDocument, type GraphAgentTask, type NodeRequest, type WorkflowDocument } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { publicationService } from './publication';
 import { summaryFixture, testedProfiles } from './summary';
 import { testPlan, workflowTests } from './workflow-tests';
+import { oldConversation } from './test-conversation';
 
 const graph = summaryGraph('sample', 'billing-api', 'billing');
 const version = { revision: 1, digest: 'a'.repeat(64) };
 const input = { id: graph.id, version, testId: randomUUID() };
 const agent = vi.fn(async ({ model }: GraphAgentTask) => ({ model, threadId: randomUUID(), report: '3 ошибки' }));
 const request = (i: number): NodeRequest => ({ runId: input.testId, executionId: '2', nodeId: graph.nodes[i]!.id,
-  kind: graphOperation(graph.nodes[i]!) });
+  kind: graphOperation(graph.nodes[i]!) as NodeRequest['kind'] });
 function plan(workflowId = 'demo') {
   const value = testPlan(input, { ...version, graph }, agent, new AbortController().signal);
   value.bind({ request: async () => ({ id: '2', status: 'running', workflowId }) }, 'demo');
@@ -37,7 +38,7 @@ it('binds every step to one active execution, graph, version and node', async ()
 it('tells which block the check is at and what the block left', async () => {
   const progress = vi.fn();
   const watched = () => {
-    const value = testPlan(input, { ...version, graph }, agent, new AbortController().signal, undefined, undefined, undefined, progress);
+    const value = testPlan(input, { ...version, graph }, agent, new AbortController().signal, undefined, undefined, progress);
     value.bind({ request: async () => ({ id: '2', status: 'running', workflowId: 'demo' }) }, 'demo');
     return value;
   };
@@ -114,7 +115,7 @@ afterEach(() => { db.close(); rmSync(home, { recursive: true, force: true }); })
 it('times out without accepting late results, releasing the check for a retry', async () => {
   const { revision, digest } = catalog.save({ graph, expected: null });
   const runtime = () => ({ node: 'missing', cli: 'missing', launcher: '', extensions: home, version: '0', nodeMajor: '0' });
-  const tests = workflowTests({ home, catalog, history: db.graphs, runtime, agent, transcript: '1'.repeat(64), timeout: 0 });
+  const tests = workflowTests({ live: false, home, catalog, history: db.graphs, runtime, agent, transcript: '1'.repeat(64), timeout: 0 });
   const target = { ...input, version: { revision, digest } };
   const first = tests.test(target);
   expect(await tests.test(target)).toEqual({ ok: false, reason: 'busy' });
@@ -131,7 +132,7 @@ it('invalidates a pending publication only when an effective profile used in the
   const { revision, digest } = catalog.save({ graph, expected: null });
   const transcript = 'a'.repeat(64);
   const presets = () => db.getSettings('codex').presets;
-  const tests = workflowTests({ home, catalog, history: db.graphs, runtime: () => undefined, agent, transcript, presets });
+  const tests = workflowTests({ live: false, home, catalog, history: db.graphs, runtime: () => undefined, agent, transcript, presets });
   const service = publicationService(catalog, tests, db, vi.fn());
   const target = { id: graph.id, version: { revision, digest } };
   db.graphs.recordTest({ ...target, testId: randomUUID(), executionId: '1', ok: true, sent: 0, events: 3,
@@ -148,4 +149,10 @@ it('invalidates a pending publication only when an effective profile used in the
   expect(tests.checked(target)).toBeNull();
   expect(service.decide({ id, version: card.version, digest: card.digest, decision: 'approve' }).status).toBe('expired');
   expect(() => service.request({ ...target, action: 'publish' })).toThrow('Fresh test');
+});
+
+it('names the removed channels as the reason a process cannot be tested, in the training build and in the released app', () => {
+  const options = { home: '', history: {} as never, runtime: () => undefined, agent, transcript: '' };
+  for (const live of [false, true])
+    expect(workflowTests({ ...options, live, catalog: { removed: (graph: WorkflowDocument) => usesRemovedSteps(graph, live) } as never }).validate(oldConversation())).toEqual({ ok: false, reason: 'removed' });
 });

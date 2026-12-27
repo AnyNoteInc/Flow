@@ -168,7 +168,7 @@ export function observationService(options: ObservationServiceOptions) {
         return policy === 'protected' ? { refused: policy } : { ...found, allowed: policy === 'look' };
       } finally { picking = false; }
     },
-    'watches.tools': ({ generation }) => options.choices(user(generation)).map(({ server, tool, about, inputs }) => ({ server, tool, about: about.slice(0, 500), inputs })),
+    'watches.tools': ({ generation }) => options.choices(user(generation)).map(({ server, tool, label, about, inputs }) => ({ server, tool, label: label.slice(0, 200), about: about.slice(0, 500), inputs })),
   };
 
   const waits: ObservedWaits = {

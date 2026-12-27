@@ -6,7 +6,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Database from 'better-sqlite3';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { dailyMailGraph, summaryGraph } from '@flow/shared';
+import { dailyMailGraph, summaryGraph, withoutRemovedSteps } from '@flow/shared';
+import { graphDigest } from '@flow/config';
+import { oldConversation } from './test-conversation';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 
 const migrationsFolder = join(import.meta.dirname, '../../../packages/db/migrations');
@@ -134,6 +136,36 @@ it('keeps a process memory switch in the draft file and its history (S6-14)', as
   await open();
   expect(catalog.version(id, off.revision).graph.memory).toBe(false);
   expect(catalog.version(id, first.revision).graph).not.toHaveProperty('memory');
+});
+
+// S8-03: a process of the removed channels opens and explains itself; only the version without them can be saved.
+it('reads an old conversation process from its file, refuses to save it and accepts it without the removed steps', () => {
+  const old = oldConversation();
+  const revision = { revision: 1, digest: graphDigest(old) };
+  db.graphs.remember({ ...revision, graph: old }, { by: 'user', tool: 'edit' }, () => catalog.files.write(old, false, null));
+  db.graphs.apply(old.id, revision, 'active');
+  expect(catalog.get(old.id)).toMatchObject({ published: { graph: old }, applied: { status: 'active' }, conflict: false });
+  expect(() => catalog.save({ graph: { ...old, name: 'Другое имя' }, expected: null })).toThrow('Removed steps');
+  expect(() => catalog.restore({ id: old.id, revision: 1, expected: null })).toThrow('Removed steps');
+  const repaired = catalog.save({ graph: withoutRemovedSteps(old, false), expected: null });
+  expect(catalog.get(old.id)).toMatchObject({ draft: repaired, published: { graph: old } });
+});
+
+// S8-04: the released app has lost the blocks of company systems, the training profile has not.
+it('refuses a process of company systems in the released app and copies it without them', async () => {
+  const revision = { revision: 1, digest: graphDigest(graph) };
+  expect(catalog.removed(graph)).toBe(false);
+  expect(catalog.create({ kind: 'copy', id: catalog.save({ graph, expected: null }).graph.id }).graph.nodes).toEqual(graph.nodes);
+  db.close();
+  db = await openStorage(home, { mode: 'live', migrationsFolder });
+  catalog = workflowCatalog(home, db.graphs, redactor);
+  db.graphs.remember({ ...revision, graph }, { by: 'user', tool: 'edit' }, () => {});
+  expect(catalog.get(id).draft).toMatchObject({ graph });
+  expect(catalog.removed(graph)).toBe(true);
+  expect(() => catalog.save({ graph: { ...graph, name: 'Другое имя' }, expected: revision })).toThrow('Removed steps');
+  const copy = catalog.create({ kind: 'copy', id }).graph;
+  expect(copy.nodes.map(node => node.type)).toEqual(['agent', 'draft']);
+  expect(catalog.removed(copy)).toBe(false);
 });
 
 it('keeps the saves of one editing session as one version until something names it', () => {

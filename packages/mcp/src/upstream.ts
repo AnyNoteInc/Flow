@@ -1,64 +1,98 @@
-import { ToolRefusal } from './authority.js';
 import { randomUUID } from 'node:crypto';
-import { upstreamCheck, upstreamFrame, upstreamReply, type UpstreamAnswer, type UpstreamRequest } from '@flow/shared';
+import { upstreamEvent, upstreamFrame, upstreamReply, type UpstreamAnswer, type UpstreamRequest } from '@flow/shared';
+import { ToolRefusal } from './authority.js';
 
-export function upstreamClient(post: (frame: unknown) => void) {
-  const pending = new Map<string, (answer?: UpstreamAnswer) => void>();
-  const checks = new Map<string, () => void>();
+export type UpstreamTurn = {
+  signal: AbortSignal;
+  /** Runs right before a call leaves; throws when the call may not be made any more. */
+  check?: () => void;
+  /** Opens the page of a sign-in. */
+  browser?: (url: string) => Promise<void>;
+};
+type Listener = {
+  session?: (connection: string, session: string) => void;
+  changed?: (connection: string) => void;
+};
+type Pending = UpstreamTurn & { connection: string;  finish(answer: UpstreamAnswer | Error): void; confirmed?: true };
+const most = 64;
+/** One server that does not answer may not hold the places of all. */
+const share = 16;
+
+/** The core's end of the private channel to the connections of the gateway (S8-06). */
+export function upstreamClient(post: (frame: unknown) => void, events: Listener = {}) {
+  const pending = new Map<string, Pending>();
   let closed = false;
-  function request(input: UpstreamRequest, signal: AbortSignal, check: () => void) {
-    if (closed || signal.aborted || pending.size >= 8) return Promise.reject(new Error('Unavailable'));
+  const tell = (frame: unknown) => { try { post(upstreamFrame.parse(frame)); return true; } catch { return false; } };
+
+  /** Fails only with a refusal of the core itself. Whatever happened to the server is an answer with a reason. */
+  function request(input: UpstreamRequest, turn: UpstreamTurn): Promise<UpstreamAnswer> {
+    if (turn.signal.aborted) return Promise.reject(new ToolRefusal('cancelled'));
+    if (closed) return Promise.resolve({ type: 'failed', reason: 'gateway' });
+    if (pending.size >= most || [...pending.values()].filter(item => item.connection === input.connection).length >= share) return Promise.resolve({ type: 'failed', reason: 'busy' });
     const id = randomUUID();
-    const frame = upstreamFrame.parse({ id, type: 'upstream', request: input });
-    return new Promise<UpstreamAnswer>((resolve, reject) => {
-      let confirmed = false;
-      let refusal: ToolRefusal | undefined;
-      const timer = setTimeout(abort, 7500);
-      function abort() {
-        try { post({ id, type: 'abort' }); } catch { /* Already stopped. */ }
-        finish();
-      }
-      function finish(answer?: UpstreamAnswer) {
+    return new Promise((resolve, reject) => {
+      const stop = () => { tell({ type: 'abort', id }); entry.finish(new ToolRefusal('cancelled')); };
+      // The gateway keeps the time; this is for a gateway that hangs. A silent connection may take two tries.
+      const timer = setTimeout(() => {
+        tell({ type: 'abort', id });
+        entry.finish({ type: 'failed', reason: 'timeout', ...(entry.confirmed && { dispatched: true }) });
+      }, input.timeout * 2 + 5000);
+      const entry: Pending = { ...turn, connection: input.connection, finish(answer) {
         if (!pending.delete(id)) return;
-        signal.removeEventListener('abort', abort);
         clearTimeout(timer);
-        checks.delete(id);
-        if (refusal) reject(refusal);
-        else if (!answer || answer.type === 'unavailable' || (input.action && !confirmed)) reject(new Error('Peer unavailable'));
+        turn.signal.removeEventListener('abort', stop);
+        if (answer instanceof Error) reject(answer);
         else resolve(answer);
-      }
-      pending.set(id, finish);
-      if (input.action) checks.set(id, () => {
-        try {
-          signal.throwIfAborted();
-          check();
-          confirmed = true;
-          post({ id, type: 'confirmed' });
-        } catch (error) {
-          if (error instanceof ToolRefusal) refusal = error;
-          abort();
-        }
-      });
-      signal.addEventListener('abort', abort, { once: true });
-      try { post(frame); } catch { finish(); }
+      } };
+      pending.set(id, entry);
+      turn.signal.addEventListener('abort', stop, { once: true });
+      if (!tell({ type: 'upstream', id, request: input })) entry.finish({ type: 'failed', reason: 'gateway' });
     });
   }
-  function receive(raw: unknown) {
-    const confirm = upstreamCheck.safeParse(raw);
-    if (confirm.success) {
-      const check = checks.get(confirm.data.id);
-      checks.delete(confirm.data.id);
-      check?.();
-      return true;
+
+  function confirm(id: string) {
+    const entry = pending.get(id);
+    if (!entry || entry.confirmed) return;
+    try {
+      entry.signal.throwIfAborted();
+      entry.check?.();
+    } catch (error) {
+      tell({ type: 'abort', id });
+      entry.finish(error instanceof ToolRefusal ? error : new ToolRefusal('cancelled'));
+      return;
     }
-    const result = upstreamReply.safeParse(raw);
-    if (!result.success) return false;
-    pending.get(result.data.id)?.(result.data.answer);
+    entry.confirmed = true;
+    if (!tell({ type: 'confirmed', id })) entry.finish({ type: 'failed', reason: 'gateway' });
+  }
+
+  function receive(raw: unknown) {
+    const event = upstreamEvent.safeParse(raw).data;
+    if (event?.type === 'confirm') confirm(event.id);
+    else if (event?.type === 'session') events.session?.(event.connection, event.session);
+    else if (event?.type === 'changed') events.changed?.(event.connection);
+    else if (event?.type === 'browser') {
+      const entry = pending.get(event.id);
+      void Promise.resolve().then(() => { if (!entry?.browser) throw new Error('No browser'); return entry.browser(event.url); }).catch(() => {
+        tell({ type: 'abort', id: event.id });
+        entry?.finish({ type: 'failed', reason: 'browser' });
+      });
+    } else {
+      const reply = upstreamReply.safeParse(raw).data;
+      if (!reply) return false;
+      const { answer } = reply;
+      const entry = pending.get(reply.id);
+      // A result nobody allowed is not a result.
+      entry?.finish(answer.type === 'result' && !entry.confirmed ? { type: 'failed', reason: 'protocol' } : answer);
+    }
     return true;
   }
-  function close() {
-    closed = true;
-    for (const finish of pending.values()) finish();
-  }
-  return { request, receive, close };
+  return {
+    request, receive,
+    release: (connection: string) => { if (!closed) tell({ type: 'release', connection }); },
+    close() {
+      closed = true;
+      for (const entry of pending.values()) entry.finish({ type: 'failed', reason: 'gateway', ...(entry.confirmed && { dispatched: true }) });
+    },
+  };
 }
+export type UpstreamClient = ReturnType<typeof upstreamClient>;

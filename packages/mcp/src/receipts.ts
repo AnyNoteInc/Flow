@@ -13,7 +13,8 @@ export function noteReceipt(turn: ToolTurn, name: string, args: Record<string, u
     }
     return result.waiting === 'signin';
   }
-  if (name === 'confirm_action') {
+  // S8-06: only the core writes `cardId`; the answer of a server is a text inside its result.
+  if (name === 'confirm_action' || name.startsWith('ext_')) {
     if (result.cardId) turn.links.push(workflowChatLink.parse({ kind: 'decision', cardId: result.cardId }));
     return !!result.cardId;
   }

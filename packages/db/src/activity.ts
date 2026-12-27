@@ -16,7 +16,7 @@ export interface RetainedActivity { fact: ActivityFact; session: string; seq: nu
 export function retainedActivity(line: LogLine, mode: ExecutionMode): RetainedActivity | undefined {
   if (line.event !== 'activity.record' || line.source !== 'core' || !line.seq || !runId.safeParse(line.session).success) return;
   const value = activityFact.safeParse(line.data?.fact);
-  if (value.success && (!commChannel.safeParse(value.data.channel).success || !!value.data.audience) && value.data.mode === mode && value.data.at <= Date.now() &&
+  if (value.success && !commChannel.safeParse(value.data.channel).success && value.data.mode === mode && value.data.at <= Date.now() &&
       value.data.at <= Date.parse(line.ts)) return { fact: value.data, session: line.session, seq: line.seq };
 }
 
@@ -59,22 +59,13 @@ export function activityStore(db: Database.Database, mode: ExecutionMode) {
         }
       }
       const insert = db.prepare(`INSERT INTO runtime.activity_events(mode,event_key,ts,day,hour,actor,body,historical)
-        VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(mode,event_key) DO UPDATE SET body=excluded.body,historical=0,session=NULL,seq=NULL
-        WHERE excluded.historical=0 AND json_extract(excluded.body,'$.audience') IS NOT NULL
-          AND json_extract(activity_events.body,'$.audience') IS NULL`);
-      const confirmed=new Set<string>();
+        VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(mode,event_key) DO NOTHING`);
       function add(fact: ActivityFact, historical = false) {
-        if (!historical && fact.kind==='sent') confirmed.add(fact.key);
         const { day, hour } = clock(fact.at);
         const row = insert.run(mode, fact.key, fact.at, day, hour, fact.actor, JSON.stringify(fact), Number(historical));
         if (row.changes) days.add(day);
       }
       const positions = projectActivity(db, mode, all ? { zone, approvals: 0, audit: 0 } : progress, add);
-      // Audit records are append-only, but a damaged or missing receipt
-      // must no longer count as a delivery after a full rebuild.
-      if (all) db.prepare(`DELETE FROM runtime.activity_events WHERE mode=?
-        AND json_extract(body,'$.kind')='sent' AND event_key NOT IN (SELECT value FROM json_each(?))`)
-        .run(mode,JSON.stringify([...confirmed]));
       // Keep even a collection of untrusted, individually valid intervals
       // within the integer range of both SQLite and the UI.
       let budget = Number.MAX_SAFE_INTEGER / 2;
@@ -85,8 +76,6 @@ export function activityStore(db: Database.Database, mode: ExecutionMode) {
         if (!value.success || value.data.mode !== mode || value.data.at > Date.now() ||
             value.data.duration > budget || !runId.safeParse(item.session).success ||
             !Number.isSafeInteger(item.seq) || item.seq < 1) continue;
-        // A prior log line cannot stand in for a receipt after state reset.
-        if (value.data.kind==='sent' && !confirmed.has(value.data.key)) continue;
         budget -= value.data.duration;
         add(value.data, true);
         attach({ ...item, fact: value.data });
@@ -111,7 +100,7 @@ export function activityStore(db: Database.Database, mode: ExecutionMode) {
   }
   function unlinked() {
     return db.prepare<[string], string>(`SELECT body FROM runtime.activity_events
-      WHERE mode=? AND historical=0 AND session IS NULL ORDER BY ts,event_key`)
+      WHERE mode=? AND historical=0 AND session IS NULL AND json_extract(body,'$.audience') IS NULL ORDER BY ts,event_key`)
       .pluck().all(mode).map(raw => activityFact.parse(JSON.parse(raw)));
   }
   return { ...activityReports(db, mode), refresh, record, linked, unlinked,

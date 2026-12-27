@@ -10,8 +10,11 @@ interface Bridge {
 // Solo: the sidecar launcher installs the loopback bridge as a frozen global. Team: the worker's
 // environment names the team core on the internal network and a file with the node token.
 // TODO(open-question-8): HTTPS to the team core on the real server.
+const bridgeHere = () => (globalThis as typeof globalThis & { __flowBridge?: Bridge }).__flowBridge;
+/** Not the team server: only here the core can resume a parked step of an agent. */
+export const inApplication = () => !!bridgeHere();
 function endpoint() {
-  const local = (globalThis as typeof globalThis & { __flowBridge?: Bridge }).__flowBridge;
+  const local = bridgeHere();
   if (local) return { url: 'http://127.0.0.1:' + local.port + '/v1/step', token: local.token };
   const origin = process.env.FLOW_TEAM_BRIDGE;
   const file = process.env.FLOW_TEAM_BRIDGE_TOKEN_FILE;

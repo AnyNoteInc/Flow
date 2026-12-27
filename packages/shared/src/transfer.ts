@@ -1,6 +1,5 @@
-import { commProfile } from './comms.ts';
 import { z } from 'zod';
-import { sourceKind, workflowKey, editableWorkflowId, digest } from './workflows.ts';
+import { commChannel, sourceKind, workflowKey, editableWorkflowId, digest } from './workflows.ts';
 import { scheduleTrigger } from './schedules.ts';
 import { pollMinutes } from './access.ts';
 import { externalToolName, internalTool, toolRole, toolPolicy } from './tools.ts';
@@ -55,26 +54,28 @@ const override = z.strictObject({ role: toolRole, name: internalTool, policy: to
 const external = z.strictObject({
   origin: sourceOrigin, role: toolRole, name: externalToolName,
   policy: z.enum(['ask', 'deny']).optional(), domain: z.enum(['ask', 'deny']).optional(),
-  endpoint: z.string().max(180).regex(/^(?:stdio\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}|https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?)$/),
+  endpoint: z.string().max(180).regex(/^(?:stdio\/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}|https?:\/\/(?:[a-z0-9.-]+|\[::1\])(?::[0-9]{1,5})?)$/),
 }).refine(row => !!row.policy || !!row.domain);
 export function policyKey(row: z.infer<typeof external>) {
   return JSON.stringify([row.origin, row.endpoint, row.role, row.name]);
 }
 const timed = z.strictObject({ workflowId: editableWorkflowId, enabled: z.boolean(), trigger: scheduleTrigger });
+// Reads of the Grafana, Elasticsearch and Jaeger connections. A file written before S8-04 may name them: they are left out.
+const removedTools = new Set(['metrics_dashboards', 'metrics_query', 'logs_search', 'traces_search', 'trace_get']);
+const overrides = z.preprocess(rows => Array.isArray(rows) ? rows.filter(row => !removedTools.has(row?.name)) : rows, z.array(override).max(250));
 function unique(items: { name: string; role: string }[]) {
   return new Set(items.map(row => row.role + ':' + row.name)).size === items.length;
 }
 export const portableCollections = z.strictObject({
-  // Format 1 files from before messaging remain valid. These are suggestions,
-  // with no connection name, endpoint, authority, cursor, or service user.
-  communications: z.array(commProfile).max(4)
-    .refine(rows => new Set(rows.map(row => row.channel + '/' + row.purpose)).size === rows.length).optional(),
+  // Files written before S8-03 may name the channels. They are accepted and left out.
+  communications: z.array(z.strictObject({ channel: commChannel, purpose: z.enum(['personal', 'notices']) })
+    .refine(item => item.purpose === 'personal' || item.channel === 'mattermost')).max(4).optional(),
   repos: z.record(workflowKey, portableProject).refine(items => Object.keys(items).length <= 101 &&
     new Set(Object.values(items).map(row => row.remote.toLowerCase())).size === Object.keys(items).length),
   connections: z.record(sourceKind, connection).refine(items => sourceKind.options.every(source =>
     !items[source].reference || items[source].reference === '${secret:' + source + '}')),
   permissions: z.strictObject({
-    browser: z.enum(['ask', 'deny']), tools: z.array(override).max(250).refine(unique),
+    browser: z.enum(['ask', 'deny']), tools: overrides.refine(unique),
     external: z.array(external).max(1024).refine(rows => new Set(rows.map(policyKey)).size === rows.length),
   }),
   rules: z.array(portableRule).max(100).refine(items => new Set(items.map(row => row.id)).size === items.length),
@@ -93,9 +94,16 @@ export const importPreview = reference.extend({
   format: z.literal(1), expiresAt: z.iso.datetime(), changes: z.array(importChange).max(4096),
   warnings: z.array(line).max(4096),
 });
+/**
+ * S8-13: why a transfer did not happen, in terms the person can act on. `account`: nobody is signed in, or these settings
+ * belong to another account. `missing` and `invalid` speak of the file, `secret` of a value that looks like a key.
+ */
+export const transferRefusal = z.strictObject({ refused: z.enum(['account', 'missing', 'invalid', 'secret', 'busy']) });
+export type TransferRefusal = z.infer<typeof transferRefusal>;
 export const importChoice = reference.extend({ generation: z.int().nonnegative() });
 export const importReport = z.discriminatedUnion('confirmed', [
-  z.strictObject({ confirmed: z.literal(false) }),
+  /** `stale`: the file, the settings or the account changed since the comparison. Without it the person declined. */
+  z.strictObject({ confirmed: z.literal(false), stale: z.literal(true).optional() }),
   z.strictObject({ confirmed: z.literal(true), imported: z.array(importGroup).min(1).max(12),
     backup: z.string().regex(/^backups\/before-import-[a-f0-9-]{36}\.db$/), refreshRequired: z.boolean() }),
 ]);

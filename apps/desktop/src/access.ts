@@ -14,7 +14,8 @@ export function toolRules(db: Storage, tools: ToolCatalog, role: ToolRole, name:
   const subject = {
     role, runId: role === 'chat' || role === 'assistant' ? undefined : 'scope',
     // One chat has every tool (S8-07), its notes and lists to confirm too.
-    area: role === 'chat' ? 'personal' as const : undefined,
+    // The analyst has the browser in a browser step (S7-09), the reviewer in the check of an interface (S7-13).
+    area: role === 'chat' ? 'personal' as const : ['analyst', 'reviewer'].includes(role) && name.startsWith('browser_') ? 'browser' as const : undefined,
   };
   const resolve = (policy: typeof selection) => {
     const actual = effectivePolicy(subject, name, policy);
@@ -62,8 +63,8 @@ export function runPermitted(db: Storage, run: RunSummary) {
     return graph.nodes.every(node => { const source = stepSource(node); return !source || db.access.enabled(source); });
   }
   if (run.workflowId !== 'sentry-fix') return true;
-  // Outside the test profile the repository of the run is checked by companyFix.
-  if (db.runs.mode === 'replay' && !db.access.repo(localProject.id) || !db.access.enabled('sentry')) return false;
+  // The released app has no «Разбор ошибок» (S8-04).
+  if (db.runs.mode !== 'replay' || !db.access.repo(localProject.id) || !db.access.enabled('sentry')) return false;
   const step = db.runs.detail(run.id).steps.at(-1);
   if (!db.access.application() && (step?.kind === 'verify' || step?.kind === 'permission' && step.status !== 'completed')) return false;
   if (!db.access.application() && step?.kind === 'permission' &&
