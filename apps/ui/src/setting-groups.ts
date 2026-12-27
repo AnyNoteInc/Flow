@@ -20,7 +20,7 @@ export const sections: Section[] = [
   { id: 'workflows', title: 'Процессы и правила', icon: Spline, source: 'workflows/ · flow.db',
     terms: 'маршрут чат события входящие триггеры cron расписание задачи' },
   { id: 'watches', title: 'Наблюдения', icon: Eye, source: 'flow.db · settings',
-    terms: 'следить лимит опрос проверка смысла интервал уведомления длительность срок наблюдения' },
+    terms: 'следить лимит проверка смысла своими словами codex длительность срок наблюдения' },
   { id: 'permissions', title: 'Права и безопасность', icon: ShieldCheck, source: 'flow.db · permissions',
     terms: 'доступ инструменты запретить спросить разрешить отзыв доступа' },
   { id: 'data', title: 'Данные и журналы', icon: Database, source: 'flow.db · settings',

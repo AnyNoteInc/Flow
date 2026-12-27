@@ -76,7 +76,7 @@ export function GeneralSettings({ value, busy, change, system, api }: SettingPro
       })}
     </Rows>
     <Rows title="Уведомления и запуск">
-      <Switch label="Уведомления" hint="Показывать в окне новые решения и события наблюдений." disabled={busy}
+      <Switch label="Уведомления" hint="О новых решениях и наблюдениях: в окне, а когда вы в другой программе — уведомлением macOS." disabled={busy}
         checked={value.notifications} onChange={notifications => void change('general', { notifications })} />
       <Switch label="Автозапуск" hint={loginHints[system?.loginItem ?? 'unavailable']} disabled={busy}
         checked={value.launchAtLogin} onChange={launchAtLogin => void change('general', { launchAtLogin })} />

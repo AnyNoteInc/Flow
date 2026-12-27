@@ -4,7 +4,7 @@ import type { ComputerPolicy, ComputerReason, ComputerRule, ComputerUseStatus } 
 import type { AccountControl } from './account'
 
 // S8-08: Computer Use is the one that ships with Codex in the ChatGPT app. Flow starts it, and says what is missing.
-const reasons: Record<ComputerReason, string> = {
+export const reasons: Record<ComputerReason, string> = {
   ready: 'Агент в чате может читать программы на этом Mac и работать в них. О каждой программе он спросит.',
   offline: 'Codex не отвечает.',
   signedOut: 'Войдите через ChatGPT.',
