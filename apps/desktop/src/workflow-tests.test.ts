@@ -149,3 +149,27 @@ it('invalidates a pending publication only when an effective profile used in the
   expect(service.decide({ id, version: card.version, digest: card.digest, decision: 'approve' }).status).toBe('expired');
   expect(() => service.request({ ...target, action: 'publish' })).toThrow('Fresh test');
 });
+
+it('does not check text nobody can see, and tells why', async () => {
+  const { digest } = catalog.save({ graph, expected: null });
+  const hidden = { ...graph, name: 'Сводка\u200b' };
+  catalog.files.write(hidden, true, digest);
+  const { draft } = catalog.get(graph.id);
+  const runtime = () => ({ node: 'missing', cli: 'missing', launcher: '', extensions: home, version: '0', nodeMajor: '0' });
+  const tests = workflowTests({ home, catalog, history: db.graphs, runtime, agent, transcript: '1'.repeat(64) });
+  expect(await tests.test({ ...input, version: { revision: draft!.revision, digest: draft!.digest } })).toEqual({ ok: false, reason: 'text' });
+  await tests.close();
+});
+
+it('never lets an automatic save go over a version whose check was cancelled', async () => {
+  const at = ({ revision, digest }: { revision: number; digest: string }) => ({ revision, digest });
+  const first = at(catalog.save({ graph, expected: null, autosave: true }));
+  const runtime = () => ({ node: 'missing', cli: 'missing', launcher: '', extensions: home, version: '0', nodeMajor: '0' });
+  const tests = workflowTests({ home, catalog, history: db.graphs, runtime, agent, transcript: '1'.repeat(64) });
+  const result = tests.test({ ...input, version: first });
+  tests.cancel(input.testId);
+  expect(await result).toEqual({ ok: false, reason: 'cancelled' });
+  expect(catalog.save({ graph: { ...graph, name: 'После проверки' }, expected: first, autosave: true }).revision).toBe(2);
+  expect(catalog.version(graph.id, 1)).toMatchObject(first);
+  await tests.close();
+});

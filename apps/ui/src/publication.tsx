@@ -3,7 +3,7 @@ import { Button, Chip } from '@flow/design-system'
 import { dailyMailId, readsMailbox, type PublicationCard, type WorkflowActor } from '@flow/shared'
 import { Check } from './icons'
 import { workflowLink } from './routes'
-import { stepNames, TestReport } from './workflow-test'
+import { profileText, stepNames, TestReport } from './workflow-test'
 import { channelNames } from './comm-data'
 import { roleNames } from './setting-groups'
 import { triggerText } from './trigger-text'
@@ -54,10 +54,12 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
   const mailbox = readsMailbox(content) ? content.mailbox ?? (content.connections.includes('okno') ? 'okno' : 'apple') : undefined
   const { browser, trigger } = content
   const facts: [string, string | undefined][] = [
-    ['Запуск', triggerText(trigger)],
+    ['Проект', content.project], ['Запуск', triggerText(trigger)],
     ['Читает почту', mailbox && mailboxes[mailbox]],
     ['Сайт', browser?.url], ['Задача на сайте', browser?.task], ['Вход на сайт', browser && signins[browser.signin]],
     ['Подключения', mailbox ? undefined : content.connections.join(', ')],
+    ['Репозитории', content.repositories.join(', ')],
+    ['Память Codex', content.memory === undefined ? undefined : content.memory ? 'Агенты помнят прошлые прогоны' : 'Не используется'],
     ['Каналы', content.channels.map(value => trigger.kind === 'message' && value === trigger.source ? channelNames[trigger.source] : '#' + value).join(', ')],
   ]
   return <article className="decision-card publication" data-current={pending} aria-label={titles[content.action] + ' · ' + content.name}>
@@ -72,9 +74,12 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
       {content.action !== 'publish' && content.workflowId === dailyMailId && ' Сохранённые сводки останутся в памяти процессов.'}</p>
     <div className="publication-details">
       <dl>{facts.map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-      {content.agents.map(node => <details key={node.id}>
-        <summary>{node.name} · {roleNames[node.parameters.role]}{node.parameters.model !== 'default' && ' · ' + node.parameters.model}</summary><p>{node.parameters.prompt}</p>
-      </details>)}
+      {content.agents.map(node => {
+        const profile = content.profiles?.find(item => item.id === node.id)
+        return <details key={node.id}>
+          <summary>{node.name} · {roleNames[node.parameters.role]}{profile ? ' · ' + profileText(profile) : node.parameters.model !== 'default' && ' · ' + node.parameters.model}</summary><p>{node.parameters.prompt}</p>
+        </details>
+      })}
       {!!content.routes?.length && <details><summary>Правила событий</summary>
         <ul>{content.routes.map((route, index) => <li key={index}>{route}</li>)}</ul></details>}
       {/* What a process may do with the mailbox is said there, and the person agrees to it here. */}
@@ -83,7 +88,7 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
         {content.changes.length ? <ul>{content.changes.map((line, i) => <li key={i}>{line}</li>)}</ul> : <p>Изменений нет, версия включается снова.</p>}
         <p>Автор: {actor(content.author)}. Запросил: {actor(content.requester)}.</p></details>
     </div>
-    {content.report && <TestReport value={content.report} names={names} />}
+    {content.report && <TestReport value={content.report} names={names} earlier={content.earlier} />}
     {error && <p role="alert">Не удалось сохранить решение. Обновите «Входящие».</p>}
     <footer>
       {pending && <>

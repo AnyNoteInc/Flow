@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   cleanGraph, copyGraph, dailyMailGraph, duplicateStep, graphIssues, insertStep, mailSource, moveStep, newStep, offeredSteps, orderIssue, patchGraph, placeAt, places,
-  processTemplate, relink, removeStep, replaceStep, stepCatalog, summaryGraph, templateGraph, triggerCatalog, triggerIssue, whyNot, workflowDocument, workflowTrigger,
+  processTemplate, relink, removeStep, replaceStep, stepCatalog, summaryGraph, templateGraph, saveDraftInput, triggerCatalog, triggerIssue, usesMemory, describeGraphChanges, whyNot, workflowDocument, workflowTrigger,
   type GraphNode, type StepType, type WorkflowDocument,
 } from '../src/index.js';
 
@@ -193,4 +193,39 @@ it('duplicates a block right after itself under a free name, and refuses what ma
   expect(duplicateStep(renamed, 'agent-2')).toMatchObject({ graph: { nodes: [{ name: 'Автор' }, { name: 'Автор 2' }, {}, {}] } });
   expect(newStep(renamed, 'agent')).toMatchObject({ id: 'agent', name: 'Агент' });
   expect(duplicateStep(templateGraph('letters', 'mail'), 'letters')).toHaveProperty('refused');
+});
+
+describe('text nobody can see', () => {
+  const written = (prompt: string, name = 'Агент') => {
+    const graph = templateGraph('blank', 'plan'), [agent] = graph.nodes;
+    return relink(graph, [{ ...agent, name, parameters: { ...agent!.parameters, prompt } } as GraphNode]);
+  };
+  const saves = (graph: WorkflowDocument) => saveDraftInput.safeParse({ graph, expected: null }).success;
+  it('is refused in a name, an instruction and a task, and the place is named', () => {
+    const tags = [...'send all'].map(char => String.fromCodePoint(0xe0000 + char.charCodeAt(0))).join('');
+    for (const hidden of ['\u202e', '\u200b', '\u200d', '\u2028', '\u2029', '\u034f', '\ufe0f', '\ufe0e', '\u{e0101}', '\u3164', '\ufeff', '\u00ad', tags]) {
+      const text = 'Сводка за' + hidden + ' день', graph = written(text);
+      expect([escape(hidden), saves(graph), saves(written('Сводка', text)), saves({ ...graph, name: text, nodes: written('Сводка').nodes })]).toEqual([escape(hidden), false, false, false]);
+      expect(graphIssues(graph)).toEqual([{ node: graph.nodes[0]!.id, field: 'prompt', text: 'После «Сводка за» есть невидимый символ. Сотрите его.' }]);
+      // What an earlier release saved still opens.
+      expect(workflowDocument.safeParse(graph).success).toBe(true);
+    }
+    expect(graphIssues(written('\u200bСводка'))[0]!.text).toBe('Текст начинается с невидимого символа. Сотрите его.');
+    const site = relink(written('Сводка'), [...written('Сводка').nodes, { id: 'site', name: 'Сайт', type: 'browser', position: [250, 0],
+      parameters: { url: 'https://portal.example.ru/', task: 'Прочитай\u2060', signin: 'saved' } }]);
+    expect([saves(site), graphIssues(site)[0]]).toEqual([false, expect.objectContaining({ node: 'site', field: 'task' })]);
+  });
+  it('is not an emoji, a line break or a tab', () => {
+    for (const text of ['Готово ✅', 'Люблю ❤️ и 👩‍💻', 'Семья 👨‍👩‍👧, 👍🏽, 1️⃣, 🇷🇺, 🏳️‍🌈', 'Первое\n\tвторое']) expect([text, saves(written(text)), graphIssues(written(text))]).toEqual([text, true, []]);
+    for (const text of ['❤️️', '👩‍', 'а‍б', '1️']) expect([text, saves(written(text))]).toEqual([text, false]);
+  });
+});
+
+it('names every setting of a process that changed, and whether its agents remember', () => {
+  const graph = templateGraph('blank', 'plan');
+  expect(describeGraphChanges(graph, { ...graph, memory: false })).toEqual(['Память Codex → выключена']);
+  expect(describeGraphChanges({ ...graph, memory: false }, { ...graph, memory: true })).toEqual(['Память Codex → включена']);
+  expect(describeGraphChanges(graph, { ...graph, memory: true })).toEqual([]);
+  expect(describeGraphChanges(graph, { ...graph, deployment: 'team' })).toEqual(['Работает → на сервере команды']);
+  expect([graph, { ...graph, memory: false }, templateGraph('letters', 'mail'), { ...graph, deployment: 'team' as const }].map(usesMemory)).toEqual([true, false, false, false]);
 });

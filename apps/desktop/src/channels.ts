@@ -187,6 +187,7 @@ export const requestChannels = [
   'workflows.create',
   'workflows.remove',
   'workflows.saveDraft',
+  'workflows.keepEdits',
   'workflows.retryDeployment',
   'workflows.validate',
   'workflows.test',

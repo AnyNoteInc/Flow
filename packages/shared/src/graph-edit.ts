@@ -1,5 +1,5 @@
 import { scheduleTrigger } from './schedules.ts';
-import { connectSteps, instructionIssue, workflowDocument, type GraphNode, type WorkflowDocument } from './workflows.ts';
+import { connectSteps, instructionIssue, unseenTexts, workflowDocument, type GraphNode, type WorkflowDocument } from './workflows.ts';
 
 export type StepType = GraphNode['type'];
 /** What the palette offers. The other types stay readable in old processes and are never added again. */
@@ -169,6 +169,8 @@ export function graphIssues(draft: WorkflowDocument): GraphIssue[] {
   for (const node of graph.nodes) if (graph.nodes.some(other => other !== node && other.name === node.name))
     add({ node: node.id, field: 'name', text: 'Такое название уже есть.' });
   if (graph.trigger.kind === 'schedule' && !scheduleTrigger.safeParse(graph.trigger).success) add({ field: 'cron', text: fieldTexts.cron! });
+  // Before the schema: it also reads what an earlier release saved.
+  unseenTexts(graph).forEach(add);
   const parsed = workflowDocument.safeParse(graph);
   if (!parsed.success) for (const { path } of parsed.error.issues) {
     if (!path.length || path[0] === 'connections') continue; // the order and the names are named above

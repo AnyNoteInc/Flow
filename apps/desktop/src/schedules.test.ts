@@ -8,7 +8,7 @@ import { createRedactor } from '@flow/logging';
 import { summaryGraph, type ScheduleTrigger } from '@flow/shared';
 import { workflowCatalog } from './workflow-catalog';
 import { publicationService, revisionOf } from './publication';
-import { summaryFixture } from './summary';
+import { summaryFixture, testedProfiles } from './summary';
 import { firstDate, nextDates, scheduleRunner } from './schedules';
 
 const schedule: ScheduleTrigger = { kind: 'schedule', cron: '0 9 * * 1-5', timeZone: 'Europe/Moscow', catchUp: true };
@@ -55,7 +55,7 @@ function prepare(trigger = schedule, action: 'publish' | 'unpublish' | 'archive'
   if (action === 'publish') db.graphs.recordTest({ id, version, testId: randomUUID(), ok: true,
     finishedAt: new Date(now).toISOString(), executionId: '1', fixture: fixture.fixture, steps: graph.nodes.map(n => n.id),
     sent: 0, events: 3, channel: 'billing', summary: 'Результат' });
-  const service = publicationService(catalog, { validate: fixture.validate, checked: () => db.graphs.tested(id, version) }, db, vi.fn());
+  const service = publicationService(catalog, { validate: fixture.validate, profiles: graph => testedProfiles(graph), checked: () => db.graphs.tested(id, version) }, db, vi.fn());
   const next = service.request({ id, version, action });
   const original = db.publications.get(next.id);
   return (decision: 'approve' | 'reject' = 'approve') => {

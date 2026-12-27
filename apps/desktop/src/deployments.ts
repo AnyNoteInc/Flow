@@ -117,8 +117,8 @@ export function workflowDeployments(db: Storage, catalog: WorkflowCatalog, tests
       }
       const record = catalog.get(id);
       if (registry.rights(id, version.revision) !== latest.rights) throw new InvalidApproval('rights');
-      // The version that already runs was approved again as it is: neither its draft nor a newer check matters.
-      const again = action === 'publish' && !content.draft && sameRevision(version, previous);
+      // To stop a process, or to approve the version that already runs again as it is, neither the draft nor a newer check matters.
+      const again = action !== 'publish' || (!content.draft && sameRevision(version, previous));
       if (record.damagedDraft || (!again && !sameRevision(record.draft, content.draft))) throw new InvalidApproval('draft');
       if (!again && JSON.stringify(tests.checked({ id, version })) !== JSON.stringify(report)) throw new InvalidApproval('check');
     }

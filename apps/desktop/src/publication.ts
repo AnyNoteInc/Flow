@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { Storage } from '@flow/db';
 import {
-  describeGraphChanges, isDailyMail, mailSource, publicationContent, readsMailbox, resultPlace, publishInput, Refusal, sameRevision, type GraphRevision, type PublicationCard,
+  describeGraphChanges, isDailyMail, mailSource, publicationContent, readsMailbox, resultPlace, publishInput, Refusal, sameRevision, unseenTexts, usesMemory, type GraphRevision, type PublicationCard,
   type PublicationDecision, type PublishInput, type WorkflowDocument, type WorkflowActor,
 } from '@flow/shared';
+import { rightChanges } from './right-changes';
 import type { WorkflowCatalog } from './workflow-catalog';
 import type { WorkflowTests } from './workflow-tests';
 
@@ -28,7 +29,7 @@ export function mailboxOwner(workflow: string, owner: string | undefined, source
   return owner && source ? createHash('sha256').update(JSON.stringify([workflow, source, owner])).digest('hex') : undefined;
 }
 
-export function publicationService(catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'checked' | 'validate'>,
+export function publicationService(catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'checked' | 'validate' | 'profiles'>,
   db: Storage, changed: (card: PublicationCard) => void, grant?: (graph:WorkflowDocument)=>string, owner?: () => string | undefined,
   exchangeSource?: () => string | undefined) {
   const store = db.publications;
@@ -46,7 +47,9 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     const mailbox = action === 'publish' ? mailSource(graph) : undefined;
     const mail = !!mailbox, summary = isDailyMail(graph);
     // Its check stays the one the person approved it with. A process that reads letters depends on the model of that check.
-    const report = tests.checked(input) ?? (again && !mail && sameRevision(previous?.card.content.version, version) ? previous!.card.content.report : null);
+    // To stop a process its draft and its check do not matter: an edit in the chat leaves that card alone.
+    const checked = action === 'publish' ? tests.checked(input) : null;
+    const report = checked ?? (again && !mail && sameRevision(previous?.card.content.version, version) ? previous!.card.content.report : null);
     const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
     const exchange = mailbox === 'okno';
     const source = exchange ? exchangeSource?.() : 'com.apple.mail';
@@ -55,6 +58,7 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     if (mail && !exchange && (!commGrant || db.runs.mode !== 'live' || !db.access.application()))
       throw new Error('Apple Mail access unavailable');
     if (action === 'publish') {
+      if (unseenTexts(graph).length) throw new Error('Hidden text');
       const validation = tests.validate(graph);
       const sameModel = !mail || previous?.card.content.report?.profiles?.[0]?.model === report?.profiles?.[0]?.model;
       if (!report || !validation.ok || report.fixture !== validation.fixture || report.steps.length !== graph.nodes.length ||
@@ -66,7 +70,9 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     const author = db.graphs.author(id, version.revision);
     const changes = action === 'publish' ? describeGraphChanges(published?.graph, graph) :
       [action === 'unpublish' ? 'Остановить новые прогоны' : 'Остановить новые прогоны и переместить процесс в архив'];
-    if (renewed) changes.push('Настройки доступа, которыми пользуется процесс, изменились. Сам процесс прежний.');
+    // An approval of an earlier release has no list of its settings, and then the line says only that they changed.
+    const differ = renewed && previous.settings ? rightChanges(previous.settings, store.settings(id, version.revision)) : [];
+    if (renewed) changes.push('Настройки доступа, которыми пользуется процесс, изменились. Сам процесс прежний.', ...differ);
     if (mailbox && !summary) changes.push(
       exchange ? 'Процесс читает «Входящие» вашего ящика Exchange: «Поток» запускает ~/.local/bin/perry tools okno mcp serve --confirm с настройками okno. Разрешён только поиск search_mail.' :
         'Процесс читает через Computer Use видимый список писем в Apple Mail. Должна быть открыта папка «Входящие» рабочего ящика Exchange.',
@@ -112,7 +118,7 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     const site = graph.nodes.find(node => node.type === 'browser')?.parameters;
     return publicationContent.parse({
       kind: 'publication', action, workflowId: id, name: graph.name, project: graph.project, trigger: graph.trigger,
-      version, previous: applied, draft: draft && !again ? revisionOf(draft) : null, author, requester, report, changes,
+      version, previous: applied, draft: action === 'publish' && draft && !again ? revisionOf(draft) : null, author, requester, report, changes,
       ...commGrant && {commGrant}, bindings: store.bindings(id), routes: db.routing.list().filter(rule => rule.workflowId === id && rule.enabled)
         .map(rule => [rule.source, rule.project, rule.eventType, rule.state, rule.minimum, rule.contains,
           'приоритет ' + rule.priority, rule.inbox === 'ask' ? 'через «Входящие»' : 'в очередь'].filter(Boolean).join(' · ')),
@@ -121,7 +127,10 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
       channels: graph.nodes.flatMap(node => node.type === 'communicate' && message ?
         [node.parameters.target==='origin'?message.source:node.parameters.room] : node.type === 'draft' && !delivery && !resultPlace.safeParse(node.parameters.channel).success ? [node.parameters.channel] : []),
       // No network, repository or Code node is representable in the current allowlist.
-      addresses: [], repositories: [], codeNodes: [],
+      addresses: [], codeNodes: [],
+      // The agents of a process that reads letters reach no code.
+      repositories: mailSource(graph) ? [] : store.settings(id, version.revision).repos.map(repo => repo.id),
+      ...action === 'publish' && { memory: usesMemory(graph), profiles: tests.profiles(graph), ...!checked && { earlier: true } },
       ...team && { server: settings.device!.server },
       ...mailbox && !summary && { mailbox }, ...site && { browser: site },
     });
@@ -147,20 +156,28 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     refresh,
     list() { refresh(); return store.list().filter(card => !waitingForAccount(card)); },
     request(input: PublishInput, requester: WorkflowActor = { by: 'user', tool: 'requestPublication' }) {
+      if (requester.by !== 'user') {
+        // Only the person puts another question in place of the person's own (S8-11).
+        refresh(input.id);
+        const mine = store.list(true).find(({ content }) => content.workflowId === input.id && content.requester.by === 'user');
+        if (mine?.content.action === input.action && sameRevision(mine.content.version, input.version)) return { id: mine.id };
+        if (mine) throw new Refusal('CONFLICT');
+      }
       const item = store.create(describe(input, requester));
       changed(item);
       return { id: item.id };
     },
     /**
      * The process stopped because settings it uses changed: the question goes to «Входящие» by itself (S8-11).
-     * A refusal of the same question stands, so it is not asked again.
+     * A card that waits already comes first, whoever asked. A refusal of the same question stands, so it is not asked again.
      */
     renew(id: string) {
       const { published } = catalog.get(id);
       if (!published) return;
+      refresh(id);
       const rights = store.rights(id, published.revision);
-      if (store.list().some(({ status, content }) => content.workflowId === id && content.action === 'publish' && content.rights === rights &&
-          sameRevision(content.version, published) && (status === 'pending' || status === 'rejected'))) return;
+      if (store.list().some(({ status, content }) => content.workflowId === id && (status === 'pending' ||
+          (status === 'rejected' && content.action === 'publish' && content.rights === rights && sameRevision(content.version, published))))) return;
       this.request({ id, action: 'publish', version: revisionOf(published) }, { by: 'system', tool: 'rights' });
     },
     decide(input: PublicationDecision) {

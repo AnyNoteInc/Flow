@@ -36,14 +36,13 @@ export function graphHistory(db: Database.Database, mode: ExecutionMode) {
         actor: JSON.parse(row.author), summary: row.summary,
       }));
   }
-  /** The last draft, while automatic saves may still go over it: no test, run or card names this version. */
+  /** The last draft, while automatic saves may still go over it: no check of it began, and no run or card names it. */
   function open(id: string, now: number) {
     const row = db.prepare<[string, string], Row>(rows + ' ORDER BY revision DESC LIMIT 1').get(mode, id);
     if (!row || row.status !== 'draft' || row.saving_since === null || now - row.saving_since >= savingSpan || now < row.saving_since) return;
-    const used = db.prepare(`SELECT 1 FROM runtime.workflow_tests WHERE mode=@mode AND workflow_id=@id AND revision=@revision
-      UNION ALL SELECT 1 FROM runtime.runs WHERE workflow_id=@id AND graph_digest=@digest
+    const used = db.prepare(`SELECT 1 FROM runtime.runs WHERE workflow_id=@id AND graph_digest=@digest
       UNION ALL SELECT 1 FROM runtime.inbox_items WHERE mode=@mode AND workflow_id=@id AND instr(content,@digest)`)
-      .get({ mode, id, revision: row.revision, digest: row.digest });
+      .get({ mode, id, digest: row.digest });
     return used ? undefined : row.revision;
   }
   function record(item: VersionedWorkflow, source: WorkflowActor, status: 'draft' | AppliedVersion['status'] = 'draft') {
@@ -105,9 +104,13 @@ export function graphHistory(db: Database.Database, mode: ExecutionMode) {
       const report = workflowTestReport.parse(JSON.parse(saved));
       return report.id === id && sameRevision(version, report.version) ? report : null;
     },
-    forgetTest(id: string, version: GraphRevision) {
+    /** The last report of the version is void, and no automatic save goes over it any more, whatever the check shows. */
+    startTest(id: string, version: GraphRevision) {
       if (!sameRevision(get(id, version.revision), version)) throw new Error('Wrong test version');
-      db.prepare('DELETE FROM runtime.workflow_tests WHERE mode=? AND workflow_id=? AND revision=?').run(mode, id, version.revision);
+      db.transaction(() => {
+        db.prepare('DELETE FROM runtime.workflow_tests WHERE mode=? AND workflow_id=? AND revision=?').run(mode, id, version.revision);
+        db.prepare('UPDATE runtime.workflow_changes SET saving_since=NULL WHERE mode=? AND workflow_id=? AND revision=?').run(mode, id, version.revision);
+      }).immediate();
     },
     recordTest(result: WorkflowTestReport) {
       const report = workflowTestReport.parse(result);

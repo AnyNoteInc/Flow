@@ -63,6 +63,7 @@ import { observabilityTools, type ObservabilitySource } from './observability-to
 import type { RoleBindings } from './role-bindings';
 import type { ProcessMemories } from './process-memory';
 import { browserSteps, type BrowserStepOptions } from './browser-step';
+import { unfinishedEdits } from './unfinished-edits';
 
 declare const QA_MAIL: MailFixture | null;
 declare const TEST_TRANSCRIPT: string;
@@ -401,6 +402,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     } catch { logs.log('warn', 'workflow.scan.failed', 'Не удалось прочитать каталог процессов'); }
   }
   reconcileFiles();
+  const edits = unfinishedEdits(account.owner);
   function drafts() {
     if (!catalog || shuttingDown) throw new Error('Drafts unavailable');
     return catalog;
@@ -648,9 +650,15 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     'workflows.list': list,
 
     'workflows.builtin': () => builtin || replay ? issueTopology() : [],
-    'workflows.get': id => ({ ...drafts().get(id), deployment: deploy?.state(id), blocked: deploy?.blocked(id) }),
+    'workflows.get': id => ({ ...drafts().get(id), ...edits.read(id), deployment: deploy?.state(id), blocked: deploy?.blocked(id) }),
     'workflows.version': ({ id, revision }) => drafts().version(id, revision),
-    'workflows.saveDraft': input => { checkTrigger(input.graph.trigger); return saved(drafts().save(input)); },
+    'workflows.saveDraft': input => {
+      checkTrigger(input.graph.trigger);
+      const result = saved(drafts().save(input));
+      edits.saved(result.graph.id, input.expected, result);
+      return result;
+    },
+    'workflows.keepEdits': input => { edits.keep(input); return null; },
     'workflows.create': input => saved(drafts().create(input)),
     'workflows.remove': input => {
       if (deploy?.busy(input.id)) return { ok: false, reason: 'changed' };
@@ -658,6 +666,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       if (result.ok) {
         // A card that asked to publish the draft has nothing to publish.
         reviews?.refresh(input.id);
+        edits.forget(input.id);
         publish('workflows.changed', drafts().summary(input.id));
         logs.log('info', 'workflow.removed', 'Черновик процесса удалён', { data: { workflowId: input.id } });
       }

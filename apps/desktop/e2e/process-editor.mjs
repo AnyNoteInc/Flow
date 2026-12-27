@@ -333,3 +333,57 @@ test('S8-11: a copy of the mail summary reads recorded letters, gives them to a 
       await rm(home, { recursive: true, force: true, maxRetries: 3 });
     }
   });
+
+test('S8-11: a window closed right after typing gives the text back, also a text that cannot be saved',
+  { timeout: 240_000, skip: process.platform !== 'darwin' && 'The pilot platform is macOS' }, async () => {
+    const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-unsaved-'));
+    let desktop, page;
+    try {
+      ({ desktop, page } = await open(home));
+      await page.evaluate(() => window.flow.settings.set('general', { tray: true }));
+      const { graph } = await page.evaluate(() => window.flow.workflows.create({ kind: 'template', template: 'day' }));
+      const field = name => page.getByRole('textbox', { name, exact: true });
+      const show = async () => {
+        await page.evaluate(id => { window.location.hash = '#/processes?workflow=' + id; }, graph.id);
+        await tile(page, graph.nodes[0].name).click();
+        await field('Инструкция').waitFor();
+      };
+      const reopen = async () => {
+        await page.close();
+        assert.equal(await desktop.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 0);
+        const opened = desktop.waitForEvent('window');
+        await desktop.evaluate(({ app }) => { app.emit('activate'); });
+        page = await opened;
+        page.setDefaultTimeout(30_000);
+        await page.getByRole('heading', { level: 1 }).first().waitFor();
+        await show();
+      };
+      const stored = () => page.evaluate(async id => (await window.flow.workflows.get(id)).draft.graph.nodes[0].parameters.prompt, graph.id);
+      await show();
+      await field('Инструкция').fill('Составь план и не торопись.');
+      await reopen();
+      assert.equal(await field('Инструкция').inputValue(), 'Составь план и не торопись.');
+      await saved(page);
+      assert.equal(await stored(), 'Составь план и не торопись.');
+
+      // A text that cannot be saved is there again with its reason, and nothing of it reached the disk.
+      await field('Инструкция').fill('Невидимое\u200b слово');
+      await page.getByText('После «Невидимое» есть невидимый символ. Сотрите его.').first().waitFor();
+      await reopen();
+      assert.equal(await field('Инструкция').inputValue(), 'Невидимое\u200b слово');
+      await page.getByText('После «Невидимое» есть невидимый символ. Сотрите его.').first().waitFor();
+      assert.equal(await stored(), 'Составь план и не торопись.');
+      assert.equal((await readFile(join(home, 'workflows', graph.id + '.draft.json'), 'utf8')).includes('Невидимое'), false);
+      await field('Инструкция').fill('');
+      await reopen();
+      assert.equal(await field('Инструкция').inputValue(), '');
+      await field('Инструкция').fill('Готово');
+      await saved(page);
+      await reopen();
+      assert.equal(await field('Инструкция').inputValue(), 'Готово');
+      assert.equal(await page.evaluate(async id => (await window.flow.workflows.get(id)).unfinished, graph.id), undefined);
+    } finally {
+      await desktop?.close();
+      await rm(home, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { graphIssues, type VersionedWorkflow, type WorkflowDocument } from '@flow/shared'
+import { useEffect, useMemo, useReducer, useState } from 'react'
+import { graphIssues, sameRevision, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
 import { draftSaver, type SaveState } from './draft-saver'
 
 export interface History { past: WorkflowDocument[]; now: WorkflowDocument; future: WorkflowDocument[]; mark?: string }
@@ -19,41 +19,36 @@ export function history(state: History, action: HistoryAction): History {
   }
 }
 
-/** Edits that cannot be saved yet, kept while the application is open: the person may leave the page to look something up. */
-const unfinished = new Map<string, { base: VersionedWorkflow | null; graph: WorkflowDocument }>()
-
 /** The draft on the screen: its history, its reasons not to be saved, and the saver. `draft` is null until the first edit of a published process. */
-export function useDraft(draft: VersionedWorkflow | null, shown: WorkflowDocument) {
-  const id = shown.id
-  // Kept edits go on top of the version they were made on: if it changed meanwhile, saving them says so.
-  const [first] = useState(() => { const kept = unfinished.get(id); return { base: kept ? kept.base : draft, shown, now: kept?.graph ?? shown } })
+export function useDraft({ id, draft, person, unfinished }: WorkflowRecord, shown: WorkflowDocument) {
+  // Edits the core kept for this person go on top of the version they were made on: if it changed meanwhile, saving them says so.
+  const [first] = useState(() => {
+    const on = unfinished ? unfinished.base : draft
+    return { on, graph: sameRevision(on, draft) ? shown : undefined, now: unfinished ? JSON.parse(unfinished.text) as WorkflowDocument : shown }
+  })
   const [state, change] = useReducer(history, { past: [], now: first.now, future: [] })
   const [saving, show] = useState<SaveState>('saved')
-  const latest = useRef(state.now)
   const [saver] = useState(() => draftSaver({
     show, save: (graph, expected) => window.flow!.workflows.saveDraft({ graph, expected, autosave: true }),
     read: async () => (await window.flow!.workflows.get(id)).draft,
     replaced: next => change({ kind: 'load', graph: next.graph }),
+    // The window may close at any moment and the application goes on: the core has every edit before it is saved.
+    keep: edits => { if (person) window.flow?.workflows.keepEdits({ id, person, edits: edits && { base: edits.base, text: JSON.stringify(edits.graph) } }).catch(() => {}) },
   }))
   useEffect(() => {
     const api = window.flow
     if (!api) return
-    saver.open(first.base, first.base?.graph ?? first.shown)
+    saver.open(first.on, first.graph)
     const stop = api.on('workflows.changed', row => { if (row.id === id) void saver.outside() })
     const hide = () => { if (document.hidden) void saver.push() }
     document.addEventListener('visibilitychange', hide)
     return () => {
       stop()
       document.removeEventListener('visibilitychange', hide)
-      void saver.flush().then(saved => {
-        if (saved) unfinished.delete(id)
-        else unfinished.set(id, { base: saver.base(), graph: latest.current })
-      }).finally(saver.close)
+      void saver.flush().finally(saver.close)
     }
   }, [id, first, saver])
-  useEffect(() => { latest.current = state.now; saver.edit(state.now) }, [state.now, saver])
+  useEffect(() => { saver.edit(state.now) }, [state.now, saver])
   const issues = useMemo(() => graphIssues(state.now), [state.now])
   return { graph: state.now, change, saving, issues, saver, canUndo: state.past.length > 0, canRedo: state.future.length > 0 }
 }
-/** The process is gone: nothing of it comes back when its id is used again. */
-export function forgetDraft(id: string) { unfinished.delete(id) }

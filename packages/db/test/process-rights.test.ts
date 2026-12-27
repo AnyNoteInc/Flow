@@ -88,6 +88,24 @@ it('carries over the approvals nothing has changed for, and later changes elsewh
   expect(holds('sample')).toBe(false);
 });
 
+it('carries over an approval of a process with repositories, and the roles it does not use stay out', async () => {
+  const roles = (agents: string[]) => "UPDATE repos SET details='" + JSON.stringify({ workflows: ['sample'], agents }) + "'";
+  flow("INSERT INTO repos(id,remote,default_branch,perimeter,enabled,details) VALUES('own','git@example.com:own.git','main',1,1,'{}');" + roles(['reviewer', 'analyst']));
+  approve(graph);
+  db = await open();
+  expect(holds('sample')).toBe(true);
+  expect(db.publications.latest('sample')!.settings).toEqual(db.publications.settings('sample', 1));
+  expect(db.publications.settings('sample', 1).repos).toEqual([expect.objectContaining({ id: 'own', agents: ['analyst'] })]);
+  db.close();
+  flow(roles(['analyst', 'developer']));
+  db = await open();
+  expect(holds('sample')).toBe(true);
+  db.close();
+  flow(roles(['developer']));
+  db = await open();
+  expect(holds('sample')).toBe(false);
+});
+
 it('leaves an approval whose settings had changed before the update without rights for good', async () => {
   approve(graph);
   flow("UPDATE permissions SET policy='allow' WHERE scope='analyst'");

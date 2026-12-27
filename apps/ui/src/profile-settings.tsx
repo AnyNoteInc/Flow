@@ -141,7 +141,7 @@ export function RoleSettings({ value, change, busy, system, account, instruction
         </Row>)}
     </Rows></TabPanel>
     {live && !instructions && models?.length === 0 && <Notice kind="warning">Codex не вернул список моделей. Пока доступна модель по умолчанию.</Notice>}
-    <p className="preference-caption">{live ? 'Действует для новых прогонов. Модель, указанная в шаге процесса, имеет приоритет.' :
+    <p className="preference-caption">{live ? 'Действует со следующего прогона, публиковать процессы снова не нужно. Модель, указанная в шаге процесса, имеет приоритет.' :
       'Профиль действует для новых прогонов учебных процессов. Модель из шага имеет приоритет. Встроенный PAY-241 использует фиксированные роли. Источник настроек роли — flow.db.'}</p>
   </>
 }

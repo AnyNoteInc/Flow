@@ -12,6 +12,7 @@ import { WorkflowEditor } from './workflow-editor'
 import { WorkflowFrame } from './workflow-frame'
 import { Versions, WorkflowRuns } from './workflow-history'
 import { recordedStep } from './workflow-status'
+import { useGeneration } from './owner'
 import { workflowLink } from './routes'
 import './workflow.css'
 
@@ -37,6 +38,8 @@ export function WorkflowPage({ id, run, scope, live = false, block = '' }: { id:
   const [view, setView] = useState<View>()
   const [failed, setFailed] = useState(false)
   const [attempt, retry] = useState(0)
+  // Another account may have signed in: the record tells whose unfinished edits are on the page.
+  const session = useGeneration()
   useEffect(() => {
     const api = window.flow
     if (!api) return
@@ -49,13 +52,13 @@ export function WorkflowPage({ id, run, scope, live = false, block = '' }: { id:
       [api.on('workflows.changed', row => { if (row.id === id) reload() })]
     reload()
     return () => { ++seq; stops.forEach(stop => stop()) }
-  }, [id, run, attempt])
+  }, [id, run, attempt, session])
   if (!view) return <WorkflowFrame title={<h1>Процесс</h1>}>{failed ?
     <Empty action={<Button onClick={() => retry(value => value + 1)}>Повторить</Button>}>Не удалось открыть процесс.</Empty> : <Empty>Открываем процесс…</Empty>}</WorkflowFrame>
   if ('template' in view) return <TemplateView {...view} scope={scope} />
   if ('version' in view) return <RunView {...view} />
   const { record } = view, shown = record.draft ?? record.published
-  return shown ? <WorkflowEditor key={record.damagedDraft} {...{ record, shown, scope, live }} start={block === 'start' ? startTile : block} /> : <DamagedView record={record} />
+  return shown ? <WorkflowEditor key={[record.person, record.damagedDraft].join()} {...{ record, shown, scope, live }} start={block === 'start' ? startTile : block} /> : <DamagedView record={record} />
 }
 
 /** A run on the canvas: what every block answered, as it happens. */

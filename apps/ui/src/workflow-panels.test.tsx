@@ -62,6 +62,12 @@ it('shows the site, the task and the sign-in of a browser block and nothing empt
   expect(mail).toContain('Apple Mail')
   expect([html, mail].map(text => text.includes('<details open=""><summary>Что изменилось'))).toEqual([false, true])
   expect(mail).not.toContain('Сайт')
+  // A renewed approval: today's model beside each agent, and the old check said to be old.
+  const profile = { id: graph.nodes[0]!.id, model: 'fast', effort: 'low', instruction: 'standard' } as const
+  const renewed = renderToStaticMarkup(<Publication item={{ ...card, content: { ...card.content, memory: true, repositories: ['billing', 'web'], profiles: [profile], earlier: true } }} onResult={nothing} />)
+  for (const text of ['<dt>Проект</dt><dd>personal', '<dt>Репозитории</dt><dd>billing, web', 'Агенты помнят прошлые прогоны', 'Аналитик · fast · усилие низкое', 'Проверка при прошлой публикации'])
+    expect(renewed).toContain(text)
+  expect(renewed).not.toContain('Проверка пройдена')
 })
 it('says the state of a process in the list in plain words', () => {
   const item = { id: 'a', name: 'А', draft: true, state: 'active' } as const

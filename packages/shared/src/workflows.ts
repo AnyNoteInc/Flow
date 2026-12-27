@@ -30,6 +30,16 @@ function plainLink(token: string) {
       !unsafeAssignment(decodeEscapes(token));
   } catch { return false; }
 }
+// S8-11: a character nobody sees may hide words from the person who approves the text. Joiners and VS16 count only inside an emoji.
+const emoji = /[0-9#*]\uFE0F\u20E3|\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\p{Emoji_Modifier})?)*/gu;
+const unseen = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
+/** Where an unseen character is, in the person's words. Stored texts of earlier releases may have one: they open and cannot be saved, checked or published. */
+function unseenIssue(value: string): string | undefined {
+  const at = value.replace(emoji, found => '-'.repeat(found.length)).replace(/[\n\t]/g, ' ').search(unseen);
+  if (at < 0) return;
+  const before = value.slice(0, at).replace(/\s+/g, ' ').trimEnd().slice(-20);
+  return before ? 'После «' + before + '» есть невидимый символ. Сотрите его.' : 'Текст начинается с невидимого символа. Сотрите его.';
+}
 /** Why a text cannot be an instruction, in the person's words; undefined when it can. The schemas below use the same rules. */
 export function instructionIssue(value: string, limit = 2000, links = false): string | undefined {
   if (!value.trim()) return 'Заполните это поле.';
@@ -227,6 +237,10 @@ export function mailSource(graph: WorkflowDocument): LetterSource | undefined {
   if (graph.id === dailyMailId) return isExchangeMail(graph) ? 'okno' : 'apple';
   return graph.nodes.find(node => node.type === 'letters')?.parameters.source;
 }
+/** Whether the agents of a process remember its earlier runs. One that reads letters or messages is closed, and the team server keeps no memory. */
+export function usesMemory(graph: WorkflowDocument): boolean {
+  return graph.memory !== false && !mailSource(graph) && graph.trigger.kind !== 'message' && graph.deployment !== 'team';
+}
 
 export function withTrigger(graph: WorkflowDocument, trigger: WorkflowTrigger): WorkflowDocument {
   // A reminder always goes back to the original conversation. A standalone
@@ -245,8 +259,19 @@ export function connectSteps(nodes: GraphNode[]): WorkflowDocument['connections'
   }]));
 }
 export const versionedWorkflow = graphRevision.extend({ graph: workflowDocument });
+/** Every text of a process with an unseen character: its field, and its block unless it is the name of the process. */
+export function unseenTexts(graph: WorkflowDocument): { node?: string; field: string; text: string }[] {
+  const found = (field: string, value: unknown, node?: string) => {
+    const text = typeof value === 'string' && unseenIssue(value);
+    return text ? [{ ...(node && { node }), field, text }] : [];
+  };
+  return [...found('name', graph.name), ...graph.nodes.flatMap(({ id, name, parameters }) =>
+    Object.entries({ name, ...parameters }).flatMap(([field, value]) => found(field, value, id)))];
+}
+/** What may be saved now; `workflowDocument` also reads what earlier releases saved. */
+export const savedWorkflow = workflowDocument.refine(graph => !unseenTexts(graph).length);
 /** `autosave`: the editor saved by itself. Such saves within ten minutes stay one version of the history (S8-11). */
-export const saveDraftInput = z.strictObject({ graph: workflowDocument, expected: graphRevision.nullable(), autosave: z.literal(true).optional() });
+export const saveDraftInput = z.strictObject({ graph: savedWorkflow, expected: graphRevision.nullable(), autosave: z.literal(true).optional() });
 export const publishInput = z.strictObject({ id: editableWorkflowId, version: graphRevision,
   action: z.enum(['publish', 'unpublish', 'archive']) });
 export type VersionedWorkflow = z.infer<typeof versionedWorkflow>;
@@ -304,10 +329,18 @@ export type WorkflowDeployment = z.infer<typeof workflowDeployment>;
  */
 export const workflowBlock = z.enum(['rights', 'unavailable', 'file', 'check', 'draft', 'decision']);
 export type WorkflowBlock = z.infer<typeof workflowBlock>;
+/** Edits that cannot be saved yet: the text of the graph as the page has it, on top of the draft it began with (S8-11). */
+export const unfinishedEdits = z.strictObject({ base: graphRevision.nullable(), text: z.string().max(256 * 1024) });
+export type UnfinishedEdits = z.infer<typeof unfinishedEdits>;
+/** `person`: the mark of the account from the record the edits were made on. */
+export const keepEditsInput = z.strictObject({ id: editableWorkflowId, person: z.uuid(), edits: unfinishedEdits.nullable() });
+export type KeepEditsInput = z.infer<typeof keepEditsInput>;
 export const workflowRecord = z.strictObject({
   id: editableWorkflowId, draft: versionedWorkflow.nullable(), published: versionedWorkflow.nullable(),
   applied: appliedVersion.nullable(), deployment: workflowDeployment.optional(), blocked: workflowBlock.optional(), changes: z.array(workflowChange).max(100),
   conflict: z.boolean(), damagedDraft: digest.optional(),
+  /** S8-11, for the page only: a mark of the account that is the same while the application is open, and its unfinished edits. */
+  person: z.uuid().optional(), unfinished: unfinishedEdits.optional(),
 });
 export const revisionRef = z.strictObject({ id: editableWorkflowId, revision: z.int().positive() });
 export const restoreDraft = revisionRef.extend({ expected: graphRevision.nullable(), damagedDraft: digest.optional() });
@@ -331,6 +364,8 @@ export function describeGraphChanges(old: WorkflowDocument | undefined, graph: W
   if (old.name !== graph.name) diff.push('Название → ' + graph.name);
   if (old.project !== graph.project) diff.push('Проект → ' + graph.project);
   if (JSON.stringify(old.trigger) !== JSON.stringify(graph.trigger)) diff.push('Изменён способ запуска');
+  if ((old.memory !== false) !== (graph.memory !== false)) diff.push('Память Codex → ' + (graph.memory !== false ? 'включена' : 'выключена'));
+  if (old.deployment !== graph.deployment) diff.push('Работает → ' + (graph.deployment ? 'на сервере команды' : 'на этом компьютере'));
   for (const node of old.nodes) if (!graph.nodes.some(n => node.id === n.id)) diff.push('− ' + node.name);
   for (const [i, node] of graph.nodes.entries()) {
     const index = old.nodes.findIndex(n => node.id === n.id);
@@ -352,14 +387,16 @@ export type TemplateTopology = z.infer<typeof templateTopology>;
 export const workflowTestTarget = z.strictObject({ id: editableWorkflowId, version: graphRevision });
 export const workflowTestInput = workflowTestTarget.extend({ testId: z.uuid() });
 export const workflowTestFailure = z.enum(['unavailable', 'stale', 'missingFixture', 'forbidden', 'cancelled',
-  'timeout', 'unexpectedStep', 'engine', 'agent', 'busy']);
+  'timeout', 'unexpectedStep', 'engine', 'agent', 'busy', 'text']);
 export const workflowValidation = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true), fixture: digest }),
   z.strictObject({ ok: z.literal(false), reason: workflowTestFailure }),
 ]);
+/** The model, effort and instruction each agent block works with. */
+const stepProfiles = z.array(rolePreset.extend({ id: workflowKey, model: referenceName })).max(24);
 export const workflowTestReport = workflowTestInput.extend({
   profileRevision: digest.optional(),
-  profiles: z.array(rolePreset.extend({ id: workflowKey, model: referenceName })).max(24).optional(),
+  profiles: stepProfiles.optional(),
   ok: z.literal(true), fixture: digest, finishedAt: z.iso.datetime(),
   executionId: z.string().regex(/^[1-9][0-9]{0,18}$/),
   steps: z.array(workflowKey).min(1).max(24), events: z.int().nonnegative().max(1000),
@@ -391,13 +428,15 @@ export const publicationContent = z.strictObject({
   commGrant: digest.optional(), bindings: digest.optional(), routes: z.array(z.string().max(420)).max(100).optional(),
   author: workflowActor, requester: workflowActor, report: workflowTestReport.nullable(),
   changes: z.array(z.string().max(240)).max(100),
-  channels: z.array(referenceName).max(24), repositories: z.array(projectName).max(24),
+  channels: z.array(referenceName).max(24), repositories: z.array(projectName).max(100),
   addresses: z.array(referenceName).max(24), connections: z.array(referenceName).max(24),
   codeNodes: z.array(label).max(24), agents: z.array(graphNode.options[1]).max(24),
   /** The team server the decision is for (S5-14): a team copy is never sent to another one. */
   server: z.uuid().optional(),
   /** The mailbox the block «Письма» reads, and the site, task and sign-in of the browser block (S8-11). */
   mailbox: letterSource.optional(), browser: graphNode.options[7].shape.parameters.optional(),
+  /** S8-11: whether the agents remember earlier runs, what they work with now, and whether the report is of an earlier publication. */
+  memory: z.boolean().optional(), profiles: stepProfiles.optional(), earlier: z.literal(true).optional(),
 }).refine(item => !!item.commGrant === ((item.trigger.kind === 'message' || item.workflowId === dailyMailId || !!item.mailbox) &&
   item.action === 'publish'))
   .refine(item => item.action !== 'publish' || (!!item.report && item.report.id === item.workflowId &&

@@ -45,7 +45,7 @@ function fixture(scheduled = true, exchange?: ExchangeMail, graph = dailyMailGra
     finishedAt: new Date().toISOString(), executionId: '1', steps: graph.nodes.map(step => step.id), summary: 'Учебная сводка',
     fixture: dailyMailFixture, profiles: testedProfiles(graph, presets) });
   const service = publicationService(catalog, {
-    checked: () => db.graphs.tested(id, version), validate: () => ({ ok: true, fixture: dailyMailFixture }),
+    checked: () => db.graphs.tested(id, version), validate: () => ({ ok: true, fixture: dailyMailFixture }), profiles: graph => testedProfiles(graph, presets),
   }, db, vi.fn(), undefined, account.owner, exchange?.fingerprint);
   const request = db.publications.get(service.request({ id, version, action: 'publish' }).id);
   function activate() {

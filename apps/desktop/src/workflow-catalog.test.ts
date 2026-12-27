@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -154,9 +153,8 @@ it('keeps the saves of one editing session as one version until something names 
     expect(catalog.get(id).changes.map(({ revision, summary }) => [revision, summary])).toEqual([[2, expect.stringContaining('Сводка утром')], [1, expect.anything()]]);
     expect(catalog.version(id, 2).graph.name).toBe('Сводка утром');
 
-    // A check holds its version: the next save starts another.
-    db.graphs.recordTest({ id, version: draft, testId: randomUUID(), ok: true, finishedAt: new Date().toISOString(), executionId: '1',
-      fixture: 'b'.repeat(64), steps: graph.nodes.map(node => node.id), sent: 0, events: 3, channel: 'billing', summary: '3 ошибки' });
+    // A check holds its version from the start, also when it leaves no report: the next save starts another.
+    db.graphs.startTest(id, draft);
     const tested = draft;
     draft = type('Сводка вечером', draft);
     expect(draft.revision).toBe(3);

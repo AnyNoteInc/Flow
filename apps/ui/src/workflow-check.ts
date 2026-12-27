@@ -13,6 +13,7 @@ export const checkFailures: Record<WorkflowTestFailure, string> = {
   engine: 'Движок процессов не выполнил проверку. Повторите.',
   agent: 'Codex не ответил. Проверьте вход в ChatGPT и повторите.',
   busy: 'Идёт проверка другого процесса. Дождитесь её конца.',
+  text: 'В тексте процесса есть невидимые символы. Уберите их в отмеченных полях.',
 }
 export interface Check {
   testId: string; version: GraphRevision; running: boolean; failed?: WorkflowTestFailure

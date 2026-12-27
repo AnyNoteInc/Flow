@@ -3,7 +3,7 @@ import { Button, Dialog, Field, Menu, Notice, Switch, type MenuAction } from '@f
 import { dailyMailGraph, duplicateStep, graphIssues, insertStep, isDailyMail, isExchangeMail, moveStep, newStep, orderIssue, removeStep, replaceStep, sameRevision, triggerIssue, whyNot,
   type GraphIssue, type OfferedStep, type PublicationCard, type PublishInput, type RemoveResult, type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord, type WorkflowTrigger } from '@flow/shared'
 import { Add, Archive, Copy, MoreVertical, Play, Redo, Science, Sparkle, Square, Trash2, Tune, Undo } from './icons'
-import { forgetDraft, useDraft } from './graph-editor'
+import { useDraft } from './graph-editor'
 import { useLastRun } from './last-run'
 import { workflowLink } from './routes'
 import { SidePanel } from './side-panel'
@@ -49,7 +49,7 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
   record: WorkflowRecord; shown: VersionedWorkflow; start: string; scope: string; live: boolean
 }) {
   const { id, draft, published, applied, deployment } = record
-  const { graph, change, saving, issues, saver, canUndo, canRedo } = useDraft(draft, shown.graph)
+  const { graph, change, saving, issues, saver, canUndo, canRedo } = useDraft(record, shown.graph)
   const { check, report } = useCheck(id, draft)
   const pending = usePending(id), run = useLastRun(id)
   const [tab, setTab] = useState<ProcessTab>('graph')
@@ -145,6 +145,7 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
   }, [issues])
   const states = useMemo(() => check?.blocks.size ? new Map([...check.blocks].map(([node, { status }]) => [node, status])) : undefined, [check])
   const nameOf = (node?: string) => graph.nodes.find(item => item.id === node)?.name
+  const explain = (issue: GraphIssue, { nodes }: WorkflowDocument) => (issue.node ? 'Блок «' + nodes.find(item => item.id === issue.node)?.name + '». ' : '') + issue.text
 
   /** The confirmed version of what is on the screen. Otherwise the person sees what is missing. */
   async function settled() {
@@ -152,10 +153,10 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
     if (issue) {
       pick(issue.node ?? (startFields.includes(issue.field) ? startTile : ''))
       if (!issue.node && !startFields.includes(issue.field)) open({ kind: 'settings' })
-      return void tell((nameOf(issue.node) ? 'Блок «' + nameOf(issue.node) + '». ' : '') + issue.text)
+      return void tell(explain(issue, graph))
     }
-    const version = await saver.flush()
-    if (version || saver.base()) return version
+    const { saved, version } = await saver.flush()
+    if (!saved || version) return version
     // The file of the draft is gone: what the screen shows becomes the draft again.
     const { revision, digest } = await window.flow!.workflows.saveDraft({ graph, expected: null })
     return { revision, digest }
@@ -173,6 +174,9 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
   const request = (action: PublishInput['action'], again = false) => act(async () => {
     const version = action === 'publish' && !again ? await settled() : published
     if (!version) return
+    // A version of an earlier release may hold text that is no longer allowed: only a corrected draft can be published.
+    const issue = again && graphIssues(published!.graph)[0]
+    if (issue) return tell(explain(issue, published!.graph))
     const card = await window.flow!.workflows.requestPublication({ id, action, version: { revision: version.revision, digest: version.digest } })
     window.location.hash = '#/inbox?item=' + card.id
   }, mail ? 'Не удалось подготовить публикацию. Проверьте вход в ChatGPT и доступ к почте.' : 'Не удалось подготовить публикацию. Проверьте процесс ещё раз.')
@@ -191,11 +195,12 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
     const base = editable ? saver.base() : draft
     const result = await window.flow!.workflows.remove({ id, expected: base && { revision: base.revision, digest: base.digest }, damagedDraft: record.damagedDraft })
     if (!result.ok) return tell(refusals[result.reason])
-    forgetDraft(id)
     window.location.hash = '#/processes'
   }, 'Не удалось удалить черновик.')
   const restore = (revision: number) => act(async () => {
     if (editable) await saver.flush()
+    const { graph: old } = await window.flow!.workflows.version({ id, revision }), issue = graphIssues(old)[0]
+    if (issue) return tell('Эту версию нельзя вернуть. ' + explain(issue, old))
     const base = editable ? saver.base() : draft
     await window.flow!.workflows.restore({ id, revision, expected: base && { revision: base.revision, digest: base.digest }, damagedDraft: record.damagedDraft })
     setTab('graph')
@@ -251,7 +256,7 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
           <WorkflowCanvas graph={graph} selected={selected} pick={pick} problems={problems} states={states} edit={editing ? actions.canvas : undefined} />
           {side?.kind === 'palette' && editing ? <StepPalette graph={graph} after={side.after} insert={actions.insert} close={closeSide} /> :
             side?.kind === 'settings' ? <ProcessSettings {...{ graph, problems }} issues={issues} apply={editing ? actions.apply : undefined} seal={() => change({ kind: 'seal' })} close={closeSide} /> :
-            side?.kind === 'codex' && draft && !checking ? <WorkflowAssistant {...{ live, asking, setAsking }} flush={saver.flush} graph={graph}
+            side?.kind === 'codex' && draft && !checking ? <WorkflowAssistant {...{ live, asking, setAsking }} flush={async () => (await saver.flush()).version} graph={graph}
               canRun={runnable && !changed} close={closeSide} /> :
             selected === startTile ? <StartPanel trigger={graph.trigger} update={editing ? actions.trigger : undefined} seal={() => change({ kind: 'seal' })} issue={problems.get(startTile)} run={run} close={closeSide} /> :
             step && <StepPanel key={step.id} {...{ step, graph, issues, run }} edit={editing ? actions.panel : undefined} check={check?.blocks.get(step.id)} close={closeSide} info={mail ? mailInfo(graph) : undefined}
@@ -275,7 +280,7 @@ function Notices({ record, saving, saver, scheduled, pending, checked, failed, b
   const { blocked, deployment } = record
   if (saving === 'conflict') return <Notice kind="warning" action={<>
     <Button variant="text" onClick={() => void saver.takeTheirs()}>Взять новую версию</Button><Button variant="tonal" onClick={() => void saver.keepMine()}>Оставить мои правки</Button></>}>
-    Черновик изменили в другом месте. Ваши правки пока только на этом экране.</Notice>
+    Черновик изменили в другом месте. Ваши правки ещё не сохранены.</Notice>
   if (record.damagedDraft) return <Notice kind="error" action={<Button variant="text" onClick={versions}>Открыть версии</Button>}>Файл черновика повреждён. Верните одну из сохранённых версий.</Notice>
   if (saving === 'failed') return <Notice kind="error" action={<Button variant="text" onClick={() => void saver.push()}>Повторить</Button>}>
     {scheduled ? 'Черновик не сохранён. Возможно, у расписания нет ни одной подходящей даты.' : 'Черновик не сохранён.'}</Notice>

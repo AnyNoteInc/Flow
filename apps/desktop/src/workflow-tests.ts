@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { EngineTimeout, confirmLabStep, draftSeconds, executeDraft, withLab, type N8nApi, type PerformStep, type Runtime } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
-  dailyMailId, isDailyMail, mailSource, type Presets, type SourceKind, sameRevision, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
+  dailyMailId, isDailyMail, mailSource, type Presets, type SourceKind, sameRevision, unseenTexts, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
   type WorkflowTestStep, type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation, type ServiceConnection,
 } from '@flow/shared';
 import { testedProfiles, expectedNode, localSummary, summaryFixture, TestFailure, type GraphAgent } from './summary';
@@ -155,7 +155,8 @@ export function workflowTests(options: Options) {
       const signal = AbortSignal.any([controller.signal, deadline]);
       const validation = validate(document.graph);
       if (!validation.ok) return validation;
-      history.forgetTest(input.id, input.version);
+      if (unseenTexts(document.graph).length) return { ok: false, reason: 'text' };
+      history.startTest(input.id, input.version);
       const { presets: snapshot, revision: profileRevision } = configuration(document.graph);
       const profiles = testedProfiles(document.graph, snapshot);
       const fixed = !!mailSource(document.graph) || document.graph.nodes.some(node => node.type === 'communicate');
@@ -189,6 +190,8 @@ export function workflowTests(options: Options) {
   }
   return {
     validate, checked, test,
+    /** What the agent blocks would work with in a run started now. */
+    profiles: (graph: WorkflowDocument) => testedProfiles(graph, configuration(graph).presets),
     accessChanged() { pending?.controller.abort(); },
     cancel(id: string) { if (pending?.id === id) pending.controller.abort(); },
     async close() {

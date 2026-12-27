@@ -35,7 +35,7 @@ import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl } from '.
 import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
 import { createProcess } from './process-templates.ts';
-import { digest, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, workflowTestStep, workflowBlock, graphRevision, graphStep, publishInput, removeDraft, removeResult, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
+import { digest, assistantReply, assistantRequest, publicationCard, publicationDecision, savedWorkflow, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, workflowTestStep, workflowBlock, graphRevision, graphStep, publishInput, removeDraft, removeResult, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, keepEditsInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
 import { deploymentMode, teamApprovalContent, teamEnrollInput, teamOverview, deploymentView } from './team-core.ts';
 import { issueComment, issueCommentDecision, issueCommentRequest } from './issue-comments.ts';
@@ -522,8 +522,10 @@ export const requests = {
   'workflows.create': { args: z.tuple([createProcess]), result: versionedWorkflow },
   'workflows.remove': { args: z.tuple([removeDraft]), result: removeResult },
   'workflows.saveDraft': { args: z.tuple([saveDraftInput]), result: versionedWorkflow },
+  /** Kept in the memory of the core until they can be saved; null when there is nothing unsaved (S8-11). */
+  'workflows.keepEdits': { args: z.tuple([keepEditsInput]), result: done },
   'workflows.retryDeployment': { args: z.tuple([editableWorkflowId]), result: done },
-  'workflows.validate': { args: z.tuple([workflowDocument]), result: workflowValidation },
+  'workflows.validate': { args: z.tuple([savedWorkflow]), result: workflowValidation },
   'workflows.test': { args: z.tuple([workflowTestInput]), result: workflowTestResult },
   'workflows.lastTest': { args: z.tuple([workflowTestTarget]), result: workflowTestReport.nullable() },
   'workflows.cancelTest': { args: z.tuple([z.uuid()]), result: done },

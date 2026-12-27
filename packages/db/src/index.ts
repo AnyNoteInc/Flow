@@ -42,6 +42,7 @@ export { audiences } from './comm-history.js';
 export { type BrowserStepStore } from './browser-steps.js';
 export { type LocalFolderRow, type LocalFolderStore } from './local-folders.js';
 export { type LocalBranchRow, type LocalBranchStore, type LocalRepositoryRow } from './local-branches.js';
+export type { AccessSettings } from './publications.js';
 export type { RunAccess } from './overview.js';
 export type { MessageRoutes, MessageNotice } from './comm-events.js';
 export type { RunOrigin, RunStore, StepReport } from './runs.js';

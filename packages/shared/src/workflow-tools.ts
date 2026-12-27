@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { appliedVersion, digest, editableWorkflowId, graphNode, graphRevision, plainInstruction, saveDraftInput, stepInstruction,
-  workflowDocument, workflowKey, workflowTestTarget, type WorkflowDocument } from './workflows.ts';
+  savedWorkflow, workflowDocument, workflowKey, workflowTestTarget, type WorkflowDocument } from './workflows.ts';
 import { insertStep, moveStep, removeStep, replaceStep } from './graph-edit.ts';
 import { triggerInput } from './schedules.ts';
 import { routeAction } from './routing.ts';
@@ -59,9 +59,9 @@ export const workflowToolInputs = {
   workflow_diff: ref.extend({ from: revision, to: revision }),
   node_search: z.strictObject({ query: plainInstruction.max(80) }),
   node_describe: z.strictObject({ id: workflowKey }),
-  workflow_create: z.strictObject({ graph: workflowDocument }),
+  workflow_create: z.strictObject({ graph: savedWorkflow }),
   workflow_update: graphPatch,
-  workflow_validate: z.strictObject({ graph: workflowDocument }),
+  workflow_validate: z.strictObject({ graph: savedWorkflow }),
   workflow_restore: ref.extend({ revision, expected: graphRevision.nullable() }),
   workflow_test: workflowTestTarget, workflow_triggers: triggerInput,
   workflow_publish: workflowTestTarget, workflow_unpublish: workflowTestTarget, workflow_archive: workflowTestTarget,

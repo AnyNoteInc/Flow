@@ -8,15 +8,16 @@ import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import { sampleArea } from '@flow/integrations';
 import { messageGrant } from './message-routing';
-import { communicationGraph,connectSteps, dailyMailGraph, isExchangeMail, summaryGraph, type GraphRevision, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared';
+import { communicationGraph,connectSteps, dailyMailGraph, defaultPresets, isExchangeMail, summaryGraph, type GraphRevision, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { workflowDeployments } from './deployments';
 import { graphReferences, publicationService, revisionOf, type PublicationService } from './publication';
-import { summaryFixture } from './summary';
+import { summaryFixture, testedProfiles } from './summary';
 
 const graph = summaryGraph('sample', 'billing-api', 'billing');
 const fixtures = summaryFixture('b'.repeat(64));
 const { id } = graph;
+const profiles = (graph: WorkflowDocument) => testedProfiles(graph);
 let home: string;
 let db: Storage;
 let catalog: WorkflowCatalog;
@@ -30,7 +31,7 @@ beforeEach(async () => {
   db = await openStorage(home, { migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations'), mode: 'replay' });
   catalog = workflowCatalog(home, db.graphs, createRedactor());
   service = publicationService(catalog, {
-    validate: fixtures.validate, checked: input => db.graphs.tested(input.id, input.version),
+    validate: fixtures.validate, checked: input => db.graphs.tested(input.id, input.version), profiles,
   }, db, vi.fn());
   version = revisionOf(catalog.save({ graph, expected: null }));
   report = { id, version, testId: randomUUID(), ok: true, finishedAt: new Date().toISOString(), executionId: '1',
@@ -181,11 +182,130 @@ it('approves the running version again while its draft is already another one', 
   await deploy.close();
 });
 
+/** The version of the setup, approved and running. */
+async function running() {
+  service.decide(pending());
+  const { api, create } = setupEngine();
+  const deploy = create();
+  await deploy.connect(api);
+  expect(deploy.state(id)).toBe('ready');
+  return deploy;
+}
+/** A next version with a passed check. */
+function checkedDraft(next: WorkflowDocument) {
+  const draft = revisionOf(catalog.save({ graph: next, expected: version }));
+  db.graphs.recordTest({ ...report, version: draft, testId: randomUUID() });
+  return draft;
+}
+const card = (target: GraphRevision, action: 'publish' | 'unpublish' = 'publish', actor?: { by: 'thread'; tool: string }) =>
+  db.publications.get(service.request({ id, version: target, action }, actor).id);
+
+it('says what happens to the memory of Codex, on the first card and when only that changes', async () => {
+  const first = pending();
+  expect(db.publications.get(first.id).content.memory).toBe(true);
+  service.decide(first);
+  const { api, create } = setupEngine();
+  const deploy = create();
+  await deploy.connect(api);
+  const { content } = card(checkedDraft({ ...graph, memory: false }));
+  expect(content).toMatchObject({ memory: false, changes: ['Память Codex → выключена'] });
+  expect(db.graphs.history(id)[0]!.summary).toBe('Память Codex → выключена');
+  await deploy.close();
+});
+
+it('leaves every pending card of the process alone when it would ask by itself', async () => {
+  const deploy = await running();
+  change("INSERT INTO permissions VALUES('analyst','memory_search','deny')");
+  const next = card(checkedDraft({ ...graph, name: 'Новая сводка' }));
+  service.renew(id);
+  expect(db.publications.list(true).map(item => item.id)).toEqual([next.id]);
+  service.decide({ id: next.id, digest: next.digest, version: next.version, decision: 'reject' });
+  const stop = card(version, 'unpublish');
+  service.renew(id);
+  expect(db.publications.list(true).map(item => item.id)).toEqual([stop.id]);
+  // A card the changed settings made void does not hold the question back.
+  change("UPDATE permissions SET policy='ask'");
+  service.renew(id);
+  expect(db.publications.list(true).map(item => [item.content.action, item.content.requester.tool])).toEqual([['publish', 'rights']]);
+  await deploy.close();
+});
+
+it('does not let an agent replace a card the person asked for', async () => {
+  const deploy = await running();
+  const agent = { by: 'thread', tool: 'workflow_publish' } as const;
+  const stop = card(version, 'unpublish');
+  const draft = checkedDraft({ ...graph, name: 'Из чата' });
+  expect(() => card(draft, 'publish', agent)).toThrow(expect.objectContaining({ code: 'CONFLICT' }));
+  expect(card(version, 'unpublish', agent).id).toBe(stop.id);
+  expect(db.publications.list(true).map(item => item.id)).toEqual([stop.id]);
+  // The person may change the mind, and a card of the agent is no obstacle to anybody.
+  service.decide({ id: stop.id, digest: stop.digest, version: stop.version, decision: 'reject' });
+  const asked = card(draft, 'publish', agent);
+  const mine = card(version, 'unpublish');
+  expect(db.publications.get(asked.id).status).toBe('expired');
+  expect(db.publications.list(true).map(item => item.id)).toEqual([mine.id]);
+  await deploy.close();
+});
+
+it('renews an approval with the models of today, an earlier check marked as such, and the rights by name', async () => {
+  change(`INSERT INTO permissions VALUES('analyst','memory_read','ask');
+    INSERT INTO repos(id,remote,default_branch,perimeter,enabled,details) VALUES('own','git@example.com:own.git','main',0,1,'{"workflows":["sample"],"agents":["reviewer"]}')`);
+  const deploy = await running();
+  const presets = structuredClone(defaultPresets);
+  presets.analyst.model = 'fast';
+  const later = publicationService(catalog, { validate: fixtures.validate, checked: () => null, profiles: graph => testedProfiles(graph, presets) }, db, vi.fn());
+  change(`INSERT INTO permissions VALUES('analyst','memory_search','deny'); INSERT INTO permissions VALUES('peer:docs:domain','*','allow');
+    UPDATE permissions SET policy='allow' WHERE target='memory_read';
+    UPDATE repos SET perimeter=1,details='{"workflows":["sample"],"agents":["reviewer","analyst"]}';`);
+  later.renew(id);
+  const { content } = db.publications.list(true)[0]!;
+  expect(content.report?.testId).toBe(report.testId);
+  expect(content.earlier).toBe(true);
+  expect(content.profiles).toEqual([expect.objectContaining({ id: 'analyst', model: 'fast' })]);
+  expect(content.changes).toEqual([
+    'Настройки доступа, которыми пользуется процесс, изменились. Сам процесс прежний.',
+    'Аналитик · memory_read: было «спрашивать», стало «разрешено»',
+    'Аналитик · memory_search: было «по умолчанию», стало «запрещено»',
+    'Сервер docs · все инструменты: было «по умолчанию», стало «разрешено»',
+    'Репозиторий own: код не покидает периметр',
+    'Репозиторий own · агенты: Аналитик',
+  ]);
+  await deploy.close();
+});
+
+it('shows the project and the repositories of the process', () => {
+  change(`INSERT INTO repos(id,remote,default_branch,perimeter,enabled,details) VALUES('own','git@example.com:own.git','main',0,1,'{"workflows":["sample"],"agents":[]}');
+    INSERT INTO repos(id,remote,default_branch,perimeter,enabled,details) VALUES('other','git@example.com:other.git','main',0,1,'{"workflows":["another"],"agents":[]}')`);
+  expect(db.publications.get(pending().id).content).toMatchObject({ project: 'billing-api', repositories: ['own'] });
+});
+
+it('counts a role of a linked repository only when the version uses it', async () => {
+  change(`INSERT INTO repos(id,remote,default_branch,perimeter,enabled,details) VALUES('own','git@example.com:own.git','main',0,1,'{"workflows":["sample"],"agents":["reviewer"]}')`);
+  const deploy = await running();
+  change(`UPDATE repos SET details='{"workflows":["sample"],"agents":["developer","reviewer"]}'`);
+  expect(deploy.state(id)).toBe('ready');
+  change(`UPDATE repos SET details='{"workflows":["sample"],"agents":["reviewer","analyst"]}'`);
+  expect(deploy.blocked(id)).toBe('rights');
+  await deploy.close();
+});
+
+it('never publishes text nobody can see, also of a version an earlier release saved', () => {
+  const hidden = { ...graph, nodes: graph.nodes.map(node => node.type === 'agent' ? { ...node, parameters: { ...node.parameters, prompt: 'Сводка\u200b' } } : node) };
+  expect(() => catalog.save({ graph: hidden, expected: version })).toThrow();
+  catalog.files.write(hidden, true, catalog.files.draftHash(id)!);
+  const opened = catalog.get(id).draft!;
+  expect(opened.graph.nodes[1]!.parameters).toMatchObject({ prompt: 'Сводка\u200b' });
+  version = revisionOf(opened);
+  report = { ...report, version, testId: randomUUID() };
+  db.graphs.recordTest(report);
+  expect(request).toThrow('Hidden text');
+});
+
 it('keeps a request until the account is known after a start', () => {
   const command = pending();
   let owner = '';
   // Without the account the profile of the agent, and with it the check, cannot be confirmed.
-  const starting = publicationService(catalog, { validate: fixtures.validate,
+  const starting = publicationService(catalog, { validate: fixtures.validate, profiles,
     checked: input => owner ? db.graphs.tested(input.id, input.version) : null }, db, vi.fn(), undefined, () => owner || undefined);
   starting.refresh();
   expect(starting.list()).toEqual([]);
@@ -407,7 +527,7 @@ it('requires a new receipt after changing the test fixture even with the same gr
   await deploy.close();
   const other = summaryFixture('e'.repeat(64));
   const approvals = publicationService(catalog, {
-    validate: other.validate, checked: input => db.graphs.tested(input.id, input.version),
+    profiles, validate: other.validate, checked: input => db.graphs.tested(input.id, input.version),
   }, db, vi.fn());
   expect(() => approvals.request({ id, version, action: 'publish' })).toThrow();
   db.graphs.recordTest({ ...report, fixture: other.fixture, testId: randomUUID() });
@@ -477,7 +597,7 @@ it.each(['owner','source','independent','restart'])('rechecks the message grant 
   const {trigger,post}=sampleArea('mail');
   store.configure({...store.access(post.target),enabled:true,allowReply:true});
   const grant:NonNullable<Parameters<typeof workflowDeployments>[5]>=value=>messageGrant(db,account,value);
-  service=publicationService(catalog,{validate:fixtures.validate,checked:q=>db.graphs.tested(q.id,q.version)},db,vi.fn(),grant);
+  service=publicationService(catalog,{validate:fixtures.validate,profiles,checked:q=>db.graphs.tested(q.id,q.version)},db,vi.fn(),grant);
   const plan=communicationGraph(id,'billing-api',trigger,undefined,90);
   version=revisionOf(catalog.save({graph:plan,expected:version}));
   report={...report,version,steps:plan.nodes.map(n=>n.id)};

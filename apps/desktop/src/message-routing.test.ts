@@ -13,7 +13,7 @@ import { communicationGraph, summaryGraph, workflowDocument, type CommChannel, t
 import type { RunAdmission } from '@flow/engine';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { publicationService, revisionOf } from './publication';
-import { summaryFixture } from './summary';
+import { summaryFixture, testedProfiles } from './summary';
 import { messageRouting,messageGrant } from './message-routing';
 
 const owner = 'a'.repeat(64), fixtures = summaryFixture('b'.repeat(64));
@@ -46,7 +46,7 @@ function connect(channel:CommChannel='mattermost') {
 }
 function publish(id:string,channel:CommChannel='mattermost',before?:()=>void,delivery=false) {
   const graph = delivery ? communicationGraph(id,'billing-api',sampleArea(channel).trigger) : workflowDocument.parse({...summaryGraph(id,'billing-api','billing'),schemaVersion:2,trigger:sampleArea(channel).trigger});
-  const service = publicationService(catalog,{validate:fixtures.validate,checked:input=>db.graphs.tested(id,input.version)},
+  const service = publicationService(catalog,{validate:fixtures.validate,profiles:graph=>testedProfiles(graph),checked:input=>db.graphs.tested(id,input.version)},
     db,vi.fn(),graph=>messageGrant(db,account,graph));
   const version = revisionOf(catalog.save({graph,expected:null}));
   db.graphs.recordTest({id,version,testId:randomUUID(),ok:true,finishedAt:new Date().toISOString(),executionId:'1',
