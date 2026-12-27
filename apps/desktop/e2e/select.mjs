@@ -3,10 +3,12 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { exerciseComm } from './support/comm.mjs';
 import { launch } from './support/launch.mjs';
 import { chosen, open } from './support/select.mjs';
+import { until } from './support/workflow.mjs';
 
-test('lists open under the page policy, follow the keyboard and stay above dialogs', { timeout: 60_000 }, async () => {
+test('lists open under the page policy, and follow the keyboard', { timeout: 60_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-select-'));
   const shot = name => process.env.FLOW_E2E_SHOTS && page.screenshot({ path: join(process.env.FLOW_E2E_SHOTS, name + '.png') });
   const errors = [];
@@ -46,27 +48,6 @@ test('lists open under the page policy, follow the keyboard and stay above dialo
     await page.locator('html[data-language=system]').waitFor();
     assert.equal(await chosen(language), 'system');
 
-    // A label opens its list once, and a click outside only closes it.
-    await page.getByRole('link', { name: 'Наблюдения', exact: true }).click();
-    await page.getByRole('button', { name: /Новое наблюдение|Создать наблюдение|Поставить/ }).first().click();
-    const dialog = page.locator('dialog.watch-dialog');
-    await dialog.waitFor();
-    const inside = dialog.getByRole('combobox').first();
-    const rows = await open(inside);
-    await shot('select-dialog');
-    assert.equal(await lists.evaluate(el => !!el.closest('dialog')), true);
-    assert.equal(await rows.first().evaluate(el => {
-      const { left, top, width, height } = el.getBoundingClientRect();
-      return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
-    }), true);
-    await page.keyboard.press('Escape');
-    await lists.waitFor({ state: 'hidden' });
-    assert.equal(await dialog.evaluate(el => el.open), true);
-    await dialog.locator('label:has(.flow-select)').first().click({ position: { x: 4, y: 4 } });
-    await lists.waitFor();
-    await page.keyboard.press('Escape');
-    await lists.waitFor({ state: 'hidden' });
-
     assert.deepEqual(await page.evaluate(() => window.violations), []);
     assert.deepEqual(errors, []);
   } finally {
@@ -74,3 +55,28 @@ test('lists open under the page policy, follow the keyboard and stay above dialo
     await rm(home, { recursive: true, force: true, maxRetries: 3 });
   }
 });
+
+test('a list inside a dialog opens above it, once for a press on its label', { timeout: 60_000 }, () => exerciseComm(async ({ open: start }) => {
+  const app = await start(), { page } = app, lists = page.locator('.flow-select-popup:visible');
+  await app.configure('mail');
+  await app.refresh('mail');
+  const letter = await until(page, async session => (await window.flow.comms.list(session)).rows.find(row => row.author === 'Вера' && ['manual', 'draft'].includes(row.status)), app.session);
+  await page.evaluate(id => { location.hash = '#/inbox/messages?item=' + id; }, letter.id);
+  await page.getByRole('button', { name: 'Следить', exact: true }).click();
+  const dialog = page.locator('dialog.watch-dialog');
+  await dialog.waitFor();
+  const inside = dialog.getByRole('combobox').first();
+  const rows = await open(inside);
+  assert.equal(await lists.evaluate(el => !!el.closest('dialog')), true);
+  assert.equal(await rows.first().evaluate(el => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+  }), true);
+  await page.keyboard.press('Escape');
+  await lists.waitFor({ state: 'hidden' });
+  assert.equal(await dialog.evaluate(el => el.open), true);
+  await dialog.locator('label:has(.flow-select)').first().click({ position: { x: 4, y: 4 } });
+  await lists.waitFor();
+  await page.keyboard.press('Escape');
+  await lists.waitFor({ state: 'hidden' });
+}));

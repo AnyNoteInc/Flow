@@ -70,11 +70,10 @@ test('the settings matrix applies tool, project, source and watch restrictions a
     await polled(jira);
     await until(page, async () => (await window.flow.settings.access()).connections.some(source => source.source === 'jira' && source.online));
     await click('Наблюдения');
-    await select('Интервал наблюдений', '5');
+    await select('Проверок через Codex в день', '25');
     await select('Лимит наблюдений', '1');
     await select('Срок по умолчанию', '3');
-    await select('Куда уведомлять', 'inbox');
-    await toggle('Проверка смысла ответа');
+    await toggle('Условия своими словами');
     await until(page, async () => !(await window.flow.settings.get('watches')).watchLimits.semantic);
     const session = await page.evaluate(async () => ({ generation: (await window.flow.chat.state('main')).generation }));
     const input = { source: 'jira', project: 'billing', target: 'PAY-241', action: { kind: 'notify' }, onExpiry: 'notify',
@@ -99,7 +98,7 @@ test('the settings matrix applies tool, project, source and watch restrictions a
     await open();
     const current = await controls();
     assert.ok(!current.application && !current.repo);
-    assert.equal(current.connections.find(source => source.source === 'jira').effectiveMinutes, 5);
+    assert.equal(current.connections.find(source => source.source === 'jira').effectiveMinutes, 3);
     assert.equal(current.tools.find(row => row.role === 'chat' && row.name === 'watch_create').effective, 'deny');
     await page.evaluate(async () => {
       const { chat } = window.flow;

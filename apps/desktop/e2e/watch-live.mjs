@@ -217,14 +217,14 @@ test('the chat proposes an observation and goes on after the decision, and a pro
       await page.getByRole('textbox', { name: 'Сообщение' }).fill(text);
       await page.getByRole('button', { name: 'Отправить сообщение' }).click();
     };
-    const card = page.getByRole('article', { name: 'Создать наблюдение · Сборка магазина' });
+    const card = page.getByRole('article', { name: 'Новое наблюдение · Сборка магазина' });
     await say('Следи за ' + site.origin + '/build');
     await log.getByText('Наблюдение ждёт вашего решения.').waitFor();
     assert.deepEqual(site.asked, []);
     await page.getByRole('link', { name: /^Входящие/ }).click();
     await card.getByText('Страница · ' + site.origin + '/build').waitFor();
-    await card.getByText('Когда сообщить: появится текст «Готово»').waitFor();
-    await card.getByRole('button', { name: 'Подтвердить действие' }).click();
+    await card.getByText('Когда сообщить: появится текст «Готово».').waitFor();
+    await card.getByRole('button', { name: 'Следить' }).click();
     await page.getByRole('link', { name: 'Чат', exact: true }).click();
     await log.getByText('Слежу раз в 15 мин.: появится текст «Готово».').waitFor();
     await log.getByText('Разрешено: следить за «Сборка магазина».').waitFor();

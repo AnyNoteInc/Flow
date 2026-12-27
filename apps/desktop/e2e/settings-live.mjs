@@ -21,7 +21,7 @@ const sections = [
   // The rehearsal build has no registry of MCP servers: S8-06 opens this section there.
   { name: 'MCP-серверы' },
   { name: 'Процессы и правила', ready: page => page.getByRole('link', { name: 'Маршрут чата' }) },
-  { name: 'Наблюдения', ready: page => page.getByRole('combobox', { name: 'Куда уведомлять' }) },
+  { name: 'Наблюдения', ready: page => page.getByRole('combobox', { name: 'Проверок через Codex в день' }) },
   // A role cannot do more than its limit: such a row says «Ограничение роли».
   { name: 'Права и безопасность', ready: page => page.getByText('workflow_list', { exact: true }), off: ['memory_search', 'memory_propose', 'confirm_action'] },
   { name: 'Данные и журналы', ready: page => page.getByRole('button', { name: 'Создать копию' }) },

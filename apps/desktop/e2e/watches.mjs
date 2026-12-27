@@ -7,7 +7,7 @@ import { launch } from './support/launch.mjs';
 import { prepareSummary, until } from './support/workflow.mjs';
 import { choose } from './support/select.mjs';
 
-test('watch a Jira transition through chat and edit the same watch in the Material UI', { timeout: 80_000 }, async () => {
+test('watch a Jira transition through chat, change the same watch and stop it on its screen', { timeout: 80_000 }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-observe-'));
   let app;
   try {
@@ -27,16 +27,8 @@ test('watch a Jira transition through chat and edit the same watch in the Materi
     const [item] = await watches();
     assert.equal(item.creator, 'agent');
     assert.equal(item.target, 'PAY-241');
-    await choose(page.getByLabel('Источник наблюдения'), 'gitlab');
-    await page.getByText('Ничего не найдено').waitFor();
-    await click('Сбросить фильтры');
-    await choose(page.getByLabel('Кто поставил'), 'agent');
-    await click('Изменить');
-    const date = new Date(Date.now() + 3 * 86400_000);
-    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-    await page.getByLabel('Срок наблюдения').fill(local);
-    await click('Сохранить изменения');
-    await page.getByText('Изменения сохранены.').waitFor();
+    const deadline = new Date(Date.now() + 3 * 86400_000).toISOString();
+    await page.evaluate(input => window.flow.watches.update(input), { ...session, id: item.id, patch: { revision: item.revision, expiresAt: deadline } });
     const [edited] = await watches();
     assert.equal(edited.id, item.id);
     assert.equal(edited.revision, 2);
@@ -49,8 +41,8 @@ test('watch a Jira transition through chat and edit the same watch in the Materi
     assert.equal((await page.evaluate(input => window.flow.inbox.watches(input), session)).length, 1);
     await click('Прочитано');
     await nav('Наблюдения');
-    await click('Новое наблюдение');
-    await click('Начать наблюдение');
+    await page.evaluate(input => window.flow.watches.create(input), { ...session, input: { source: 'jira', project: 'billing', target: 'PAY-241',
+      condition: { event: 'issue.status', value: 'Done' }, repeat: false, action: { kind: 'notify' }, onExpiry: 'notify' } });
     await click('Снять');
     await page.getByText('Наблюдение снято.').waitFor();
     await nav('Чат');
@@ -171,11 +163,8 @@ test('a draft on expiry needs a separate decision, and editing the deadline pres
       patch: { revision: item.revision, condition: { ...item.condition, author: 'anna', contains: 'задачи' } },
     }), { session, item: created });
     await nav('Наблюдения');
-    await click('Изменить');
-    const date = new Date(Date.now() + 2 * 86400_000);
-    await page.getByLabel('Срок наблюдения').fill(new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16));
-    await click('Сохранить изменения');
-    await page.getByText('Изменения сохранены.').waitFor();
+    await page.evaluate(({ session, id, revision, expiresAt }) => window.flow.watches.update({ ...session, id, patch: { revision, expiresAt } }),
+      { session, id: created.id, revision: created.revision + 1, expiresAt: new Date(Date.now() + 2 * 86400_000).toISOString() });
     assert.deepEqual((await all())[0].condition, { ...created.condition, author: 'anna', contains: 'задачи' });
     await click('Перевести в Done');
     await page.getByText(/Событие получено/).waitFor();
