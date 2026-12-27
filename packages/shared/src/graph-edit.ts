@@ -1,3 +1,4 @@
+import type { z } from 'zod';
 import { scheduleTrigger } from './schedules.ts';
 import { connectSteps, instructionIssue, workflowDocument, type GraphNode, type WorkflowDocument } from './workflows.ts';
 
@@ -23,7 +24,7 @@ export function triggerIssue(nodes: Pick<GraphNode, 'type'>[], trigger: Pick<Wor
   if (nodes.some(node => node.type === 'letters') && !['manual', 'schedule'].includes(trigger.kind))
     return 'Процесс с блоком «Письма» запускается вручную или по расписанию.';
 }
-/** Why this order is refused, in the editor's words. It repeats workflowDocument and adds what the engine requires after a wait. */
+/** Why this order is refused, in the editor's words. It repeats workflowDocument. */
 export function orderIssue(graph: Pick<Setting, 'deployment'>, nodes: Pick<GraphNode, 'type'>[]): string | undefined {
   const count = (type: StepType) => nodes.filter(node => node.type === type).length;
   if (nodes.length > 24) return 'В процессе может быть не больше 24 блоков.';
@@ -48,7 +49,6 @@ export function orderIssue(graph: Pick<Setting, 'deployment'>, nodes: Pick<Graph
     const next = nodes[i + 1]?.type;
     if (type === 'collect' && i) return '«Сбор событий» может быть только первым.';
     if (type === 'draft' && next) return '«Результат» может быть только последним.';
-    if (type === 'wait' && next && next !== 'draft') return 'После ожидания может идти только «Результат».';
     if (type === 'approval' && graph.deployment !== 'team') return '«Одобрение» есть только у процессов сервера команды.';
     if (type === 'approval' && nodes[i - 1]?.type !== 'agent') return '«Одобрение» ставится сразу после агента.';
   }
@@ -132,12 +132,17 @@ const fieldTexts: Record<string, string> = {
   url: 'Нужен адрес целиком, например https://portal.example.ru/.',
   project: 'Строчные латинские буквы, цифры, дефис и подчёркивание.',
   cron: 'Проверьте пять полей cron.', timeZone: 'Выберите часовой пояс.',
-  timeoutMinutes: 'Введите срок от 1 до 525 600 минут.',
+  timeoutMinutes: 'Введите срок от 1 до 525 600 минут.', parameters: 'Условие не подходит тому, за чем следит блок.',
 };
 function fieldText(field: string, value: unknown) {
   const free = typeof value === 'string' && ['name', 'prompt', 'task'].includes(field) &&
     instructionIssue(value, field === 'name' ? 100 : 2000, field !== 'name');
   return free || fieldTexts[field] || 'Проверьте это поле.';
+}
+/** A value of several forms («Ожидание») is judged by the form it is closest to, so that the mark stands at the field. */
+function nearest(issue: z.core.$ZodIssue): { path: PropertyKey[] } {
+  const inner = issue.code === 'invalid_union' ? issue.errors.toSorted((a, b) => a.length - b.length)[0]?.[0] : undefined;
+  return inner ? { path: [...issue.path, ...nearest(inner).path] } : issue;
 }
 /** Every reason the graph cannot be saved, tied to a block and a field, for the marks on the canvas and in the panel. */
 export function graphIssues(draft: WorkflowDocument): GraphIssue[] {
@@ -153,7 +158,7 @@ export function graphIssues(draft: WorkflowDocument): GraphIssue[] {
     add({ node: node.id, field: 'name', text: 'Такое название уже есть.' });
   if (graph.trigger.kind === 'schedule' && !scheduleTrigger.safeParse(graph.trigger).success) add({ field: 'cron', text: fieldTexts.cron! });
   const parsed = workflowDocument.safeParse(graph);
-  if (!parsed.success) for (const { path } of parsed.error.issues) {
+  if (!parsed.success) for (const { path } of parsed.error.issues.map(nearest)) {
     if (!path.length || path[0] === 'connections') continue; // the order and the names are named above
     const node = path[0] === 'nodes' && typeof path[1] === 'number' ? graph.nodes[path[1]] : undefined;
     const field = String(path.at(-1));

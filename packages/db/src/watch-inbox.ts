@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  commChannel,runId, watchCard, watchDecision, watchHit, watchOwner, watchSnapshot, type ExecutionMode,
-  type WatchCard,type WatchDecision, type WatchHit,
+  commChannel,runId, watchCard, watchDecision, watchOwner, watchSnapshot, type ExecutionMode,
+  type ObservationHit, type WatchCard,type WatchDecision, type WatchHit,
 } from '@flow/shared';
 
 type Row = { id: string; version: number; created: number; status: string; content: string; receipt: string };
@@ -19,7 +19,8 @@ function parse(row: Row) {
 }
 
 export function watchInbox(db: Database.Database, mode: ExecutionMode, rights: (workflow: string, revision?: number) => string) {
-  function insert(hit: WatchHit) {
+  function insert(hit: WatchHit | ObservationHit) {
+    if ('version' in hit) return add(hit, hit.title);
     // A process consumes its own receipt. If n8n was lost, make the same
     // response visible to the owner, without giving it another execution.
     if (hit.creator==='process' && hit.runId && commChannel.safeParse(hit.source).success &&
@@ -31,9 +32,12 @@ export function watchInbox(db: Database.Database, mode: ExecutionMode, rights: (
           AND ((?='run' AND json_extract(h.receipt,'$.action')=json(?)) OR
                (?<>'run' AND json_extract(h.receipt,'$.action.kind')<>'run'))`)
           .get(mode,hit.eventId,hit.target,hit.action.kind,JSON.stringify(hit.action),hit.action.kind)) return;
+    add(hit, hit.target);
+  }
+  function add(hit: WatchHit | ObservationHit, title: string) {
     const launch = hit.action.kind === 'run' ? { runId: randomUUID(), rights: rights(hit.action.id, hit.action.version.revision) } : undefined;
     db.prepare(`INSERT INTO runtime.inbox_items(id,mode,title,status,created_at,content) VALUES(?,?,?,'pending',?,?)`)
-      .run(hit.id, mode, hit.target, Date.parse(hit.at), JSON.stringify({ kind: 'watch', hit, launch }));
+      .run(hit.id, mode, title, Date.parse(hit.at), JSON.stringify({ kind: 'watch', hit, launch }));
   }
   function get(owner: string, id: string) {
     const row = db.prepare<[string, string, string], Row>(select + ' AND i.id=?').get(mode, watchOwner.parse(owner), runId.parse(id));
@@ -50,9 +54,12 @@ export function watchInbox(db: Database.Database, mode: ExecutionMode, rights: (
             AND r.status IN ('failed','interrupted')))
         AND NOT EXISTS
         (SELECT 1 FROM runtime.inbox_items i WHERE i.id=h.id) ORDER BY h.rowid DESC LIMIT 100`).pluck().all(owner, mode);
-    for (const value of missing) insert(watchHit.parse(JSON.parse(String(value))));
+    for (const value of missing) {
+      const hit = watchSnapshot.shape.hit.safeParse(JSON.parse(String(value))).data;
+      if (hit) insert(hit);
+    }
     return db.prepare<[string, string], Row>(select + ` ORDER BY (i.status IN ('pending','applying')) DESC,i.rowid DESC LIMIT 150`)
-      .all(mode, owner).map(parse);
+      .all(mode, owner).flatMap(row => { try { return [parse(row)]; } catch { return []; } });
   }
   function update(id: string, version: number, status: string, actor: 'user' | 'system') {
     const row = db.prepare('UPDATE runtime.inbox_items SET status=?,version=version+1 WHERE id=? AND mode=? AND version=?')

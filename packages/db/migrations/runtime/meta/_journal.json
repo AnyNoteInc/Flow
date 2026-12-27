@@ -42,6 +42,7 @@
     { "idx": 37, "version": "6", "when": 1797598900000, "tag": "0037_chat_model", "breakpoints": true },
     { "idx": 38, "version": "6", "when": 1797599000000, "tag": "0038_browser_steps", "breakpoints": true },
     { "idx": 39, "version": "6", "when": 1797599100000, "tag": "0039_chat_external", "breakpoints": true },
+    { "idx": 40, "version": "6", "when": 1797599200000, "tag": "0040_observations", "breakpoints": true },
     { "idx": 42, "version": "6", "when": 1797599500000, "tag": "0042_process_rights", "breakpoints": true },
     { "idx": 43, "version": "6", "when": 1797599600000, "tag": "0043_step_outputs", "breakpoints": true }
   ]

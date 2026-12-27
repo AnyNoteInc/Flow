@@ -4,7 +4,7 @@ import { openThread, ownRuntime, setThreadMemory, type FileProfile, type Workflo
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { appleMailSnapshot, type ComputerPrompt, type Notification, type Result } from './protocol.js';
+import { appSnapshot, type ComputerPrompt, type Notification, type Result } from './protocol.js';
 import { RpcClient, CodexError, type Transport } from './rpc.js';
 
 // A profile with the Flow gateway configured but no token or lease reports it as failed
@@ -101,8 +101,8 @@ export class CodexSession {
   private starting = new Map<string, AbortController>();
   private owner?: string;
   private ownerEpoch?: string;
-  /** S6-18: the thread that reads the window of Apple Mail. It has no turn, so its questions are answered here. */
-  private mailThread?: string;
+  /** S6-18, S8-10: the thread that reads the window of an app. It has no turn, so its questions are answered here. */
+  private viewing?: { threadId: string; app: string };
   private accountEpoch = randomUUID();
 
   // Ephemeral binding for main ↔ host. Contains no account identifiers.
@@ -119,7 +119,7 @@ export class CodexSession {
 
   /** S8-08: Computer Use asks before each call in an app. Only the turn that is running now may be asked about. */
   private async decide({ threadId, turnId, ask }: ComputerPrompt) {
-    if (threadId === this.mailThread) return ask.app === 'com.apple.mail' && ask.call === 'get_app_state';
+    if (threadId === this.viewing?.threadId) return ask.app === this.viewing.app && ask.call === 'get_app_state';
     const turn = this.active.get(threadId);
     if (!turn?.id || !turn.chat?.ask || !turn.chat.desktop || turn.cancel || turn.terminal || (turnId && turnId !== turn.id)) return false;
     const purpose = [...turn.steps.values()].findLast(step => step.server === computerServerName)?.title;
@@ -233,22 +233,22 @@ export class CodexSession {
     try { await this.runtime(threadId); } finally { await this.rpc.call('thread/unsubscribe', { threadId }, 2500).catch(() => {}); }
   }
 
-  // S6-18. This short-lived thread never receives turn/start. The runtime is asked only
-  // for Apple Mail's current view. An agent never sees the desktop tool.
-  async appleMailView(desktop: FileProfile, guard: () => Promise<void>) {
+  // S6-18, S8-10. This short-lived thread never receives turn/start. The runtime is asked only
+  // for the current view of one app. An agent never sees the desktop tool.
+  async appView(desktop: FileProfile, app: string, guard: () => Promise<void>) {
     if (this.options.smoke) throw new CodexError('unauthorized');
     const { threadId } = await openThread(this.rpc, this.options.cwd, 'workflow', undefined, {
-      ephemeral: true, desktop, instructionRoot: this.options.home, developerInstructions: 'Только состояние окна Apple Mail.',
+      ephemeral: true, desktop, instructionRoot: this.options.home, developerInstructions: 'Только состояние окна программы.',
     });
     try {
       await this.runtime(threadId);
       await guard();
-      this.mailThread = threadId;
+      this.viewing = { threadId, app };
       return { threadId, text: await this.rpc.call('mcpServer/tool/call',
-        { threadId, server: computerServerName, tool: 'js', arguments: { code: appleMailSnapshot } }) };
+        { threadId, server: computerServerName, tool: 'js', arguments: { code: appSnapshot(app) } }) };
     } finally {
-      const asked = this.mailThread === threadId;
-      this.mailThread = undefined;
+      const asked = this.viewing?.threadId === threadId;
+      this.viewing = undefined;
       if (asked) await this.turnEnded(threadId, randomUUID());
       await this.rpc.call('thread/unsubscribe', { threadId }, 2500).catch(() => {});
     }

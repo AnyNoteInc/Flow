@@ -212,14 +212,14 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
         return setStep(step.id, 'waiting');
       }).immediate();
     },
-    resolveWait(id: string, stepId: string, outcome: ReplyOutcome) {
+    resolveWait(id: string, stepId: string, outcome: ReplyOutcome, summary?: string) {
       return db.transaction(() => {
         const step = activeStep(id);
         if (step?.kind !== 'wait' || step.id !== stepId || step.status !== 'waiting') throw new Error('Stale reply');
         setStatus(id, 'waiting', 'queued');
         const message = commChannel.safeParse(get(id).event.source).success;
-        return setStep(step.id, 'completed', { summary: outcome === 'reply' ?
-          (message ? 'Получен ответ в беседе' : 'Получен ответ в MR') : 'Срок истёк без ответа' });
+        return setStep(step.id, 'completed', { summary: summary ?? (outcome === 'reply' ?
+          (message ? 'Получен ответ в беседе' : 'Получен ответ в MR') : 'Срок истёк без ответа') });
       }).immediate();
     },
     confirmMessage(id:string,stepId:string,operation:string) {

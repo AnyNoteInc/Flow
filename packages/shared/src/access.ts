@@ -8,8 +8,12 @@ export const runRetentionDays = z.int().min(1).max(3650);
 export const watchLimits = z.strictObject({
   days: z.int().min(1).max(365), maximum: z.int().min(1).max(500), semantic: z.boolean(),
   minutes: pollMinutes, location: z.enum(['inbox', 'both']),
+  /** Checks by Codex of all observations in a day (S8-10); absent means `standardChecks`. */
+  checksPerDay: z.int().min(0).max(1000).optional(),
 });
 export const standardLimits = watchLimits.parse({ days: 14, maximum: 100, semantic: true, minutes: 1, location: 'both' });
+/** One observation asks Codex no more than `each` times a day, all of them no more than `day`. */
+export const standardChecks = { each: 24, day: 100 };
 export const sourcePreference = z.strictObject({
   source: sourceKind, minutes: pollMinutes, enabled: z.boolean(), useReference: z.boolean(),
 });

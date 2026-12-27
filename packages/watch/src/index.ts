@@ -1,3 +1,6 @@
+export * from './rules.js';
+export * from './observer.js';
+
 import { randomUUID } from 'node:crypto';
 import type { MessageNotice, Storage } from '@flow/db';
 import {

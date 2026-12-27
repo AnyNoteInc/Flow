@@ -21,11 +21,11 @@ export function watchProposals(db: Database.Database, mode: ExecutionMode, right
   }
   function list(owner: string) {
     return db.prepare<[string, string], Row>(select + " ORDER BY (status='pending') DESC,rowid DESC LIMIT 150")
-      .all(mode, watchOwner.parse(owner)).map(parse);
+      .all(mode, watchOwner.parse(owner)).flatMap(row => { try { return [parse(row)]; } catch { return []; } });
   }
   function grant(owner:string,{operation}:Omit<WatchProposal,'rights'>) {
     const item=operation.op==='create'?operation.input:operation.previous;
-    if (!commChannel.safeParse(item.source).success) return rights();
+    if ('subject' in item || !commChannel.safeParse(item.source).success) return rights();
     const store=correspondence(db,mode,owner),current=store.get(item.target);
     if (current.channel!==item.source || !store.access(current.target).enabled) throw new Error('Denied');
     return createHash('sha256').update(JSON.stringify([rights(),current.digest])).digest('hex');

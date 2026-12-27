@@ -2,6 +2,7 @@ import { boundProfile } from './profiles.ts';
 import { memoryPacket, memoryText } from './memory.js';
 import { workspaceLocation } from './access.js';
 import { codexModels, rolePreset } from './preferences.js';
+import { observationCheck } from './observation-records.ts';
 import { watchCheck, watchVerdict } from './watches.js';
 import { repositorySlot } from './repositories.ts';
 import { threadScope } from './codex-scope.ts';
@@ -10,7 +11,7 @@ import { chatStep, contextUsage, questionAnswer, sessionModel } from './conversa
 import { toolLease } from './tools.js';
 import { terminalSize } from './terminal.js';
 import { digest, workflowLinks, workflowTestTarget, plainInstruction, referenceName, stepInstruction } from './workflows.js';
-import { computerAsk, desktopBundle } from './computer.js';
+import { computerAppId, computerAsk, desktopBundle } from './computer.js';
 import { credentialLiteral, decodeEscapes } from './sensitive.js';
 import { withoutCode } from './codex-scope.js';
 import { z } from 'zod';
@@ -169,6 +170,8 @@ export const hostRequest = z.discriminatedUnion('method', [
   /** `computer` is the application whose Computer Use reads Apple Mail; a task with previews needs none (S8-08). */
   z.strictObject({ id, method: z.literal('computerMail'), session: z.uuid(), task: computerMailTask, computer: desktopBundle.optional() }),
   z.strictObject({ method: z.literal('mailChecked'), ...mailCheck, allowed: z.boolean() }),
+  /** S8-10: how the window of one app looks now, for an observation. No model turn. */
+  z.strictObject({ id, method: z.literal('computerView'), session: z.uuid(), threadId: z.uuid(), app: computerAppId, computer: desktopBundle }),
   z.strictObject({ id, method: z.literal('graphAgent'), task: graphAgentTask,
     tools: z.literal(true).optional(), session: z.uuid().optional() }),
   z.strictObject({ id, method: z.literal('workflow'), task: workflowTask }),
@@ -184,7 +187,7 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('login'), auth: method, apiKey: z.string().min(1).optional() }),
   z.strictObject({ id, method: z.literal('logout'), pendingOnly: z.literal(true).optional() }),
   z.strictObject({ id, method: z.literal('grantTools'), threadId: z.uuid(), lease: toolLease.optional() }),
-  z.strictObject({ id, method: z.literal('watchCheck'), threadId: z.uuid(), session: z.uuid(), input: watchCheck }),
+  z.strictObject({ id, method: z.literal('watchCheck'), threadId: z.uuid(), session: z.uuid(), input: watchCheck.or(observationCheck) }),
   z.strictObject({ id, method: z.literal('question'), slot: repositorySlot.optional(), threadId: z.uuid(), session: z.uuid(), text: plainInstruction }),
   z.strictObject({ id, method: z.literal('send'), focus: workflowTestTarget.optional(), tools: z.literal(true).optional(),
     // S6-17.3e4: what a live chat with tools is for, and the names it may use there: connections, projects, repositories.
@@ -236,6 +239,7 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('graphAgent'), id, answer: graphAgentAnswer }),
   z.strictObject({ type: z.literal('interfaceCheck'), id, answer: interfaceCheckAnswer }),
   z.strictObject({ type: z.literal('computerMail'), id, answer: computerMailAnswer }),
+  z.strictObject({ type: z.literal('computerView'), id, text: z.string().max(200_000) }),
   z.strictObject({ type: z.literal('workflow'), id, answer: workflowAnswer }),
   z.strictObject({ type: z.literal('screenAction'), ...screenKey, action: screenAction }),
   z.strictObject({ type: z.literal('screenResumed'), id, ...screenKey }),

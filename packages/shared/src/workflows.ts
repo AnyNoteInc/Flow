@@ -2,6 +2,7 @@ import { rolePreset } from './preferences.ts';
 import { z } from 'zod';
 import { credentialLiteral, decodeEscapes, sensitiveKey } from './sensitive.ts';
 import { browserAddress } from './browser.ts';
+import { everyMinutes, observationFits, observationRule, observationSubject } from './observations.ts';
 
 export const workflowKey = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)
   .refine(value => !credentialLiteral(value) && !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|constructor|prototype)$/.test(value));
@@ -99,6 +100,18 @@ export const letterPeriod = z.enum(['run', 'day']);
 export const resultPlace = z.enum(['run', 'memory']);
 const common = { id: workflowKey, name: label, position: z.tuple([coordinate, coordinate]) };
 export const watchTarget = z.string().regex(/^[A-Za-z0-9][\w./!#-]{0,120}$/).refine(s => !s.includes('..') && !credentialLiteral(s));
+const waitMinutes = z.int().positive().max(525600);
+/**
+ * What a run waits for. The first form names an object of a removed company connection: it stays readable, and only the
+ * training profile still runs it. The second is an observation (S8-10) and names its own address.
+ */
+export const waitParameters = z.union([
+  z.strictObject({ source: sourceKind, target: watchTarget, timeoutMinutes: waitMinutes }),
+  z.strictObject({ subject: observationSubject, rule: observationRule, everyMinutes, timeoutMinutes: waitMinutes }).refine(observationFits),
+]);
+export type WaitParameters = z.infer<typeof waitParameters>;
+export type ObservedWait = Extract<WaitParameters, { subject: unknown }>;
+export const observedWait = (parameters: WaitParameters): parameters is ObservedWait => 'subject' in parameters;
 export const communicationTarget = z.discriminatedUnion('target',[
   z.strictObject({ target:z.literal('origin') }),
   z.strictObject({ target:z.literal('notice'),connection:referenceName,room:referenceName }),
@@ -110,9 +123,7 @@ export const graphNode = z.discriminatedUnion('type', [
     role: z.enum(['analyst', 'reviewer', 'developer']), model: referenceName, prompt: stepInstruction,
   }) }),
   z.strictObject({ ...common, type: z.literal('draft'), parameters: z.strictObject({ channel: referenceName }) }),
-  z.strictObject({ ...common, type: z.literal('wait'), parameters: z.strictObject({
-    source: sourceKind, target: watchTarget, timeoutMinutes: z.int().positive().max(525600),
-  }) }),
+  z.strictObject({ ...common, type: z.literal('wait'), parameters: waitParameters }),
   z.strictObject({...common,type:z.literal('communicate'),parameters:communicationTarget}),
   z.strictObject({...common,type:z.literal('awaitReply'),parameters:z.strictObject({
     timeoutSeconds:z.int().positive().max(31_536_000),
@@ -252,6 +263,10 @@ export const publishInput = z.strictObject({ id: editableWorkflowId, version: gr
 export type VersionedWorkflow = z.infer<typeof versionedWorkflow>;
 export const graphStepLabels = { communicate:'Связь', collect: 'Сбор событий', agent: 'Агент Codex', compose: 'Черновик', wait: 'Ожидание ответа', browser: 'Браузер' };
 export const graphStep = z.enum(['collect', 'agent', 'compose', 'wait','communicate', 'browser']);
+/** The kind of company connection a step reads (S8-10): a wait for anything else names its own address instead. */
+export function stepSource(node: GraphNode): z.infer<typeof sourceKind> | undefined {
+  return node.type === 'collect' ? node.parameters.source : node.type === 'wait' && !observedWait(node.parameters) ? node.parameters.source : undefined;
+}
 export function graphOperation(node: GraphNode) {
   return node.type === 'draft' ? 'compose' : node.type === 'awaitReply' ? 'wait' : node.type === 'letters' ? 'collect' : node.type;
 }
@@ -358,7 +373,7 @@ export const editorResult = z.union([
 export type EditorResult = z.infer<typeof editorResult>;
 export const workflowTestInput = workflowTestTarget.extend({ testId: z.uuid() });
 export const workflowTestFailure = z.enum(['unavailable', 'stale', 'missingFixture', 'forbidden', 'cancelled',
-  'timeout', 'unexpectedStep', 'engine', 'agent', 'busy']);
+  'timeout', 'unexpectedStep', 'engine', 'agent', 'busy', 'removed']);
 export const workflowValidation = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true), fixture: digest }),
   z.strictObject({ ok: z.literal(false), reason: workflowTestFailure }),
@@ -396,7 +411,7 @@ export const publicationContent = z.strictObject({
   /** Binds a message subscription, the mail summary or a process with «Письма» to its approved account. */
   commGrant: digest.optional(), bindings: digest.optional(), routes: z.array(z.string().max(420)).max(100).optional(),
   author: workflowActor, requester: workflowActor, report: workflowTestReport.nullable(),
-  changes: z.array(z.string().max(240)).max(100),
+  changes: z.array(z.string().max(5000)).max(100),
   channels: z.array(referenceName).max(24), repositories: z.array(projectName).max(24),
   addresses: z.array(referenceName).max(24), connections: z.array(referenceName).max(24),
   codeNodes: z.array(label).max(24), agents: z.array(graphNode.options[1]).max(24),

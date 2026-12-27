@@ -4,7 +4,9 @@ import { computerAppId, computerAppName, computerCall, computerServerName, termi
 // Narrow runtime projections of the pinned app-server schema. In particular,
 // account/read never returns email, account IDs or credentials to the host.
 const id = z.string().min(1);
-export const appleMailSnapshot = 'await cua.getApp("com.apple.mail")';
+/** The one thing the core itself asks the runtime for in an app: how its window looks. The id is checked, so nothing else fits in. */
+export const appSnapshot = (app: string) => 'await cua.getApp("' + computerAppId.parse(app) + '")';
+const snapshotCode = z.string().regex(/^await cua\.getApp\("[A-Za-z0-9][A-Za-z0-9._-]{0,254}"\)$/);
 const empty = z.object({});
 const login = z.discriminatedUnion('type', [
   z.object({ type: z.literal('chatgpt'), authUrl: z.url({ protocol: /^https$/ }), loginId: id }),
@@ -70,12 +72,12 @@ export const protocol = {
       toolsError: z.string().nullish(), authStatus: id.optional(),
     })), nextCursor: id.nullish() }),
   },
-  // S6-18, S8-08: no generic tool dispatch. Flow itself reads the window of Apple Mail and tells the runtime that a
+  // S6-18, S8-08, S8-10: no generic tool dispatch. Flow itself reads the window of one app and tells the runtime that a
   // turn is over; untrusted text cannot reach the method name or the arguments of either.
   'mcpServer/tool/call': {
     input: z.discriminatedUnion('tool', [
       z.strictObject({ threadId: id, server: z.literal(computerServerName), tool: z.literal('js'),
-        arguments: z.strictObject({ code: z.literal(appleMailSnapshot) }) }),
+        arguments: z.strictObject({ code: snapshotCode }) }),
       z.strictObject({ threadId: id, server: z.literal(computerServerName), tool: z.literal('turn_ended'),
         arguments: z.strictObject({ hook_event_name: z.literal('Stop'), session_id: id, turn_id: id }) }),
     ]),

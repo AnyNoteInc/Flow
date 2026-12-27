@@ -17,6 +17,8 @@ export function noteReceipt(turn: ToolTurn, name: string, args: Record<string, u
     if (result.cardId) turn.links.push(workflowChatLink.parse({ kind: 'decision', cardId: result.cardId }));
     return !!result.cardId;
   }
+  // S8-10: the core explained why there is no card, and the agent goes on with that.
+  if (name.startsWith('watch_') && typeof result.refused === 'string') return false;
   if (result.cardId && name.startsWith('watch_')) {
     turn.links.push(workflowChatLink.parse({ kind: 'decision', cardId: result.cardId }));
     turn.observation = true;

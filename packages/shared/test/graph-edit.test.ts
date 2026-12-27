@@ -21,18 +21,14 @@ function sequences(length: number): StepType[][] {
 }
 
 describe('orderIssue', () => {
-  it('agrees with the schema for every short order, and is stricter only after a wait', () => {
-    let refused = 0;
+  it('agrees with the schema for every short order', () => {
     for (const deployment of [undefined, 'team'] as const) for (const length of [1, 2, 3, 4]) for (const sequence of sequences(length)) {
       const message = sequence.includes('communicate') || sequence.includes('awaitReply');
       const graph = graphOf(sequence, { ...(deployment && { deployment }), ...(message && {
         schemaVersion: 2, trigger: { kind: 'message', source: 'mattermost', connection: 'team', scope: 'room' } }) });
       if (message) graph.nodes = graph.nodes.map(node => node.type === 'draft' ? { ...node, parameters: { channel: 'mattermost' } } : node);
-      const saved = workflowDocument.safeParse(graph).success, issue = orderIssue(graph, graph.nodes);
-      if (saved && issue) { refused++; expect(issue).toBe('После ожидания может идти только «Результат».'); }
-      else expect([sequence.join(), !issue]).toEqual([sequence.join(), saved]);
+      expect([sequence.join(), !orderIssue(graph, graph.nodes)]).toEqual([sequence.join(), workflowDocument.safeParse(graph).success]);
     }
-    expect(refused).toBeGreaterThan(0);
   });
   it('closes a process with letters to sites, other starts and the team', () => {
     expect(orderIssue({}, [{ type: 'letters' }, { type: 'agent' }, { type: 'browser' }])).toContain('«Браузер» не работают в одном процессе');
@@ -121,6 +117,20 @@ describe('graphIssues', () => {
     expect(graphIssues({ ...templateGraph('blank', 'process'), project: 'Мой проект', trigger: { kind: 'schedule', cron: '70 9 * * *', timeZone: 'Europe/Moscow', catchUp: false } }))
       .toEqual([{ field: 'cron', text: 'Проверьте пять полей cron.' }, { field: 'project', text: 'Строчные латинские буквы, цифры, дефис и подчёркивание.' }]);
   });
+  it('puts the mark of a wait at the field that is wrong (S8-10)', () => {
+    const found = (parameters: object) => {
+      const base = graphOf(['wait', 'agent']);
+      const graph = replaceStep(base, { ...base.nodes[0]!, parameters: { subject: { kind: 'page', url: 'https://portal.example.ru/build', login: false }, rule: { kind: 'changed' },
+        everyMinutes: 15, timeoutMinutes: 60, ...parameters } } as GraphNode);
+      expect(workflowDocument.safeParse(cleanGraph(graph)).success).toBe(!graphIssues(graph).length);
+      return graphIssues(graph).map(({ node, field }) => [node, field]);
+    };
+    expect(found({})).toEqual([]);
+    expect(found({ timeoutMinutes: 0 })).toEqual([['wait-0', 'timeoutMinutes']]);
+    expect(found({ subject: { kind: 'page', url: '', login: false } })).toEqual([['wait-0', 'url']]);
+    expect(found({ rule: { kind: 'contains', text: '' } })).toEqual([['wait-0', 'text']]);
+    expect(found({ rule: { kind: 'changed', fact: 'checks' } })).toEqual([['wait-0', 'parameters']]);
+  });
   it('says exactly nothing for a graph that can be saved, spaces aside', () => {
     const graph = templateGraph('review', 'process');
     graph.nodes[0]!.name = ' Автор ';
@@ -150,9 +160,9 @@ describe('graphIssues', () => {
   });
 });
 
-it('describes every block and start, and offers only what still works', () => {
+it('describes every block and start, and offers nothing that no longer works', () => {
   expect(Object.keys(stepCatalog).toSorted()).toEqual(types.toSorted());
-  for (const type of types) expect(!stepCatalog[type].retired).toBe((offeredSteps as readonly StepType[]).includes(type));
+  expect(types.filter(type => !stepCatalog[type].retired).toSorted()).toEqual([...offeredSteps, 'wait'].toSorted());
   for (const option of workflowTrigger.options) expect(triggerCatalog[option.shape.kind.value].title).toBeTruthy();
 });
 

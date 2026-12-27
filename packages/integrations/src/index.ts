@@ -33,5 +33,7 @@ export * from './telegram-account.js';
 export * from './telegram-channel.js';
 export * from './tdlib-native.js';
 export * from './tdlib-training.js';
+export * from './observe-api.js';
+export * from './observe-grafana.js';
 export * from './company-observability.js';
 export * from './observability-recording.js';

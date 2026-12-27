@@ -98,6 +98,18 @@ export function graphHistory(db: Database.Database, mode: ExecutionMode) {
       if (!row) throw new Error('Missing author');
       return workflowActor.parse(JSON.parse(row.author));
     },
+    /**
+     * Who first wrote what this version still has: an address the person typed stays theirs after an agent changes another
+     * step, and one an agent wrote stays the agent's after the person renames the process (S8-10).
+     */
+    writer(id: string, revision: number, has: (graph: VersionedWorkflow['graph']) => boolean) {
+      let first: Row | undefined;
+      for (const row of db.prepare<[string, string, number], Row>(rows + ' AND revision<=? ORDER BY revision DESC').all(mode, id, revision)) {
+        if (!has(parse(row).graph)) break;
+        first = row;
+      }
+      return first && workflowActor.parse(JSON.parse(first.author));
+    },
     tested(id: string, version: GraphRevision) {
       const saved = db.prepare('SELECT report FROM runtime.workflow_tests WHERE mode=? AND workflow_id=? AND revision=?')
         .pluck().get(mode, id, version.revision);

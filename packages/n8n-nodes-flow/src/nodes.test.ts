@@ -168,6 +168,19 @@ it('on a team worker reaches the team core named by the environment with the tok
   }
 });
 
+it('tells the core how the wait before an agent or a browser step ended', async () => {
+  const after = (operation: string) => Object.assign(context(operation, [{ json: { runId, response: 'timeout' } }]), { getNode: () => ({ id: 'next' }) });
+  await new FlowStep().execute.call(after('agent'));
+  await new FlowBrowser().execute.call(after('browser'));
+  expect(request.mock.calls.map(([, init]) => JSON.parse(String(init!.body)))).toEqual([
+    { runId, kind: 'agent', nodeId: 'next', executionId: '12', response: 'timeout' },
+    { runId, kind: 'browser', nodeId: 'next', executionId: '12', resumeUrl, response: 'timeout' },
+  ]);
+  // Data is collected first in a process, never after a wait.
+  await new FlowStep().execute.call(after('collect'));
+  expect(JSON.parse(String(request.mock.calls[2]![1]!.body))).not.toHaveProperty('response');
+});
+
 it('arms a browser step with its resume endpoint and wakes it only for a run', async () => {
   const node = new FlowBrowser();
   const ctx = (mode: string, url?: unknown) => Object.assign(context(mode, undefined, url), { getNode: () => ({ id: 'site' }) });
