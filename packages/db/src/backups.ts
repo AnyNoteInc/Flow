@@ -4,7 +4,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { backupEntry, backupRef, restorePath, type BackupRef, type ExecutionMode } from '@flow/shared';
+import { backupEntry, backupRef, restorePath, runsForever, settingsDefaults, type BackupRef, type ExecutionMode } from '@flow/shared';
 import { backup, checkDatabasePath, checkDirectory, migrationPlan, verifiedBackup, type BackupPurpose, type DatabaseOptions } from './migrate.js';
 
 const dailyLimit = 7;
@@ -189,6 +189,7 @@ export function recoveryStore(home: string, db: Database.Database, options: Data
             stage.prepare('ATTACH DATABASE ? AS prior').run(prior.path);
             if (stage.pragma('prior.integrity_check', { simple: true }) !== 'ok') throw new Error('Invalid current settings');
             preserveLocalAuthority(stage);
+            keepLongerHistory(stage, mode);
             stage.exec('DETACH DATABASE prior');
             if (stage.pragma('integrity_check', { simple: true }) !== 'ok' || stage.prepare('PRAGMA foreign_key_check').get())
               throw new Error('Inconsistent restore');
@@ -210,6 +211,18 @@ export function recoveryStore(home: string, db: Database.Database, options: Data
   }
 
   return { daily, snapshot, prepare, list, verifyCopy };
+}
+
+// Coming back to an older copy may not start deleting sooner than now, nor sooner than the copy itself did (S8-06).
+function keepLongerHistory(stage: Database.Database, mode: ExecutionMode) {
+  const { logRetentionDays, runRetentionDays } = settingsDefaults.data;
+  // Without a term the history of a released build is kept for good.
+  const usual = { logRetentionDays, runRetentionDays: mode === 'replay' ? runRetentionDays : runsForever };
+  const read = (side: 'main' | 'prior') => ({ ...usual, ...JSON.parse(stage.prepare<[], string>(`SELECT value FROM ${side}.settings WHERE name='data'`).pluck().get() ?? '{}') as Partial<typeof usual> });
+  const copied = read('main'), now = read('prior');
+  const terms = Object.fromEntries((['logRetentionDays', 'runRetentionDays'] as const).map(key => [key, Math.max(copied[key], now[key])]));
+  stage.prepare(`INSERT INTO main.settings(name,value,updated_at) VALUES('data',?,?) ON CONFLICT(name) DO UPDATE SET value=json_patch(value,excluded.value)`)
+    .run(JSON.stringify(terms), Date.now());
 }
 
 // Database recovery is not a grant of authority. Never replay an old

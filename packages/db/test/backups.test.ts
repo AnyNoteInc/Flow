@@ -17,8 +17,8 @@ const kept = ['access_revision', 'backup_receipts', 'browser_accounts', 'chat_ro
   'rules', 'schedules', 'team_packages', 'trust', 'watch_message_refs', 'watched_threads', 'watches'];
 const mixed = ['project_roots', 'repos', 'settings'];
 let eligible: boolean;
-const open = (enabled = true) => openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../migrations'),
-  authorizeRestore: enabled ? (root, mode) => eligible && root === home && mode === 'replay' : undefined, now: () => now });
+const open = (enabled = true, mode: 'replay' | 'live' = 'replay') => openStorage(home, { mode, migrationsFolder: join(import.meta.dirname, '../migrations'),
+  authorizeRestore: enabled ? (root, current) => eligible && root === home && current === mode : undefined, now: () => now });
 const read = (path: string) => readFileSync(join(home, path));
 const entry = (path: string) => {
   const result = db.restoreChoices(true).entries.find(item => item.path === path)!;
@@ -246,4 +246,24 @@ it('keeps the current company addresses when an older copy is restored', async (
   restore();
   db = await open();
   expect(db.companyConnections.list()).toEqual(current);
+});
+
+it.each([
+  ['the current one is longer', { runRetentionDays: 30, logRetentionDays: 7 }, { runRetentionDays: 365, logRetentionDays: 90 }, { runRetentionDays: 365, logRetentionDays: 90 }],
+  ['the copied one is longer', { runRetentionDays: 365, logRetentionDays: 90 }, { runRetentionDays: 30, logRetentionDays: 7 }, { runRetentionDays: 365, logRetentionDays: 90 }],
+  ['now it is without a term', { runRetentionDays: 30 }, { runRetentionDays: runsForever }, { runRetentionDays: runsForever }],
+  ['the copy is without a term', {}, { runRetentionDays: 30 }, { runRetentionDays: runsForever }],
+])('never deletes more after a restore than before it · %s', async (_, copied, now, after) => {
+  db.close();
+  db = await open(true, 'live');
+  if (Object.keys(copied).length) db.setSettings('data', copied);
+  db.setSettings('general', { theme: 'dark' });
+  const selected = entry(await db.snapshot('manual'));
+  db.setSettings('data', now);
+  db.setSettings('general', { theme: 'light' });
+  const recover = db.prepareRestore(selected, await db.snapshot('before-restore'));
+  db.close(); recover();
+  db = await open(true, 'live');
+  expect(db.getSettings('data')).toMatchObject(after);
+  expect(db.getSettings('general').theme).toBe('dark');
 });
