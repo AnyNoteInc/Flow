@@ -40,7 +40,7 @@ export function useInbox() {
   const mail = useMailCards(watches.generation)
   const notes = useMemoryCards(watches.generation)
   const team = useTeamCards()
-  const drafts = useDrafts()
+  const drafts = useDrafts(watches.generation)
   const [loadedFor, setGeneration] = useState<number>()
   const [items, setItems] = useState<(InboxItem | PublicationCard | CommandCard)[]>([])
   const [failed, setFailed] = useState(false)

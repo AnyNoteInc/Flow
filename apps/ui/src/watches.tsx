@@ -59,7 +59,7 @@ export function Watches({ data, selected, live = false }: { live?: boolean; data
       </div>
       <Button variant="primary" disabled={live} onClick={() => { edit('new'); fail(false); show('') }}><Eye size={19} />Новое наблюдение</Button>
     </header>
-    {live && <p>Новые наблюдения сейчас недоступны: «Поток» больше не подключается к Jira, GitLab и Sentry сам.</p>}
+    {live && <p>Новые наблюдения сейчас недоступны: подключений к Jira, GitLab и Sentry в «Потоке» больше нет.</p>}
     {form && <WatchForm generation={generation} item={form === 'new' ? undefined : form} finish={saved => {
       if (saved) {
         setSource(''); setCreator(''); setActive(false)

@@ -30,13 +30,15 @@ export function DeliveryResult({ result, runId }: { result: Delivery; runId?: st
   </section>
 }
 
-export function useDrafts() {
+/** Drafts belong to the signed-in person: another session reads its own (S8-04). */
+export function useDrafts(generation: number | undefined) {
   const [items, setItems] = useState<RequestResult<'inbox.drafts'>>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     const api = window.flow
     if (!api) return
     let current = 0
+    setItems(undefined)
     function refresh() {
       const request = ++current
       api!.inbox.drafts().then(list => {
@@ -48,7 +50,7 @@ export function useDrafts() {
     })
     refresh()
     return () => { current++; stop() }
-  }, [])
+  }, [generation])
   return { items, failed }
 }
 

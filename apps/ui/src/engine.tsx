@@ -192,7 +192,7 @@ export function Processes({ replay, live = false, selected, log, step: target, h
         <p>{({ sentry: 'Sentry', jira: 'Jira', gitlab: 'GitLab', manual: 'Вручную', schedule: 'По расписанию', chat: 'Из чата',
           watch: 'Наблюдение', mail: 'Почта', telegram: 'Telegram', mattermost: 'Mattermost' })[detail.event.source]} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
         <nav className="run-tabs" aria-label="Прогон">
-          {detail.workflowId !== 'engine-check' && <a href={workflowLink(detail.workflowId, detail.id) + (detail.workflowId === 'mail-digest' && detail.event.project === 'mail' ? '&template=1' : '')}>Схема</a>}
+          {detail.workflowId !== 'engine-check' && !(live && detail.workflowId === 'sentry-fix') && <a href={workflowLink(detail.workflowId, detail.id) + (detail.workflowId === 'mail-digest' && detail.event.project === 'mail' ? '&template=1' : '')}>Схема</a>}
           <a href={'#/processes?run=' + detail.id} aria-current={!journal ? 'page' : undefined}>Шаги</a>
           <a href={'#/processes?run=' + detail.id + '&tab=log'} aria-current={journal ? 'page' : undefined}>Журнал</a>
         </nav>
