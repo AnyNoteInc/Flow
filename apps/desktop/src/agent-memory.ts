@@ -1,5 +1,5 @@
-import { dialog, shell } from 'electron';
-import { chatMemory, memoryFolder } from '@flow/config';
+import { dialog } from 'electron';
+import { chatMemory } from '@flow/config';
 import type { ChatState, HostMessage, HostRequest, SettingsValues } from '@flow/shared';
 import type { Handlers } from './gateway';
 
@@ -9,7 +9,6 @@ export type AgentCommand = WithoutId<HostRequest>;
 export type PastChat = { messages: ChatState['messages']; memory: boolean };
 
 interface Options {
-  home: string;
   smoke: boolean;
   chat: ChatState;
   read: () => SettingsValues;
@@ -19,14 +18,13 @@ interface Options {
   online: () => boolean;
   busy?: () => boolean;
   renewed?: () => void;
-  fixtureOwner?: () => string;
   generation: () => number;
   /** The Codex thread of the open session, and a way to keep its memory choice. */
   thread?: () => string | undefined;
   remember?: () => void;
 }
 
-export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish, online, generation, busy, renewed, fixtureOwner, thread, remember }: Options) {
+export function manageMemory({ smoke, chat, read, rebuild, invoke, publish, online, generation, busy, renewed, thread, remember }: Options) {
   let changing = false;
   // A session that holds pages, letters or answers of servers is never remembered (S8-07).
   const personal = () => !chat.external && (!chat.route || chat.route.kind === 'personal');
@@ -111,11 +109,6 @@ export function manageMemory({ home, smoke, chat, read, rebuild, invoke, publish
   }
   const handlers: Handlers = {
     'chat.new': () => startChat(),
-    'memory.codex.openFolder': async () => {
-      if (!online()) throw new Error('Папка недоступна.');
-      if (await shell.openPath(memoryFolder(home, fixtureOwner?.()))) throw new Error('Папка недоступна.');
-      return null;
-    },
     'memory.codex.status': () => ({ enabled: chat.memoryEnabled, available: chat.memoryAvailable && online() }),
     'memory.codex.setForThread': (threadId, enabled) => exclusive(async () => {
       if (threadId !== chat.threadId || !chat.memoryAvailable || !online()) throw new Error('Память отключена.');

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRedactor } from '@flow/logging';
 import { openStorage, type Storage } from '@flow/db';
+import type { MemoryProposal, MemoryScope } from '@flow/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { processMemories } from './process-memory';
 
@@ -12,9 +13,11 @@ let home: string;
 const owner = 'a'.repeat(64);
 const other = 'b'.repeat(64);
 const scope = { kind: 'workflow', key: 'digest' } as const;
-const origin = { kind: 'manual', scope } as const;
 const text = 'Сроки идут в начале сообщения.';
 const generation = 1;
+const note = (text: string, area: MemoryScope = scope): MemoryProposal => ({ text, scope: area, by: 'user', category: 'lesson',
+  source: { kind: 'chat', id: 'manual', internal: false, external: 'unknown' } });
+const reason = 'Проверка.';
 beforeEach(async () => {
   home = mkdtempSync(join(tmpdir(), 'flow-candidates-'));
   for (const dir of ['state', 'backups', 'memory/repos', 'memory/workflows', 'memory/agents'])
@@ -34,11 +37,11 @@ it('guards metadata, attribution, account changes and the immutable receipt time
   const test = fixture();
   const flow = test.session();
   test.redactor.protect('demo-private');
-  await expect(flow.suggest({ generation, origin: { kind: 'manual', scope: { ...scope, key: 'demo-private' } }, text })).rejects.toThrow();
+  expect(() => flow.propose(note(text, { ...scope, key: 'demo-private' }), reason)).toThrow();
   expect(flow.cards()).toEqual([]);
   expect(readdirSync(join(home, 'memory/workflows'))).toEqual([]);
   const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-01-01T01:00:00Z'));
-  await flow.suggest({ generation, origin, text });
+  flow.propose(note(text), reason);
   const { id, digest, version } = flow.cards()[0]!;
   const choice = { id, digest, version, decision: 'approve' as const };
   clock.mockReturnValue(Date.parse('2026-01-02T01:00:00Z'));
@@ -47,7 +50,7 @@ it('guards metadata, attribution, account changes and the immutable receipt time
   clock.mockReturnValue(Date.parse('2026-01-03T01:00:00Z'));
   expect(flow.decide(choice)).toBe('accepted');
   expect(() => db.memory(other).inbox.approvedAt(id, version, digest)).toThrow();
-  expect(flow.library.list().items[0]?.entry.confirmedAt).toBe('2026-01-02T01:00:00.000Z');
+  expect(flow.library.list()[0]?.entry.confirmedAt).toBe('2026-01-02T01:00:00.000Z');
   expect(readFileSync(join(home, 'memory/workflows/digest.md'), 'utf8').split(text)).toHaveLength(2);
   db.activity.refresh('UTC');
   const day = db.activity.day({ date: '2026-01-02', who: 'me' });
@@ -86,9 +89,26 @@ it('checks stored step, chat and log content without trusting renderer claims', 
 });
 
 
+it('says why a decision was not taken and keeps the card for the next try', () => {
+  const flow = fixture().session();
+  flow.propose(note(text), reason);
+  const edit = (text: string) => { const { id, version, digest } = flow.cards()[0]!; return flow.decide({ id, version, digest, decision: 'edit', text }); };
+  expect(['password: hunter2', 'x'.repeat(1201), ' \n '].map(edit)).toEqual(['secret', 'long', 'text']);
+  expect(flow.cards()).toMatchObject([{ version: 1, status: 'pending', proposal: { text } }]);
+  // What a file cannot hold is replaced, not refused.
+  expect(edit('Срок < недели,\nпотом итог.')).toBe('pending');
+  expect(flow.cards()).toMatchObject([{ version: 2, proposal: { text: 'Срок ‹ недели, потом итог.' } }]);
+  const { id, version, digest } = flow.cards()[0]!, file = join(home, 'memory/workflows/digest.md');
+  writeFileSync(file, '---\nscope: workflow\nworkflow: other\n---\n- Чужая.\n');
+  expect(flow.decide({ id, version, digest, decision: 'approve' })).toBe('file');
+  expect(flow.cards()).toMatchObject([{ version: 2, status: 'pending' }]);
+  rmSync(file);
+  expect(flow.decide({ id, version, digest, decision: 'approve' })).toBe('accepted');
+});
+
 it('does not adopt a changed pin as part of a recovered approval', async () => {
   const flow = fixture().session();
-  await flow.suggest({ generation, origin, text });
+  flow.propose(note(text), reason);
   const { id, version, digest } = flow.cards()[0]!;
   const choice = { id, version, digest, decision: 'approve' as const };
   vi.spyOn(flow.index.inbox, 'finish').mockImplementationOnce(() => { throw new Error('Interrupted'); });
@@ -106,8 +126,7 @@ it('records only the notes actually supplied to a successful process thread', as
   const flow = test.session();
   const { id } = db.runs.enqueue('sentry-fix', { source: 'sentry', key: 'x', project: 'billing', title: 'PAY-241',
     time: new Date().toISOString() }).run;
-  const suggestion = { ...origin, scope: { kind: 'agent' as const, key: 'developer' } };
-  await flow.suggest({ generation, origin: suggestion, text });
+  flow.propose(note(text, { kind: 'agent', key: 'developer' }), reason);
   const [card] = flow.cards();
   const seen: string[] = [];
   const work = async (notes?: { text: string }[]) => {
@@ -141,10 +160,10 @@ it('records only the notes actually supplied to a successful process thread', as
 it('recovers a forgotten note after a crash between replacement and indexing without retaining text in the audit', async () => {
   const service = fixture();
   const flow = service.session();
-  await flow.suggest({ generation, origin, text });
+  flow.propose(note(text), reason);
   const card = flow.cards()[0]!;
   flow.decide({ id: card.id, version: card.version, digest: card.digest, decision: 'approve' });
-  const [{ entry, revision }] = flow.library.list().items as [ReturnType<typeof flow.index.get>];
+  const [{ entry, revision }] = flow.library.list() as [ReturnType<typeof flow.index.get>];
   vi.spyOn(flow.index, 'rebuild').mockImplementationOnce(() => { throw new Error('Index unavailable'); });
   expect(() => flow.change({ id: entry.id, revision })).toThrow('Index unavailable');
   const forget = () => readFileSync(join(home, 'memory/workflows/digest.md'), 'utf8');
@@ -152,7 +171,7 @@ it('recovers a forgotten note after a crash between replacement and indexing wit
   db.close();
   db = await openStorage(home, { migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations'), mode: 'replay' });
   const restored = fixture().session();
-  expect(restored.library.list().items).toEqual([]);
+  expect(restored.library.list()).toEqual([]);
   const { default: Database } = await import('better-sqlite3');
   const check = new Database(join(home, 'state/runtime.db'), { readonly: true });
   try {
@@ -163,17 +182,6 @@ it('recovers a forgotten note after a crash between replacement and indexing wit
   } finally { check.close(); }
 });
 
-
-it('rejects an old personal preview when the account changes during the read', async () => {
-  let user = owner;
-  const service = processMemories(home, db, {
-    owner: () => user, sessionId: () => owner,
-    personalNotes: async () => { user = other; return [text]; },
-  }, createRedactor(), { query: vi.fn() }, vi.fn());
-  await expect(service.session().suggest({ generation, origin: { kind: 'codex' }, text })).rejects.toThrow();
-  expect(db.memory(owner).inbox.list()).toEqual([]);
-  expect(db.memory(other).inbox.list()).toEqual([]);
-});
 
 function diagnostic(test: ReturnType<typeof fixture>, extra = {}) {
   const flow = test.session();
@@ -203,7 +211,7 @@ it('never elevates existing candidates, manual suggestions or changed rules duri
   expect(flow.cards()).toHaveLength(1);
   const { proposal } = flow.cards()[0]!;
   expect(flow.propose({ ...proposal, text: 'Подмена происхождения.' }, 'Не от движка.')).toBe('pending');
-  expect(flow.library.list().items).toEqual([]);
+  expect(flow.library.list()).toEqual([]);
 });
 it.each(['session', 'external', 'secret', 'onlyAgent', 'manual', 'allowed'])('checks actual provenance and configured scope for %s', scenario => {
   const test = fixture();
@@ -216,12 +224,12 @@ it.each(['session', 'external', 'secret', 'onlyAgent', 'manual', 'allowed'])('ch
   if (scenario === 'secret') expect(offer).toThrow();
   else offer();
   if (scenario === 'allowed') {
-    const { entry } = flow.library.list().items[0]!;
+    const { entry } = flow.library.list()[0]!;
     expect(entry).toMatchObject({ category: 'fact', confirmedBy: 'rule', by: 'engine', source: { external: 'no', id, step: step.id } });
     expect(entry.text).not.toContain('Произвольные');
     expect(flow.cards()).toEqual([]);
   } else {
-    expect(flow.library.list().items).toEqual([]);
+    expect(flow.library.list()).toEqual([]);
     expect(flow.cards()).toHaveLength(['manual', 'onlyAgent'].includes(scenario) ? 1 : 0);
   }
 });
@@ -233,31 +241,31 @@ it('checks the complete receipt for a rule on every read, including after a file
   expect(diagnostic(test).offer()).toBe('accepted');
   const path = join(home, 'memory/workflows/engine-check.md');
   const first = readFileSync(path, 'utf8');
-  const original = flow.library.list().items[0]!.entry;
+  const original = flow.library.list()[0]!.entry;
   expect(original.confirmedBy).toBe('rule');
   for (const text of [first.replace('проверка', 'подмена'), first.replace(original.source.id, randomUUID()),
     first.replace(original.id, 'm-' + randomUUID())]) {
     writeFileSync(path, text);
-    expect(flow.library.list().items[0]!.entry).toMatchObject({
+    expect(flow.library.list()[0]!.entry).toMatchObject({
       confirmedBy: 'file', source: { kind: 'file', external: 'unknown' },
     });
   }
   rmSync(path);
   writeFileSync(join(home, 'memory/agents/developer.md'), first.replace('scope: workflow', 'scope: agent')
     .replace('workflow: engine-check', 'agent: developer'));
-  expect(flow.library.list().items[0]!.entry.confirmedBy).toBe('file');
+  expect(flow.library.list()[0]!.entry.confirmedBy).toBe('file');
 });
 
 it('rebuilds search after runtime reset without treating missing usage data as inactivity', async () => {
   const first = fixture().session();
-  await first.suggest({ origin, text, generation });
+  first.propose(note(text), reason);
   const { id, version, digest } = first.cards()[0]!;
   first.decide({ id, version, digest, decision: 'approve' });
-  const [item] = first.library.list().items;
+  const [item] = first.library.list();
   const ref = { id: item!.entry.id, revision: item!.revision };
   first.index.record([{ ...ref, thread: randomUUID(), run: randomUUID() }]);
   expect(first.index.get(ref.id).lastUsed).not.toBeNull();
-  await first.suggest({ origin, text: 'Черновая заметка.', generation });
+  first.propose(note('Черновая заметка.'), reason);
   expect(first.cards()).toHaveLength(1);
   db.close();
   rmSync(join(home, 'state', 'runtime.db'));
@@ -265,6 +273,6 @@ it('rebuilds search after runtime reset without treating missing usage data as i
   const next = fixture().session();
   expect(next.cards()).toEqual([]);
   const result = next.library.list('Сроки');
-  expect(result.items).toHaveLength(1);
-  expect(result.items[0]).toMatchObject({ entry: { id: ref.id, text }, lastUsed: null, lastRun: null });
+  expect(result).toHaveLength(1);
+  expect(result[0]).toMatchObject({ entry: { id: ref.id, text }, lastUsed: null, lastRun: null });
 });

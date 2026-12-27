@@ -354,9 +354,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   // The team publisher exists only in team mode with an enrolled device (S5-09).
   () => team?.publisher(), digest?.ready);
   const cleanup = weeklyMemoryCleanup({
-    db, memories, agent: graphAgent, redactor,
-    sessionId: () => account.owner() ? account.sessionId() : undefined,
-    reserve: () => shuttingDown ? undefined : queue.reserveMaintenance(),
+    memories,
+    sessionId: () => !shuttingDown && account.owner() ? account.sessionId() : undefined,
     changed: () => publish('memory.changed', null),
     failed: () => logs.log('warn', 'memory.cleanup.skipped', 'Не удалось проверить заметки. Проверка повторится позже.'),
   });
@@ -374,7 +373,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   if (schedules) {
     powerMonitor.on('suspend', schedules.suspend);
     powerMonitor.on('resume', schedules.resume);
-    memories.onSettings(() => { cleanup.revoke(); schedules.tick(); });
+    memories.onSettings(() => schedules.tick());
     schedules.tick();
   }
   const reviews = catalog && tests && publicationService(catalog, tests, db, item => {
@@ -543,7 +542,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       .catch(() => logs.log('warn', 'workflow.reconsider.failed', 'Не удалось перепроверить процессы после смены прав'));
   }
   function accessUpdated(sourcesChanged: boolean) {
-    comms?.revoke(); comms?.resume(); revokeTools(); lessons.revoke(); cleanup.revoke();
+    comms?.revoke(); comms?.resume(); revokeTools(); lessons.revoke();
     if (sourcesChanged) {
       configureSources();
       tests?.accessChanged();
@@ -836,7 +835,6 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }
       if (groups.includes('codex') || groups.includes('rules')) reviews?.refresh();
       if (groups.includes('schedules')) publish('schedules.changed', null);
-      if (groups.includes('processes')) cleanup.revoke();
       if (groups.includes('repos') || groups.includes('processes')) publish('memory.changed', null);
     },
     stageWorkflow(graph: Parameters<ReturnType<typeof drafts>['save']>[0]['graph']) {
@@ -846,6 +844,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     watchSession() {
       if (!shuttingDown) { comms?.resume(); watches?.session(); schedules?.tick(); }
     },
+    workflowNames: () => list().map(({ id, name }) => ({ id, name })),
     targets(): ChatRouteOption[] {
       if (!catalog || !deploy || shuttingDown) return [];
       return catalog.list().flatMap(({ id, state }) => {
@@ -859,7 +858,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     closeSessionRuns() {
       if (shuttingDown) return;
       for (const run of [...db.runs.stranded(), ...db.runs.unstarted()]) if (readsLetters(run)) queue.cancel(run.id);
-      comms?.revoke(); viewed.clear(); diagnostics.clear(); lessons.revoke(); cleanup.revoke(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
+      comms?.revoke(); viewed.clear(); diagnostics.clear(); lessons.revoke(); mail?.revoke(); watches?.waits.revoke(); sessions.revoke(queue.cancel);
       for (const id of work.expiredSessions()) queue.cancel(id);
     },
     dispatchMessage({ id, version }: Pick<ChatRouteOption, 'id' | 'version'>, runId: string, current: () => string | undefined) {
@@ -951,7 +950,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }
       const stopping = sources?.close();
       sentry = undefined;
-      try { await Promise.allSettled([cleanup.close(), queue.close(), stopping, watches?.close(), tests?.close(), deploy?.close(), inspect?.close(), editor?.close()]); }
+      try { await Promise.allSettled([queue.close(), stopping, watches?.close(), tests?.close(), deploy?.close(), inspect?.close(), editor?.close()]); }
       finally {
         power.close();
         await Promise.all([checks.close(), bridge?.close()]);

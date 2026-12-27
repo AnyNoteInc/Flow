@@ -55,6 +55,27 @@ it('isolates the index, settings and usage by trusted account and mode, includin
   expect(isolated.bound()).toBe(false);
   expect(isolated.list()).toEqual([]);
 });
+it('orders notes by what the query says about them, otherwise pinned and newest first', async () => {
+  const index = (await open()).memory(owner);
+  const note = (id: string, day: string, text: string, patch: object = {}) => ({ ...entry, id: 'm-' + id, text, confirmedAt: '2026-12-' + day + 'T09:00:00.000Z', ...patch });
+  const analyst = { kind: 'agent', key: 'analyst' };
+  index.rebuild([
+    memoryDocument.parse({ scope: analyst, revision: other, entries: [note('role', '20', 'Сверяй отчёт с задачей.', { scope: analyst })] }),
+    memoryDocument.parse({ scope, revision: owner, entries: [note('old', '01', 'Проект Альфа: начали.'), note('first', '18', 'Проект Альфа: согласован отчёт.'),
+      note('second', '18', 'Проект Альфа: ждём ответ.'), note('beta', '19', 'Проект Бета: пауза.'), note('kept', '02', 'Сроки идут первыми.', { pinned: true })] }),
+  ]);
+  const ids = (query?: string, area?: Parameters<typeof index.list>[1]) => index.list(query, area).map(row => row.entry.id.slice(2));
+  expect(ids()).toEqual(['kept', 'role', 'beta', 'first', 'second', 'old']);
+  expect(ids('какой прогресс по проекту Альфа')).toEqual(['first', 'second', 'old', 'beta']);
+  expect(ids('отчеты')).toEqual(['role', 'first']);
+  // The area and its key are words of the note as well.
+  expect(ids('роли')).toEqual(['role']);
+  expect(ids('digest', { kind: 'agent' })).toEqual([]);
+  expect(ids('отчёт', { kind: 'workflow', key: 'digest' })).toEqual(['first']);
+  expect(ids(undefined, { kind: 'workflow', key: 'other' })).toEqual([]);
+  expect(ids('PAY-1')).toEqual([]);
+  expect(ids('«»')).toEqual([]);
+});
 it('upgrades a stage two profile without assigning old rows or losing chat, run, rights or audit', async () => {
   const old = join(home, 'old');
   cpSync(migrationsFolder, old, { recursive: true });
@@ -128,6 +149,42 @@ it('preserves exact legacy usage stamps on the first re-index', async () => {
   } finally { legacy.close(); }
   index.rebuild([doc]);
   expect(index.usedEntries(run)[0]?.lastRun).toBe(run);
+});
+
+it('keeps the notes of one save on one card, decides it once and leaves no text behind', async () => {
+  const db = await open(migrationsFolder, 'live');
+  const { inbox } = db.memory(owner), conversation = randomUUID();
+  const batch = { scope: { kind: 'topic' as const, key: 'pochta' }, title: 'Почта', by: 'chat', expiresAt: null, texts: ['Раз.', 'Два.', 'Три.'],
+    source: { kind: 'chat' as const, id: conversation, session: conversation, internal: false, external: 'yes' as const } };
+  const id = inbox.proposeBatch(batch)!;
+  const [card] = inbox.batches();
+  expect(card).toMatchObject({ id, kind: 'memoryBatch', status: 'pending', version: 1, items: [{ id: `m-${id}-1`, text: 'Раз.' }, { text: 'Два.' }, { text: 'Три.' }] });
+  // A card with several notes is not a card with one, for this owner or another.
+  expect(inbox.list()).toEqual([]);
+  expect(() => inbox.batch(randomUUID())).toThrow();
+  expect(db.memory(other).inbox.batches()).toEqual([]);
+  const receipt = { id, version: 1, digest: card!.digest };
+  expect(() => inbox.decideBatch({ ...receipt, digest: other, decision: 'approve' })).toThrow('Stale');
+  expect(() => inbox.decideBatch({ ...receipt, decision: 'approve', items: [{ id: 'm-x', text: 'Чужая.' }] })).toThrow('Unknown note');
+  expect(() => inbox.finishBatch(id)).toThrow();
+  inbox.decideBatch({ ...receipt, decision: 'approve', items: [{ id: `m-${id}-2`, text: 'Два, с правкой.' }] });
+  const left = inbox.batch(id);
+  expect(left).toMatchObject({ status: 'applying', version: 2, items: [{ text: 'Два, с правкой.' }] });
+  expect(inbox.approval(id, left.version, left.digest).confirmedBy).toBe('user');
+  expect(() => inbox.decideBatch({ ...receipt, decision: 'approve' })).toThrow('Stale');
+  inbox.finishBatch(id);
+  const second = inbox.proposeBatch(batch)!;
+  inbox.decideBatch({ id: second, version: 1, digest: inbox.batch(second).digest, decision: 'reject' });
+  expect(inbox.batches()).toEqual([]);
+  db.close();
+  store = undefined;
+  const state = new Database(join(home, 'state/runtime.db'), { readonly: true });
+  try {
+    expect(state.prepare('SELECT status,card FROM memory_candidates ORDER BY status').all()).toEqual([{ status: 'accepted', card: null }, { status: 'rejected', card: null }]);
+    expect(state.prepare("SELECT action FROM audit_log WHERE action LIKE 'memory.%' ORDER BY id").pluck().all())
+      .toEqual(['memory.proposed', 'memory.approve', 'memory.accepted', 'memory.proposed', 'memory.reject']);
+    for (const table of ['audit_log', 'inbox_items', 'approvals']) expect(JSON.stringify(state.prepare('SELECT * FROM ' + table).all())).not.toMatch(/Раз\.|Два/);
+  } finally { state.close(); }
 });
 
 it('audits the process Codex profile and each process memory switch, with a closed list of actions', async () => {

@@ -74,18 +74,22 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
     await notice.waitFor();
     assert.ok((await notice.boundingBox()).y > (await page.getByRole('heading', { name: 'Расширения', level: 1 }).boundingBox()).y);
     await nav.getByRole('link', { name: 'Память', exact: true }).click();
+    await page.getByText(/Память пока пуста/).waitFor();
+    await nav.getByRole('link', { name: 'Настройки', exact: true }).click();
+    await page.getByRole('button', { name: 'Память', exact: true }).click();
     const memory = page.getByRole('button', { name: 'Открыть папку' });
     await memory.waitFor();
     assert.deepEqual(await memory.evaluate(element => {
       const style = getComputedStyle(element);
       return [style.gap, style.paddingRight];
     }), ['8px', '20px']);
+    await page.getByRole('button', { name: 'Общие', exact: true }).click();
     const destinations = {
       'Настройки': '.preferences-groups', 'Чат': '.chat-shell', 'Входящие': '.inbox',
       'Процессы': '.engine-panel', 'Процессы/Прогоны': '.queue-stats', 'Процессы/Расписание': '.schedule-page',
       'Расширения/Codex': '.connection-grid', 'Расширения/MCP-серверы': '.settings-policies', 'Расширения/Скиллы': '.extension-layout',
       'Наблюдения': '.watch-toolbar', 'Активность': '.activity-days', 'Репозитории': '.repos-empty',
-      'Расширения': '[role=tablist]', 'Память': '.preferences-form', 'Журналы': '.log-book',
+      'Расширения': '[role=tablist]', 'Память': '.memory-bar', 'Журналы': '.log-book',
     };
     for (const [width, height, theme] of [[1440, 960, 'Светлая'], [860, 600, 'Тёмная']]) {
       await page.setViewportSize({ width, height });

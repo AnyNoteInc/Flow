@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  localFactEligible, type MemoryPreferences, memoryCandidate, memoryCard, memoryDecision, memoryProposal, runId, scopeName, type ExecutionMode,
-  type MemoryCandidate, type MemoryCard,type MemoryDecision, type MemoryEntry, type MemoryProposal,
+  localFactEligible, type MemoryPreferences, memoryBatch, memoryBatchCard, type MemoryBatch, type MemoryBatchCard, memoryCandidate, memoryCard, memoryDecision, memoryProposal, runId, scopeName, type ExecutionMode,
+  type MemoryCandidate, type MemoryCard, type MemoryBatchDecision, type MemoryDecision, type MemoryEntry, type MemoryProposal,
 } from '@flow/shared';
 
 type Suggestion = Pick<MemoryCandidate, 'proposal' | 'fileRevision' | 'reason' | 'target'>;
@@ -19,6 +19,15 @@ function fingerprint(proposal: MemoryProposal) {
 function signature(proposal: MemoryProposal, target?: MemoryCandidate['target']) {
   return target ? hash([fingerprint(proposal), target]) : fingerprint(proposal);
 }
+function sealed(input: Omit<MemoryBatch, 'digest'>) {
+  const batch = memoryBatch.parse({ ...input, digest: '0'.repeat(64) });
+  return { ...batch, digest: hash(batch) };
+}
+function parseBatch(row: Row): MemoryBatchCard {
+  const batch = memoryBatch.parse(JSON.parse(row.card));
+  if (batch.id !== row.id || sealed(batch).digest !== batch.digest) throw new Error('Invalid memory receipt');
+  return memoryBatchCard.parse({ ...batch, kind: 'memoryBatch', status: row.status });
+}
 function parse(row: Row) {
   const card = memoryCandidate.parse(JSON.parse(row.card));
   if (card.id !== row.id || signed(card).digest !== card.digest) throw new Error('Invalid memory receipt');
@@ -34,8 +43,12 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
       .run(Date.now(), actor, 'memory.' + action, id, JSON.stringify([version, digest]));
   }
   function list() {
-    return db.prepare<[string, string], Row>(select + " AND status IN ('pending','applying') ORDER BY ts DESC LIMIT 150")
-      .all(owner, mode).map(parse);
+    return waiting('IS NULL').map(parse);
+  }
+  // A card holds one proposed note or, with `items`, all notes of one save from a chat (S8-09).
+  function waiting(items: 'IS NULL' | 'IS NOT NULL') {
+    return db.prepare<[string, string], Row>(select + ` AND status IN ('pending','applying') AND json_extract(card,'$.items') ${items}
+      ORDER BY ts DESC LIMIT 150`).all(owner, mode);
   }
   function approval(id: string, version: number, digest: string) {
     const row = db.prepare<[string, string, string, number, string], { ts: number; actor: 'user' | 'rule' }>(
@@ -102,6 +115,54 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
         VALUES(?,?,'Запомнить?','pending',?,?)`).run(id, mode, ts, JSON.stringify({ kind: 'memory', owner }));
       audit('proposed', id, 1, value.digest, proposal.by === 'user' ? 'user' : 'thread');
       return get(id);
+    }).immediate();
+  }
+  function proposeBatch(raw: Omit<MemoryBatch, 'id' | 'version' | 'digest' | 'createdAt' | 'items'> & { texts: string[] }) {
+    return db.transaction(() => {
+      if (!hasCapacity()) return;
+      const id = randomUUID(), ts = Date.now(), { texts, ...batch } = raw;
+      const card = sealed({ ...batch, id, version: 1, createdAt: new Date(ts).toISOString(),
+        items: texts.map((text, i) => ({ id: 'm-' + id + '-' + (i + 1), text })) });
+      // The person asked for this save, so the same text may be offered again after it was forgotten or rejected.
+      db.prepare("INSERT INTO runtime.memory_candidates VALUES(?,?,?,?,'pending',?,?)")
+        .run(owner, mode, id, hash(['batch', id]), JSON.stringify(card), ts);
+      db.prepare(`INSERT INTO runtime.inbox_items(id,mode,title,status,created_at,content)
+        VALUES(?,?,'Запомнить?','pending',?,?)`).run(id, mode, ts, JSON.stringify({ kind: 'memory', owner }));
+      audit('proposed', id, 1, card.digest, 'thread');
+      return id;
+    }).immediate();
+  }
+  function batches() { return waiting('IS NOT NULL').map(parseBatch); }
+  function batch(id: string) {
+    const row = db.prepare<[string, string, string], Row>(select + ' AND id=?').get(owner, mode, runId.parse(id));
+    if (!row?.card) throw new Error('Нет активного предложения.');
+    return parseBatch(row);
+  }
+  /** One decision for the whole card. `items` is what the person left on it; the receipt is about exactly that. */
+  function decideBatch({ id, version, digest, decision, items }: MemoryBatchDecision) {
+    db.transaction(() => {
+      const { status, ...rest } = batch(id), shown = memoryBatch.parse(Object.fromEntries(Object.entries(rest).filter(([name]) => name !== 'kind')));
+      // An approved card whose write never happened can still be refused.
+      if ((status !== 'pending' && decision !== 'reject') || version !== shown.version || digest !== shown.digest) throw new Error('Stale decision');
+      const changed = items && JSON.stringify(items) !== JSON.stringify(shown.items);
+      if (changed && items.some(item => !shown.items.some(({ id }) => id === item.id))) throw new Error('Unknown note');
+      const card = changed ? sealed({ ...shown, version: version + 1, items }) : shown;
+      db.prepare(`INSERT INTO runtime.approvals(id,item_id,decision,ts,actor,digest,version,snapshot) VALUES(?,?,?,?,'user',?,?,NULL)`)
+        .run(randomUUID(), id, decision, Date.now(), card.digest, card.version);
+      const next = decision === 'approve' ? 'applying' : 'rejected';
+      db.prepare('UPDATE runtime.memory_candidates SET status=?,card=? WHERE ' + key)
+        .run(next, decision === 'approve' ? JSON.stringify(card) : null, owner, mode, id);
+      db.prepare('UPDATE runtime.inbox_items SET status=?,version=? WHERE id=?').run(next, card.version, id);
+      audit(decision, id, card.version, card.digest);
+    }).immediate();
+  }
+  function finishBatch(id: string) {
+    db.transaction(() => {
+      const { status, version, digest } = batch(id);
+      if (status !== 'applying') throw new Error('Unexpected memory state');
+      db.prepare("UPDATE runtime.memory_candidates SET status='accepted',card=NULL WHERE " + key).run(owner, mode, id);
+      db.prepare("UPDATE runtime.inbox_items SET status='approved' WHERE id=?").run(id);
+      audit('accepted', id, version, digest, 'system');
     }).immediate();
   }
   // A rule can only ever approve a newly created local fact. No existing
@@ -186,12 +247,10 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
     db.transaction(() => {
       const card = get(id);
       if (card.status !== 'applying') throw new Error('Unexpected memory state');
-      const draft = applied && card.proposal.scope.kind === 'team';
       db.prepare('UPDATE runtime.memory_candidates SET status=?,card=NULL WHERE ' + key)
         .run(applied ? 'accepted' : 'superseded', owner, mode, id);
-      const content = draft ? { kind: 'memoryDraft', owner, proposal: card.proposal } : { kind: 'memory', owner };
       db.prepare('UPDATE runtime.inbox_items SET status=?,content=? WHERE id=?')
-        .run(applied ? 'approved' : 'expired', JSON.stringify(content), id);
+        .run(applied ? 'approved' : 'expired', JSON.stringify({ kind: 'memory', owner }), id);
       // Only a known append by the core can advance sibling previews. An old UI
       // receipt cannot authorize the new version, and unrelated changes still conflict.
       if (applied && appendedRevision && !card.target && card.proposal.by === 'mail-reviewer' &&
@@ -205,15 +264,10 @@ export function memoryInbox(db: Database.Database, owner: string, mode: Executio
           audit('refreshed', other.id, next.version, next.digest, 'system');
         }
       }
-      audit(draft ? 'draft' : applied ? 'accepted' : 'expired', id, card.version, card.digest, 'system');
+      audit(applied ? 'accepted' : 'expired', id, card.version, card.digest, 'system');
     }).immediate();
   }
-  function drafts() {
-    return db.prepare(`SELECT content FROM runtime.inbox_items WHERE mode=? AND json_extract(content,'$.kind')='memoryDraft'
-      AND json_extract(content,'$.owner')=? ORDER BY created_at DESC LIMIT 100`).pluck().all(mode, owner)
-      .map(value => memoryProposal.parse(JSON.parse(String(value)).proposal));
-  }
-  return { list, get, hasCapacity, known, propose, diagnostic, decide,
+  return { batches, batch, proposeBatch, decideBatch, finishBatch, list, get, hasCapacity, known, propose, diagnostic, decide,
     invalidateTarget:(card:Pick<MemoryDecision,'id'|'version'|'digest'>)=>expire(card),
-    invalidateSource:(card:MemoryCard)=>expire(card,true),finish, drafts, approvedAt, approval, verifiesRule };
+    invalidateSource:(card:MemoryCard)=>expire(card,true),finish, approvedAt, approval, verifiesRule };
 }

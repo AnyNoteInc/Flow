@@ -103,7 +103,7 @@ it('stops the session if an old thread cannot be released after a successful res
   await expect(session.send('t', 'hi')).rejects.toMatchObject({ code: 'offline' });
 });
 
-it('keeps memory in the personal workspace when the same user switches to a managed account', async () => {
+it('keeps the owner of the notes when the same user switches to a managed account, and marks the plan', async () => {
   const { cwd, transport, responses } = fixture();
   const onAccount = vi.fn();
   const session = new CodexSession(transport, { cwd, home: cwd, version: 'test', onAccount });
@@ -114,11 +114,15 @@ it('keeps memory in the personal workspace when the same user switches to a mana
   expect(personal.owner).toMatch(/^[0-9a-f]{64}$/);
   responses.set('account/read', { result: { account: { type: 'chatgpt', planType: 'enterprise' }, userId } });
   const { identity, ...managed } = await session.account();
-  expect(managed).toEqual({ method: 'chatgpt', pending: false, reset: true });
+  expect(personal).not.toHaveProperty('managed');
+  expect(managed).toEqual({ method: 'chatgpt', pending: false, reset: true, owner: personal.owner, managed: true });
   // The process profile compares accounts by identity: a workspace is never the personal plan.
   expect(identity).toMatch(/^[0-9a-f]{64}$/);
   expect(identity).not.toBe(personal.identity);
   expect(onAccount).toHaveBeenCalledOnce();
+  // Without a user id nobody can own anything, whatever the plan is.
+  responses.set('account/read', { result: { account: { type: 'chatgpt', planType: 'enterprise' } } });
+  expect(await session.account()).not.toHaveProperty('owner');
   await session.close();
 });
 
@@ -268,6 +272,29 @@ it('replays an agreement only after closing a personal thread and honours owner,
 });
 
 // S6-15: without the permission profile a thread that works on code could read the whole disk.
+it('keeps the memory of the ordinary chat beside its tools, and gives none to another chat with tools', async () => {
+  const cwd = process.cwd();
+  const session = new CodexSession(replayTransport(cwd, 'test', { turns: [
+    { input: 'remember', answer: 'ok', memory: { action: 'remember', remaining: 50 } },
+    { input: 'check', answer: 'unset', memory: { action: 'recall', answer: 'saved' } },
+  ] }, async () => {}, { index: 0 }), { cwd, version: 'test', home: cwd });
+  await session.initialize();
+  const bind = vi.fn(async () => {});
+  const ask = async (input: string, personal: boolean) => {
+    const answer = await session.send('main', input, { minimumRemaining: 0, enabled: true, disableOnExternalContext: true }, undefined, bind, { remembers: personal });
+    await session.release('main');
+    return answer;
+  };
+  try {
+    await ask('remember', false);
+    expect(await ask('check', true)).toBe('unset');
+    await ask('remember', true);
+    expect(await ask('check', false)).toBe('unset');
+    expect(await ask('check', true)).toBe('saved');
+    expect(bind).toHaveBeenCalledTimes(5);
+  } finally { await session.close(); }
+});
+
 it('opens a thread with code only under the permission profile it asked for', async () => {
   const { cwd, transport } = fixture();
   let applied = true;
