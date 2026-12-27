@@ -7,7 +7,7 @@ import {
 } from '@flow/shared';
 import { firstDate } from './schedules';
 import { localProject } from './access';
-import { validTarget } from './repositories';
+import { repositoryTargets, validTarget } from './repositories';
 import type { ExternalTools } from './tool-access';
 
 export interface ImportEnvironment {
@@ -156,7 +156,7 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
       continue;
     }
     const item = projectFromTransfer(id, project);
-    if (!validTarget(item)) throw new Error('Unknown project or command');
+    if (!validTarget(item, repositoryTargets(db))) throw new Error('Unknown project or command');
     const missing = project.workflows.filter(name => name !== 'sentry-fix' && !env.workflow(name));
     if (missing.length) {
       warnings.add('Проект ' + id + ' пропущен. Сначала проверьте и опубликуйте процессы ' + missing.join(', ') + '.');

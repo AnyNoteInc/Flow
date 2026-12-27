@@ -22,23 +22,22 @@ interface Options {
   builtinReady(): boolean;
   notify(card: CommandCard): void;
   observe?(id: string, event: RoutedEvent): void;
-  /**
-   * S6-17.3a: outside the test profile, issues come from the company's Sentry and are checked
-   * against its connection. Without this the recorded issues and the payment rule apply.
-   */
+  /** Outside the test profile: neither the recorded issues nor the payment rule of the training exist there (S8-04). */
+  live: boolean;
+  /** S6-17.3a: there, issues come from the company's Sentry and are checked against its connection. */
   issues?(event: RoutedEvent): boolean;
   /** S6-17.3e1: whether the built-in process has a company repository for this error. */
   builtinFits?(event: RoutedEvent): boolean;
 }
 
-export function eventRouting({ db, commands, redactor, queue, deploy, catalog, builtinReady, notify, observe, issues, builtinFits }: Options) {
+export function eventRouting({ db, commands, redactor, queue, deploy, catalog, builtinReady, notify, observe, live, issues, builtinFits }: Options) {
   const store = db.routing;
-  if (!issues) store.save(paymentRule, true);
+  if (!live) store.save(paymentRule, true);
   function inScope(rule: RouteRule) {
-    return !!issues || rule.workflowId !== paymentRule.workflowId || rule.project === paymentRule.project;
+    return live || rule.workflowId !== paymentRule.workflowId || rule.project === paymentRule.project;
   }
   function knownSource(event: RoutedEvent, workflowId?: string) {
-    return (issues ? issues(event) : recordedIssueMatches(event, workflowId)) && (!event.issue || event.externalId === event.issue.externalId);
+    return (live ? !!issues?.(event) : recordedIssueMatches(event, workflowId)) && (!event.issue || event.externalId === event.issue.externalId);
   }
 
   function version(rule: RouteRule) {

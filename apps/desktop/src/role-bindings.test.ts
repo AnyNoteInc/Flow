@@ -86,7 +86,7 @@ it('invalidates a draft on a changed dependency or permission, retaining unrelat
   const graph = summaryGraph('daily', 'billing-api', 'billing');
   const { revision, digest } = catalog.save({ graph, expected: null });
   const transcript = 'd'.repeat(64);
-  const tests = workflowTests({ home, catalog, history: db.graphs, runtime: () => undefined, agent: vi.fn(), transcript, bindings: binding });
+  const tests = workflowTests({ live: false, home, catalog, history: db.graphs, runtime: () => undefined, agent: vi.fn(), transcript, bindings: binding });
   const target = { id: graph.id, version: { revision, digest } };
   function pass() {
     const current = binding.configuration(graph);

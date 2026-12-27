@@ -115,7 +115,7 @@ afterEach(() => { db.close(); rmSync(home, { recursive: true, force: true }); })
 it('times out without accepting late results, releasing the check for a retry', async () => {
   const { revision, digest } = catalog.save({ graph, expected: null });
   const runtime = () => ({ node: 'missing', cli: 'missing', launcher: '', extensions: home, version: '0', nodeMajor: '0' });
-  const tests = workflowTests({ home, catalog, history: db.graphs, runtime, agent, transcript: '1'.repeat(64), timeout: 0 });
+  const tests = workflowTests({ live: false, home, catalog, history: db.graphs, runtime, agent, transcript: '1'.repeat(64), timeout: 0 });
   const target = { ...input, version: { revision, digest } };
   const first = tests.test(target);
   expect(await tests.test(target)).toEqual({ ok: false, reason: 'busy' });
@@ -132,7 +132,7 @@ it('invalidates a pending publication only when an effective profile used in the
   const { revision, digest } = catalog.save({ graph, expected: null });
   const transcript = 'a'.repeat(64);
   const presets = () => db.getSettings('codex').presets;
-  const tests = workflowTests({ home, catalog, history: db.graphs, runtime: () => undefined, agent, transcript, presets });
+  const tests = workflowTests({ live: false, home, catalog, history: db.graphs, runtime: () => undefined, agent, transcript, presets });
   const service = publicationService(catalog, tests, db, vi.fn());
   const target = { id: graph.id, version: { revision, digest } };
   db.graphs.recordTest({ ...target, testId: randomUUID(), executionId: '1', ok: true, sent: 0, events: 3,
@@ -153,6 +153,6 @@ it('invalidates a pending publication only when an effective profile used in the
 
 it('names the removed channels as the reason a process cannot be tested, in the training build and with company data', () => {
   const options = { home: '', catalog: {} as never, history: {} as never, runtime: () => undefined, agent, transcript: '' };
-  for (const company of [undefined, { connection: () => undefined }])
-    expect(workflowTests({ ...options, ...(company && { company }) }).validate(oldConversation())).toEqual({ ok: false, reason: 'removed' });
+  for (const live of [false, true])
+    expect(workflowTests({ ...options, live }).validate(oldConversation())).toEqual({ ok: false, reason: 'removed' });
 });

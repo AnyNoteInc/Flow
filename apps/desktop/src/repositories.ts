@@ -51,7 +51,7 @@ function companyTarget(item: RepositoryConfig, target: RepositoryTarget) {
     ownRunner(item.launch ?? '') && !item.launch === !item.address && !item.links.mattermostChannel && (!item.links.sentryProject || company.sentryProject.includes(item.links.sentryProject)) &&
     (!item.links.jiraProject || company.jiraProject.includes(item.links.jiraProject));
 }
-export function validTarget(item: RepositoryConfig, targets: readonly RepositoryTarget[] = examples) {
+export function validTarget(item: RepositoryConfig, targets: readonly RepositoryTarget[]) {
   const target = targets.find(value => value.id === item.id && value.remote === item.remote);
   if (target?.company) return companyTarget(item, target);
   return !!target && target.branches.includes(item.defaultBranch) && !item.launch && !item.address &&
@@ -60,7 +60,7 @@ export function validTarget(item: RepositoryConfig, targets: readonly Repository
     // A training profile of an older «Поток» still names a channel there; nothing reads it (S8-03).
     Object.entries(item.links).every(([key, ref]) => key === 'mattermostChannel' || target.links[key as keyof typeof item.links] === ref);
 }
-export function repoAvailability(item: RepositoryRecord, targets: readonly RepositoryTarget[] = examples) {
+export function repoAvailability(item: RepositoryRecord, targets: readonly RepositoryTarget[]) {
   if (!item.enabled) return 'disabled' as const;
   if (!validTarget(item, targets)) return 'unavailable' as const;
   // TODO(open-question-4): do not fall back to the external provider.

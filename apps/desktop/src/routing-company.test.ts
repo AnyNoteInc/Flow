@@ -32,7 +32,7 @@ beforeEach(async () => {
   const { digest, revision } = catalog.save({ graph, expected: null });
   db.graphs.apply(graph.id, { digest, revision }, 'active');
   catalog.files.write(graph, false, null);
-  router = eventRouting({ db, catalog, redactor, commands: commandReview(db, catalog, vi.fn(), vi.fn()), queue: { enqueue: db.runs.enqueue },
+  router = eventRouting({ db, live: true, catalog, redactor, commands: commandReview(db, catalog, vi.fn(), vi.fn()), queue: { enqueue: db.runs.enqueue },
     deploy: { state: () => 'ready', enqueue: (workflow, version, input, priority, origin) => db.runs.enqueue(workflow, input!, priority, version, origin) },
     notify: vi.fn(), builtinReady: () => false, issues: (event: RoutedEvent) => companyIssueMatches(event, connection) });
 });

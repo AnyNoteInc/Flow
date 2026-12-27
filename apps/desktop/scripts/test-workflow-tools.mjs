@@ -43,7 +43,7 @@ try {
   };
   const redactor = createRedactor();
   const catalog = api.workflowCatalog(root, db.graphs, redactor);
-  tests = api.workflowTests({ home: root, catalog, history: db.graphs, runtime, agent,
+  tests = api.workflowTests({ live: false, home: root, catalog, history: db.graphs, runtime, agent,
     transcript: createHash('sha256').update(fixture).digest('hex') });
   const publication = api.publicationService(catalog, tests, db, () => {});
   inspect = graphInspection(root, runtime);

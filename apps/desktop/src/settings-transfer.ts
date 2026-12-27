@@ -6,7 +6,7 @@ import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import { importPreview, transferName, type ImportGroup, type ImportChoice, type ImportPreview, type ImportReport, internalTool, policyKey, portableSettings, projectForTransfer, sourceKind, toolRole, type PortableSettings } from '@flow/shared';
 import { localProject } from './access';
-import { validTarget } from './repositories';
+import { repositoryTargets, validTarget } from './repositories';
 import type { ExternalTools } from './tool-access';
 import type { Handlers } from './gateway';
 
@@ -36,7 +36,7 @@ export function paymentProject(enabled: boolean) {
 export function portableSnapshot(db: Storage, owner: string, external?: Options['external']): PortableSettings {
   const { logLevel, logRetentionDays, runRetentionDays } = db.getSettings('data');
   const projects = db.repos.list().map(item => {
-    if (!validTarget(item) || item.id === localProject.id) throw new Error('Unsupported training repository');
+    if (!validTarget(item, repositoryTargets(db)) || item.id === localProject.id) throw new Error('Unsupported training repository');
     return [item.id, projectForTransfer(item)] as const;
   });
   const tools = toolRole.options.flatMap(role => internalTool.options.flatMap(name => {

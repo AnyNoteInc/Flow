@@ -31,8 +31,9 @@ function recorded(item: WatchInput) {
 
 export function watchService(db: Storage, account: WatchAccount, publish: Publish, logs: SessionLogger, redactor: Redactor,
   catalog: WorkflowCatalog, deploy: WorkflowDeployments, start: SessionStart, queue: RunQueue,
-  company?: () => PollableConnection[]) {
-  const available = (item: WatchInput) => company ? companyWatchable(company(), item) : recorded(item);
+  connections: () => PollableConnection[]) {
+  const live = db.runs.mode !== 'replay';
+  const available = (item: WatchInput) => live ? companyWatchable(connections(), item) : recorded(item);
   function user(generation: number) {
     const owner = account.owner(generation);
     if (!owner) throw new Error('Session changed');
@@ -56,7 +57,7 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
     },
   });
   const waits = replyWaits(db.runs, queue, engine, account.owner,
-    () => logs.log('error', 'watch.cancel.failed', 'Не удалось завершить ожидание ответа'), db.runs.mode !== 'replay');
+    () => logs.log('error', 'watch.cancel.failed', 'Не удалось завершить ожидание ответа'), live);
   replies = waits;
   powerMonitor.on('suspend', engine.suspend);
   powerMonitor.on('resume', engine.resume);
@@ -70,7 +71,7 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
 
   const decide = watchDecisions(db, catalog, deploy, account.owner, start);
   const changed = () => publish('watches.changed', {});
-  const { tools, apply } = observationTools(engine, account.owner, db, changed, permitted, !!company);
+  const { tools, apply } = observationTools(engine, account.owner, db, changed, permitted, live);
   const handlers: Handlers = {
     // Requests about a removed channel cannot be approved any more, so they are not shown (S8-03).
     'inbox.watchRequests': ({ generation }) => db.watchRequests.list(user(generation)).filter(({ proposal: { operation } }) =>
@@ -93,7 +94,7 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
     'watches.create': ({ generation, input, runId }) => {
       const owner = user(generation);
       // A watch that nothing can ever trigger is refused outside the test profile instead of waiting in vain.
-      if (commChannel.safeParse(input.source).success || (company && !permitted(owner, input))) throw new Error('Unavailable object');
+      if (commChannel.safeParse(input.source).success || (live && !permitted(owner, input))) throw new Error('Unavailable object');
       if (runId) linked(runId, input);
       return engine.create(owner, input, { creator: 'user', runId });
     },
