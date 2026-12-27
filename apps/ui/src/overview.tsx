@@ -4,7 +4,7 @@ import type { OverviewEntry, QueueControl, QueueOverview } from '@flow/shared'
 import { Activity, ArrowRight, CircleAlert, Clock, Monitor, Logs, Inbox, Spline } from './icons'
 import { useEngine } from './engine-status'
 import { names, states } from './run-labels'
-import { clockTime, elapsed, observeQueue, phases, runLink, sourceLabels, timeline } from './queue-display'
+import { clockTime, elapsed, observeQueue, phases, runLink, sourceLabels } from './queue-display'
 import { TeamBoard, useTeamOverview } from './team-overview'
 import './overview.css'
 
@@ -17,21 +17,6 @@ const lanes = [
   { key: 'waiting', label: 'Ожидание', empty: 'Нет ожиданий' },
   { key: 'completed', label: 'Завершены', empty: 'Пока нет результатов' },
 ] as const
-
-function QueueStats({ data }: { data: QueueOverview }) {
-  const { totals, draining, slots } = data
-  const inUse = totals.running + draining
-  return <dl className="queue-stats" aria-label="Состояние всех прогонов">
-    <div><dt>Занято слотов</dt><dd>{inUse}<small> / {slots}</small></dd>
-      <progress aria-label="Занято слотов" max={Math.max(inUse, slots)} value={inUse} />
-      {draining > 0 && <small>Освобождается · {draining}</small>}</div>
-    <div><dt>В очереди</dt><dd>{totals.queued}</dd><small>{data.paused ? 'На паузе' : 'По приоритету'}</small></div>
-    <div data-tone="wait"><dt>Ждут решения</dt><dd>{totals.waiting - totals.replies}</dd>
-      <small>Ждут ответа · {totals.replies}</small></div>
-    <div data-tone="ok"><dt>Завершены</dt><dd>{totals.completed}</dd><small>За 24 часа</small></div>
-    <div data-tone={totals.errors ? 'error' : undefined}><dt>Ошибки и сбои</dt><dd>{totals.errors}</dd><small>За 24 часа</small></div>
-  </dl>
-}
 
 function Operator({ row, send, busy }: { row: OverviewEntry; send: Send; busy: boolean }) {
   const [confirm, set] = useState(false)
@@ -79,27 +64,6 @@ function Tile({ row, now, send, busy, owner }: {
   </article>
 }
 
-function Timeline({ data, runs }: { data: QueueOverview; runs: OverviewEntry[] }) {
-  const [limit, setLimit] = useState(8)
-  const rows = timeline(data, runs)
-  return <Card className="queue-timeline" aria-label="Прогоны за час">
-    <h2>Параллельные прогоны за час</h2>
-    <div className="queue-legend">{Object.entries(phases).map(([key, title]) =>
-      <span key={key} data-phase={key}>{title}</span>)}</div>
-    {rows.length === 0 ? <p>За последний час нет записанных интервалов.</p> : <>
-      <div className="queue-axis">{[60, 45, 30, 15, 0].map(min =>
-        <span key={min}>{min ? clockTime(data.now - min * 60_000) : 'Сейчас'}</span>)}</div>
-      {rows.slice(0, limit).map(({ item, bars }) => <a className="queue-track" key={item.id} href={runLink(item)}
-        title={item.title + ' · ' + item.id.slice(0, 6)}
-        aria-label={item.title + ' · ' + bars.map(span => span.title).join(', ')}>
-        <span>{item.title}</span><div>{bars.map(({ phase, left, right, title }, i) =>
-          <i key={i} title={title} data-phase={phase} style={{ left: left + '%', right: right + '%' }} />)}</div>
-      </a>)}
-      {limit < rows.length && <Button variant="text" onClick={() => setLimit(limit + 12)}>Показать ещё</Button>}
-    </>}
-  </Card>
-}
-
 function Board({ data, send, busy }: { data: QueueOverview; send: Send; busy: boolean }) {
   const [workflow, byWorkflow] = useState('')
   const [project, byProject] = useState('')
@@ -129,16 +93,14 @@ function Board({ data, send, busy }: { data: QueueOverview; send: Send; busy: bo
           {projects.map(id => <Option key={id}>{id}</Option>)}
         </Select>
       </header>
-      <div className="queue-screen">
+      {owner && <div className="queue-screen">
         <Monitor size={18} />
-        {owner ? <a href={runLink(owner)}>{screen.manual ? 'Управление у вас' : 'Экран агента'} · {owner.title} · {owner.id.slice(0, 6)}</a> :
-          'Экран свободен'}
-        <span>Выше приоритет — раньше запуск</span>
-      </div>
+        <a href={runLink(owner)}>{screen.manual ? 'Управление у вас' : 'Экран агента'} · {owner.title} · {owner.id.slice(0, 6)}</a>
+      </div>}
       <div className="queue-lanes">{lanes.map(lane => {
         const rows = runs.filter(run => run.status === lane.key)
         return <section key={lane.key} aria-label={lane.label}>
-          <h3>{lane.label}<span>{rows.length}</span></h3>
+          <h3>{lane.label}<span>{workflow || project ? rows.length : totals[lane.key]}{lane.key === 'running' && ' из ' + data.slots}</span></h3>
           {rows.length ? rows.slice(0, expanded ? undefined : 3).map(item =>
             <Tile key={item.id} row={item} now={data.now} busy={busy} send={send} owner={screen?.runId} />)
             : <p>{lane.empty}</p>}
@@ -147,25 +109,21 @@ function Board({ data, send, busy }: { data: QueueOverview; send: Send; busy: bo
       })}</div>
       {(expanded || more) && <Button variant="text" onClick={() => expand(!expanded)}>
         {expanded ? 'Свернуть' : 'Показать остальные'}</Button>}
-      {truncated && <p>Показаны первые 100 запросов в очереди и последние результаты. Счётчики выше учитывают все прогоны.</p>}
+      {truncated && <p>Показаны первые 100 запросов в очереди и последние результаты. Числа в колонках учитывают все прогоны.</p>}
       {closed.length > 0 && <p>Отменены · {closed.length}</p>}
     </Card>
-    <div className="queue-bottom">
-      <Timeline data={data} runs={runs} />
-      <Card className="queue-errors">
+    {errors.length > 0 && <Card className="queue-errors">
         <h2><CircleAlert size={21} />Требуют разбора</h2>
-        {errors.length ? errors.slice(0, expanded ? undefined : 3).map(row => <article key={row.id}>
+        {errors.slice(0, expanded ? undefined : 3).map(row => <article key={row.id}>
           <strong>{row.title}</strong>
           <small>{row.step && names[row.step] + ' · '}{states[row.status]}</small>
           <a href={runLink(row) + '&tab=log'}>Открыть журнал <ArrowRight size={16} /></a>
-        </article>) : <p>За 24 часа ошибок и сбоев не было.</p>}
-        <a href="#/activity">Карта активности <ArrowRight size={16} /></a>
-      </Card>
-    </div>
+        </article>)}
+    </Card>}
   </>
 }
 
-export function Overview({ available, pending }: { available: boolean; pending: number }) {
+export function Overview({ available }: { available: boolean }) {
   const { status } = useEngine()
   const team = useTeamOverview()
   const [data, show] = useState<QueueOverview>()
@@ -194,10 +152,7 @@ export function Overview({ available, pending }: { available: boolean; pending: 
   if (!data) return <p role="status">Получаем состояние очереди…</p>
   return <div className="queue-overview">
     <header>
-      <Chip data-ready={status?.state === 'ready'}><Activity size={17} />{status?.state === 'ready' ? 'Движок готов' :
-        status?.state === 'starting' ? 'Движок запускается' : 'Нет связи с движком'}</Chip>
-      <a href="#/inbox" className="overview-inbox"><Inbox size={18}/>Ждут решения · {pending}</a>
-      <span>Обновлено в {time(data.now)}</span>
+      {status?.state !== 'ready' && <Chip><Activity size={17} />{status?.state === 'starting' ? 'Движок запускается' : 'Нет связи с движком'}</Chip>}
       <Button variant={data.paused ? 'primary' : 'tonal'} disabled={busy}
         onClick={() => void send({ kind: 'pause', paused: !data.paused, revision: data.revision })}>
         <Clock size={18} />{data.paused ? 'Возобновить очередь' : 'Приостановить очередь'}
@@ -205,7 +160,6 @@ export function Overview({ available, pending }: { available: boolean; pending: 
     </header>
     {data.paused && <p className="queue-paused" role="status">Новые запуски и продолжения на паузе. Начатые шаги продолжают работу.</p>}
     {changed && <p role="alert">Состояние изменилось или действие недоступно. Проверьте обновлённую очередь.</p>}
-    <QueueStats data={data} />
     <Board data={data} send={send} busy={busy} />
     {team && <TeamBoard data={team} />}
   </div>

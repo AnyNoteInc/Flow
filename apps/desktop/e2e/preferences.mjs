@@ -25,13 +25,13 @@ test('11 settings groups expose scoped sources, conflicts and applied preference
   try {
     await open();
     const groups = page.getByRole('navigation', { name: 'Группы настроек' });
-    assert.equal(await groups.getByRole('button').count(), 11);
+    assert.equal(await groups.getByRole('button').count(), 8);
     for (const label of await groups.getByRole('button').allTextContents()) {
       await groups.getByRole('button', { name: label.trim(), exact: true }).click();
       const header = page.locator('.preferences-form header');
       assert.equal(await header.getByRole('heading').textContent(), label.trim());
-      // These screens speak to the person only, without the names of files and tables (S8-06).
-      if (['MCP-серверы', 'Права и безопасность', 'Данные и журналы'].includes(label.trim())) assert.equal(await header.locator('small').count(), 0);
+      // The screens speak to the person only, without the names of files and tables (S8-14).
+      assert.doesNotMatch(await page.locator('.preferences-form').innerText(), /flow\.db|runtime\.db|versions\.json/, label);
       assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth), label);
     }
     await button('Общие').click();
@@ -59,8 +59,10 @@ test('11 settings groups expose scoped sources, conflicts and applied preference
       const { settings } = window.flow;
       return Promise.all(['startup', 'close', 'notification'].map(action => settings.preview(action)));
     }), ['start', 'tray', 'none']);
-    await button('Экспорт группы').click();
-    const path = await page.locator('.settings-tools code').innerText();
+    await button('Данные и журналы').click();
+    await choose(setting('Что экспортировать'), 'general');
+    await button('Экспортировать').click();
+    const path = (await page.getByText(/^Сохранено в папке «Потока» · /).innerText()).split(' · ')[1];
     assert.match(path, /^exports\/general-[0-9a-f-]+\.toml$/);
     const content = await readFile(join(home, path), 'utf8');
     assert.match(content, /launchAtLogin = true/);
@@ -72,7 +74,8 @@ test('11 settings groups expose scoped sources, conflicts and applied preference
     await saved();
     await choose(setting('Усилие рассуждения'), 'high');
     await saved();
-    await page.getByRole('searchbox').fill('инструкции');
+    // The instruction of a role stands on the page of the role.
+    await page.getByRole('link', { name: 'Расширения', exact: true }).click();
     await choose(setting('Инструкция роли'), 'brief');
     await saved();
     await page.getByText('AGENTS.md', { exact: true }).waitFor();

@@ -1,9 +1,9 @@
 import { Button } from '@flow/design-system'
-import { agentRoles, defaultPresets, requestedModel, type AccessSettings, type AgentRole, type AuthStatus, type FlowApi, type RolePreset } from '@flow/shared'
+import { agentRoles, defaultPresets, requestedModel, type AccessSettings, type AgentRole } from '@flow/shared'
 import { DetailBlock, ExtensionLayout, UsageList, pickItem, useAccess, useChosen, useExtensionUsage, type ExtensionItem } from './extension-layout'
 import { useOwnerGeneration } from './owner'
-import { ProfileBody, ProfileRights, identity, originNames, profileLabels, useProfileBrowser } from './profile-editor'
-import { roleChoices } from './profile-settings'
+import { ProfileBody, ProfileRights, identity, originNames, profileLabels, useProfileBrowser, useProjectFilter } from './profile-editor'
+import { RoleInstruction, roleChoices, type SettingProps } from './profile-settings'
 import { roleNames } from './setting-groups'
 import './profile-editor.css'
 
@@ -32,14 +32,16 @@ export function RoleRights({ role, access }: { role: AgentRole; access: AccessSe
 
 // S7-12: «Агенты». The roles are there in every build. The profiles of the training build are edited here as in the
 // settings; the live build has no profile service, so its roles are only shown (decision S7-12).
-export function AgentsTab({ presets: saved, account, api }: { presets?: Record<AgentRole, RolePreset>; account?: AuthStatus; api: FlowApi }) {
+export function AgentsTab(props: SettingProps) {
+  const { account, api, value } = props
   const generation = useOwnerGeneration()
   const replay = account?.mode === 'replay'
   const [chosen, choose] = useChosen()
-  const browser = useProfileBrowser(replay ? generation : undefined, undefined, chosen, choose, 'profile')
+  const { project, control } = useProjectFilter(replay ? generation : undefined)
+  const browser = useProfileBrowser(replay ? generation : undefined, project, chosen, choose, 'profile')
   const { usage, usersOf } = useExtensionUsage(generation)
   const access = useAccess(api)
-  const presets = saved ?? defaultPresets
+  const presets = value.presets ?? defaultPresets
   const profiles = browser.list?.rows.filter(row => row.kind === 'profile') ?? []
   const items: ExtensionItem[] = [
     ...agentRoles.map(role => ({ id: roleId(role), name: roleNames[role], detail: 'Роль',
@@ -48,26 +50,26 @@ export function AgentsTab({ presets: saved, account, api }: { presets?: Record<A
   ]
   const item = browser.draft ? undefined : pickItem(items, chosen)
   const role = agentRoles.find(role => item?.id === roleId(role))
-  const actions = replay && !browser.draft && <Button variant="text" disabled={browser.busy} onClick={() => browser.create('profile')}>Новый профиль</Button>
-  return <ExtensionLayout label="Роли и профили" items={items} selected={item?.id} choose={id => { if (id !== item?.id) browser.pick(id) }} actions={actions}>
+  const actions = replay && !project && !browser.draft && <Button variant="text" disabled={browser.busy} onClick={() => browser.create('profile')}>Новый профиль</Button>
+  return <>{control}<ExtensionLayout label="Роли и профили" items={items} selected={item?.id} choose={id => { if (id !== item?.id) browser.pick(id) }} actions={actions}>
     {browser.draft ? <div className="profile-editor"><ProfileBody browser={browser} /></div> : role ? <>
       <header><h3>{roleNames[role]}</h3></header>
       <DetailBlock title="Состояние">
         <dl className="extension-facts">
           <dt>Модель</dt><dd>{roleChoices.model[presets[role].model as keyof typeof roleChoices.model] ?? requestedModel(presets[role].model) ?? presets[role].model}</dd>
           <dt>Усилие рассуждения</dt><dd>{roleChoices.effort[presets[role].effort]}</dd>
-          <dt>Инструкция роли</dt><dd>{roleChoices.instruction[presets[role].instruction]}</dd>
           {replay && <><dt>Профиль</dt><dd>{profiles.some(row => row.name === role) ?
             <a href={'#/extensions?id=' + encodeURIComponent('profile/' + role)}>{role}</a> : 'Встроенные правила роли'}</dd></>}
         </dl>
-        <p className="extension-quiet">Модель и усилие меняются в разделе <a href="#/settings?group=codex">Codex и модели</a>, инструкция — ниже.</p>
+        <a href="#/settings?group=codex">Изменить модель</a>
+        <RoleInstruction role={role} {...props} />
       </DetailBlock>
       <DetailBlock title="Права"><RoleRights role={role} access={access} /></DetailBlock>
       <DetailBlock title="Кто пользуется">
         <UsageList users={usersOf(usage => usage.roles.find(item => item.role === role)?.users)} />
       </DetailBlock>
     </> : item ? <div className="profile-editor">
-      <DetailBlock title="Состояние"><ProfileBody browser={browser} rights={false} only={item.id} />
+      <DetailBlock title="Состояние"><ProfileBody browser={browser} project={project} rights={false} only={item.id} />
         {(!browser.item || identity(browser.item.row) !== item.id) && !browser.error && <p className="extension-quiet">Читаем профиль…</p>}
       </DetailBlock>
       <DetailBlock title="Права">
@@ -82,5 +84,5 @@ export function AgentsTab({ presets: saved, account, api }: { presets?: Record<A
           <p className="extension-quiet">Профиль действует для роли с тем же именем. Роли «{item.name}» в процессах нет.</p>}
       </DetailBlock>
     </div> : <p className="extension-quiet">Выберите роль или профиль.</p>}
-  </ExtensionLayout>
+  </ExtensionLayout></>
 }

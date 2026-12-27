@@ -18,13 +18,10 @@ const sections = [
   { name: 'Codex и модели', ready: page => page.getByRole('combobox', { name: 'Число слотов' }) },
   // Both buttons wait for an address.
   { name: 'Computer use', ready: page => page.getByText('Сохранённых входов нет.'), off: ['Разрешить сайт', 'Сохранить'] },
-  { name: 'Агенты и скиллы', ready: page => page.getByText('AGENTS.md', { exact: true }) },
   { name: 'Память', ready: page => page.getByRole('combobox', { name: 'Время уборки' }) },
-  { name: 'MCP-серверы', ready: page => page.getByText('Серверов пока нет.') },
-  { name: 'Процессы и правила', ready: page => page.getByRole('link', { name: 'Маршрут чата' }) },
   { name: 'Наблюдения', ready: page => page.getByRole('combobox', { name: 'Куда уведомлять' }) },
   // Only what can be chosen is here, so nothing is off.
-  { name: 'Права и безопасность', ready: page => page.getByText('Метрики и журналы', { exact: true }) },
+  { name: 'Права и безопасность', ready: page => page.getByText('Программы на Mac', { exact: true }) },
   { name: 'Данные и журналы', ready: page => page.getByRole('button', { name: 'Создать копию' }) },
   // «Проверка работает в установленном приложении.» stands above the button.
   { name: 'Обновления', ready: page => page.getByText('Проверка работает в установленном приложении.'), off: ['Проверить обновления'] },
@@ -59,8 +56,6 @@ test('outside the training profile the settings show only what works, and old li
       await groups.getByRole('button', { name, exact: true }).click();
       await form.getByRole('heading', { name: title, level: 2, exact: true }).waitFor();
       await ready(form).first().waitFor();
-      await form.getByRole('button', { name: 'Экспорт группы' }).click();
-      await form.getByText('Экспорт сохранён').waitFor();
       assert.deepEqual(await main.getByRole('alert').allTextContents(), [], name);
       assert.doesNotMatch(await form.innerText(), /учебн|тестовый профиль/i, name);
       const disabled = form.locator(':is(button, input:not([aria-hidden=true])):disabled, [role=combobox][aria-disabled=true]');
@@ -76,7 +71,7 @@ test('outside the training profile the settings show only what works, and old li
     await form.getByText(/Последняя копия · /).waitFor();
     assert.equal(await form.getByRole('combobox', { name: 'Рабочая папка прогонов' }).count(), 0);
 
-    // Links of the earlier settings: two sections moved, the other two have no place and open the first section.
+    // Links of the earlier settings: five sections moved, the other two have no place and open the first section.
     const follow = group => page.evaluate(id => { location.hash = '#/settings?group=' + id; }, group);
     for (const group of ['connectors', 'connections']) {
       await follow('general');
@@ -88,6 +83,12 @@ test('outside the training profile the settings show only what works, and old li
     await page.getByRole('heading', { name: 'Репозитории', level: 1 }).waitFor();
     await main.getByRole('button', { name: 'Добавить папку' }).waitFor();
     assert.equal(await main.getByRole('button').count(), 1);
+    for (const [group, tab] of [['agents', 'Агенты'], ['mcp', 'MCP-серверы']]) {
+      await follow(group);
+      await current.getByText(tab, { exact: true }).waitFor();
+    }
+    await follow('workflows');
+    await page.getByRole('heading', { name: 'Процессы', level: 1 }).waitFor();
     for (const group of ['packages', 'deployment']) {
       await follow(group);
       await form.getByRole('heading', { name: 'Общие', level: 2, exact: true }).waitFor();
@@ -130,7 +131,7 @@ test('outside the training profile settings are exported and imported, copies ar
     await form.getByRole('combobox', { name: 'Хранение истории прогонов' }).getByText('Без срока').waitFor();
     await choose(form.getByRole('combobox', { name: 'Хранение истории прогонов' }), '90');
     await becomes(page, async () => (await window.flow.settings.storage()).runRetentionDays === 90);
-    await press('Экспорт всех настроек');
+    await press('Экспортировать');
     await form.getByText(/Сохранено в папке «Потока»/).waitFor();
     const text = await readFile(file, 'utf8');
     assert.match(text, /runRetentionDays = 90/);

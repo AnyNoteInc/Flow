@@ -18,7 +18,7 @@ regressionProfiles('exports only a stable root snapshot from the active training
     assert.equal(await proposeNote(page, home, 'Текст кандидата не переносится.'), 'pending');
     await page.getByRole('link', { name: 'Настройки', exact: true }).click();
     await page.getByRole('button', { name: 'Данные и журналы' }).click();
-    await page.getByRole('button', { name: 'Экспорт всех настроек' }).click();
+    await page.getByRole('button', { name: 'Экспортировать', exact: true }).click();
     await page.getByText('Сохранено в папке «Потока» · flow.export.toml').waitFor();
     const first = await readFile(file, 'utf8');
     assert.doesNotMatch(first, /Текст кандидата|workspace|approval|digest|threadId/);

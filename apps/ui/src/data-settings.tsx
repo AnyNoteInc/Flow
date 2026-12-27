@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button, Notice, Option, Row, Rows, Select, Switch } from '@flow/design-system'
 import { runsForever, standardLimits, type StorageSummary, type WatchLimits } from '@flow/shared'
 import type { SettingProps } from './profile-settings'
+import { sections } from './setting-groups'
 import { RecoverySettings } from './recovery-settings'
 import { ImportSettings, refusals } from './import-settings'
 
@@ -47,6 +48,7 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
   const [error, fail] = useState('')
   const [note, tell] = useState('')
   const [attempt, refresh] = useState(0)
+  const [what, pick] = useState('')
   useEffect(() => {
     let live = true
     api.settings.storage().then(data => { if (live) show(data) }, () => { if (live) fail('Не удалось прочитать сведения о хранении. Откройте раздел ещё раз.') })
@@ -57,7 +59,8 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
     set(true); tell(''); fail('')
     try {
       if (action === 'export') {
-        const saved = await api.settings.export()
+        const group = sections.find(item => item.id === what)
+        const saved = await (group ? api.settings.exportGroup(group.id) : api.settings.export())
         if (typeof saved === 'string') tell('Сохранено в папке «Потока» · ' + saved)
         else fail(refusals[saved.refused])
       } else if (action === 'backup') {
@@ -89,8 +92,12 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
       </Select>
     </label>
     <Rows title="Перенос на другой компьютер">
-      <Row label="Все настройки одним файлом" hint="Без паролей, заметок, истории и согласия на серверы.">
-        <Button variant="tonal" disabled={locked} onClick={() => void run('export')}>Экспорт всех настроек</Button>
+      <Row label="Экспорт в файл" hint="Без паролей, заметок, истории и согласия на серверы.">
+        <Select aria-label="Что экспортировать" disabled={locked} value={what} onChange={pick}>
+          <Option value="">Все настройки</Option>
+          {sections.map(({ id, title }) => <Option key={id} value={id}>{title}</Option>)}
+        </Select>
+        <Button variant="tonal" disabled={locked} onClick={() => void run('export')}>Экспортировать</Button>
       </Row>
       <ImportSettings api={api} disabled={locked} refresh={() => { tell(''); refresh(count => count + 1) }} />
     </Rows>

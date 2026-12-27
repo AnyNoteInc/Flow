@@ -21,8 +21,8 @@ test('a server from a file starts only after the person agreed to its command, a
         const chat = await window.flow.chat.state('main');
         return chat.route && { generation: chat.generation };
       });
-      await page.getByRole('link', { name: 'Настройки', exact: true }).click();
-      await page.getByRole('button', { name: 'MCP-серверы', exact: true }).click();
+      // The address of the former settings section leads to the page of the servers.
+      await page.evaluate(() => { location.hash = '#/settings?group=mcp'; });
       await page.getByText('Серверов пока нет.').waitFor();
       await writeFile(file, programFile('docs'));
       const card = page.getByRole('article', { name: 'Сервер docs' });

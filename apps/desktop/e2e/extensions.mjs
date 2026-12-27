@@ -65,7 +65,8 @@ testProfiles('«Расширения» show the state, rights and users of roles
     await detail.getByRole('article', { name: 'Профиль reviewer' }).waitFor();
     await blocks();
     await workflowLink().waitFor();
-    await page.getByRole('tablist', { name: 'Роль' }).waitFor();
+    await roles.locator('[data-item="role:reviewer"]').click();
+    await page.getByRole('combobox', { name: 'Инструкция роли' }).waitFor();
 
     // «Скиллы»: the skill reaches the workflow through the profile that names it.
     await openTab(page, 'Расширения', 'Скиллы');

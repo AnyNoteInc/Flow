@@ -48,7 +48,7 @@ it('opens links to the sections of the earlier menu, with their parameters', () 
 })
 
 it('leads the addresses of removed settings sections to their new places', () => {
-  const targets = { connectors: 'extensions/connections', connections: 'extensions/connections', repos: 'repos', packages: 'settings', deployment: 'settings',
+  const targets = { connectors: 'extensions/connections', connections: 'extensions/connections', repos: 'repos', packages: 'settings', deployment: 'settings', agents: 'extensions', mcp: 'extensions/mcp', workflows: 'processes',
     permissions: 'settings', toString: 'settings' }
   for (const [group, to] of Object.entries(targets)) expect(resolveRoute('#/settings?group=' + group).id).toBe(to)
   expect(resolveRoute('#/settings').id).toBe('settings')

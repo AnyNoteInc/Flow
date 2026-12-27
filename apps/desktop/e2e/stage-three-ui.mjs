@@ -67,13 +67,13 @@ testProfiles('stage three forms work with the keyboard, recover from bad input a
         await activate(weekly, 'Space');
         await page.getByLabel('День уборки').waitFor();
         await fits('memory settings');
-        await group('Агенты и скиллы');
-        await choose(page.getByLabel('Профиль или скилл'), 'profile/reviewer');
+        await go('extensions');
+        await activate(page.getByRole('listbox', { name: 'Роли и профили' }).locator('[data-item="profile/reviewer"]'));
         await activate(button('Создать свою копию'));
         await page.getByLabel('Текст Markdown').waitFor();
         await fits('profile editor');
         await activate(button('Отменить правку'));
-        await group('MCP-серверы');
+        await go('extensions/mcp');
         const servers = region('Внешние MCP-серверы');
         if (theme === 'dark') {
           await servers.getByText('Серверов пока нет.').waitFor();
@@ -86,6 +86,7 @@ testProfiles('stage three forms work with the keyboard, recover from bad input a
         await button('Выключить', servers).waitFor();
         assert.equal(await servers.getByRole('alert').count(), 0);
         await fits('MCP sources');
+        await go('settings');
         await group('Права и безопасность');
         await page.getByRole('combobox', { name: 'Чьи права' }).waitFor();
         await fits('MCP policies');
