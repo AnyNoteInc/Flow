@@ -14,7 +14,7 @@ import { startAgent } from './agent';
 const fork = vi.hoisted(() => vi.fn());
 const usable = vi.hoisted(() => vi.fn<() => Promise<DesktopBundle | undefined>>());
 vi.mock('electron', () => ({ utilityProcess: { fork }, app: { isPackaged: true, on: vi.fn(), off: vi.fn() }, shell: {}, dialog: {} }));
-vi.mock('./computer', () => ({ computerStatus: () => ({ handlers: {}, usable, lost: vi.fn(), status: vi.fn(async () => ({})), close: vi.fn() }) }));
+vi.mock('./computer', () => ({ computerStatus: () => ({ handlers: {}, usable, lost: vi.fn(), status: vi.fn(async () => ({})), close: vi.fn(), accountChanged: vi.fn() }) }));
 
 type Send = Extract<HostRequest, { method: 'send' }>;
 const user = '1'.repeat(64), before = process.resourcesPath;

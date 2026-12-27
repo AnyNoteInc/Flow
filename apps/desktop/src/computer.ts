@@ -38,8 +38,8 @@ export function computerStatus({ account, refreshAccount, enabled, runtime, star
   let trained = false;
   let closed = false;
 
-  async function inspect(): Promise<{ status: ComputerUseStatus; bundle?: DesktopBundle }> {
-    const current = await refreshAccount();
+  async function inspect(refresh: boolean): Promise<{ status: ComputerUseStatus; bundle?: DesktopBundle }> {
+    const current = refresh ? await refreshAccount() : account();
     const simulated = current.mode === 'replay';
     const answer = (reason: ComputerReason, version?: string) => ({ status: { reason, simulated, ...(version && { version }) } });
     if (!current.online) return answer('offline');
@@ -55,8 +55,8 @@ export function computerStatus({ account, refreshAccount, enabled, runtime, star
       started = { key, ready: await start(bundle).catch(() => false), at: now() };
     return started.ready ? { ...answer('ready', version), bundle } : answer('failed', version);
   }
-  function read() {
-    return pending ??= inspect().then(result => {
+  function read(refresh = true) {
+    return pending ??= inspect(refresh).then(result => {
       if (!closed && !isDeepStrictEqual(result.status, last)) {
         last = result.status;
         if (!last.simulated) log(last);
@@ -80,6 +80,11 @@ export function computerStatus({ account, refreshAccount, enabled, runtime, star
     },
   };
   return { handlers, status, close() { closed = true; },
+    /** The person signed in or out: what a check that is still running found is about the account before. */
+    async accountChanged() {
+      await pending?.catch(() => {});
+      if (!closed) await read(false).catch(() => {});
+    },
     /** It did not start in the thread of a chat: it is not ready any more, whatever the check said. */
     lost() {
       if (!started) return;
