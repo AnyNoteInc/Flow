@@ -140,6 +140,16 @@ describe('the text of a page', () => {
     for (const part of ['<', '<!--', '<p hidden=', '<div ', '&#', '"', "<a href='", '<script>', '<p hidden>', ' | ']) htmlText(part.repeat(200_000));
     expect(Date.now() - started).toBeLessThan(5000);
   });
+  it('trims a row of empty cells at once, wherever they stand', () => {
+    const started = Date.now(), empty = '<td></td>'.repeat(24);
+    expect(htmlText('<table><tr>' + empty + '<td>Mon</td>' + empty + '<td>8h</td>' + empty + '</tr></table>').text).toMatch(/^Mon [ |]+ 8h$/);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+  it('reads a row of a thousand empty cells in no time', () => {
+    const started = Date.now();
+    expect(htmlText('<table><tr><td>Mon</td>' + '<td></td>'.repeat(1000) + '<td>8h</td></tr></table>').text).toMatch(/^Mon .*8h$/);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
   it('is decoded as the server or the page says', () => {
     const cp1251 = Buffer.from([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2]);
     expect(decodeBody(cp1251, 'text/html; charset=windows-1251')).toBe('Привет');

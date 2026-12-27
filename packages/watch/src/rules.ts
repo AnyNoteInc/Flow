@@ -10,7 +10,7 @@ const factual: readonly ObservationKind[] = ['github', 'gitlab', 'jira', 'path',
 const ago = /(?:^|(?<=[\s(·,]))(?:\d+|an?|one|about \d+|около \d+)\s*(?:с|сек\p{L}*|мин\p{L}*|ч|час\p{L}*|дн\p{L}*|день|недел\p{L}*|месяц\p{L}*|год\p{L}*|лет|s|secs?|seconds?|m|mins?|minutes?|h|hours?|hrs?|days?|weeks?|months?|years?)\.?\s+(?:назад|ago)(?!\p{L})/giu;
 /** The text without what changes by itself: the time of day, «5 минут назад», addresses of links, spaces. */
 export function settled(text: string) {
-  return text.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, ' ').replace(ago, ' ').replace(/(?:только что|just now)/gi, ' ')
+  return text.replace(/(?<![a-z0-9+.-])[a-z0-9+.-]+:\/\/\S+/gi, ' ').replace(ago, ' ').replace(/(?:только что|just now)/gi, ' ')
     .replace(/(?<!\d)\d{1,2}:\d{2}(?::\d{2})?(?:\s?[ap]m\b)?(?!\d)/gi, ' ').replace(/\s+/g, ' ').trim();
 }
 export function fingerprint(kind: ObservationKind, reading: Pick<Reading, 'text' | 'facts'>) {

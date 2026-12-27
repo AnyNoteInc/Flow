@@ -63,8 +63,15 @@ export function htmlText(html: string): PageText {
     if (cells.has(name)) out.push(closing ? ' ' : ' | ');
     else if (blocks.has(name)) out.push('\n');
   }
-  const text = decodeEntities(out.join('')).split('\n').map(line => space(line).replace(/^(?: ?\| ?)+|(?: ?\| ?)+$/g, '').trim()).filter(Boolean).join('\n');
+  const text = decodeEntities(out.join('')).split('\n').map(line => withoutEdges(space(line))).filter(Boolean).join('\n');
   return { title, text, password, scripts };
+}
+/** Without the marks of empty cells at both ends: a pattern for them takes exponential time on a row of many. */
+function withoutEdges(line: string) {
+  let from = 0, to = line.length;
+  while (from < to && ' |'.includes(line[from]!)) from++;
+  while (to > from && ' |'.includes(line[to - 1]!)) to--;
+  return line.slice(from, to).trim();
 }
 const blocksVoid = new Set(['br', 'hr', 'input', 'img', 'link', 'meta', 'area', 'base', 'col', 'embed', 'source', 'track', 'wbr']);
 /** `hidden` as an attribute of its own, not inside a value such as `class="hidden"`. */

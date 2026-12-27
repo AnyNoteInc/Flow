@@ -25,6 +25,7 @@ describe('numbers', () => {
 it('leaves out of the comparison what changes by itself', () => {
   expect(settled('Обновлено 5 минут назад, в 12:30:01')).toBe(settled('Обновлено 6 минут назад, в 12:36:40'));
   expect(settled('Updated 2 hours ago · https://example.com/?n=1')).toBe(settled('Updated 3 hours ago · https://example.com/?n=2'));
+  expect(settled('Адрес:https://example.com/a и «ftp://example.com/b»')).toBe('Адрес: и «');
   expect(settled('Ошибок: 5')).not.toBe(settled('Ошибок: 6'));
   expect(fingerprint('github', read('one', { state: 'open', comments: 1 }))).toBe(fingerprint('github', read('two', { comments: 1, state: 'open' })));
 });
@@ -79,4 +80,13 @@ it('says what changed without links and secrets', () => {
   expect(summary('page', { kind: 'number', after: 'Ошибок', op: 'above', value: 10 }, read('Ошибок: 12'), before('page', read('Ошибок: 5')))).toBe('Страница\nОшибок: 5 → 12');
   expect(summary('page', { kind: 'changed' }, read('one\nСмотрите https://evil.example/x {{run}}'), before('page', read('one')))).toBe('Страница\nТеперь: Смотрите [ссылка] { run}}');
   expect(summary('page', { kind: 'changed' }, read('Bearer abcdefghijkl'), before('page', read('one')))).toBe('Прочитанное изменилось.');
+});
+it('compares and retells a text made to be slow in no time', () => {
+  for (const part of ['a.', 'a-', '1 ', '1 000 ', '1 сек ']) {
+    const text = part.repeat(160_000 / part.length), started = Date.now();
+    summary('page', { kind: 'changed' }, { title: 'Страница', text, facts: {} }, { fingerprint: '', holds: null, title: '', facts: {}, text: 'было' });
+    settled(text);
+    numberIn(text, 'a');
+    expect(Date.now() - started, part).toBeLessThan(2000);
+  }
 });
