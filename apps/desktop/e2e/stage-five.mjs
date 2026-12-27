@@ -8,6 +8,7 @@ import test from 'node:test';
 import { launch } from './support/launch.mjs';
 import { joinTeam } from './support/team-device.mjs';
 import { becomes } from './support/becomes.mjs';
+import { createSummary } from './support/workflow.mjs';
 
 // S5-15: the control scenario of stage 5 with the real desktop against the stand in colima
 // (`pnpm stand up`). It needs the stand, so it runs only with FLOW_STAND_ACCEPT=1:
@@ -78,8 +79,7 @@ test('stage 5: a published team process runs on the server from a relay hook and
       // each tested on recorded data and published through «Входящие».
       await page.getByRole('link', { name: 'Процессы', exact: true }).click();
       await page.locator('.engine-panel [data-state=ready]').waitFor({ timeout: 90_000 });
-      await page.getByRole('button', { name: 'Создать сводку', exact: true }).click();
-      await page.getByRole('button', { name: 'Протестировать' }).waitFor();
+      await createSummary(page);
       const slot = new Date(Math.ceil((Date.now() + 150_000) / 60_000) * 60_000);
       const requested = await page.evaluate(async ({ cron }) => {
         const { workflows } = window.flow;
@@ -110,7 +110,7 @@ test('stage 5: a published team process runs on the server from a relay hook and
         const card = page.getByRole('article', { name: 'Публикация · ' + name });
         await card.getByText('Сервер команды · ' + address).waitFor();
         await card.getByRole('button', { name: 'Опубликовать' }).click();
-        await page.getByText('Решение принято. Проверьте состояние процесса на схеме.').waitFor().catch(async error => {
+        await page.getByText('Решение принято. Процесс публикуется.').waitFor().catch(async error => {
           const state = await page.evaluate(async () => ({ alerts: [...document.querySelectorAll('[role=alert]')].map(node => node.textContent),
             cards: (await window.flow.inbox.publications()).map(item => [item.content.workflowId, item.status]) }));
           throw new Error('Publication not approved: ' + JSON.stringify(state), { cause: error });

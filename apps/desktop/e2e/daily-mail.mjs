@@ -9,7 +9,7 @@ import { companyPackage } from './support/company-package.mjs';
 import { launch, launchCompany } from './support/launch.mjs';
 import { openTab } from './support/navigate.mjs';
 import { choose } from './support/select.mjs';
-import { until } from './support/workflow.mjs';
+import { tile, until } from './support/workflow.mjs';
 
 // The rehearsal account has no Computer Use plugin. The test only publishes a
 // schedule in a temporary profile. No turn, company connection or real mailbox.
@@ -34,18 +34,22 @@ test('Apple Mail rehearsal uses n8n without opening Mail and schedules only afte
       const link = name => page.getByRole('link', { name, exact: true });
       const schedules = () => page.evaluate(() => window.flow.schedules.list());
       await link('Процессы').click();
-      await button('Добавить сводку почты').click();
-      await button('Протестировать').waitFor();
+      await button('Создать процесс').click();
+      await page.getByRole('button', { name: /Встроенная сводка почты/ }).click();
+      await button('Проверить').waitFor();
       assert.deepEqual(graphFiles(home).read(graph.id).graph, graph);
       await link('Все процессы').click();
       await link('Открыть схему «' + graph.name + '»').click();
-      await page.getByText(/Ежедневно в 09:00/).waitFor();
-      assert.equal(await button('Сохранить').count(), 0);
-      assert.equal(await button('На согласование').count(), 0);
-      assert.equal(await page.getByLabel('Инструкция').isEditable(), false);
-      await button('Протестировать').click();
-      await page.getByText(/Учебная сводка по вымышленному письму/).waitFor({ timeout: 75_000 });
-      await button('На согласование').click();
+      await tile(page, 'Запуск').getByText('Ежедневно в 09:00').waitFor();
+      assert.equal(await button('Опубликовать').count(), 0);
+      assert.equal(await button('Добавить блок').count(), 0);
+      await tile(page, graph.nodes[0].name).click();
+      await page.getByText(/Этот процесс встроенный/).waitFor();
+      assert.equal(await page.getByLabel('Инструкция').count(), 0);
+      await button('Проверить').click();
+      await page.getByText('Проверка пройдена.', { exact: false }).waitFor({ timeout: 75_000 });
+      await page.getByRole('region', { name: 'Ответ в проверке' }).getByText(/Проверка не открывала почту/).waitFor();
+      await button('Опубликовать').click();
       const card = page.getByRole('article', { name: 'Публикация · ' + graph.name });
       await card.getByText(/при ручном запуске.*видимый список.*Apple Mail.*Exchange/).waitFor();
       await card.getByText(/Модель получит тему и видимый фрагмент/).waitFor();
@@ -73,12 +77,13 @@ test('Apple Mail rehearsal uses n8n without opening Mail and schedules only afte
       // Changing the source saves only a new draft. The plan still uses the
       // reviewed Apple Mail revision and cannot inherit approval for okno.
       await link('Открыть схему · Версия ' + plan.version.revision).click();
+      await tile(page, graph.nodes[0].name).click();
       await button('Перейти на Exchange через okno').click();
       await button('Перейти на Apple Mail').waitFor();
-      await button('Протестировать').waitFor();
+      await button('Проверить').waitFor();
       assert.deepEqual(graphFiles(home).read(graph.id).graph, dailyMailGraph('okno'));
       assert.deepEqual(graphFiles(home).read(graph.id, false).graph, graph);
-      assert.equal(await button('На согласование').count(), 0);
+      assert.equal(await button('Опубликовать').count(), 0);
       await openTab(page, 'Процессы', 'Расписание');
       await page.getByText(/В Apple Mail выберите/).waitFor();
       assert.deepEqual((await schedules())[0].version, plan.version);

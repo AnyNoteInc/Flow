@@ -128,13 +128,13 @@ testProfiles('stage three forms work with the keyboard, recover from bad input a
 
         await go('processes?workflow=mail-digest&template=1');
         await until(page, async session => (await window.flow.mail.status(session)).ready, owner, 75_000);
-        const inspector = page.locator('.workflow-inspector');
-        await activate(button('Собрать сводку', inspector));
-        await inspector.getByText('Шаг 2 из 6').waitFor();
+        const panel = page.locator('.side-panel');
+        await activate(button('Собрать сводку', panel));
+        await panel.getByRole('heading', { name: 'Собрать сводку' }).waitFor();
         await fits('mail workflow', '.workflow-page');
         await activate(button('Запустить разбор'));
         await until(page, async session => (await window.flow.inbox.mail(session)).length, owner);
-        await activate(page.getByRole('link', { name: 'Перейти во «Входящие»' }));
+        await activate(page.locator('.workflow-page').getByRole('link', { name: 'Входящие', exact: true }));
         const summary = page.getByRole('article', { name: 'Сводка по письмам' });
         await activate(button('Исправить', summary));
         await fits('mail editor', '.decision-card');

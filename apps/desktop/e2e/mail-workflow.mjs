@@ -79,7 +79,7 @@ regressionProfiles('two n8n approvals per mail batch preserve exact EML, use the
     assert.equal((await status()).inbox, 7);
     await assert.rejects(access(file), { code: 'ENOENT' });
     await assert.rejects(decide({ ...card, digest: '0'.repeat(64) }));
-    await page.getByRole('link', { name: 'Перейти во «Входящие»' }).click();
+    await page.locator('.workflow-page').getByRole('link', { name: 'Входящие', exact: true }).click();
     const summary = page.getByRole('article', { name: 'Сводка по письмам' });
     await summary.getByText(/Ирина проверит откат/).waitFor();
     await summary.getByText('memory/workflows/mail-digest.md').waitFor();

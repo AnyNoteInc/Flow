@@ -18,7 +18,7 @@ export async function prepareMessage(app,channel,notice=false,update={},timeoutS
     await details.getByLabel('Срок в секундах').fill(String(timeoutSeconds));
   }
   await button(page,'Создать «Уточнить срок»').click();
-  await button(page,'Протестировать').waitFor();
+  await button(page,'Проверить').waitFor();
   const id='request-date-'+channel;
   const template=await page.evaluate(id=>window.flow.workflows.get(id),id);
   const graph={...template.draft.graph,...update};

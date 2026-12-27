@@ -11,11 +11,25 @@ export async function until(page, probe, value, timeout = 30_000) {
   assert.fail('Expected workflow transition was not observed');
 }
 
+/** «Создать процесс» → the practice summary: a process on recorded errors that every replay test can run. */
+export async function createSummary(page) {
+  await page.getByRole('button', { name: 'Создать процесс', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Новый процесс' }).getByRole('button', { name: /Учебная сводка/ }).click();
+  await page.getByRole('button', { name: 'Проверить', exact: true }).waitFor();
+}
+/** The draft on the screen is what the core has. */
+export const saved = page => page.getByRole('status').filter({ hasText: ' · сохранено' }).waitFor();
+/** An action of the menu in the header of a process. */
+export async function more(page, name) {
+  await page.getByRole('button', { name: 'Другие действия', exact: true }).click();
+  await page.getByRole('menuitem', { name, exact: true }).click();
+}
+export const tile = (page, name) => page.locator('.workflow-tile button').filter({ has: page.getByText(name, { exact: true }) });
+
 export async function prepareSummary(page, update = {}) {
   await page.getByRole('link', { name: 'Процессы', exact: true }).click();
   await page.locator('.engine-panel [data-state=ready]').waitFor({ timeout: 80_000 });
-  await page.getByRole('button', { name: 'Создать сводку', exact: true }).click();
-  await page.getByRole('button', { name: 'Протестировать' }).waitFor();
+  await createSummary(page);
   return page.evaluate(async patch => {
     const { workflows, inbox } = window.flow;
     const { draft } = await workflows.get('morning-digest');
