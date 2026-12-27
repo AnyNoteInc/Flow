@@ -61,7 +61,7 @@ export function ContextButton({ usage, open, toggle }: { usage?: ContextUsage; o
   return <Button variant="text" className="context-button" aria-label={label} title={label} aria-expanded={open} onClick={toggle}>
     <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden><circle cx="10" cy="10" r="7" pathLength="100" />
       {!!part && <circle cx="10" cy="10" r="7" pathLength="100" strokeDasharray={part + ' 100'} transform="rotate(-90 10 10)" />}</svg>
-    {part === undefined ? 'Контекст' : part + ' %'}
+    {part !== undefined && part + ' %'}
   </Button>
 }
 
