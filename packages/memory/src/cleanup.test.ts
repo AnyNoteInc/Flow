@@ -48,3 +48,11 @@ it('never compares records of different projects, files or categories, or propos
   ];
   expect(cleanupFindings(input, time)).toEqual([]);
 });
+it('reads the notes of a matter as a record of what happened, not as rules that contradict each other', () => {
+  const chronicle = (patch: Partial<MemoryEntry>) => [row('new', 'Проект Альфа: готово', { ...patch, confirmedAt: stamp(1) }), row('old', 'Проект Альфа: начали', patch)];
+  expect(cleanupFindings(chronicle({}), time)).toHaveLength(1);
+  expect(cleanupFindings(chronicle({ by: 'mail-reviewer' }), time)).toEqual([]);
+  const topic = { scope: { kind: 'topic' as const, key: 'pochta' } };
+  expect(cleanupFindings(chronicle(topic), time)).toEqual([]);
+  expect(cleanupFindings([...chronicle(topic), row('late', 'Билеты.', { ...topic, expiresAt: stamp(1) })], time)).toMatchObject([{ issue: 'expired' }]);
+});

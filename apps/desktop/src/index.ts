@@ -11,6 +11,7 @@ import { roleBindings, type RoleBindings } from './role-bindings';
 import { profileService, type ProfileService } from './profiles';
 import { teamPackages, type TeamPackages } from './team-packages';
 import { processMemories } from './process-memory';
+import { codexMemoryFiles } from './codex-files';
 import { localProject, toolRules } from './access';
 import { preferences, systemPreferences } from './preferences';
 import { menuBar } from './menu-bar';
@@ -20,7 +21,7 @@ import { lstat } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, Notification, protocol, safeStorage, session, shell, Tray, utilityProcess } from 'electron';
-import { closedFolders, createConfigService, smokeHome } from '@flow/config';
+import { closedFolders, createConfigService, smokeHome, watchMemory } from '@flow/config';
 import { supportArchive } from './support';
 import { localNetwork } from '@flow/integrations';
 import { createScreenLock } from '@flow/screen';
@@ -245,6 +246,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     report.loaded.sort();
     return report;
   }
+  let notes: ReturnType<typeof watchMemory> | undefined;
   const config = createConfigService(home, onlyProcesses => {
     let report;
     try { report = configReport(); } catch {
@@ -298,7 +300,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     await updates?.close();
     await upkeep?.drain();
     await finalize([
-      [() => config.close(), () => processes?.browserSteps?.close(), () => browserAgent?.close(), () => browser.close(), () => pendingBackup, () => company?.close(), () => queries?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
+      [() => config.close(), () => notes?.close(), () => processes?.browserSteps?.close(), () => browserAgent?.close(), () => browser.close(), () => pendingBackup, () => company?.close(), () => queries?.close(), () => processes?.close(), () => engine?.close(), () => agent?.close()],
       [() => projects?.close(), () => vault.drain(), () => gateway?.close()],
       [() => activity?.close()],
       [() => logs.log('info', 'core.stop', 'Сеанс завершён')],
@@ -610,7 +612,11 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       changed: () => publish('tools.changed', null),
       permissionsChanged: () => { tools?.refresh(); publish('mcp.changed', null); publish('settings.accessChanged', null); },
     });
-    const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null),()=>processes?.runAccess()??[]);
+    const memories = processMemories(home, db, agent, redactor, logs, () => publish('memory.changed', null),()=>processes?.runAccess()??[],
+      () => processes?.workflowNames() ?? []);
+    notes = watchMemory(home, () => publish('memory.changed', null));
+    const codexFiles = codexMemoryFiles({ home, replay, redactor, owner: agent.owner, open: path => shell.openPath(path),
+      processes: async () => (await agent!.handlers['memory.processes.status']!()).account });
     // S6-17.1: the test build keeps company secrets in memory only, like the team device token.
     // S7-08: the agent's tools of the built-in browser. S7-09: the test build keeps service-account passwords, the seal
     // of browser steps and the n8n credentials as safeStorage ciphers in a file of its FLOW_HOME, so that a run goes on
@@ -684,7 +690,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     processes = await createProcesses(db, logs, publish, redactor, home,
       (task, signal) => {
         // S6-17.3d2: outside the test profile the core already scoped the task to the company repository.
-        if (!replay) return agent!.workflow({ ...task, closed: closedFolders(db.folders.list().map(folder => folder.path)) }, signal);
+        if (!replay) return memories.execute(task.runId, task.role, context =>
+          agent!.workflow({ ...task, context, closed: closedFolders(db.folders.list().map(folder => folder.path)) }, signal));
         if (!bindingsForRoles) throw new Error('Local roles unavailable');
         return bindingsForRoles.withRole(task.role, localProject.id, task.threadId, '', { workflow: 'sentry-fix', run: task.runId },
           binding => memories.execute(task.runId, task.role, context => agent!.workflow({ ...task, binding, context }, signal)));
@@ -828,7 +835,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           comms: () => accounts,
           checks: checks.results,
         });
-      }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...processes.handlers };
+      }, ...transfer.handlers, ...upkeep.handlers, ...teams?.handlers, ...profiles?.handlers, ...servers?.handlers, ...external?.handlers, ...activity?.handlers, ...agent.handlers, ...memories.handlers, ...codexFiles, ...processes.handlers };
     // Monotonic timers stop while a laptop sleeps: check hourly and run once
     // per calendar day instead of after 24 hours of uptime.
     let upkeepDay = new Date().toDateString();

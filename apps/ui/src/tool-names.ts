@@ -9,7 +9,7 @@ const names: Record<InternalTool, string> = {
   workflow_publish: 'Публиковать процесс', workflow_unpublish: 'Снимать с публикации', workflow_archive: 'Убирать в архив',
   execution_list: 'Смотреть список прогонов', execution_get: 'Читать итог прогона', execution_logs: 'Читать журнал прогона',
   workflow_run: 'Запускать процесс', execution_stop: 'Останавливать прогон', execution_retry: 'Повторять прогон',
-  memory_search: 'Искать в заметках', memory_propose: 'Предлагать заметки',
+  memory_search: 'Искать в заметках', memory_list: 'Смотреть список заметок', memory_get: 'Читать заметку', memory_save: 'Сохранять заметки', memory_propose: 'Предлагать заметку',
   watch_list: 'Смотреть наблюдения', watch_get: 'Читать одно наблюдение', watch_create: 'Создавать наблюдения',
   watch_update: 'Менять наблюдения', watch_cancel: 'Прекращать наблюдения',
   metrics_dashboards: 'Находить панели Grafana', metrics_query: 'Читать метрики', logs_search: 'Искать в журналах сервисов',

@@ -19,8 +19,7 @@ const sections = [
   // Both buttons wait for an address.
   { name: 'Computer use', ready: page => page.getByText('Сохранённых входов нет.'), off: ['Разрешить сайт', 'Сохранить'] },
   { name: 'Агенты и скиллы', ready: page => page.getByText('AGENTS.md', { exact: true }) },
-  // Nothing is changed yet. The memory of the processes can be reset once its account is known.
-  { name: 'Память', title: 'Память Codex', ready: page => page.locator('button:enabled', { hasText: 'Сбросить память процессов' }), off: ['Сохранить правила'] },
+  { name: 'Память', ready: page => page.getByRole('combobox', { name: 'Время уборки' }) },
   { name: 'MCP-серверы', ready: page => page.getByText('Серверов пока нет.') },
   { name: 'Процессы и правила', ready: page => page.getByRole('link', { name: 'Маршрут чата' }) },
   { name: 'Наблюдения', ready: page => page.getByRole('combobox', { name: 'Куда уведомлять' }) },

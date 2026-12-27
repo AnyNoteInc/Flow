@@ -32,6 +32,8 @@ export interface InternalOperation {
   parse(raw: Output): Output;
   run(args: Output, context: ToolContext): Promise<Output> | Output;
   ask?(args: Output, context: ToolContext): Promise<Output> | Output;
+  /** Looks for secrets in the texts itself and names the ones to correct; a silent refusal would lose all of them (S8-09). */
+  namesSecrets?: true;
 }
 export type ToolCatalog = Partial<Record<InternalTool, InternalOperation>>;
 export interface ExternalOperation extends Omit<InternalOperation, 'description'> {
@@ -83,7 +85,7 @@ interface Grant {
 
 /** Answers made of Flow's own records. Everything else brings text somebody else wrote. */
 const ownContent = /^(?:memory_|workflow_|node_|confirm_|watch_(?:create|update|cancel)$)/;
-export const decisions = new Set<InternalTool>(['memory_propose', 'workflow_publish', 'workflow_unpublish', 'workflow_archive']);
+export const decisions = new Set<InternalTool>(['memory_propose', 'memory_save', 'workflow_publish', 'workflow_unpublish', 'workflow_archive']);
 const questions = new Set<InternalTool>(['workflow_run', 'execution_stop', 'execution_retry', 'workflow_triggers']);
 export function defaultPolicy(name: InternalTool): ToolPolicy {
   return decisions.has(name) || questions.has(name) ? 'ask' : 'allow';
@@ -103,7 +105,8 @@ function allowedFor(subject: Pick<ToolSubject, 'area' | 'runId' | 'role'>, name:
     (subject.role === 'chat' ? !subject.runId : !!subject.runId) ? 'allow' : 'deny';
   // An agent in the browser gets the browser and nothing else: no memory either, since pages are untrusted.
   if (subject.area === 'browser') return 'deny';
-  if (name === 'memory_search' || name === 'memory_propose') return subject.runId ? 'allow' : 'deny';
+  // A step of a run reads notes and proposes one; saving several at once is for the person's chat (S8-09).
+  if (name.startsWith('memory_')) return subject.runId && name !== 'memory_save' ? 'allow' : 'deny';
   // Reads of the company's Grafana, Elasticsearch and Jaeger (S6-12): everywhere but in observations. The assistant that
   // builds a process sees the names and queries its steps will use (S8-13).
   if (observabilityTool.safeParse(name).success) return subject.area === 'watch' ? 'deny' : 'allow';
@@ -251,7 +254,7 @@ export function toolAuthority(options: Options) {
     const access = bound ? bound.access : name ? decision(subject, name) : 'deny';
     if (!operation || access === 'deny') return refuse();
     const execute = access === 'ask' ? operation.ask : operation.run;
-    if (!execute || !safe(call, options.sensitive)) return refuse();
+    if (!execute || !safe(call, !bound && operation.namesSecrets ? () => false : options.sensitive)) return refuse();
     let args: Output;
     try { args = operation.parse(call.arguments); } catch { return refuse(); }
     if (name && !scoped(subject, name, args)) return refuse();

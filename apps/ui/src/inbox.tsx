@@ -7,7 +7,7 @@ import { ComputerApproval, useComputerCards } from './computer-cards'
 import { PushApproval, usePushCards } from './push-review'
 import './repos.css'
 import { MailReview, useMailCards } from './mail-review'
-import { MemoryReview, useMemoryCards } from './memory-review'
+import { MemoryBatchReview, MemoryReview, useMemoryCards } from './memory-review'
 import { useWatches, type WatchData } from './watch-data'
 import { FollowIssue, ObservationCard, ObservationProposal } from './watch-inbox'
 import { CommandReview } from './command-review'
@@ -83,7 +83,7 @@ export function useInbox(live = false) {
   const all = [...[...new Map(combined.map(item => [item.id, item])).values()], ...team]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   return {
-    conversations, watches, memoryDrafts: notes.drafts, memoryError: notes.error, failed, reload: () => { setFailed(false); setLoading(true); retry(value => value + 1) }, runs:scope===conversations.runScope?runs:[], loading, pending: all.filter(undecided),
+    conversations, watches, memoryError: notes.error, failed, reload: () => { setFailed(false); setLoading(true); retry(value => value + 1) }, runs:scope===conversations.runScope?runs:[], loading, pending: all.filter(undecided),
     history: all.filter(item => !undecided(item)),
   }
 }
@@ -330,7 +330,7 @@ export function Inbox({ tab, data, replay, itemId }: {
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
           tab === 'messages' ? <>
             {(replay || !!data.conversations.accounts.length) && <Conversations key={'conversations-' + data.conversations.generation} data={data.conversations} selected={itemId} />}
-            <Drafts key={'drafts-' + data.watches.generation} memory={data.memoryDrafts} quiet={replay || !!data.conversations.accounts.length} conversations={data.conversations}
+            <Drafts key={'drafts-' + data.watches.generation} quiet={replay || !!data.conversations.accounts.length} conversations={data.conversations}
               action={!replay && data.watches.generation !== undefined ? runId => <ProposeComment runId={runId} generation={data.watches.generation!} /> : undefined} />
           </> : cards.length > 0 ? cards.map(item => 'comm' in item ?
             <ConversationLink key={item.id} row={item.comm} data={data.watches} live={data.conversations.live}/> : 'comment' in item ?
@@ -339,6 +339,8 @@ export function Inbox({ tab, data, replay, itemId }: {
             <BrowserApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'computerRequest' in item ?
             <ComputerApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'push' in item ?
             <PushApproval key={item.id + '-' + item.version} card={item} generation={data.watches.generation!} onResult={setMessage} /> :
+            'items' in item ?
+            <MemoryBatchReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
             'mail' in item ?
             <MailReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
             'fileRevision' in item ?

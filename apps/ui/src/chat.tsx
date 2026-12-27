@@ -1,10 +1,10 @@
-import { Remember } from './memory-review'
+import { MemoryBatchReview, Remember } from './memory-review'
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { RouteSelect, Transcript } from './chat-routes'
 import { Briefing } from './briefing'
 import { ContextButton, ModelChoice, useModels } from './chat-context'
 import { useWidth, WorkPanel, type PanelTab } from './chat-panel'
-import { PastSession, Sessions } from './chat-sessions'
+import { openSession, PastSession, Sessions } from './chat-sessions'
 import { Progress } from './chat-progress'
 import { ComputerApproval } from './computer-cards'
 import { useComputer } from './computer-use'
@@ -37,15 +37,15 @@ function sessionCards(cards: InboxData['pending'], session?: string) {
   return !session ? [] : cards.filter(card => 'computerRequest' in card ? card.computerRequest.conversation === session :
     'toolRequest' in card ? card.toolRequest.conversation === session :
     'command' in card ? card.command.conversation === session :
-    'browserRequest' in card && card.browserRequest.session === session).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    'browserRequest' in card ? card.browserRequest.session === session : 'items' in card && card.source.session === session).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
 // The list stands beside the chat in a wide window and over it in a narrow one.
 const roomy = '(min-width: 1100px)'
 
 const none: InboxData['pending'] = []
-export function Chat({ account, cards = none, browser = false, browserShown }: AccountControl & {
-  /** What waits for the person's decision. */ cards?: InboxData['pending']; /** A link of a text opened a page: show the browser. */ browser?: boolean; browserShown?: () => void
+export function Chat({ account, cards = none, open, browser = false, browserShown }: AccountControl & {
+  /** What waits for the person's decision. */ cards?: InboxData['pending']; /** A saved session a note leads to (S8-09). */ open?: string; /** A link of a text opened a page: show the browser. */ browser?: boolean; browserShown?: () => void
 }) {
   const [state, setState] = useState<ChatState>()
   const [past, showPast] = useState<Conversation>()
@@ -56,7 +56,7 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
   const generation = useRef<number | undefined>(undefined)
   const [loadFailed, setLoadFailed] = useState(false)
   const [retry, setRetry] = useState(0)
-  const [error, setError] = useState<'send' | 'cancel' | 'change' | 'model'>()
+  const [error, setError] = useState<'send' | 'cancel' | 'change' | 'model' | 'session'>()
   const serial = useRef(0)
   const [sending, setSending] = useState(false)
   const [changing, setChanging] = useState(false)
@@ -115,6 +115,18 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
     showPanel('browser')
     browserShown?.()
   }, [browser, browserShown])
+
+  // Once: the address then names the chat alone, and the same link works again.
+  const wanted = state && account?.available ? open : undefined
+  useEffect(() => {
+    if (!wanted) return
+    location.replace('#/overview')
+    if (wanted === state?.session) return
+    void openSession(generation.current!, wanted).then(result => {
+      if ('next' in result) enter(result.next)
+      else showPast(result.past)
+    }, () => setError('session'))
+  }, [wanted])
 
   if (!account?.available) return <Card className="chat-empty">
     <Bot size={34} aria-hidden />
@@ -292,7 +304,8 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
               </Button>)}
           </div>
         </div>}
-        <Transcript key={'messages-' + state.generation} generation={state.generation} messages={state.messages} waiting={waiting.map(card => card.id)} />
+        <Transcript key={'messages-' + state.generation} generation={state.generation} messages={state.messages} waiting={waiting.map(card => card.id)}
+          session={kind === 'personal' && account.method === 'chatgpt' ? state.session : undefined} />
         {state.route?.kind === 'process' && !state.busy && lastRun && state.messages.at(-2)?.role === 'user' &&
           <Remember key={state.generation + '-' + state.messages.length} generation={state.generation}
             origin={{ kind: 'chat', run: lastRun.runId }} text={state.messages.at(-2)!.text} />}
@@ -308,13 +321,15 @@ export function Chat({ account, cards = none, browser = false, browserShown }: A
               'Память выключена. В новой сессии договорённость не сохранится.'}</p>
             <Button onClick={() => setDraft('Проверь источник из записи')}>Проверить исключение внешних данных</Button>
           </div>}
+        {error === 'session' && <p role="alert">Эта сессия удалена. Заметки из неё остались в памяти.</p>}
         {error === 'change' && <p role="alert">Не удалось изменить настройки чата. Повторите попытку.</p>}
         {state.busy && <Progress key={'progress-' + state.generation} state={state} />}
         {waiting.map(card => 'computerRequest' in card ?
           <ComputerApproval key={card.id} card={card} generation={state.generation} onResult={tell} /> : 'toolRequest' in card ?
           <ToolApproval key={card.id} card={card} generation={state.generation} onResult={tell} /> : 'command' in card ?
-          <CommandReview key={card.id + '-' + card.version} item={card} onResult={tell} /> : 'browserRequest' in card &&
-          <BrowserApproval key={card.id} card={card} generation={state.generation} onResult={tell} />)}
+          <CommandReview key={card.id + '-' + card.version} item={card} onResult={tell} /> : 'browserRequest' in card ?
+          <BrowserApproval key={card.id} card={card} generation={state.generation} onResult={tell} /> : 'items' in card &&
+          <MemoryBatchReview here key={card.id + card.version} card={card} generation={state.generation} onResult={tell} />)}
         {outcome && <p className="waiting" role="status">{outcome}</p>}
         {state?.error && <p role="alert">{replay && state.error === 'failed' ?
           'Не удалось завершить записанный запрос. Проверьте доступ к инструментам и состояние черновика.' : errors[state.error]}</p>}

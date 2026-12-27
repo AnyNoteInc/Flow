@@ -1,0 +1,49 @@
+/* S8-09: the notes of «Поток» and what Codex remembered by itself. */
+.memory { display: grid; gap: 16px; min-width: 0; }
+.memory > * { min-width: 0; }
+.memory-bar { display: flex; align-items: center; gap: 8px; }
+.memory-bar > label { position: relative; flex: 1; min-width: 0; }
+.memory-bar > label > svg { position: absolute; top: 50%; left: 16px; transform: translateY(-50%); color: var(--secondary); pointer-events: none; }
+.memory-bar .flow-field { width: 100%; padding-left: 44px; border-radius: var(--radius-pill); background: var(--surface); }
+.memory-review { border-radius: var(--radius-card); background: var(--surface); }
+.memory-problems { padding: 8px 16px; border-radius: var(--radius-medium); background: var(--warning-container); font: var(--body-medium); }
+.memory-problems summary { min-height: 32px; font: var(--label-large); line-height: 32px; cursor: pointer; }
+.memory-problems ul { display: grid; gap: 4px; margin: 4px 0; padding-left: 16px; overflow-wrap: anywhere; }
+
+.notes, .codex-found { min-width: 0; }
+#memory-content > :is(.notes, .codex-found) { padding: 8px 24px; border-radius: var(--radius-card); background: var(--surface); }
+#memory-content > * + * { margin-top: 16px; }
+.notes > header { padding-block: 8px; }
+.notes > header > small { display: block; margin-top: 4px; }
+.flow-detail > .notes > header { padding-top: 0; }
+.memory .flow-list [role=option] > span + span { color: var(--secondary); font: var(--body-small); }
+.note { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 8px; padding-block: 12px; }
+:is(.note, .notes > header) + .note { border-top: 1px solid var(--border-light); }
+.note > .markdown { padding-top: 8px; font: var(--body-medium); }
+.note > button { grid-area: 1 / 2 / 3; }
+.note > footer { display: flex; flex-wrap: wrap; grid-column: 1; gap: 4px 16px; }
+.note > footer > span { display: inline-flex; align-items: center; gap: 4px; white-space: pre-wrap; }
+.note > footer, .notes > header > small, .codex-file small, .codex-found small, .note-form small { color: var(--secondary); font: var(--body-small); }
+
+.codex-file { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.codex-found > h2 { padding-block: 8px; }
+.codex-found > a { display: grid; gap: 4px; padding-block: 12px; color: var(--text); font: var(--body-medium); text-decoration: none; overflow-wrap: anywhere; }
+.codex-found > a + a { border-top: 1px solid var(--border-light); }
+.codex-found > a:hover > span { text-decoration: underline; }
+
+.note-form { display: grid; gap: 16px; }
+.note-form > label { display: grid; gap: 8px; font: var(--label-large); }
+.note-form .flow-select { width: 100%; }
+.note-form [type=date] { justify-self: start; }
+.note-form > small { margin-top: -8px; color: var(--error); }
+
+.note-edit { display: grid; gap: 8px; max-height: 420px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.note-edit > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 8px; }
+.note-edit [aria-invalid=true] { border-color: var(--error); }
+
+/* «Запомнить» stands by the name of an answer: of the last one always, of the others under the pointer or the keyboard. */
+article:has(> .keep-answer) { position: relative; min-width: 240px; }
+.keep-answer { position: absolute; top: 4px; right: 4px; min-height: 32px; padding-inline: 12px; }
+article:not(:last-of-type, :hover, :focus-within) > .keep-answer { opacity: 0; }
+article > .keep-answer + small { display: block; margin-top: 8px; color: var(--secondary); font: var(--body-small); }
+@media (hover: none) { article > .keep-answer.keep-answer { opacity: 1; } }

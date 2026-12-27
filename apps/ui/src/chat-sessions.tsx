@@ -4,6 +4,18 @@ import type { ChatState, Conversation, HistoryItem } from '@flow/shared'
 import { routeLabel, Transcript } from './chat-routes'
 import { Archive, MoreVertical, PanelClose, Pencil, Pin, PinOff, Search, SquarePen, Trash2, Unarchive } from './icons'
 
+/**
+ * Opens a saved session: to go on with it, or only to read. One answer at a time: while it is being written, the others
+ * open for reading. The core is asked: the answer may have ended since the list was drawn.
+ */
+export async function openSession(generation: number, id: string): Promise<{ next: ChatState } | { past: Conversation }> {
+  const api = window.flow!.chat, session = { threadId: 'main', generation, id }
+  if ((await api.state('main')).busy) return { past: await api.archive(session) }
+  try { return { next: await api.open(session) } }
+  // Its process or repository may be out of reach by now. The text can still be read.
+  catch { return { past: await api.archive(session) } }
+}
+
 const dayMs = 86_400_000
 /** The heading of a session in the list: pinned ones first, then by how long ago it was used. */
 export function sessionGroup(item: Pick<HistoryItem, 'pinned' | 'updatedAt'>, now = new Date()) {
@@ -85,14 +97,9 @@ export function Sessions({ state, blocked, start, hide, opened, readOnly, rename
   })
   const open = (id: string) => act(async () => {
     if (id === session) return
-    // One answer at a time: while it is being written, the other sessions open for reading.
-    // The core is asked: the answer may have ended since this list was drawn.
-    if (state.busy && (await api.state('main')).busy) return readOnly(await api.archive({ ...identity, id }))
-    try { opened(await api.open({ ...identity, id })) }
-    catch {
-      // Its process or repository may be out of reach by now. The text can still be read.
-      readOnly(await api.archive({ ...identity, id }))
-    }
+    const result = await openSession(generation, id)
+    if ('next' in result) opened(result.next)
+    else readOnly(result.past)
   })
   const remove = (id: string) => act(async () => {
     const { until } = await api.remove({ ...identity, id })
@@ -166,6 +173,6 @@ export function PastSession({ past, generation, close, running }: {
     {running ? <p role="status">Codex отвечает в сессии «{running.title}»{running.cards > 0 && ' и ждёт вашего решения'}. Писать здесь можно, когда он закончит.
       <Button variant="text" onClick={running.stop}>Остановить</Button></p> :
       during && <p role="status">Codex закончил. Чтобы продолжить эту сессию, выберите её в списке ещё раз.</p>}
-    <Transcript generation={generation} messages={past.messages} archive={past.id} />
+    <Transcript generation={generation} messages={past.messages} archive={past.id} session={past.route.kind === 'personal' ? past.id : undefined} />
   </div>
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Button, Chip, Option, OptionGroup, Select } from '@flow/design-system'
 import type { RepositoryRegistry, ChatRoute, ChatRouteOption, ChatMessage, Citation, RunDetail, SourceExcerpt } from '@flow/shared'
 import { Markdown } from './markdown'
+import { KeepAnswer } from './memory-form'
 import { WorkflowLinks } from './workflow-links'
 import { names, states } from './run-labels'
 
@@ -152,8 +153,8 @@ function Decision({ text }: { text: string }) {
   return rest.length < 6 ? <p>{[first, ...rest].join('\n')}</p> : <details><summary>{first}</summary><p>{rest.join('\n')}</p></details>
 }
 
-export function Transcript({ generation, messages, archive, waiting = [] }: {
-  generation: number; messages: ChatMessage[]; archive?: string
+export function Transcript({ generation, messages, archive, session, waiting = [] }: {
+  generation: number; messages: ChatMessage[]; archive?: string; /** The saved session, when its answers can go into the notes. */ session?: string
   /** Cards that stand below the words themselves: a link to the Inbox would name them twice. */ waiting?: string[]
 }) {
   return messages.map((message, index) =>
@@ -164,5 +165,6 @@ export function Transcript({ generation, messages, archive, waiting = [] }: {
       {message.references?.map(citation => <CitationView key={citation.file + citation.line} citation={citation} generation={generation} archive={archive} commit={message.commit} />)}
       {message.links?.map(item => item.kind === 'run' && <ChatRun key={item.runId} id={item.runId} archive={!!archive} />)}
       {message.links && <WorkflowLinks links={message.links.filter(item => item.kind !== 'decision' || !waiting.includes(item.cardId))} />}
+      {session && message.role === 'assistant' && <KeepAnswer generation={generation} session={session} />}
     </article>)
 }
