@@ -3,13 +3,15 @@ import { secretRef } from './files.ts';
 import { credentialLiteral, sensitiveKey } from './sensitive.ts';
 
 // What the person confirms is all there is: nothing invisible and nothing that changes the order of reading (S8-06).
-const hidden = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115f\u1160\u2800\u3164\uffa0]|(?! )\p{Zs}/u;
+const hidden = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|(?! )\p{Zs}/u;
 export const visibleText = (value: string) => !hidden.test(value);
 const noRef = (value: string) => !value.includes('${secret:');
 // The reasons go to the person as they are. A value never appears in them: it may be a key.
 const invisible = 'Уберите из параметров сервера невидимые символы и переносы строк.';
 const inCommand = 'В команде есть ключ, его увидят другие программы. Передайте его переменной в «env»: ИМЯ = "${secret:ИМЯ}".';
 const long = 'Параметры сервера слишком длинные.';
+const tooMuch = (value: Record<string, string> = {}) => Object.entries(value).join('').length > 8000;
+const unshown = (what: string) => what + ' слишком длинные, чтобы показать их целиком. Вынесите значения в файл.';
 const text = (max: number) => z.string().trim().min(1).max(max, long).refine(visibleText, invisible);
 const label = z.string().trim().min(1).max(128).refine(value => noRef(value) && visibleText(value), invisible);
 const names = z.array(label).max(512);
@@ -47,6 +49,12 @@ export function addressProblem(value: string) {
   if (value.includes('#')) return 'Уберите из адреса сервера часть после знака #.';
   if (url.protocol === 'http:' && !localHost.test(url.hostname))
     return 'Адрес http:// подходит только для этого компьютера. Для других серверов нужен https://.';
+}
+/** The address with the host as the network reads it, when it is written otherwise: letters of another alphabet look like ours. */
+export function addressShown(value: string) {
+  const host = URL.canParse(value) ? new URL(value).hostname : '';
+  const written = /^https?:\/\/([^/?#]*?)(?::\d*)?(?:[/?#]|$)/i.exec(value)?.[1];
+  return !host || written?.toLowerCase() === host ? value : value + ' (' + host + ')';
 }
 
 // Keys of Codex that tune its own client. They change neither the program nor the address, so a copied block stays valid.
@@ -86,6 +94,7 @@ const localServer = z.strictObject({
   if (!noRef(value.command) || commandKey(line)) issue(inCommand);
   // The system window shows the whole command before it starts.
   if (line.join(' ').length > 2000) issue('Команда слишком длинная, чтобы показать её целиком. Вынесите параметры в файл.');
+  if (tooMuch(value.env)) issue(unshown('Переменные'));
   for (const [key, entry] of Object.entries(value.env ?? {})) {
     if (secretRef.safeParse(entry).success) continue;
     if (!noRef(entry) || commandKey([entry]) || (keyName(key) && !(/tokens/i.test(key) && /^\d{1,9}$/.test(entry))))
@@ -113,6 +122,7 @@ const remoteServer = z.strictObject({
   env_http_headers: z.record(headerName, variable).optional(),
 }).superRefine((value, context) => {
   const issue = (message: string) => { context.addIssue({ code: 'custom', message }); };
+  if (tooMuch(value.http_headers)) issue(unshown('Заголовки'));
   for (const [key, entry] of Object.entries(value.http_headers ?? {})) {
     if (secretRef.safeParse(headerTemplate.exec(entry)?.[2]).success) continue;
     if (!noRef(entry) || keyName(key) || commandKey([entry]))

@@ -102,7 +102,9 @@ export function changedFiles(diff: string) {
 export function binaryFiles(diff: string) {
   return diff.split(/^(?=diff --git )/m).filter(block => /^(?:GIT binary patch|Binary files )/m.test(block.split(/^@@ /m)[0]!)).flatMap(changedFiles);
 }
-/** S6-15: characters that reorder or hide text would let code look different from what it does. */
+// An emoji is one of the standard sequences: whatever invisible comes after it is not a part of it.
+const unseen = new RegExp('(\\p{RGI_Emoji})|[\\p{Default_Ignorable_Code_Point}\\u202a-\\u202e\\u2060-\\u2069]', 'gv');
+/** S6-15, S8-06: characters that reorder or hide text would let code look different from what it does. */
 export function visible(line: string) {
-  return line.replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, char => '⟨U+' + char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0') + '⟩');
+  return line.replace(unseen, (char, emoji?: string) => emoji ?? '⟨U+' + char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0') + '⟩');
 }
