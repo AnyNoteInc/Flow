@@ -13,6 +13,8 @@ const node = z.strictObject({
   parameters: z.strictObject({ operation: graphStep.default('agent') }),
   name: graphFields.name, position: z.tuple([z.int(), z.int()]),
   disabled: z.literal(false).optional(),
+  // n8n gives one to a node that can wait (S8-06). It stays in the copy: the graph is rebuilt from the other fields.
+  webhookId: z.uuid().optional(),
 });
 const edit = z.object({
   id: localId.optional(), name: graphFields.name, nodes: z.array(node).min(1).max(24),
