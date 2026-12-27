@@ -293,6 +293,12 @@ test('the card of the chat sets an observation up where the person asked for it'
     await card.getByRole('button', { name: 'Следить' }).click();
     await log.getByText('Слежу раз в 15 мин.: появится текст «Готово».').waitFor();
     await card.waitFor({ state: 'detached' });
+    // An address behind the person's sign-in: the card says what every check does.
+    await page.getByRole('textbox', { name: 'Сообщение' }).fill('Следи за ' + site.origin + '/private с моим входом');
+    await page.keyboard.press('Enter');
+    await card.getByText('При каждой проверке «Поток» откроет этот адрес с вашим входом.').waitFor();
+    await shot('20-chat-card-signed');
+    await card.getByRole('button', { name: 'Отклонить' }).click();
     await page.getByRole('link', { name: 'Наблюдения', exact: true }).click();
     await page.getByText('Предложил агент в чате, разрешили вы.').waitFor();
     await page.getByRole('link', { name: 'Настройки', exact: true }).click();

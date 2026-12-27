@@ -60,7 +60,7 @@ export function createObserver(options: ObserverOptions) {
   let trial: { owner: string; subject: ObservationSubject; reading: Reading; restless: boolean; at: number } | undefined;
 
   function emit(items: FoundHit[]) {
-    for (const { owner, hit } of items) notify(owner, hit);
+    for (const { owner, hit } of items) safely(() => { notify(owner, hit); });
   }
   function schedule() {
     clearTimeout(timer);
@@ -97,7 +97,7 @@ export function createObserver(options: ObserverOptions) {
     const time = now();
     for (const item of safely(() => store.due(owner, time)) ?? []) {
       const lane = laneOf(item.item.subject), until = held.get(item.item.id) ?? 0;
-      if (time < until && until - time <= day) continue;
+      if (time < until && until - time <= item.item.everyMinutes * minute) continue;
       held.delete(item.item.id);
       if (active.has(item.item.id) || [...active.values()].filter(entry => entry.lane === lane).length >= lanes[lane]) continue;
       start(item);

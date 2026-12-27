@@ -363,10 +363,10 @@ describe('one broken observation', () => {
     await observer.close();
     const failed = vi.fn(), no = () => { throw new Error('No space'); };
     boot({ ...db.observations, record: no, postpone: no }, failed);
-    make();
+    make({ everyMinutes: 7 * 24 * 60 });
     await new Promise(resolve => setTimeout(resolve, 100));
     expect(read).toHaveBeenCalledTimes(1);
-    await pass(15);
+    await pass(7 * 24 * 60);
     expect(read).toHaveBeenCalledTimes(2);
   });
   it('never stops the start, the terms of others or the clock', async () => {

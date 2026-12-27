@@ -203,7 +203,7 @@ test('an observation reads a page, a file, a branch, a program and a private sit
 });
 
 test('the chat proposes an observation and goes on after the decision, and a process waits for a page', { timeout: 300_000 }, async () => {
-  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-watchchat-'));
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-watchchat-')), base = await mkdtemp(join(await realpath(tmpdir()), 'flow-watchcode-'));
   const site = await sites(), build = await companyPackage();
   let desktop;
   try {
@@ -271,10 +271,41 @@ test('the chat proposes an observation and goes on after the decision, and a pro
     assert.equal(done.status, 'completed', JSON.stringify(done.steps.at(-1)));
     assert.deepEqual(done.steps.map(step => step.kind), ['dispatch', 'wait', 'agent']);
     assert.match(done.steps[1].summary, /Условие выполнено/);
+
+    // A process the person starts on news of a repository whose code stays here gets the news and nothing of the repository.
+    const pay = join(base, 'code', 'pay-api');
+    await mkdir(pay, { recursive: true });
+    git(pay, 'init', '-q', '-b', 'main');
+    git(pay, 'commit', '-q', '--allow-empty', '-m', 'Начало');
+    await desktop.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, join(base, 'code'));
+    const { folders: [folder] } = await page.evaluate(generation => window.flow.repos.addFolder({ generation }), generation);
+    const branch = { kind: 'repository', folder: folder.id, node: folder.nodes.find(node => node.kind === 'repository').id, name: 'pay-api', branch: 'main' };
+    const watched = await page.evaluate(async ([generation, subject]) => {
+      const { published } = await window.flow.workflows.get('release-note'), { revision, digest } = published;
+      const saved = await window.flow.watches.observe({ generation, input: { version: 2, subject, title: 'Ветка main', rule: { kind: 'changed' }, everyMinutes: 60, repeat: true,
+        action: { kind: 'run', id: 'release-note', version: { revision, digest } } } });
+      if (!saved.ok) throw new Error(saved.reason);
+      await window.flow.watches.check({ generation, id: saved.item.id });
+      return saved.item.id;
+    }, [generation, branch]);
+    await page.evaluate(id => { location.hash = '#/watches?id=' + id; }, watched);
+    await page.getByRole('article', { name: 'Ветка main' }).getByRole('button', { name: 'Изменить', exact: true }).click();
+    await page.getByText('Код этого репозитория не покидает компьютер, поэтому процесс узнает только, что изменение было.').waitFor();
+    if (process.env.FLOW_E2E_SHOTS) await page.screenshot({ path: join(process.env.FLOW_E2E_SHOTS, '21-closed-repository.png') });
+    git(pay, 'commit', '-q', '--allow-empty', '-m', 'Исправить возврат');
+    await page.evaluate(input => window.flow.watches.check(input), { generation, id: watched });
+    await page.getByRole('link', { name: /^Входящие/ }).click();
+    const news = page.getByRole('article', { name: 'Наблюдение · Ветка main' });
+    await news.getByText('Если код репозитория не покидает компьютер, процесс узнает только, что изменение было.').waitFor();
+    await news.getByRole('button', { name: 'Разрешить запуск' }).click();
+    const launched = await until(page, async () => (await window.flow.runs.list()).find(run => run.event.source === 'watch'));
+    assert.equal(launched.event.title, 'Событие наблюдения');
+    assert.doesNotMatch(JSON.stringify(launched), /pay-api|main|возврат/);
+    assert.equal(launched.event.facts, undefined);
   } finally {
     await desktop?.close();
     await site.close();
-    await rm(home, { recursive: true, force: true, maxRetries: 3 });
+    await Promise.all([home, base].map(folder => rm(folder, { recursive: true, force: true, maxRetries: 3 })));
   }
 });
 

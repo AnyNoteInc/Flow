@@ -54,8 +54,8 @@ export function companyChat({ home, args, send, record }) {
       '## Готово\n\n| Письмо | Итог |\n| --- | --- |\n| Счёт за ноябрь | удалено |\n| Скидки недели | удалено |\n\n```mermaid\ngraph LR\n  A[Входящие] --> B[Корзина]\n```' :
       'Доступ к Почте отозван, письма на месте.'],
     // S8-10: an observation the person asked for in words. The answer to the card continues the conversation.
-    [/^Следи за (\S+)/, async ({ tool }, [, link]) => {
-      const found = await tool('watch_create', { title: 'Сборка магазина', link, rule: { kind: 'contains', text: 'Готово' } });
+    [/^Следи за (\S+)( с моим входом)?/, async ({ tool }, [, link, login]) => {
+      const found = await tool('watch_create', { title: 'Сборка магазина', link, ...(login && { login: true }), rule: { kind: 'contains', text: 'Готово' } });
       return found.status === 'waiting' ? 'Наблюдение ждёт вашего решения.' : 'Не вышло: ' + found.refused;
     }],
     [/^Человек разрешил карточку \S+ Наблюдение (\S+) поставлено/, async ({ tool }, [, id]) => {
