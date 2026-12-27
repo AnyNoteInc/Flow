@@ -125,7 +125,7 @@ test('an ordinary chat reads through a server at once and changes something ther
         .filter(row => row.tool === 'add_comment').every(row => row.selected === 'deny'));
       await page.getByRole('link', { name: 'Чат', exact: true }).click();
       await say('Найди PAY-241 без права');
-      await log.getByText(/^Ответ не получен/).waitFor();
+      await log.getByText('Нашёл PAY-241. Комментировать нельзя.').waitFor();
       assert.equal(await card.count(), 0);
       assert.equal((await readFile(notes, 'utf8')).trim().split('\n').length, 1);
     } finally {

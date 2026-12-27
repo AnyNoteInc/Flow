@@ -63,7 +63,9 @@ export function companyChat({ home, args, send, record }) {
     [/^Найди PAY-241/, async ({ tool, names }) => {
       const name = part => names().then(all => all.find(item => item.startsWith('ext_') && item.endsWith('__' + part)));
       const { untrustedText } = await tool(await name('search'), { query: 'PAY-241' });
-      const { status } = await tool(await name('add_comment'), { target: 'PAY-241', text: 'Проверить повторное нажатие' });
+      const comment = await name('add_comment');
+      if (!comment) return 'Нашёл PAY-241. Комментировать нельзя.';
+      const { status } = await tool(comment, { target: 'PAY-241', text: 'Проверить повторное нажатие' });
       return (untrustedText.includes('PAY-241') ? 'Нашёл PAY-241. ' : 'Не нашёл. ') + (status === 'waiting' ? 'Комментарий ждёт вашего решения.' : 'Комментарий не создан.');
     }],
     [/^Человек разрешил карточку .*вызов выполнен/, async () => 'Комментарий к PAY-241 добавлен.'],
