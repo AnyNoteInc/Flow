@@ -89,6 +89,7 @@ it('lets the code of the agent read the runtime and the folder of the chat, and 
   const cwd = join(root, 'chat');
   mkdirSync(cwd);
   const nested = Object.entries(chatFiles(chatgpt, cwd).rules).filter(([, access]) => access === 'deny').map(([path]) => path);
-  expect(nested).toHaveLength(2);
+  // Elsewhere the temporary folder is none of the three that macOS shares.
+  expect(nested).toHaveLength(process.platform === 'darwin' ? 2 : 3);
   expect(nested.some(path => cwd.startsWith(path + '/'))).toBe(false);
 });

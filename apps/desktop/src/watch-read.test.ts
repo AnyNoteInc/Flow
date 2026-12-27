@@ -52,7 +52,7 @@ describe('a file and a folder', () => {
     symlinkSync(join(folder, 'a.md'), file);
     expect(await reason(read(file, 'file', '~/report.txt', signal))).toBe('access');
   });
-  it('name a program by what macOS says of it, and nothing that is not one', async () => {
+  it.runIf(process.platform === 'darwin')('name a program by what macOS says of it, and nothing that is not one', async () => {
     const app = join(base, 'Пример.app'), info = '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.example.sample</string></dict></plist>';
     mkdirSync(join(app, 'Contents'), { recursive: true });
     expect(await programAt(app)).toBeUndefined();

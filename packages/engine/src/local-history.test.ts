@@ -83,7 +83,8 @@ it('reads the graph page by page: parents, labels and a stranger\'s words made p
   expect(moved.refs).not.toBe(page.refs);
   expect(moved.commits.at(-1)!.labels[0]).toEqual({ kind: 'head', name: 'HEAD' });
   // Too long to sort in time: git's own order, for the pages after it too, and not joined to the pages before.
-  const plain = await readLog(repository, 0, undefined, 1);
+  const slow = { ...repository, git: ((args, ...rest) => args.includes('--date-order') ? Promise.reject(new Error('git timed out')) : repository.git(args, ...rest)) as typeof repository.git };
+  const plain = await readLog(slow, 0);
   expect(plain.commits.map(item => item.id).sort()).toEqual(moved.commits.map(item => item.id).sort());
   expect((await readLog(repository, 0)).refs).toBe(plain.refs);
   expect(plain.refs).not.toBe(moved.refs);

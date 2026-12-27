@@ -76,11 +76,12 @@ it('says why a view has no answer', async () => {
   // Several folders of the tree at once are answered each; of one view only the last that waits.
   const tree = await Promise.all(Array.from({ length: 6 }, (_, index) => ask('repos.files', { commit: null, dir: index ? 'no' + index : '' })));
   expect(tree.map(answer => answer.ok ? 'ok' : answer.reason)).toEqual(['ok', ...Array(5).fill('gone')]);
-  // Its settings changed since it was opened a moment ago: it is checked again, and git may not read outside the folder.
+  // Its settings changed since it was opened a moment ago: it is checked again, and git may not read outside the folder:
+  // the sandbox of macOS stops git itself, elsewhere the check of its settings does.
   mkdirSync(join(base, 'outside'));
   writeFileSync(join(base, 'outside', 'more'), '[user]\nname = x\n');
   git(api, 'config', 'include.path', join(base, 'outside', 'more'));
-  expect(await ask('repos.log', { skip: 0 })).toEqual({ ok: false, reason: 'git' });
+  expect(await ask('repos.log', { skip: 0 })).toEqual({ ok: false, reason: process.platform === 'darwin' ? 'git' : 'foreign' });
   renameSync(api, api + '-away');
   expect(await ask('repos.log', { skip: 0 })).toEqual({ ok: false, reason: 'missing' });
   await folders['repos.removeFolder']({ generation: 4, folder: ref.folder });
