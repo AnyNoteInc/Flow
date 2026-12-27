@@ -21,7 +21,7 @@ redactor.protect('contact-control');
 const decided = vi.fn();
 const open = () => openStorage(home, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
 function start() {
-  memories = processMemories(home, db, { owner: () => owner, sessionId: () => session, decided }, redactor, { query: vi.fn() }, vi.fn(), undefined,
+  memories = processMemories(home, db, { owner: () => owner, sessionId: () => session, decided }, redactor, { query: vi.fn() }, vi.fn(),
     () => [{ id: 'digest', name: 'Сводка ошибок' }]);
   const tools = memoryTools(home, db, memories);
   authority = toolAuthority({ current: () => true, operations: () => tools, policy: (_, name) => defaultPolicy(name),

@@ -2,11 +2,11 @@ import { questionSlot, trainingFiles } from '@flow/config';
 import type { Storage } from '@flow/db';
 import { clearProjectSlot, openProjectSlot, verifiedProject } from '@flow/engine';
 import type { RepositoryRecord, RepositoryRef } from '@flow/shared';
-import { repoAvailability } from './repositories';
+import { repoAvailability, repositoryTargets } from './repositories';
 
 type Slot = Awaited<ReturnType<typeof openProjectSlot>>;
 export function checkedRoot(home: string, db: Storage, item: RepositoryRecord) {
-  if (db.runs.mode !== 'replay' || repoAvailability(item) !== 'available') return;
+  if (db.runs.mode !== 'replay' || repoAvailability(item, repositoryTargets(db)) !== 'available') return;
   const workspace = db.getSettings('data').workspace ?? 'workspace';
   try {
     return verifiedProject({ home, store: db.repos, item, workspace, files: trainingFiles(item.id),
@@ -33,7 +33,7 @@ export function projectWorkspaces(home: string, db: Storage) {
       if (closing || db.runs.mode !== 'replay' || !current() || db.access.epoch() !== epoch ||
           (db.getSettings('data').workspace ?? 'workspace') !== workspace) return false;
       const now = db.repos.get(id);
-      return !!now && now.revision === revision && repoAvailability(now) === 'available';
+      return !!now && now.revision === revision && repoAvailability(now, repositoryTargets(db)) === 'available';
     }
     async function execute() {
       if (!item || !check()) throw new Error('Недоступная версия проекта.');
@@ -57,7 +57,7 @@ export function projectWorkspaces(home: string, db: Storage) {
   function allowed(target: RepositoryRef, commit?: string) {
     if (closing || db.runs.mode !== 'replay' || target.workspace !== (db.getSettings('data').workspace ?? 'workspace')) return false;
     const entry = db.repos.get(target.id);
-    if (!entry || entry.revision !== target.revision || repoAvailability(entry) !== 'available') return false;
+    if (!entry || entry.revision !== target.revision || repoAvailability(entry, repositoryTargets(db)) !== 'available') return false;
     const binding = db.repos.binding(target.id, target.workspace, entry.source);
     if (!binding || binding.pending) return !commit;
     const root = checkedRoot(home, db, entry);

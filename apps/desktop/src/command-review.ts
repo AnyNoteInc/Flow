@@ -33,7 +33,7 @@ export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (i
     }
     let record;
     try { record = catalog.get(workflowId); } catch { return false; }
-    return action.kind === 'draft' && (command.tool !== 'workflow_triggers' ||
+    return action.kind === 'draft' && !catalog.removed(action.graph) && (command.tool !== 'workflow_triggers' ||
       action.bindings === db.publications.bindings(workflowId)) && action.graph.id === workflowId && sameRevision(action.expected, record.draft) &&
       sameRevision(command.current, record.applied) && command.current?.status === record.applied?.status &&
       !record.conflict && !record.damagedDraft && record.applied?.status !== 'archived' &&

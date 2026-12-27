@@ -200,7 +200,7 @@ function start(tools: boolean) {
     redact: text => text, withScreen: createScreenLock(), changed: vi.fn(), log: vi.fn(), decided: (...args) => agent.decided(...args) });
   agent = startAgent({ home, config, redactor: createRedactor(), logs, publish, programs, readMemory: () => ({ memoryEnabled: true }), vault: { put: vi.fn(), resolve: vi.fn(), remove: vi.fn(), drain: vi.fn() },
     ...(tools && { tools: authority, endpoint: gateway.endpoint }),
-    conversations: { history: db.chats, repo: () => false, kinds: ['personal', 'process', 'branch'], facts: () => '{"connections":[{"name":"sentry"}]}',
+    conversations: { history: db.chats, repo: () => false, kinds: ['personal', 'process', 'branch'],
       disconnect: vi.fn(), targets: () => [], dispatch: vi.fn() } });
 }
 afterEach(async () => {
@@ -234,7 +234,6 @@ it('builds a process in a live chat, and takes the links from the core, not from
   expect(thread).toMatchObject({ sandbox: 'read-only', approvalPolicy: 'never', config: { 'features.memories': true, 'features.shell_tool': false, 'features.plugins': false } });
   // Flow's own processes are not somebody else's text: the chat stays remembered.
   expect(chat()).toMatchObject({ memoryEnabled: true, memoryAvailable: true });
-  expect(thread.developerInstructions).toContain('{"connections":[{"name":"sentry"}]}');
   expect(JSON.stringify(server!.sent)).not.toContain(server!.lease!.grantToken);
 });
 

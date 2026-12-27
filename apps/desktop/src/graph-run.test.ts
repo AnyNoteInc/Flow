@@ -5,14 +5,14 @@ import { graphRuns } from './graph-run';
 // S7-09: after a restart n8n goes on behind the browser step. When that step is the last one, nothing else asks the core
 // to run a step, and the run must still end as completed.
 const version = { revision: 1, digest: 'c'.repeat(64) };
-const graph = { id: 'journal', name: 'Журнал', nodes: [
+const graph = { id: 'journal', name: 'Журнал', trigger: { kind: 'manual' }, nodes: [
   { id: 'analyst', name: 'Аналитик', type: 'agent', parameters: {} },
   { id: 'site', name: 'Сайт', type: 'browser', parameters: {} },
 ] };
 const run = { id: 'run', workflowId: 'journal', version } as never;
 const step = (kind: string, nodeId: string | null, status = 'completed') => ({ kind, nodeId, status, summary: kind === 'agent' ? 'Отчёт' : null });
-const runs = () => graphRuns({ version: () => ({ graph, ...version }) } as never, (() => {}) as never, () => undefined, () => {}, () => undefined,
-  () => true, undefined, undefined, { recent: () => [], connection: () => undefined, comment: () => undefined, area: {} as never, note: () => '' });
+const runs = () => graphRuns({ removed: () => false, version: () => ({ graph, ...version }) } as never, (() => {}) as never, () => undefined, () => {}, () => undefined,
+  () => true, undefined, { note: () => '' });
 
 it('completes a process that ends with the browser step after a restart', () => {
   expect(runs().validateCompletion(run, [step('dispatch', null), step('agent', 'analyst'), step('browser', 'site')] as never)).toBe(true);
@@ -35,8 +35,8 @@ it('gives the whole report of the browser step to the agent after it, and tells 
   const nodes = [graph.nodes[0]!, site, graph.nodes[1]!, graph.nodes.at(-1)!];
   const agent = answering('Вывод.');
   const full = vi.fn((_: string, id: string) => id === 'b' ? 'Полный отчёт с сайта. '.repeat(40) : undefined);
-  const plans = graphRuns({ version: () => ({ graph: { ...graph, nodes }, revision: 1, digest: 'c'.repeat(64) }) } as never, agent, () => undefined, () => {},
-    () => undefined, () => true, undefined, undefined, { recent: () => [], connection: () => undefined, comment: () => undefined, area: {} as never, note: () => '' }, undefined, full);
+  const plans = graphRuns({ removed: () => false, version: () => ({ graph: { ...graph, nodes }, revision: 1, digest: 'c'.repeat(64) }) } as never, agent, () => undefined, () => {},
+    () => undefined, () => true, undefined, { note: () => '' }, undefined, full);
   const first = [done('dispatch', 'd', null)];
   await plans.execute(context(nodes, 0, first));
   expect(agent.mock.calls[0]![2]).not.toHaveProperty('external');
@@ -50,8 +50,8 @@ it('runs the agents of a process with letters without the job of the run (S8-11)
   const graph = copyGraph(dailyMailGraph(), 'mail-copy', 'Письма');
   const agent = answering('Две задачи.');
   const letters = { owner: 'a'.repeat(64), read: vi.fn().mockResolvedValue({ summary: 'Прочитанных писем — 1.', text: 'Вера · Сверка' }), check: vi.fn() };
-  const start = (mail?: object) => graphRuns({ version: () => ({ graph, revision: 1, digest: 'c'.repeat(64) }) } as never, agent, () => undefined, () => {},
-    () => undefined, () => true, undefined, undefined, { recent: () => [], connection: () => undefined, comment: () => undefined, area: {} as never, note: () => '', ...mail });
+  const start = (mail?: object) => graphRuns({ removed: () => false, version: () => ({ graph, revision: 1, digest: 'c'.repeat(64) }) } as never, agent, () => undefined, () => {},
+    () => undefined, () => true, undefined, { note: () => '', ...mail });
   const first = [done('dispatch', 'd', null)];
   await expect(start().execute(context(graph.nodes, 0, first))).rejects.toThrow('Mail unavailable');
   const plans = start({ mail: { letters: () => letters } });

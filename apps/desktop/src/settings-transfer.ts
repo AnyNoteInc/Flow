@@ -1,4 +1,3 @@
-import { communicationDirectory } from '@flow/integrations';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -9,7 +8,7 @@ import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import { importPreview, transferName, transferRefusal, type TransferRefusal, type ImportGroup, type ImportChoice, type ImportPreview, type ImportReport, internalTool, policyKey, portableSettings, projectForTransfer, sourceKind, toolRole, type PortableSettings } from '@flow/shared';
 import { localProject } from './access';
-import { validTarget } from './repositories';
+import { repositoryTargets, validTarget } from './repositories';
 import type { ExternalTools } from './tool-access';
 import type { Handlers } from './gateway';
 
@@ -42,7 +41,7 @@ export function portableSnapshot(db: Storage, owner: string, external?: Options[
   // Outside the training profile a repository belongs to the connection of its computer, so the file has none (S8-13).
   const training = db.runs.mode === 'replay';
   const projects = !training ? [] : db.repos.list().map(item => {
-    if (!validTarget(item) || item.id === localProject.id) throw new Error('Unsupported training repository');
+    if (!validTarget(item, repositoryTargets(db)) || item.id === localProject.id) throw new Error('Unsupported training repository');
     return [item.id, projectForTransfer(item)] as const;
   });
   const tools = toolRole.options.flatMap(role => internalTool.options.flatMap(name => {
@@ -61,7 +60,6 @@ export function portableSnapshot(db: Storage, owner: string, external?: Options[
     data: { logLevel, logRetentionDays, runRetentionDays }, updates: db.getSettings('updates'),
     memory: db.getSettings('memory'), processes: { ...preferences.settings(), automatic: preferences.settings().automatic.sort() },
     repos: { ...(training && { [localProject.id]: paymentProject(db.access.repo(localProject.id)) }), ...Object.fromEntries(projects) },
-    communications: communicationDirectory.filter(p => db.comms(owner).registered(p)).map(({channel,purpose}) => ({channel,purpose})),
     connections, permissions: {
       browser: db.access.application() ? 'ask' : 'deny', tools,
       external: (external?.policies(owner) ?? []).sort((a, b) => order(policyKey(a), policyKey(b))),

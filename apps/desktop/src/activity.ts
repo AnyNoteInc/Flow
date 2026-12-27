@@ -29,7 +29,7 @@ export function screenClock(record: Storage['activity']['record'], now = Date.no
   };
 }
 
-export function activityService(db: Storage, logs: SessionLogger, changed: () => void, access:()=>string[]=()=>[]) {
+export function activityService(db: Storage, logs: SessionLogger, changed: () => void) {
   const store = db.activity;
   const writing = new Set<string>();
   const screen = screenClock(store.record);
@@ -61,12 +61,12 @@ export function activityService(db: Storage, logs: SessionLogger, changed: () =>
   const handlers: Handlers = {
     'activity.query': input => {
       if (timer) sync();
-      return store.query(input,access());
+      return store.query(input);
     },
     'activity.day': async input => {
       if (timer) sync();
       const sessions = new Set((await logs.list()).map(item => item.id));
-      return store.day(input, sessions,access());
+      return store.day(input, sessions);
     },
   };
   return {
@@ -83,14 +83,14 @@ export function activityService(db: Storage, logs: SessionLogger, changed: () =>
             if (fact.success && fact.data.runId && commChannel.safeParse(fact.data.channel).success)
               hiddenRuns.add(fact.data.runId);
             const item=retainedActivity(line,db.runs.mode);
-            if (item?.fact.runId && inputSource.safeParse(item.fact.channel).success && !item.fact.audience)
+            if (item?.fact.runId && inputSource.safeParse(item.fact.channel).success)
               knownRuns.add(item.fact.runId);
             if (item) history.push(item);
           });
         }
         // Older releases recorded conversation waits as ordinary Inbox
         // events. Reconstruct provenance before accepting those log rows.
-        sync(history.filter(({fact})=>!fact.runId || !!fact.audience ||
+        sync(history.filter(({fact})=>!fact.runId ||
           (knownRuns.has(fact.runId) && !hiddenRuns.has(fact.runId))),true);
         store.markRecovered();
       } catch {

@@ -1,12 +1,11 @@
 import { useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
 import {
-  dailyMailId, isExchangeMail, readsMailbox, sameRevision, type PublicationCard, type PublishInput, type WorkflowActor, type WorkflowRecord, type WorkflowTestReport,
+  dailyMailId, isExchangeMail, readsMailbox, sameRevision, usesRemovedSteps, type PublicationCard, type PublishInput, type WorkflowActor, type WorkflowRecord, type WorkflowTestReport,
 } from '@flow/shared'
 import { Check, Inbox as InboxIcon } from './icons'
 import { workflowLink } from './routes'
 import { TestReport } from './workflow-test'
-import { channelNames } from './comm-data'
 import { triggerText } from './trigger-text'
 import { blockTexts } from './workflow-status'
 
@@ -81,8 +80,7 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
       {content.changes.length ? <ul>{content.changes.map((line, i) => <li key={i}>{line}</li>)}</ul> : <p>Повторная активация</p>}
       <dl>{[
         ['Автор', actor(content.author)], ['Инициатор', actor(content.requester)],
-        ['Подключения', content.connections.join(', ')], ['Каналы', content.channels.map(value => content.trigger.kind === 'message' && value === content.trigger.source ?
-          channelNames[content.trigger.source] : '#' + value).join(', ')],
+        ['Подключения', content.connections.join(', ')], ['Каналы', content.channels.map(value => '#' + value).join(', ')],
         ['Внешние адреса', content.addresses.join(', ')], ['Репозитории', content.repositories.join(', ')],
         ['Узлы Code', content.codeNodes.join(', ')],
       ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Нет'}</dd></div>)}</dl>
@@ -92,7 +90,7 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
         <summary>{roles[node.parameters.role]} · {node.parameters.model}</summary><p>{node.parameters.prompt}</p>
       </details>)}
     </div>
-    {content.report && <TestReport value={content.report} fromMessage={content.trigger.kind === 'message'} />}
+    {content.report && <TestReport value={content.report} />}
     <p className="decision-hint">{readsMailbox(content)
       ? content.action === 'publish' ? <>Проверка использовала вымышленное письмо. После публикации Codex получит{' '}
         {content.mailbox === 'okno' || content.connections.includes('okno') ? 'темы и фрагменты прочитанных писем из Exchange через okno.' :
@@ -111,7 +109,7 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
 }
 
 
-export function Deployment({ record, disabled }: { record: WorkflowRecord; disabled: boolean }) {
+export function Deployment({ record, disabled, live }: { record: WorkflowRecord; disabled: boolean; live: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const { applied, published, deployment } = record
@@ -138,7 +136,7 @@ export function Deployment({ record, disabled }: { record: WorkflowRecord; disab
       deployment === 'failed' ? <>
         <p role="alert">Не удалось применить решение в n8n. Повторите после завершения активных прогонов.</p>
         <Button onClick={() => void act('retry')} disabled={busy || disabled}>Повторить применение</Button>
-      </> : deployment === 'blocked' ? <>
+      </> : deployment === 'blocked' && published && usesRemovedSteps(published.graph, live) ? <Chip>Не запускается</Chip> : deployment === 'blocked' ? <>
         <p role="alert">{blockTexts[record.blocked ?? 'decision']}</p>
         {record.blocked === 'rights' && published && <Button variant="primary" disabled={busy || disabled}
           onClick={() => void act('renew')}>Подтвердить ещё раз</Button>}
@@ -148,11 +146,8 @@ export function Deployment({ record, disabled }: { record: WorkflowRecord; disab
             published && applied?.status === 'active' && (deployment === 'ready' ? <>
               <Chip>Активна версия {published.revision}</Chip>
               {record.id === dailyMailId && <span>{isExchangeMail(published.graph) ? 'Exchange через okno' : 'Apple Mail'}</span>}
-              {published.graph.trigger.kind === 'message' ? <>
-                <span>Запуск по новому сообщению · {channelNames[published.graph.trigger.source]}</span>
-                <a className="run-link" href="#/inbox/messages">Открыть сообщения</a>
-              </> : <Button variant="primary" disabled={busy || disabled} onClick={() => void act('start')}>
-                Запустить версию {published.revision}</Button>}
+              <Button variant="primary" disabled={busy || disabled} onClick={() => void act('start')}>
+                Запустить версию {published.revision}</Button>
             </> : <Chip>Ожидаем подключения n8n</Chip>)}
     {error && <p role="alert">Не удалось выполнить действие. Проверьте актуальную версию.</p>}
   </div>

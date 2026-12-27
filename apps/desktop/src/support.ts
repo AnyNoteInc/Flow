@@ -49,7 +49,7 @@ export async function supportArchive(home: string, logs: SessionLogger, selected
     let bytes = 0;
     let filtered=false;
     await logs.visit(line => {
-      if (!visibleLog(db,()=>[],line)) { filtered=true; return; }
+      if (!visibleLog(db,line)) { filtered=true; return; }
       if (line.session !== id || !/^[a-z][a-z0-9-]{0,63}$/.test(line.source)) throw new Error('Unexpected session data');
       const data = Buffer.from(JSON.stringify(line) + '\n');
       bytes += data.length;

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createRunQueue, type RunQueue } from '@flow/engine';
 import { createRedactor } from '@flow/logging';
 import { toolAuthority } from '@flow/mcp';
-import { summaryGraph, toolAlias, type GraphAgentTask, type StepKind, type ToolCard } from '@flow/shared';
+import { connectSteps, summaryGraph, toolAlias, type GraphAgentTask, type StepKind, type ToolCard } from '@flow/shared';
 import { callSteps } from './call-step';
 import { graphRuns } from './graph-run';
 import { programFile, serverFixture, type ServerFixture } from './mcp-fixture';
@@ -36,7 +36,8 @@ beforeEach(async () => {
   const waits = callSteps({ db, queue: () => queue, calls: { waiting: external.waiting, drop: external.endRun }, redactor: createRedactor(), log: vi.fn() });
   const catalog = workflowCatalog(app.home, db.graphs, createRedactor());
   const source = summaryGraph('daily', 'billing-api', 'billing');
-  const graph = { ...source, nodes: source.nodes.map(node => node.type === 'agent' ? { ...node, parameters: { ...node.parameters, servers: ['docs'] } } : node) };
+  const steps = source.nodes.filter(node => node.type !== 'collect').map(node => node.type === 'agent' ? { ...node, parameters: { ...node.parameters, servers: ['docs'] } } : node);
+  const graph = { ...source, nodes: steps, connections: connectSteps(steps) };
   const { revision, digest } = catalog.save({ graph, expected: null });
   db.graphs.apply('daily', { revision, digest }, 'active');
   const runs = graphRuns(catalog, async (task, _signal, job) => {
@@ -51,8 +52,8 @@ beforeEach(async () => {
         return answer.type === 'output' ? answer.data : answer.type;
       }, task) };
     } finally { release(); }
-  }, () => undefined, vi.fn(), () => undefined, () => true, undefined, undefined,
-  { recent: () => [], connection: () => ({ kind: 'sentry' }) as never, comment: () => undefined, note: () => '', area: {} as never }, undefined, undefined, waits);
+  }, () => undefined, vi.fn(), () => undefined, () => true, undefined,
+  { note: () => '' }, undefined, undefined, waits);
   queue = createRunQueue({ store: db.runs, slots: 1, interval: 20, ...runs });
   queue.connect({ port: 4200, request: vi.fn(async (_method: string, path: string) => path.endsWith('/stop') ? {} : { id: execution, workflowId: 'daily-copy', status: engine }) as never,
     webhook: vi.fn(async () => ({ executionId: execution })) as never, resume: resumed as never },
@@ -69,7 +70,6 @@ async function started() {
   const perform = (kind: StepKind, nodeId: string, resumeUrl?: string) => queue.perform({ runId: run.id, executionId: execution, kind: kind as never, nodeId, resumeUrl });
   const node = (type: string) => app.db.graphs.get('daily', version.revision).graph.nodes.find(item => item.type === type)!.id;
   await vi.waitFor(() => expect(app.db.runs.detail(run.id).steps[0]).toMatchObject({ status: 'completed' }));
-  await perform('collect', node('collect'));
   return { id: run.id, perform, node, status: () => app.db.runs.get(run.id).status };
 }
 const call = (target: string) => ({ target, text: 'Проверить' });

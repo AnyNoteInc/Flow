@@ -13,7 +13,7 @@ const draftList = () => window.flow.inbox.drafts();
 const getRun = (page, id) => page.evaluate(key => window.flow.runs.get(key), id);
 const link = 'https://gitlab.invalid/demo/billing/-/merge_requests/241';
 
-test('Sentry → reviewed change → one simulated GitLab MR and an unsent Mattermost draft, also after restart', options, async () => {
+test('Sentry → reviewed change → one simulated GitLab MR and an unsent draft of the answer, also after restart', options, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-delivery-'));
   let desktop;
   try {
@@ -33,7 +33,7 @@ test('Sentry → reviewed change → one simulated GitLab MR and an unsent Matte
     await card.getByText('flow/payment-' + runId + ' → main').waitFor();
     await card.getByRole('button', { name: 'Править' }).click();
     const patch = 'Проверено. Повторное списание исключено.';
-    await card.getByRole('textbox', { name: 'Черновик ответа в Mattermost' }).fill(patch);
+    await card.getByRole('textbox', { name: 'Черновик ответа' }).fill(patch);
     await card.getByRole('button', { name: 'Сохранить черновик' }).click();
     await card.getByText(patch, { exact: true }).waitFor();
     const [{ id, version, digest }] = await page.evaluate(pending);
@@ -60,7 +60,7 @@ test('Sentry → reviewed change → one simulated GitLab MR and an unsent Matte
 
     desktop = await launch(home, playback);
     const reopened = await desktop.firstWindow();
-    await reopened.getByRole('navigation', { name: 'Входящие' }).getByRole('link', { name: 'Сообщения' }).click();
+    await reopened.getByRole('navigation', { name: 'Входящие' }).getByRole('link', { name: 'Черновики' }).click();
     assert.equal(await reopened.getByLabel('Текст черновика').textContent(), draft);
     await reopened.getByText('Сообщение не отправлено').waitFor();
     await reopened.locator('.drafts').getByRole('link', { name: 'Открыть прогон' }).click();

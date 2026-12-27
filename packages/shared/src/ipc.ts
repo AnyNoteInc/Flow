@@ -1,4 +1,3 @@
-import { commRequests,commRef } from './comms.ts';
 import { portableCollections, transferName, transferRefusal, importPreview, importChoice, importReport } from './transfer.ts';
 import { editServerRights, maxToolCards, toolCard, toolChoice, toolMatrix, toolOutcome } from './tool-access.ts';
 import { serverAction, serverActions, serverAuthentication, serverDirectory, serverInspection, serverKeyInput, serverOutcome, serverSave, serverText } from './trust.ts';
@@ -26,19 +25,15 @@ import { browserAccount, browserAction, browserAddress, browserCard, browserChoi
   browserSitePolicy, browserSiteRule, browserState, maxBrowserAccounts, maxBrowserCards, maxBrowserLogins, maxBrowserSites } from './browser.ts';
 import { computerCard, computerChoice, computerOutcome, computerRule, computerUseStatus, maxComputerCards, maxComputerRules } from './computer.ts';
 import { processMemoryAccount } from './codex-profiles.ts';
-import { serviceCheck } from './services.ts';
 import { extensionUsage } from './extensions.ts';
-import { companyConnectionList, companyConnectionSave, companyConnectionSaveResult, companyConnectionRemove, companyConnectionRemoveResult } from './company-connections.ts';
-import { telegramChatList, telegramLeft, telegramSession, telegramSubmit } from './company-comms.ts';
 import { z } from 'zod';
 import { scheduleView, scheduleDates, scheduleTrigger, scheduleControl, triggerInput } from './schedules.ts';
 import { routeResult, routeRule } from './routing.ts';
 import { commandCard, commandDecision } from './workflow-tools.ts';
 import { createProcess } from './process-templates.ts';
-import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, workflowTestStep, workflowBlock, graphRevision, graphStep, publishInput, removeDraft, removeResult, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey, referenceName } from './workflows.ts';
+import { digest, editorResult, assistantReply, assistantRequest, publicationCard, publicationDecision, workflowDocument, workflowTestTarget, workflowValidation, workflowTestInput, workflowTestReport, workflowTestResult, workflowTestStep, workflowBlock, graphRevision, graphStep, publishInput, removeDraft, removeResult, restoreDraft, revisionRef, templateTopology, workflowRecord, editableWorkflowId, saveDraftInput, versionedWorkflow, workflowKey } from './workflows.ts';
 import { executionMode, runStatus, runPriority, processEvent } from './execution.ts';
 import { deploymentMode, teamApprovalContent, teamEnrollInput, teamOverview, deploymentView } from './team-core.ts';
-import { issueComment, issueCommentDecision, issueCommentRequest } from './issue-comments.ts';
 import { delivery, deliveryTarget, preparedDraft } from './delivery.ts';
 import { updatesStatus } from './updates.ts';
 
@@ -210,7 +205,7 @@ export const runSummary = z.strictObject({
   id: runId, workflowId, version: graphRevision.optional(), retryOf: runId.optional(), priority: runPriority, status: runStatus, event: processEvent,
   createdAt: timestamp, startedAt: timestamp.nullable(), finishedAt: timestamp.nullable(),
 }).refine(run => ['sentry-fix', 'engine-check'].includes(run.workflowId) === (run.version === undefined));
-export const runDetail = runSummary.safeExtend({ conversationId:runId.optional(), controlRevision: z.int().nonnegative(), steps: z.array(runStep).max(100), delivery: delivery.optional() });
+export const runDetail = runSummary.safeExtend({ controlRevision: z.int().nonnegative(), steps: z.array(runStep).max(100), delivery: delivery.optional() });
 export type ProcessEvent = z.infer<typeof processEvent>;
 export type RunStatus = z.infer<typeof runStatus>;
 export type WorkflowId = z.infer<typeof workflowId>;
@@ -357,17 +352,6 @@ export const requests = {
   'settings.models': { args: none, result: codexModels },
   'settings.access': { args: none, result: accessSettings },
   'settings.editAccess': { args: z.tuple([accessEdit]), result: accessSettings },
-  // S6-17.1: company connections; secret values go in once and never come back.
-  'company.connections.list': { args: none, result: companyConnectionList },
-  'company.connections.save': { args: z.tuple([companyConnectionSave]), result: companyConnectionSaveResult },
-  'company.connections.remove': { args: z.tuple([companyConnectionRemove]), result: companyConnectionRemoveResult },
-  // S6-17.2: through the connectors process, to the connection's own address.
-  'company.connections.check': { args: z.tuple([referenceName]), result: serviceCheck },
-  // S6-17.5b: signing in to Telegram. The phone, the code and the password go to TDLib and never come back.
-  'company.telegram.session': { args: z.tuple([referenceName]), result: telegramSession },
-  'company.telegram.answer': { args: z.tuple([telegramSubmit]), result: telegramSession },
-  'company.telegram.chats': { args: z.tuple([referenceName]), result: telegramChatList },
-  'company.telegram.logOut': { args: z.tuple([referenceName]), result: telegramLeft },
   'settings.storage': { args: none, result: storageSummary },
   'settings.backup': { args: none, result: backupFile },
   'settings.backups': { args: z.tuple([memorySession]), result: backupList },
@@ -395,10 +379,6 @@ export const requests = {
   'inbox.decideMail': { args: z.tuple([memorySession.extend({ input: mailDecision })]), result: done },
   'mcp.permissions': { args: z.tuple([memorySession]), result: toolMatrix },
   'mcp.setPermission': { args: z.tuple([editServerRights]), result: toolMatrix },
-  /** S6-17.4b: comments for the company Jira that wait for the person, and the sent ones. */
-  'inbox.comments': { args: z.tuple([memorySession]), result: z.array(issueComment).max(100) },
-  'inbox.proposeComment': { args: z.tuple([issueCommentRequest]), result: issueComment },
-  'inbox.decideComment': { args: z.tuple([issueCommentDecision]), result: issueComment },
   'inbox.tools': { args: z.tuple([memorySession]), result: z.array(toolCard).max(maxToolCards * 2) },
   'inbox.decideTool': { args: z.tuple([toolChoice]), result: toolOutcome },
   'inbox.browser': { args: z.tuple([memorySession]), result: z.array(browserCard).max(maxBrowserCards) },
@@ -463,8 +443,6 @@ export const requests = {
   'runs.recent': { args: z.tuple([z.strictObject({ workflowId, limit: z.int().min(1).max(100) })]), result: z.array(runSummary).max(100) },
   /** The whole answer of a block: `summary` of the step is its first 500 characters. Null when there is none, or it is not for this account. */
   'runs.output': { args: z.tuple([z.strictObject({ runId, stepId: runId })]), result: z.string().max(65_536).nullable() },
-  /** The merge request of a run in the browser; the core takes the address from its own receipt (S6-17.4). */
-  'runs.openMergeRequest': { args: z.tuple([runId]), result: done },
   'runs.cancel': { args: z.tuple([runId]), result: done },
   'chat.targets': { args: none, result: z.array(chatRouteOption) },
   'chat.route': { args: z.tuple([chatIdentity.extend({ route: chatRoute })]), result: chatState },
@@ -543,7 +521,7 @@ export const requests = {
   'inbox.decideWatch': { args: z.tuple([watchSession.extend({ input: watchDecision })]), result: watchCard },
   'watches.list': { args: z.tuple([watchSession]), result: z.array(watchView) },
   'watches.hits': { args: z.tuple([watchSession]), result: z.array(watchHit) },
-  'watches.create': { args: z.tuple([watchSession.extend({ input: watchInput, runId: z.uuid().optional(),message:commRef.optional() })]), result: watchView },
+  'watches.create': { args: z.tuple([watchSession.extend({ input: watchInput, runId: z.uuid().optional() })]), result: watchView },
   'watches.update': { args: z.tuple([watchSession.extend({ id: z.uuid(), patch: watchPatch })]), result: watchView },
   'watches.cancel': { args: z.tuple([watchSession.extend(watchRef.shape)]), result: done },
   'repos.list': { args: z.tuple([memorySession]), result: repositoryRegistry },
@@ -616,12 +594,9 @@ export const requests = {
   'team.decide': { args: z.tuple([teamDecision]), result: teamDecisionResult },
   /** The team server's slots and runs (S5-10); null outside team mode or before the first answer. */
   'team.overview': { args: none, result: teamOverview.nullable() },
-  ...commRequests,
 };
 
 export const events = {
-  'comms.status': z.null(),
-  'comms.changed': z.null(),
   'engine.changed': engineStatus,
   'auth.changed': authStatus,
   'computerUse.changed': computerUseStatus,
@@ -641,7 +616,6 @@ export const events = {
     .refine(({ group, patch }) => settingsArgs.safeParse([group, patch]).success),
   'memory.changed': done,
   'tools.changed': done,
-  'comments.changed': done,
   'mcp.changed': done,
   'mail.changed': done,
   'activity.changed': done,

@@ -32,8 +32,6 @@ export const graphAgentTask = z.strictObject({
   /** Codex memory of process runs, in its own CODEX_HOME (S6-14). Only a live run of a process with memory on sets it. */
   memory: z.literal(true).optional(),
   context: memoryPacket.optional(),
-  /** A live triage of a message answers with the fields of `commAnalysis`, as JSON in the report (S6-17.5). */
-  output: z.literal('triage').optional(),
   /** An agent that is given letters (S8-11): the turn starts only in a thread without any tool, outside every repository and without memory. */
   closed: z.literal(true).optional(),
   threadId: z.uuid(), model: referenceName, prompt: stepInstruction,
@@ -64,12 +62,6 @@ export const workflowTask = z.strictObject({
   runId: z.uuid(), threadId: z.uuid(), role: z.enum(['developer', 'reviewer']),
   round: z.int().min(1).max(3), workspace: workspaceLocation.optional(),
   comment: z.string().max(1000).optional(),
-  // S6-17.3d2: outside the test profile the error the run was started for, and the role's model.
-  issue: z.strictObject({ shortId: z.string().regex(/^[A-Z0-9]{1,20}-[A-Z0-9]{1,12}$/), title: z.string().min(1).max(320),
-    link: z.string().max(295), level: z.enum(['debug', 'info', 'warning', 'error', 'fatal']).optional() }).optional(),
-  model: referenceName.optional(), effort: rolePreset.shape.effort.optional(),
-  /** S7-10: the person's folders of repositories, closed in the thread's file rules. */
-  closed: z.array(z.string().min(2).max(4096).regex(/^\//)).max(20).optional(),
 }).refine(task => (task.role === 'reviewer') === !!task.evidence);
 export type WorkflowTask = z.infer<typeof workflowTask>;
 export const workflowAnswer = z.strictObject({
@@ -77,7 +69,6 @@ export const workflowAnswer = z.strictObject({
   patch: proposedFile.optional(), reviewed: digest.optional(),
   report: z.string().min(1).max(500),
   outcome: z.enum(['fix', 'accept', 'return', 'reject']),
-// A recorded developer proposes one file; a live one edits the worktree itself and sends no patch (S6-17.3d2).
 }).refine(answer => answer.outcome === 'fix' ? !answer.reviewed : !answer.patch && !!answer.reviewed);
 export type WorkflowAnswer = z.infer<typeof workflowAnswer>;
 export const screenAction = z.strictObject({
@@ -86,19 +77,6 @@ export const screenAction = z.strictObject({
 });
 export type ScreenAction = z.infer<typeof screenAction>;
 const screenKey = { runId: z.uuid(), threadId: z.uuid() };
-/**
- * S6-17.3d3, S7-13: a live interface check. Codex reproduces the error with the tools of the built-in browser in a tab
- * with a profile of its own, which the core opened on the repository's local address after the person approved it.
- * The thread has no computer use.
- */
-export const interfaceCheckTask = z.strictObject({
-  runId: z.uuid(), threadId: z.uuid(), model: referenceName,
-  address: z.string().max(200).regex(/^http:\/\/(?:localhost|127\.0\.0\.1):[1-9][0-9]{0,4}(?:\/[A-Za-z0-9._~/-]*)?$/),
-  issue: z.strictObject({ shortId: z.string().regex(/^[A-Z0-9]{1,20}-[A-Z0-9]{1,12}$/), title: z.string().min(1).max(320) }),
-});
-export type InterfaceCheckTask = z.infer<typeof interfaceCheckTask>;
-export const interfaceCheckAnswer = z.strictObject({ threadId: z.uuid(), passed: z.boolean(), report: z.string().min(1).max(240) });
-export type InterfaceCheckAnswer = z.infer<typeof interfaceCheckAnswer>;
 
 // Mail-specific filters also run before sending a preview to the model. Discard the whole
 // row for authentication mail, even when the passcode is on a different part of the row.
@@ -164,8 +142,6 @@ export const terminalStart = z.strictObject({
 export type TerminalStart = z.infer<typeof terminalStart>;
 export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('status') }),
-  z.strictObject({ id, method: z.literal('interfaceCheck'), task: interfaceCheckTask,
-    tools: z.literal(true).optional(), session: z.uuid().optional() }),
   /** `computer` is the application whose Computer Use reads Apple Mail; a task with previews needs none (S8-08). */
   z.strictObject({ id, method: z.literal('computerMail'), session: z.uuid(), task: computerMailTask, computer: desktopBundle.optional() }),
   z.strictObject({ method: z.literal('mailChecked'), ...mailCheck, allowed: z.boolean() }),
@@ -188,7 +164,7 @@ export const hostRequest = z.discriminatedUnion('method', [
   z.strictObject({ id, method: z.literal('question'), slot: repositorySlot.optional(), threadId: z.uuid(), session: z.uuid(), text: plainInstruction }),
   z.strictObject({ id, method: z.literal('send'), focus: workflowTestTarget.optional(), tools: z.literal(true).optional(),
     // S6-17.3e4: what a live chat with tools is for, and the names it may use there: connections, projects, repositories.
-    purpose: chatPurpose.optional(), facts: z.string().max(16_000).optional(), session: z.uuid(), threadId: id,
+    purpose: chatPurpose.optional(), session: z.uuid(), threadId: id,
     /** What the person wrote, after the decisions made meanwhile, which are never cut. */
     text: z.string().min(1).max(96_000), memory: threadMemory.optional(),
     // S7-03: the Codex thread a reopened session continues, and its last messages if that thread is gone.
@@ -234,7 +210,6 @@ export const hostMessage = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('loginUrl'), id, url: z.url({ protocol: /^https$/ }) }),
   z.strictObject({ type: z.literal('runsAccount'), id, state: processMemoryAccount }),
   z.strictObject({ type: z.literal('graphAgent'), id, answer: graphAgentAnswer }),
-  z.strictObject({ type: z.literal('interfaceCheck'), id, answer: interfaceCheckAnswer }),
   z.strictObject({ type: z.literal('computerMail'), id, answer: computerMailAnswer }),
   z.strictObject({ type: z.literal('workflow'), id, answer: workflowAnswer }),
   z.strictObject({ type: z.literal('screenAction'), ...screenKey, action: screenAction }),

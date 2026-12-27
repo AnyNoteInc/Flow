@@ -8,8 +8,8 @@ import { build } from 'esbuild';
 import { openStorage } from '@flow/db';
 import { graphInspection, nodeExecutable } from '@flow/engine';
 import { callGateway, defaultPolicy, toolAuthority } from '@flow/mcp';
-import { communicationGraph, summaryGraph } from '@flow/shared';
-import { sampleArea } from '@flow/integrations';
+import { summaryGraph, workflowDocument } from '@flow/shared';
+import { graphDigest } from '@flow/config';
 import { createRedactor } from '@flow/logging';
 import { createHost } from '../../codex-host/dist/host.js';
 import { startGateway } from '../../mcp-gateway/dist/server.js';
@@ -43,7 +43,7 @@ try {
   };
   const redactor = createRedactor();
   const catalog = api.workflowCatalog(root, db.graphs, redactor);
-  tests = api.workflowTests({ home: root, catalog, history: db.graphs, runtime, agent,
+  tests = api.workflowTests({ live: false, home: root, catalog, history: db.graphs, runtime, agent,
     transcript: createHash('sha256').update(fixture).digest('hex') });
   const publication = api.publicationService(catalog, tests, db, () => {});
   inspect = graphInspection(root, runtime);
@@ -106,22 +106,20 @@ try {
     { kind: 'schedule', cron: '0 9 31 2 *', timeZone: 'Europe/Moscow', catchUp: true } }));
   await assert.rejects(invoke('workflow_triggers', { ...first, trigger:
     { kind: 'schedule', cron: '0* 9 * * *', timeZone: 'UTC', catchUp: false } }));
-  // Seed a published conversation exactly as for the digest below. The MCP
+  // Seed a published process exactly as for the digest below. The MCP
   // operation can propose a new draft only for the revision the human saw.
-  const conversation = communicationGraph('question', 'billing-api', sampleArea('mattermost').trigger, undefined, 120);
-  const original = catalog.save({ graph: conversation, expected: null });
+  const evening = { ...summaryGraph('evening', 'billing-api', 'billing'), name: 'Вечерняя сводка' };
+  const original = catalog.save({ graph: evening, expected: null });
   const approved = { revision: original.revision, digest: original.digest };
-  catalog.files.write(conversation, false, null);
-  db.graphs.apply(conversation.id, approved, 'active');
-  const move = { id: conversation.id, version: approved, trigger: sampleArea('mail').trigger };
-  await assert.rejects(invoke('workflow_triggers', { ...move, trigger: { kind: 'manual' } }));
+  catalog.files.write(evening, false, null);
+  db.graphs.apply(evening.id, approved, 'active');
+  const move = { id: evening.id, version: approved, trigger: { kind: 'schedule', cron: '0 18 * * 1-5', timeZone: 'Europe/Moscow', catchUp: true } };
   const proposed = await invoke('workflow_triggers', move);
   const pending = db.commands.get(proposed.cardId);
   assert.equal(pending.status, 'pending');
   assert.deepEqual(pending.command.action.graph.trigger, move.trigger);
-  assert.equal(pending.command.action.graph.nodes.at(-1).parameters.channel, 'mail');
-  assert.deepEqual(catalog.get(move.id).draft.graph, conversation);
-  const changed = catalog.save({ graph: { ...conversation, name: 'Спросить о сроках' }, expected: approved });
+  assert.deepEqual(catalog.get(move.id).draft.graph, evening);
+  const changed = catalog.save({ graph: { ...evening, name: 'Сводка перед уходом' }, expected: approved });
   const approve = item => commands.decide({ id: item.id, version: item.version, digest: item.digest, decision: 'approve' });
   assert.equal(approve(pending).status, 'expired');
   assert.deepEqual(catalog.get(move.id).draft, changed);
@@ -130,11 +128,19 @@ try {
   assert.equal(approve(db.commands.get(retry.cardId)).status, 'approved');
   const moved = catalog.get(move.id);
   assert.deepEqual(moved.draft.graph.trigger, move.trigger);
-  assert.equal(moved.draft.graph.nodes.at(-1).parameters.channel, 'mail');
   assert.equal(moved.draft.graph.name, changed.graph.name);
   assert.deepEqual(moved.published, original);
   assert.deepEqual(moved.applied, { ...approved, status: 'active' });
-  console.log('Stale conversation trigger expired, fresh approval changed the draft only');
+  console.log('Stale trigger expired, fresh approval changed the draft only');
+  // S8-03: a process of the removed channels can be read, but no tool prepares a card for it.
+  const old = workflowDocument.parse(JSON.parse(await readFile(resolve('../../packages/shared/test/fixtures/conversation.json'), 'utf8')));
+  const removed = { revision: 1, digest: graphDigest(old) };
+  db.graphs.remember({ ...removed, graph: old }, { by: 'user', tool: 'edit' }, () => catalog.files.write(old, false, null));
+  db.graphs.apply(old.id, removed, 'active');
+  assert.equal((await invoke('workflow_get', { id: old.id })).graph.name, old.name);
+  await assert.rejects(invoke('workflow_triggers', { id: old.id, version: removed, trigger: { kind: 'manual' } }));
+  await assert.rejects(invoke('workflow_update', { id: old.id, expected: removed, changes: [{ op: 'rename', name: 'Вопрос' }] }));
+  console.log('A process of the removed channels is read only');
   const rename = { op: 'rename', name: 'Ежедневная сводка' };
   const expected = first.version;
   await assert.rejects(invoke('workflow_update', { id, expected, changes: [rename, { op: 'remove', node: 'absent' }] }));

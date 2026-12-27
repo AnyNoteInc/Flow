@@ -1,4 +1,3 @@
-import { communicationDirectory } from '@flow/integrations';
 import { isDeepStrictEqual } from 'node:util';
 import { sourceDigest } from '@flow/config';
 import type { Storage } from '@flow/db';
@@ -8,8 +7,8 @@ import {
 } from '@flow/shared';
 import { firstDate } from './schedules';
 import { localProject } from './access';
-import { validTarget } from './repositories';
 import { questionPages } from './question-pages';
+import { repositoryTargets, validTarget } from './repositories';
 import type { ExternalTools } from './tool-access';
 
 export interface ImportEnvironment {
@@ -127,17 +126,7 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
       }
     }
   }
-  for (const requested of value.communications ?? []) {
-    const profile = communicationDirectory.find(p => p.channel === requested.channel && p.purpose === requested.purpose);
-    if (!profile) throw new Error('Unknown profile');
-    const { channel,connection } = profile;
-    if (db.comms(owner).registered(profile)) continue;
-    const label = profile.purpose === 'notices' ? 'Бот Mattermost' :
-      { mail:'Почта',mattermost:'Mattermost',telegram:'Telegram' }[channel];
-    warnings.add('Для подключения канала «' + label + '» потребуется отдельное разрешение.');
-    add('connections',label,'Не настроено','Шаблон без доступа','access');
-    steps.push(() => db.comms(owner).suggest({ channel,connection }));
-  }
+  if (value.communications?.length) warnings.add('Каналов связи в «Потоке» больше нет: их настройки пропущены.');
   for (const source of sourceKind.options) {
     const old = before.connections[source], requested = value.connections[source];
     const needsCredential = !!requested.reference && requested.reference !== old.reference;
@@ -209,7 +198,7 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
       continue;
     }
     const item = projectFromTransfer(id, project);
-    if (!validTarget(item)) throw new Error('Unknown project or command');
+    if (!validTarget(item, repositoryTargets(db))) throw new Error('Unknown project or command');
     const missing = project.workflows.filter(name => name !== 'sentry-fix' && !env.workflow(name));
     if (missing.length) {
       warnings.add('Проект ' + id + ' пропущен. Сначала проверьте и опубликуйте процессы ' + missing.join(', ') + '.');

@@ -6,7 +6,8 @@ const paymentRule = paymentRuleFor('billing')
 const levels = { debug: 'Отладка', info: 'Информация', warning: 'Предупреждение', error: 'Ошибка', fatal: 'Критическая ошибка' }
 const sources = { sentry: 'Sentry', jira: 'Jira', gitlab: 'GitLab' }
 
-export function Rules({ workflows, live = false }: { workflows: WorkflowSummary[]; live?: boolean }) {
+/** Only in the training profile: nothing else delivers events (S8-04). */
+export function Rules({ workflows }: { workflows: WorkflowSummary[] }) {
   const [items, display] = useState<RouteRule[]>([])
   const [edit, set] = useState<RouteRule>()
   const [busy, wait] = useState(false)
@@ -30,15 +31,14 @@ export function Rules({ workflows, live = false }: { workflows: WorkflowSummary[
   function start(item?: RouteRule) {
     confirm(false)
     fail('')
-    set(item ?? { ...paymentRule, ...(live && { project: '' }), revision: 0, id: 'rule-' + crypto.randomUUID().slice(0, 8), inbox: 'ask' })
+    set(item ?? { ...paymentRule, revision: 0, id: 'rule-' + crypto.randomUUID().slice(0, 8), inbox: 'ask' })
   }
   async function save() {
     if (!window.flow || busy || !edit) return
     const result = routeRule.safeParse(edit)
-    if (!result.success || (!live && edit.workflowId === paymentRule.workflowId && edit.project !== paymentRule.project)) {
+    if (!result.success || (edit.workflowId === paymentRule.workflowId && edit.project !== paymentRule.project)) {
       fail(edit.workflowId === 'sentry-fix'
-        ? live ? 'Для разбора ошибок нужны Sentry, проект Sentry, событие issue.created и статус unresolved. Проверьте также поля правила.' :
-          'Для разбора оплаты нужны Sentry, проект billing, событие issue.created и статус unresolved. Проверьте также поля правила.'
+        ? 'Для разбора оплаты нужны Sentry, проект billing, событие issue.created и статус unresolved. Проверьте также поля правила.'
         : 'Проверьте проект, тип события, уровень и период повторов.')
       return
     }
@@ -57,7 +57,6 @@ export function Rules({ workflows, live = false }: { workflows: WorkflowSummary[
       <div><h3>Правила событий</h3><p>Условия определяют процесс и порядок в очереди. Внешние действия требуют отдельного одобрения.</p></div>
       {!edit && <Button variant="tonal" onClick={() => start()}>Новое правило</Button>}
     </header>
-    {live && <p>Проект — имя проекта в Sentry, Jira или GitLab.</p>}
     {error && <p role="alert">{error} <Button variant="text" disabled={busy}
       onClick={() => { set(undefined); reload(n => n + 1) }}>Загрузить снова</Button></p>}
     {done && <p role="status">Правило сохранено. Оно действует для новых событий.</p>}

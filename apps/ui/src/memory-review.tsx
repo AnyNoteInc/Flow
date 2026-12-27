@@ -27,7 +27,7 @@ export function useMemoryCards(generation?: number) {
         if (current === serial) set({ generation: session, cards: [...cards, ...batches].sort((a, b) => b.createdAt.localeCompare(a.createdAt)) })
       }, () => { if (current === serial) set({ generation: session, cards: [], error: true }) })
     }
-    const off = [api.on('memory.changed', refresh), api.on('comms.changed',refresh),api.on('comms.status',refresh), api.on('settings.accessChanged', refresh)]
+    const off = [api.on('memory.changed', refresh), api.on('settings.accessChanged', refresh)]
     refresh()
     return () => { serial++; off.forEach(stop => stop()) }
   }, [generation])

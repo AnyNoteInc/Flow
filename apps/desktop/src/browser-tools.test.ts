@@ -44,7 +44,7 @@ function setup(options: { loading?: boolean; keyed?: boolean; policy?: 'allow' |
     home, owner: () => 'me', vault: {} as never, sensitive: () => false, changed: () => {}, log: event => { logged.push(event); }, decided: (...args) => { told.push(args); },
     browser: {
       setGuard: () => {}, tabs: () => ({ tabs, active: one }), typedIn: () => !!options.keyed, drive: () => {}, signin: () => {},
-      checkOrigin: () => undefined, capture: options.capture ?? (async () => undefined),
+      capture: options.capture ?? (async () => undefined),
       contents: (id: string) => { if (!tabs.some(tab => tab.id === id)) throw new Error('Unknown tab'); return contents; },
     } as never,
     store: {
@@ -116,95 +116,6 @@ function navigate(page: EventEmitter, url: string, prevented = false) {
   page.emit('did-start-navigation', { url, isMainFrame: true, isSameDocument: false });
   page.emit('did-navigate', {}, url);
 }
-
-// S7-13: an interface check works only in its own tab, on the address of the application, without cards.
-function checking(answer: PageAnswer = { ok: true, title: 'Корзина' }) {
-  const origin = 'http://127.0.0.1:5173', run = randomUUID(), thread = randomUUID();
-  const tabs: BrowserTab[] = [
-    { id: one, url: origin + '/cart', title: 'Корзина', loading: false, back: false, forward: false, run: { id: run, name: 'Проверка CHECKOUT-7' } },
-    { id: two, url: site + '/', title: 'Портал', loading: false, back: false, forward: false },
-  ];
-  const ops: string[] = [];
-  const contents = Object.assign(new EventEmitter(), {
-    isDestroyed: () => false, isCrashed: () => false, isLoading: () => false, isLoadingMainFrame: () => false,
-    getURL: () => tabs[0]!.url, getTitle: () => 'Корзина',
-    executeJavaScriptInIsolatedWorld: async (_world: number, scripts: { code: string }[]) => {
-      const op = /"op":"([a-z]+)"/.exec(scripts[0]?.code ?? '')?.[1] ?? '';
-      ops.push(op);
-      // The application's page goes where its form sends.
-      if (op === 'submit' && answer.ok && answer.form) setTimeout(() => navigate(contents, answer.form!.action), 5);
-      return answer;
-    },
-  });
-  const acted = vi.fn(), cards: unknown[] = [], navigated: string[] = [], forms = new Set<string>();
-  const made = browserTools({
-    home, owner: () => 'me', vault: {} as never, sensitive: () => false, changed: () => {}, log: () => {},
-    runCheck: subject => subject.runId === run && subject.threadId === thread ? { id: run, name: 'Проверка CHECKOUT-7', origin, acted, forms } : undefined,
-    browser: {
-      setGuard: () => {}, tabs: () => ({ tabs, active: two }), typedIn: () => false, drive: () => {}, signin: () => {},
-      checkOrigin: (id: string) => id === one ? origin : undefined, navigate: (_id: string, url: string) => { navigated.push(url); },
-      contents: () => contents,
-    } as never,
-    // No site is allowed for good: the check needs no site policy.
-    store: { recover: () => {}, site: () => undefined, decide: () => true, create: (_owner: string, review: unknown) => { cards.push(review); return review; } } as never,
-  });
-  const ctx = (threadId = thread) => ({ check: () => {}, subject: { account: 'me', threadId, session: randomUUID(), role: 'reviewer', area: 'browser',
-    runId: run, workflowId: 'sentry-fix' } }) as never;
-  const call = (name: string, args: object = {}, threadId?: ReturnType<typeof randomUUID>) =>
-    (made.tools as unknown as Record<string, { run: (args: object, ctx: never) => unknown }>)[name]!.run(args, ctx(threadId)) as Promise<Record<string, unknown>>;
-  return { call, acted, cards, ops, navigated, origin, close: made.close };
-}
-
-it('lets a check see and drive only its own tab, on its application, with no site to allow', async () => {
-  const { call, acted, cards, close } = checking();
-  expect(await call('browser_tabs')).toEqual({ tabs: [expect.objectContaining({ id: one, active: true, allowed: true })] });
-  expect(await call('browser_read', { tabId: one })).toMatchObject({ tabId: one, untrusted: true });
-  expect(await call('browser_read', { tabId: two })).toMatchObject({ error: 'tab' });
-  expect(await call('browser_click', { tabId: one, ref: 'e1' })).toMatchObject({ ok: true });
-  expect(acted).toHaveBeenCalled();
-  expect(cards).toEqual([]);
-  // Another thread of the same run gets nothing.
-  await expect(call('browser_tabs', {}, randomUUID())).rejects.toThrow();
-  close();
-});
-
-it('opens only the application\'s addresses in the check\'s tab and has no sign-in', async () => {
-  const { call, navigated, origin, close } = checking();
-  expect(await call('browser_open', { url: site + '/' })).toMatchObject({ error: 'site' });
-  expect(await call('browser_open', { url: origin + '/orders', tabId: two })).toMatchObject({ error: 'tab' });
-  expect(await call('browser_open', { url: origin + '/orders' })).toMatchObject({ tabId: one });
-  expect(navigated).toEqual([origin + '/orders']);
-  expect(await call('browser_signin', { tabId: one })).toMatchObject({ error: 'check' });
-  expect(await call('browser_login', { tabId: one })).toMatchObject({ error: 'check' });
-  close();
-});
-
-it('sends a form of the application at once: the check\'s card was the decision', async () => {
-  const form = { action: 'http://127.0.0.1:5173/pay', method: 'post' as const, control: 'Оплатить', fields: [{ name: 'count', label: 'Количество', value: '2', secret: false }] };
-  const { call, acted, cards, ops, close } = checking({ ok: true, url: 'http://127.0.0.1:5173/cart', typed: ['count'], form });
-  expect(await call('browser_submit', { tabId: one, ref: 'e2' })).toMatchObject({ ok: true, sent: true });
-  expect(ops).toContain('submit');
-  expect(cards).toEqual([]);
-  expect(acted).toHaveBeenCalled();
-  close();
-});
-
-it('sends the same form of a check once and at most five forms in all', async () => {
-  const form = { action: 'http://127.0.0.1:5173/pay', method: 'post' as const, control: 'Оплатить', fields: [{ name: 'count', label: 'Количество', value: '1', secret: false }] };
-  const { call, ops, close } = checking({ ok: true, url: 'http://127.0.0.1:5173/cart', typed: ['count'], form });
-  const submits = () => ops.filter(op => op === 'submit').length;
-  expect(await call('browser_submit', { tabId: one, ref: 'e2' })).toMatchObject({ ok: true, sent: true });
-  expect(await call('browser_submit', { tabId: one, ref: 'e2' })).toMatchObject({ error: 'repeated' });
-  expect(submits()).toBe(1);
-  for (const value of ['2', '3', '4', '5']) {
-    form.fields[0]!.value = value;
-    expect(await call('browser_submit', { tabId: one, ref: 'e2' })).toMatchObject({ ok: true, sent: true });
-  }
-  form.fields[0]!.value = '6';
-  expect(await call('browser_submit', { tabId: one, ref: 'e2' })).toMatchObject({ error: 'limit' });
-  expect(submits()).toBe(5);
-  close();
-});
 
 // BR-4: what the page cannot show the agent is painted over on the card's picture, frames among it, and a page that
 // moved while the picture was taken gets none.

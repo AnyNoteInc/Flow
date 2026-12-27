@@ -52,7 +52,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
   add('execution_list', 'Последние прогоны с фильтром по процессу и состоянию', (input, ctx) => {
     if (ctx.subject.workflowId && input.workflowId && input.workflowId !== ctx.subject.workflowId)
       throw new Error('Outside thread scope');
-    return { items: db.runs.recent({ ...input, workflowId: ctx.subject.workflowId ?? input.workflowId },[]).map(preview) };
+    return { items: db.runs.recent({ ...input, workflowId: ctx.subject.workflowId ?? input.workflowId }).map(preview) };
   });
   add('execution_get', 'Состояние и краткие результаты последних шагов прогона', ({ id }, ctx) => {
     const run = scoped(id, ctx);

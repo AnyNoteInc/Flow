@@ -1,7 +1,7 @@
 import { matchesRecording } from './source-receipt';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { MessageChannelMain, powerMonitor, utilityProcess } from 'electron';
+import { powerMonitor, utilityProcess } from 'electron';
 import { RetryLater, sourcePoller } from '@flow/integrations';
 import { connectorRequest, connectorResponse, relayWorkerRequest, relayWorkerResponse, sourceKind, teamWorkerRequest, teamWorkerResponse,
   type TeamWorkerRequest, type TeamWorkerResponse, type RelayWorkerRequest, type RelayWorkerResponse, type RoutedEvent, type SourceExample, type SourceKind, type SourcePage } from '@flow/shared';
@@ -169,14 +169,6 @@ export function startSources(home: string, db: Storage, logs: SessionLogger,
   }
   return {
     enable, disable, sample, relay, team,
-    openStream() {
-      if (closed || asleep) throw new Error('Worker unavailable');
-      const current = worker ?? spawn();
-      const { port1, port2 } = new MessageChannelMain();
-      try { current.postMessage('comms', [port2]); }
-      catch { port1.close(); port2.close(); throw new Error('Port unavailable'); }
-      return { port: port1, active: () => !closed && !asleep && current === worker };
-    },
     interval(source: SourceKind, value: number) { sources.get(source)!.interval(value); },
     async close() {
       closed = true;

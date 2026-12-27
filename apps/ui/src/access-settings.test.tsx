@@ -16,7 +16,7 @@ it('shows only what can be chosen, by area, and says when the tools of an area d
   const tool = (name: InternalTool, effective: 'allow' | 'ask' | 'deny', choices: ('allow' | 'ask' | 'deny')[] = ['allow', 'ask', 'deny'], role: 'chat' | 'reviewer' = 'chat') =>
     ({ role, name, selected: effective, effective, choices, description: 'Описание' })
   const state: AccessSettings = { epoch: 1, application: true, repo: true, connections: [], tools: [
-    tool('workflow_list', 'allow'), tool('workflow_publish', 'ask', ['ask', 'deny']), tool('watch_list', 'allow'), tool('memory_propose', 'deny', ['deny']), tool('metrics_query', 'allow', undefined, 'reviewer')] }
+    tool('workflow_list', 'allow'), tool('workflow_publish', 'ask', ['ask', 'deny']), tool('watch_list', 'allow'), tool('memory_propose', 'deny', ['deny']), tool('browser_read', 'allow', undefined, 'reviewer')] }
   const html = renderToStaticMarkup(<Policies state={state} busy={false} save={() => {}} />)
   expect(html).toMatch(/Процессы<\/strong><span>По-разному/)
   expect(html).toMatch(/Наблюдения<\/strong><span>Разрешить/)

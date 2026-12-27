@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { communicationGraph, connectSteps, summaryGraph } from '@flow/shared';
+import { connectSteps, summaryGraph, workflowDocument, type GraphNode } from '@flow/shared';
 import { createRedactor } from '@flow/logging';
 import { editorGraph, openEditorCopy, importEditorCopy } from './editor.js';
 import { N8nApi } from './api.js';
@@ -62,12 +62,15 @@ it('keeps local URLs and nested configuration private and discards default grid 
   await expect(copy.save({ ...compact, versionId: 'version', expectedChecksum: 'old' })).rejects.toThrow('Stale');
 });
 
-it('preserves a conversation wait while hiding the address, scope and duration on the native editor surface',()=>{
-  const source=communicationGraph('question','billing-api',{kind:'message',source:'mail',connection:'training-mail',scope:'stand'},undefined,777);
-  const copy=editorGraph(source);
-  expect(copy.nodes.map(n=>n.type)).toEqual(['CUSTOM.flowStep','CUSTOM.flowMessage','CUSTOM.flowWait','CUSTOM.flowStep']);
-  expect(JSON.stringify(copy)).not.toMatch(/training-mail|stand|777|billing-api/);
-  expect(importEditorCopy(source,id,copy)).toEqual(source);
-  copy.nodes[2]!.type='CUSTOM.flowStep';
-  expect(()=>importEditorCopy(source,id,copy)).toThrow();
+it('preserves a wait while hiding its object and duration on the native editor surface', () => {
+  const wait: GraphNode = { id: 'response', name: 'Ожидание ответа', type: 'wait', position: [500, 0],
+    parameters: { source: 'gitlab', target: 'mr-17', timeoutMinutes: 777 } };
+  const nodes = [...graph.nodes.slice(0, 2), wait, graph.nodes[2]!];
+  const source = workflowDocument.parse({ ...graph, nodes, connections: connectSteps(nodes) });
+  const copy = editorGraph(source);
+  expect(copy.nodes.map(node => node.type)).toEqual(['CUSTOM.flowStep', 'CUSTOM.flowStep', 'CUSTOM.flowWait', 'CUSTOM.flowStep']);
+  expect(JSON.stringify(copy)).not.toMatch(/mr-17|777|gitlab/);
+  expect(importEditorCopy(source, id, copy)).toEqual(source);
+  copy.nodes[2]!.type = 'CUSTOM.flowStep';
+  expect(() => importEditorCopy(source, id, copy)).toThrow();
 });

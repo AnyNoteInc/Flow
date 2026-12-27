@@ -33,12 +33,10 @@ test('the settings matrix applies tool, project, source and watch restrictions a
   try {
     await open();
     const { epoch, tools } = await controls();
-    // 48 internal tools, among them five reads of Grafana, Elasticsearch and Jaeger (S6-12), eleven of the
-    // built-in browser (S7-08), the request for a decision (S8-08) and five of the notes (S8-09), for five roles.
-    assert.equal(tools.length, 240);
+    // 43 internal tools, among them eleven of the built-in browser (S7-08) and five of the notes (S8-09), for five roles.
+    assert.equal(tools.length, 215);
     assert.equal(tools.find(row => row.name === 'browser_read' && row.role === 'chat').effective, 'allow');
     assert.equal(tools.find(row => row.name === 'browser_submit' && row.role === 'developer').effective, 'deny');
-    assert.equal(tools.find(row => row.name === 'trace_get' && row.role === 'assistant').effective, 'deny');
     assert.equal(tools.find(row => row.name === 'browser_read' && row.role === 'analyst').effective, 'allow');
     assert.equal(tools.find(row => row.name === 'memory_search' && row.role === 'chat').effective, 'allow');
     assert.equal(tools.find(row => row.name === 'memory_save' && row.role === 'chat').effective, 'ask');

@@ -12,8 +12,6 @@ const names: Record<InternalTool, string> = {
   memory_search: 'Искать в заметках', memory_list: 'Смотреть список заметок', memory_get: 'Читать заметку', memory_save: 'Сохранять заметки', memory_propose: 'Предлагать заметку',
   watch_list: 'Смотреть наблюдения', watch_get: 'Читать одно наблюдение', watch_create: 'Создавать наблюдения',
   watch_update: 'Менять наблюдения', watch_cancel: 'Прекращать наблюдения',
-  metrics_dashboards: 'Находить панели Grafana', metrics_query: 'Читать метрики', logs_search: 'Искать в журналах сервисов',
-  traces_search: 'Искать трассировки', trace_get: 'Читать трассировку',
   browser_tabs: 'Смотреть открытые вкладки', browser_open: 'Открывать страницы', browser_read: 'Читать страницу', browser_screenshot: 'Делать снимок страницы',
   browser_wait: 'Ждать загрузки', browser_click: 'Нажимать на странице', browser_type: 'Вводить текст', browser_select: 'Выбирать из списка',
   browser_submit: 'Отправлять форму', browser_signin: 'Просить вас войти на сайт', browser_login: 'Входить сохранённым паролем',
@@ -24,7 +22,6 @@ const areas: { title: string; has: (name: InternalTool) => boolean }[] = [
   { title: 'Прогоны', has: name => name.startsWith('execution_') || name === 'workflow_run' },
   { title: 'Память', has: name => name.startsWith('memory_') },
   { title: 'Наблюдения', has: name => name.startsWith('watch_') },
-  { title: 'Метрики и журналы', has: name => /^(metrics|logs|traces?)_/.test(name) },
   { title: 'Браузер', has: name => name.startsWith('browser_') },
   { title: 'Программы на Mac', has: name => name === 'confirm_action' },
 ]

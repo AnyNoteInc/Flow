@@ -27,7 +27,7 @@ it('offers a choice for every right that acts somewhere, and never without a que
   const open = (role: ToolRole) => settings().read().tools.filter(item => item.role === role && item.choices.length > 1).map(item => item.name);
   // The rights of «Чат» are those of the one ordinary chat (S8-07); it keeps notes with another tool.
   expect(internalTool.options.filter(name => !open('chat').includes(name))).toEqual(['memory_propose']);
-  for (const name of ['workflow_list', 'metrics_query', 'trace_get'] as const) expect(open('assistant'), name).toContain(name);
+  expect(open('assistant')).toContain('workflow_list');
   for (const role of ['analyst', 'developer', 'reviewer'] as const) {
     for (const name of ['workflow_list', 'workflow_validate', 'execution_list'] as const) expect(open(role), role + name).toContain(name);
     for (const name of ['workflow_create', 'workflow_run', 'execution_stop', 'confirm_action'] as const) expect(open(role), role + name).not.toContain(name);

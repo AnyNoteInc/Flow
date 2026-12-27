@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
   browserTool, externalDescription, externalLimit, externalReadFailure, externalToolName, type ExternalDescription, type ExternalReadFailure,
-  gatewayFrame, internalTool, observabilityTool, toolLease, toolSubject,
+  gatewayFrame, internalTool, toolLease, toolSubject,
   toolImage, type GatewayAnswer, type GatewayFrame, type InternalTool, type McpCall, type McpEndpoint,
   type ToolDescription, type ToolPolicy, type ToolSubject,
 } from '@flow/shared';
@@ -107,9 +107,6 @@ function allowedFor(subject: Pick<ToolSubject, 'area' | 'runId' | 'role'>, name:
   if (subject.area === 'browser') return 'deny';
   // A step of a run reads notes and proposes one; saving several at once is for the person's chat (S8-09).
   if (name.startsWith('memory_')) return subject.runId && name !== 'memory_save' ? 'allow' : 'deny';
-  // Reads of the company's Grafana, Elasticsearch and Jaeger (S6-12): everywhere but in observations. The assistant that
-  // builds a process sees the names and queries its steps will use (S8-13).
-  if (observabilityTool.safeParse(name).success) return subject.area === 'watch' ? 'deny' : 'allow';
   if (subject.area === 'watch') return name.startsWith('watch_') ? 'allow' : 'deny';
   if (name.startsWith('watch_') && !subject.runId) return 'deny';
   if (subject.role === 'chat') return 'allow';

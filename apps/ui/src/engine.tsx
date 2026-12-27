@@ -1,5 +1,3 @@
-import {FollowMessage} from './comm-watch'
-import {commHref,type CommData} from './comm-data'
 import { UsedMemory } from './used-memory'
 import { Remember } from './memory-review'
 import { names, states } from './run-labels'
@@ -112,10 +110,10 @@ function useRunGraph(run?: RunDetail) {
   return graph
 }
 
-interface ProcessProps { conversations:CommData;replay: boolean; live?: boolean; selected?: string; log?: boolean; step?: string
+interface ProcessProps { replay: boolean; live?: boolean; selected?: string; log?: boolean; step?: string
   /** Only the list of runs and the chosen one, without the shelf of processes. */
   history?: boolean }
-export function Processes({ conversations,replay, live = false, selected, log, step: target, history = false }: ProcessProps) {
+export function Processes({ replay, live = false, selected, log, step: target, history = false }: ProcessProps) {
   const engine = useEngine()
   const { list, current, select, detail, listFailed, detailFailed, retry } = useHistory(selected)
   const graph = useRunGraph(detail)
@@ -193,18 +191,14 @@ export function Processes({ conversations,replay, live = false, selected, log, s
         </header>
         <p>{({ sentry: 'Sentry', jira: 'Jira', gitlab: 'GitLab', manual: 'Вручную', schedule: 'По расписанию', chat: 'Из чата',
           watch: 'Наблюдение', mail: 'Почта', telegram: 'Telegram', mattermost: 'Mattermost' })[detail.event.source]} · {time(detail.createdAt)} · Приоритет {detail.priority}</p>
-        {conversations.rows.filter(row=>row.runId===detail.id || row.id===detail.conversationId).map(row=><div key={row.id}>
-          <a className="run-link" href={commHref(row.id)}>Открыть беседу · {row.subject}</a>
-          <FollowMessage row={row} data={conversations.watches}/>
-        </div>)}
         <nav className="run-tabs" aria-label="Прогон">
-          {detail.workflowId !== 'engine-check' && <a href={workflowLink(detail.workflowId, detail.id) + (detail.workflowId === 'mail-digest' && detail.event.project === 'mail' ? '&template=1' : '')}>Схема</a>}
+          {detail.workflowId !== 'engine-check' && !(live && detail.workflowId === 'sentry-fix') && <a href={workflowLink(detail.workflowId, detail.id) + (detail.workflowId === 'mail-digest' && detail.event.project === 'mail' ? '&template=1' : '')}>Схема</a>}
           <a href={'#/processes?run=' + detail.id} aria-current={!journal ? 'page' : undefined}>Шаги</a>
           <a href={'#/processes?run=' + detail.id + '&tab=log'} aria-current={journal ? 'page' : undefined}>Журнал</a>
         </nav>
         {(replay || live) && <UsedMemory key={detail.id} run={detail.id} />}
         {journal ? <Logs key={detail.id} run={detail.id} finished={!!detail.finishedAt} /> : <>
-        {detail.delivery && <DeliveryResult result={detail.delivery} source={detail.id} />}
+        {detail.delivery && <DeliveryResult result={detail.delivery} />}
         {focused && detail.workflowId === 'sentry-fix' && <ProcessPath detail={detail} />}
         <ol className="run-steps">
           {detail.steps.map(step => <li key={step.id} data-step={step.status}

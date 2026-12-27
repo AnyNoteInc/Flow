@@ -34,7 +34,7 @@ const stepType = {
   defaults: { name: 'Шаг процесса' }, description: 'Операция «Потока» на изолированной копии',
   inputs: ['main'], outputs: ['main'], properties: [{
     name: 'operation', displayName: 'Действие', type: 'options', default: 'agent',
-    options: Object.entries(graphStepLabels).map(([value, name]) => ({ name, value })),
+    options: Object.entries(graphStepLabels).flatMap(([value, name]) => value === 'communicate' ? [] : [{ name, value }]),
   }],
 };
 async function input(request: Request, signal: AbortSignal) {

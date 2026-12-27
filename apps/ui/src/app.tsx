@@ -7,7 +7,7 @@ import { OpenAddress } from './open-address'
 import { usePreferences } from './preferences'
 import { Inbox, useInbox } from './inbox'
 import { SectionTabs, Sidebar } from './navigation'
-import { inbox, inboxHistory, messages, resolveRoute, type Route } from './routes'
+import { drafts, inbox, inboxHistory, resolveRoute, type Route } from './routes'
 import { sectionId } from './setting-groups'
 
 const Chat = lazy(() => import('./chat').then(module => ({ default: module.Chat })))
@@ -79,7 +79,7 @@ const standalone: Record<string, 'agents' | 'mcp' | undefined> = { extensions: '
 export function App() {
   const preferences = usePreferences()
   const account = useAccount()
-  const decisions = useInbox(account.account?.mode === 'live')
+  const decisions = useInbox()
   const [compact, setCompact] = useState<boolean>()
   const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 1060px)').matches)
   useEffect(() => {
@@ -96,7 +96,7 @@ export function App() {
   const hash = useSyncExternalStore(subscribe, () => window.location.hash)
   const route: Route = resolveRoute(hash)
   const params = new URLSearchParams(hash.split('?')[1])
-  const {runScope}=decisions.conversations
+  const { generation } = decisions.watches
   const workflow = params.get('workflow')
   const test = params.get('test')
   const thread = params.get('thread') ?? undefined
@@ -127,32 +127,32 @@ export function App() {
           {!workflow && !params.has('run') && <SectionTabs route={route} />}
           {/* A new tab gets new content, while the tabs themselves stay and keep the keyboard focus. */}
           <SectionBoundary key={route.id}>
-          {(route === inbox || route === messages || route === inboxHistory) &&
-            <Inbox key={route === messages ? 'messages' : params.get('item') ?? 'all'} itemId={params.get('item') ?? undefined} tab={route === messages ? 'messages' : route === inboxHistory ? 'history' : 'pending'}
+          {(route === inbox || route === drafts || route === inboxHistory) &&
+            <Inbox key={route === drafts ? 'drafts' : params.get('item') ?? 'all'} itemId={params.get('item') ?? undefined} tab={route === drafts ? 'drafts' : route === inboxHistory ? 'history' : 'pending'}
               data={decisions} replay={account.account?.mode === 'replay'} />}
-          {route.id === 'processes/schedule' && <Suspense fallback={<p>Открываем расписание…</p>}><Schedule /></Suspense>}
+          {route.id === 'processes/schedule' && <Suspense fallback={<p>Открываем расписание…</p>}><Schedule live={account.account?.mode === 'live'} /></Suspense>}
           {route.id === 'watches' && <Suspense fallback={<p>Открываем наблюдения…</p>}>
-            <Watches live={account.account?.mode === 'live'} conversations={decisions.conversations} key={decisions.watches.generation} data={decisions.watches} selected={params.get('id')} />
+            <Watches live={account.account?.mode === 'live'} key={generation} data={decisions.watches} selected={params.get('id')} />
           </Suspense>}
           {route.id === 'overview' && <Suspense fallback={<p>Открываем чат…</p>}><Chat {...account} cards={decisions.pending} open={params.get('session') ?? undefined} browser={browsing} browserShown={() => setBrowsing(false)} /></Suspense>}
           {route.id === 'processes/runs' && <Suspense fallback={<p>Открываем прогоны…</p>}>
-            <Overview key={runScope} pending={decisions.pending.length} available={working} />
-            <Processes history conversations={decisions.conversations} replay={account.account?.mode === 'replay'} live={account.account?.mode === 'live'} />
+            <Overview key={generation} pending={decisions.pending.length} available={working} />
+            <Processes history replay={account.account?.mode === 'replay'} live={account.account?.mode === 'live'} />
           </Suspense>}
           {route.id === 'activity' && <Suspense fallback={<p>Загружаем активность…</p>}>
-            <Activity key={runScope} available={working} />
+            <Activity key={generation} available={working} />
           </Suspense>}
           {route.id === 'processes' && workflow && test && <Suspense fallback={<p>Открываем отчёт…</p>}>
             <WorkflowReportPage key={hash} id={workflow} test={test} revision={Number(params.get('revision'))} />
           </Suspense>}
-          {route.id === 'processes' && workflow && !test && <Suspense fallback={<p>Открываем схему…</p>}>{account.account?.mode === 'replay' && workflow === 'mail-digest' && params.get('template') === '1' ? <MailPage key={runScope} run={params.get('run')} /> :
-            <WorkflowPage scope={runScope} key={workflow + ':' + params.get('run') + (params.has('run')?runScope:'')} id={workflow} run={params.get('run')} live={account.account?.mode === 'live'} />}</Suspense>}
+          {route.id === 'processes' && workflow && !test && <Suspense fallback={<p>Открываем схему…</p>}>{account.account?.mode === 'replay' && workflow === 'mail-digest' && params.get('template') === '1' ? <MailPage key={generation} run={params.get('run')} /> :
+            <WorkflowPage scope={generation} key={workflow + ':' + params.get('run') + (params.has('run') ? generation : '')} id={workflow} run={params.get('run')} live={account.account?.mode === 'live'} />}</Suspense>}
           {route.id === 'processes' && !workflow && <Suspense fallback={<p>Открываем процессы…</p>}>
-            <Processes conversations={decisions.conversations} key={runScope} selected={params.get('run') ?? undefined} log={params.get('tab') === 'log'}
+            <Processes key={generation} selected={params.get('run') ?? undefined} log={params.get('tab') === 'log'}
               step={params.get('step') ?? undefined} replay={account.account?.mode === 'replay'} live={account.account?.mode === 'live'} />
           </Suspense>}
           {route.id === 'logs' && <Suspense fallback={<p>Открываем журнал…</p>}>
-            <Logs key={hash+runScope} thread={thread} session={params.get('session') ?? undefined}
+            <Logs key={hash + generation} thread={thread} session={params.get('session') ?? undefined}
               sequence={Number(params.get('seq')) || undefined} />
           </Suspense>}
           {route.id === 'memory' && <Suspense fallback={<p>Читаем память…</p>}>

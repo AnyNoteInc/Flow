@@ -9,6 +9,7 @@ import { patchGraph, summaryGraph, type CommandCard, type GraphRevision } from '
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { commandReview } from './command-review';
 import { revisionOf } from './publication';
+import { oldConversation } from './test-conversation';
 
 const graph = summaryGraph('sample', 'billing-api', 'billing');
 const { id } = graph;
@@ -134,4 +135,19 @@ it.each(['approve', 'reject', 'unchanged'] as const)('returns only a draft saved
   } else {
     expect(received).not.toHaveBeenCalled();
   }
+});
+
+// S8-03: the card was approved in an older «Поток»; its write was interrupted, and now its steps no longer exist.
+it('expires a request for a process with the removed channels, pending or already approved', async () => {
+  const old = oldConversation(id);
+  for (const approved of [false, true]) {
+    const card = db.commands.create({ workflowId: id, tool: 'workflow_update', requester: randomUUID(), role: 'assistant',
+      action: { kind: 'draft', graph: old, expected: revision }, current: { ...revision, status: 'active' }, changes: ['Связь'], rights: db.publications.rights(id) });
+    const decision = { id: card.id, version: card.version, digest: card.digest, decision: 'approve' as const };
+    if (approved) db.commands.decide(decision, true);
+    const service = commandReview(db, catalog, changed, vi.fn());
+    if (approved) service.recover(); else service.decide(decision);
+    expect(db.commands.get(card.id).status).toBe('expired');
+  }
+  expect(catalog.get(id).draft?.graph).toEqual(graph);
 });

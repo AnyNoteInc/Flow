@@ -1,23 +1,22 @@
 import type { SessionStart } from './session-runs';
-import { sameRevision, type WatchCard, type WatchHit, type WatchDecision } from '@flow/shared';
+import { sameRevision, type WatchCard, type WatchDecision } from '@flow/shared';
 import type { Storage } from '@flow/db';
 import type { WorkflowCatalog } from './workflow-catalog';
 import type { WorkflowDeployments } from './deployments';
 
 export function watchDecisions(db: Storage, catalog: WorkflowCatalog, deploy: Pick<WorkflowDeployments, 'state' | 'enqueue'>,
-  current: () => string | undefined, start: SessionStart,visible:(owner:string,hit:WatchHit)=>boolean=()=>true,
-  fresh:(owner:string,hit:WatchHit)=>boolean=visible) {
+  current: () => string | undefined, start: SessionStart) {
   const { notices } = db;
   function valid(owner: string, card: WatchCard) {
     try {
       const { hit, launch } = card;
       const target = hit.action;
-      if (!fresh(owner,hit) || !launch || target.kind !== 'run' || current() !== owner || db.publications.rights(target.id, target.version.revision) !== launch.rights)
+      if (!launch || target.kind !== 'run' || current() !== owner || db.publications.rights(target.id, target.version.revision) !== launch.rights)
         return false;
       const item = db.watches.get(owner, hit.watchId);
       const chosen = item.action;
       const version = catalog.get(target.id);
-      return version.published?.graph.trigger.kind!=='message' && chosen.kind === 'run' && chosen.id === target.id && sameRevision(chosen.version, target.version) &&
+      return chosen.kind === 'run' && chosen.id === target.id && sameRevision(chosen.version, target.version) &&
         (item.status === 'triggered' ? item.revision === hit.revision + 1 :
           item.status === 'waiting' && item.repeat && item.revision === hit.revision && Date.parse(item.expiresAt) > Date.now()) &&
         !item.error && !version.conflict && version.applied?.status === 'active' &&
@@ -26,7 +25,7 @@ export function watchDecisions(db: Storage, catalog: WorkflowCatalog, deploy: Pi
   }
   return (owner: string, input: WatchDecision) => {
     const card = notices.get(owner, input.id);
-    if (current() !== owner || !visible(owner,card.hit)) throw new Error('Owner changed');
+    if (current() !== owner) throw new Error('Owner changed');
     const decision = notices.decide(owner, input, valid(owner, card));
     if (decision.status !== 'applying') return decision;
     const receipt = notices.confirmed(owner, input.id);

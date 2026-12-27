@@ -212,13 +212,10 @@ export function Chat({ account, cards = none, open, browser = false, browserShow
   const kind = state.route?.kind ?? 'personal'
   const lastRun = state.messages.at(-1)?.links?.find(link => link.kind === 'run')
   const watchPrompt = 'Следи за PAY-241 до Done'
-  const requests = ['Следи за ответом Олега в Mattermost','Следи за письмом Веры о стенде','Следи за ответом Дениса в Telegram']
-  const match = state.messages.findLast(m=>requests.includes(m.text))
-  const speaker = match && ['Олега','Веры','Дениса'][requests.indexOf(match.text)]
   const stopWatching = 'Сними наблюдение за PAY-241'
   const design = 'Подготовь сводку по billing-api'
   const scheduled = 'По будням в 09:00 собирай ночные ошибки Sentry по billing-api и готовь сводку для #billing.'
-  const examples = kind === 'watch' ? [watchPrompt, 'Подготовь напоминание по PAY-241', stopWatching,...requests] : kind === 'question' ? [sampleQuestion] : kind === 'design' ? [design, scheduled] :
+  const examples = kind === 'watch' ? [watchPrompt, 'Подготовь напоминание по PAY-241', stopWatching] : kind === 'question' ? [sampleQuestion] : kind === 'design' ? [design, scheduled] :
     kind === 'process' ? ['Собери сводку за ночь'] : kind === 'branch' ? ['Расскажи, что лежит в этой ветке', 'Запусти тесты и расскажи, что упало'] :
       ['Проверка связи', design, scheduled, watchPrompt, 'Показывай суммы в рублях', 'В какой валюте показать расходы?']
   const smoke = account.mode === 'smoke'
@@ -313,8 +310,7 @@ export function Chat({ account, cards = none, open, browser = false, browserShow
         {replay && !state.busy && state.messages.at(-1)?.links?.some(link => link.kind === 'draft') &&
           <Button className="chat-follow" variant="tonal" onClick={() => setDraft('Сделай сводку короче')}>Сделай сводку короче</Button>}
         {replay && kind === 'watch' && !state.busy && state.messages.length > 0 &&
-          <div className="chat-suggestions">{(speaker?['Сообщай о каждом ответе от '+speaker,'Больше не жди ответа от '+speaker]:[stopWatching]).map(text=>
-            <Button key={text} variant="tonal" onClick={()=>setDraft(text)}>{text}</Button>)}</div>}
+          <div className="chat-suggestions"><Button variant="tonal" onClick={() => setDraft(stopWatching)}>{stopWatching}</Button></div>}
         {replay && kind === 'personal' && !state.busy && state.messages.at(-2)?.text === 'Показывай суммы в рублях' &&
           <div className="chat-next">
             <p>{state.memoryEnabled ? 'Начните новую сессию и спросите о валюте. В записи осталось 65 % лимита.' :

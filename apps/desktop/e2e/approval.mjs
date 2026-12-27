@@ -42,7 +42,7 @@ test('recorded issue opens an approval, protects revisions and resumes the same 
     await badge.filter({ hasText: /^1$/ }).waitFor();
     await card.getByRole('button', { name: 'Править' }).click();
     const corrected = 'Изменённый ответ. Проходит basic test. Проверены поля token: string; password: string;';
-    await card.getByRole('textbox', { name: 'Черновик ответа в Mattermost' }).fill(corrected);
+    await card.getByRole('textbox', { name: 'Черновик ответа' }).fill(corrected);
     await card.getByRole('button', { name: 'Сохранить черновик' }).click();
     await card.getByText(corrected, { exact: true }).waitFor();
     await assert.rejects(send({ ...original, decision: 'approve' }));
