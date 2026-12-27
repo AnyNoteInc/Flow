@@ -245,20 +245,23 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     report.loaded.sort();
     return report;
   }
-  const config = createConfigService(home, () => {
+  const config = createConfigService(home, onlyProcesses => {
     let report;
     try { report = configReport(); } catch {
       report = config.report();
       report.errors.push({ path: '.', message: 'Не удалось повторно проверить источники.' });
     }
-    try { agent?.rebuild(); } catch {
-      logs.log('error', 'profile.failed', 'Не удалось обновить профиль Codex');
-      report.errors.push({ path: 'state/codex', message: 'Не удалось обновить профиль Codex.' });
+    // The profile of Codex and the servers are made of the other files (S8-11).
+    if (!onlyProcesses) {
+      try { agent?.rebuild(); } catch {
+        logs.log('error', 'profile.failed', 'Не удалось обновить профиль Codex');
+        report.errors.push({ path: 'state/codex', message: 'Не удалось обновить профиль Codex.' });
+      }
+      try { servers?.refresh(); } catch { logs.log('warn', 'mcp.refresh.failed', 'Не удалось обновить список серверов'); }
     }
-    try { servers?.refresh(); } catch { logs.log('warn', 'mcp.refresh.failed', 'Не удалось обновить список серверов'); }
     processes?.configChanged();
     publish('config.changed', report);
-    logs.log(report.errors.length ? 'warn' : 'info', 'config.changed', 'Файлы настроек изменились', {
+    if (!onlyProcesses || report.errors.length) logs.log(report.errors.length ? 'warn' : 'info', 'config.changed', 'Файлы настроек изменились', {
       data: { loaded: report.loaded.length, pending: report.pending.length, errors: report.errors.length },
     });
   }, redactor.containsSecret);
@@ -810,7 +813,6 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           loadedSkills: () => loadedSkillNames(configReport().loaded),
           servers: () => { try { return servers?.scan(user).items ?? []; } catch { return []; } },
           chat: replay ? [] : ['personal'],
-          serverless: replay ? [] : ['daily-mail'],
           connections: () => db.companyConnections.list().map(view => view.connection.name),
           comms: () => accounts,
           checks: checks.results,

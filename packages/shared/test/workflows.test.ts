@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { dailyMailGraph, describeGraphChanges, editableWorkflowId, graphRevision, incomingEvent, isDailyMail, isExchangeMail, requests, runStep, runSummary, nodeRequest, summaryGraph, workflowDocument } from '../src/index.js';
+import { connectSteps, dailyMailGraph, describeGraphChanges, editableWorkflowId, graphRevision, incomingEvent, isDailyMail, isExchangeMail, requests, runStep, runSummary, type GraphNode, nodeRequest, summaryGraph, workflowDocument } from '../src/index.js';
 
 const graph = () => summaryGraph('billing-digest', 'billing-api', 'billing');
 
@@ -53,7 +53,7 @@ it('validates the entire ordered path and disallows back edges, unused nodes and
   expect(workflowDocument.safeParse(data).success).toBe(false);
 });
 it('rejects expressions, credentials and incorrect step bindings', () => {
-  for (const prompt of ['={{ $env.PATH }}', '${secret:example}', 'password=example', '{"password":"sample"}', '%22password%22%3A%22sample%22', 'Bearer example', 'https://test.invalid']) {
+  for (const prompt of ['={{ $env.PATH }}', '${secret:example}', 'password=example', '{"password":"sample"}', '%22password%22%3A%22sample%22', 'Bearer example', 'http://test.invalid', 'https://user@test.invalid']) {
     const data = graph();
     Object.assign(data.nodes[1]!.parameters, { prompt });
     expect(workflowDocument.safeParse(data).success).toBe(false);
@@ -159,4 +159,11 @@ it('lets a step name the MCP servers it works with, and shows them to the person
   // The daily mail is recognised as a whole: it cannot be given a server.
   const mail = dailyMailGraph();
   expect(workflowDocument.safeParse({ ...mail, nodes: mail.nodes.map(node => node.type === 'agent' ? { ...node, parameters: { ...node.parameters, servers: ['docs'] } } : node) }).success).toBe(false);
+  // The agents of a process with «Письма» are closed (S8-11): no server either.
+  const letters = (parameters: object) => {
+    const nodes = [{ id: 'letters', name: 'Письма', type: 'letters', position: [0, 0], parameters: { source: 'apple', since: 'day' } },
+      { id: 'analyst', name: 'Разбор', type: 'agent', position: [250, 0], parameters: { role: 'analyst', model: 'default', prompt: 'Составь сводку.', ...parameters } }] as GraphNode[];
+    return workflowDocument.safeParse({ schemaVersion: 1, id: 'letters', name: 'Письма', project: 'demo', trigger: { kind: 'manual' }, nodes, connections: connectSteps(nodes) }).success;
+  };
+  expect([letters({}), letters({ servers: ['docs'] })]).toEqual([true, false]);
 });

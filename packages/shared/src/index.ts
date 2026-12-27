@@ -19,6 +19,9 @@ export * from './issue-comments.js';
 export * from './tools.js';
 
 export * from './workflow-tools.js';
+export * from './graph-edit.js';
+export * from './step-catalog.js';
+export * from './process-templates.js';
 
 export * from './routing.js';
 

@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
 import {
-  dailyMailId, isExchangeMail, sameRevision, type PublicationCard, type PublishInput, type WorkflowActor, type WorkflowRecord, type WorkflowTestReport,
+  dailyMailId, isExchangeMail, readsMailbox, sameRevision, type PublicationCard, type PublishInput, type WorkflowActor, type WorkflowRecord, type WorkflowTestReport,
 } from '@flow/shared'
 import { Check, Inbox as InboxIcon } from './icons'
 import { workflowLink } from './routes'
 import { TestReport } from './workflow-test'
 import { channelNames } from './comm-data'
 import { triggerText } from './trigger-text'
+import { blockTexts } from './workflow-status'
 
 const titles = { publish: 'Публикация', unpublish: 'Снятие с публикации', archive: 'Архивация' }
 const choices = { publish: 'Опубликовать', unpublish: 'Снять с публикации', archive: 'В архив' }
@@ -15,7 +16,7 @@ const statuses = { pending: 'Нужно решение', approved: 'Одобре
 const roles = { analyst: 'Аналитик', developer: 'Разработчик', reviewer: 'Ревьюер' }
 
 function actor({ by, tool }: WorkflowActor) {
-  return { user: 'Вы', thread: 'Codex', file: 'Из файла', system: 'Система' }[by] + ' · ' + tool
+  return { user: 'Вы', thread: 'Codex', file: 'Из файла', system: 'Система' }[by] + ' · ' + (tool === 'rights' ? 'изменились права' : tool)
 }
 
 export function PublicationRequest({ record, report, dirty }: {
@@ -26,7 +27,7 @@ export function PublicationRequest({ record, report, dirty }: {
   const { draft, applied, published } = record
   if (dirty || record.deployment === 'applying' || record.conflict || record.damagedDraft || applied?.status === 'archived') return null
   const publish = draft && report && report.id === record.id && sameRevision(draft, report.version) &&
-    (applied?.status !== 'active' || record.deployment === 'blocked' || !sameRevision(draft, applied))
+    (applied?.status !== 'active' || (record.deployment === 'blocked' && record.blocked !== 'rights') || !sameRevision(draft, applied))
   if (!publish && !published) return null
   async function request(action: PublishInput['action']) {
     if (!window.flow || busy) return
@@ -92,12 +93,12 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
       </details>)}
     </div>
     {content.report && <TestReport value={content.report} fromMessage={content.trigger.kind === 'message'} />}
-    <p className="decision-hint">{content.workflowId === dailyMailId
+    <p className="decision-hint">{readsMailbox(content)
       ? content.action === 'publish' ? <>Проверка использовала вымышленное письмо. После публикации Codex получит{' '}
-        {content.connections.includes('okno') ? 'темы и фрагменты прочитанных писем из Exchange через okno.' :
+        {content.mailbox === 'okno' || content.connections.includes('okno') ? 'темы и фрагменты прочитанных писем из Exchange через okno.' :
           'данные из видимых строк списка в Apple Mail.'}</>
-        : 'Новые запуски прекратятся. Уже сохранённые сводки останутся в памяти процессов.'
-      : 'Только локальные тестовые данные. Права доступа не изменятся. Внешних отправок нет.'}</p>
+        : 'Новые запуски прекратятся.' + (content.workflowId === dailyMailId ? ' Уже сохранённые сводки останутся в памяти процессов.' : '')
+      : 'Проверка прошла на учебных данных. Публикация не меняет права доступа и сама ничего не отправляет.'}</p>
     {error && <p role="alert">Не удалось сохранить решение. Обновите «Входящие».</p>}
     <footer>
       {pending && <>
@@ -115,15 +116,20 @@ export function Deployment({ record, disabled }: { record: WorkflowRecord; disab
   const [error, setError] = useState(false)
   const { applied, published, deployment } = record
   if (record.conflict && deployment !== 'failed' && deployment !== 'applying') return null
-  async function act(retry: boolean) {
+  async function act(what: 'start' | 'retry' | 'renew') {
     if (busy || disabled || !window.flow) return
     setBusy(true); setError(false)
     try {
-      if (retry) await window.flow.workflows.retryDeployment(record.id)
+      if (what === 'retry') await window.flow.workflows.retryDeployment(record.id)
       else if (published) {
-        const { digest, revision } = published
-        const result = await window.flow.runs.start({ workflowId: record.id, version: { digest, revision } })
-        window.location.hash = '#/processes?run=' + result.runId
+        const version = { digest: published.digest, revision: published.revision }
+        if (what === 'renew') {
+          const card = await window.flow.workflows.requestPublication({ id: record.id, action: 'publish', version })
+          window.location.hash = '#/inbox?item=' + card.id
+        } else {
+          const result = await window.flow.runs.start({ workflowId: record.id, version })
+          window.location.hash = '#/processes?run=' + result.runId
+        }
       }
     } catch { setError(true) } finally { setBusy(false) }
   }
@@ -131,8 +137,12 @@ export function Deployment({ record, disabled }: { record: WorkflowRecord; disab
     {deployment === 'applying' ? <Chip role="status">Применяем решение…</Chip> :
       deployment === 'failed' ? <>
         <p role="alert">Не удалось применить решение в n8n. Повторите после завершения активных прогонов.</p>
-        <Button onClick={() => void act(true)} disabled={busy || disabled}>Повторить применение</Button>
-      </> : deployment === 'blocked' ? <p role="alert">Подтверждение устарело. Нужна повторная проверка.</p> :
+        <Button onClick={() => void act('retry')} disabled={busy || disabled}>Повторить применение</Button>
+      </> : deployment === 'blocked' ? <>
+        <p role="alert">{blockTexts[record.blocked ?? 'decision']}</p>
+        {record.blocked === 'rights' && published && <Button variant="primary" disabled={busy || disabled}
+          onClick={() => void act('renew')}>Подтвердить ещё раз</Button>}
+      </> :
         applied?.status === 'archived' ? <Chip>В архиве</Chip> :
           applied?.status === 'inactive' ? <Chip>Снят с публикации</Chip> :
             published && applied?.status === 'active' && (deployment === 'ready' ? <>
@@ -141,7 +151,7 @@ export function Deployment({ record, disabled }: { record: WorkflowRecord; disab
               {published.graph.trigger.kind === 'message' ? <>
                 <span>Запуск по новому сообщению · {channelNames[published.graph.trigger.source]}</span>
                 <a className="run-link" href="#/inbox/messages">Открыть сообщения</a>
-              </> : <Button variant="primary" disabled={busy || disabled} onClick={() => void act(false)}>
+              </> : <Button variant="primary" disabled={busy || disabled} onClick={() => void act('start')}>
                 Запустить версию {published.revision}</Button>}
             </> : <Chip>Ожидаем подключения n8n</Chip>)}
     {error && <p role="alert">Не удалось выполнить действие. Проверьте актуальную версию.</p>}

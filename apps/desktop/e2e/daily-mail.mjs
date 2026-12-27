@@ -88,7 +88,8 @@ test('Apple Mail rehearsal uses n8n without opening Mail and schedules only afte
         if (error.code !== 'ENOENT') throw error;
         return '';
       });
-      assert.doesNotMatch(recorded, /"thread"|"prompt"|"failed"/);
+      // The check of Computer Use opens a thread of its own and says nothing in it (S8-08).
+      assert.doesNotMatch(recorded, /"prompt"|"failed"/);
     } finally {
       await app?.close();
       await rm(home, { recursive: true, force: true, maxRetries: 3 });

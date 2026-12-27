@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import { companyChat } from './company-chat.mjs';
 
 const args = process.argv.slice(2);
@@ -46,9 +47,14 @@ function review(text) {
   const complete = text.includes('sum + item.price, 0)') && text.includes('test/empty.test.mjs');
   return complete ? { outcome: 'accept', report: 'Причина устранена, тест её ловит.' } : { outcome: 'return', report: 'Нет теста на пустую корзину.' };
 }
+// S8-11: an agent of a process, longer than the 500 characters a run shows, and the summary of the letters it is given.
+const report = text => ({ report: 'Разобрано. ' + 'Подробность по пункту. '.repeat(40) + 'Писем: ' + (text.match(/ МСК · /g)?.length ?? 0) + '.' });
+const summaries = text => ({ items: JSON.parse(text).map(({ id, subject }) => ({ id, summary: 'Сводка письма «' + subject + '».' })) });
 function answer(thread, params) {
-  const roles = params.outputSchema?.properties?.outcome?.enum ?? [];
+  const fields = params.outputSchema?.properties ?? {}, roles = fields.outcome?.enum ?? [];
   const text = params.input[0].text;
+  if (fields.report && !roles.length) return report(text);
+  if (fields.items) return summaries(text);
   if (roles.includes('fix') && thread.sandbox === 'workspace-write') return develop(thread.cwd);
   if (roles.includes('accept') && thread.sandbox === 'read-only') return review(text);
   // S8-06: the step of a process in a trial run, where it has no servers.
@@ -69,30 +75,33 @@ const methods = {
   'turn/interrupt': params => { chat.stop(params); return {}; },
   'mcpServer/tool/call': () => ({ content: [] }),
   'thread/resume': params => methods['thread/start'](params),
-  'thread/start': ({ threadId, cwd, sandbox: mode, model, config, approvalPolicy = 'never' }) => {
+  'thread/start': ({ threadId, cwd, sandbox: mode, model, config, developerInstructions = '', ephemeral = false, approvalPolicy = 'never' }) => {
     // S6-15: a thread that works on code names a permission profile in place of a sandbox mode.
     const active = config.default_permissions, files = active && config.permissions[active].filesystem;
     const sandbox = files ? files[':workspace_roots']['.'] === 'write' ? 'workspace-write' : 'read-only' : mode;
     record({ thread: sandbox, closed: files && Object.entries(files).filter(([, access]) => access === 'deny').map(([path]) => path), trust: config.projects });
     const id = threadId ?? randomUUID();
-    threads.set(id, { cwd, sandbox });
+    threads.set(id, { cwd, sandbox, instructions: developerInstructions, ephemeral });
     return { thread: { id }, model: model ?? 'gpt-6.3-astra', cwd, approvalPolicy, approvalsReviewer: 'user',
       ...(active && { activePermissionProfile: { id: active, extends: null } }),
       sandbox: sandbox === 'workspace-write' ? { type: 'workspaceWrite', networkAccess: false, writableRoots: [cwd] } : { type: 'readOnly', networkAccess: false } };
   },
 };
-createInterface({ input: process.stdin }).on('line', line => {
+createInterface({ input: process.stdin }).on('line', async line => {
   const { id, method, params = {}, result } = JSON.parse(line);
   if (id === undefined) return;
   if (!method) return chat.answered({ id, result });
   if (method === 'turn/start') {
     const { threadId } = params, turnId = randomUUID();
     send({ id, result: { turn: { id: turnId, status: 'inProgress' } } });
-    if (chat.active) return void chat.turn(threadId, turnId, params.input[0].text);
+    if (chat.active && !params.outputSchema) return void chat.turn(threadId, turnId, params.input[0].text);
     let status = 'completed';
     try {
-      const result = answer(threads.get(threadId), params);
-      record({ sandbox: threads.get(threadId).sandbox, prompt: params.input[0].text, outcome: result.outcome });
+      const thread = threads.get(threadId);
+      // Longer than the 25 seconds n8n once allowed for a check.
+      if (thread.instructions.includes('Не торопись.')) await delay(27_000);
+      const result = answer(thread, params);
+      record({ sandbox: thread.sandbox, prompt: params.input[0].text, outcome: result.outcome, tools: chat.active, ephemeral: thread.ephemeral });
       send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text: JSON.stringify(result) } } });
     } catch (error) { record({ failed: String(error) }); status = 'failed'; }
     return send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status } } });

@@ -12,7 +12,7 @@ export function watchDecisions(db: Storage, catalog: WorkflowCatalog, deploy: Pi
     try {
       const { hit, launch } = card;
       const target = hit.action;
-      if (!fresh(owner,hit) || !launch || target.kind !== 'run' || current() !== owner || db.publications.rights(target.id) !== launch.rights)
+      if (!fresh(owner,hit) || !launch || target.kind !== 'run' || current() !== owner || db.publications.rights(target.id, target.version.revision) !== launch.rights)
         return false;
       const item = db.watches.get(owner, hit.watchId);
       const chosen = item.action;

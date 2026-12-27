@@ -1,6 +1,6 @@
-import type { Storage } from '@flow/db';
+import type { StepReport, Storage } from '@flow/db';
 import type { RunQueue } from '@flow/engine';
-import type { RunStep } from '@flow/shared';
+import type { Redactor } from '@flow/logging';
 import { whenParked } from './browser-step';
 import { callNews, type Decided } from './stored-calls';
 
@@ -8,18 +8,19 @@ import { callNews, type Decided } from './stored-calls';
 // slot; the person decides, the core makes the calls, and the agent finishes its step with what came of them. Cards do not
 // outlive the application, so a restart interrupts such a run, as it does one that waits for an approval.
 
-type Meta = Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>;
 export interface CallStepOptions {
   db: Storage;
   queue: () => RunQueue | undefined;
   /** The calls of a run the person has not answered yet, or that are being made. */
   calls: { waiting: (runId: string) => string[]; drop: (runId: string) => void };
+  /** The answer goes to the run past the queue, which cleans the others. */
+  redactor: Redactor;
   log: (level: 'info' | 'warn', event: string, message: string, run: string) => void;
 }
 /** How often one step may ask again. */
 const turns = 6;
 
-export function callSteps({ db, queue, calls, log }: CallStepOptions) {
+export function callSteps({ db, queue, calls, redactor, log }: CallStepOptions) {
   const news = new Map<string, Decided[]>();
   const waiters = new Map<string, () => void>();
 
@@ -35,16 +36,17 @@ export function callSteps({ db, queue, calls, log }: CallStepOptions) {
   }
   const pending = (runId: string) => !!calls.waiting(runId).length || news.has(runId);
 
-  async function go(runId: string, next: (news: string[]) => Promise<Meta>, signal: AbortSignal) {
+  async function go(runId: string, next: (news: string[]) => Promise<StepReport>, signal: AbortSignal) {
     try {
-      let meta: Meta = {};
+      let meta: StepReport = {};
       for (let turn = 0; pending(runId); turn++) {
         if (turn === turns) throw new Error('Too many turns');
         meta = await next(await answers(runId, signal));
         signal.throwIfAborted();
       }
       await whenParked(db, queue, runId, signal);
-      queue()!.resume(runId, () => db.runs.resume(runId, { ...meta, summary: meta.summary?.slice(0, 500) }));
+      const output = meta.output && redactor.text(meta.output), summary = meta.summary && redactor.text(meta.summary).slice(0, 500);
+      queue()!.resume(runId, () => db.runs.resume(runId, { ...meta, output, summary }));
       log('info', 'agent.step.done', 'Шаг агента закончен после решений человека', runId);
     } catch {
       if (signal.aborted) return;
@@ -55,7 +57,7 @@ export function callSteps({ db, queue, calls, log }: CallStepOptions) {
   return {
     pending,
     /** The step parks. `next` gives the agent the news and takes its new answer. */
-    start(runId: string, next: (news: string[]) => Promise<Meta>, signal: AbortSignal) { setImmediate(() => { void go(runId, next, signal); }); },
+    start(runId: string, next: (news: string[]) => Promise<StepReport>, signal: AbortSignal) { setImmediate(() => { void go(runId, next, signal); }); },
     decided(result: Decided) {
       const { runId } = result.subject;
       if (!runId) return;

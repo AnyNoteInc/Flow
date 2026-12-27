@@ -3,7 +3,7 @@ import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import { ToolRefusal, type ExternalOperation, type ToolContext } from '@flow/mcp';
 import {
-  externalLimit, maxToolRights, toolAlias, toolMatrix, type EditExternalPermission, type ExternalPermission, type ServerCard,
+  externalLimit, mailSource, maxToolRights, toolAlias, toolMatrix, type EditExternalPermission, type ExternalPermission, type ServerCard,
   type ToolRole, type ToolSubject,
 } from '@flow/shared';
 import type { Handlers } from './gateway';
@@ -83,7 +83,8 @@ export function externalTools(options: Options) {
   function step(subject: ToolSubject) {
     if (subject.role === 'chat' && !subject.runId && !subject.workflowId) return;
     const { graph, node } = authorizedStep(home, db, subject);
-    return { project: graph.project, servers: node.parameters.servers ?? [] };
+    // A process that reads letters has no servers (S8-11).
+    return { project: graph.project, servers: node.parameters.servers ?? [], closed: !!mailSource(graph) };
   }
 
   type Active = ReturnType<McpServers['active']>[number];
@@ -97,7 +98,7 @@ export function externalTools(options: Options) {
     if (!actor || actor !== owner()) return 'deny';
     const active = step(subject), id = active?.project;
     // S8-06: a process has no server by itself. Its step names the ones it works with; in the training build a profile may as well.
-    if (active ? !active.servers.includes(card.name) && !options.permits?.(subject, card) : subject.profileSlot) return 'deny';
+    if (active ? active.closed || !active.servers.includes(card.name) && !options.permits?.(subject, card) : subject.profileSlot) return 'deny';
     const offer = servers.offered(actor, card, tool.wire);
     if (offer?.tool.name !== tool.name || offer.tool.access !== tool.access || !selected(servers.active(actor), id).some(item => item.card.path === card.path)) return 'deny';
     if ((card.projects.length && (!id || !card.projects.includes(id))) ||

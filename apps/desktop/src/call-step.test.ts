@@ -33,7 +33,7 @@ beforeEach(async () => {
   external = externalTools({ home: app.home, db, servers: app.servers, redactor: app.redactor, owner: app.user, reviewed: vi.fn(), changed: vi.fn(), permissionsChanged: vi.fn(),
     current: subject => ['running', 'waiting'].includes(db.runs.get(subject.runId!).status), decided: result => waits.decided(result) });
   authority = toolAuthority({ operations: () => ({}), external: external.operations, isolated: () => true, policy: () => 'deny', sensitive: () => false, audit: vi.fn(), current: () => true });
-  const waits = callSteps({ db, queue: () => queue, calls: { waiting: external.waiting, drop: external.endRun }, log: vi.fn() });
+  const waits = callSteps({ db, queue: () => queue, calls: { waiting: external.waiting, drop: external.endRun }, redactor: createRedactor(), log: vi.fn() });
   const catalog = workflowCatalog(app.home, db.graphs, createRedactor());
   const source = summaryGraph('daily', 'billing-api', 'billing');
   const graph = { ...source, nodes: source.nodes.map(node => node.type === 'agent' ? { ...node, parameters: { ...node.parameters, servers: ['docs'] } } : node) };
@@ -52,7 +52,7 @@ beforeEach(async () => {
       }, task) };
     } finally { release(); }
   }, () => undefined, vi.fn(), () => undefined, () => true, undefined, undefined,
-  { recent: () => [], connection: () => ({ kind: 'sentry' }) as never, comment: () => undefined, area: {} as never }, undefined, waits);
+  { recent: () => [], connection: () => ({ kind: 'sentry' }) as never, comment: () => undefined, note: () => '', area: {} as never }, undefined, undefined, waits);
   queue = createRunQueue({ store: db.runs, slots: 1, interval: 20, ...runs });
   queue.connect({ port: 4200, request: vi.fn(async (_method: string, path: string) => path.endsWith('/stop') ? {} : { id: execution, workflowId: 'daily-copy', status: engine }) as never,
     webhook: vi.fn(async () => ({ executionId: execution })) as never, resume: resumed as never },
@@ -104,6 +104,7 @@ it('parks an agent step whose call waits for the person and finishes it with wha
   expect(inputs[1]).toContain('Человек разрешил карточку ' + first!.id);
   expect(inputs[1]).toContain('Человек отклонил карточку ' + second!.id);
   expect(app.db.runs.detail(run.id).steps.at(-1)).toMatchObject({ kind: 'agent', status: 'completed', summary: 'Один комментарий добавлен, второй отклонён.' });
+  expect(app.db.runs.output(run.id, app.db.runs.detail(run.id).steps.at(-1)!.id)).toBe('Один комментарий добавлен, второй отклонён.');
   await run.perform('compose', run.node('draft'));
   engine = 'success';
   await vi.waitFor(() => expect(run.status()).toBe('completed'));

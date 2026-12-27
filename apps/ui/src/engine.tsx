@@ -9,7 +9,7 @@ import { useEngine } from './engine-status'
 import { WorkflowShelf } from './workflow-shelf'
 import { workflowLink } from './routes'
 import { Sample } from './sample'
-import type { RunDetail, RunSummary, StepKind } from '@flow/shared'
+import { mailSource, type RunDetail, type RunSummary, type StepKind, type WorkflowDocument } from '@flow/shared'
 import { Logs } from './logs'
 import { DeliveryResult } from './delivery'
 import { AgentScreen } from './agent-screen'
@@ -99,12 +99,28 @@ function useHistory(requested?: string) {
     listFailed, detailFailed: !!current && current === detailFailed, retry: () => setAttempt(n => n + 1) }
 }
 
+/** The version a run works by: its blocks have the names the person gave them. Null until it is read, and when there is none. */
+function useRunGraph(run?: RunDetail) {
+  const [graph, setGraph] = useState<WorkflowDocument | null>(null)
+  const id = run?.workflowId, revision = run?.version?.revision
+  useEffect(() => {
+    let active = true
+    setGraph(null)
+    if (id && revision) window.flow?.workflows.version({ id, revision }).then(item => { if (active) setGraph(item.graph) }, () => { /* The kinds of the steps stay. */ })
+    return () => { active = false }
+  }, [id, revision])
+  return graph
+}
+
 interface ProcessProps { conversations:CommData;replay: boolean; live?: boolean; selected?: string; log?: boolean; step?: string
   /** Only the list of runs and the chosen one, without the shelf of processes. */
   history?: boolean }
 export function Processes({ conversations,replay, live = false, selected, log, step: target, history = false }: ProcessProps) {
   const engine = useEngine()
   const { list, current, select, detail, listFailed, detailFailed, retry } = useHistory(selected)
+  const graph = useRunGraph(detail)
+  // The history of a process that reads letters holds only neutral lines (S8-11): there is nothing in them to remember.
+  const letters = !!graph && !!mailSource(graph)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState(false)
   useEffect(() => { setError(false) }, [current])
@@ -195,9 +211,10 @@ export function Processes({ conversations,replay, live = false, selected, log, s
             ref={step.id === target ? highlight : undefined} aria-current={step.id === target ? 'step' : undefined}>
             {step.status === 'completed' ? <CheckCircle2 size={22} /> : <CircleDashed size={22} />}
             <div><strong>{detail.workflowId === 'mail-digest' && step.nodeId === 'save' ? 'Запись в память' :
-              detail.workflowId === 'mail-digest' && step.nodeId === 'move' ? 'Перенос в корзину' : names[step.kind]}</strong>
+              detail.workflowId === 'mail-digest' && step.nodeId === 'move' ? 'Перенос в корзину' : graph?.nodes.find(node => node.id === step.nodeId)?.name ?? names[step.kind]}</strong>
               {step.summary && <p>{step.summary}</p>}
-              {(replay || live) && step.status === 'completed' && step.summary && <Remember origin={{ kind: 'step', step: step.id, run: detail.id }} text={step.summary} />}
+              {step.status === 'completed' && step.summary && <FullResult run={detail.id} step={step.id} summary={step.summary} />}
+              {(replay || live) && !letters && step.status === 'completed' && step.summary && <Remember origin={{ kind: 'step', step: step.id, run: detail.id }} text={step.summary} />}
             </div>
             <time dateTime={step.startedAt}>{time(step.startedAt)}</time>
             <Badge status={step.status} />
@@ -214,6 +231,20 @@ export function Processes({ conversations,replay, live = false, selected, log, s
   </>
 }
 
+
+/** S8-11: the run keeps the first 500 characters of an answer, and the core hands out the whole on request. */
+function FullResult({ run, step, summary }: { run: string; step: string; summary: string }) {
+  const [text, setText] = useState<string | null>()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let active = true
+    setFailed(false)
+    window.flow?.runs.output({ runId: run, stepId: step }).then(value => { if (active) setText(value) }, () => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [run, step])
+  if (failed) return <p role="alert">Не удалось прочитать результат целиком.</p>
+  return text && text !== summary ? <details><summary>Результат целиком</summary><p className="step-output">{text}</p></details> : null
+}
 
 const stages: { label: string; group: StepKind[] }[] = [
   { label: 'Sentry', group: ['dispatch', 'checkout'] },
