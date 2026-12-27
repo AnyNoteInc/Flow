@@ -46,11 +46,12 @@ export type ViewReason = ViewRefusal | 'failed'
 export interface View<T> { value?: T; reason?: ViewReason; reload: () => void }
 /**
  * One view of a repository. `key` says what is shown: another key starts empty, and no key asks nothing. A new `serial`
- * reads the same again while the old answer stays on the screen.
+ * reads the same again while the old answer stays on the screen; when that fails, it stays next to the reason.
  */
 export function useView<T>(key: string | undefined, read: () => Promise<ViewAnswer<T>>, serial = 0): View<T> {
   const [answer, set] = useState<{ key: string; value?: T; reason?: ViewReason }>()
   const [again, retry] = useState(0)
+  const fail = (reason: ViewReason) => set(previous => ({ key: key!, reason, ...previous?.key === key && previous?.value !== undefined && { value: previous.value } }))
   const ask = useRef(read)
   useEffect(() => { ask.current = read })
   useEffect(() => {
@@ -61,8 +62,8 @@ export function useView<T>(key: string | undefined, read: () => Promise<ViewAnsw
       if (result.ok) set({ key, value: result.value })
       // A newer question of the same kind went first. This one is still on the screen, so it is asked again.
       else if (result.reason === 'replaced') timer = setTimeout(start, 400)
-      else set({ key, reason: result.reason })
-    }, () => { if (live) set({ key, reason: 'failed' }) })
+      else fail(result.reason)
+    }, () => { if (live) fail('failed') })
     start()
     return () => { live = false; clearTimeout(timer) }
   }, [key, serial, again])

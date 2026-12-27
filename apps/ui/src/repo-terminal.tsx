@@ -58,6 +58,9 @@ export function TerminalTab({ repo }: { repo: Repo }) {
   if (!data || !list) return <p className="repos-quiet" role="status">Читаем терминалы…</p>
   if (!copy) return <Empty action={<Button variant="tonal" onClick={() => repo.work({})}>Выбрать ветку</Button>}>
     Терминал открывается в копии ветки внутри «Потока», чтобы ваша папка осталась как есть.</Empty>
+  // The copy is named only where there is more than one to tell apart.
+  const many = new Set(mine.map(item => item.copy)).size > 1
+  const nameOf = (item: TerminalInfo) => [(many || !item.run) && item.title, item.run && commandNames[item.run]].filter(Boolean).join(' · ')
   const saved = (['setup', 'build', 'test'] as const).filter(kind => data.commands[kind] !== null)
   return <div className="repo-terminal">
     <div className="repo-bar">
@@ -68,7 +71,7 @@ export function TerminalTab({ repo }: { repo: Repo }) {
     </div>
     {error && <Notice kind="warning">{error}</Notice>}
     {mine.length > 0 ? <div className="terminals">
-      <TerminalTabs list={mine} active={shown?.id} choose={setActive} close={id => void close(id)} name={item => item.title + (item.run ? ' · ' + commandNames[item.run] : '')}
+      <TerminalTabs list={mine} active={shown?.id} choose={setActive} close={id => void close(id)} name={nameOf}
         add={<Button variant="text" disabled={busy} onClick={() => void start()}>Новый терминал</Button>} />
       {shown && <TerminalScreen key={shown.id} info={shown} attach={attach} />}
     </div> : <Empty action={<Button variant="tonal" disabled={busy} onClick={() => void start()}>Открыть терминал</Button>}>
