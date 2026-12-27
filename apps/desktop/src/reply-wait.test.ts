@@ -176,7 +176,7 @@ it('goes on without an answer when the time is up, and fails at once when nobody
   expect(resumeWait).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'timeout', 'Срок истёк, условие не выполнилось');
   expect(late.waits.found(late.run.id)).toBeUndefined();
 });
-it.each([['signin', true], ['access', true], ['gone', true], ['unsupported', true], ['offline', false], ['quota', false], ['check', false]])(
+it.each([['signin', true], ['access', true], ['gone', true], ['variable', true], ['unsupported', true], ['offline', false], ['quota', false], ['check', false]])(
   'on «%s» the run fails only when no later reading can help (%s)', async (trouble, fails) => {
     const { waits, run, hit, pause, fail } = observing();
     await pause();

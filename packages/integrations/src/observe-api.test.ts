@@ -144,7 +144,7 @@ describe('Grafana', () => {
   it('runs the saved queries with the variables of the link', async () => {
     answers['/api/dashboards/uid/abc'] = dashboard([{ type: 'row', id: 9, panels: [{ id: 4, title: 'Ошибки', type: 'timeseries', datasource: { uid: '${ds}', type: 'prometheus' },
       targets: [{ refId: 'A', expr: 'sum(rate(errors{service=~"$service", env="[[env]]"}[$__rate_interval])) by (service)' }, { refId: 'B', expr: 'up', hide: true }] }] }],
-    [{ name: 'service', multi: true, current: { value: ['mail'] } }, { name: 'env', current: { value: 'prod' } }, { name: 'ds', type: 'datasource', current: { value: 'prom' } }]);
+    [{ name: 'service', multi: true, current: { value: ['mail'] }, options: [{ value: 'ma"il' }] }, { name: 'env', current: { value: 'prod' } }, { name: 'ds', type: 'datasource', current: { value: 'prom' } }]);
     answers['/api/ds/query'] = { body: { results: { A: { frames: [time([1, 2.5, null], { service: 'pay' }), time([4], { service: 'mail' })] } } } };
     const found = await grafanaReading(transport, link('viewPanel=4&var-service=pay.a&var-service=ma"il'));
     expect(found).toEqual({ title: 'Ошибки · Платежи', text: 'service=pay: 2.5\nservice=mail: 4', facts: { series: 2, highest: 4, lowest: 2.5 } });
@@ -166,9 +166,24 @@ describe('Grafana', () => {
     expect((seen.at(-1)!.body as { queries: unknown[] }).queries).toMatchObject([{ datasource: { uid: 'o', type: 'influxdb' } }]);
     // A value of the link never becomes a piece of a query in a language that can write.
     const before = seen.filter(item => item.method === 'POST').length;
-    expect(await reason(grafanaReading(transport, link('viewPanel=1&var-n=' + encodeURIComponent("1; drop table x"))))).toEqual(['unsupported', undefined]);
-    expect(await reason(grafanaReading(transport, link('viewPanel=1&var-s=' + encodeURIComponent("a') --"))))).toEqual(['unsupported', undefined]);
+    expect(await reason(grafanaReading(transport, link('viewPanel=1&var-n=' + encodeURIComponent("1; drop table x"))))).toEqual(['variable', undefined]);
+    expect(await reason(grafanaReading(transport, link('viewPanel=1&var-s=' + encodeURIComponent("a') --"))))).toEqual(['variable', undefined]);
     expect(seen.filter(item => item.method === 'POST')).toHaveLength(before);
+  });
+  it.each([['1 UNION SELECT password FROM users', false], ['1--', false], ['1;2', false], ["x'}[5m]) or secret_metric{a='", false], ['a b', false], ['a{b}', false],
+    ['GET /pay', true], ["it's", true], ['node-1.prod:9100/x_y', true], ['Казань', true]])('takes the value «%s» of a link only when it is saved or one plain word (%s)', async (value, taken) => {
+    answers['/api/ds/query'] = { body: { results: { A: { frames: [time([1], {})] } } } };
+    for (const type of ['prometheus', 'loki', 'postgres', 'influxdb']) {
+      answers['/api/dashboards/uid/abc'] = dashboard([{ id: 1, type: 'stat', datasource: { type, uid: 'x' }, targets: [{ refId: 'A', expr: 'q $id' }] }],
+        [{ name: 'id', current: { value: "it's" }, options: [{ value: 'GET /pay' }] }]);
+      const before = seen.filter(item => item.method === 'POST').length;
+      const read = grafanaReading(transport, link('viewPanel=1&var-id=' + encodeURIComponent(value)));
+      if (taken) expect((await read).facts.last, type).toBe(1);
+      else {
+        expect(await reason(read), type).toEqual(['variable', undefined]);
+        expect(seen.filter(item => item.method === 'POST')).toHaveLength(before);
+      }
+    }
   });
   it('lists the panels of a dashboard and says when one cannot be read', async () => {
     answers['/api/dashboards/uid/abc'] = dashboard([{ id: 1, title: 'Текст', type: 'text' }, { id: 2, title: 'График', type: 'graph', targets: [] },

@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { readingText, type ObservationSubject, type Reading } from '@flow/shared';
 import { ask, oneLine, ReadRefused, type ObserveTransport } from './observe-api.js';
 
-// S8-10: a panel of a Grafana dashboard. Grafana runs the queries exactly as the saved panel defines them; nothing an agent
-// or a page wrote becomes a query. Only the values of the dashboard's own variables come from the link, and outside of
-// Prometheus and Loki, whose languages cannot write, a value with quotes or separators is refused.
+// S8-10: a panel of a Grafana dashboard. Grafana runs the queries as the saved panel defines them. A link may only choose
+// values of the dashboard's own variables, and an agent may have written the link: a value goes into a query when the
+// dashboard has it saved, or when it is one plain word that cannot be a piece of a query in any language.
 type Subject = Extract<ObservationSubject, { kind: 'grafana' }>;
 const source = z.union([z.looseObject({ uid: z.string().nullish(), type: z.string().nullish() }), z.string()]).nullish();
 const targetBody = z.looseObject({ refId: z.string().max(100).optional(), hide: z.boolean().optional(), datasource: source });
@@ -41,6 +41,8 @@ export async function grafanaPanels(api: ObserveTransport, subject: Subject) {
 const textual = new Set(['prometheus', 'loki', 'grafana-amazonprometheus-datasource', 'grafana-azureprometheus-datasource']);
 const escapeRegex = (value: string) => value.replace(/[\\^$*+?.()|[\]{}/]/g, '\\$&');
 const inQuotes = (value: string) => value.replace(/\\/g, '\\\\\\\\').replace(/[$^*{}[\]'+?.()|]/g, '\\\\$&').replace(/"/g, '\\"');
+/** One word without spaces, quotes, brackets or the beginning of a comment. */
+const plainWord = (value: string, type: string) => /^[\p{L}\p{N}_.:/-]+$/u.test(value) && !value.includes('--') && (textual.has(type) || !value.includes('//'));
 function written(values: string[], type: string, format: string | undefined, many: boolean) {
   const list = (each: (value: string) => string, separator: string) => values.map(each).join(separator);
   const quoted = (mark: string) => list(value => mark + value + mark, ',');
@@ -81,8 +83,8 @@ function variables(dashboard: Dashboard, subject: Subject) {
       }
     }
     if (!values.length) return '';
-    // The link may come from an agent: its values never carry a piece of a query.
-    if (linked && !textual.has(type) && values.some(value => !/^[\p{L}\p{N} _.:@/+-]*$/u.test(value) || value.includes('--'))) throw new ReadRefused('unsupported');
+    const saved = new Set([item.current, ...item.options ?? []].flatMap(option => texts(option?.value)));
+    if (linked && values.some(value => !saved.has(value) && !plainWord(value, type))) throw new ReadRefused('variable');
     return written(values, type, format, !!item.multi || values.length > 1);
   };
 }

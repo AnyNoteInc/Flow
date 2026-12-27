@@ -11,7 +11,7 @@ const repository: ObservationSubject = { kind: 'repository', folder: randomUUID(
 /** What the process gets as its event when the person allows the start. */
 function started(closed: boolean) {
   const card = { id: hit.id, version: 1, digest: 'b'.repeat(64), status: 'applying', hit, launch: { runId: randomUUID(), rights: 'r' } };
-  const enqueue = vi.fn((..._: unknown[]) => ({ run: { id: card.launch.runId } }));
+  const enqueue = vi.fn((...args: unknown[]) => ({ args, run: { id: card.launch.runId } }));
   const decide = watchDecisions({
     notices: { get: () => card, decide: () => card, confirmed: () => card, finish: () => card }, runs: { find: () => undefined }, publications: { rights: () => 'r' },
     observations: { get: () => ({ status: 'triggered', revision: 2, action: hit.action }) },

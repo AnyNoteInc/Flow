@@ -10,7 +10,7 @@ export const observedKinds: Record<ObservationSubject['kind'], string> = {
 }
 export const troubleLabels: Record<ObservationTrouble, string> = {
   signin: 'Нужен вход', access: 'Нет доступа', offline: 'Нет связи', quota: 'Сервер просит подождать', gone: 'Не найдено',
-  unsupported: 'Не читается', check: 'Не с чем сравнить', budget: 'Проверки на сегодня закончились',
+  variable: 'Другое значение переменной', unsupported: 'Не читается', check: 'Не с чем сравнить', budget: 'Проверки на сегодня закончились',
 }
 /** What went wrong with a saved observation and what to do about it. */
 export function troubleText(item: Pick<ObservationView, 'error' | 'subject' | 'rule'>): string {
@@ -25,6 +25,7 @@ export function troubleText(item: Pick<ObservationView, 'error' | 'subject' | 'r
     case 'quota': return subject.kind === 'app' ? 'Экраном занят агент. «Поток» прочитает позже.' : 'Сервер ограничил число запросов. «Поток» прочитает позже.'
     case 'gone': return subject.kind === 'tool' ? 'Сервер или инструмент не найден. Проверьте его в «Расширения → MCP-серверы».' :
       'Этого больше нет: удалили, перенесли или закрыли от вас.'
+    case 'variable': return 'Значения переменной из ссылки больше нет среди сохранённых на доске. Поставьте наблюдение по новой ссылке.'
     case 'unsupported': return 'Прочитать это не получается.'
     case 'check': return item.rule.kind === 'number' ? 'Числа, с которым сравнивает условие, сейчас нет или сменилась единица. Измените условие, если так и останется.' :
       'В прочитанном нет того, что сравнивает условие, или есть похожее на пароль. Измените условие, если так и останется.'
@@ -35,7 +36,7 @@ export function troubleText(item: Pick<ObservationView, 'error' | 'subject' | 'r
 /** Why the core did not save what the form sent. */
 export const refusalText: Record<ObservationRefusal, string> = {
   signin: 'Адрес просит войти.', access: 'Нет прав на просмотр.', offline: 'Адрес не отвечает.', quota: 'Сервер просит подождать.', gone: 'Это не найдено.',
-  unsupported: 'Прочитать это не получается.', check: 'Условие нельзя проверить на прочитанном.', budget: 'Проверки через Codex на сегодня закончились.',
+  variable: 'В ссылке есть значение переменной, которого нет на доске.', unsupported: 'Прочитать это не получается.', check: 'Условие нельзя проверить на прочитанном.', budget: 'Проверки через Codex на сегодня закончились.',
   long: 'Адрес слишком длинный. Возьмите ссылку, в которой меньше выбранных значений.',
   limit: 'Наблюдений уже столько, сколько разрешено. Снимите лишнее или поднимите предел в «Настройки → Наблюдения».',
   late: 'Этот срок уже прошёл. Выберите более поздний.', stale: 'Наблюдение или процесс изменились. Откройте форму заново.',

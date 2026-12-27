@@ -106,8 +106,8 @@ export function observationFits({ subject, rule, everyMinutes: pace }: { subject
     (subject.kind !== 'grafana' || subject.panel !== undefined);
 }
 
-/** Why nothing was read. `signin` and `gone` need the person; the others may pass by themselves. */
-export const readFailure = z.enum(['signin', 'access', 'offline', 'quota', 'gone', 'unsupported']);
+/** Why nothing was read. `variable`: the link gives a variable of the dashboard a value that is not saved there. */
+export const readFailure = z.enum(['signin', 'access', 'offline', 'quota', 'gone', 'variable', 'unsupported']);
 export type ReadFailure = z.infer<typeof readFailure>;
 export const observedFacts = z.record(z.string().regex(/^[a-z][A-Za-z0-9]{0,39}$/), z.union([z.string().max(300), z.number(), z.boolean()]))
   .refine(facts => Object.keys(facts).length <= 24);

@@ -24741,6 +24741,7 @@
         "offline",
         "quota",
         "gone",
+        "variable",
         "unsupported",
         "check",
         "budget"
@@ -25101,6 +25102,7 @@
                 "offline",
                 "quota",
                 "gone",
+                "variable",
                 "unsupported",
                 "check",
                 "budget",

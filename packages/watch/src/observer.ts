@@ -35,7 +35,7 @@ const laneOf = (subject: ObservationSubject): keyof typeof lanes => subject.kind
 const troubleText: Record<ObservationTrouble, string> = {
   signin: 'Адрес открывается только после входа. Войдите и включите «С моим входом».', access: 'Доступ закрыт: у вас нет прав на просмотр.',
   offline: 'Адрес не отвечает несколько проверок подряд.', quota: 'Сервер ограничил число запросов.', gone: 'Не найдено: это удалили, перенесли или закрыли от вас.',
-  unsupported: 'Прочитать это не получается.', check: 'В прочитанном больше нет того, что сравнивает условие.', budget: 'Проверки через Codex на сегодня закончились.',
+  variable: 'В ссылке есть значение переменной, которого нет среди сохранённых на доске Grafana.', unsupported: 'Прочитать это не получается.', check: 'В прочитанном больше нет того, что сравнивает условие.', budget: 'Проверки через Codex на сегодня закончились.',
 };
 const wait = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   const timer = setTimeout(resolve, ms);
