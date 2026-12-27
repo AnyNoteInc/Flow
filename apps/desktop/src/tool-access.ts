@@ -3,8 +3,8 @@ import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import { ToolRefusal, type ExternalOperation, type ToolContext } from '@flow/mcp';
 import {
-  externalLimit, mailSource, maxToolRights, toolAlias, toolMatrix, type EditExternalPermission, type ExternalPermission, type ServerCard,
-  type ToolRole, type ToolSubject,
+  externalLimit, mailSource, maxToolRights, toolAlias, toolMatrix, type EditServerRights, type ExternalPermission, type ServerCard,
+  type ToolPolicy, type ToolRole, type ToolSubject,
 } from '@flow/shared';
 import type { Handlers } from './gateway';
 import type { McpServers } from './mcp-servers';
@@ -17,6 +17,8 @@ interface Options {
   home: string; db: Storage; servers: Pick<McpServers, 'known' | 'active' | 'offered' | 'call'>; redactor: Redactor;
   owner: (generation?: number) => string | undefined;
   current: (subject: ToolSubject) => boolean;
+  /** Servers can be reached at all: for a reading without a turn. */
+  ready: () => boolean;
   /** The training build: the approved profile of a role may bring servers of its own. */
   permits?: (subject: ToolSubject, card: ServerCard) => boolean;
   reviewed: Parameters<typeof storedCalls>[0]['log'];
@@ -63,15 +65,15 @@ export function externalTools(options: Options) {
     const entries = servers.active(actor).flatMap(({ card, tools }) => card.roles.flatMap(role => tools.map(tool => entry(actor, card, role, tool))));
     return toolMatrix.parse({ epoch: db.access.epoch(), entries: entries.slice(0, maxToolRights) });
   }
-  function change(input: EditExternalPermission) {
-    const actor = user(input.generation);
-    const item = matrix(actor).entries.find(row => row.role === input.role && row.digest === input.digest &&
-      row.path === input.path && row.revision === input.revision && row.tool === input.tool && row.name === input.name);
-    if (!item) throw new ToolRefusal('denied');
-    if (input.change.kind === 'domain') db.toolActions.set(actor, input.epoch, item.domain, input.change.policy);
+  function change({ generation, epoch, path, revision, digest, change }: EditServerRights) {
+    const actor = user(generation);
+    const rows = matrix(actor).entries.filter(row => row.path === path && row.revision === revision && row.digest === digest);
+    if (!rows.length) throw new ToolRefusal('denied');
+    if (change.kind === 'domain') db.toolActions.set(actor, epoch, rows[0]!.domain, change.policy);
     else {
-      if (input.change.policy === 'allow' && item.requiresReview) throw new ToolRefusal('denied');
-      db.toolActions.set(actor, input.epoch, item.name, input.change.policy, item.role, item.path);
+      const named = new Set(change.tools), chosen = rows.filter(row => named.has(row.tool));
+      if (new Set(chosen.map(row => row.tool)).size !== named.size || change.policy === 'allow' && chosen.some(row => row.requiresReview)) throw new ToolRefusal('denied');
+      db.toolActions.setAll(actor, epoch, change.policy, chosen.map(row => ({ target: row.name, role: row.role, path })));
     }
     permissionsChanged();
     calls.refresh();
@@ -106,6 +108,27 @@ export function externalTools(options: Options) {
     return entry(actor, card, subject.role, tool).effective;
   }
 
+  /** The tool as an operation of this caller. Its right is `allowed`, asked again right before the call leaves. */
+  function operation(subject: ToolSubject, card: ServerCard, tool: StoredTool, allowed: () => ToolPolicy, short = false) {
+    const verify = (context: ToolContext) => { if (!isDeepStrictEqual(context.subject, subject) || allowed() !== context.decision) throw new ToolRefusal('denied'); };
+    const run = async (args: Record<string, unknown>, context: ToolContext) => {
+      verify(context);
+      const sent = structuredClone(args);
+      const check = () => {
+        context.check();
+        if (allowed() !== context.decision || !isDeepStrictEqual(sent, args) || redactor.containsSecret(JSON.stringify(sent))) throw new ToolRefusal('cancelled');
+      };
+      check();
+      return servers.call(subject.account!, card, tool, sent, { signal: context.signal, check });
+    };
+    const about = 'Сервер «' + card.title + '». ' + (tool.about || tool.title || tool.wire);
+    return { verify, bound: {
+      description: { name: toolAlias(card.name, tool.name), description: about.slice(0, short ? 200 : 1024),
+        inputSchema: (short ? toolSchema(tool.schema, redactor.containsSecret, [0]) : tool.schema) ?? { type: 'object' } },
+      policy: allowed, parse: readArguments, run,
+    } satisfies ExternalOperation };
+  }
+
   function operations(subject: ToolSubject): ExternalOperation[] {
     const actor = subject.account;
     const live = db.runs.mode !== 'replay';
@@ -119,26 +142,21 @@ export function externalTools(options: Options) {
     if (found.length > externalLimit) found.sort((a, b) => a.rank - b.rank).splice(externalLimit);
     const short = found.reduce((size, { tool }) => size + tool.about.length + JSON.stringify(tool.schema).length, 0) > maxCatalog;
     return found.map(({ card, tool }) => {
-      const allowed = () => policy(subject, card, tool);
-      const verify = (context: ToolContext) => { if (!isDeepStrictEqual(context.subject, subject) || allowed() !== context.decision) throw new ToolRefusal('denied'); };
-      const run = async (args: Record<string, unknown>, context: ToolContext) => {
-        verify(context);
-        const sent = structuredClone(args);
-        const check = () => {
-          context.check();
-          if (allowed() !== context.decision || !isDeepStrictEqual(sent, args) || redactor.containsSecret(JSON.stringify(sent))) throw new ToolRefusal('cancelled');
-        };
-        check();
-        return servers.call(actor, card, tool, sent, { signal: context.signal, check });
-      };
-      const about = 'Сервер «' + card.title + '». ' + (tool.about || tool.title || tool.wire);
-      return {
-        description: { name: toolAlias(card.name, tool.name), description: about.slice(0, short ? 200 : 1024),
-          inputSchema: (short ? toolSchema(tool.schema, redactor.containsSecret, [0]) : tool.schema) ?? { type: 'object' } },
-        policy: allowed, parse: readArguments, run,
-        ask(args: Record<string, unknown>, context: ToolContext) { verify(context); context.check(); return calls.ask(subject, card, tool, args, step(subject)?.project); },
-      };
+      const { verify, bound } = operation(subject, card, tool, () => policy(subject, card, tool), short);
+      return { ...bound, ask(args: Record<string, unknown>, context: ToolContext) { verify(context); context.check(); return calls.ask(subject, card, tool, args, step(subject)?.project); } };
     });
+  }
+  /**
+   * What an observation may call by the clock (S8-10), while no turn runs: only a tool whose server says that it reads, and only
+   * with the right «Разрешить». A tool that says nothing may change something every time it is called, even when the person allowed it.
+   */
+  function scheduled(subject: ToolSubject): ExternalOperation[] {
+    const actor = subject.account;
+    if (!actor || actor !== owner() || subject.role !== 'chat' || subject.runId || subject.workflowId || subject.profileSlot || !options.ready()) return [];
+    return selected(servers.active(actor)).flatMap(({ card, tools }) => tools.flatMap(tool => {
+      const allowed = () => options.ready() && tool.access === 'read' && access(subject, card, tool) === 'allow' ? 'allow' : 'deny';
+      return tool.unusable || allowed() === 'deny' ? [] : [operation(subject, card, tool, allowed).bound];
+    }));
   }
   const handlers: Handlers = {
     'mcp.permissions': ({ generation }) => matrix(user(generation)),
@@ -170,7 +188,7 @@ export function externalTools(options: Options) {
     });
   }
 
-  return { handlers, operations, policies, declarations, refresh: calls.refresh,
+  return { handlers, operations, scheduled, policies, declarations, refresh: calls.refresh,
     /** The person removed the session: nobody is left to hear about its cards. */
     forget: (conversation: string) => calls.drop(subject => subject.conversation === conversation),
     /** The calls of a run that wait for the person or the server, and the end of that run. */

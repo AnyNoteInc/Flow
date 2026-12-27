@@ -75,6 +75,46 @@ it('asks again when the command changes and stops what ran before', async () => 
   expect(app.card()).toMatchObject({ status: 'on', digest });
 });
 
+const all = () => app.servers.handlers['mcp.connectAll']!({ generation: 7, servers: app.list().items.map(({ path, revision, digest }) => ({ path, revision, digest })) });
+it('turns on the servers of an older profile with one press, and the window shows each command and address in full', async () => {
+  const locked = await website({ key: 'demo-value-7391' }), open = await website();
+  app.write(programFile('docs').replace('[mcp_servers."docs"]', '[mcp_servers."docs"]\nenabled = false'));
+  app.write('[mcp_servers.lost]\ncommand = "flow-no-such-program"\n', 'lost.toml');
+  app.write('[mcp_servers.tracker]\nurl = "' + locked.url + '"\nhttp_headers = { X-Api-Key = "${secret:X-Api-Key}" }\n', 'tracker.toml');
+  app.write('[mcp_servers.wiki]\nurl = "' + open.url + '"\n', 'wiki.toml');
+  app.write('[mcp_servers.private]\ncommand = "/usr/bin/true"\ncwd = "."\n[mcp_servers.private.flow]\ndesktop_only = true\n', 'private.toml');
+  app.state.approve = false;
+  expect(await all()).toMatchObject({ ok: false, reason: 'declined' });
+  expect([open.requests, locked.requests, app.list().items.some(item => item.agreed)]).toEqual([[], [], false]);
+  app.state.approve = true;
+  app.state.questions.length = 0;
+  expect(await all()).toMatchObject({ ok: true });
+  expect(app.state.questions).toHaveLength(1);
+  const [{ message, detail, button }] = app.state.questions as [{ message: string; detail: string; button: string }];
+  expect([message, button]).toEqual(['Включить эти серверы: 3?', 'Включить все']);
+  for (const text of [app.card().target, 'Программа: ', 'Папка: ', open.url, locked.url, 'X-Api-Key']) expect(detail).toContain(text);
+  expect(detail).not.toMatch(/usr.bin.true|flow-no-such-program/);
+  expect(Object.fromEntries(app.list().items.map(item => [item.path.slice(4, -5), [item.status, item.agreed, item.reason]]))).toEqual({
+    docs: ['on', true, undefined], lost: ['new', false, 'program'], tracker: ['key', true, 'key'], wiki: ['on', true, undefined], private: ['off', false, 'desktop'] });
+  // Its key is the only thing missing: no other question after it.
+  expect(await app.act('setKey', { value: 'demo-value-7391' }, app.card('mcp/tracker.toml'))).toMatchObject({ ok: true });
+  expect(app.card('mcp/tracker.toml').status).toBe('on');
+  expect(app.state.questions).toHaveLength(1);
+});
+
+it('splits a long list between windows, stops at the first refusal and turns on nothing that changed meanwhile', async () => {
+  const site = await website();
+  for (let index = 0; index < 7; index++) app.write('[mcp_servers.s' + index + ']\nurl = "' + site.url + '?n=' + index + '"\n', 's' + index + '.toml');
+  app.state.during = () => {
+    if (app.state.questions.length === 1) app.write('[mcp_servers.s0]\nurl = "' + site.url + '?other"\n', 's0.toml');
+    app.state.approve = app.state.questions.length === 1;
+  };
+  expect(await all()).toMatchObject({ ok: true });
+  expect(app.state.questions.map(item => item.message)).toEqual(['Включить эти серверы: 5?', 'Включить эти серверы: 2?']);
+  expect(app.state.questions[0]!.detail).toContain('Окно 1 из 2');
+  expect(app.list().items.map(item => item.status)).toEqual(['new', 'on', 'on', 'on', 'on', 'new', 'new']);
+});
+
 it('starts nothing when the file changes while the window is open', async () => {
   const mark = join(app.home, 'mark');
   app.write(programFile('docs'));

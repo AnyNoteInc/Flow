@@ -217,6 +217,7 @@ export const requestChannels = [
   'mcp.inspect',
   'mcp.save',
   'mcp.connect',
+  'mcp.connectAll',
   'mcp.disable',
   'mcp.setKey',
   'mcp.authenticate',

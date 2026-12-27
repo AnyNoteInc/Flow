@@ -91,6 +91,33 @@ it.each(['approve', 'reject'] as const)('expires %s if the draft was replaced by
 });
 
 
+it('tells the session of the chat what became of its card, once it is applied (S8-06)', () => {
+  const told = vi.fn();
+  const service = commandReview(db, catalog, changed, vi.fn(), undefined, told);
+  const conversation = randomUUID();
+  const ask = (name: string, scope = {}) => {
+    const { cardId } = service.draft('workflow_update', { ...graph, name }, revisionOf(catalog.get(id).draft!), { decision: 'ask', signal: new AbortController().signal, check: vi.fn(),
+      subject: { role: 'chat', area: 'personal', threadId: randomUUID(), session: randomUUID(), conversation, ...scope } });
+    const { version, digest } = db.commands.get(cardId);
+    return { id: cardId, version, digest };
+  };
+  const first = ask('Краткая сводка');
+  vi.spyOn(catalog, 'save').mockImplementationOnce(() => { throw new Error('Failed write'); });
+  expect(service.decide({ ...first, decision: 'approve' }).status).toBe('applying');
+  expect(told).not.toHaveBeenCalled();
+  service.retry(first.id);
+  expect(told).toHaveBeenLastCalledWith(conversation, { go: true, text: expect.stringContaining(first.id), shown: 'Разрешено: правка черновика «Краткая сводка».' });
+  service.decide({ ...ask('Другая сводка'), decision: 'reject' });
+  expect(told).toHaveBeenLastCalledWith(conversation, { text: expect.stringContaining('отклонил'), shown: 'Отклонено: правка черновика «Другая сводка».' });
+  const late = ask('Поздняя сводка');
+  catalog.save({ graph: { ...graph, name: 'Уже другая' }, expected: revisionOf(catalog.get(id).draft!) });
+  service.decide({ ...late, decision: 'approve' });
+  expect(told).toHaveBeenLastCalledWith(conversation, { notice: true, text: expect.stringContaining('не выполнено'), shown: expect.stringContaining('больше не действует') });
+  // Another chat about processes, the helper of a process and a rule have nobody to tell this way.
+  service.decide({ ...ask('Без сессии', { area: undefined, conversation: undefined }), decision: 'reject' });
+  expect(told).toHaveBeenCalledTimes(3);
+});
+
 it.each(['approve', 'reject', 'unchanged'] as const)('returns only a draft saved by the originating chat on %s', scenario => {
   const decision = scenario === 'reject' ? 'reject' : 'approve';
   const received = vi.fn();

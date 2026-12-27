@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { sourceRef } from './trust.ts';
+import { maxServerTools, sourceRef } from './trust.ts';
 import { digest, workflowKey } from './workflows.ts';
 import { externalReadFailure, externalToolName, remoteToolName, toolPolicy, toolRole } from './tools.ts';
 import { credentialLiteral } from './sensitive.ts';
@@ -15,10 +15,11 @@ export const maxToolRights = 16_384;
 export const toolMatrix = z.strictObject({
   epoch: z.int().nonnegative(), entries: z.array(externalPermission).max(maxToolRights),
 });
-export const editExternalPermission = toolTarget.extend({
+/** One right for some tools of a server, for the chat and the processes alike (S8-06). `domain`: a limit on the whole address or program. */
+export const editServerRights = sourceRef.extend({
   generation: z.int().nonnegative(), epoch: z.int().nonnegative(),
   change: z.discriminatedUnion('kind', [
-    z.strictObject({ kind: z.literal('policy'), policy: toolPolicy }),
+    z.strictObject({ kind: z.literal('tools'), tools: z.array(remoteToolName).min(1).max(maxServerTools), policy: toolPolicy }),
     z.strictObject({ kind: z.literal('domain'), policy: toolPolicy }),
   ]),
 });
@@ -55,5 +56,5 @@ export type ToolReview = z.infer<typeof toolReview>;
 export type ToolCard = z.infer<typeof toolCard>;
 export type ToolChoice = z.infer<typeof toolChoice>;
 export type ToolMatrix = z.infer<typeof toolMatrix>;
-export type EditExternalPermission = z.infer<typeof editExternalPermission>;
+export type EditServerRights = z.infer<typeof editServerRights>;
 export type ExternalPermission = z.infer<typeof externalPermission>;

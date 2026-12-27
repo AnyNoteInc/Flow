@@ -55,6 +55,8 @@ export const serverCard = sourceRef.extend({
   /** Signed in through the browser. */
   signedIn: z.boolean(),
   status: z.enum(['on', 'off', 'new', 'changed', 'key', 'signIn', 'failed']),
+  /** The person has agreed to exactly this address or command. */
+  agreed: z.boolean(),
   reason: serverReason.optional(), detail: z.string().max(300).refine(visibleText).optional(),
   tools: z.array(serverTool).max(maxServerTools), removed: z.array(shown(128)).max(maxServerTools), checkedAt: z.iso.datetime().optional(),
   roles: z.array(toolRole).max(5), projects: z.array(workflowKey).max(50), workflows: z.array(workflowKey).max(50),
@@ -74,6 +76,9 @@ export type ServerOutcome = z.infer<typeof serverOutcome>;
 const generation = z.int().nonnegative();
 export const serverAction = sourceRef.extend({ generation });
 export type ServerAction = z.infer<typeof serverAction>;
+/** Several servers at once, for a profile that already has them (S8-06). */
+export const serverActions = z.strictObject({ generation, servers: z.array(sourceRef).min(1).max(64) });
+export type ServerActions = z.infer<typeof serverActions>;
 export const serverAuthentication = serverAction.extend({ action: z.enum(['signIn', 'signOut']) });
 export type ServerAuthentication = z.infer<typeof serverAuthentication>;
 /** A key goes to the core once and never comes back. */

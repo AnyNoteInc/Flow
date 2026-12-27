@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi, type MockInstance } from 'vitest
 import type { Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import { ExternalReadError, toolAuthority, type ToolAudit } from '@flow/mcp';
-import { summaryGraph, toolAlias, type EditExternalPermission, type ToolCard, type ToolSubject } from '@flow/shared';
+import { summaryGraph, toolAlias, type EditServerRights, type ToolCard, type ToolPolicy, type ToolSubject } from '@flow/shared';
 import { localProject } from './access';
 import { httpServer, programFile, serverFixture, testTools, type ServerFixture } from './mcp-fixture';
 import type { McpServers } from './mcp-servers';
@@ -16,7 +16,7 @@ import { workflowCatalog } from './workflow-catalog';
 const flow = 'enabled_tools=["search","add_comment"]\n[mcp_servers.docs.flow]\nagents=["analyst","chat"]\n';
 const demo = programFile('docs') + flow;
 let app: ServerFixture, home: string, db: Storage, handler: ExternalTools, call: MockInstance<McpServers['call']>;
-let time = Date.now();
+let time = Date.now(), ready = true;
 let authority: ReturnType<typeof toolAuthority>;
 const reviewed = vi.fn();
 const decided = vi.fn<(result: Decided) => void>();
@@ -40,10 +40,10 @@ function connect(scope: Partial<ToolSubject> = {}, server = 'docs') {
   });
   return { frame, release: issued.release, subject };
 }
-async function policy(tool: string, change: EditExternalPermission['change']) {
+async function policy(tool: string, change: ToolPolicy | EditServerRights['change'], path = 'mcp/docs.toml') {
   const { epoch, entries } = await handler.handlers['mcp.permissions']!({ generation });
-  const { role, name, path, revision, digest } = entries.find(entry => entry.role === 'chat' && entry.tool === tool)!;
-  return handler.handlers['mcp.setPermission']!({ generation, epoch, tool, role, name, path, revision, digest, change });
+  const { revision, digest } = entries.find(entry => entry.path === path && entry.tool === tool)!;
+  return handler.handlers['mcp.setPermission']!({ generation, epoch, path, revision, digest, change: typeof change === 'string' ? { kind: 'tools', tools: [tool], policy: change } : change });
 }
 const cards = () => handler.handlers['inbox.tools']!({ generation });
 const decide = ({ id, version, digest }: ToolCard, decision: 'approve' | 'reject' = 'approve') =>
@@ -57,7 +57,7 @@ async function open(mode?: 'replay' | 'live') {
   await approve();
   call = vi.spyOn(app.servers, 'call');
   const current = (subject: ToolSubject) => subject.account === app.state.user && subject.session === session;
-  handler = externalTools({ reviewed, decided, home, db, redactor: app.redactor, current, servers: app.servers, now: () => time, changed: vi.fn(),
+  handler = externalTools({ reviewed, decided, home, db, redactor: app.redactor, current, ready: () => ready, servers: app.servers, now: () => time, changed: vi.fn(),
     owner: id => !id || id === generation ? app.state.user : undefined, permissionsChanged: () => authority.refresh() });
   authority = toolAuthority({ operations: () => ({}), external: handler.operations, isolated: () => true,
     policy: () => 'deny', sensitive: app.redactor.containsSecret, now: () => time, current,
@@ -71,6 +71,7 @@ beforeEach(async () => {
   reviewed.mockClear();
   decided.mockClear();
   events.length = 0;
+  ready = true;
   await open();
 });
 afterEach(shut);
@@ -106,7 +107,7 @@ it('enforces role, active step, project and domain without querying a peer on de
 });
 
 it('asks without waiting and makes exactly the reviewed call once, with matching audit and log events', async () => {
-  await expect(policy('add_comment', { kind: 'policy', policy: 'allow' })).rejects.toThrow();
+  await expect(policy('add_comment', 'allow')).rejects.toThrow();
   const { frame, subject, release } = connect(chat);
   expect(await frame('add_comment', { ...comment, text: 'protected-control' })).toMatchObject({ type: 'refused' });
   const asked = await frame('add_comment', comment);
@@ -171,7 +172,7 @@ it('ends a card on a refusal, a late answer, a changed server, another owner and
     if (flag === 'elapsed') time += 61 * 60_000;
     if (flag === 'changed') { app.write(programFile('docs', '--collection', 'catalog') + flow); app.servers.refresh(); }
     if (flag === 'owner') app.state.user = 'c'.repeat(64);
-    if (flag === 'deny') await policy('add_comment', { kind: 'policy', policy: 'deny' });
+    if (flag === 'deny') await policy('add_comment', 'deny');
     if (flag === 'domain') await policy('add_comment', { kind: 'domain', policy: 'deny' });
     if (flag === 'removed') expect(await app.act('disable')).toMatchObject({ ok: true });
     expect(decide(card), flag).toEqual({ result: 'gone' });
@@ -182,7 +183,7 @@ it('ends a card on a refusal, a late answer, a changed server, another owner and
         { status: 'expired', card: { outcome: { reason: flag === 'elapsed' ? 'elapsed' : 'changed' } } });
       expect(callNews(news).go).toBeUndefined();
     }
-    if (flag === 'deny') await policy('add_comment', { kind: 'policy', policy: 'ask' });
+    if (flag === 'deny') await policy('add_comment', 'ask');
     if (flag === 'domain') await policy('add_comment', { kind: 'domain', policy: 'allow' });
     if (flag === 'changed' || flag === 'removed') { app.write(demo); app.servers.refresh(); await approve(); }
   }
@@ -198,13 +199,13 @@ it('checks the right again just before the call leaves and never repeats a call 
   const first = await ask();
   const original = call.getMockImplementation();
   call.mockImplementationOnce(async (...args) => {
-    await policy('add_comment', { kind: 'policy', policy: 'deny' });
+    await policy('add_comment', 'deny');
     args[4].check();
     throw new Error('Sent');
   });
   decide(first);
   expect(await answered()).toMatchObject({ status: 'failed', card: { outcome: { reason: 'changed' } } });
-  await policy('add_comment', { kind: 'policy', policy: 'ask' });
+  await policy('add_comment', 'ask');
   for (const [error, status, text] of [
     [new ExternalReadError('timeout', true), 'unknown', 'Он мог выполниться'], [new ExternalReadError('authorization'), 'failed', 'не удался'],
     [new ExternalReadError('withheld'), 'done', 'Ответ не показан'],
@@ -232,7 +233,7 @@ it('keeps the card when the decision was not saved and ends what a closed applic
   decide(card!);
   await answered();
   reviewed.mockClear();
-  const reopen = () => externalTools({ reviewed, decided, home, db, servers: app.servers, owner: app.user, current: () => true, redactor: createRedactor(),
+  const reopen = () => externalTools({ reviewed, decided, home, db, servers: app.servers, owner: app.user, current: () => true, ready: () => true, redactor: createRedactor(),
     changed: vi.fn(), permissionsChanged: vi.fn() });
   reopen(); reopen();
   expect(reviewed.mock.calls).toEqual([['unknown', expect.objectContaining({ id: card!.id })], ['expired', expect.objectContaining({ id: second!.id, threadId: second!.toolRequest.threadId })]]);
@@ -256,12 +257,63 @@ it('gives a live chat every tool of its servers with their own parameters', asyn
   expect(await connect({ area: 'personal' }).frame('add_comment', comment)).toMatchObject({ type: 'output', data: { status: 'waiting' } });
   handler.reset();
   // The person lets a tool that says nothing about itself work without questions.
-  const { epoch, entries } = await handler.handlers['mcp.permissions']!({ generation });
-  const { role, path, revision, digest, tool, name: alias, selected } = entries.find(entry => entry.role === 'chat' && entry.tool === 'get_issue')!;
-  expect(selected).toBe('ask');
-  await handler.handlers['mcp.setPermission']!({ generation, epoch, tool, role, name: alias, path, revision, digest, change: { kind: 'policy', policy: 'allow' } });
+  const rights = async () => (await handler.handlers['mcp.permissions']!({ generation })).entries.filter(entry => entry.path === 'mcp/tracker.toml' && entry.tool === 'get_issue');
+  expect(new Set((await rights()).map(entry => entry.selected))).toEqual(new Set(['ask']));
+  await policy('get_issue', 'allow', 'mcp/tracker.toml');
+  // One choice holds for the chat and for the steps of processes.
+  expect((await rights()).map(entry => [entry.role, entry.selected])).toEqual(['chat', 'analyst', 'developer', 'reviewer'].map(role => [role, 'allow']));
   expect(await connect({ area: 'personal' }, name).frame('get_issue', { issueKey: 'PAY-241' })).toMatchObject({ type: 'output' });
   expect(await cards()).toEqual([]);
+});
+
+it('lets an observation call by the clock only what its server says is a reading, with the right «Разрешить» and without a turn (S8-10)', async () => {
+  app.write(programFile('Трекер'), 'tracker.toml');
+  expect(await app.act('connect', {}, app.card('mcp/tracker.toml'))).toMatchObject({ ok: true });
+  const tracker = app.card('mcp/tracker.toml').name;
+  // Nobody's turn: the session and the thread are made for this call.
+  const subject: ToolSubject = { role: 'chat', area: 'mcp', account: app.user(), session: randomUUID(), threadId: randomUUID() };
+  const names = (scope: Partial<ToolSubject> = {}) => handler.scheduled({ ...subject, ...scope }).map(item => item.description.name).sort();
+  expect(handler.operations(subject)).toEqual([]);
+  expect(names()).toEqual([toolAlias('docs', 'search'), toolAlias(tracker, 'search')].sort());
+  // A tool that says nothing about itself stays out even when the person allowed it for the chat.
+  await policy('get_issue', 'allow', 'mcp/tracker.toml');
+  expect(names()).not.toContain(toolAlias(tracker, 'get_issue'));
+  for (const scope of [{ role: 'analyst' }, { role: 'assistant' }, { runId: randomUUID(), workflowId: 'daily' }, { account: 'f'.repeat(64) }, { account: undefined }] as Partial<ToolSubject>[]) expect(names(scope)).toEqual([]);
+  const operation = handler.scheduled(subject).find(item => item.description.name === toolAlias('docs', 'search'))!;
+  expect(operation.ask).toBeUndefined();
+  const read = (check = () => {}) => Promise.resolve(operation.run(operation.parse(search), { subject, decision: 'allow', signal: new AbortController().signal, check }));
+  expect(await read()).toMatchObject({ untrustedText: expect.stringContaining('PAY-241') });
+  // The right is asked again on every call, also right before it leaves.
+  call.mockClear();
+  let asked = 0;
+  await expect(read(() => { if (++asked === 2) app.state.user = undefined; })).rejects.toThrow();
+  app.state.user = subject.account;
+  ready = false;
+  expect(operation.policy()).toBe('deny');
+  await expect(read()).rejects.toThrow();
+  expect(names()).toEqual([]);
+  ready = true;
+  for (const right of ['ask', 'deny'] as const) {
+    await policy('search', right);
+    expect(names()).toEqual([toolAlias(tracker, 'search')]);
+    await expect(read()).rejects.toThrow();
+  }
+  await policy('search', 'allow');
+  await app.act('disable');
+  await expect(read()).rejects.toThrow();
+  expect(names()).toEqual([toolAlias(tracker, 'search')]);
+});
+
+it('changes the right of several tools together or of none, and never allows one that changes data', async () => {
+  app.write(programFile('Трекер'), 'tracker.toml');
+  await app.act('connect', {}, app.card('mcp/tracker.toml'));
+  const selected = async () => Object.fromEntries((await handler.handlers['mcp.permissions']!({ generation })).entries.filter(entry => entry.path === 'mcp/tracker.toml' && entry.role === 'chat').map(entry => [entry.tool, entry.selected]));
+  const before = await selected();
+  for (const tools of [['get_issue', 'add_comment'], ['get_issue', 'no_such_tool']])
+    await expect(policy('search', { kind: 'tools', tools, policy: 'allow' }, 'mcp/tracker.toml')).rejects.toThrow();
+  expect(await selected()).toEqual(before);
+  await policy('search', { kind: 'tools', tools: ['search', 'get_issue', 'add_comment'], policy: 'deny' }, 'mcp/tracker.toml');
+  expect(await selected()).toEqual({ search: 'deny', get_issue: 'deny', add_comment: 'deny' });
 });
 
 it('leaves room for every server when one has hundreds of tools', async () => {

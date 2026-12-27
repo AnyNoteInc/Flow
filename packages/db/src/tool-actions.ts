@@ -25,16 +25,21 @@ export function toolActions(db: Database.Database, mode: string) {
       return previous === 'allow' ? undefined : previous;
     }
   }
-  function set(user: string, epoch: number, target: string, value: ToolPolicy, role?: ToolRole, path?: string) {
-    const { scope, key } = resolve(user, target, role, path);
+  /** All of them or none. */
+  function setAll(user: string, epoch: number, value: ToolPolicy, targets: { target: string; role?: ToolRole; path?: string }[]) {
     db.transaction(() => {
       if (db.prepare('SELECT epoch FROM access_revision WHERE id=1').pluck().get() !== epoch) throw new Error('Stale access');
-      db.prepare(`INSERT INTO permissions(scope,target,policy) VALUES(?,?,?)
-        ON CONFLICT(scope,target) DO UPDATE SET policy=excluded.policy`).run(scope, key, toolPolicy.parse(value));
-      db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user','mcp.policy',?,?)")
-        .run(Date.now(), key, JSON.stringify([role ?? 'domain', value]));
+      const save = db.prepare(`INSERT INTO permissions(scope,target,policy) VALUES(?,?,?)
+        ON CONFLICT(scope,target) DO UPDATE SET policy=excluded.policy`);
+      const audit = db.prepare("INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,'user','mcp.policy',?,?)");
+      for (const { target, role, path } of targets) {
+        const { scope, key } = resolve(user, target, role, path);
+        save.run(scope, key, toolPolicy.parse(value));
+        audit.run(Date.now(), key, JSON.stringify([role ?? 'domain', value]));
+      }
     }).immediate();
   }
+  const set = (user: string, epoch: number, target: string, value: ToolPolicy, role?: ToolRole, path?: string) => { setAll(user, epoch, value, [{ target, role, path }]); };
   /** `stored` marks a call the core makes after the approval (S8-06). In older rows an approval let a waiting call go on. */
   function create(owner: string, raw: ToolReview) {
     const review = toolReview.parse(raw);
@@ -91,5 +96,5 @@ export function toolActions(db: Database.Database, mode: string) {
       });
     }).immediate();
   }
-  return { policy, set, create, decide, settle, recover };
+  return { policy, set, setAll, create, decide, settle, recover };
 }

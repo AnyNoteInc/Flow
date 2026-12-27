@@ -289,6 +289,23 @@ it('keeps the key of a stable conversation, opens it only for a turn and changes
   expect(run).toHaveBeenCalledTimes(2);
 });
 
+// S8-06: Codex reads the list of tools once, when its process starts.
+it('gives a conversation another key when its tools change, and the same one while they do not', async () => {
+  const { authority, policies, tools } = setup();
+  const subject: ToolSubject = { ...chat(), area: 'personal' };
+  const next = () => { const { lease, release } = authority.issue(endpoint, subject, { stable: true }); release(); return lease.grantToken; };
+  const first = next();
+  expect(next()).toBe(first);
+  policies.set('workflow_list', 'deny');
+  const second = next();
+  expect(second).not.toBe(first);
+  // The question before a call is not a part of the list.
+  policies.set('workflow_test', 'ask');
+  expect(next()).toBe(second);
+  tools.workflow_get!.description = { ...tools.workflow_get!.description, description: 'Another' };
+  expect(next()).not.toBe(second);
+});
+
 it('does not hand the result of an earlier turn to the next one with the same key', async () => {
   const { authority, invoke, tools } = setup();
   const subject = chat(), late = vi.fn();

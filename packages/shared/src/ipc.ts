@@ -1,7 +1,7 @@
 import { commRequests,commRef } from './comms.ts';
 import { portableCollections, transferName, transferRefusal, importPreview, importChoice, importReport } from './transfer.ts';
-import { editExternalPermission, maxToolCards, toolCard, toolChoice, toolMatrix, toolOutcome } from './tool-access.ts';
-import { serverAction, serverAuthentication, serverDirectory, serverInspection, serverKeyInput, serverOutcome, serverSave, serverText } from './trust.ts';
+import { editServerRights, maxToolCards, toolCard, toolChoice, toolMatrix, toolOutcome } from './tool-access.ts';
+import { serverAction, serverActions, serverAuthentication, serverDirectory, serverInspection, serverKeyInput, serverOutcome, serverSave, serverText } from './trust.ts';
 import { repositoryBranch, repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
 import { localFolderAdded, localFolderRef, localFolders, localNodeRef, localRepository } from './local-folders.ts';
 import {
@@ -389,7 +389,7 @@ export const requests = {
   'inbox.mail': { args: z.tuple([memorySession]), result: z.array(mailCard).max(100) },
   'inbox.decideMail': { args: z.tuple([memorySession.extend({ input: mailDecision })]), result: done },
   'mcp.permissions': { args: z.tuple([memorySession]), result: toolMatrix },
-  'mcp.setPermission': { args: z.tuple([editExternalPermission]), result: toolMatrix },
+  'mcp.setPermission': { args: z.tuple([editServerRights]), result: toolMatrix },
   /** S6-17.4b: comments for the company Jira that wait for the person, and the sent ones. */
   'inbox.comments': { args: z.tuple([memorySession]), result: z.array(issueComment).max(100) },
   'inbox.proposeComment': { args: z.tuple([issueCommentRequest]), result: issueComment },
@@ -562,6 +562,7 @@ export const requests = {
   'mcp.save': { args: z.tuple([serverSave]), result: serverOutcome },
   /** Switches a server on, asks once for a new command or address, connects and reads the tools; also «Проверить». */
   'mcp.connect': { args: z.tuple([serverAction]), result: serverOutcome },
+  'mcp.connectAll': { args: z.tuple([serverActions]), result: serverOutcome },
   'mcp.disable': { args: z.tuple([serverAction]), result: serverOutcome },
   'mcp.setKey': { args: z.tuple([serverKeyInput]), result: serverOutcome },
   'mcp.authenticate': { args: z.tuple([serverAuthentication]), result: serverOutcome },

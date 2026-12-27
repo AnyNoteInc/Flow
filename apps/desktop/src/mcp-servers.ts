@@ -8,7 +8,7 @@ import type { Redactor } from '@flow/logging';
 import { ExternalReadError, ToolRefusal, type UpstreamClient } from '@flow/mcp';
 import {
   addressProblem, inheritedVariables, serverCard, serverDirectory, serverDraft, serverKeys, serverOutcome, type ExternalReadFailure, type RemoteServer,
-  type ServerAction, type ServerAuthentication, type ServerCard, type ServerDirectory, type ServerDraft, type ServerInspection, type ServerKeyInput,
+  type ServerAction, type ServerActions, type ServerAuthentication, type ServerCard, type ServerDirectory, type ServerDraft, type ServerInspection, type ServerKeyInput,
   type ServerOutcome, type ServerReason, type ServerSave, type ServerText, type SourceIssue, type ToolRole, type UpstreamAnswer,
 } from '@flow/shared';
 import type { Handlers } from './gateway';
@@ -123,7 +123,7 @@ export function mcpServers(options: ServersOptions) {
       keys.some(key => !key.saved) ? { status: 'key', reason: 'key' } :
       wrong ? { status: waitsForKey.has(wrong.reason) ? 'key' : wrong.reason === 'signIn' ? 'signIn' : 'failed', ...wrong } : { status: 'on' };
     const card = serverCard.parse({
-      path, revision: row.revision, digest, name, title, origin, ...state, keys, signedIn: memory.signedIn,
+      path, revision: row.revision, digest, name, title, origin, ...state, agreed: row.confirmed, keys, signedIn: memory.signedIn,
       ...('url' in value ? { transport: 'http', target: value.url } : { transport: 'stdio', target: commandLine(value), folder: launchFolder(value, person.home) }),
       variables: serverVariables(value), removed: memory.removed, ...(memory.checkedAt && { checkedAt: memory.checkedAt }),
       tools: memory.tools.map(({ about, name, wire, title, access, unusable }) =>
@@ -276,30 +276,40 @@ export function mcpServers(options: ServersOptions) {
     return entry;
   }
   const refOf = ({ card: { path, digest, revision } }: Entry) => ({ path, digest, revision });
-  function question(entry: Entry): ServerQuestion {
-    const { source: { value }, card } = entry;
+  /** Everything the person agrees to: the exact address, or the whole command with the program, the folder and the variables it gets. */
+  function terms({ source: { value }, card }: Entry) {
     const secrets = card.keys.map(key => key.label).join(', ');
-    if ('url' in value) return { message: 'Подключить сервер «' + card.title + '»?', button: 'Подключить',
-      detail: ['Адрес: ' + value.url, ...(secrets ? ['Ключи, которые получит этот адрес: ' + secrets] : []),
-        'Чат сможет отправлять серверу запросы и читать его ответы. Подключайте только серверы, которым доверяете.'].join('\n\n') };
+    if ('url' in value) return ['Адрес: ' + value.url, ...(secrets ? ['Ключи, которые получит этот адрес: ' + secrets] : [])];
     const folder = launchFolder(value, person.home);
     const program = findProgram(value.command, person.env.PATH ?? '', folder);
     if (!program) throw new Refused('program');
     const inherited = card.variables.filter(name => !inheritedVariables.includes(name));
-    return { message: 'Запускать программу «' + card.title + '»?', button: 'Запускать',
-      detail: ['Команда:\n' + card.target, 'Программа: ' + program, 'Папка: ' + folder, 'Переменные: ' + (inherited.join(', ') || 'нет'),
-        'Она будет работать на этом компьютере с вашими правами. Запускайте только программы, которым доверяете.'].join('\n\n') };
+    return ['Команда:\n' + card.target, 'Программа: ' + program, 'Папка: ' + folder, 'Переменные: ' + (inherited.join(', ') || 'нет')];
+  }
+  function question(entry: Entry): ServerQuestion {
+    const { source: { value }, card } = entry;
+    return 'url' in value ? { message: 'Подключить сервер «' + card.title + '»?', button: 'Подключить',
+      detail: [...terms(entry), 'Чат сможет отправлять серверу запросы и читать его ответы. Подключайте только серверы, которым доверяете.'].join('\n\n') } :
+      { message: 'Запускать программу «' + card.title + '»?', button: 'Запускать',
+        detail: [...terms(entry), 'Она будет работать на этом компьютере с вашими правами. Запускайте только программы, которым доверяете.'].join('\n\n') };
+  }
+  const asked = (user: string, { source }: Entry) => db.servers(user).read(source.path)?.confirmed !== true;
+  /** What is there now must be what the person has just seen. */
+  function unchanged(user: string, before: Entry) {
+    const now = find(user, before.source.path);
+    if (now?.digest !== before.digest || !isDeepStrictEqual(terms(now), terms(before))) throw new Refused('stale');
   }
   /** The person's word for exactly this declaration, asked once in a window of the system. */
   async function agree(user: string, before: Entry, generation: number) {
-    const { source, digest } = before;
-    if (source.value.flow?.desktop_only) throw new Refused('desktop');
-    if (db.servers(user).read(source.path)?.confirmed !== true) {
+    if (before.source.value.flow?.desktop_only) throw new Refused('desktop');
+    if (asked(user, before)) {
       if (!await options.confirm(question(before))) throw new Refused('declined');
       if (owner(generation) !== user) throw new Refused('account');
-      const now = find(user, source.path);
-      if (now?.digest !== digest || !isDeepStrictEqual(question(now), question(before))) throw new Refused('stale');
+      unchanged(user, before);
     }
+    switchOn(user, before);
+  }
+  function switchOn(user: string, { source, digest }: Entry) {
     if (source.value.enabled === false) {
       if (source.origin.kind !== 'user') throw new Refused('file');
       files.enable(source);
@@ -335,6 +345,55 @@ export function mcpServers(options: ServersOptions) {
     facts(user, input.path, entry.digest, () => ({ removed: [] }));
     await start(user, input.path);
   });
+  /**
+   * Many servers with one press. The window of the system still shows every command and address in full: a few servers at a time,
+   * because a longer window would not fit the screen and its end would be agreed to unseen.
+   */
+  const turnOnAll = ({ generation, servers }: ServerActions) => act(generation, undefined, async user => {
+    const entries = servers.map(ref => exactly(user, ref)).filter(entry => !entry.source.value.flow?.desktop_only);
+    if (!options.online()) throw new Refused('gateway');
+    if (entries.some(entry => busy.has(entry.source.path))) throw new Refused('busy');
+    const paths = entries.map(entry => entry.source.path);
+    for (const path of paths) busy.add(path);
+    try {
+      const pages: { entry: Entry; text: string }[][] = [];
+      const ready = entries.filter(entry => !asked(user, entry));
+      for (const entry of entries) {
+        if (!asked(user, entry)) continue;
+        let text: string;
+        try { text = [entry.card.title, ...terms(entry)].join('\n'); } catch (error) { failed(user, entry, error); continue; }
+        const page = pages.at(-1);
+        if (page && page.length < 5 && page.reduce((size, item) => size + item.text.length, text.length) <= 1200) page.push({ entry, text });
+        else pages.push([{ entry, text }]);
+      }
+      let agreed = !pages.length;
+      for (const [index, page] of pages.entries()) {
+        const many = pages.length > 1 ? ' Окно ' + (index + 1) + ' из ' + pages.length + '.' : '';
+        if (!await options.confirm({ message: page.length > 1 ? 'Включить эти серверы: ' + page.length + '?' : 'Включить сервер «' + page[0]!.entry.card.title + '»?',
+          button: page.length > 1 ? 'Включить все' : 'Включить',
+          detail: ['Программы будут работать на этом компьютере с вашими правами, а чат сможет отправлять серверам запросы. Включайте только то, чему доверяете.' + many,
+            ...page.map(item => item.text)].join('\n\n') })) break;
+        if (owner(generation) !== user) throw new Refused('account');
+        agreed = true;
+        for (const { entry } of page) try { unchanged(user, entry); ready.push(entry); } catch (error) { failed(user, entry, error); }
+      }
+      if (!agreed) throw new Refused('declined');
+      const waiting = ready.filter(entry => {
+        try { switchOn(user, entry); } catch (error) { failed(user, entry, error); return false; }
+        disconnect(entry.source.path);
+        facts(user, entry.source.path, entry.digest, () => ({ removed: [] }));
+        return !missing(entry);
+      }).map(entry => entry.source.path);
+      news();
+      // Each reason stays on its card. The first start of `npx` downloads the server: not all of them at once.
+      await Promise.all(Array.from({ length: 4 }, async () => {
+        for (let path = waiting.shift(); path; path = waiting.shift()) await start(user, path).catch(() => { /* On the card. */ });
+      }));
+    } finally { for (const path of paths) busy.delete(path); }
+  });
+  function failed(user: string, { source: { path }, digest }: Entry, error: unknown) {
+    if (find(user, path)?.digest === digest) note(path, digest, error instanceof Refused ? error.reason : 'file');
+  }
   // Switching off never waits for anything and needs no exact version.
   const turnOff = (input: ServerAction) => act(input.generation, undefined, user => {
     const entry = find(user, input.path);
@@ -517,7 +576,7 @@ export function mcpServers(options: ServersOptions) {
       if (answer.type === 'result') { note(path, digest); return readResult(answer.data, sensitive); }
       const failed = answer.type === 'failed' ? answer : { reason: 'protocol' as const, detail: undefined, dispatched: undefined };
       // One slow or large answer says nothing about the server.
-      if (!['timeout', 'tooLarge', 'busy', 'stale'].includes(failed.reason)) note(path, digest, failed.reason, failed.detail);
+      if (!['timeout', 'tooLarge', 'busy', 'stale', 'gateway'].includes(failed.reason)) note(path, digest, failed.reason, failed.detail);
       // The gateway says what left it. A connection closed meanwhile says nothing about a call on it.
       throw new ExternalReadError(readFailures[failed.reason] ?? 'offline', sent && (!!failed.dispatched || failed.reason === 'stale' || failed.reason === 'gateway'));
     });
@@ -535,7 +594,7 @@ export function mcpServers(options: ServersOptions) {
       cached = undefined;
       return scan(user);
     },
-    'mcp.inspect': inspect, 'mcp.save': add, 'mcp.connect': turnOn, 'mcp.disable': turnOff, 'mcp.setKey': setKey, 'mcp.authenticate': authenticate, 'mcp.remove': remove,
+    'mcp.inspect': inspect, 'mcp.save': add, 'mcp.connect': turnOn, 'mcp.connectAll': turnOnAll, 'mcp.disable': turnOff, 'mcp.setKey': setKey, 'mcp.authenticate': authenticate, 'mcp.remove': remove,
   };
   return {
     handlers, scan, offered, call,
@@ -554,6 +613,11 @@ export function mcpServers(options: ServersOptions) {
       options.changed();
     },
     cancel,
+    /** The gateway stopped or works again. It has no connections then: the next call opens what it needs. */
+    linked() {
+      for (const [path, { reason }] of failures) if (reason === 'gateway') failures.delete(path);
+      news();
+    },
     /** News from the gateway about a connection. */
     renewed(connection: string, session: string) {
       const item = connections.get(connection);

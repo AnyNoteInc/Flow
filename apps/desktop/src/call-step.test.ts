@@ -30,7 +30,7 @@ beforeEach(async () => {
   engine = 'running';
   inputs.length = 0;
   resumed.mockClear();
-  external = externalTools({ home: app.home, db, servers: app.servers, redactor: app.redactor, owner: app.user, reviewed: vi.fn(), changed: vi.fn(), permissionsChanged: vi.fn(),
+  external = externalTools({ home: app.home, db, servers: app.servers, redactor: app.redactor, owner: app.user, reviewed: vi.fn(), changed: vi.fn(), permissionsChanged: vi.fn(), ready: () => true,
     current: subject => ['running', 'waiting'].includes(db.runs.get(subject.runId!).status), decided: result => waits.decided(result) });
   authority = toolAuthority({ operations: () => ({}), external: external.operations, isolated: () => true, policy: () => 'deny', sensitive: () => false, audit: vi.fn(), current: () => true });
   const waits = callSteps({ db, queue: () => queue, calls: { waiting: external.waiting, drop: external.endRun }, redactor: createRedactor(), log: vi.fn() });

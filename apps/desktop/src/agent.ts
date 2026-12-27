@@ -151,6 +151,11 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   let worker: Electron.UtilityProcess | undefined;
   let closing = false;
   let restarts = 0;
+  // S8-06: the gateway stopped. The host reads its address and key once, so it starts after the gateway is back. `renewal` is
+  // an address that came later: it waits until nothing runs in the host.
+  let gatewayDown = false;
+  let renewal: McpEndpoint | undefined;
+  let leavingHost: Electron.UtilityProcess | undefined;
   let scheduled: NodeJS.Timeout | undefined;
 
   function updateAccount(value: AuthStatus, reset = false, owner?: string) {
@@ -316,7 +321,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
     else if (message.type === 'fault') disconnect();
   }
   function spawnHost() {
-    if (closing || worker || (mode !== 'replay' && !existsSync(binary))) return;
+    if (closing || worker || gatewayDown || (mode !== 'replay' && !existsSync(binary))) return;
     const env: NodeJS.ProcessEnv = {
       HOME: paths.profile, USERPROFILE: paths.profile, CODEX_HOME: paths.home, FLOW_USER_HOME: homedir(),
       FLOW_CODEX_MODE: mode, FLOW_CODEX_VERSION: CODEX_VERSION, FLOW_CODEX_BINARY: binary, FLOW_CHAT_CWD: paths.cwd,
@@ -338,6 +343,11 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       terminals.lost();
       disconnect();
       if (closing) return;
+      if (leavingHost === child) {
+        leavingHost = undefined;
+        if (!gatewayDown) void status();
+        return;
+      }
       logs.log('error', 'host.exit', 'Процесс Codex остановлен', { source: 'codex-host' });
       if (++restarts <= 3) scheduled = setTimeout(() => { void status(); }, 500 * 2 ** (restarts - 1));
     });
@@ -365,6 +375,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
         pending.delete(id);
         resumes.delete(id);
         clearTimeout(timer);
+        if (renewal && !pending.size) setImmediate(renew);
         // One link per thing, the latest twelve: a live turn may call many tools.
         const links = mode === 'live' ? turn.links.filter((link, i) => !turn.links.slice(0, i).some(prior => JSON.stringify(prior) === JSON.stringify(link))).slice(-12) : [];
         resolve(links.length && (reply.type === 'answer' || reply.type === 'fault') ? { ...reply, links } : reply);
@@ -819,9 +830,29 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   function gatewayLost() {
     if (closing) return;
     tools?.clear();
-    endpoint = undefined;
+    endpoint = renewal = undefined;
+    gatewayDown = true;
+    // The processes of Codex know the old address. Whatever answers there now is not Flow.
+    leavingHost = worker;
     worker?.kill();
     rebuild();
+  }
+  /** The gateway works again, or, without an address, will not soon: then Codex works without the tools for now. */
+  function gatewayBack(next?: McpEndpoint) {
+    if (closing) return;
+    gatewayDown = false;
+    renewal = next;
+    if (!next || !worker) { renew(); void status(); }
+    else if (!pending.size) renew();
+  }
+  function renew() {
+    if (closing || !renewal || worker && pending.size) return;
+    endpoint = renewal;
+    renewal = undefined;
+    tools?.resetChats();
+    rebuild();
+    leavingHost = worker;
+    worker?.kill();
   }
   async function workflow(task: WorkflowTask, signal: AbortSignal) {
     // Outside the test profile (S6-17.3d2) only a task the core scoped to one repository and one error.
@@ -1012,5 +1043,5 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   };
   // Text removed before the last exit goes now, without waiting for a sign-in.
   routes.sweep();
-  return { handlers, owner, decided, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, decided, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, gatewayBack, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

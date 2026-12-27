@@ -497,9 +497,19 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       },
     });
     if (app.isPackaged || process.env.FLOW_CODEX_MODE !== 'smoke') {
-      gateway = await startMcp(home, logs, redactor, () => {
-        try { agent?.gatewayLost(); } catch { logs.log('error', 'profile.failed', 'Не удалось отключить шлюз'); }
-      }, tools, { loopback: isolated, session: (connection, session) => { servers?.renewed(connection, session); },
+      const linked = (change: () => void) => {
+        try { change(); } catch { logs.log('error', 'profile.failed', 'Не удалось переключить шлюз'); }
+        servers?.linked();
+      };
+      gateway = await startMcp({
+        fork: () => utilityProcess.fork(join(__dirname, 'mcp-gateway.cjs'), [], {
+          serviceName: 'Flow MCP', cwd: home, stdio: 'ignore',
+          // S8-06: the gateway holds the connections to the person's MCP servers; a test build reaches this computer only.
+          env: { ...(isolated && { FLOW_MCP_LOOPBACK: '1' }), HOME: home, USERPROFILE: home, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
+        }),
+        logs, redactor, tools,
+        lost: () => { linked(() => agent?.gatewayLost()); }, back: endpoint => { linked(() => agent?.gatewayBack(endpoint)); },
+        session: (connection, session) => { servers?.renewed(connection, session); },
         changed: connection => { void servers?.listed(connection).catch(() => logs.log('warn', 'mcp.refresh.failed', 'Не удалось обновить список инструментов')); } });
     }
     if (shutdown.exiting()) return;
@@ -544,7 +554,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         },
         branch: id => branches.chat(id),
         dispatch: (route, id, valid) => processes?.dispatchMessage(route, id, valid) },
-      readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint, programs, application: db.access.application,
+      readMemory: () => db.getSettings('memory'), tools, endpoint: gateway?.endpoint(), programs, application: db.access.application,
       removed: conversation => { browserAgent?.forget(conversation); external?.forget(conversation); },
       audit: action => db.trackProcessMemory(action, 'codex-runs') });
     if (replay) teams = teamPackages(home, db, agent.owner, redactor, () => {
@@ -557,7 +567,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     });
     // S8-06: one registry of MCP servers for every build. A test profile keeps their keys in memory and gives programs its own folder.
     servers = mcpServers({
-      home, db, redactor, teams, owner: agent.owner, upstream: gateway?.endpoint && gateway.upstream,
+      home, db, redactor, teams, owner: agent.owner, upstream: gateway?.upstream,
       vault: isolated ? memoryVault(name => name.startsWith('live-mcp.'), redactor) : vault,
       person: { home: isolated ? home : homedir(), env: process.env },
       online: () => !shutdown.exiting() && !!gateway?.available(),
@@ -584,6 +594,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       permits: bindingsForRoles?.permits,
       home, db, servers, owner: agent.owner, redactor,
       current: subject => !!agent?.activeSubject(subject) && !!gateway?.available() && !shutdown.exiting(),
+      ready: () => !!gateway?.available() && !shutdown.exiting(),
       reviewed(status, { id, threadId, runId, role, reason }) {
         if (status === 'pending') attention('Агент ждёт решения о вызове на сервере.', '#/inbox');
         logs.log(status === 'failed' || status === 'unknown' ? 'warn' : 'info', 'mcp.review.' + status, {

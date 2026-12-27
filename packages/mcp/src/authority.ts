@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   browserTool, externalDescription, externalLimit, externalReadFailure, externalToolName, type ExternalDescription, type ExternalReadFailure,
   gatewayFrame, internalTool, observabilityTool, toolLease, toolSubject,
@@ -55,7 +55,8 @@ interface Options {
 export interface IssueOptions {
   /**
    * A live app-server reads the key once, when its process starts (S6-17.3e4). The turns of one
-   * conversation therefore share the key; between turns it opens nothing.
+   * conversation therefore share the key; between turns it opens nothing. It reads the list of tools once
+   * as well, so another list comes with another key, and the host starts a new process for it (S8-06).
    */
   stable?: boolean;
   /** While app-server is starting its environment already has the lease, but no tools are available. */
@@ -144,7 +145,7 @@ export function toolAuthority(options: Options) {
   // A lease lasts one turn. The maximum externally visible catalog belongs
   // to the conversation and may only lose capabilities between turns, except in the ordinary chat.
   const conversations = new Map<string, Grant['external']>();
-  const keys = new Map<string, string>();
+  const keys = new Map<string, { key: string; list: string }>();
   const lifetime = options.lifetime ?? 205_000;
   function resetChats() {
     for (const catalog of conversations.values()) for (const tool of catalog.values()) tool.controller.abort();
@@ -190,6 +191,14 @@ export function toolAuthority(options: Options) {
     }
     return map;
   }
+  /** What a turn may see now: the tools of the application, then those of the servers. */
+  function listed(subject: ToolSubject, external: Grant['external']): (ToolDescription | ExternalDescription)[] {
+    const own = Object.values(options.operations()).filter(op => {
+      const access = decision(subject, op.description.name);
+      return access === 'allow' || (access === 'ask' && !!op.ask);
+    });
+    return [...own.map(op => op.description), ...[...external.values()].filter(current).map(item => structuredClone(item.operation.description))];
+  }
   function issue(endpoint: McpEndpoint, raw: ToolSubject, { stable, completed, verified, outside, lifetime: own = lifetime }: IssueOptions = {}) {
     const subject = Object.freeze(toolSubject.parse(raw));
     for (const [key, old] of grants) {
@@ -198,16 +207,18 @@ export function toolAuthority(options: Options) {
     if (!options.current(subject) || grants.size >= 80) throw new Error('No active account');
     const chat = subject.role === 'chat' && subject.area !== 'watch' && subject.account;
     const identity = JSON.stringify([subject.session, subject.account, subject.threadId, subject.area]);
-    const key = (stable && keys.get(identity)) || randomBytes(32).toString('hex');
-    if (stable && !keys.has(identity)) {
-      if (keys.size >= 128) keys.delete(keys.keys().next().value!);
-      keys.set(identity, key);
-    }
     // S8-06: the ordinary chat reads its servers anew every turn, so that a server switched on during a session is in the next one.
     const kept = chat && subject.area !== 'personal';
     const catalog = kept ? conversations.get(identity) : undefined;
     const external = catalog ?? (kept && conversations.size >= 128 ? new Map<string, BoundTool>() : bind(subject));
     if (kept && !catalog && conversations.size < 128) conversations.set(identity, external);
+    const list = stable ? createHash('sha256').update(JSON.stringify(listed(subject, external))).digest('hex') : '';
+    const known = stable ? keys.get(identity) : undefined;
+    const key = known?.list === list ? known.key : randomBytes(32).toString('hex');
+    if (stable) {
+      if (keys.size >= 128 && !known) keys.delete(keys.keys().next().value!);
+      keys.set(identity, { key, list });
+    }
     const grant: Grant = { subject, verified, issued: now(), externalRead: subject.externalContext, external, tickets: new Set(), controller: new AbortController(), completed, outside, lifetime: own };
     grants.set(key, grant);
     const lease = toolLease.parse({ endpoint, grantToken: key, session: subject.session, threadId: subject.threadId });
@@ -230,13 +241,9 @@ export function toolAuthority(options: Options) {
     grant.tickets.add(ticket);
     const tools = options.operations();
     if (!call) {
-      const available = Object.values(tools).filter(op => {
-        const access = decision(subject, op.description.name);
-        return access === 'allow' || (access === 'ask' && !!op.ask);
-      });
+      const available = listed(subject, grant.external);
       audit('allowed');
-      const external = [...grant.external.values()].filter(current).map(item => structuredClone(item.operation.description));
-      return { type: 'list', ticket, tools: [...available.map(op => op.description), ...external] };
+      return { type: 'list', ticket, tools: available };
     }
     const bound = alias && grant.external.get(alias);
     if (!name && (!bound || !current(bound))) return refuse();

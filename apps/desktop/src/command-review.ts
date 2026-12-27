@@ -5,6 +5,7 @@ import {
   describeGraphChanges, sameRevision, type CommandCard, type CommandContent, type CommandDecision, type InternalTool,
   type VersionedWorkflow, type WorkflowDocument, type GraphRevision, type WorkflowTestTarget,
 } from '@flow/shared';
+import type { Decision } from './computer-access';
 import type { WorkflowCatalog } from './workflow-catalog';
 
 export interface CommandHandler {
@@ -15,8 +16,15 @@ export interface CommandHandler {
 }
 
 export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (item: CommandCard) => void,
-  saved: (draft: VersionedWorkflow) => void, accept?: (thread: string, target: WorkflowTestTarget) => void) {
+  saved: (draft: VersionedWorkflow) => void, accept?: (thread: string, target: WorkflowTestTarget) => void,
+  /** Tells the session of the chat that asked what became of its card. */
+  decided?: (conversation: string, decision: Decision) => void) {
   const handlers = new Map<string, CommandHandler>();
+  function told(item: CommandCard) {
+    changed(item);
+    const news = item.command.conversation && commandNews(item);
+    if (news) decided?.(item.command.conversation!, news);
+  }
   function valid(command: CommandContent) {
     const { action, workflowId } = command;
     if (action.kind !== 'draft') {
@@ -45,20 +53,20 @@ export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (i
           if (valid(command)) handler.execute(command);
         }
         updated = db.commands.finish(id, handler.applied(command) ? 'approved' : 'expired');
-        changed(updated);
+        told(updated);
         return updated;
       }
       let latest;
       try { latest = catalog.get(command.workflowId).draft; }
       catch {
         updated = db.commands.finish(id, 'expired');
-        changed(updated);
+        told(updated);
         return updated;
       }
       if (latest?.digest !== graphDigest(action.graph)) {
         if (!valid(command)) {
           updated = db.commands.finish(id, 'expired');
-          changed(updated);
+          told(updated);
           return updated;
         }
         saved(catalog.save({ graph: action.graph, expected: action.expected },
@@ -73,7 +81,7 @@ export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (i
         }
       }
     } catch { /* Leave the verified intent retryable. Never fabricate a second approval. */ }
-    changed(updated);
+    told(updated);
     return updated;
   }
   return {
@@ -105,6 +113,7 @@ export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (i
       context.check();
       const item = db.commands.create({
         workflowId: graph.id, tool, requester: context.subject.threadId, role: context.subject.role,
+        ...(context.subject.conversation && { conversation: context.subject.conversation }),
         action: { kind: 'draft', graph, expected, ...(tool === 'workflow_triggers' && { bindings: db.publications.bindings(graph.id) }) }, current: current.applied,
         changes: describeGraphChanges(current.draft?.graph, graph), rights: db.publications.rights(graph.id),
       });
@@ -115,9 +124,25 @@ export function commandReview(db: Storage, catalog: WorkflowCatalog, changed: (i
       const { command } = db.commands.get(input.id);
       const item = db.commands.decide(input, valid(command));
       if (item.status === 'applying') return retry(item.id);
-      changed(item);
+      told(item);
       return item;
     },
   };
 }
 export type CommandReview = ReturnType<typeof commandReview>;
+
+const operations = { start: 'Запуск процесса', stop: 'Остановка прогона', retry: 'Повтор прогона' };
+/** What the agent and the person hear about a card on a process. Nothing while it is still being applied. */
+export function commandNews({ id, status, command: { action, workflowId, tool } }: CommandCard): Decision | undefined {
+  const name = action.kind === 'draft' ? '«' + action.graph.name + '»' : '«' + action.event.title + '»';
+  const what = action.kind === 'execution' ? operations[action.operation] : 'Правка черновика';
+  const about = JSON.stringify({ cardId: id, tool, workflowId, ...(action.kind === 'execution' && { runId: action.runId }) });
+  switch (status) {
+    case 'approved': return { go: true, text: 'Человек разрешил карточку ' + id + ', действие выполнено: ' + about + '. Не повторяй его.',
+      shown: 'Разрешено: ' + what.toLowerCase() + ' ' + name + '.' };
+    case 'rejected': return { text: 'Человек отклонил карточку ' + id + '. Не делай того, что в ней.', shown: 'Отклонено: ' + what.toLowerCase() + ' ' + name + '.' };
+    case 'expired': return { notice: true, text: 'Карточка ' + id + ' больше не действует: процесс или права изменились. Действие не выполнено.',
+      shown: 'Карточка больше не действует: ' + what.toLowerCase() + ' ' + name + '. Процесс или права изменились.' };
+    case 'pending': case 'applying': return undefined;
+  }
+}

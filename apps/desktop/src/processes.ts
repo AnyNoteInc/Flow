@@ -64,6 +64,7 @@ import { observabilityTools, type ObservabilitySource } from './observability-to
 import type { RoleBindings } from './role-bindings';
 import type { ProcessMemories } from './process-memory';
 import { browserSteps, type BrowserStepOptions } from './browser-step';
+import type { Decision } from './computer-access';
 import { callSteps, type CallStepOptions } from './call-step';
 
 declare const QA_MAIL: MailFixture | null;
@@ -75,7 +76,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   openReplay: OpenReplay, graphAgent: GraphAgent, runtime: () => Runtime | undefined, restart: () => void,
   assist: (input: AssistantRequest) => Promise<AssistantReply>,
   acceptedDraft: (thread: string, target: WorkflowTestTarget) => void,
-  account: WatchAccount & CommSession & { computerMail?: MailReader; interfaceCheck?: (task: InterfaceCheckTask, signal: AbortSignal, job: { workflowId: string }) => Promise<InterfaceCheckAnswer>;
+  account: WatchAccount & CommSession & { computerMail?: MailReader; decided?: (conversation: string, decision: Decision) => boolean; interfaceCheck?: (task: InterfaceCheckTask, signal: AbortSignal, job: { workflowId: string }) => Promise<InterfaceCheckAnswer>;
     /** One screen for the chat, the interface checks and the mail summary. */
     withScreen?: ReturnType<typeof createScreenLock> }, revokeTools: () => void, memories: ProcessMemories, bindings?: RoleBindings,
   teamOptions?: { vault: Pick<Vault, 'put' | 'resolve' | 'remove'>; version: string; deviceName: string },
@@ -442,7 +443,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     }
     return result;
   }
-  const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved, acceptedDraft);
+  const commands = catalog && commandReview(db, catalog, item => publish('inbox.command', item), saved, acceptedDraft,
+    (conversation, news) => { account.decided?.(conversation, news); });
   const routing = commands && deploy && catalog && eventRouting({
     messages: messageRouting({db,account,catalog,deploy,sessions,area,observe:(event,owner)=>watches?.engine.message(owner,event.id),checked:report=>{
       const current=tests?.checked({id:report.id,version:report.version});

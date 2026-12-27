@@ -32,7 +32,8 @@ export interface ServerFixture {
   close(): Promise<void>;
 }
 /** For tests: the registry of servers over the real connections of the gateway, in a home of its own (S8-06). */
-export async function serverFixture(options: { mode?: 'replay' | 'live'; teams?: ServersOptions['teams'] } = {}): Promise<ServerFixture> {
+export async function serverFixture(options: { mode?: 'replay' | 'live'; teams?: ServersOptions['teams'];
+  /** The process of the gateway instead of its connections alone. */ upstream?: ServersOptions['upstream'] } = {}): Promise<ServerFixture> {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'flow-servers-')));
   for (const name of ['state', 'backups', 'workflows', 'mcp']) mkdirSync(join(home, name));
   const db = await openStorage(home, { migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations'), mode: options.mode ?? 'replay' });
@@ -55,7 +56,7 @@ export async function serverFixture(options: { mode?: 'replay' | 'live'; teams?:
         return answer;
       },
     };
-    const servers = mcpServers({ home, db, redactor, vault, upstream, teams: options.teams, person: { home, env: { PATH: process.env.PATH } },
+    const servers = mcpServers({ home, db, redactor, vault, upstream: options.upstream ?? upstream, teams: options.teams, person: { home, env: { PATH: process.env.PATH } },
       owner: generation => generation === undefined || generation === 7 ? state.user : undefined, online: () => state.online,
       confirm(question) { state.questions.push(question); state.during?.(); return Promise.resolve(state.approve); },
       // The person's browser follows the redirects of the provider.

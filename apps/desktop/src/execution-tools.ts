@@ -125,6 +125,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
       requester: ctx.subject.threadId, role: ctx.subject.role, tool: tool[action.operation], workflowId: id,
       action, current: action.version ? db.graphs.applied(id) : null,
       changes: [consequence[action.operation]], rights: db.publications.rights(id),
+      ...(ctx.subject.conversation && { conversation: ctx.subject.conversation }),
     });
     ctx.check();
     if (ctx.decision === 'ask') return commands.request(command, ctx);
