@@ -268,6 +268,13 @@ export function computerAccess({ store, owner, own, enabled, redact, withScreen,
   const waiting = () => { const who = owner(); return [...pending.values()].filter(item => item.owner === who).length; };
   /** S8-10: an observation may look at a program only where the person asks for no question about it. */
   const looks = (app: string) => enabled() && !closed(app) && store.policy(app) === 'look';
-  return { begin, tools, handlers, reset, forget, waiting, looks };
+  /** S8-10: the person chose the program for an observation. It joins their list; what the agent may do there stays as it was. */
+  function choose(app: string, name: string): ComputerPolicy | 'protected' {
+    if (ours.has(app.toLowerCase()) || protectedApp(app)) return 'protected';
+    store.met(app, name);
+    changed();
+    return store.policy(app);
+  }
+  return { begin, tools, handlers, reset, forget, waiting, looks, choose };
 }
 export type ComputerAccess = ReturnType<typeof computerAccess>;

@@ -213,6 +213,8 @@ export const requestChannels = [
   'watches.check',
   'watches.readings',
   'watches.pick',
+  'watches.program',
+  'watches.tools',
   'repos.list',
   'repos.add',
   'repos.update',

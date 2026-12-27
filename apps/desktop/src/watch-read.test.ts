@@ -12,7 +12,7 @@ import type { ObservationSubject, ToolPolicy } from '@flow/shared';
 import { seenText } from './browser-reader';
 import { localFolderHandlers } from './local-folders';
 import { namesHost } from './observation-tools';
-import { localPaths, localRepositories, refusedPlace, repositoryPerimeter } from './watch-local';
+import { programAt, localPaths, localRepositories, refusedPlace, repositoryPerimeter } from './watch-local';
 import { appReader, maskLines, observationReader, toolReader } from './watch-read';
 
 const signal = new AbortController().signal, owner = 'a'.repeat(64);
@@ -51,6 +51,14 @@ describe('a file and a folder', () => {
     rmSync(file);
     symlinkSync(join(folder, 'a.md'), file);
     expect(await reason(read(file, 'file', '~/report.txt', signal))).toBe('access');
+  });
+  it('name a program by what macOS says of it, and nothing that is not one', async () => {
+    const app = join(base, 'Пример.app'), info = '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.example.sample</string></dict></plist>';
+    mkdirSync(join(app, 'Contents'), { recursive: true });
+    expect(await programAt(app)).toBeUndefined();
+    writeFileSync(join(app, 'Contents', 'Info.plist'), '<?xml version="1.0" encoding="UTF-8"?>' + info);
+    expect(await programAt(app)).toEqual({ bundle: 'org.example.sample', name: 'Пример' });
+    expect(await programAt(base)).toBeUndefined();
   });
   it('never belong to Flow, the system or the settings of other programs', async () => {
     writeFileSync(join(home, 'flow.db'), 'x');
@@ -112,7 +120,7 @@ describe('a tool of a connected server', () => {
   it('is called with the saved data and written down like every other call', async () => {
     const run = vi.fn(async () => ({ untrustedText: 'Готово', truncated: false }));
     const { read, readable, audit } = tools(run);
-    expect(readable(owner)).toEqual([{ name: 'ext_jira__get_issue', server: 'jira', tool: 'get_issue' }]);
+    expect(readable(owner)).toEqual([{ name: 'ext_jira__get_issue', server: 'jira', tool: 'get_issue', about: expect.any(String), inputs: expect.objectContaining({ type: 'object' }) }]);
     expect(await read(owner, subject, signal)).toEqual({ title: 'jira · get_issue', text: 'Готово', facts: {} });
     expect(run).toHaveBeenCalledExactlyOnceWith({ key: 'PAY-1' }, expect.objectContaining({ decision: 'allow', subject: expect.objectContaining({ account: owner, role: 'chat', area: 'mcp' }) }));
     expect(audit.mock.calls.map(([entry]) => entry.status)).toEqual(['allowed', 'completed']);

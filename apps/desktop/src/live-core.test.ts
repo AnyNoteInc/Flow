@@ -157,7 +157,7 @@ beforeEach(async () => {
     account as never, vi.fn(), memories, undefined, undefined, company, undefined,
     { connections: () => db.companyConnections.list().flatMap(({ connection }) => connection.kind === 'jaeger' ? [connection] : []),
       read: async (connection, tool, input) => readObservability(connection, recordedObservability().transport, tool, input) }, undefined, undefined,
-    { home, looks: () => false, readable: () => [{ name: 'ext_jira__get_issue', server: 'jira', tool: 'get_issue' }], attention, window: () => ({}) as never, dialog: () => ({ showOpenDialog: picked }),
+    { home, looks: () => false, program: () => 'ask', choices: () => [], readable: () => [{ name: 'ext_jira__get_issue', server: 'jira', tool: 'get_issue' }], attention, window: () => ({}) as never, dialog: () => ({ showOpenDialog: picked }),
       reader: observationReader({ browser: { proxied: async () => false, page: quiet, api: () => quiet }, tool: quiet, path: localPaths(home), repository: quiet, app: quiet,
         perimeter: async () => true, mask: text => text }) });
   await core.engine.onReady(api as unknown as N8nApi);

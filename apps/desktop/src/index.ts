@@ -62,6 +62,7 @@ import { acquireProfile, finalize, protectQuit } from './lifecycle';
 import { isolateSession, isolateWindow } from './renderer-security';
 import { createBrowser } from './browser';
 import { browserTools } from './browser-tools';
+import { outsideNotices } from './outside-notices';
 import { connectionChecks, extensionUsageOf, loadedSkillNames } from './extension-usage';
 
 declare const APP_BUILD: string;
@@ -174,17 +175,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     if (address) void mainWindow.loadURL(uiUrl + address).catch(() => {});
   }
   // S8-08: the agent waits, and the person may be in another program. The words never name what is on the card.
-  const shownNotices = new Set<Notification>();
+  const outside = outsideNotices({ wanted: () => system.notifies() && !isolated && !mainWindow?.isFocused() && Notification.isSupported(),
+    create: text => new Notification({ title: 'Поток', body: text }), open: showWindow });
   function attention(text: string, address: string) { if (system.notify('inbox')) outside(text, address); }
-  function outside(text: string, address: string) {
-    if (!system.notifies() || isolated || mainWindow?.isFocused() || !Notification.isSupported()) return;
-    const notice = new Notification({ title: 'Поток', body: text });
-    shownNotices.add(notice);
-    const forget = () => shownNotices.delete(notice);
-    notice.on('click', () => { forget(); showWindow(address); }).on('close', forget).on('failed', forget);
-    if (shownNotices.size > 20) shownNotices.delete(shownNotices.values().next().value!);
-    notice.show();
-  }
   let barRefresh: NodeJS.Timeout | undefined;
   const refreshBar = () => {
     barRefresh ??= setTimeout(() => { barRefresh = undefined; bar.refresh(); }, 300);
@@ -220,7 +213,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       if ((channel === 'inbox.new' || channel === 'inbox.command' || channel === 'inbox.publication') &&
           update.data && typeof update.data === 'object' && 'status' in update.data && update.data.status === 'pending')
         system.notify('inbox');
-      if (channel === 'watch.hit' && storage?.getSettings('watches').watchLimits?.location === 'both') system.notify('watch');
+      if (channel === 'watch.hit') system.notify('watch');
     }
     catch { /* The window can close during dispatch. State is refreshed on mount. */ }
   }
@@ -687,7 +680,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         restoreTokens: tokens => engine ? engine.restoreTokens(tokens) : Promise.reject(new Error('No engine')),
         log: (level, event, message, run) => logs.log(level, event, message, { source: 'engine', run }) },
       // S8-10: observations read with the core's own hands; the only words of a hit outside the window are the person's title.
-      { home, window: () => mainWindow, dialog: () => dialog, looks: bundle => programs!.looks(bundle), readable: serverTools.readable,
+      { home, window: () => mainWindow, dialog: () => dialog, looks: bundle => programs!.looks(bundle), readable: serverTools.readable, choices: serverTools.readable,
+        program: (bundle, name) => programs!.choose(bundle, name),
         reader: observationReader({ browser: browser.read, tool: serverTools.read, path: localPaths(home),
           repository: localRepositories({ db, home, folders }), perimeter: subject => repositoryPerimeter({ db, home, folders }, subject),
           app: appReader({ looks: bundle => programs!.looks(bundle), withScreen, view: agent.computerView }),

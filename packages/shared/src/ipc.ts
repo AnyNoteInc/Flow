@@ -14,8 +14,9 @@ import { teamList, teamAction, material } from './packages.ts';
 import { processMemorySettings, memoryPreferences, configureMemory, memoryPage, memoryQuery, memoryUpdate, memoryRef, memoryText, indexedMemory, memorySession, memoryProposal, memoryCard, memoryDecision, memoryOutcome, suggestMemory } from './memory.ts';
 import { backupList, backupRef, standardLimits, watchLimits, runRetentionDays, workspaceLocation, accessEdit, accessSettings, storageSummary, backupFile, resetResult } from './access.ts';
 import { codexModels, presets, defaultPresets, shortcuts, shortcutDefaults, fileArea, systemPreview, previewResult, noticeKind, systemSettings } from './preferences.ts';
-import { observationInput, observationPatch, observationPicked, observationProbe, observationReading, observationResult, observationView } from './observation-records.ts';
+import { observationInput, observationPatch, observationPicked, observationProbe, observationProgram, observationReading, observationResult, observationToolChoice, observationView } from './observation-records.ts';
 import { observationRule, observationSubject } from './observations.ts';
+import { externalLimit } from './tools.ts';
 import { watchProposalCard, watchCard, watchDecision, watchInput, watchPatch, watchRef, watchView, watchHit } from './watches.ts';
 import { sourceExample } from './connectors.ts';
 import { chatRoute, chatRouteOption, chatMessage, chatProgress, citation, sourceExcerpt, conversation, historyFilter, historyItem, sessionModel, contextUsage, workingCopyChanges, fileDiff, sessionChange } from './conversations.ts';
@@ -542,6 +543,8 @@ export const requests = {
   'watches.check': { args: z.tuple([watchSession.extend({ id: z.uuid() })]), result: observationResult },
   'watches.readings': { args: z.tuple([watchSession.extend({ id: z.uuid() })]), result: z.array(observationReading).max(20) },
   'watches.pick': { args: z.tuple([watchSession.extend({ type: z.enum(['file', 'folder']) })]), result: observationPicked },
+  'watches.program': { args: z.tuple([watchSession]), result: observationProgram },
+  'watches.tools': { args: z.tuple([watchSession]), result: z.array(observationToolChoice).max(externalLimit) },
   'watches.hits': { args: z.tuple([watchSession]), result: z.array(watchHit) },
   'watches.create': { args: z.tuple([watchSession.extend({ input: watchInput, runId: z.uuid().optional(),message:commRef.optional() })]), result: watchView },
   'watches.update': { args: z.tuple([watchSession.extend({ id: z.uuid(), patch: watchPatch })]), result: watchView },

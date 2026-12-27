@@ -5,13 +5,13 @@ import type { Storage } from '@flow/db';
 import { failedReading, ReadRefused } from '@flow/integrations';
 import type { Redactor, SessionLogger } from '@flow/logging';
 import {
-  observationTitle, standardChecks, standardLimits, subjectLink, type ObservationAction, type ObservationCheck, type ObservationHit, type ObservationPicked, type ObservationPlace,
-  type ObservationProbe, type ObservationRefusal, type ObservationResult, type ObservationRule, type ObservationSubject, type ObservationView, type WatchVerdict,
+  observationTitle, standardChecks, standardLimits, subjectLink, type ComputerPolicy, type ObservationAction, type ObservationCheck, type ObservationHit, type ObservationPicked, type ObservationPlace,
+  type ObservationProbe, type ObservationProgram, type ObservationRefusal, type ObservationResult, type ObservationRule, type ObservationSubject, type ObservationToolChoice, type ObservationView, type WatchVerdict,
 } from '@flow/shared';
 import { createObserver, type Refused } from '@flow/watch';
 import type { Handlers } from './gateway';
 import type { ObservedWaits } from './reply-wait';
-import { refusedPlace, shownPath } from './watch-local';
+import { programAt, refusedPlace, shownPath } from './watch-local';
 import type { ObservationReader } from './watch-read';
 
 // S8-10: observations of anything. This file knows who asks, what they may name and where a hit goes; when something is
@@ -26,6 +26,10 @@ export interface ObservationServiceOptions {
   slot: () => (() => void) | undefined;
   /** May the program be looked at without a question: the person set it so, and it is not a protected one. */
   looks: (bundle: string) => boolean;
+  /** The person chose this program in the form: what they allowed the agent there, or `protected` when nobody may enter it. */
+  program: (bundle: string, name: string) => ComputerPolicy | 'protected';
+  /** The tools an observation may call, for the form. */
+  choices: (owner: string) => ObservationToolChoice[];
   /** Whether the person may start this version of the process on a hit. */
   runnable: (action: Extract<ObservationAction, { kind: 'run' }>) => boolean;
   redactor: Redactor;
@@ -147,6 +151,24 @@ export function observationService(options: ObservationServiceOptions) {
         return { pick: db.observations.pick(user(generation), path, type, Date.now()), shown, type };
       } finally { picking = false; }
     },
+    'watches.program': async ({ generation }): Promise<ObservationProgram> => {
+      const owner = user(generation), window = options.window();
+      if (!window || picking) return null;
+      picking = true;
+      try {
+        const { canceled, filePaths: [chosen] } = await options.dialog().showOpenDialog(window, {
+          title: 'За какой программой следить', buttonLabel: 'Выбрать', defaultPath: '/Applications',
+          properties: ['openFile'], filters: [{ name: 'Программы', extensions: ['app'] }],
+        });
+        if (canceled || !chosen || options.owner(generation) !== owner) return null;
+        const found = await programAt(chosen);
+        if (!found) return { refused: 'unreadable' };
+        user(generation);
+        const policy = options.program(found.bundle, found.name);
+        return policy === 'protected' ? { refused: policy } : { ...found, allowed: policy === 'look' };
+      } finally { picking = false; }
+    },
+    'watches.tools': ({ generation }) => options.choices(user(generation)).map(({ server, tool, about, inputs }) => ({ server, tool, about, inputs })),
   };
 
   const waits: ObservedWaits = {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { FoundHit, ObservationStore, ObservationWork } from '@flow/db';
 import {
   observationCheck, observationDefinition, observationInput, observationPatch, observationPlace, plainText, withoutCode, type FailedReading, type ObservationCheck, type ObservationDefinition,
@@ -9,7 +10,7 @@ import { fingerprint, holdsNow, judge, numberOf, summary } from './rules.js';
 
 // S8-10: when each observation is read, what comes of it and when Codex is asked. The reading itself, the model and the
 // clock belong to the caller, so this file does no input or output of its own.
-const day = 86_400_000, longest = 6 * 3_600_000;
+const day = 86_400_000, longest = 6 * 3_600_000, trialLife = 5 * 60_000;
 export type ReadTarget = Pick<ObservationWork, 'owner' | 'place' | 'tag'> & { subject: ObservationSubject; rule?: ObservationRule };
 export type ReadResult = Reading | 'same' | FailedReading;
 export interface ObserverOptions {
@@ -51,6 +52,8 @@ export function createObserver(options: ObserverOptions) {
   let timer: NodeJS.Timeout | undefined, closed = false, asleep = false;
   let asking: { id: string; abort: AbortController; work: Promise<void> } | undefined, askAgain = 0;
   const attempts = new Map<string, number>();
+  // What the form read last. A condition the person is still typing is tried on it, not on the server again.
+  let trial: { owner: string; subject: ObservationSubject; reading: Reading; restless: boolean; at: number } | undefined;
 
   function emit(items: FoundHit[]) {
     for (const { owner, hit } of items) notify(owner, hit);
@@ -253,6 +256,15 @@ export function createObserver(options: ObserverOptions) {
     /** Reads once for the form and keeps nothing. */
     async probe(target: ReadTarget, signal: AbortSignal): Promise<ObservationProbe> {
       checkAlive();
+      const told = ({ reading, restless }: { reading: Reading; restless: boolean }): ObservationProbe => {
+        const { kind } = target.subject, holds = target.rule && holdsNow(kind, target.rule, reading);
+        return { ok: true, title: reading.title.slice(0, 300), facts: reading.facts, start: reading.text.slice(0, 2000), restless,
+          value: target.rule ? numberOf(kind, target.rule, reading) : null, holds: holds ?? null };
+      };
+      // A request or a task is read by what its rule needs, so another rule is another reading.
+      if (trial && target.rule && !['github', 'gitlab', 'jira'].includes(target.subject.kind) && trial.owner === target.owner &&
+          now() - trial.at < trialLife && isDeepStrictEqual(trial.subject, target.subject)) return told(trial);
+      trial = undefined;
       const first = await options.read(target, signal);
       if (first === 'same') throw new Error('Unexpected answer');
       if ('failed' in first) return { ok: false, reason: first.failed };
@@ -260,13 +272,13 @@ export function createObserver(options: ObserverOptions) {
       const { kind } = target.subject;
       let restless = false;
       if (kind === 'page') {
-        await pause(3000, signal);
+        await pause(1500, signal);
         const second = await options.read(target, signal);
         restless = second !== 'same' && !('failed' in second) && fingerprint(kind, first) !== fingerprint(kind, second);
       }
-      const holds = target.rule && holdsNow(kind, target.rule, first);
-      return { ok: true, title: first.title.slice(0, 300), facts: first.facts, start: first.text.slice(0, 2000), restless,
-        value: target.rule ? numberOf(kind, target.rule, first) : null, holds: holds ?? null };
+      signal.throwIfAborted();
+      trial = { owner: target.owner, subject: target.subject, reading: first, restless, at: now() };
+      return told(trial);
     },
     tick,
     /** The limits changed: a day whose checks had run out may go on. */
@@ -275,6 +287,7 @@ export function createObserver(options: ObserverOptions) {
       for (const { abort } of active.values()) abort.abort();
       asking?.abort.abort();
       askAgain = 0;
+      trial = undefined;
       catchUp();
     },
     suspend() { asleep = true; clearTimeout(timer); for (const { abort } of active.values()) abort.abort(); asking?.abort.abort(); },

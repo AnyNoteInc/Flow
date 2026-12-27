@@ -304,6 +304,12 @@ it('shows the form what it found without keeping it', async () => {
   let n = 0;
   read.mockImplementation(async () => page('Посетителей ' + ++n));
   expect(await observer.probe({ owner: first, place: {}, subject }, signal)).toMatchObject({ restless: true, holds: null, value: null });
+  // The condition the person writes next is tried on what was read, and not for long.
+  const reads = read.mock.calls.length, rule = { kind: 'contains' as const, text: 'нет такого' };
+  expect(await observer.probe({ owner: first, place: {}, subject, rule }, signal)).toMatchObject({ ok: true, holds: false });
+  expect(read).toHaveBeenCalledTimes(reads);
+  expect(await observer.probe({ owner: second, place: {}, subject, rule }, signal)).toMatchObject({ ok: true });
+  expect(read.mock.calls.length).toBeGreaterThan(reads);
   read.mockResolvedValue({ failed: 'signin' });
   expect(await observer.probe({ owner: first, place: {}, subject }, signal)).toEqual({ ok: false, reason: 'signin' });
   read.mockResolvedValue(page('private-sample'));

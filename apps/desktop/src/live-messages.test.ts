@@ -191,7 +191,7 @@ beforeEach(async () => {
   const company = { start: vi.fn(), gitlab: () => undefined, jira: () => undefined, polled: () => [], enable: vi.fn(), disable: vi.fn(), interval: vi.fn() } as unknown as CompanySources;
   core = await createProcesses(db, logs, vi.fn(), redactor, home, quiet, quiet, quiet as never, agent, () => ({}) as never, vi.fn(), quiet, vi.fn(),
     account as never, vi.fn(), processMemories(home, db, account, redactor, logs, vi.fn()), undefined, undefined, company, channels, undefined, undefined, undefined,
-    { home, reader: {} as never, looks: () => false, readable: () => [], attention: vi.fn(), window: () => undefined, dialog: vi.fn() });
+    { home, reader: {} as never, looks: () => false, program: () => 'ask', choices: () => [], readable: () => [], attention: vi.fn(), window: () => undefined, dialog: vi.fn() });
   await core.engine.onReady(api as unknown as Engine.N8nApi);
   for (const answer of [{ step: 'phone', phone: training.phone }, { step: 'code', code: training.code }, { step: 'password', password: training.password }] as const)
     await channels.telegram.login(telegram, answer);

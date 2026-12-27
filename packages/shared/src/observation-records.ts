@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { appBundleId } from './computer.ts';
 import {
   everyMinutes, observationFits, observationKinds, observationRule, observationSubject, observedFacts, readFailure,
 } from './observations.ts';
@@ -76,6 +77,18 @@ export type ObservationPick = z.infer<typeof observationPick>;
 /** The answer of the system dialog; `refused` is a place «Поток» never reads. */
 export const observationPicked = z.union([observationPick, z.strictObject({ refused: z.enum(['system', 'flow']) })]).nullable();
 export type ObservationPicked = z.infer<typeof observationPicked>;
+/**
+ * A program of this Mac the person chose for an observation. `allowed`: they let the agent look at it without a question;
+ * the choice itself allows nothing.
+ */
+export const observationProgram = z.union([
+  z.strictObject({ bundle: appBundleId, name: observationTitle.max(100), allowed: z.boolean() }),
+  z.strictObject({ refused: z.enum(['protected', 'unreadable']) }),
+]).nullable();
+export type ObservationProgram = z.infer<typeof observationProgram>;
+/** A tool of a connected server an observation may call: it only reads and stands on «Разрешить». */
+export const observationToolChoice = z.strictObject({ server: z.string(), tool: z.string(), about: z.string().max(500), inputs: z.record(z.string(), z.unknown()) });
+export type ObservationToolChoice = z.infer<typeof observationToolChoice>;
 
 /** What the person is told: the condition was met, the time ran out, or the thing cannot be read any more. */
 export const observationHit = z.strictObject({

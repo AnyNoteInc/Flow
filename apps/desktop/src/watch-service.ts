@@ -24,7 +24,7 @@ export interface WatchAccount {
   decided: (conversation: string, decision: Decision) => unknown;
 }
 /** What observations of anything need besides the store, the account and the queue (S8-10). */
-export interface Observing extends Pick<ObservationServiceOptions, 'home' | 'reader' | 'looks' | 'window' | 'dialog'>, Pick<ObservationToolsOptions, 'readable'> {
+export interface Observing extends Pick<ObservationServiceOptions, 'home' | 'reader' | 'looks' | 'window' | 'dialog' | 'program' | 'choices'>, Pick<ObservationToolsOptions, 'readable'> {
   /** The application is closing: no more questions to Codex. */
   closing: () => boolean;
   /** Tells the person who is in another program, by the title they gave the observation. */
@@ -103,7 +103,7 @@ export function watchService(db: Storage, account: WatchAccount, publish: Publis
       if (hit.creator === 'process') return waits.observed(owner, hit);
       if (owner !== account.owner()) return;
       publish('watch.hit', { watchId: hit.watchId, expired: hit.expired });
-      if ((db.getSettings('watches').watchLimits ?? standardLimits).location === 'both') observing.attention(hit);
+      observing.attention(hit);
     } });
   const { observer } = observations;
   const waits = replyWaits(db.runs, queue, engine, account.owner,

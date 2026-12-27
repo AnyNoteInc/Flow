@@ -140,9 +140,9 @@ export function toolReader(operations: (subject: ToolSubject) => ExternalOperati
   return {
     /** What may be called on a schedule: nothing that waits for the person, and not the lists of tools. */
     readable(owner: string) {
-      return operations(caller(owner)).filter(item => item.policy() === 'allow').flatMap(({ description: { name } }) => {
+      return operations(caller(owner)).filter(item => item.policy() === 'allow').flatMap(({ description: { name, description: about, inputSchema: inputs } }) => {
         const [, server, tool] = /^ext_(.+?)__(.+)$/.exec(name) ?? [];
-        return server && tool && tool !== 'list_tools' ? [{ name, server, tool }] : [];
+        return server && tool && tool !== 'list_tools' ? [{ name, server, tool, about, inputs }] : [];
       });
     },
     async read(owner: string, { server, tool, arguments: args }: Subject<'tool'>, signal: AbortSignal): Promise<Reading> {

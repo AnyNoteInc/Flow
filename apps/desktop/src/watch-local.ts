@@ -1,12 +1,14 @@
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { type FileHandle, mkdir, open, opendir, lstat, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import { oneLine, ReadRefused } from '@flow/integrations';
 import { personRepository } from '@flow/engine';
 import type { Storage } from '@flow/db';
-import { readingText, type ObservationSubject, type ObservedFacts, type Reading } from '@flow/shared';
+import { appBundleId, computerAppName, readingText, type ObservationSubject, type ObservedFacts, type Reading } from '@flow/shared';
 import { refusedFolder, type LocalFolderHandlers } from './local-folders';
 
 // S8-10: a file, a folder or a repository of this computer as an observation reads it. Nothing is written there.
@@ -117,4 +119,17 @@ export function localRepositories(options: LocalRepositories) {
 export async function shownPath(path: string) {
   const user = await realpath(homedir()).catch(() => homedir());
   return (path === user ? '~' : dirname(path) === '/' || !path.startsWith(user + '/') ? path : '~' + path.slice(user.length)).slice(0, 1024);
+}
+/** What macOS calls the program at this place, and the id it is allowed or closed by. */
+export async function programAt(path: string) {
+  const real = await realpath(path).catch(() => undefined);
+  if (!real?.endsWith('.app')) return undefined;
+  const ask = (command: string, args: string[]) => promisify(execFile)(command, args, { timeout: 5000, maxBuffer: 65_536 }).then(({ stdout }) => stdout.trim(), () => '');
+  const [id, shown] = await Promise.all([
+    ask('/usr/bin/plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(real, 'Contents/Info.plist')]),
+    ask('/usr/bin/mdls', ['-raw', '-name', 'kMDItemDisplayName', real]),
+  ]);
+  const bundle = appBundleId.safeParse(id), own = basename(real, '.app');
+  const name = computerAppName.safeParse(shown && shown !== '(null)' ? shown.replace(/\.app$/, '') : own);
+  return bundle.success ? { bundle: bundle.data, name: name.data ?? own.slice(0, 100) } : undefined;
 }
