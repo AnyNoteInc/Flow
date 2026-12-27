@@ -93,9 +93,16 @@ export const importPreview = reference.extend({
   format: z.literal(1), expiresAt: z.iso.datetime(), changes: z.array(importChange).max(4096),
   warnings: z.array(line).max(4096),
 });
+/**
+ * S8-13: why a transfer did not happen, in terms the person can act on. `account`: nobody is signed in, or these settings
+ * belong to another account. `missing` and `invalid` speak of the file, `secret` of a value that looks like a key.
+ */
+export const transferRefusal = z.strictObject({ refused: z.enum(['account', 'missing', 'invalid', 'secret', 'busy']) });
+export type TransferRefusal = z.infer<typeof transferRefusal>;
 export const importChoice = reference.extend({ generation: z.int().nonnegative() });
 export const importReport = z.discriminatedUnion('confirmed', [
-  z.strictObject({ confirmed: z.literal(false) }),
+  /** `stale`: the file, the settings or the account changed since the comparison. Without it the person declined. */
+  z.strictObject({ confirmed: z.literal(false), stale: z.literal(true).optional() }),
   z.strictObject({ confirmed: z.literal(true), imported: z.array(importGroup).min(1).max(12),
     backup: z.string().regex(/^backups\/before-import-[a-f0-9-]{36}\.db$/), refreshRequired: z.boolean() }),
 ]);

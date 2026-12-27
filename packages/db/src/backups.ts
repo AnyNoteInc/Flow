@@ -219,8 +219,9 @@ function preserveLocalAuthority(stage: Database.Database) {
     stage.exec('DELETE FROM main.project_roots');
     for (const table of ['permissions', 'trust', 'config_index', 'team_packages', 'memory_library', 'memory_settings',
       'connectors', 'comm_rules', 'watched_threads', 'rules', 'schedules', 'watches', 'watch_message_refs', 'chat_routes', 'backup_receipts',
-      // The addresses that this Mac's secrets belong to (S6-15).
-      'company_connections']) {
+      // The addresses that this Mac's secrets belong to (S6-15), the accounts the agent signs in with (S7-08) and what it
+      // may do in the programs of this Mac (S8-08).
+      'company_connections', 'browser_accounts', 'computer_apps']) {
       stage.exec('DELETE FROM main.' + table + '; INSERT INTO main.' + table + ' SELECT * FROM prior.' + table);
     }
     // Folders of this Mac (S7-10) and Flow's branches of their repositories (S7-11): a copy does not bring back one the

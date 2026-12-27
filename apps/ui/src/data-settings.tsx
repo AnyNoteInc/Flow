@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Button, Option, Select, Switch } from '@flow/design-system'
-import { standardLimits, type StorageSummary, type WatchLimits } from '@flow/shared'
+import { runsForever, standardLimits, type StorageSummary, type WatchLimits } from '@flow/shared'
 import type { SettingProps } from './profile-settings'
 import { RecoverySettings } from './recovery-settings'
-import { ImportSettings } from './import-settings'
+import { ImportSettings, refusals } from './import-settings'
 import { Database, Trash2 } from './icons'
 
 function numbers(options: number[], value: number, unit = '') {
@@ -45,21 +45,22 @@ export function ObservationSettings({ busy, value, system, change }: SettingProp
 export function DataSettings({ api, busy, change, value, system }: SettingProps) {
   const [info, show] = useState<StorageSummary>()
   const [pending, set] = useState(false)
-  const [error, fail] = useState(false)
+  const [error, fail] = useState('')
   const [note, tell] = useState('')
   const [attempt, refresh] = useState(0)
   useEffect(() => {
     let live = true
-    api.settings.storage().then(data => { if (live) show(data) }, () => { if (live) fail(true) })
+    api.settings.storage().then(data => { if (live) show(data) }, () => { if (live) fail('Не удалось прочитать сведения о хранении. Откройте раздел ещё раз.') })
     return () => { live = false }
   }, [api, attempt])
   async function run(action: 'backup' | 'reset' | 'export') {
     if (busy || pending) return
-    set(true); tell(''); fail(false)
+    set(true); tell(''); fail('')
     try {
       if (action === 'export') {
         const saved = await api.settings.export()
-        tell('Сохранено в папке «Потока» · ' + saved)
+        if (typeof saved === 'string') tell('Сохранено в папке «Потока» · ' + saved)
+        else fail(refusals[saved.refused])
       } else if (action === 'backup') {
         const path = await api.settings.backup()
         tell('Копия проверена · ' + path)
@@ -68,33 +69,32 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
         const result = await api.settings.reset()
         tell(result.confirmed ? 'Состояние будет сброшено при закрытии. Копия · ' + result.backup : 'Сброс отменён')
       }
-    } catch { fail(true) }
+    } catch { fail('Не удалось завершить операцию. Проверьте доступ к папке «Потока» и повторите.') }
     finally { set(false) }
   }
   const locked = busy || pending
   return <>
-    {/* The core refuses these four outside the training profile. */}
-    {system?.simulated && <>
+    {/* The copies of the person's repositories are bound to their folder, so only the training profile moves them. */}
+    {system?.simulated &&
       <label className="preference-row"><span>Рабочая папка прогонов<small>Для новых рабочих копий в папке «Потока».</small></span>
         <Select disabled={locked} aria-label="Рабочая папка прогонов" value={value.workspace}
           onChange={next => void change('data', { workspace: next === 'workspace-alt' ? 'workspace-alt' : 'workspace' })}>
           <Option value="workspace">workspace/</Option><Option value="workspace-alt">workspace-alt/</Option>
         </Select>
-      </label>
-      <label className="preference-row"><span>Хранение истории прогонов<small>Скрываем завершённые прогоны, удаляем сводки шагов и проверенные снимки. Решения, события и статистика сохраняются.</small></span>
-        <Select disabled={locked} aria-label="Хранение истории прогонов" value={value.runRetentionDays}
-          onChange={next => void change('data', { runRetentionDays: Number(next) })}>
-          {numbers([1, 7, 14, 30, 60, 90, 180, 365], value.runRetentionDays ?? 30, ' дн.')}
-        </Select>
-      </label>
-      <h3>Перенос настроек</h3>
-      <div className="preference-row">
-        <span>flow.export.toml<small>Снимок в папке «Потока». Включает настройки, проекты, права и ссылки на подключения. Пароли, доверие, тексты заметок и история остаются на этом устройстве.</small></span>
-        <Button variant="tonal" disabled={locked} onClick={() => void run('export')}>Экспорт всех настроек</Button>
-      </div>
-      <ImportSettings api={api} disabled={locked} refresh={() => { tell(''); refresh(count => count + 1) }} />
-      <p className="preference-caption">Для переноса одной группы используйте отдельный экспорт ниже.</p>
-    </>}
+      </label>}
+    <label className="preference-row"><span>Хранение истории прогонов<small>Когда срок пройдёт, прогон исчезнет из списка вместе с отчётами шагов и снимками. Решения и статистика останутся. Старые прогоны убираем при запуске «Потока» и раз в день.</small></span>
+      <Select disabled={locked} aria-label="Хранение истории прогонов" value={value.runRetentionDays}
+        onChange={next => void change('data', { runRetentionDays: Number(next) })}>
+        {[...new Set([1, 7, 14, 30, 60, 90, 180, 365, runsForever, value.runRetentionDays ?? runsForever])].sort((a, b) => a - b).map(days =>
+          <Option value={days} key={days}>{days === runsForever ? 'Без срока' : days + ' дн.'}</Option>)}
+      </Select>
+    </label>
+    <h3>Перенос настроек</h3>
+    <div className="preference-row">
+      <span>flow.export.toml<small>Настройки, права и правила одним файлом в папке «Потока». Пароли, согласие на серверы, заметки и история в него не попадают.</small></span>
+      <Button variant="tonal" disabled={locked} onClick={() => void run('export')}>Экспорт всех настроек</Button>
+    </div>
+    <ImportSettings api={api} disabled={locked} refresh={() => { tell(''); refresh(count => count + 1) }} />
     <h3>Резервное копирование</h3>
     <div className="preference-row">
       <span>Настройки flow.db<small>{!info?.lastBackup ? 'Копии сохраняются в backups/.' :
@@ -103,13 +103,13 @@ export function DataSettings({ api, busy, change, value, system }: SettingProps)
     </div>
     <RecoverySettings key={attempt} api={api} disabled={locked} />
     {info?.resetAvailable && <div className="preference-note">
-      <strong>Сброс временного состояния</strong>
-      <p>После подтверждения проверим копию настроек и закроем приложение. Удалятся прогоны, чаты, переписка, квитанции, учебная почта, память Codex, кандидаты и статистика использования. Учебный Telegram потребуется подключить заново. Заметки Markdown, настройки, файлы процессов и журналы сохранятся.</p>
+      <strong>Сброс состояния</strong>
+      <p>Удалим чаты, прогоны, карточки «Входящих», журнал решений, статистику и память Codex. Настройки, заметки, процессы, серверы MCP, ветки репозиториев и журналы останутся. Перед сбросом спросим ещё раз, сделаем копию настроек и закроем приложение.</p>
       <Button className="reset-state" disabled={locked} variant="text"
         onClick={() => void run('reset')}><Trash2 size={17} />Сбросить состояние</Button>
     </div>}
     {pending && <p role="status">Выполняем операцию…</p>}
-    {error && <p role="alert">Не удалось завершить операцию. Проверьте профиль и доступ к файлам.</p>}
+    {error && <p role="alert">{error}</p>}
     {note && <p role="status" className="storage-result">{note}</p>}
   </>
 }

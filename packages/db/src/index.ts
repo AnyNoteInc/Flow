@@ -5,7 +5,7 @@ import { processMemoryStore } from './memory.js';
 import { eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
 import {
-  digest, executionMode, type ExecutionMode, maxLogRetentionDays, maxProcessSlots, requests, connectorCursor, sourceKind, type SourceKind, settingsDefaults, type SettingsGroup, type SettingsValues, type RequestArgs,
+  digest, executionMode, type ExecutionMode, maxLogRetentionDays, maxProcessSlots, requests, connectorCursor, sourceKind, type SourceKind, settingsDefaults, runsForever, type SettingsGroup, type SettingsValues, type RequestArgs,
 } from '@flow/shared';
 import { recoveryStore, type AuthorizeRestore } from './backups.js';
 import { type BackupPurpose, backup, backupReport, checkDatabasePath, checkDirectory, migrationPlan, openFile, type DatabaseOptions } from './migrate.js';
@@ -128,7 +128,7 @@ export async function openStorage(home: string, options: DatabaseOptions & {
     }
 
     function getSettings(group: SettingsGroup): SettingsValues {
-      return structuredClone({ ...defaults[group], ...readOverrides(group) });
+      return structuredClone({ ...defaults[group], ...(group === 'data' && mode !== 'replay' && { runRetentionDays: runsForever }), ...readOverrides(group) });
     }
 
     function setSettings(...args: RequestArgs<'settings.set'>) {

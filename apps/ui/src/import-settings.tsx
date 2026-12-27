@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import type { FlowApi, ImportChoice, ImportGroup, ImportPreview } from '@flow/shared'
+import type { FlowApi, ImportChoice, ImportGroup, ImportPreview, TransferRefusal } from '@flow/shared'
 import { useOwnerGeneration } from './owner'
 
 const titles: Record<ImportGroup, string> = {
   general: 'Общие настройки', codex: 'Codex и модели', memory: 'Память чатов', processes: 'Память процессов',
   data: 'Данные и журналы', watches: 'Наблюдения', updates: 'Обновления', permissions: 'Права',
   repos: 'Репозитории', connections: 'Подключения', rules: 'Правила', schedules: 'Расписания',
+}
+export const refusals: Record<TransferRefusal['refused'], string> = {
+  account: 'Войдите в Codex через ChatGPT. Если вход уже выполнен, проверьте учётную запись: память на этом компьютере принадлежит другой.',
+  missing: 'В папке «Потока» нет файла flow.export.toml. Положите его туда и повторите.',
+  invalid: 'Файл flow.export.toml не читается. Проверьте, что он создан «Потоком», или уберите его из папки.',
+  secret: 'Среди настроек есть значение, похожее на пароль или ключ. Уберите его и повторите.',
+  busy: 'Сейчас идёт другой перенос настроек. Дождитесь его окончания.',
 }
 interface Props { api: FlowApi; disabled: boolean; refresh(): void }
 
@@ -33,6 +40,7 @@ function Review({ api, disabled, generation, refresh }: Props & { generation: nu
     try {
       if (action === 'preview') {
         const data = await api.settings.import('flow.export.toml')
+        if ('refused' in data) { fail(refusals[data.refused]); return }
         const choice = { generation, id: data.id, digest: data.digest }
         if (!active.current) { await api.settings.cancelImport(choice); return }
         current.current = choice
@@ -43,7 +51,8 @@ function Review({ api, disabled, generation, refresh }: Props & { generation: nu
           tell('Импорт отменён')
         } else {
           const report = await api.settings.applyImport(current.current)
-          if (!report.confirmed) tell('Импорт отменён')
+          if (!report.confirmed && report.stale) fail('Файл или настройки изменились после сравнения. Сравните их ещё раз.')
+          else if (!report.confirmed) tell('Импорт отменён')
           else {
             tell('Настройки перенесены. Копия до импорта · ' + report.backup +
               (report.refreshRequired ? '. Перезапустите «Поток» для обновления настроек.' : ''))
@@ -52,8 +61,8 @@ function Review({ api, disabled, generation, refresh }: Props & { generation: nu
         }
       }
     } catch {
-      fail(action === 'preview' ? 'Проверьте наличие flow.export.toml, версию формата и значения настроек.' :
-        'Импорт остановлен. Проверьте файл, права и актуальность версии, затем снова откройте сравнение.')
+      fail(action === 'preview' ? 'Не удалось сравнить настройки. Повторите попытку.' :
+        'Импорт не выполнен, прежние настройки сохранены. Сравните их ещё раз и повторите.')
     } finally {
       if (action !== 'preview') { current.current = undefined; setPreview(undefined) }
       lock(false)
@@ -94,6 +103,6 @@ function Review({ api, disabled, generation, refresh }: Props & { generation: nu
 
 export function ImportSettings(props: Props) {
   const generation = useOwnerGeneration()
-  return generation === undefined ? <p>Для переноса нужен учебный профиль.</p> :
+  return generation === undefined ? <p className="preference-caption">Чтобы перенести настройки из файла, <a href="#/extensions/connections">войдите в Codex</a>.</p> :
     <Review {...props} generation={generation} key={generation} />
 }

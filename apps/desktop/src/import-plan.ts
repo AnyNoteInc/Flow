@@ -26,7 +26,7 @@ const captions: Record<string, string> = {
   watchLimits: 'Лимиты', days: 'Дни', minutes: 'Интервал в минутах', maximum: 'Количество', semantic: 'Проверка моделью',
   location: 'Расположение', logLevel: 'Уровень журнала', logRetentionDays: 'Хранение журналов в днях',
   runRetentionDays: 'Хранение истории в днях', updateChannel: 'Какие версии предлагать', updateCheck: 'Проверка новых версий',
-  updateDownload: 'Скачивание заранее', browser: 'Доступ к браузеру',
+  updateDownload: 'Скачивание заранее', browser: 'Работа агента в программах',
   remote: 'Адрес', default_branch: 'Ветка', source: 'Источник', enabled: 'Включено', perimeter: 'Код внутри периметра',
   setup: 'Установка', test: 'Тесты', agents: 'Агенты', workflows: 'Процессы', links: 'Связи',
   sentry_project: 'Проект Sentry', jira_project: 'Проект Jira', mattermost_channel: 'Канал Mattermost',
@@ -116,7 +116,7 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
         connection: { source, minutes: item.minutes, enabled: item.enabled, useReference: !!item.reference } }, localProject));
   }
   if (value.permissions.browser !== before.permissions.browser) {
-    add('permissions', 'Доступ к браузеру', before.permissions.browser, value.permissions.browser, 'access');
+    add('permissions', captions.browser!, before.permissions.browser, value.permissions.browser, 'access');
     steps.push(() => db.access.change({ kind: 'application', epoch: db.access.epoch(), enabled: value.permissions.browser === 'ask' }, localProject));
   }
   for (const { role, name, policy } of value.permissions.tools) {
@@ -156,7 +156,9 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
     add('permissions', endpoint, old ?? 'По умолчанию', policy, 'access');
     steps.push(() => db.toolActions.set(owner, db.access.epoch(), endpoint, policy));
   }
-  for (const [id, project] of Object.entries(value.repos)) {
+  const training = db.runs.mode === 'replay';
+  if (!training && Object.keys(value.repos).length) warnings.add('Репозитории в файле пропущены. Добавьте их папки на этом компьютере в разделе «Репозитории».');
+  for (const [id, project] of training ? Object.entries(value.repos) : []) {
     const previous = before.repos[id];
     if (id === localProject.id) {
       if (!previous || !isDeepStrictEqual({ ...previous, enabled: project.enabled }, project)) throw new Error('Unexpected built-in project');
@@ -184,7 +186,7 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
       warnings.add('Правило ' + item.id + ' пропущено. Текстовый фильтр задаётся на каждом устройстве.');
       continue;
     }
-    if (item.workflowId === 'sentry-fix' ? item.project !== 'billing' : !env.workflow(item.workflowId)) {
+    if (training && item.workflowId === 'sentry-fix' ? item.project !== 'billing' : !env.workflow(item.workflowId)) {
       warnings.add('Правилу ' + item.id + ' нужен доступный процесс ' + item.workflowId + '. Правило пропущено.');
       continue;
     }

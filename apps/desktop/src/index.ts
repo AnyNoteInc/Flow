@@ -325,8 +325,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       'logs.exportForSupport': session => supportArchive(home, logs, session,db),
       'settings.get': group => db.getSettings(group),
       'settings.set': async (...args) => {
-        if (!replay && args[0] === 'data' && (args[1].workspace || args[1].runRetentionDays))
-          throw new Error('Test profile required');
+        // Copies of repositories are bound to their folder, so only the training profile moves them.
+        if (!replay && args[0] === 'data' && args[1].workspace) throw new Error('Test profile required');
         if (args[0] === 'data' && args[1].workspace) await prepareWorkspace(home, args[1].workspace);
         if (args[0] === 'memory' && agent) await agent.saveMemory(args[1], () => db.setSettings(...args));
         else if (args[0] === 'codex' && args[1].slots !== undefined && engine && processes) {
@@ -340,7 +340,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         if (args[0] === 'codex' && args[1].presets) processes?.profilesChanged();
         if (args[0] === 'data') {
           logs.configure(args[1]);
-          if (args[1].runRetentionDays) upkeep?.collect();
+          // The history cannot be brought back: a real one is cleaned at the next start or day, not by a slip in a list.
+          if (replay && args[1].runRetentionDays) upkeep?.collect();
         }
         if (args[0] === 'general') system.apply(db.getSettings('general'));
         logs.log('info', 'settings.changed', 'Настройки сохранены', {
@@ -418,7 +419,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     const db = await openStorage(home, {
       mode: replay ? 'replay' : 'live',
       authorizeDelivery: replay ? authorizeReplayDelivery : authorizeCompanyDelivery,
-      authorizeRestore: replay ? authorizeLocalRestore : undefined,
+      authorizeRestore: authorizeLocalRestore,
       migrationsFolder: join(__dirname, 'migrations'),
       nativeBinding: join(bindings, 'better_sqlite3.node'),
     });
@@ -429,11 +430,12 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       projects = projectWorkspaces(home, db);
       projects.recover();
     }
-    upkeep = maintenance(home, db, replay, async () => {
+    upkeep = maintenance(home, db, async () => {
       if (shutdown.exiting() || !mainWindow) return false;
       const { response } = await dialog.showMessageBox(mainWindow, {
-        type: 'warning', message: 'Сбросить временное состояние «Потока»?',
-        detail: 'Остановим прогоны и закроем приложение. Удалятся история чатов, прогоны, предложения, решения, учебная почта, переписка, квитанции, сессия Telegram, снимки и память Codex. Настройки, Markdown в memory/, процессы, журналы и резервная копия сохранятся.',
+        type: 'warning', message: 'Сбросить состояние «Потока»?',
+        detail: 'Остановим прогоны и закроем приложение. Навсегда удалятся чаты, прогоны со снимками, карточки «Входящих», журнал решений, статистика и память Codex. ' +
+          'Настройки, заметки в memory/, процессы, серверы MCP, ветки репозиториев, журналы и резервные копии останутся.',
         buttons: ['Отмена', 'Сбросить и закрыть'], defaultId: 0, cancelId: 0,
       });
       return response === 1 && !shutdown.exiting();
@@ -680,7 +682,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         agent!.graphAgent(task, signal),
       () => engine?.testRuntime(), () => engine?.restartTestEngine(), agent.assist, agent.acceptedDraft, { ...agent, withScreen }, () => tools?.clear(), memories, bindingsForRoles,
       { vault: training ? memoryVault(['team-device'], redactor) : vault, version: app.getVersion(),
-        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, channels, observed, browserAgent.tools,
+        deviceName: hostname().replace(/[^\p{L}\p{N} ._-]/gu, '').trim().slice(0, 64) || 'Поток' }, polled, channels, observed, { ...browserAgent.tools, ...programs.tools },
       // S7-09: the browser step's agent works without memory, with the browser tools of its run only, and outside every
       // repository: it reads untrusted pages, so nothing of the code is in its folder or input.
       { tools: browserAgent, vault: stepVault,
@@ -700,7 +702,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     const localAgent = agent;
     const localEngine = engine;
     const transfer = settingsTransfer({ db, home, account: agent, redactor, external, runtime: {
-      active: () => replay && !shutdown.exiting() && !!mainWindow && !upkeep?.resetting(),
+      active: () => !shutdown.exiting() && !!mainWindow && !upkeep?.resetting(),
       environment: owner => ({
         declarations: external?.declarations(owner) ?? [],
         toolChoices: (role, name) => toolRules(db, manager.tools, role, name).choices,

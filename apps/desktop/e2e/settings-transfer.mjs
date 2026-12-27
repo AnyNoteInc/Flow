@@ -95,7 +95,7 @@ regressionProfiles('imports the reviewed file on another profile with native con
     await compare();
     await appendFile(file, '\n# Изменён после проверки\n');
     await button('Подтвердить импорт').click();
-    await page.getByText(/Импорт остановлен/).waitFor();
+    await page.getByText(/изменились после сравнения/).waitFor();
     assert.equal((await page.evaluate(() => window.flow.settings.get('general'))).theme, 'light');
     await desktop.evaluate(({ dialog }) => {
       dialog.showMessageBox = async (_window, options) => ({

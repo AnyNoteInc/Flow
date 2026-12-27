@@ -1,5 +1,5 @@
 import { commRequests,commRef } from './comms.ts';
-import { portableCollections, transferName, importPreview, importChoice, importReport } from './transfer.ts';
+import { portableCollections, transferName, transferRefusal, importPreview, importChoice, importReport } from './transfer.ts';
 import { editExternalPermission, maxToolCards, toolCard, toolChoice, toolMatrix, toolOutcome } from './tool-access.ts';
 import { serverAction, serverAuthentication, serverDirectory, serverInspection, serverKeyInput, serverOutcome, serverSave, serverText } from './trust.ts';
 import { repositoryBranch, repositoryCommit, repositoryRef, repositoryRegistry, repositorySave } from './repositories.ts';
@@ -370,13 +370,12 @@ export const requests = {
   'settings.preview': { args: z.tuple([systemPreview]), result: previewResult },
   'settings.exportGroup': { args: z.tuple([settingsGroup]), result: z.string().regex(/^exports\/[a-zA-Z]+-[a-f0-9-]{36}\.toml$/) },
   'config.openArea': { args: z.tuple([fileArea]), result: done },
-  'settings.export': { args: none, result: transferName },
+  'settings.export': { args: none, result: z.union([transferName, transferRefusal]) },
   'settings.applyImport': { args: z.tuple([importChoice]), result: importReport },
   'settings.cancelImport': { args: z.tuple([importChoice]), result: done },
-  'settings.import': { args: z.tuple([transferName]), result: importPreview },
+  'settings.import': { args: z.tuple([transferName]), result: z.union([importPreview, transferRefusal]) },
   'config.report': { args: none, result: configReport },
   'config.openFolder': { args: none, result: done },
-  'config.trust': { args: byId, result: done },
   'memory.suggest': { args: z.tuple([suggestMemory]), result: memoryOutcome },
   'inbox.memory': { args: z.tuple([memorySession]), result: z.array(memoryCard).max(150) },
   'inbox.decideMemory': { args: z.tuple([memorySession.extend({ input: memoryDecision })]), result: memoryOutcome },

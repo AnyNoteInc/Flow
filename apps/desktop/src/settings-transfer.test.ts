@@ -95,7 +95,7 @@ it('keeps the previous file intact when serialization or filesystem validation f
 it('refuses missing sessions, unrelated profiles, unrecognized settings and changed roots', () => {
   const redactor = createRedactor();
   for (const identity of [{ ...account, sessionId: () => undefined }, { ...account, owner: () => 'b'.repeat(64) }])
-    expect(() => settingsTransfer({ home, db, account: identity, redactor }).handlers['settings.export']!()).toThrow();
+    expect(settingsTransfer({ home, db, account: identity, redactor }).handlers['settings.export']!()).toEqual({ refused: 'account' });
   const value = portableSnapshot(db, owner);
   const file = transferFile(home, redactor.containsSecret);
   writeFileSync(path, 'format = 99\n');
@@ -182,7 +182,11 @@ function prepare() {
     async prepare(_value, _groups, commit) { commitStep(); commit(); },
   } });
   const select = ({ id, digest }: ImportPreview) => ({ id, digest, generation: 1 });
-  const review = () => host.handlers['settings.import']!('flow.export.toml');
+  const review = async () => {
+    const plan = await host.handlers['settings.import']!('flow.export.toml');
+    if ('refused' in plan) throw new Error(plan.refused);
+    return plan;
+  };
   const apply = (arg: ImportPreview) => host.handlers['settings.applyImport']!(select(arg));
   return { value, review, apply, host, confirm, notify, commitStep, write, select, redactor,
     sessionChange() { sessionId = randomUUID(); }, ownerChange() { user = 'b'.repeat(64); } };
@@ -219,7 +223,7 @@ it('reviews all changes, backs up the previous WAL state and applies only availa
     expect(JSON.parse(String(prior))).toEqual({ notifications: false });
     expect(previous.prepare('SELECT count(*) FROM repos').pluck().get()).toBe(0);
   } finally { previous.close(); }
-  await expect(f.apply(plan)).rejects.toThrow();
+  expect(await f.apply(plan)).toEqual({ confirmed: false, stale: true });
   expect((await f.review()).changes).toEqual([]);
 });
 
@@ -235,7 +239,7 @@ it.each(['version', 'parse', 'unknown', 'command', 'credential', 'schedule'])('r
     schedule: first.replace('0 9 * * 1', '0 9 31 2 *'),
   };
   writeFileSync(path, changes[failure as keyof typeof changes]);
-  await expect(async () => f.review()).rejects.toThrow();
+  await expect(f.review()).rejects.toThrow('invalid');
   expect(db.getSettings('general').theme).toBe('light');
   expect(f.confirm).not.toHaveBeenCalled();
 });
@@ -259,7 +263,8 @@ it.each(['file', 'settings', 'owner', 'session', 'generation', 'cancel', 'timeou
       vi.spyOn(db.repos, 'save').mockImplementationOnce((...args) => { saved(...args); throw new Error('Interrupted'); });
     }
     const pending = failure === 'generation' ? f.host.handlers['settings.applyImport']!({ ...f.select(plan), generation: 2 }) : f.apply(plan);
-    await expect(pending).rejects.toThrow();
+    if (failure === 'backup' || failure === 'transaction') await expect(pending).rejects.toThrow();
+    else expect(await pending).toEqual({ confirmed: false, stale: true });
     expect(portableSnapshot(db, owner)).toEqual(initial);
     expect(f.notify).not.toHaveBeenCalled();
     expect(db.routing.list()).toEqual([]);
@@ -270,7 +275,7 @@ it('requires the native decision and consumes a preview on decline without a bac
   f.confirm.mockResolvedValueOnce(false);
   const plan = await f.review();
   expect(await f.apply(plan)).toEqual({ confirmed: false });
-  await expect(f.apply(plan)).rejects.toThrow();
+  expect(await f.apply(plan)).toEqual({ confirmed: false, stale: true });
   expect(f.commitStep).not.toHaveBeenCalled();
   expect(db.getSettings('general').theme).toBe('light');
   expect(db.backups().backups).toBe(0);
@@ -284,19 +289,63 @@ it('rejects a protected old value at preview and again before confirmation, incl
   const plan = await f.review();
   expect(plan.changes.some(row => row.before === 'catalog-dev')).toBe(true);
   f.redactor.protect('catalog-dev');
-  await expect(f.apply(plan)).rejects.toThrow();
+  expect(await f.apply(plan)).toEqual({ confirmed: false, stale: true });
   expect(f.confirm).not.toHaveBeenCalled();
-  await expect(async () => f.review()).rejects.toThrow();
+  await expect(f.review()).rejects.toThrow('invalid');
 });
 it('names the update settings in words and keeps a chosen channel the file does not name', async () => {
   const f = prepare();
   expect(portableSnapshot(db, owner).updates).toEqual({ updateCheck: true, updateDownload: true });
   f.write({ ...f.value, updates: { updateCheck: false, updateDownload: false } });
   db.setSettings('updates', { updateChannel: 'stable' });
-  const updates = async () => (await f.review() as ImportPreview).changes.filter(row => row.group === 'updates').map(({ label, before, after }) => [label, before, after]);
+  const updates = async () => (await f.review()).changes.filter(row => row.group === 'updates').map(({ label, before, after }) => [label, before, after]);
   expect(await updates()).toEqual([['Проверка новых версий', 'Да', 'Нет'], ['Скачивание заранее', 'Да', 'Нет']]);
   f.write({ ...f.value, updates: { updateChannel: 'pilot', updateCheck: true, updateDownload: true } });
   expect(await updates()).toEqual([['Какие версии предлагать', 'Только основные', 'Пробные и основные']]);
+});
+
+it('says what stands in the way of a transfer, and never replaces a file that is not an export', async () => {
+  const f = prepare();
+  const save = f.host.handlers['settings.export']!, read = () => f.host.handlers['settings.import']!('flow.export.toml');
+  rmSync(path);
+  expect(await read()).toEqual({ refused: 'missing' });
+  writeFileSync(path, 'Мои заметки');
+  expect([await read(), await save()]).toEqual([{ refused: 'invalid' }, { refused: 'invalid' }]);
+  expect(readFileSync(path, 'utf8')).toBe('Мои заметки');
+  rmSync(path);
+  seed();
+  f.redactor.protect('catalog-dev');
+  expect(await save()).toEqual({ refused: 'secret' });
+  f.ownerChange();
+  expect([await read(), await save()]).toEqual([{ refused: 'account' }, { refused: 'account' }]);
+});
+
+// S8-13: the real profile transfers the same file, but its repositories stay with the computer they are on.
+it('works in the real profile, where repositories are left out and a rule needs its process', async () => {
+  const f = prepare();
+  const file = readFileSync(path);
+  db.close();
+  rmSync(home, { recursive: true });
+  for (const part of ['state', 'backups', 'memory', 'mcp']) mkdirSync(join(home, part), { recursive: true });
+  db = await openStorage(home, { mode: 'live', migrationsFolder });
+  const { handlers } = settingsTransfer({ home, db, account, redactor: createRedactor(), runtime: {
+    active: () => true, exclusive: fn => fn(), confirm: async () => true, notify: vi.fn(),
+    environment: () => ({ workflow: () => false, toolChoices: () => ['deny'], declarations: [] }), async prepare(_value, _groups, commit) { commit(); },
+  } });
+  expect(await handlers['settings.export']!()).toEqual({ refused: 'account' });
+  db.memory(owner).claim();
+  expect(await handlers['settings.export']!()).toBe('flow.export.toml');
+  expect(readFileSync(path, 'utf8')).not.toContain('billing-api');
+  expect(transferFile(home, () => false).read().value.data.runRetentionDays).toBe(3650);
+  writeFileSync(path, file);
+  const plan = await handlers['settings.import']!('flow.export.toml');
+  if ('refused' in plan) throw new Error(plan.refused);
+  expect(plan.changes.map(row => row.group)).not.toContain('repos');
+  expect(plan.changes.map(row => row.group)).not.toContain('rules');
+  expect(plan.warnings.join(' ')).toMatch(/Репозитории в файле пропущены.*payment-errors/s);
+  expect(await handlers['settings.applyImport']!(f.select(plan))).toMatchObject({ confirmed: true });
+  expect(db.getSettings('general').theme).toBe('dark');
+  expect([db.repos.list(), db.routing.list()]).toEqual([[], []]);
 });
 
 it('notifies only about changed rules and excludes local text filters from previews', async () => {

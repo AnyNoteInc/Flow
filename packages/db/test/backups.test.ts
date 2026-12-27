@@ -3,13 +3,19 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { defaultProcessMemory, standardLimits } from '@flow/shared';
+import { defaultProcessMemory, runsForever, standardLimits } from '@flow/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openStorage, type Storage } from '../src/index.js';
 
 let db: Storage, home: string, dir: string, now: number;
 const owner = 'f'.repeat(64);
 const day = 86_400_000;
+// What a restore does with each table of flow.db: brings it back, keeps it as it is now, or joins both.
+const restored = ['ui'];
+const kept = ['access_revision', 'backup_receipts', 'browser_accounts', 'chat_routes', 'comm_rules', 'company_connections', 'computer_apps',
+  'config_index', 'connectors', 'local_branches', 'local_folders', 'local_repositories', 'memory_library', 'memory_settings', 'permissions',
+  'rules', 'schedules', 'team_packages', 'trust', 'watch_message_refs', 'watched_threads', 'watches'];
+const mixed = ['project_roots', 'repos', 'settings'];
 let eligible: boolean;
 const open = (enabled = true) => openStorage(home, { mode: 'replay', migrationsFolder: join(import.meta.dirname, '../migrations'),
   authorizeRestore: enabled ? (root, mode) => eligible && root === home && mode === 'replay' : undefined, now: () => now });
@@ -101,6 +107,37 @@ it('restores final WAL settings after close, retaining last-minute revocations a
   expect(db.repos.binding(project.id, 'workspace', 'clone')).toMatchObject(root);
   expect(entry(before).digest).toHaveLength(64);
   expect(entry(chosen.path)).toEqual(chosen);
+});
+
+it('brings back what a copy is for and no decision about access made since', async () => {
+  const site = 'ci.flow.test', app = 'com.example.Notes', other = 'com.example.Calendar';
+  db.browser.setAccount(site, { username: 'robot', secret: 'browser-account-1' });
+  db.computer.met(app, 'Notes'); db.computer.setPolicy(app, 'look');
+  const chosen = entry(await db.snapshot('manual'));
+  db.browser.setAccount(site, null);
+  db.computer.setPolicy(app, 'deny'); db.computer.met(other, 'Calendar'); db.computer.setPolicy(other, 'deny');
+  const recover = db.prepareRestore(chosen, await db.snapshot('before-restore'));
+  db.close(); recover();
+  // Every table is either brought back by a copy or kept as it is now. A new one has to choose.
+  const raw = new Database(join(home, 'flow.db'), { readonly: true });
+  const tables = raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%migrations%' ORDER BY name").pluck().all();
+  raw.close();
+  expect(tables).toEqual([...restored, ...kept, ...mixed].sort());
+  db = await open();
+  expect(db.browser.accounts()).toEqual([]);
+  expect(db.computer.rules().map(rule => [rule.app, rule.policy])).toEqual([[other, 'deny'], [app, 'deny']]);
+});
+
+it('removes nothing of the history until the person of a released build chooses a term', async () => {
+  expect(db.getSettings('data').runRetentionDays).not.toBe(runsForever);
+  const live = mkdtempSync(join(tmpdir(), 'flow-term-'));
+  for (const part of ['state', 'backups']) mkdirSync(join(live, part));
+  const store = await openStorage(live, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../migrations') });
+  try {
+    expect(store.getSettings('data').runRetentionDays).toBe(runsForever);
+    store.setSettings('data', { runRetentionDays: 90 });
+    expect(store.getSettings('data').runRetentionDays).toBe(90);
+  } finally { store.close(); rmSync(live, { recursive: true, force: true }); }
 });
 
 it.each(['digest', 'unregistered', 'hardlink', 'symlink', 'wal', 'late', 'final', 'prior', 'active', 'audit', 'revoked'])(
