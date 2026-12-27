@@ -27,9 +27,12 @@ const real = (path: string) => { try { return realpathSync(path); } catch { retu
  * thousands of entries, so a crowded folder is closed by how the names begin. A later file that begins like one of them is closed too.
  */
 const crowded = 100;
+const special = /[*?[\]{}\\]/;
 /** The shortest beginnings that take in every one of `names` and none of `kept`; `whole`: a name that a kept one goes on from. */
 function beginnings(names: readonly string[], kept: readonly string[], start = ''): { start: string; whole?: true }[] {
-  if (start && !kept.some(name => name.startsWith(start))) return [{ start }];
+  // A sign that `deny` writes as `?` stands for any other: «b[» would close «bin» too.
+  const takes = (name: string) => name.length >= start.length && [...Array(start.length).keys()].every(at => special.test(start[at]!) || start[at] === name[at]);
+  if (start && !kept.some(takes)) return [{ start }];
   const next = new Map<string, string[]>();
   for (const name of names) {
     const [char = ''] = name.slice(start.length);
@@ -59,7 +62,7 @@ export function codeFiles({ home, allow, temp, path = process.env.PATH ?? '', us
   const files: CodeFiles = { ':root': 'read', '/Volumes': 'deny' };
   function deny(path: string, folder: boolean, any = '') {
     // `[`, `*` and the like would make the entry a pattern: `?` matches the same name and is one on purpose.
-    const pattern = path.replace(/[*?[\]{}\\]/g, '?') + any;
+    const pattern = path.replace(new RegExp(special, 'g'), '?') + any;
     files[pattern] = 'deny';
     // A plain path closes a whole folder, a pattern only what it matches.
     if (pattern !== path && folder) files[pattern + '/**'] = 'deny';
