@@ -190,7 +190,7 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
       return db.transaction(() => {
         const step = activeStep(id);
         if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'communicate' && step?.kind !== 'wait' &&
-          step?.kind !== 'browser') || step.status !== 'running') throw new Error('Missing approval step');
+          step?.kind !== 'browser' && step?.kind !== 'agent') || step.status !== 'running') throw new Error('Missing approval step');
         setStatus(id, 'running', 'waiting', step.kind === 'wait');
         return setStep(step.id, 'waiting');
       }).immediate();
@@ -230,10 +230,10 @@ export function createRunStore(db: Database.Database, mode: ExecutionMode) {
     resume(id: string, meta?: Partial<Pick<RunStep, 'model' | 'threadId' | 'summary'>>) {
       return db.transaction(() => {
         const step = activeStep(id);
-        if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'browser') || step.status !== 'waiting')
+        if ((step?.kind !== 'approval' && step?.kind !== 'permission' && step?.kind !== 'browser' && step?.kind !== 'agent') || step.status !== 'waiting')
           throw new Error('Missing pending approval');
-        // Only a browser step reports what it did (S7-09); an approval's report is its card.
-        if (meta && step.kind !== 'browser') throw new Error('Unexpected step report');
+        // Only a browser step (S7-09) and an agent step (S8-06) report what they did; an approval's report is its card.
+        if (meta && step.kind !== 'browser' && step.kind !== 'agent') throw new Error('Unexpected step report');
         setStatus(id, 'waiting', 'queued');
         return setStep(step.id, 'completed', meta);
       }).immediate();

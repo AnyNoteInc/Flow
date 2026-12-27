@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { dailyMailGraph, editableWorkflowId, graphRevision, incomingEvent, isDailyMail, isExchangeMail, requests, runStep, runSummary, nodeRequest, summaryGraph, workflowDocument } from '../src/index.js';
+import { dailyMailGraph, describeGraphChanges, editableWorkflowId, graphRevision, incomingEvent, isDailyMail, isExchangeMail, requests, runStep, runSummary, nodeRequest, summaryGraph, workflowDocument } from '../src/index.js';
 
 const graph = () => summaryGraph('billing-digest', 'billing-api', 'billing');
 
@@ -140,4 +140,23 @@ it('allows one browser step on this computer with its own address field, outside
   expect(toolSubject.safeParse({ ...step7, area: 'browser' }).success).toBe(true);
   expect(toolSubject.safeParse({ ...step7, area: 'watch' }).success).toBe(false);
   expect(toolSubject.safeParse({ ...step7, area: 'browser', account: undefined }).success).toBe(false);
+});
+
+it('lets a step name the MCP servers it works with, and shows them to the person who publishes', () => {
+  const data = graph();
+  const give = (servers: unknown) => ({ ...data, nodes: data.nodes.map(node => node.type === 'agent' ? { ...node, parameters: { ...node.parameters, servers } } : node) });
+  const { name } = data.nodes.find(node => node.type === 'agent')!;
+  const given = workflowDocument.parse(give(['tracker', 'docs']));
+  expect(describeGraphChanges(undefined, given)).toContain('Серверы MCP шага «' + name + '»: tracker, docs');
+  expect(describeGraphChanges(data, given)).toEqual(['Изменён шаг «' + name + '»', 'Серверы MCP шага «' + name + '»: tracker, docs']);
+  expect(describeGraphChanges(given, data)).toContain('Серверы MCP шага «' + name + '»: нет');
+  expect(describeGraphChanges(undefined, data)).toHaveLength(1 + data.nodes.length);
+  const many = Array.from({ length: 8 }, (_, index) => 'server-' + index);
+  expect(describeGraphChanges(data, workflowDocument.parse(give(many))).slice(1)).toEqual([
+    'Серверы MCP шага «' + name + '»: server-0, server-1, server-2, server-3', 'Серверы MCP шага «' + name + '»: server-4, server-5, server-6, server-7']);
+  for (const servers of [[], ['docs', 'docs'], ['Docs'], ['flow'], ['../x'], [...many, 'one-more'], 'docs'])
+    expect(workflowDocument.safeParse(give(servers)).success).toBe(false);
+  // The daily mail is recognised as a whole: it cannot be given a server.
+  const mail = dailyMailGraph();
+  expect(workflowDocument.safeParse({ ...mail, nodes: mail.nodes.map(node => node.type === 'agent' ? { ...node, parameters: { ...node.parameters, servers: ['docs'] } } : node) }).success).toBe(false);
 });

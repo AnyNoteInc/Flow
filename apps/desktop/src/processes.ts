@@ -63,6 +63,7 @@ import { observabilityTools, type ObservabilitySource } from './observability-to
 import type { RoleBindings } from './role-bindings';
 import type { ProcessMemories } from './process-memory';
 import { browserSteps, type BrowserStepOptions } from './browser-step';
+import { callSteps, type CallStepOptions } from './call-step';
 
 declare const QA_MAIL: MailFixture | null;
 declare const TEST_TRANSCRIPT: string;
@@ -81,7 +82,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   /** S7-08: the built-in browser's tools, so that the access settings show them with the rest. */
   browser?: ToolCatalog,
   /** S7-09: what the browser step of a process needs besides the runs. */
-  browserStep?: Omit<BrowserStepOptions, 'db' | 'queue'>) {
+  browserStep?: Omit<BrowserStepOptions, 'db' | 'queue'>,
+  /** S8-06: the calls on servers that agents of runs asked for. */
+  serverCalls?: CallStepOptions['calls']) {
   const replay = db.runs.mode === 'replay';
   // S6-17.3a: outside the test profile, events come from the company connectors process.
   const live = replay ? undefined : company;
@@ -209,6 +212,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   const communication = communicationRuns({db,redactor,account,queue:()=>queue,routes:()=>routing?.messages,waits:()=>watches?.waits,
     changed:()=>publish('comms.changed',null)});
   const comments = live && issueComments({ db, account, jira: () => live.jira(), redactor, logs, changed: () => publish('comments.changed', null) });
+  const waits = serverCalls && callSteps({ db, queue: () => queue, calls: serverCalls,
+    log: (level, event, message, run) => logs.log(level, event, message, { source: 'engine', run }) });
   const graph = graphRuns(catalog, graphAgent, run => {
     const { id,event } = run;
     if (commChannel.safeParse(event.source).success && !routing?.messages?.forStep(run)) throw new Error('Missing message grant');
@@ -219,7 +224,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     watches.waits.register(ctx, node);
   }, id => profiles.get(id), db.access.enabled, bindings,communication,
   live && { mail: digest, recent: db.routing.recent, connection: name => db.companyConnections.get(name)?.connection,
-    comment: (run, body) => comments ? comments.propose(run, body) : undefined, area: area! }, () => steps);
+    comment: (run, body) => comments ? comments.propose(run, body) : undefined, area: area! }, () => steps, waits);
   const mail = replay && catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
   function permitted(run: ReturnType<typeof db.runs.get>):boolean {
@@ -775,6 +780,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     handlers, tools,runAccess,
     /** S7-09: the browser steps of runs, for the decisions on their cards. */
     browserSteps: steps,
+    /** S8-06: what became of a call an agent of a run asked for. */
+    callDecided: waits?.decided,
     /** S7-13: the running interface check a gateway subject belongs to, for the browser tools of its tab. */
     checkSubject: (subject: ToolSubject) => liveCheck ? liveCheck.subject(subject) : undefined,
     activeWorkflow: (id: string) => !!catalog?.list().some(row => row.state === 'active' && row.id === id),

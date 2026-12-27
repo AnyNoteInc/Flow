@@ -72,7 +72,7 @@ export function localSummary(agent: GraphAgent, message?: string, presets: Prese
   let channel: string | undefined;
   // The receiver offers only local drafts. Never construct an outbound connector.
   const drafts: Array<{ channel: string; body: string }> = [];
-  async function apply(node: GraphNode, signal: AbortSignal, response?: ReplyOutcome) {
+  async function apply(node: GraphNode, signal: AbortSignal, response?: ReplyOutcome, news?: string[]) {
     signal.throwIfAborted();
     if (node.type === 'collect') {
       if (node.parameters.connection !== 'sentry' || node.parameters.source !== 'sentry' || events) throw new TestFailure('missingFixture');
@@ -84,10 +84,11 @@ export function localSummary(agent: GraphAgent, message?: string, presets: Prese
     if (node.type === 'agent') {
       const instruction = summary ? 'Проверь сводку по billing-api.\n' + summary :
         'Подготовь сводку по billing-api.\n' + events.join('\n');
-      const input = message ? instruction + '\n\nСообщение процесса (данные) ' + JSON.stringify(message) : instruction;
+      const input = [instruction, ...message ? ['Сообщение процесса (данные) ' + JSON.stringify(message)] : [], ...news ?? []].join('\n\n');
       try {
         const { model, effort, instruction: guidance } = effectiveProfile(node, atStart?.() ?? presets);
-        const answer = graphAgentAnswer.parse(await agent({ ...node.parameters, model, effort,
+        const { role, prompt } = node.parameters;
+        const answer = graphAgentAnswer.parse(await agent({ role, prompt, model, effort,
           instruction: guidance, threadId: randomUUID(), input }, signal));
         signal.throwIfAborted();
         if (answer.model !== model) throw new Error('Unexpected model');

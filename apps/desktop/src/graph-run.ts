@@ -9,6 +9,7 @@ import { expectedNode, localSummary, type GraphAgent } from './summary';
 import { companySummary } from './company-summary';
 import type { MessageAreas } from './message-routing';
 import type { BrowserSteps } from './browser-step';
+import type { CallSteps } from './call-step';
 
 /** S6-17.3b: outside the test profile, steps read company events and saved connections. */
 export interface CompanyData {
@@ -24,7 +25,7 @@ export interface CompanyData {
 // The execution ID and installed n8n workflow are independently bound by the queue.
 export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgent, privateInput: (run: RunSummary) => string | undefined,
   registerWait: ReplyWaits['register'], profiles: (run: string) => Presets | undefined, available: (source: SourceKind) => boolean,
-  bindings?: RoleBindings,communication?:CommunicationRuns, company?: CompanyData, browser?: () => BrowserSteps | undefined) {
+  bindings?: RoleBindings,communication?:CommunicationRuns, company?: CompanyData, browser?: () => BrowserSteps | undefined, calls?: CallSteps) {
   type Summary = Pick<ReturnType<typeof localSummary>, 'apply'> & Partial<Pick<ReturnType<typeof localSummary>, 'restore'>> & { result(): { sent: 0 } };
   type Context = { delivery?:ReturnType<typeof communicationPlan>; plan: VersionedWorkflow; summary: Summary };
   const jobs = new Map<string, Context>();
@@ -86,6 +87,10 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
         return { result: { runId: ctx.run.id, outcome: 'next' } };
       }
       const meta = await job.summary.apply(node, ctx.signal, ctx.request.response);
+      if (node.type === 'agent' && calls?.pending(ctx.run.id)) {
+        calls.start(ctx.run.id, news => job.summary.apply(node, ctx.signal, undefined, news), ctx.signal);
+        return { result: { runId: ctx.run.id, outcome: 'waiting' } };
+      }
       if (node.type === 'wait') registerWait(ctx, node);
       return { result: { runId: ctx.run.id, outcome: 'next' }, meta };
     },
@@ -103,6 +108,6 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
       if (job.delivery) return job.delivery.complete() && communication?.delivered(run)===true;
       try { return job.summary.result().sent === 0; } catch { return false; }
     },
-    async cleanup(run) { jobs.delete(run.id); },
+    async cleanup(run) { jobs.delete(run.id); calls?.ended(run.id); },
   } satisfies Pick<RunOptions, 'authorize' | 'execute' | 'validateCompletion' | 'cleanup'>;
 }

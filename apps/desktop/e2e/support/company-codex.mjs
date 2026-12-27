@@ -51,6 +51,8 @@ function answer(thread, params) {
   const text = params.input[0].text;
   if (roles.includes('fix') && thread.sandbox === 'workspace-write') return develop(thread.cwd);
   if (roles.includes('accept') && thread.sandbox === 'read-only') return review(text);
+  // S8-06: the step of a process in a trial run, where it has no servers.
+  if (text.includes('Событие прогона')) return { report: 'Пробный отчёт.' };
   throw new Error('Unexpected turn');
 }
 const methods = {

@@ -472,7 +472,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         if (subject.area === 'browser' && subject.runId) return !!authorizedBrowserStep(db, subject) || !!processes?.checkSubject(subject);
         if (subject.runId) {
           const run = db.runs.get(subject.runId);
-          return !!run.version && run.status === 'running' && run.workflowId === subject.workflowId;
+          // S8-06: an agent whose call waited for the person finishes its step while n8n holds the execution.
+          return !!run.version && run.workflowId === subject.workflowId &&
+            (run.status === 'running' || run.status === 'waiting' && db.runs.activeStep(run.id)?.kind === 'agent');
         }
         return true;
       },
@@ -584,8 +586,11 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
           done: 'Разрешённый вызов выполнен', failed: 'Разрешённый вызов не удался', unknown: 'Неизвестно, выполнен ли разрешённый вызов',
         }[status], { source: 'mcp-gateway', thread: threadId, run: runId, data: { id, role, ...(reason && { reason }) } });
       },
-      // S8-06: an approved call has been made, or will never be. The chat that asked for it goes on with the result.
-      decided(result) { if (result.subject.conversation) agent?.decided(result.subject.conversation, callNews(result)); },
+      // S8-06: an approved call has been made, or will never be. The chat or the run that asked for it goes on with the result.
+      decided(result) {
+        if (result.subject.conversation) agent?.decided(result.subject.conversation, callNews(result));
+        else processes?.callDecided?.(result);
+      },
       changed: () => publish('tools.changed', null),
       permissionsChanged: () => { tools?.refresh(); publish('mcp.changed', null); publish('settings.accessChanged', null); },
     });
@@ -681,7 +686,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       { tools: browserAgent, vault: stepVault,
         agent: (task, signal, job) => agent!.graphAgent({ ...task, ...(!replay && { scope: { code: false as const, reason: 'none' as const } }) }, signal, job),
         restoreTokens: tokens => engine ? engine.restoreTokens(tokens) : Promise.reject(new Error('No engine')),
-        log: (level, event, message, run) => logs.log(level, event, message, { source: 'engine', run }) });
+        log: (level, event, message, run) => logs.log(level, event, message, { source: 'engine', run }) },
+      { waiting: external.waiting, drop: external.endRun });
     const steps = browserAgent;
     browser.agent.onResume((tab, run) => steps.resumed(tab, run));
     if (shutdown.exiting()) return;

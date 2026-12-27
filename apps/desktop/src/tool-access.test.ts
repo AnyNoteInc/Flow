@@ -79,7 +79,8 @@ it('enforces role, active step, project and domain without querying a peer on de
   const id = 'daily';
   app.write(demo + 'projects=["billing-api"]\nworkflows=["daily"]\n');
   await approve();
-  const graph = summaryGraph(id, 'billing-api', 'billing');
+  const plain = summaryGraph(id, 'billing-api', 'billing');
+  const graph = { ...plain, nodes: plain.nodes.map(node => node.id === 'analyst' && node.type === 'agent' ? { ...node, parameters: { ...node.parameters, servers: ['docs'] } } : node) };
   const catalog = workflowCatalog(home, db.graphs, createRedactor());
   const item = catalog.save({ graph, expected: null });
   const version = { revision: item.revision, digest: item.digest };

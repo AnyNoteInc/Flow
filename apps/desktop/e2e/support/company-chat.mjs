@@ -65,6 +65,14 @@ export function companyChat({ home, args, send, record }) {
       return (untrustedText.includes('PAY-241') ? 'Нашёл PAY-241. ' : 'Не нашёл. ') + (status === 'waiting' ? 'Комментарий ждёт вашего решения.' : 'Комментарий не создан.');
     }],
     [/^Человек разрешил карточку .*вызов выполнен/, async () => 'Комментарий к PAY-241 добавлен.'],
+    // The step of a process that was given the server (S8-06): it asks for the same change, stops, and goes on with the decision.
+    [/Событие прогона/, async ({ tool, names }, text) => {
+      if (text.includes('С тех пор:')) return JSON.stringify({ report: text.includes('вызов выполнен') ? 'Комментарий к PAY-241 оставлен.' : 'Комментария нет.' });
+      const name = (await names()).find(item => item.startsWith('ext_') && item.endsWith('__add_comment'));
+      if (!name) return JSON.stringify({ report: 'Серверов у шага нет.' });
+      const { status } = await tool(name, { target: 'PAY-241', text: 'Проверить повторное нажатие' });
+      return JSON.stringify({ report: status === 'waiting' ? 'Комментарий ждёт решения.' : 'Комментарий не создан.' });
+    }],
     [/^Подожди/, ({ step }) => step('Жду', 'get_app_state').then(() => 'Готово.')],
   ];
   return {
@@ -78,7 +86,7 @@ export function companyChat({ home, args, send, record }) {
       const stopped = new Promise(resolve => stops.set(threadId, () => resolve('interrupted')));
       const play = plays.find(([start]) => start.test(text))?.[1] ?? (async () => 'Готово.');
       let status = 'completed';
-      const answer = await Promise.race([stopped.then(() => { status = 'interrupted'; }), play(agent(threadId, turnId)).catch(error => { record({ failed: String(error) }); status = 'failed'; })]);
+      const answer = await Promise.race([stopped.then(() => { status = 'interrupted'; }), play(agent(threadId, turnId), text).catch(error => { record({ failed: String(error) }); status = 'failed'; })]);
       if (answer) send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text: answer } } });
       send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status } } });
     },

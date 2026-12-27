@@ -16,10 +16,12 @@ export const nodeRequest = z.strictObject({
   resumeUrl: z.string().max(200).regex(/^http:\/\/(?:127\.0\.0\.1|[a-z][a-z0-9-]{0,62}):[1-9]\d{0,4}\/webhook-waiting\/[1-9]\d{0,18}\?signature=[a-f0-9]{64}$/).optional(),
 }).refine(value => graphStep.safeParse(value.kind).success === (value.nodeId !== undefined))
   .refine(value => !value.response || value.kind === 'compose')
-  .refine(value => value.kind === 'wait' || value.kind === 'communicate' || value.kind === 'browser' ? !!value.preview !== !!value.resumeUrl :
+  // An agent step parks only when a call it asked for waits for the person (S8-06).
+  .refine(value => value.kind === 'agent' ? !value.preview : value.kind === 'wait' || value.kind === 'communicate' || value.kind === 'browser' ? !!value.preview !== !!value.resumeUrl :
     !value.preview && (value.kind === 'approval' || value.kind === 'permission') === !!value.resumeUrl);
 export const nodeResult = z.strictObject({
-  runId, outcome: z.enum(['next', 'return', 'approved', 'rejected', 'skipped']),
+  // `waiting`: the step is not over, the node parks its execution until the core resumes it.
+  runId, outcome: z.enum(['next', 'return', 'approved', 'rejected', 'skipped', 'waiting']),
   report: z.string().max(4096).optional(),
   diff: z.string().max(32768).optional(),
 });

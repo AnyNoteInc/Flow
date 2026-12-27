@@ -246,10 +246,8 @@ export function createRunQueue(options: RunOptions) {
         run.workflowId === 'engine-check') throw new Error('Unexpected step');
     if (request.preview || request.response !== lease.response) throw new Error('Unexpected response');
     const pauses = pausing.has(request.kind);
-    if (pauses && !request.resumeUrl?.startsWith(
-      'http://127.0.0.1:' + api?.port + '/webhook-waiting/' + request.executionId + '?signature=')) {
-      throw new Error('Invalid resume endpoint');
-    }
+    const resumable = !!request.resumeUrl?.startsWith('http://127.0.0.1:' + api?.port + '/webhook-waiting/' + request.executionId + '?signature=');
+    if ((pauses || request.resumeUrl) && !resumable) throw new Error('Invalid resume endpoint');
     const previous = store.detail(id).steps;
     const context = { run, request, signal: lease.controller.signal, previous };
     const last = previous.at(-1);
@@ -276,7 +274,9 @@ export function createRunQueue(options: RunOptions) {
         if (output.report || output.diff || output.outcome!=='next') throw new Error('Unexpected message response');
         lease.messageAck={step:step.id,node:request.nodeId!,outcome:output.outcome};
       }
-      if (pauses && !(request.kind === 'permission' && output.outcome === 'skipped')) lease.resumeUrl = request.resumeUrl;
+      // S8-06: an agent step parks only when a call it asked for waits for the person.
+      if (output.outcome === 'waiting' && (request.kind !== 'agent' || !resumable)) throw new Error('Unexpected wait');
+      if (output.outcome === 'waiting' || pauses && !(request.kind === 'permission' && output.outcome === 'skipped')) lease.resumeUrl = request.resumeUrl;
       else emitStep(store.complete(step.id, {
         model: meta?.model && redactor.text(meta.model, 256), threadId: meta?.threadId && redactor.text(meta.threadId, 256),
         summary: meta?.summary && redactor.text(meta.summary, 500),

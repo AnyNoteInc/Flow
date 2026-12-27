@@ -2,6 +2,7 @@ import { rolePreset } from './preferences.ts';
 import { z } from 'zod';
 import { credentialLiteral, decodeEscapes, sensitiveKey } from './sensitive.ts';
 import { browserAddress } from './browser.ts';
+import { externalServerName } from './server-name.ts';
 
 export const workflowKey = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)
   .refine(value => !credentialLiteral(value) && !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9]|constructor|prototype)$/.test(value));
@@ -82,6 +83,8 @@ export const graphNode = z.discriminatedUnion('type', [
   z.strictObject({ ...common, type: z.literal('collect'), parameters: z.strictObject({ source: sourceKind, connection: referenceName }) }),
   z.strictObject({ ...common, type: z.literal('agent'), parameters: z.strictObject({
     role: z.enum(['analyst', 'reviewer', 'developer']), model: referenceName, prompt: plainInstruction,
+    /** S8-06: the MCP servers of the person this step works with, by their short names. A step without the list gets none. */
+    servers: z.array(externalServerName).min(1).max(8).refine(items => new Set(items).size === items.length).optional(),
   }) }),
   z.strictObject({ ...common, type: z.literal('draft'), parameters: z.strictObject({ channel: referenceName }) }),
   z.strictObject({ ...common, type: z.literal('wait'), parameters: z.strictObject({
@@ -272,17 +275,24 @@ export function sameRevision(a?: GraphRevision | null, b?: GraphRevision | null)
 }
 export function describeGraphChanges(old: WorkflowDocument | undefined, graph: WorkflowDocument) {
   const diff: string[] = [];
-  if (!old) return ['Создан процесс «' + graph.name + '»', ...graph.nodes.map(node => '+ ' + node.name)];
+  // Who publishes sees which steps reach the person's servers, not only that a step has changed.
+  const reach = (node: GraphNode, before?: GraphNode) => {
+    const [now, then] = [node, before].map(item => item?.type === 'agent' ? item.parameters.servers ?? [] : []) as [string[], string[]];
+    if (JSON.stringify(now) === JSON.stringify(then)) return [];
+    // Rows of four: a line of the card has a limit, and none of the names may be cut off.
+    return [now.slice(0, 4), ...now.length > 4 ? [now.slice(4)] : []].map(names => 'Серверы MCP шага «' + node.name + '»: ' + (names.join(', ') || 'нет'));
+  };
+  if (!old) return ['Создан процесс «' + graph.name + '»', ...graph.nodes.flatMap(node => ['+ ' + node.name, ...reach(node)])];
   if (old.name !== graph.name) diff.push('Название → ' + graph.name);
   if (old.project !== graph.project) diff.push('Проект → ' + graph.project);
   if (JSON.stringify(old.trigger) !== JSON.stringify(graph.trigger)) diff.push('Изменён способ запуска');
   for (const node of old.nodes) if (!graph.nodes.some(n => node.id === n.id)) diff.push('− ' + node.name);
   for (const [i, node] of graph.nodes.entries()) {
     const index = old.nodes.findIndex(n => node.id === n.id);
-    if (index < 0) diff.push('+ ' + node.name);
+    if (index < 0) diff.push('+ ' + node.name, ...reach(node));
     else {
       if (index !== i) diff.push('Порядок «' + node.name + '» → ' + (i + 1));
-      if (JSON.stringify(old.nodes[index]) !== JSON.stringify(node)) diff.push('Изменён шаг «' + node.name + '»');
+      if (JSON.stringify(old.nodes[index]) !== JSON.stringify(node)) diff.push('Изменён шаг «' + node.name + '»', ...reach(node, old.nodes[index]));
     }
   }
   return diff;

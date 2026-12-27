@@ -2,6 +2,7 @@ import { credentialLiteral } from './sensitive.ts';
 import { z } from 'zod';
 import { browserTool } from './browser.ts';
 import { confirmTool } from './computer.ts';
+import { externalServerName } from './server-name.ts';
 import { editableWorkflowId, workflowTestTarget } from './workflows.ts';
 
 export const internalTool = z.enum([
@@ -45,8 +46,7 @@ export const toolDescription = z.strictObject({
   inputSchema: z.object({ type: z.literal('object') }).catchall(z.unknown()),
 });
 export type ToolDescription = z.infer<typeof toolDescription>;
-export const externalServerName = z.string().regex(/^[a-z][a-z0-9-]{0,23}$/)
-  .refine(value => !credentialLiteral(value) && !['flow', 'flow-workflows', 'flow-watch', 'constructor', 'prototype'].includes(value));
+export { externalServerName };
 export const remoteToolName = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/)
   .refine(value => !credentialLiteral(value) && !internalTool.safeParse(value).success && !['constructor', 'prototype', 'memory_search', 'memory_propose'].includes(value));
 export const externalToolName = z.string().regex(/^ext_[a-z][a-z0-9-]{0,23}__[a-z][a-z0-9_]{0,39}$/).refine(value => {

@@ -121,8 +121,8 @@ export function storedCalls({ store, servers, owner, allowed, sensitive, changed
   return {
     ask, decide,
     list(who: string) { return [...calls.values()].filter(item => item.owner === who).map(item => structuredClone(item.card)); },
-    /** The calls of a run or a chat that still wait for the person or the server. */
-    waiting: (subject: ToolSubject) => [...calls.values()].filter(item => open(item) && same(item.subject, subject)).map(item => item.card.id),
+    /** The calls that still wait for the person or the server. */
+    waiting: (of: (subject: ToolSubject) => boolean) => [...calls.values()].filter(item => open(item) && of(item.subject)).map(item => item.card.id),
     /** A right, a server or the account changed. */
     refresh() { for (const item of [...calls.values()]) if (item.card.status === 'pending' && !allowed(item.subject, item.server, item.tool)) expire(item, 'changed'); },
     /** Nobody is left to hear about these cards: their session was removed, their run ended, another person signed in. */

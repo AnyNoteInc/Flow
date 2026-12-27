@@ -20,6 +20,8 @@ interface Options {
   now?: () => number;
 }
 
+/** The input of an agent has a limit; the events of the run come first. */
+const maxNews = 24_000;
 const day = 24 * 60 * 60 * 1000;
 function profile(node: AgentNode, presets: Presets) {
   const preset = presets[node.parameters.role];
@@ -43,8 +45,11 @@ function describe(event: RunSummary['event']) {
 export function companySummary({ agent, run, recent, connection, presets = defaultPresets, atStart, message, comment, now = Date.now }: Options) {
   const collected: string[] = [];
   let report: string | undefined;
+  /** What the step before the current one reported. */
+  let before: string | undefined;
   const drafts: Array<{ channel: string; body: string }> = [];
-  async function apply(node: GraphNode, signal: AbortSignal, response?: ReplyOutcome) {
+  /** `news`: what came of the calls this step asked for (S8-06). The agent goes on from its own answer. */
+  async function apply(node: GraphNode, signal: AbortSignal, response?: ReplyOutcome, news?: string[]) {
     signal.throwIfAborted();
     if (node.type === 'collect') {
       const { source, connection: name } = node.parameters;
@@ -56,11 +61,14 @@ export function companySummary({ agent, run, recent, connection, presets = defau
     if (node.type === 'agent') {
       const parts = ['Событие прогона (данные): ' + JSON.stringify(describe(run.event))];
       if (collected.length) parts.push('События (данные):\n' + collected.join('\n'));
-      if (report) parts.push('Предыдущий отчёт (данные):\n' + report);
+      if (!news) before = report;
+      if (before) parts.push('Предыдущий отчёт (данные):\n' + before);
       if (message) parts.push('Сообщение процесса (данные) ' + JSON.stringify(message));
+      if (news) parts.push('Ты уже начал этот шаг и ответил (данные):\n' + report, 'С тех пор:\n' + news.join('\n').slice(0, maxNews), 'Закончи шаг и дай полный отчёт о нём.');
       try {
         const { model, effort, instruction } = profile(node, atStart?.() ?? presets);
-        const answer = graphAgentAnswer.parse(await agent({ ...node.parameters, model, effort, instruction,
+        const { role, prompt } = node.parameters;
+        const answer = graphAgentAnswer.parse(await agent({ role, prompt, model, effort, instruction,
           threadId: randomUUID(), input: parts.join('\n\n') }, signal));
         signal.throwIfAborted();
         if (answer.model !== model) throw new Error('Unexpected model');

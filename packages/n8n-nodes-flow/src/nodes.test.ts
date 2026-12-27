@@ -89,7 +89,21 @@ it.each(['collect', 'agent', 'compose'])('binds %s to the current node instead o
   const ctx = context(operation, [{ json: { runId, nodeId: 'fake' } }]);
   Object.assign(ctx, { getNode: () => ({ id: 'real' }) });
   await new FlowStep().execute.call(ctx);
-  expect(JSON.parse(String(request.mock.calls[0]![1]!.body))).toEqual({ kind: operation, runId, nodeId: 'real', executionId: '12' });
+  expect(JSON.parse(String(request.mock.calls[0]![1]!.body))).toEqual({ kind: operation, runId, nodeId: 'real', executionId: '12',
+    ...(operation === 'agent' && { resumeUrl }) });
+  expect(ctx.putExecutionToWait).not.toHaveBeenCalled();
+});
+
+it('parks an agent whose call on a server waits for the person and continues with the run alone', async () => {
+  const node = new FlowStep();
+  const ctx = Object.assign(context('agent'), { getNode: () => ({ id: 'analyst' }) });
+  request.mockResolvedValueOnce(Response.json({ runId, outcome: 'waiting' }));
+  const output = await node.execute.call(ctx);
+  expect(ctx.putExecutionToWait).toHaveBeenCalledExactlyOnceWith(expect.any(Date), { acceptsResumeRequest: true });
+  expect(JSON.stringify(output)).not.toContain('signature');
+  const post = (value: unknown) => node.webhook.call({ getBodyData: () => value } as IWebhookFunctions);
+  expect((await post({ runId, report: 'ignored' })).workflowData).toEqual([[{ json: { runId, outcome: 'next' } }], [], []]);
+  await expect(post({ runId: 'other' })).rejects.toThrow();
 });
 
 it('separates a synthetic preview from an armed wait and validates both resume branches', async () => {

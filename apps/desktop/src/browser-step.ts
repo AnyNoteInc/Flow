@@ -45,6 +45,18 @@ const after: Record<'site' | 'signin' | 'stale', string> = {
   stale: 'Страница изменилась, форма не отправлена. Прочитай страницу и подготовь отправку заново.',
 };
 
+/** The queue moves a run to waiting once n8n has parked it; only then can the core wake it. */
+export async function whenParked(db: Storage, queue: () => RunQueue | undefined, runId: string, signal: AbortSignal) {
+  for (let i = 0; i < 600; i++) {
+    signal.throwIfAborted();
+    const run = db.runs.get(runId);
+    if (run.status === 'waiting' && queue()?.recovering(runId) !== true) return;
+    if (!['running', 'waiting'].includes(run.status)) throw new Error('Run ended');
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('Not parked');
+}
+
 export function browserSteps(options: BrowserStepOptions) {
   const { db, tools } = options;
   const running = new Map<string, AbortController>();
@@ -118,17 +130,6 @@ export function browserSteps(options: BrowserStepOptions) {
       cards.delete(id);
       outcomes.delete(id);
     }
-  }
-  /** The queue moves a run to waiting once n8n has parked it; only then can the core wake it. */
-  async function parked(runId: string, signal: AbortSignal) {
-    for (let i = 0; i < 600; i++) {
-      signal.throwIfAborted();
-      const run = db.runs.get(runId);
-      if (run.status === 'waiting' && options.queue()?.recovering(runId) !== true) return;
-      if (!['running', 'waiting'].includes(run.status)) throw new Error('Run ended');
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    throw new Error('Not parked');
   }
   function node(run: RunSummary, nodeId: string): BrowserNode {
     if (!run.version) throw new Error('No graph');
@@ -248,7 +249,7 @@ export function browserSteps(options: BrowserStepOptions) {
       const sent = db.browserSteps.get(stepId)?.phase === 'sent';
       const meta = sent ? { summary: 'Форма шага отправлена после одобрения во «Входящих» до перезапуска приложения.' } :
         await work(runId, stepId, signal).then(answer => ({ summary: answer.report.slice(0, 500), model: answer.model, threadId: answer.threadId }));
-      await parked(runId, signal);
+      await whenParked(db, options.queue, runId, signal);
       const queue = options.queue();
       if (!queue) throw new Error('No queue');
       queue.resume(runId, () => db.runs.resume(runId, meta));

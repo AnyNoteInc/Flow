@@ -17,7 +17,7 @@ interface Options {
   home: string; db: Storage; servers: Pick<McpServers, 'known' | 'active' | 'offered' | 'call'>; redactor: Redactor;
   owner: (generation?: number) => string | undefined;
   current: (subject: ToolSubject) => boolean;
-  /** The team stand: a step gets the servers of its profile only. */
+  /** The training build: the approved profile of a role may bring servers of its own. */
   permits?: (subject: ToolSubject, card: ServerCard) => boolean;
   reviewed: Parameters<typeof storedCalls>[0]['log'];
   /** What became of a call that waited for the person (S8-06). */
@@ -80,9 +80,10 @@ export function externalTools(options: Options) {
 
   // Role, project, workflow and origin come only from the bound session and
   // the actual running revision. A model may supply operation arguments only.
-  function project(subject: ToolSubject) {
+  function step(subject: ToolSubject) {
     if (subject.role === 'chat' && !subject.runId && !subject.workflowId) return;
-    return authorizedStep(home, db, subject).graph.project;
+    const { graph, node } = authorizedStep(home, db, subject);
+    return { project: graph.project, servers: node.parameters.servers ?? [] };
   }
 
   type Active = ReturnType<McpServers['active']>[number];
@@ -94,8 +95,9 @@ export function externalTools(options: Options) {
   function access(subject: ToolSubject, card: ServerCard, tool: StoredTool) {
     const actor = subject.account;
     if (!actor || actor !== owner()) return 'deny';
-    const id = project(subject);
-    if (options.permits ? !options.permits(subject, card) : subject.profileSlot) return 'deny';
+    const active = step(subject), id = active?.project;
+    // S8-06: a process has no server by itself. Its step names the ones it works with; in the training build a profile may as well.
+    if (active ? !active.servers.includes(card.name) && !options.permits?.(subject, card) : subject.profileSlot) return 'deny';
     const offer = servers.offered(actor, card, tool.wire);
     if (offer?.tool.name !== tool.name || offer.tool.access !== tool.access || !selected(servers.active(actor), id).some(item => item.card.path === card.path)) return 'deny';
     if ((card.projects.length && (!id || !card.projects.includes(id))) ||
@@ -106,10 +108,10 @@ export function externalTools(options: Options) {
   function operations(subject: ToolSubject): ExternalOperation[] {
     const actor = subject.account;
     const live = db.runs.mode !== 'replay';
-    // The daily mail reads through its own closed way, and a chat about processes has tools of its own.
+    // A chat about processes has tools of its own.
     if (!actor || !current(subject) || actor !== owner() || subject.role === 'assistant' ||
-        (live && (subject.role === 'chat' ? !subject.area : subject.workflowId === 'daily-mail'))) return [];
-    const found = selected(servers.active(actor), project(subject)).flatMap(({ card, tools }) =>
+        (live && subject.role === 'chat' && !subject.area)) return [];
+    const found = selected(servers.active(actor), step(subject)?.project).flatMap(({ card, tools }) =>
       tools.filter(tool => !tool.unusable).map((tool, rank) => ({ card, tool, rank })))
       .filter(({ card, tool }) => policy(subject, card, tool) !== 'deny');
     // A server with hundreds of tools leaves room for the others.
@@ -133,7 +135,7 @@ export function externalTools(options: Options) {
         description: { name: toolAlias(card.name, tool.name), description: about.slice(0, short ? 200 : 1024),
           inputSchema: (short ? toolSchema(tool.schema, redactor.containsSecret, [0]) : tool.schema) ?? { type: 'object' } },
         policy: allowed, parse: readArguments, run,
-        ...(!subject.runId && { ask: (args: Record<string, unknown>, context: ToolContext) => { verify(context); context.check(); return calls.ask(subject, card, tool, args, project(subject)); } }),
+        ask(args: Record<string, unknown>, context: ToolContext) { verify(context); context.check(); return calls.ask(subject, card, tool, args, step(subject)?.project); },
       };
     });
   }
@@ -170,6 +172,9 @@ export function externalTools(options: Options) {
   return { handlers, operations, policies, declarations, refresh: calls.refresh,
     /** The person removed the session: nobody is left to hear about its cards. */
     forget: (conversation: string) => calls.drop(subject => subject.conversation === conversation),
+    /** The calls of a run that wait for the person or the server, and the end of that run. */
+    waiting: (runId: string) => calls.waiting(subject => subject.runId === runId),
+    endRun: (runId: string) => calls.drop(subject => subject.runId === runId),
     /** Another person signed in, or the application closes. */
     reset: () => calls.drop() };
 }
