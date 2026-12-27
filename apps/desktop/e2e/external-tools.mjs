@@ -96,7 +96,7 @@ testProfiles('a reviewed MCP source is visible to new threads only and a call th
     await send(find);
     assert.match((await result()).messages.at(-1).text, /Исправление на проверке/);
     await app.evaluate(({ dialog }) => {
-      dialog.showMessageBox = async (_window, data) => ({ response: data.detail.includes('stdio/docs') ? 1 : 0 });
+      dialog.showMessageBox = async (_window, data) => ({ response: data.detail.includes('Остальные изменения') ? 1 : 0 });
     });
     const imported = await page.evaluate(async () => {
       const { id, digest } = await window.flow.settings.import('flow.export.toml');

@@ -1,6 +1,7 @@
 import { visibleLog } from './log-access';
 import { activityService } from './activity';
 import { settingsTransfer } from './settings-transfer';
+import { pageMark } from './question-pages';
 import { externalTools, type ExternalTools } from './tool-access';
 import { callNews } from './stored-calls';
 import { mcpServers, serverActive, type McpServers } from './mcp-servers';
@@ -732,20 +733,17 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         workflow: manager.activeWorkflow,
       }),
       exclusive: upkeep.exclusive,
-      async confirm(preview) {
-        if (!mainWindow || shutdown.exiting()) return false;
-        const access = preview.changes.filter(row => row.attention !== 'normal').sort((a, b) =>
-          Number(b.attention === 'perimeter') - Number(a.attention === 'perimeter') ||
-          Number(['Да', 'Разрешить'].includes(b.after)) - Number(['Да', 'Разрешить'].includes(a.after)));
-        const { response } = await dialog.showMessageBox(mainWindow, {
-          type: 'warning', message: 'Применить изменения из flow.export.toml?',
-          detail: 'Снимок ' + preview.digest.slice(0, 12) + ' · изменений ' + preview.changes.length +
-            ' · прав и периметра ' + access.length + '. Перед применением будет проверена резервная копия flow.db.' +
-            (access.length ? '\n\n' + access.slice(0, 8).map(row => row.label + ' · ' + row.before + ' → ' + row.after).join('\n') : '') +
-            (access.length > 8 ? '\nЕщё изменений доступа в сравнении · ' + (access.length - 8) : ''),
-          buttons: ['Отмена', 'Применить настройки'], defaultId: 0, cancelId: 0,
-        });
-        return response === 1 && !shutdown.exiting();
+      async confirm(preview, windows) {
+        for (const [index, text] of windows.entries()) {
+          if (!mainWindow || shutdown.exiting()) return false;
+          const last = index + 1 === windows.length;
+          const { response } = await dialog.showMessageBox(mainWindow, {
+            type: 'warning', message: 'Применить изменения из flow.export.toml?', detail: [pageMark(index, windows.length), text].filter(Boolean).join('\n\n'),
+            buttons: ['Отмена', last ? 'Применить настройки' : 'Дальше'], defaultId: 0, cancelId: 0,
+          });
+          if (response !== 1) return false;
+        }
+        return !shutdown.exiting();
       },
       async prepare(value, groups, commit) {
         function applyChanges() {

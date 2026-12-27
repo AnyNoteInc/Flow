@@ -22,7 +22,8 @@ interface Options {
   runtime?: {
     active(): boolean;
     environment(owner: string): ImportEnvironment;
-    confirm(preview: ImportPreview): Promise<boolean>;
+    /** `windows`: what the person has to see before agreeing, one text for each window of the system. */
+    confirm(preview: ImportPreview, windows: string[]): Promise<boolean>;
     exclusive<T>(work: () => Promise<T>): Promise<T>;
     prepare(value: PortableSettings, groups: ImportGroup[], commit: () => void): Promise<void>;
     notify(groups: ImportGroup[], ruleIds: string[]): void;
@@ -92,7 +93,7 @@ export function settingsTransfer({ home, db, account, external, redactor, runtim
     if (!owner || !account.sessionId() || !db.memory(owner).bound()) throw new Refused('account');
     return owner;
   }
-  let pending: { preview: ImportPreview; fingerprint: string; identity: string; owner: string; session: string } | undefined;
+  let pending: { preview: ImportPreview; windows: string[]; fingerprint: string; identity: string; owner: string; session: string } | undefined;
   let applying = false;
   function inspect(owner: string, input: PortableSettings, env: ImportEnvironment) {
     const previous = portableSnapshot(db, owner, external);
@@ -114,7 +115,7 @@ export function settingsTransfer({ home, db, account, external, redactor, runtim
     } catch { throw new Refused('invalid'); }
     const preview = importPreview.parse({ id: randomUUID(), digest: input.digest, format: input.value.format,
       expiresAt: new Date(Date.now() + 300_000).toISOString(), changes: plan.changes, warnings: plan.warnings });
-    pending = { preview, fingerprint: input.fingerprint, identity: plan.identity, owner, session: account.sessionId()! };
+    pending = { preview, windows: plan.windows, fingerprint: input.fingerprint, identity: plan.identity, owner, session: account.sessionId()! };
     return structuredClone(preview);
   }
   function checked(choice: ImportChoice) {
@@ -142,7 +143,7 @@ export function settingsTransfer({ home, db, account, external, redactor, runtim
     try {
       return await services.exclusive<ImportReport>(async () => {
         verify();
-        if (!await services.confirm(selected.preview)) return { confirmed: false };
+        if (!await services.confirm(selected.preview, selected.windows)) return { confirmed: false };
         verify();
         const backup = await db.snapshot('before-import');
         db.verifyCopy(backup);

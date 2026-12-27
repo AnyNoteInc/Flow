@@ -3,12 +3,13 @@ import { isDeepStrictEqual } from 'node:util';
 import { sourceDigest } from '@flow/config';
 import type { Storage } from '@flow/db';
 import {
-  policyKey, projectFromTransfer, routeRule, sourceKind, type ImportChange,
+  policyKey, projectFromTransfer, routeRule, runsForever, sourceKind, type ImportChange,
   type ImportGroup, type InternalTool, type PortableSettings, type ToolPolicy, type ToolRole,
 } from '@flow/shared';
 import { firstDate } from './schedules';
 import { localProject } from './access';
 import { validTarget } from './repositories';
+import { questionPages } from './question-pages';
 import type { ExternalTools } from './tool-access';
 
 export interface ImportEnvironment {
@@ -44,17 +45,47 @@ function display(value: unknown): string {
   if (Array.isArray(value)) return value.length ? value.map(display).join(', ') : 'Нет';
   return Object.hasOwn(values, String(value)) ? values[String(value)]! : String(value);
 }
+const order: Record<ToolPolicy, number> = { deny: 0, ask: 1, allow: 2 };
+const keeps = { runRetentionDays: true, logRetentionDays: true };
+const access = new Set(['automatic', 'memoryEnabled', 'enabled', 'agents', 'workflows', 'permitted', 'reference', 'inbox']);
+/** Not a right by itself, but something new starts to run or is deleted by the clock. */
+const works = new Set(['cleanup', 'remote', 'setup', 'test']);
+/** Whatever is not certainly less than before is shown as more. */
+const narrower = (key: string, from: unknown, to: unknown) => key === 'perimeter' ? to === true : to === false || to === undefined || to === '' ||
+  Array.isArray(to) && to.every(item => Array.isArray(from) && from.includes(item));
+
+/** The question of the system about an import: every row that widens access or deletes something, in as many windows as it takes (S8-06). */
+function importWindows(changes: ImportChange[], widens: ImportChange[], terms: ImportChange[], deletes: boolean) {
+  const line = ({ label, before, after }: ImportChange) => label + ' · ' + before + ' → ' + after;
+  const rest = changes.length - widens.length - terms.length;
+  return questionPages([
+    ...(terms.length ? ['Срок хранения', ...terms.map(line), ...(deletes ? ['Записи старше нового срока будут удалены безвозвратно.'] : []), ''] : []),
+    ...(widens.length ? ['Станет доступно больше · ' + widens.length, ...widens.map(line), ''] : []),
+    ...(rest ? ['Остальные изменения · ' + rest + '. Они показаны в сравнении.'] : []),
+    'Перед применением «Поток» сохранит и проверит резервную копию настроек.'].join('\n'));
+}
 const simple = ['general', 'codex', 'memory', 'processes', 'watches', 'data', 'updates'] as const;
 
 // A plan is calculated twice in the main process. None of these closures
 // or the settings they hold are reconstructed from renderer-supplied data.
 export function planImport(db: Storage, owner: string, before: PortableSettings, value: PortableSettings, env: ImportEnvironment) {
   const changes: ImportChange[] = [];
+  /** What the system window names itself: rights that grow, and terms after which the history is deleted. */
+  const widens: ImportChange[] = [], terms: ImportChange[] = [];
+  let deletes = false;
   const ruleIds: string[] = [];
   const warnings = new Set<string>();
   const steps: (() => void)[] = [];
   function add(group: ImportGroup, label: string, from: unknown, to: unknown, attention: ImportChange['attention'] = 'normal') {
-    if (!isDeepStrictEqual(from, to)) changes.push({ group, label, before: display(from), after: display(to), attention });
+    if (isDeepStrictEqual(from, to)) return;
+    const row = { group, label, before: display(from), after: display(to), attention };
+    changes.push(row);
+    return row;
+  }
+  function right(label: string, from: ToolPolicy | undefined, to: ToolPolicy) {
+    const row = add('permissions', label, from ?? 'По умолчанию', to, 'access');
+    // What stands by default may be a prohibition.
+    if (row && order[to] > (from ? order[from] : 0)) widens.push(row);
   }
   function compare(group: ImportGroup, prefix: string, left: object, right: object) {
     for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
@@ -64,8 +95,15 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
       const label = [prefix, captions[key] ?? key].filter(Boolean).join(' · ');
       if (b && typeof b === 'object' && !Array.isArray(b)) compare(group, label, (a ?? {}) as object, b);
       else if (a && typeof a === 'object' && !Array.isArray(a)) compare(group, label, a, {});
-      else add(group, label, a, b, key === 'perimeter' ? 'perimeter' :
-        ['automatic', 'memoryEnabled', 'enabled', 'agents', 'workflows', 'permitted', 'reference', 'inbox'].includes(key) ? 'access' : 'normal');
+      else if (key in keeps) {
+        const show = (value: unknown) => key === 'runRetentionDays' && value === runsForever ? 'Без срока' : value;
+        terms.push(add(group, label, show(a), show(b))!);
+        deletes ||= Number(b) < Number(a);
+      } else {
+        const attention = key === 'perimeter' ? 'perimeter' : access.has(key) ? 'access' : 'normal';
+        const row = add(group, label, a, b, attention);
+        if (row && (attention !== 'normal' || works.has(key)) && !narrower(key, a, b)) widens.push(row);
+      }
     }
   }
   for (const group of simple) {
@@ -116,7 +154,7 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
         connection: { source, minutes: item.minutes, enabled: item.enabled, useReference: !!item.reference } }, localProject));
   }
   if (value.permissions.browser !== before.permissions.browser) {
-    add('permissions', captions.browser!, before.permissions.browser, value.permissions.browser, 'access');
+    right(captions.browser!, before.permissions.browser, value.permissions.browser);
     steps.push(() => db.access.change({ kind: 'application', epoch: db.access.epoch(), enabled: value.permissions.browser === 'ask' }, localProject));
   }
   for (const { role, name, policy } of value.permissions.tools) {
@@ -126,7 +164,7 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
       warnings.add('Пропущено недоступное право · ' + role + ' · ' + name);
       continue;
     }
-    add('permissions', role + ' · ' + name, old ?? 'По умолчанию', policy, 'access');
+    right(role + ' · ' + name, old, policy);
     steps.push(() => db.permissions.set(role, name, policy));
   }
   const domains = new Map<string, 'ask' | 'deny'>();
@@ -142,13 +180,14 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
       if (domain && domain !== row.domain) throw new Error('Inconsistent domain policies');
       domains.set(row.endpoint, row.domain);
     }
-    const { role, name, path } = peer;
-    const old = db.toolActions.policy(owner, name, role, path);
+    const { role, name, path, wire } = peer, tool = { role, name, path, wire };
+    const old = db.toolActions.policy(owner, tool);
     const policy = row.policy;
     if (!policy || old === policy || old === 'deny') continue;
     const origin = 'key' in peer.origin ? peer.origin.key : 'Профиль';
+    // Only limits come from a file, never «Разрешить».
     add('permissions', [origin, role, name].join(' · '), old ?? 'По умолчанию', policy, 'access');
-    steps.push(() => db.toolActions.set(owner, db.access.epoch(), name, policy, role, path));
+    steps.push(() => db.toolActions.set(owner, db.access.epoch(), tool, policy));
   }
   for (const [endpoint, policy] of domains) {
     const old = db.toolActions.policy(owner, endpoint);
@@ -163,7 +202,8 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
     if (id === localProject.id) {
       if (!previous || !isDeepStrictEqual({ ...previous, enabled: project.enabled }, project)) throw new Error('Unexpected built-in project');
       if (project.enabled !== previous.enabled) {
-        add('repos', id + ' · Доступ', previous.enabled, project.enabled, 'access');
+        const row = add('repos', id + ' · Доступ', previous.enabled, project.enabled, 'access');
+        if (row && project.enabled) widens.push(row);
         steps.push(() => db.access.change({ kind: 'repo', epoch: db.access.epoch(), enabled: project.enabled }, localProject));
       }
       continue;
@@ -219,7 +259,7 @@ export function planImport(db: Storage, owner: string, before: PortableSettings,
   const identity = sourceDigest(JSON.stringify([before, changes, [...warnings], env.declarations, db.settingsRevision(), db.access.epoch(),
     db.memory(owner).preferences().revision, db.routing.list().map(row => [row.id, row.revision]),
     db.repos.list().map(row => [row.id, row.revision]), db.schedules.list().map(row => [row.workflowId, row.activation, row.control])]));
-  return { changes, warnings: [...warnings], groups, ruleIds, identity, commit(digest: string) {
+  return { changes, warnings: [...warnings], windows: importWindows(changes, widens, terms, deletes), groups, ruleIds, identity, commit(digest: string) {
     if (!groups.length || !steps.length) throw new Error('Nothing to import');
     db.applyImport(digest, () => { for (const step of steps) step(); });
   } };

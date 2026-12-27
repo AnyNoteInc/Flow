@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { transferFile } from '@flow/config';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { defaultProcessMemory, paymentRuleFor, requests, projectForTransfer, type ImportPreview, type PortableSettings } from '@flow/shared';
+import { defaultProcessMemory, paymentRuleFor, internalTool, requests, projectForTransfer, type ImportPreview, type PortableSettings, type ToolPolicy } from '@flow/shared';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { localProject } from './access';
 import { examples } from './repositories';
@@ -169,7 +169,8 @@ function prepare() {
   const write = (next: PortableSettings = value) => file.write(next);
   write();
   let user = owner, sessionId = session;
-  const confirm = vi.fn(async () => true);
+  const confirm = vi.fn<(preview: ImportPreview, windows: string[]) => Promise<boolean>>(async () => true);
+  const choices: ToolPolicy[] = ['deny'];
   const notify = vi.fn();
   const commitStep = vi.fn();
   const host = settingsTransfer({ home, db, account: {
@@ -177,7 +178,7 @@ function prepare() {
     sessionId: () => sessionId,
   }, redactor, runtime: {
     active: () => true, exclusive: fn => fn(), confirm, notify, environment: () => ({
-      workflow: () => false, toolChoices: () => ['deny'], declarations: [],
+      workflow: () => false, toolChoices: () => choices, declarations: [],
     }),
     async prepare(_value, _groups, commit) { commitStep(); commit(); },
   } });
@@ -188,7 +189,7 @@ function prepare() {
     return plan;
   };
   const apply = (arg: ImportPreview) => host.handlers['settings.applyImport']!(select(arg));
-  return { value, review, apply, host, confirm, notify, commitStep, write, select, redactor,
+  return { choices, value, review, apply, host, confirm, notify, commitStep, write, select, redactor,
     sessionChange() { sessionId = randomUUID(); }, ownerChange() { user = 'b'.repeat(64); } };
 }
 
@@ -402,4 +403,35 @@ it('imports only a disabled personal or bot template, accepts the old format and
     {channel:'telegram',purpose:'personal',connection:'other'}]) {
     expect(() => f.write({ ...f.value,communications:[profile] } as PortableSettings)).toThrow();
   }
+});
+
+it('names in the system window what will be deleted and every right that grows, however many there are', async () => {
+  db.setSettings('data', { runRetentionDays: 3650, logRetentionDays: 30 });
+  const others = internalTool.options;
+  for (const name of others) db.permissions.set('chat', name, 'deny');
+  db.access.change({ kind: 'application', epoch: db.access.epoch(), enabled: false }, localProject);
+  db.setSettings('memory', { memoryEnabled: true });
+  const f = prepare();
+  f.value.data.runRetentionDays = 1;
+  f.value.permissions.browser = 'ask';
+  f.choices.push('allow');
+  f.value.permissions.tools = [...others.map(name => ({ role: 'chat' as const, name, policy: 'allow' as const })), { role: 'analyst', name: 'memory_search', policy: 'deny' }];
+  f.value.memory.memoryEnabled = false;
+  f.write();
+  f.confirm.mockResolvedValueOnce(false);
+  const plan = await f.review();
+  expect(await f.apply(plan)).toEqual({ confirmed: false });
+  const [, windows] = f.confirm.mock.calls[0]!, text = windows.join('\n');
+  expect(windows.length).toBeGreaterThan(1);
+  expect(windows[0]).toContain('Хранение истории в днях · Без срока → 1');
+  expect(windows[0]).toContain('Хранение журналов в днях · 30 → 17');
+  expect(windows[0]).toMatch(/удал[^.]*безвозвратно/);
+  expect(text).toContain('Работа агента в программах · Запретить → Спрашивать');
+  for (const line of ['Код внутри периметра · — → Нет', 'Включено · — → Да', 'Установка · — → pnpm install']) expect(text).toContain('catalog-api · ' + line);
+  for (const name of others) expect(text).toContain('chat · ' + name + ' · Запретить → Разрешить');
+  // What gets narrower is only counted here: the comparison shows it.
+  expect(text).not.toContain('analyst · memory_search');
+  expect(text).not.toContain('Память чатов');
+  expect(text).toMatch(/Остальные изменения · \d+/);
+  for (const window of windows) { expect(window.length).toBeLessThan(2500); expect(window.split('\n').length).toBeLessThan(32); }
 });

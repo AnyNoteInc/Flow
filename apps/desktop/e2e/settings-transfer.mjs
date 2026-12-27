@@ -98,14 +98,19 @@ regressionProfiles('imports the reviewed file on another profile with native con
     await page.getByText(/изменились после сравнения/).waitFor();
     assert.equal((await page.evaluate(() => window.flow.settings.get('general'))).theme, 'light');
     await desktop.evaluate(({ dialog }) => {
-      dialog.showMessageBox = async (_window, options) => ({
-        response: options.defaultId === 0 && options.detail.includes('Код внутри периметра') &&
-          options.detail.includes('Ещё изменений доступа') ? 1 : 0,
-      });
+      dialog.showMessageBox = async (_window, options) => {
+        (globalThis.asked ??= []).push(options.detail);
+        return { response: options.defaultId === 0 && options.cancelId === 0 ? 1 : 0 };
+      };
     });
     await compare();
     await button('Подтвердить импорт').click();
     await page.getByText(/Настройки перенесены/).waitFor();
+    // S8-06: every row that opens more is named, in as many windows as it takes.
+    const asked = (await desktop.evaluate(() => globalThis.asked)).join('\n');
+    const [, count] = /Станет доступно больше · (\d+)/.exec(asked);
+    assert.equal(asked.split('\n').filter(line => line.includes(' → ')).length, Number(count) + (asked.includes('Срок хранения') ? asked.match(/^Хранение .* → /gm).length : 0));
+    assert.match(asked, /Код внутри периметра · Да → Нет|Код внутри периметра · — → Нет/);
     const check = async profile => page.evaluate(async input => {
       const { settings, memory, repos, runs, inbox, engine } = window.flow;
       const access = await settings.access();
