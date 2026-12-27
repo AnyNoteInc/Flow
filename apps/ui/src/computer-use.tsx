@@ -20,15 +20,17 @@ export const reasons: Record<ComputerReason, string> = {
 /** The status, kept up to date; undefined while it is unknown. */
 export function useComputer(on = true) {
   const [status, set] = useState<ComputerUseStatus>()
+  /** How many states the core has sent by itself: counted as they come, not as they are drawn. */
+  const news = useRef(0)
   useEffect(() => {
     const api = window.flow
     if (!api || !on) return
     let initial = true
-    const stop = api.on('computerUse.changed', value => { initial = false; set(value) })
+    const stop = api.on('computerUse.changed', value => { initial = false; news.current++; set(value) })
     api.computerUse.status().then(value => { if (initial) set(value) }, () => {})
     return () => { initial = false; stop() }
   }, [on])
-  return [status, set] as const
+  return [status, set, news] as const
 }
 
 const policies: Record<ComputerPolicy, string> = { ask: 'Спрашивать', look: 'Смотреть без вопроса', deny: 'Никогда' }
@@ -62,21 +64,19 @@ export function Programs() {
 }
 
 export function Computer({ account }: Pick<AccountControl, 'account'>) {
-  const [status, set] = useComputer()
+  const [status, set, news] = useComputer()
   const [working, wait] = useState(false)
   const [error, setError] = useState<string>()
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-  const latest = useRef(status)
-  latest.current = status
   const api = window.flow
   async function check() {
     if (!api || working) return
     wait(true)
     setError(undefined)
     // A state that came during the check is newer than its answer, whatever the answer is.
-    const before = latest.current
-    const current = () => alive.current && latest.current === before
+    const before = news.current
+    const current = () => alive.current && news.current === before
     try { const next = await api.computerUse.check(); if (current()) set(next) }
     catch { if (current()) setError('Проверка не удалась. Повторите попытку.') }
     finally { if (alive.current) wait(false) }

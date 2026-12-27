@@ -83,7 +83,7 @@ async function search(page, name, text) {
   await page.getByRole('option').filter({ hasText: text }).first().click();
 }
 
-test('a person watches a page, a private page, a chart, a file, a branch and a program from one field', { timeout: 420_000 }, async () => {
+test('a person watches a page, a private page, a chart, a file, a branch and a program from one field', { timeout: 420_000, skip: process.platform !== 'darwin' && 'The pilot platform is macOS' }, async () => {
   const home = await profile('watchscreen'), base = await profile('watchfiles');
   const site = await shop(), build = await companyPackage();
   let desktop, page, generation, errors, shot;

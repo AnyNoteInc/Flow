@@ -51,7 +51,7 @@ const link = address => {
   return found.subject;
 };
 
-test('an observation reads a page, a file, a branch, a program and a private site by itself and reports a change once', { timeout: 300_000 }, async () => {
+test('an observation reads a page, a file, a branch, a program and a private site by itself and reports a change once', { timeout: 300_000, skip: process.platform !== 'darwin' && 'The pilot platform is macOS' }, async () => {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-watching-')), base = await mkdtemp(join(await realpath(tmpdir()), 'flow-watched-'));
   const site = await sites(), build = await companyPackage(), errors = [];
   let desktop, page, generation;
