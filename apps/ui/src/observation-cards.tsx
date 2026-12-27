@@ -1,12 +1,12 @@
 import { useContext, useState } from 'react'
 import { Button } from '@flow/design-system'
-import { ruleText, subjectLink, subjectText, usesLogin, type ObservedCard, type ObservedOperation, type WatchDecision, type WatchProposalCard } from '@flow/shared'
+import { ruleText, subjectLink, subjectText, usesLogin, type ObservationSubject, type ObservedCard, type ObservedOperation, type WatchDecision, type WatchProposalCard } from '@flow/shared'
 import { observedKinds, paceText, shortDate } from './observation-text'
 import { OpenAddress } from './open-address'
 import { workflowLink } from './routes'
 
 /** What is followed, in full: a web address opens in the built-in browser. */
-export function ObservedAddress({ kind, shown, link, login }: { kind: keyof typeof observedKinds; shown: string; link?: string; login?: boolean }) {
+export function ObservedAddress({ kind, shown, link, login }: { kind: ObservationSubject['kind']; shown: string; link?: string; login?: boolean }) {
   const openAddress = useContext(OpenAddress)
   return <p className="observe-address">{observedKinds[kind]} · {link && openAddress ?
     <a href={link} onClick={event => { event.preventDefault(); openAddress(link) }}>{shown}</a> : shown}{login && ' · с вашим входом'}</p>
@@ -28,12 +28,12 @@ export function ObservedHitCard({ item, generation, onResult }: { item: Observed
   }
   return <article className="decision-card" aria-label={'Наблюдение · ' + hit.title}>
     <header className="decision-source">
-      <span>{hit.kind === 'removed' ? 'Наблюдения закрыты' : hit.trouble ? 'Наблюдение не читается' : hit.expired ? 'Срок наблюдения истёк' : 'Наблюдение сработало'}</span>
+      <span>{hit.kind === 'removed' ? 'Наблюдения' : hit.trouble ? 'Наблюдение не читается' : hit.expired ? 'Срок наблюдения истёк' : 'Наблюдение сработало'}</span>
       <time dateTime={hit.at}>{shortDate(hit.at)}</time>
     </header>
     <h2>{hit.title}</h2>
-    {hit.summary.split('\n').map((line, index) => <p key={index}>{line}</p>)}
-    <ObservedAddress kind={hit.kind} shown={hit.shown} link={hit.link} />
+    {hit.summary.split('\n').filter(line => line !== hit.title).map((line, index) => <p key={index}>{line}</p>)}
+    {hit.kind === 'removed' ? <p>{hit.shown}</p> : <ObservedAddress kind={hit.kind} shown={hit.shown} link={hit.link} />}
     {hit.action.kind === 'run' && <p>Запустить процесс «{hit.action.id}», версия {hit.action.version.revision}? Он получит название наблюдения и прочитанные факты.</p>}
     {item.status !== 'pending' && <p>{outcome[item.status]}</p>}
     {error && <p role="alert">Состояние изменилось. Проверьте актуальную карточку.</p>}
@@ -44,7 +44,7 @@ export function ObservedHitCard({ item, generation, onResult }: { item: Observed
       </> : <Button disabled={busy} onClick={() => void decide('read')}>Прочитано</Button>)}
       {item.status === 'applying' && <Button disabled={busy} onClick={() => void decide('retry')}>Повторить применение</Button>}
       {item.status === 'approved' && launch && hit.action.kind === 'run' && <a href={workflowLink(hit.action.id, launch.runId)}>Открыть прогон</a>}
-      <a href={'#/watches?id=' + hit.watchId}>Открыть наблюдение</a>
+      <a href={'#/watches?id=' + hit.watchId}>{hit.kind === 'removed' ? 'Открыть наблюдения' : 'Открыть наблюдение'}</a>
     </footer>
   </article>
 }
@@ -69,7 +69,8 @@ export function ObservedProposalCard({ generation, item, operation, onResult }: 
     <header className="decision-source"><span>{title}</span><time dateTime={item.createdAt}>{shortDate(item.createdAt)}</time></header>
     <h2>{input.title}</h2>
     <ObservedAddress kind={input.subject.kind} shown={subjectText(input.subject)} link={subjectLink(input.subject)} />
-    <p>Сообщить, когда {ruleText(input.rule)}{input.repeat && ', каждый раз'}. Читать {paceText(input.everyMinutes)}{input.expiresAt ? ', до ' + shortDate(input.expiresAt) : ''}.</p>
+    <p>Когда сообщить: {ruleText(input.rule)}{input.repeat && ', каждый раз'}.</p>
+    <p>Читать {paceText(input.everyMinutes)}{input.expiresAt ? ', до ' + shortDate(input.expiresAt) : ''}.</p>
     {usesLogin(input.subject) && <p>«Поток» откроет адрес с вашим входом, только для чтения.</p>}
     {input.rule.kind === 'words' && <p>После каждого изменения прочитанный текст получит Codex.</p>}
     {input.action.kind === 'run' && <p>На карточке предложить процесс «{input.action.id}», версия {input.action.version.revision}.</p>}

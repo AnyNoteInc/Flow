@@ -133,6 +133,6 @@ export function PaceField({ subject, value, onChange, disabled }: { subject: Obs
   const { minimum } = observationPace(subject)
   const options = [...new Set([1, 5, 10, 15, 30, 60, 180, 360, 1440, 10_080, value])].filter(minutes => minutes >= minimum).sort((a, b) => a - b)
   return <Row label="Как часто проверять"><Select aria-label="Как часто проверять" value={value} disabled={disabled} onChange={next => onChange(Number(next))}>
-    {options.map(minutes => <Option key={minutes} value={minutes}>{paceText(minutes)}</Option>)}
+    {options.map(minutes => <Option key={minutes} value={minutes}>{paceText(minutes).replace('р', 'Р')}</Option>)}
   </Select></Row>
 }

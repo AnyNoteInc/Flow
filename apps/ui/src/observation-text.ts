@@ -4,9 +4,9 @@ import {
 
 // S8-10: how the screen, the cards and the process editor speak about observations.
 
-export const observedKinds: Record<ObservationSubject['kind'] | 'removed', string> = {
+export const observedKinds: Record<ObservationSubject['kind'], string> = {
   page: 'Страница', github: 'GitHub', gitlab: 'GitLab', jira: 'Jira', grafana: 'График Grafana', tool: 'Инструмент MCP', path: 'Файл или папка',
-  repository: 'Репозиторий', app: 'Программа', removed: 'Наблюдения',
+  repository: 'Репозиторий', app: 'Программа',
 }
 export const troubleLabels: Record<ObservationTrouble, string> = {
   signin: 'Нужен вход', access: 'Нет доступа', offline: 'Нет связи', quota: 'Сервер просит подождать', gone: 'Не найдено',
@@ -68,7 +68,10 @@ function sizeText(bytes: number) {
 /** One line that says what a reading held. */
 export function readingLine({ facts, start }: Pick<ObservationReading, 'facts' | 'start'>): string {
   const line = factsLine(facts), text = start.split('\n').map(part => part.trim()).filter(Boolean).join(' · ')
-  return line || !text ? line : text.length > 160 ? text.slice(0, 159).trimEnd() + '…' : text
+  // The size of a file alone says little.
+  if (line && (facts.size === undefined || !text)) return line
+  const shown = [line, text].filter(Boolean).join(' · ')
+  return shown.length > 160 ? shown.slice(0, 159).trimEnd() + '…' : shown
 }
 /** The last value for the list: a fact as a word or a number, or nothing for a plain page. */
 export function lastValue(item: Pick<ObservationView, 'last' | 'subject' | 'rule'>): string {

@@ -2,14 +2,15 @@
 .observe-form, .observe-subject, .observe-fields, .observe-rule, .observe-choice, .observe-found, .watch-details, .watch-readings, .watch-events { display: grid; min-width: 0; gap: 12px; }
 .observe-form, .watch-details { gap: 16px; }
 .observe-form h2, .watch-details h2, .watch-events h2 { font: var(--title-large); overflow-wrap: anywhere; }
-.observe-form > footer, .watch-actions, .observe-found > footer, .watch-events footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.observe-form > footer, .watch-actions, .watch-events footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .observe-form > footer small, .observe-note { color: var(--secondary); font: var(--body-small); }
 .observe-fields > .flow-row, .observe-fields > .observe-rule { border-top: 1px solid var(--border-light); }
 .observe-fields { gap: 0; }
-.observe-rule > :not(.flow-row) { margin-inline: 0; }
-.observe-rule { padding-bottom: 12px; }
-.observe-rule > .flow-row { padding-bottom: 0; }
-.observe-fields .flow-row > :is(.flow-select, .flow-field, .flow-search-select) { flex: 0 1 280px; min-width: 0; }
+.observe-rule:has(> :nth-child(2)) { padding-bottom: 12px; }
+.observe-more { border-top: 1px solid var(--border-light); }
+.observe-more > summary { cursor: pointer; padding-block: 12px; color: var(--accent-text); font: var(--label-large); }
+.observe-more > .flow-row > .flow-field { flex: 0 1 280px; min-width: 0; }
+:is(.observe-fields, .observe-subject) .flow-row > :is(.flow-select, .flow-field, .flow-search-select) { flex: 0 1 280px; min-width: 0; }
 .observe-link { display: flex; align-items: center; gap: 8px; }
 .observe-link > .flow-field { flex: 1; min-width: 0; }
 .observe-ways { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -19,7 +20,7 @@
 .observe-found { gap: 4px; font: var(--body-medium); overflow-wrap: anywhere; }
 .observe-found p { color: var(--secondary); }
 .observe-again { justify-self: start; }
-.observe-choice > .flow-button { justify-self: start; }
+:is(.observe-choice, .observe-found) > .flow-button { justify-self: start; }
 .observe-number { display: flex; flex-wrap: wrap; gap: 8px; }
 .observe-number > * { flex: 1 1 140px; min-width: 0; }
 .observe-address { color: var(--secondary); font: var(--body-medium); overflow-wrap: anywhere; }
@@ -36,7 +37,7 @@
 .watch-readings li > div { display: grid; gap: 4px; }
 .watch-readings :is(time, small) { color: var(--secondary); font: var(--body-small); }
 .watch-readings [data-outcome=match] small { color: var(--accent-text); }
-.watch-ended { margin-top: 8px; }
+.watch-ended { justify-self: start; margin-top: 8px; }
 .watch-events { margin-top: 24px; padding: 16px 24px; font: var(--body-medium); }
 .watch-events article { display: grid; gap: 4px; padding-block: 12px; border-top: 1px solid var(--border-light); overflow-wrap: anywhere; }
 .watch-events p { color: var(--secondary); }

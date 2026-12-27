@@ -5,7 +5,7 @@ import {
 } from '@flow/shared'
 import { reasons, useComputer } from './computer-use'
 import { Eye, File, Folder, GitBranch, Monitor, Puzzle, X } from './icons'
-import { observedKinds, readingLine } from './observation-text'
+import { factsLine, observedKinds, readingLine } from './observation-text'
 import { OpenAddress } from './open-address'
 import './watches.css'
 
@@ -27,10 +27,10 @@ const hostOf = (subject: ObservationSubject) => { const link = subjectLink(subje
 
 /**
  * «За чем следить»: a link, a file or folder, a repository, a tool or a program. It reads the choice at once and says what is
- * there or why not. `onChange` gets the choice, and once more what was read; undefined while nothing is chosen.
+ * there or why not. `onChange` gets the choice, and once more with what was read; undefined while nothing is chosen.
  */
-export function SubjectField({ generation, value, onChange, disabled, autoFocus }: {
-  generation: number; value?: ObservationSubject; disabled?: boolean; autoFocus?: boolean
+export function SubjectField({ generation, value, onChange, disabled, autoFocus, readNow }: {
+  generation: number; value?: ObservationSubject; disabled?: boolean; autoFocus?: boolean; /** Read the given value at once. */ readNow?: boolean
   onChange: (subject: ObservationSubject | undefined, found?: FoundSubject) => void
 }) {
   const [text, write] = useState(() => value && subjectLink(value) || '')
@@ -42,7 +42,10 @@ export function SubjectField({ generation, value, onChange, disabled, autoFocus 
   const openAddress = useContext(OpenAddress)
   const serial = useRef(0)
   const field = useRef<HTMLInputElement>(null)
-  useEffect(() => () => { serial.current++ }, [])
+  useEffect(() => {
+    if (value && readNow) void read(value)
+    return () => { serial.current++ }
+  }, [])
 
   async function read(subject: ObservationSubject) {
     const ticket = ++serial.current
@@ -53,7 +56,12 @@ export function SubjectField({ generation, value, onChange, disabled, autoFocus 
     try { probe = await window.flow!.watches.probe({ generation, subject }) } catch { probe = { ok: false, reason: 'offline' } }
     if (ticket !== serial.current) return
     wait(false)
-    if (!probe.ok) return setAnswer({ failed: probe.reason })
+    if (!probe.ok) {
+      setAnswer({ failed: probe.reason })
+      // The server only asks to wait: the choice is good, and nothing is known about it yet.
+      if (probe.reason === 'quota') onChange(subject, { title: '', facts: {}, start: '', restless: false })
+      return
+    }
     const { title, facts, start, restless, panels } = probe
     if (panels) return setAnswer({ panels })
     setAnswer({ found: { title, facts, start, restless } })
@@ -136,8 +144,7 @@ export function SubjectField({ generation, value, onChange, disabled, autoFocus 
       </div>}
       {way === 'repository' && <RepositoryChoice generation={generation} choose={subject => { open(undefined); void read(subject) }} />}
       {way === 'tool' && <ToolChoice generation={generation} choose={subject => { open(undefined); void read(subject) }} />}
-      {way === 'app' && program && <ProgramConsent {...program} cancel={() => { open(undefined); setProgram(undefined) }}
-        allowed={() => { open(undefined); setProgram(undefined); void read({ kind: 'app', ...program }) }} />}
+      {way === 'app' && program && <ProgramConsent {...program} allowed={() => { open(undefined); setProgram(undefined); void read({ kind: 'app', ...program }) }} />}
     </>}
     {problem && <Notice kind="warning">{problem}</Notice>}
     {reading && <p className="observe-note" role="status">{value?.kind === 'app' ? 'Смотрим, что в окне программы. Это может занять минуту…' : 'Читаем…'}</p>}
@@ -149,17 +156,18 @@ export function SubjectField({ generation, value, onChange, disabled, autoFocus 
     {value && answer && 'failed' in answer && <Failed reason={answer.failed} subject={value} read={read} open={openAddress} />}
     {!value || answer || reading || !own && !linked ? null :
       <Button variant="text" className="observe-again" disabled={disabled} onClick={() => void read(value)}>Прочитать сейчас</Button>}
-    {login && answer && !('panels' in answer) && <Switch label="С моим входом" hint={'Читать ' + hostOf(login) + ' с входом, сохранённым в браузере «Потока». Только чтение.'}
+    {login && answer && ('found' in answer || 'failed' in answer && (login.login || ['signin', 'gone', 'access'].includes(answer.failed))) && <Switch label="С моим входом" hint="Как вы видите эту страницу в браузере «Потока». Только чтение."
       checked={login.login} disabled={disabled || reading} onChange={next => void read({ ...login, login: next } as ObservationSubject)} />}
   </div>
 }
 
 function Found({ found, kind }: { found: FoundSubject; kind?: ObservationSubject['kind'] }) {
-  const line = readingLine(found)
+  const facts = factsLine(found.facts), text = readingLine({ facts: {}, start: found.start })
   return <div className="observe-found" role="status">
     <strong>{found.title}</strong>
-    {line && <p>{line}</p>}
-    {!line && <p>{kind === 'path' ? 'Пусто или не текст: сообщим о любом изменении.' : 'Текста здесь нет.'}</p>}
+    {facts && <p>{facts}</p>}
+    {text && <p>{text}</p>}
+    {!facts && !text && <p>{kind === 'path' ? 'Пусто или не текст: сообщим о любом изменении.' : 'Текста здесь нет.'}</p>}
     {found.restless && <p>Страница меняется сама по себе. Лучше следить за текстом или числом, а не за любым изменением.</p>}
     {found.start.length > 160 && <details><summary>Что прочитано</summary><pre tabIndex={0}>{found.start}</pre></details>}
   </div>
@@ -174,7 +182,7 @@ function Failed({ reason, subject, read, open }: { reason: Failure; subject: Obs
   const link = subjectLink(subject), signed = 'login' in subject && subject.login
   const again = <Button variant="text" onClick={() => void read(subject)}>Повторить</Button>
   const say = (text: ReactNode, action: ReactNode = again) => <Notice kind="warning" action={action}>{text}</Notice>
-  const enter = <>{open && link && <Button variant="text" onClick={() => open(link)}>Открыть и войти</Button>}{again}</>
+  const enter = open && link ? <Button variant="text" onClick={() => open(link)}>Открыть и войти</Button> : again
   switch (reason) {
     case 'signin': return signed ? say('Нужен вход на ' + hostOf(subject) + '. Войдите в браузере «Потока» и вернитесь сюда: форма сохранится.', enter) :
       subject.kind === 'tool' ? say(<>Сервер «{subject.server}» просит войти. <a href="#/extensions/mcp">Открыть серверы MCP</a></>) :
@@ -285,18 +293,21 @@ function ToolChoice({ generation, choose }: { generation: number; choose: (subje
   </div>
 }
 
-function ProgramConsent({ bundle, name, allowed, cancel }: { bundle: string; name: string; allowed: () => void; cancel: () => void }) {
-  const [status] = useComputer()
+function ProgramConsent({ bundle, name, allowed }: { bundle: string; name: string; allowed: () => void }) {
+  const [status, set] = useComputer()
+  const [checked, done] = useState(false)
   const [failed, fail] = useState(false)
-  if (!status) return <p className="observe-note" role="status">Проверяем Computer Use…</p>
+  useEffect(() => {
+    let live = true
+    window.flow!.computerUse.check().then(value => { if (live) set(value) }, () => {}).finally(() => { if (live) done(true) })
+    return () => { live = false }
+  }, [set])
+  if (!status || !checked && status.reason !== 'ready') return <p className="observe-note" role="status">Проверяем Computer Use…</p>
   if (status.reason !== 'ready') return <Notice kind="warning" action={<a href="#/extensions/connections">Открыть</a>}>Сейчас «Поток» не видит программы. {reasons[status.reason]}</Notice>
   return <div className="observe-found" role="group" aria-label={'Доступ к программе «' + name + '»'}>
     <strong>Разрешить смотреть в «{name}»?</strong>
     <p>«Поток» будет открывать её и читать окно по расписанию, без нажатий и ввода. Агент в чате тоже сможет смотреть в неё без вопроса. Отменить можно в «Расширения → Codex».</p>
-    <footer>
-      <Button variant="tonal" onClick={() => { window.flow!.computerUse.setApp({ app: bundle, policy: 'look' }).then(allowed, () => fail(true)) }}><Eye size={18} />Разрешить смотреть</Button>
-      <Button variant="text" onClick={cancel}>Отмена</Button>
-    </footer>
+    <Button variant="tonal" onClick={() => { window.flow!.computerUse.setApp({ app: bundle, policy: 'look' }).then(allowed, () => fail(true)) }}><Eye size={18} />Разрешить смотреть</Button>
     {failed && <Notice kind="error">Не удалось сохранить разрешение. Повторите попытку.</Notice>}
   </div>
 }

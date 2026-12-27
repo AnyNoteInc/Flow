@@ -23,6 +23,7 @@ it('finds the choice of a saved condition', () => {
 it('speaks about readings, numbers and time in Russian', () => {
   expect(factsLine({ state: 'open', checks: 'success', updated: '2026-12-27T10:00:00Z' })).toBe('открыт · проверки прошли')
   expect(readingLine({ facts: {}, start: 'Цена\n\n 120 ₽ ' })).toBe('Цена · 120 ₽')
+  expect(readingLine({ facts: { size: 29 }, start: 'Отчёт за ноябрь\n' })).toBe('29 байт · Отчёт за ноябрь')
   expect(lastValue({ subject: pull, rule: { kind: 'changed' }, last: { title: 'Запрос', value: 'open', at: '2026-12-27T10:00:00Z' } })).toBe('открыт')
   expect([paceText(1), paceText(5), paceText(60), paceText(180), paceText(1440)]).toEqual(['раз в минуту', 'раз в 5 минут', 'раз в час', 'раз в 3 часа', 'раз в день'])
   const now = Date.parse('2026-12-27T10:00:00Z')

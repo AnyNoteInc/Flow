@@ -61,18 +61,19 @@ export function ObservationForm({ generation, item, done, cancel }: {
     return () => { unfinished = !saved.current && kept.current.subject ? { subject: kept.current.subject, rule: kept.current.rule } : undefined }
   }, [item])
 
-  const offered = title ?? (found?.title ?? (subject && subjectText(subject)) ?? '').replace(/\s+/g, ' ').slice(0, 120).trim()
+  const offered = title ?? (found?.title || (subject ? subjectText(subject) : '')).replace(/\s+/g, ' ').slice(0, 120).trim()
   const every = subject && Math.max(pace ?? observationPace(subject).usual, observationPace(subject).minimum)
   const version = item?.action.kind === 'run' && item.action.id === target ? item.action : undefined
   const action: ObservationAction | undefined = !target ? { kind: 'notify' } : (({ id, version }: Run) => ({ kind: 'run' as const, id, version }))(processes.find(row => row.id === target) ?? { name: '', ...version! })
   const expiresAt = term === 'keep' ? undefined : term === 'date' ? day && endOf(day) : term === 'default' ? undefined : new Date(Date.now() + Number(term) * 86_400_000).toISOString()
-  const named = observationTitle.safeParse(offered)
-  const missing = !subject ? undefined : subject.kind === 'grafana' && !subject.panel ? 'Выберите график.' : !rule ? 'Допишите условие.' : !named.success ? 'Дайте название без паролей и ключей.' :
+  const named = observationTitle.safeParse(offered.trim())
+  const ready = !!item || !!subject && !!found
+  const missing = !ready ? undefined : !rule ? 'Допишите условие.' : !named.success ? 'Дайте название без паролей и ключей.' :
     term === 'date' && !day ? 'Выберите день.' : undefined
 
   async function submit() {
     if (saving || !subject || !rule || !every || missing || !window.flow) return
-    const fields = { title: offered, rule, everyMinutes: every, repeat, action: action!, ...(expiresAt && { expiresAt }) }
+    const fields = { title: offered.trim(), rule, everyMinutes: every, repeat, action: action!, ...(expiresAt && { expiresAt }) }
     const input = observationInput.safeParse({ version: 2, subject, ...fields })
     if (!input.success) return setProblem('Такое условие здесь проверить нельзя. Выберите другое.')
     save(true); setProblem(undefined)
@@ -87,11 +88,12 @@ export function ObservationForm({ generation, item, done, cancel }: {
   return <form className="observe-form" aria-label={item ? 'Изменить наблюдение' : 'Новое наблюдение'} onSubmit={event => { event.preventDefault(); void submit() }}>
     <h2>{item ? 'Изменить наблюдение' : 'За чем следить?'}</h2>
     {item ? <p className="observe-address">{observedKinds[item.subject.kind]} · {subjectText(item.subject)}</p> :
-      <SubjectField generation={generation} value={subject} autoFocus onChange={(next, reading) => {
-        if (JSON.stringify(next) !== JSON.stringify(subject)) { setRule(undefined); setPace(undefined); name(undefined) }
+      <SubjectField generation={generation} value={subject} autoFocus readNow onChange={(next, reading) => {
+        if (JSON.stringify(next) !== JSON.stringify(kept.current.subject)) { setRule(undefined); setPace(undefined); name(undefined) }
         choose(next); setFound(reading); setProblem(undefined)
       }} />}
-    {subject && (subject.kind !== 'grafana' || subject.panel) && <div className="observe-fields">
+    {!item && !subject && <p className="observe-note">Запрос или задача в GitHub, GitLab и Jira, график Grafana, любая страница, файл или программа. Когда условие выполнится, карточка придёт во «Входящие».</p>}
+    {ready && subject && <div className="observe-fields">
       <RuleField key={JSON.stringify(subject)} generation={generation} subject={subject} found={found} value={rule} onChange={setRule} />
       <PaceField subject={subject} value={every!} onChange={setPace} />
       <Row label="До какого времени">
@@ -110,12 +112,14 @@ export function ObservationForm({ generation, item, done, cancel }: {
           {version && !processes.some(row => row.id === target) && <Option value={target}>Процесс {target}, не опубликован</Option>}
         </Select>
       </Row>
-      <Switch label="Следить дальше после первого раза" checked={repeat} onChange={again} />
-      <Row label="Название"><Field aria-label="Название" value={offered} maxLength={120} onChange={event => name(event.target.value)} /></Row>
+      <details className="observe-more" open={named.success ? undefined : true}><summary>Название и повтор</summary>
+        <Row label="Название"><Field aria-label="Название" value={offered} maxLength={120} onChange={event => name(event.target.value)} /></Row>
+        <Switch label="Следить дальше после первого раза" checked={repeat} onChange={again} />
+      </details>
     </div>}
     {problem && <Notice kind="error">{problem}</Notice>}
-    {(subject || cancel) && <footer>
-      {subject && <Button type="submit" variant="primary" disabled={saving || !!missing}>{item ? 'Сохранить' : 'Следить'}</Button>}
+    {(ready || cancel) && <footer>
+      {ready && <Button type="submit" variant="primary" disabled={saving || !!missing}>{item ? 'Сохранить' : 'Следить'}</Button>}
       {cancel && <Button variant="text" disabled={saving} onClick={cancel}>Отмена</Button>}
       {missing && <small role="status">{missing}</small>}
     </footer>}

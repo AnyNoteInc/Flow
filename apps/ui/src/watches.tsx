@@ -8,7 +8,7 @@ import { ObservedAddress } from './observation-cards'
 import { hasUnfinished, ObservationForm } from './observation-form'
 import { lastValue, nearTime, outcomeText, paceText, readingLine, refusalText, shortDate, troubleLabels, troubleText } from './observation-text'
 import { OpenAddress } from './open-address'
-import { watchLabels, type WatchData } from './watch-data'
+import { watchLabels, watchSources, type WatchData } from './watch-data'
 import './watches.css'
 
 export function Watches({ data, selected, conversations, live = false }: { live?: boolean; data: WatchData; conversations: CommData; selected: string | null }) {
@@ -24,7 +24,7 @@ export function Watches({ data, selected, conversations, live = false }: { live?
 
   // Observations of the former connections were closed at the start of this version; the training profile still has its events.
   const old = live ? data.items : []
-  const chosen = items.find(item => item.id === selected), former = old.find(item => item.id === selected)
+  const chosen = form === 'new' ? undefined : items.find(item => item.id === selected), former = form === 'new' ? undefined : old.find(item => item.id === selected)
   const active = items.filter(item => item.status === 'waiting'), over = [...items.filter(item => item.status !== 'waiting'), ...old]
   const shown = ended || former || chosen && chosen.status !== 'waiting' ? [...active, ...over] : active
   const current = form === 'new' ? undefined : chosen ?? former ?? shown[0]
@@ -35,7 +35,6 @@ export function Watches({ data, selected, conversations, live = false }: { live?
   const recorded = !live && <EventWatches data={data} conversations={conversations} selected={selected} />
   if (!items.length && !old.length) return <><section className="flow-card watch-first">
     {create}
-    <p className="observe-note">Запрос или задача в GitHub, GitLab и Jira, график Grafana, любая страница, файл или программа. Когда условие выполнится, карточка придёт во «Входящие».</p>
   </section>{recorded}</>
   return <>
     <ListDetail label="Наблюдения" className="watch-pane" items={shown.map(row)} selected={current?.id} onSelect={go}
@@ -46,19 +45,21 @@ export function Watches({ data, selected, conversations, live = false }: { live?
         <Details key={current.id} item={current} generation={generation} result={result} tell={tell} edit={() => { tell(''); open('edit') }} card={data.cards.find(card => card.hit.watchId === current.id && card.status === 'pending')?.id} /> :
         <Former item={current} create={() => open('new')} />}
     </ListDetail>
-    {over.length > 0 && <Button variant="text" className="watch-ended" aria-expanded={shown.length > active.length} disabled={shown.length > active.length && !ended} onClick={() => showEnded(!ended)}>
+    {over.length > 0 && (ended || shown === active) && <Button variant="text" className="watch-ended" aria-expanded={ended} onClick={() => showEnded(!ended)}>
       {ended ? 'Скрыть завершённые' : 'Показать завершённые: ' + over.length}</Button>}
     {recorded}
   </>
 }
 
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+const formerName = ({ source, project, target }: WatchView) => watchSources[source] + ' · ' + (project === 'messages' ? 'переписка' : target)
 function row(item: ObservationView | WatchView): ListItem {
-  if (!('subject' in item)) return { id: item.id, label: item.project + ' · ' + item.target, note: 'Закрыто' }
+  if (!('subject' in item)) return { id: item.id, label: formerName(item), note: 'Закрыто' }
   const value = lastValue(item)
   if (item.status !== 'waiting') return { id: item.id, label: item.title, note: [watchLabels[item.status], value].filter(Boolean).join(' · ') }
   return { id: item.id, label: item.title,
     note: item.error ? <span className="watch-trouble">{troubleLabels[item.error]}{item.nextAt && ' · снова ' + nearTime(item.nextAt)}</span> :
-      [value, item.checkedAt ? 'прочитано ' + nearTime(item.checkedAt) : 'читаем впервые'].filter(Boolean).join(' · ') }
+      item.checkedAt ? sentence([value, nearTime(item.checkedAt)].filter(Boolean).join(' · ')) : 'Читаем впервые' }
 }
 
 /** «5 минут назад» gets older while the person looks. */
@@ -103,7 +104,7 @@ function Details({ item, generation, card, edit, result, tell }: {
     </header>
     {waiting && error && <Notice kind="warning" action={error === 'signin' && link && openAddress && <Button variant="text" onClick={() => openAddress(link)}>Открыть и войти</Button>}>{troubleText(item)}</Notice>}
     <div className="watch-summary">
-      <p>Сообщить, когда {ruleText(rule)}{item.repeat && ', каждый раз'}.</p>
+      <p>Когда сообщить: {ruleText(rule)}{item.repeat && ', каждый раз'}.</p>
       {item.action.kind === 'run' && <p>На карточке предложить процесс <a href={'#/processes?workflow=' + encodeURIComponent(item.action.id)}>{item.action.id}</a>.</p>}
       {waiting ? <p>Читаем {paceText(item.everyMinutes)}, до {shortDate(item.expiresAt)}.{nextAt && ' Следующий раз — ' + nearTime(nextAt) + '.'}</p> : <p>{watchLabels[status]}.</p>}
       {item.creator !== 'user' && <p>{process ? 'Этого ждёт прогон процесса.' : 'Предложил агент в чате, разрешили вы.'} {item.runId && <a href={'#/processes?run=' + item.runId}>Открыть прогон</a>}</p>}
@@ -130,8 +131,8 @@ function Reading({ reading }: { reading: ObservationReading }) {
   </li>
 }
 function Former({ item, create }: { item: WatchView; create: () => void }) {
-  return <article className="watch-details" aria-label={item.target}>
-    <h2>{item.project} · {item.target}</h2>
+  return <article className="watch-details" aria-label={formerName(item)}>
+    <h2>{formerName(item)}</h2>
     <p>Это наблюдение работало через подключение, которого больше нет, и закрыто. Поставьте новое по ссылке: подключать ничего не нужно.</p>
     <div className="watch-actions"><Button variant="tonal" onClick={create}>Новое наблюдение</Button></div>
   </article>
