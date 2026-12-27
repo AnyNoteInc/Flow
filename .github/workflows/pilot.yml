@@ -46,7 +46,10 @@ jobs:
       - name: Собрать DMG
         env:
           FLOW_BUILD_NUMBER: ${{ github.run_number }}
-        run: FLOW_N8N_ARCHIVES="$RUNNER_TEMP/n8n" pnpm --filter @flow/desktop run package --pilot
+        # При подписи electron-builder открывает сразу тысячи файлов n8n, предела раннера по умолчанию не хватает.
+        run: |
+          ulimit -n 65536
+          FLOW_N8N_ARCHIVES="$RUNNER_TEMP/n8n" pnpm --filter @flow/desktop run package --pilot
       - name: Запустить приложение в новом профиле
         run: pnpm --filter @flow/desktop run smoke:release --pilot
       # Токен с правом записи получает только этот шаг. Артефакты Actions не используются: DMG больше их квоты.

@@ -175,7 +175,8 @@ test('chat sessions are listed, searched, continued, renamed, pinned, archived a
     await row('Валюта в отчётах').click();
     await becomes(page, async () => (await window.flow.chat.state('main')).messages.length === 6);
     assert.deepEqual(await chosen(), { model: 'replay-deep', effort: 'xhigh' });
-    assert.match(await context().getAttribute('aria-label'), /из 200 тыс\. токенов$/);
+    // The core knows the session a moment before the screen has drawn it.
+    await page.getByRole('button', { name: /^Контекст сессии: .*из 200 тыс\. токенов$/ }).waitFor();
     await list().getByRole('button', { name: 'Новая сессия' }).click();
     await becomes(page, async () => (await window.flow.chat.state('main')).messages.length === 0);
     assert.equal(await chosen(), undefined);
