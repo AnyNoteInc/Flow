@@ -452,7 +452,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     edit => {
       if (edit.kind !== 'tool') return accessUpdated(edit.kind === 'domain' || edit.kind === 'source');
       // S8-13: every call reads the right anew, so the turns that go on keep their other tools.
-      reviews?.refresh();
+      rightsChanged();
       publish('settings.accessChanged', null);
     });
   const handlers: Handlers = {
