@@ -200,7 +200,7 @@ function start(tools: boolean) {
     redact: text => text, withScreen: createScreenLock(), changed: vi.fn(), log: vi.fn(), decided: (...args) => agent.decided(...args) });
   agent = startAgent({ home, config, redactor: createRedactor(), logs, publish, programs, readMemory: () => ({ memoryEnabled: true }), vault: { put: vi.fn(), resolve: vi.fn(), remove: vi.fn(), drain: vi.fn() },
     ...(tools && { tools: authority, endpoint: gateway.endpoint }),
-    conversations: { history: db.chats, repo: () => false, kinds: ['personal', 'process', 'branch'], facts: () => '{"connections":[{"name":"sentry"}]}',
+    conversations: { history: db.chats, repo: () => false, kinds: ['personal', 'process', 'branch'],
       disconnect: vi.fn(), targets: () => [], dispatch: vi.fn() } });
 }
 afterEach(async () => {
@@ -234,7 +234,6 @@ it('builds a process in a live chat, and takes the links from the core, not from
   expect(thread).toMatchObject({ sandbox: 'read-only', approvalPolicy: 'never', config: { 'features.memories': true, 'features.shell_tool': false, 'features.plugins': false } });
   // Flow's own processes are not somebody else's text: the chat stays remembered.
   expect(chat()).toMatchObject({ memoryEnabled: true, memoryAvailable: true });
-  expect(thread.developerInstructions).toContain('{"connections":[{"name":"sentry"}]}');
   expect(JSON.stringify(server!.sent)).not.toContain(server!.lease!.grantToken);
 });
 
@@ -345,7 +344,8 @@ it('applies a permission changed between turns to the open conversation', async 
   denied.add('workflow_create');
   script = [create('forbidden')];
   expect(await say('Создай процесс')).not.toHaveProperty('links');
-  expect(leased()[0]!.outputs).toEqual(['refused']);
+  // Another list of tools: a new process, whose Codex reads it anew (S8-06).
+  expect(leased().at(-1)!.outputs).toEqual(['refused']);
   expect(audit.at(-1)).toMatchObject({ name: 'workflow_create', status: 'denied' });
 });
 
@@ -446,10 +446,11 @@ it('lists and calls an approved external read through live MCP chat and a separa
   allowed = false;
   authority.refresh();
   await say('Попробуй ещё раз');
-  expect(chatServer.outputs.at(-1)).toBe('refused');
+  expect(leased().at(-1)).toMatchObject({ outputs: ['refused'], tools: expect.not.arrayContaining([name]) });
+  // S8-06: what the person allows again works from the next message, in the same chat.
   allowed = true;
   await say('Повтори поиск');
-  expect(chatServer.outputs.at(-1)).toBe('refused');
+  expect(leased().at(-1)!.outputs.at(-1)).toEqual({ title: 'example', role: 'chat' });
   await agent.handlers['chat.new']!();
   await say('Новый поиск');
   expect(leased().at(-1)!.outputs).toEqual([{ title: 'example', role: 'chat' }]);
@@ -545,6 +546,68 @@ it('stops a turn with the button, keeps the conversation and closes it when the 
   expect(leased()).toHaveLength(1);
   await Promise.resolve(agent.handlers['auth.signOut']!({ pendingOnly: false })).catch(() => {});
   expect(leased()[0]!.closed).toBe(true);
+});
+
+it('has a server that was switched on during the session in the next message, in the same thread (S8-06)', async () => {
+  const name = toolAlias('docs', 'search'), read = vi.fn(() => ({ untrustedText: 'PAY-241' }));
+  await say('Привет');
+  external = () => [{ description: { name, description: 'Поиск', inputSchema: { type: 'object' } }, policy: () => 'allow', parse: args => args, run: read }];
+  script = [{ name, arguments: { query: 'PAY-241' } }];
+  await say('Найди PAY-241');
+  const [first, second] = leased();
+  expect([first!.closed, first!.tools.includes(name), second!.tools.includes(name)]).toEqual([true, false, true]);
+  expect(second!.outputs).toEqual([{ untrustedText: 'PAY-241' }]);
+  expect(second!.sent.some(item => item.method === 'thread/resume')).toBe(true);
+  // Nothing changed: the same process goes on.
+  await say('Найди ещё раз');
+  expect(leased()).toHaveLength(2);
+  external = () => [];
+  await say('А теперь?');
+  expect(leased()[2]!.tools).not.toContain(name);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('waits for a gateway that starts again, and works through its new address (S8-06)', async () => {
+  await say('Привет');
+  const { session } = chat();
+  agent.decided(session!, { text: 'Человек отклонил карточку.', shown: 'Отклонено.' });
+  const worker = fork.mock.results[0]!.value as EventEmitter & { kill: ReturnType<typeof vi.fn> };
+  worker.kill.mockImplementation(() => { queueMicrotask(() => worker.emit('exit')); });
+  await gateway.close();
+  agent.gatewayLost();
+  expect(worker.kill).toHaveBeenCalledOnce();
+  expect(await agent.status()).toMatchObject({ available: false });
+  expect(fork).toHaveBeenCalledTimes(1);
+  gateway = await startGateway(() => authority.denied(), frame => authority.respond(frame));
+  agent.gatewayBack(gateway.endpoint);
+  await vi.waitFor(async () => expect(await agent.status()).toMatchObject({ available: true }));
+  expect(fork).toHaveBeenCalledTimes(2);
+  // The person is still in the same session, and the agent hears what was decided before the break.
+  await vi.waitFor(() => expect(chat()).toMatchObject({ session, messages: [{ text: 'Привет' }, { role: 'assistant' }, { text: 'Отклонено.' }] }));
+  script = [create('night-errors')];
+  expect(await say('Собирай ошибки по ночам')).toMatchObject({ links: [{ kind: 'draft', id: 'night-errors' }] });
+  expect(JSON.stringify(leased().at(-1)!.sent.filter(item => item.method === 'turn/start'))).toContain('Человек отклонил карточку.');
+});
+
+it('goes on without the tools while the gateway stays away, and takes them back when nothing runs', async () => {
+  const workers = () => fork.mock.results.map(item => item.value as EventEmitter & { kill: ReturnType<typeof vi.fn> });
+  const mortal = () => { for (const worker of workers()) worker.kill.mockImplementation(() => { queueMicrotask(() => worker.emit('exit')); }); };
+  mortal();
+  agent.gatewayLost();
+  agent.gatewayBack();
+  await vi.waitFor(async () => expect(await agent.status()).toMatchObject({ available: true }));
+  mortal();
+  hang = true;
+  await agent.handlers['chat.send']!({ threadId: 'main', requestId: randomUUID(), text: 'Долгий вопрос', generation: chat().generation });
+  await vi.waitFor(() => expect(servers.some(server => server.sent.some(item => item.method === 'turn/start'))).toBe(true));
+  agent.gatewayBack(gateway.endpoint);
+  expect(workers()[1]!.kill).not.toHaveBeenCalled();
+  hang = false;
+  await agent.handlers['chat.cancel']!('main');
+  await vi.waitFor(() => expect(fork).toHaveBeenCalledTimes(3));
+  await vi.waitFor(async () => expect(await agent.status()).toMatchObject({ available: true }));
+  await say('Что ты умеешь?');
+  expect(leased().at(-1)!.tools).toContain('workflow_create');
 });
 
 it('answers without tools when the gateway is gone', async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Option, Select } from '@flow/design-system'
+import { Button, Notice, Option, Row, Select } from '@flow/design-system'
 import type { BackupList, FlowApi } from '@flow/shared'
 import { useOwnerGeneration } from './owner'
 
@@ -35,30 +35,21 @@ function Copies({ api, generation, disabled }: { api: FlowApi; generation: numbe
     } catch { fail(true); lock(false) }
   }
   if (!data?.available && !error) return null
-  return <div className="preference-note recovery-settings">
-    <strong>Восстановление при закрытии</strong>
-    {data && <>
-      <p>Храним последние {data.daily} ежедневных копий. Ручные копии и снимки перед изменениями хранятся отдельно.</p>
-      <p>Показываем только проверенные копии профиля. Права, доверие, настройки памяти, подключения, наблюдения, правила и расписания сохранятся. Изменившиеся проекты потребуют проверки.</p>
-      {selected ? <>
-        <label>Копия настроек
-          <Select aria-label="Копия настроек" value={file} disabled={disabled || busy} onChange={next => select(next)}>
-            {data.entries.map(item => <Option key={item.path} value={item.path}>{label(item.path)} · {new Date(item.createdAt).toLocaleString('ru-RU')} · {item.digest.slice(0, 8)}</Option>)}
-          </Select>
-        </label>
-        <small>{selected.path}</small>
-        <Button disabled={busy || disabled} onClick={() => void restore()}>Восстановить из копии</Button>
-      </> : <p>Нет проверенных копий. Создайте первую кнопкой выше.</p>}
-    </>}
-    {error && <p role="alert">Не удалось подтвердить копию. Проверьте целостность файла и профиль.</p>}
-    {message && <p role="status">{message}</p>}
-  </div>
+  return <>
+    {data && selected && <Row label="Вернуть настройки из копии" hint="Права, доступы, подключения и расписания останутся как сейчас. «Поток» закроется.">
+      <div className="recovery-settings">
+        <Select aria-label="Копия настроек" value={file} disabled={disabled || busy} onChange={next => select(next)}>
+          {data.entries.map(item => <Option key={item.path} value={item.path}>{new Date(item.createdAt).toLocaleString('ru-RU')} · {label(item.path)}</Option>)}
+        </Select>
+        <Button variant="tonal" disabled={busy || disabled} onClick={() => void restore()}>Восстановить из копии</Button>
+      </div>
+    </Row>}
+    {error && <Notice kind="error">Копия повреждена или принадлежит другому профилю. Выберите другую.</Notice>}
+    {message && <Notice>{message}</Notice>}
+  </>
 }
 
 export function RecoverySettings({ api, disabled }: { api: FlowApi; disabled: boolean }) {
   const generation = useOwnerGeneration()
-  return <>
-    <p className="preference-caption">Копия flow.db содержит настройки на момент сохранения. Для переноса заметок скопируйте и папку memory/ с файлами Markdown. Секреты нужно указать заново.</p>
-    {generation !== undefined && <Copies key={generation} api={api} disabled={disabled} generation={generation} />}
-  </>
+  return generation === undefined ? null : <Copies key={generation} api={api} disabled={disabled} generation={generation} />
 }

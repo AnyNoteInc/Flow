@@ -31,7 +31,7 @@ export async function nativeFiles(folder) {
 }
 
 /**
- * The pilot has no component server, so n8n ships inside the app, like Codex and TDLib. It lies unpacked:
+ * The pilot has no component server, so n8n ships inside the app, like Codex. It lies unpacked:
  * then the signature of the app covers every file of it, and nothing is unpacked at each start.
  * Binaries of other systems and processors are dropped, they could not run here anyway.
  */

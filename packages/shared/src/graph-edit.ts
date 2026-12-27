@@ -1,5 +1,6 @@
 import { scheduleTrigger } from './schedules.ts';
-import { connectSteps, instructionIssue, unseenTexts, workflowDocument, type GraphNode, type WorkflowDocument } from './workflows.ts';
+import { stepCatalog, triggerCatalog } from './step-catalog.ts';
+import { connectSteps, instructionIssue, mailSource, removedStep, removedTrigger, unseenTexts, workflowDocument, type GraphNode, type WorkflowDocument } from './workflows.ts';
 
 export type StepType = GraphNode['type'];
 /** What the palette offers. The other types stay readable in old processes and are never added again. */
@@ -18,12 +19,13 @@ export function relink(graph: WorkflowDocument, nodes: GraphNode[]): WorkflowDoc
   return { ...graph, nodes, connections: connectSteps(nodes) };
 }
 
+const talking = 'Каналов связи больше нет. Сначала уберите блоки связи.';
 /** Why a process with «Письма» cannot start this way; undefined when the start suits its blocks. */
 export function triggerIssue(nodes: Pick<GraphNode, 'type'>[], trigger: Pick<WorkflowDocument['trigger'], 'kind'>): string | undefined {
   if (nodes.some(node => node.type === 'letters') && !['manual', 'schedule'].includes(trigger.kind))
     return 'Процесс с блоком «Письма» запускается вручную или по расписанию.';
   if (trigger.kind !== 'message' && nodes.some(node => node.type === 'communicate' || node.type === 'awaitReply'))
-    return 'Процесс «Уточнить срок» запускает только новое сообщение.';
+    return talking;
 }
 /** Why this order is refused, in the editor's words. It repeats workflowDocument and adds what the engine requires after a wait. */
 export function orderIssue(graph: Pick<Setting, 'deployment'>, nodes: Pick<GraphNode, 'type'>[]): string | undefined {
@@ -32,7 +34,7 @@ export function orderIssue(graph: Pick<Setting, 'deployment'>, nodes: Pick<Graph
   if (!count('agent')) return 'Нужен хотя бы один агент Codex.';
   if (count('communicate') || count('awaitReply')) {
     return ['agent,communicate', 'agent,communicate,awaitReply,draft'].includes(nodes.map(node => node.type).join())
-      ? undefined : 'Состав процесса «Уточнить срок» не меняется.';
+      ? undefined : talking;
   }
   if (count('letters')) {
     if (count('letters') > 1) return 'В процессе может быть один блок «Письма».';
@@ -149,6 +151,7 @@ const fieldTexts: Record<string, string> = {
   url: 'Нужен адрес целиком, например https://portal.example.ru/.',
   project: 'Строчные латинские буквы, цифры, дефис и подчёркивание.',
   cron: 'Проверьте пять полей cron.', timeZone: 'Выберите часовой пояс.',
+  servers: 'Выберите от одного до восьми серверов.',
   timeoutMinutes: 'Введите срок от 1 до 525 600 минут.',
 };
 function fieldText(field: string, value: unknown) {
@@ -156,8 +159,8 @@ function fieldText(field: string, value: unknown) {
     instructionIssue(value, field === 'name' ? 100 : 2000, field !== 'name');
   return free || fieldTexts[field] || 'Проверьте это поле.';
 }
-/** Every reason the graph cannot be saved, tied to a block and a field, for the marks on the canvas and in the panel. */
-export function graphIssues(draft: WorkflowDocument): GraphIssue[] {
+/** Every reason the graph cannot be saved, tied to a block and a field, for the marks on the canvas and in the panel. `live`: the released app. */
+export function graphIssues(draft: WorkflowDocument, live: boolean): GraphIssue[] {
   const graph = cleanGraph(draft);
   const issues: GraphIssue[] = [];
   const add = (issue: GraphIssue) => {
@@ -166,6 +169,13 @@ export function graphIssues(draft: WorkflowDocument): GraphIssue[] {
   const order = orderIssue(graph, graph.nodes), start = triggerIssue(graph.nodes, graph.trigger);
   if (order) add({ field: 'order', text: order });
   if (start) add({ field: 'trigger', text: start });
+  // What «Поток» no longer has opens and explains itself, and nothing saves it (S8-03, S8-04).
+  if (removedTrigger(graph.trigger, live)) add({ field: 'trigger', text: triggerCatalog[graph.trigger.kind].retired! });
+  for (const node of graph.nodes) {
+    if (removedStep(node, live)) add({ node: node.id, field: 'type', text: stepCatalog[node.type].retired! });
+    if (node.type === 'agent' && node.parameters.servers && mailSource(graph))
+      add({ node: node.id, field: 'servers', text: 'В процессе с «Письмами» агент работает без серверов MCP.' });
+  }
   for (const node of graph.nodes) if (graph.nodes.some(other => other !== node && other.name === node.name))
     add({ node: node.id, field: 'name', text: 'Такое название уже есть.' });
   if (graph.trigger.kind === 'schedule' && !scheduleTrigger.safeParse(graph.trigger).success) add({ field: 'cron', text: fieldTexts.cron! });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, type KeyboardEvent } from 'react'
 import { Background, BaseEdge, Controls, EdgeLabelRenderer, getSmoothStepPath, Handle, MarkerType, Position, ReactFlow, ReactFlowProvider,
   useNodesState, useReactFlow, type Edge, type EdgeProps, type Node, type NodeProps } from '@xyflow/react'
-import { moveStep, offeredSteps, orderIssue, places, stepCatalog, type GraphNode, type OfferedStep, type StepType, type TemplateTopology,
+import { moveStep, offeredSteps, orderIssue, places, removedStep, stepCatalog, type GraphNode, type OfferedStep, type StepType, type TemplateTopology,
   type WorkflowDocument, type WorkflowTrigger } from '@flow/shared'
 import { Add, Bot, CheckCircle2, CircleAlert, Clock, Compass, Flag, Inbox, Mail, MessageSquare, Play, ShieldCheck, Spline, type MaterialIcon } from './icons'
 import { blockStates, type BlockState } from './run-labels'
@@ -20,8 +20,8 @@ const stepIcons: Record<StepType, MaterialIcon> = { letters: Mail, agent: Bot, b
 export const triggerIcons: Record<WorkflowTrigger['kind'], MaterialIcon> = { manual: Play, schedule: Clock, chat: MessageSquare, event: Inbox, message: Inbox }
 export const stepIcon = (type: StepType) => stepIcons[type]
 /** The setting a person knows the block by, on its tile. */
-function stepNote(step: GraphNode) {
-  if (stepCatalog[step.type].retired) return 'Больше не работает'
+function stepNote(step: GraphNode, live: boolean) {
+  if (removedStep(step, live)) return 'Больше не работает'
   switch (step.type) {
     case 'agent': return roleNames[step.parameters.role]
     case 'letters': return step.parameters.source === 'apple' ? 'Apple Mail' : 'Exchange через okno'
@@ -52,6 +52,7 @@ export interface CanvasEdit {
 interface CanvasProps { selected: string; pick: (id: string) => void; states?: ReadonlyMap<string, BlockState> }
 interface GraphProps extends CanvasProps {
   graph: WorkflowDocument
+  live: boolean
   /** What is wrong with a block, by its id. */
   problems?: ReadonlyMap<string, string>
   /** Absent while the process may not change: the canvas is then for reading only. Keep the object stable. */
@@ -189,13 +190,13 @@ export function focusTile(id?: string, frames = 20) {
 }
 
 /** The process as a chain of tiles, with its start as the first one. */
-export function WorkflowCanvas({ graph, selected, pick, problems, states, edit }: GraphProps) {
+export function WorkflowCanvas({ graph, live, selected, pick, problems, states, edit }: GraphProps) {
   const layout = useMemo(() => {
     const [x, y] = graph.nodes[0]!.position
     const tile = (id: string, position: { x: number; y: number }, data: Omit<TileData, 'editable' | 'pick' | 'problem' | 'state'>): Tile => ({ id, type: 'tile', position,
       draggable: !!edit && id !== startTile, selected: selected === id, data: { ...data, problem: problems?.get(id), state: states?.get(id), editable: !!edit, pick: () => pick(id) } })
     const nodes = [tile(startTile, { x: x - gap, y }, { label: 'Запуск', note: triggerNote(graph.trigger), icon: triggerIcons[graph.trigger.kind], start: true }),
-      ...graph.nodes.map(step => tile(step.id, { x: step.position[0], y: step.position[1] }, { label: step.name, note: stepNote(step), icon: stepIcons[step.type] }))]
+      ...graph.nodes.map(step => tile(step.id, { x: step.position[0], y: step.position[1] }, { label: step.name, note: stepNote(step, live), icon: stepIcons[step.type] }))]
     const open = new Set(edit ? offeredSteps.flatMap(type => places(graph, type)) : [])
     const add = (id: string) => edit && open.has(place(id)) ? () => edit.add(place(id)) : undefined
     const edges = nodes.slice(1).map((next, i): Link => ({ id: nodes[i]!.id + ':' + next.id, source: nodes[i]!.id, target: next.id, type: 'link',
@@ -204,7 +205,7 @@ export function WorkflowCanvas({ graph, selected, pick, problems, states, edit }
     if (!more) return { nodes, edges }
     const end: End = { id: endTile, type: 'end', position: { x: last.position.x + width + 40, y: last.position.y + height / 2 - 16 }, draggable: false, data: { add: more, after: last.data.label } }
     return { nodes: [...nodes, end], edges: [...edges, { id: last.id + ':' + endTile, source: last.id, target: endTile, type: 'link', data: { after: '' } } satisfies Link] }
-  }, [graph, selected, pick, problems, states, edit])
+  }, [graph, live, selected, pick, problems, states, edit])
   return <ReactFlowProvider><Canvas {...layout} {...{ graph, edit, selected }} label="Граф процесса" /></ReactFlowProvider>
 }
 

@@ -1,206 +1,188 @@
-import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
-import { correctRecipient, trainingRecord, manifests, parseOperation, ToolRefusal, type ExternalOperation, type ToolContext } from '@flow/mcp';
+import { ToolRefusal, type ExternalOperation, type ToolContext } from '@flow/mcp';
 import {
-  toolAlias, toolMatrix, toolReview, type EditExternalPermission, type ExternalPermission,
-  type ServerCard, type ToolCard, type ToolChoice, type ToolRole, type ToolSubject,
+  externalLimit, mailSource, maxToolRights, toolAlias, toolMatrix, type EditServerRights, type ExternalPermission, type ServerCard,
+  type ToolPolicy, type ToolRole, type ToolSubject,
 } from '@flow/shared';
 import type { Handlers } from './gateway';
-import type { ServerTrust } from './server-trust';
+import type { McpServers } from './mcp-servers';
+import { readArguments } from './mcp-reads';
+import { toolSchema, type StoredTool } from './server-tools';
 import { authorizedStep } from './agent-scope';
+import { storedCalls, type Decided } from './stored-calls';
 
-type Waiting = { user: string; card: ToolCard; check(): void; finish(decision: 'approve' | 'reject' | 'expire'): boolean };
 interface Options {
-  home: string; db: Storage; servers: ServerTrust; redactor: Redactor;
+  home: string; db: Storage; servers: Pick<McpServers, 'known' | 'active' | 'offered' | 'call'>; redactor: Redactor;
   owner: (generation?: number) => string | undefined;
   current: (subject: ToolSubject) => boolean;
+  /** Servers can be reached at all: for a reading without a turn. */
+  ready: () => boolean;
+  /** The training build: the approved profile of a role may bring servers of its own. */
   permits?: (subject: ToolSubject, card: ServerCard) => boolean;
-  reviewed: (entry: { id: string; threadId: string; runId?: string; role: ToolRole },
-    status: 'approved' | 'rejected' | 'expired') => void;
+  reviewed: Parameters<typeof storedCalls>[0]['log'];
+  /** What became of a call that waited for the person (S8-06). */
+  decided: (result: Decided) => void;
   changed: () => void;
   permissionsChanged: () => void;
   now?: () => number;
 }
 
+/** What the servers of one turn may add to the context of the model before their texts are shortened. */
+const maxCatalog = 200 * 1024;
+
 export function externalTools(options: Options) {
   const { home, db, servers, owner, redactor, current, changed, permissionsChanged } = options;
   const now = options.now ?? Date.now;
-  const reviews = new Map<string, Waiting>();
-  for (const item of db.toolActions.recover()) options.reviewed(item, 'expired');
+  // The decision is about this call, not about the turn that asked for it: that one has ended.
+  const calls = storedCalls({ store: db.toolActions, servers, owner, now, changed, decided: options.decided, log: options.reviewed, sensitive: redactor.containsSecret,
+    allowed(subject, card, tool) {
+      const offer = subject.account && servers.offered(subject.account, card, tool.wire);
+      try { return !!offer && isDeepStrictEqual(offer.tool.schema, tool.schema) && access(subject, card, tool) !== 'deny'; } catch { return false; }
+    } });
 
   function user(generation: number) {
     const value = owner(generation);
-    if (!value || db.runs.mode !== 'replay') throw new ToolRefusal('denied');
+    if (!value) throw new ToolRefusal('denied');
     return value;
   }
-  function entry(actor: string, card: ServerCard, role: ToolRole, tool: string): ExternalPermission {
-    const { server, revision, path, digest } = card;
-    const name = toolAlias(server.name, tool);
-    const domain = server.transport === 'https' ? new URL(server.target).origin : 'stdio/' + server.target;
+  /** A right belongs to the server's own tool in its own file, whatever short names the model sees now. */
+  const rightOf = (card: ServerCard, role: ToolRole, { name, wire }: Pick<StoredTool, 'name' | 'wire'>) => ({ role, path: card.path, wire, name: toolAlias(card.name, name) });
+  function entry(actor: string, card: ServerCard, role: ToolRole, tool: Pick<StoredTool, 'name' | 'wire' | 'access' | 'unusable'>): ExternalPermission {
+    const { revision, path, digest } = card;
+    const name = toolAlias(card.name, tool.name);
+    const domain = card.transport === 'http' ? new URL(card.target).origin : 'stdio/' + card.name;
     const domainPolicy = db.toolActions.policy(actor, domain) ?? 'allow';
-    const requiresReview = server.ask.includes(tool) || tool !== 'search';
-    const policy = db.toolActions.policy(actor, name, role, path);
-    const selected = requiresReview && policy !== 'deny' ? 'ask' : policy ?? 'allow';
-    const denied = role === 'assistant' || (role === 'chat' && !!(server.projects.length || server.workflows.length)) ||
-      domainPolicy === 'deny' || !server.roles.includes(role) || !card.tools.includes(tool) || selected === 'deny';
-    return { path, revision, digest, role, tool, name, domain, selected, domainPolicy, requiresReview,
-      exampleTarget: trainingRecord(server).id,
-      effective: denied ? 'deny' : requiresReview || domainPolicy === 'ask' || selected === 'ask' ? 'ask' : 'allow' };
+    // A tool that says it changes something always waits for the person. One that says nothing waits until they decide otherwise.
+    const requiresReview = tool.access === 'write';
+    const chosen = db.toolActions.policy(actor, rightOf(card, role, tool)) ?? (tool.access === 'read' ? 'allow' : 'ask');
+    const selected = requiresReview && chosen === 'allow' ? 'ask' : chosen;
+    const denied = role === 'assistant' || (role === 'chat' && !!(card.projects.length || card.workflows.length)) ||
+      domainPolicy === 'deny' || !card.roles.includes(role) || tool.unusable || selected === 'deny';
+    return { path, revision, digest, role, tool: tool.name, name, domain, selected, domainPolicy, requiresReview,
+      effective: denied ? 'deny' : domainPolicy === 'ask' || selected === 'ask' ? 'ask' : 'allow' };
   }
   function matrix(actor: string) {
-    const entries = servers.scan(actor).items.filter(card => card.status === 'approved').flatMap(card =>
-      [...new Set(card.server.roles)].flatMap(role => card.tools.map(tool => entry(actor, card, role, tool))));
-    return toolMatrix.parse({ epoch: db.access.epoch(), entries });
+    const entries = servers.active(actor).flatMap(({ card, tools }) => card.roles.flatMap(role => tools.map(tool => entry(actor, card, role, tool))));
+    return toolMatrix.parse({ epoch: db.access.epoch(), entries: entries.slice(0, maxToolRights) });
   }
-  function change(input: EditExternalPermission) {
-    const actor = user(input.generation);
-    const item = matrix(actor).entries.find(row => row.role === input.role && row.digest === input.digest &&
-      row.path === input.path && row.revision === input.revision && row.tool === input.tool && row.name === input.name);
-    if (!item) throw new ToolRefusal('denied');
-    if (input.change.kind === 'domain') db.toolActions.set(actor, input.epoch, item.domain, input.change.policy);
+  function change({ generation, epoch, path, revision, digest, change }: EditServerRights) {
+    const actor = user(generation);
+    const rows = matrix(actor).entries.filter(row => row.path === path && row.revision === revision && row.digest === digest);
+    if (!rows.length) throw new ToolRefusal('denied');
+    if (change.kind === 'domain') db.toolActions.set(actor, epoch, rows[0]!.domain, change.policy);
     else {
-      if (input.change.policy === 'allow' && item.requiresReview) throw new ToolRefusal('denied');
-      db.toolActions.set(actor, input.epoch, item.name, input.change.policy, item.role, item.path);
+      const named = new Set(change.tools), chosen = rows.filter(row => named.has(row.tool));
+      if (new Set(chosen.map(row => row.tool)).size !== named.size || change.policy === 'allow' && chosen.some(row => row.requiresReview)) throw new ToolRefusal('denied');
+      const { card, tools } = servers.active(actor).find(item => item.card.path === path)!;
+      db.toolActions.setAll(actor, epoch, change.policy, chosen.map(row => rightOf(card, row.role, tools.find(tool => tool.name === row.tool)!)));
     }
     permissionsChanged();
-    refresh();
+    calls.refresh();
     return matrix(actor);
   }
 
   // Role, project, workflow and origin come only from the bound session and
   // the actual running revision. A model may supply operation arguments only.
-  function project(subject: ToolSubject) {
-    if (subject.role === 'chat' && !subject.area && !subject.runId && !subject.workflowId) return;
-    return authorizedStep(home, db, subject).graph.project;
+  function step(subject: ToolSubject) {
+    if (subject.role === 'chat' && !subject.runId && !subject.workflowId) return;
+    const { graph, node } = authorizedStep(home, db, subject);
+    // A process that reads letters has no servers (S8-11).
+    return { project: graph.project, servers: node.parameters.servers ?? [], closed: !!mailSource(graph) };
   }
 
-  function selected(cards: ServerCard[], project?: string) {
-    const overrides = new Set(cards.filter(card => card.server.origin.kind === 'repo' &&
-      card.server.origin.key === project).map(card => card.server.name));
-    return cards.filter(card => card.server.origin.kind === 'repo' ?
-      card.server.origin.key === project : !overrides.has(card.server.name));
+  type Active = ReturnType<McpServers['active']>[number];
+  function selected(items: Active[], project?: string) {
+    const overrides = new Set(items.flatMap(({ card }) => card.origin.kind === 'repo' && card.origin.key === project ? [card.name] : []));
+    return items.filter(({ card }) => card.origin.kind === 'repo' ? card.origin.key === project : !overrides.has(card.name));
   }
-  function policy(subject: ToolSubject, card: ServerCard, name: string) {
+  const policy = (subject: ToolSubject, card: ServerCard, tool: StoredTool) => current(subject) ? access(subject, card, tool) : 'deny';
+  function access(subject: ToolSubject, card: ServerCard, tool: StoredTool) {
     const actor = subject.account;
-    if (!actor || db.runs.mode !== 'replay' || actor !== owner() || !current(subject)) return 'deny';
-    const id = project(subject);
-    if (options.permits && !options.permits(subject, card)) return 'deny';
-    const currentCard = selected(servers.scan(actor).items, id).find(row => row.path === card.path);
-    if (!currentCard || currentCard.status !== 'approved' || !isDeepStrictEqual(currentCard, card)) return 'deny';
-    if ((card.server.projects.length && (!id || !card.server.projects.includes(id))) ||
-      (card.server.workflows.length && (!subject.workflowId || !card.server.workflows.includes(subject.workflowId)))) return 'deny';
-    return entry(actor, card, subject.role, name).effective;
+    if (!actor || actor !== owner()) return 'deny';
+    const active = step(subject), id = active?.project;
+    // S8-06: a process has no server by itself. Its step names the ones it works with; in the training build a profile may as well.
+    if (active ? active.closed || !active.servers.includes(card.name) && !options.permits?.(subject, card) : subject.profileSlot) return 'deny';
+    const offer = servers.offered(actor, card, tool.wire);
+    if (offer?.tool.name !== tool.name || offer.tool.access !== tool.access || !selected(servers.active(actor), id).some(item => item.card.path === card.path)) return 'deny';
+    if ((card.projects.length && (!id || !card.projects.includes(id))) ||
+      (card.workflows.length && (!subject.workflowId || !card.workflows.includes(subject.workflowId)))) return 'deny';
+    return entry(actor, card, subject.role, tool).effective;
   }
 
-  function consent(subject: ToolSubject, card: ServerCard, tool: string, args: Record<string, unknown>, context: ToolContext) {
-    const actor = subject.account!;
-    const { threadId, role, runId, workflowId } = subject;
-    const created = now();
-    const expiration = created + 60_000;
-    const review = toolReview.parse({
-      id: randomUUID(), version: 1, createdAt: new Date(created).toISOString(), expiresAt: new Date(expiration).toISOString(),
-      target: { path: card.path, revision: card.revision, digest: card.digest, tool, name: toolAlias(card.server.name, tool), role },
-      endpoint: card.server.target, args: card.server.args, threadId, runId, workflow: workflowId, project: project(subject),
-      input: args, epoch: db.access.epoch(),
-    });
-    const check = () => {
-      context.check();
-      if (now() >= expiration || now() < created || db.access.epoch() !== review.epoch || context.signal.aborted ||
-          redactor.containsSecret(JSON.stringify(review)) || !isDeepStrictEqual(args, review.input) ||
-          policy(subject, card, tool) !== 'ask') throw new ToolRefusal('cancelled');
+  /** The tool as an operation of this caller. Its right is `allowed`, asked again right before the call leaves. */
+  function operation(subject: ToolSubject, card: ServerCard, tool: StoredTool, allowed: () => ToolPolicy, short = false) {
+    const verify = (context: ToolContext) => { if (!isDeepStrictEqual(context.subject, subject) || allowed() !== context.decision) throw new ToolRefusal('denied'); };
+    const run = async (args: Record<string, unknown>, context: ToolContext) => {
+      verify(context);
+      const sent = structuredClone(args);
+      const check = () => {
+        context.check();
+        if (allowed() !== context.decision || !isDeepStrictEqual(sent, args) || redactor.containsSecret(JSON.stringify(sent))) throw new ToolRefusal('cancelled');
+      };
+      check();
+      return servers.call(subject.account!, card, tool, sent, { signal: context.signal, check });
     };
-    check();
-    if (reviews.size >= 80) throw new ToolRefusal('denied');
-    const visible = db.toolActions.create(actor, review);
-    return new Promise<() => void>((resolve, reject) => {
-      const expire = () => finish('expire');
-      const timer = setTimeout(expire, expiration - created);
-      function finish(choice: 'approve' | 'reject' | 'expire') {
-        if (!reviews.delete(review.id)) return false;
-        clearTimeout(timer);
-        context.signal.removeEventListener('abort', expire);
-        try {
-          db.toolActions.decide(actor, visible, choice);
-          options.reviewed({ id: review.id, threadId, runId, role },
-            choice === 'approve' ? 'approved' : choice === 'reject' ? 'rejected' : 'expired');
-          if (choice === 'approve') resolve(check);
-          else reject(new ToolRefusal(choice === 'reject' ? 'denied' : 'cancelled'));
-        } catch {
-          reject(new ToolRefusal('cancelled'));
-          changed();
-          return false;
-        }
-        changed();
-        return true;
-      }
-      reviews.set(review.id, { user: actor, card: visible, finish, check });
-      context.signal.addEventListener('abort', expire, { once: true });
-      if (context.signal.aborted) expire();
-      else changed();
+    const about = 'Сервер «' + card.title + '». ' + (tool.about || tool.title || tool.wire);
+    return { verify, bound: {
+      description: { name: toolAlias(card.name, tool.name), description: about.slice(0, short ? 200 : 1024),
+        inputSchema: (short ? toolSchema(tool.schema, redactor.containsSecret, [0]) : tool.schema) ?? { type: 'object' } },
+      policy: allowed, parse: readArguments, run,
+    } satisfies ExternalOperation };
+  }
+
+  function operations(subject: ToolSubject): ExternalOperation[] {
+    const actor = subject.account;
+    const live = db.runs.mode !== 'replay';
+    // A chat about processes has tools of its own.
+    if (!actor || !current(subject) || actor !== owner() || subject.role === 'assistant' ||
+        (live && subject.role === 'chat' && !subject.area)) return [];
+    const found = selected(servers.active(actor), step(subject)?.project).flatMap(({ card, tools }) =>
+      tools.filter(tool => !tool.unusable).map((tool, rank) => ({ card, tool, rank })))
+      .filter(({ card, tool }) => policy(subject, card, tool) !== 'deny');
+    // A server with hundreds of tools leaves room for the others.
+    if (found.length > externalLimit) found.sort((a, b) => a.rank - b.rank).splice(externalLimit);
+    const short = found.reduce((size, { tool }) => size + tool.about.length + JSON.stringify(tool.schema).length, 0) > maxCatalog;
+    return found.map(({ card, tool }) => {
+      const { verify, bound } = operation(subject, card, tool, () => policy(subject, card, tool), short);
+      return { ...bound, ask(args: Record<string, unknown>, context: ToolContext) { verify(context); context.check(); return calls.ask(subject, card, tool, args, step(subject)?.project); } };
     });
   }
-  function operations(subject: ToolSubject): ExternalOperation[] {
-    if (!subject.account || subject.area || !current(subject) || subject.account !== owner()) return [];
+  /**
+   * What an observation may call by the clock (S8-10), while no turn runs: only a tool whose server says that it reads, and only
+   * with the right «Разрешить». A tool that says nothing may change something every time it is called, even when the person allowed it.
+   */
+  function scheduled(subject: ToolSubject): ExternalOperation[] {
     const actor = subject.account;
-    return selected(servers.scan(actor).items, project(subject)).filter(item => item.status === 'approved').flatMap(card =>
-      card.tools.map(tool => {
-        const info = manifests.find(item => item.name === tool)!;
-        const allowed = () => policy(subject, card, tool);
-        const invoke = async (args: Record<string, unknown>, context: ToolContext) => {
-          const action = parseOperation(tool, args);
-          if (!correctRecipient(card.server, action) || !isDeepStrictEqual(context.subject, subject) ||
-              allowed() !== context.decision) throw new ToolRefusal('denied');
-          const permitted = context.decision === 'ask' ? await consent(subject, card, tool, action.arguments, context) : context.check;
-          permitted();
-          return servers.invoke(actor, card, action, context.signal, () => {
-            permitted();
-            if (allowed() !== context.decision || !isDeepStrictEqual(action.arguments, args) ||
-                redactor.containsSecret(JSON.stringify(action))) throw new ToolRefusal('cancelled');
-          });
-        };
-        return { description: { ...info, name: toolAlias(card.server.name, tool) },
-          policy: allowed, parse: args => parseOperation(tool, args).arguments, run: invoke, ask: invoke };
-      }));
-  }
-  function refresh() {
-    for (const item of reviews.values()) {
-      try { item.check(); } catch { item.finish('expire'); }
-    }
-  }
-  function decide(input: ToolChoice) {
-    const waiting = reviews.get(input.id);
-    if (!waiting || waiting.user !== user(input.generation) || waiting.card.digest !== input.digest ||
-        waiting.card.version !== input.version) throw new Error('Stale tool decision');
-    try { waiting.check(); }
-    catch (error) { waiting.finish('expire'); throw error; }
-    if (!waiting.finish(input.decision)) throw new Error('Decision not saved');
-    return null;
+    if (!actor || actor !== owner() || subject.role !== 'chat' || subject.runId || subject.workflowId || subject.profileSlot || !options.ready()) return [];
+    return selected(servers.active(actor)).flatMap(({ card, tools }) => tools.flatMap(tool => {
+      const allowed = () => options.ready() && tool.access === 'read' && access(subject, card, tool) === 'allow' ? 'allow' : 'deny';
+      return tool.unusable || allowed() === 'deny' ? [] : [operation(subject, card, tool, allowed).bound];
+    }));
   }
   const handlers: Handlers = {
     'mcp.permissions': ({ generation }) => matrix(user(generation)),
     'mcp.setPermission': change,
     'inbox.tools': ({ generation }) => {
       const actor = user(generation);
-      refresh();
-      return [...reviews.values()].filter(item => item.user === actor).map(item => structuredClone(item.card));
+      calls.refresh();
+      return calls.list(actor);
     },
-    'inbox.decideTool': decide,
+    'inbox.decideTool': calls.decide,
   };
   function declarations(actor: string) {
     if (actor !== owner()) throw new ToolRefusal('denied');
-    return servers.scan(actor).items.filter(card => card.status !== 'unsupported').flatMap(card =>
-      [...new Set(card.server.roles)].flatMap(role => card.tools.map(tool => {
-        const { name, domain: endpoint } = entry(actor, card, role, tool);
-        return { origin: card.server.origin, endpoint, name, role, path: card.path, digest: card.digest, revision: card.revision };
-      })));
+    return servers.known(actor).flatMap(({ card, tools }) => card.roles.flatMap(role => tools.map(tool => {
+      const { name, domain: endpoint } = entry(actor, card, role, tool);
+      return { origin: card.origin, endpoint, name, role, wire: tool.wire, path: card.path, digest: card.digest, revision: card.revision };
+    })));
   }
   function policies(actor: string) {
-    // Restrictions survive revocation. Never infer a grant or transfer a
+    // Restrictions survive switching a server off. Never infer a grant or transfer a
     // trust decision. Only account-bound, declared operations are projected.
-    return declarations(actor).flatMap(({ origin, endpoint, name, role, path }) => {
-      const policy = db.toolActions.policy(actor, name, role, path);
+    return declarations(actor).flatMap(({ origin, endpoint, name, role, path, wire }) => {
+      const policy = db.toolActions.policy(actor, { name, role, path, wire });
       const domain = db.toolActions.policy(actor, endpoint);
       const restrictive = policy && policy !== 'allow' ? { policy } : {};
       const limit = domain && domain !== 'allow' ? { domain } : {};
@@ -209,6 +191,13 @@ export function externalTools(options: Options) {
     });
   }
 
-  return { handlers, operations, policies, declarations, refresh, close() { for (const item of reviews.values()) item.finish('expire'); } };
+  return { handlers, operations, scheduled, policies, declarations, refresh: calls.refresh,
+    /** The person removed the session: nobody is left to hear about its cards. */
+    forget: (conversation: string) => calls.drop(subject => subject.conversation === conversation),
+    /** The calls of a run that wait for the person or the server, and the end of that run. */
+    waiting: (runId: string) => calls.waiting(subject => subject.runId === runId),
+    endRun: (runId: string) => calls.drop(subject => subject.runId === runId),
+    /** Another person signed in, or the application closes. */
+    reset: () => calls.drop() };
 }
 export type ExternalTools = ReturnType<typeof externalTools>;

@@ -127,3 +127,13 @@ it('starts and carries over the rest when one card cannot be read', async () => 
   expect(holds('second')).toBe(true);
   expect(carried()).toHaveLength(1);
 });
+
+it('ties an approval to the rights on servers only when a step names some', async () => {
+  const nodes = graph.nodes.map(node => node.type === 'agent' ? { ...node, parameters: { ...node.parameters, servers: ['docs'] } } : node);
+  approve(graph);
+  approve({ ...graph, id: 'served', nodes });
+  (await open()).close();
+  const after = async (sql: string) => { flow(sql); db = await open(); const result = [holds('sample'), holds('served')]; db.close(); return result; };
+  expect(await after("INSERT INTO permissions VALUES('peer:docs:developer','search','ask')")).toEqual([true, true]);
+  expect(await after("INSERT INTO permissions VALUES('peer:docs:analyst','search','ask')")).toEqual([true, false]);
+});

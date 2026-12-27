@@ -19,8 +19,6 @@ export interface ChatServices {
   repo: () => boolean;
   /** Without this only the training routes are available. */
   kinds?: readonly ChatRoute['kind'][];
-  /** Names a live chat with tools may use: connections, their projects and repositories, as JSON. */
-  facts?: () => string | undefined;
   disconnect: () => void;
   /** Where runs keep their working copies, and what a run is called; a run Flow does not know has no changes to show. */
   workspace?: () => WorkspaceLocation;

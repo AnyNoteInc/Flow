@@ -14,7 +14,7 @@ export const inbox: Route = { id: 'inbox', label: 'Входящие', icon: Inbo
 // S8-05: the section was called «Обзор»; its address stays, saved links use it.
 const chat: Route = { id: 'overview', label: 'Чат', icon: MessageSquare, terms: 'обзор сессии codex' }
 export const inboxHistory: Route = { id: 'inbox/history', label: 'История решений', icon: Logs, parent: inbox }
-export const messages: Route = { id: 'inbox/messages', label: 'Сообщения', icon: MessagesSquare, parent: inbox }
+export const drafts: Route = { id: 'inbox/drafts', label: 'Черновики', icon: MessagesSquare, parent: inbox }
 const processes: Route = { id: 'processes', label: 'Процессы', icon: Spline }
 const runs: Route = { id: 'processes/runs', label: 'Прогоны', icon: Activity, parent: processes, terms: 'очередь' }
 const schedule: Route = { id: 'processes/schedule', label: 'Расписание', icon: CalendarDays, parent: processes }
@@ -40,12 +40,13 @@ export const sectionTabs = new Map<Route, { route: Route; label: string }[]>([
   [extensions, [{ route: extensions, label: 'Агенты' }, ...[connections, servers, skills].map(route => ({ route, label: route.label }))]],
 ])
 
-export const routes = [...groups.flat(), settings, runs, schedule, connections, servers, skills, messages, inboxHistory]
+export const routes = [...groups.flat(), settings, runs, schedule, connections, servers, skills, drafts, inboxHistory]
 
 // Sections of the earlier menu: links to them live in saved notes and in people's memory.
-const moved: Record<string, Route> = { chat, browser: chat, schedule, agents: extensions, connections }
+const moved: Record<string, Route> = { chat, browser: chat, schedule, agents: extensions, connections, 'inbox/messages': drafts }
 // S8-05: settings sections that left the settings, and the routes their links lead to now.
-const movedSections: Record<string, string> = { connectors: connections.id, connections: connections.id, repos: 'repos' }
+const movedSections: Record<string, string> = { connectors: connections.id, connections: connections.id, repos: 'repos',
+  agents: extensions.id, mcp: servers.id, workflows: processes.id }
 
 export function resolveRoute(hash: string): Route {
   const [path = '', query] = hash.split('?')

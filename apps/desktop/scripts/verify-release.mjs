@@ -43,7 +43,7 @@ export async function verifyBundle(path, arch, qa, bundledN8n = false, pilot = f
     join(path, process.platform === 'win32' ? 'flow.exe' : 'flow');
   const resources = join(bundle, mac ? 'Contents/Resources' : 'resources');
   const files = listPackage(join(resources, 'app.asar'), {}).map(file => file.replaceAll('\\', '/').replace(/^\//, ''));
-  for (const file of ['index.cjs', 'preload.cjs', 'codex-host.cjs', 'mcp-gateway.cjs', 'company-connectors.cjs', 'company-channel.cjs', 'ui/index.html',
+  for (const file of ['index.cjs', 'preload.cjs', 'codex-host.cjs', 'mcp-gateway.cjs', 'ui/index.html',
     'migrations/flow/meta/_journal.json', 'migrations/runtime/meta/_journal.json']) {
     assert.ok(files.includes('dist/' + file), 'Missing bundled file ' + file);
   }
@@ -55,7 +55,7 @@ export async function verifyBundle(path, arch, qa, bundledN8n = false, pilot = f
   // The company rehearsal of the tests answers in place of Codex. It is never part of a package.
   assert.ok(!extractFile(join(resources, 'app.asar'), 'dist/index.cjs').includes('company-codex'), 'Test Codex in a package');
   assert.ok(!files.some(file => /(^|\/)(node_modules|\.env|auth\.json|\.flow-dev|\.git)(\/|$)|\.(db|log|jsonl)$/.test(file)));
-  const native = ['keyring.node', 'better_sqlite3.node', ...(mac ? ['tdl.node', 'libtdjson.dylib'] : [])].map(name => join(resources, 'native', name));
+  const native = ['keyring.node', 'better_sqlite3.node'].map(name => join(resources, 'native', name));
   if (!qa) native.push(join(resources, 'codex/bin', process.platform === 'win32' ? 'codex.exe' : 'codex'));
   if (bundledN8n) {
     const tree = join(resources, 'n8n'), component = JSON.parse(await readFile(join(tree, 'component.json'), 'utf8'));

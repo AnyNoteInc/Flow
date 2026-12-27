@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Chip, ListDetail } from '@flow/design-system'
-import type { AccessSettings, CommChannel, ExtensionUsage, FlowApi, UsageRef } from '@flow/shared'
+import type { AccessSettings, ExtensionUsage, FlowApi, UsageRef } from '@flow/shared'
 import { workflowLink } from './routes'
 import './extensions.css'
 
@@ -78,7 +78,6 @@ export function DetailBlock({ title, children }: { title: 'Состояние' |
 
 /** Who uses it: `undefined` while the core answers, `'error'` when it could not. */
 export type Users = UsageRef[] | 'loading' | 'error' | 'signedOut'
-const channelNames: Record<CommChannel, string> = { mattermost: 'Mattermost', mail: 'Почта', telegram: 'Telegram' }
 
 function UsageLink({ user }: { user: UsageRef }) {
   switch (user.kind) {
@@ -87,10 +86,9 @@ function UsageLink({ user }: { user: UsageRef }) {
     case 'repository': return <><span>Репозиторий</span><span>{user.id}</span></>
     case 'profile': return <><span>Профиль</span><a href={'#/extensions?id=' + encodeURIComponent('profile/' + user.name)}>{user.name}</a></>
     case 'chat': return <><span>Чат</span><a href="#/overview">{user.route === 'mcp' ? 'Чат с MCP' : 'Личные чаты'}</a></>
-    case 'comms': return <><span>Связь</span><a href="#/inbox/messages">{channelNames[user.channel]}</a></>
   }
 }
-const userKey = (user: UsageRef) => user.kind + ':' + ('id' in user ? user.id : 'name' in user ? user.name : 'route' in user ? user.route : user.channel)
+const userKey = (user: UsageRef) => user.kind + ':' + ('id' in user ? user.id : 'name' in user ? user.name : user.route)
 
 export function UsageList({ users, none = 'Пока никто не пользуется.' }: { users: Users; none?: string }) {
   if (users === 'loading') return <p className="extension-quiet">Узнаём, кто пользуется…</p>
@@ -101,8 +99,8 @@ export function UsageList({ users, none = 'Пока никто не пользу
 }
 
 type UsageSource = { on: FlowApi['on']; extensions: Pick<FlowApi['extensions'], 'usage'> }
-// The core has no event of its own for the usage: it changes with workflows, files, servers and channels.
-const changes = ['workflows.changed', 'config.changed', 'mcp.changed', 'comms.changed', 'settings.accessChanged'] as const
+// The core has no event of its own for the usage: it changes with workflows, files and servers.
+const changes = ['workflows.changed', 'config.changed', 'mcp.changed', 'settings.accessChanged'] as const
 
 /** Subscribe first, then read; only the latest answer is published. */
 export function observeUsage(api: UsageSource, generation: number, publish: (usage: ExtensionUsage | 'error') => void) {

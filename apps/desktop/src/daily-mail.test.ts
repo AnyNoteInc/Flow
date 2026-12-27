@@ -46,7 +46,7 @@ function fixture(scheduled = true, exchange?: ExchangeMail, graph = dailyMailGra
     fixture: dailyMailFixture, profiles: testedProfiles(graph, presets) });
   const service = publicationService(catalog, {
     checked: () => db.graphs.tested(id, version), validate: () => ({ ok: true, fixture: dailyMailFixture }), profiles: graph => testedProfiles(graph, presets),
-  }, db, vi.fn(), undefined, account.owner, exchange?.fingerprint);
+  }, db, vi.fn(), account.owner, exchange?.fingerprint);
   const request = db.publications.get(service.request({ id, version, action: 'publish' }).id);
   function activate() {
     const card = service.decide({ id: request.id, version: request.version, digest: request.digest, decision: 'approve' });

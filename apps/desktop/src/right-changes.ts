@@ -4,9 +4,13 @@ const roles: Record<string, string> = { chat: 'Чат', assistant: 'Помощн
 const rules: Record<string, string> = { allow: 'разрешено', ask: 'спрашивать', deny: 'запрещено' };
 const word = (policy?: string) => '«' + (policy ? rules[policy] ?? policy : 'по умолчанию') + '»';
 function subject(scope: string, target: string) {
-  const [peer, server, role] = scope.split(':');
-  const who = peer !== 'peer' ? roles[scope] ?? scope : role === 'domain' ? 'Сервер ' + server : roles[role!] + ' · сервер ' + server;
-  return who + ' · ' + (target === '*' ? 'все инструменты' : target);
+  return (roles[scope] ?? scope) + ' · ' + (target === '*' ? 'все инструменты' : target);
+}
+/** A right on a server is kept under a hash of its file (S8-06): the card says whose rights changed, the page of the server says which. */
+function peer(scope: string) {
+  if (!scope.startsWith('peer:')) return;
+  const role = scope.split(':').at(-1)!;
+  return role === 'domain' ? 'Изменились ограничения на серверы MCP целиком' : roles[role] + ' · изменились права на инструменты серверов MCP';
 }
 /** The pairs of two lists by key: what was and what is. */
 function pairs<T>(before: T[], now: T[], key: (item: T) => string): [T | undefined, T | undefined][] {
@@ -16,8 +20,8 @@ function pairs<T>(before: T[], now: T[], key: (item: T) => string): [T | undefin
 
 /** S8-11: which settings changed since the person approved the version, one line each, for the card that asks again. */
 export function rightChanges(before: AccessSettings, now: AccessSettings): string[] {
-  const lines = pairs(before.policies, now.policies, rule => rule.scope + '\n' + rule.target).flatMap(([was, is]) =>
-    was?.policy === is?.policy ? [] : [subject((is ?? was)!.scope, (is ?? was)!.target) + ': было ' + word(was?.policy) + ', стало ' + word(is?.policy)]);
+  const lines = [...new Set(pairs(before.policies, now.policies, rule => rule.scope + '\n' + rule.target).flatMap(([was, is]) =>
+    was?.policy === is?.policy ? [] : [peer((is ?? was)!.scope) ?? subject((is ?? was)!.scope, (is ?? was)!.target) + ': было ' + word(was?.policy) + ', стало ' + word(is?.policy)]))];
   if (JSON.stringify(before.schedules) !== JSON.stringify(now.schedules)) lines.push('Расписание запуска изменилось');
   for (const [was, is] of pairs(before.repos, now.repos, repo => repo.id)) {
     const name = 'Репозиторий ' + (is ?? was)!.id;

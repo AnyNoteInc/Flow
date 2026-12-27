@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Badge, Button, Card, Chip } from '@flow/design-system'
-import { CommentReview, ProposeComment, useCommentCards } from './comment-review'
-import { ToolApproval, useToolCards } from './tool-review'
+import { ToolApproval, toolWaits, useToolCards } from './tool-review'
 import { BrowserApproval, useBrowserCards } from './browser-review'
 import { ComputerApproval, useComputerCards } from './computer-cards'
 import { PushApproval, usePushCards } from './push-review'
@@ -13,13 +12,11 @@ import { FollowIssue, ObservationCard, ObservationProposal } from './watch-inbox
 import { CommandReview } from './command-review'
 import { Publication } from './publication'
 import { TeamReview, useTeamCards } from './team-review'
-import { binaryFiles, changedFiles, visible, testOutcome, type CommandCard, type PublicationCard, type InboxDecision, type InboxItem, type RunSummary, type Verification } from '@flow/shared'
+import { binaryFiles, changedFiles, visible, testOutcome, type CommandCard, type PublicationCard, type ToolCard, type InboxDecision, type InboxItem, type RunSummary, type Verification } from '@flow/shared'
 import { Activity, ArrowRight, Check, CheckCircle2, CircleAlert, Clock, GitBranch, Inbox as InboxIcon, Logs,
   Monitor, SquarePen } from './icons'
-import { ConfigPanel } from './config'
-import { useCorrespondence } from './comm-data'
-import { Conversations, ConversationLink } from './comm-screen'
-import { Drafts } from './delivery'
+import { ConfigTrouble } from './config'
+import { Drafts, useDrafts } from './delivery'
 import { Sample } from './sample'
 import './inbox.css'
 
@@ -33,25 +30,23 @@ const runNames = {
 }
 const runLink = (runId: string) => '#/processes?run=' + encodeURIComponent(runId)
 
-// A comment Jira did not take stays with the person until it is sent or rejected.
-const undecided = ({ status }: { status: string }) => ['pending', 'applying', 'failed'].includes(status)
-export function useInbox(live = false) {
+const undecided = (item: { status: string } | ToolCard) => 'toolRequest' in item ? toolWaits(item) : ['pending', 'applying'].includes(item.status)
+export function useInbox() {
   const watches = useWatches()
-  const conversations = useCorrespondence(watches.generation,watches,live)
   const tools = useToolCards(watches.generation)
   const browser = useBrowserCards(watches.generation)
   const programs = useComputerCards(watches.generation)
   const pushes = usePushCards(watches.generation)
-  const comments = useCommentCards(watches.generation)
   const mail = useMailCards(watches.generation)
   const notes = useMemoryCards(watches.generation)
   const team = useTeamCards()
+  const drafts = useDrafts(watches.generation)
   const [loadedFor, setGeneration] = useState<number>()
   const [items, setItems] = useState<(InboxItem | PublicationCard | CommandCard)[]>([])
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(!!window.flow)
   const [runs, setRuns] = useState<RunSummary[]>([])
-  const [scope,scopeRuns]=useState<string>()
+  const [runsFor, setRunsFor] = useState<number>()
   const [attempt, retry] = useState(0)
   useEffect(() => {
     const api = window.flow
@@ -70,7 +65,7 @@ export function useInbox(live = false) {
     }
     function refreshRuns() {
       const token = ++runsSeq
-      api!.runs.list().then(value => { if (token === runsSeq) { scopeRuns(conversations.runScope);setRuns(value) } },
+      api!.runs.list().then(value => { if (token === runsSeq) { setRunsFor(watches.generation); setRuns(value) } },
         () => { if (token === runsSeq) setRuns([]) })
     }
     const stop = [api.on('inbox.command', refreshItems), api.on('inbox.publication', refreshItems), api.on('inbox.new', refreshItems), api.on('inbox.changed', refreshItems),
@@ -78,12 +73,12 @@ export function useInbox(live = false) {
     refreshItems()
     refreshRuns()
     return () => { itemsSeq++; runsSeq++; stop.forEach(off => off()) }
-  }, [watches.generation,conversations.runScope,attempt])
-  const combined = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...browser, ...programs, ...pushes, ...comments, ...mail, ...conversations.cards, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  }, [watches.generation, attempt])
+  const combined = [...(loadedFor === watches.generation ? items.filter(item => watches.generation !== undefined || !('runId' in item)) : []), ...tools, ...browser, ...programs, ...pushes, ...mail, ...notes.cards, ...watches.cards, ...watches.proposals].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const all = [...[...new Map(combined.map(item => [item.id, item])).values()], ...team]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   return {
-    conversations, watches, memoryError: notes.error, failed, reload: () => { setFailed(false); setLoading(true); retry(value => value + 1) }, runs:scope===conversations.runScope?runs:[], loading, pending: all.filter(undecided),
+    watches, drafts, memoryError: notes.error, failed, reload: () => { setFailed(false); setLoading(true); retry(value => value + 1) }, runs: runsFor === watches.generation ? runs : [], loading, pending: all.filter(undecided),
     history: all.filter(item => !undecided(item)),
   }
 }
@@ -183,7 +178,6 @@ function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: Wat
   // Outside the test profile a card names no channel: the reply draft is not tied to a messenger yet.
   const company = content.kind === 'change' && !!content.target && !content.target.channel
   const tests = content.kind === 'change' ? testOutcome(content.tests) : undefined
-  const draftTitle = company ? 'Черновик ответа' : 'Черновик ответа в Mattermost'
   return <article className="decision-card" aria-label={item.title} data-current={active}>
     <header className="decision-source">
       <Chip>{content.kind === 'change' ? 'Sentry' : 'Computer Use'}</Chip>
@@ -218,7 +212,7 @@ function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: Wat
       </div>}
       {mode !== 'edit' && <div className="decision-draft">
         <header>
-          <h3>{draftTitle}</h3>
+          <h3>Черновик ответа</h3>
           {active && !mode && <Button variant="text" disabled={busy}
             onClick={() => { setText(content.draft); setMode('edit') }}><SquarePen size={18} />Править</Button>}
         </header>
@@ -228,7 +222,7 @@ function ChangeCard({ item, onResult, watches }: { item: InboxItem; watches: Wat
         event.preventDefault()
         if (text.trim()) void decide({ ...base, decision: mode, patch: text.trim() })
       }}>
-        <label>{mode === 'edit' ? draftTitle : 'Комментарий разработчику'}
+        <label>{mode === 'edit' ? 'Черновик ответа' : 'Комментарий разработчику'}
           <textarea ref={editor} rows={3} required value={text} maxLength={mode === 'edit' ? 2000 : 1000}
             onChange={event => setText(event.target.value)} onKeyDown={event => {
               if (event.key === 'Escape') setMode(undefined)
@@ -303,7 +297,7 @@ function Pulse({ runs, pending }: { runs: RunSummary[]; pending: number }) {
 
 export function Inbox({ tab, data, replay, itemId }: {
   itemId?: string
-  tab: 'pending' | 'messages' | 'history'; data: InboxData; replay: boolean
+  tab: 'pending' | 'drafts' | 'history'; data: InboxData; replay: boolean
 }) {
   const [message, setMessage] = useState('')
   const queue = tab === 'pending' ? data.pending : tab === 'history' ? data.history : []
@@ -312,29 +306,25 @@ export function Inbox({ tab, data, replay, itemId }: {
   const empty = tab === 'history' ? ['История пуста', 'Принятые решения появятся здесь.'] :
     active ? ['Идёт разбор ошибки', active.event.title] :
       ['Нет запросов на одобрение', 'Здесь появятся изменения кода и черновики ответов, которые нужно проверить.']
-  return <div className={tab === 'messages' ? 'inbox inbox-messages' : 'inbox'}>
+  const alone = tab === 'drafts' || !data.runs.length && !replay
+  return <div className={alone ? 'inbox inbox-drafts' : 'inbox'}>
     <Card className="inbox-queue">
       <nav aria-label="Входящие">
         <a href="#/inbox" aria-current={tab === 'pending' ? 'page' : undefined}>Нужно ваше решение
           {data.pending.length > 0 && <Badge>{data.pending.length}</Badge>}
         </a>
-        <a href="#/inbox/messages" aria-label="Сообщения" aria-current={tab === 'messages' ? 'page' : undefined}>Сообщения
-          {!!data.conversations.list?.pending && <Badge>{data.conversations.list.pending}</Badge>}
-        </a>
+        {(tab === 'drafts' || !!data.drafts.items?.length) &&
+          <a href="#/inbox/drafts" aria-current={tab === 'drafts' ? 'page' : undefined}>Черновики</a>}
         <a href="#/inbox/history" aria-current={tab === 'history' ? 'page' : undefined}>История</a>
       </nav>
-      {itemId && tab !== 'messages' && <p className="inbox-notice"><a href="#/inbox">Все запросы</a></p>}
+      <ConfigTrouble />
+      {itemId && tab !== 'drafts' && <p className="inbox-notice"><a href="#/inbox">Все запросы</a></p>}
       {message && <p className="inbox-notice" role="status">{message}</p>}
       {data.memoryError && <p className="inbox-notice" role="status">Предложения памяти недоступны для этого профиля.</p>}
       {data.failed ? <p className="inbox-notice" role="alert">Не удалось загрузить «Входящие». <Button variant="text" onClick={data.reload}>Повторить</Button></p> :
         data.loading ? <p className="inbox-notice">Загружаем…</p> :
-          tab === 'messages' ? <>
-            {(replay || !!data.conversations.accounts.length) && <Conversations key={'conversations-' + data.conversations.generation} data={data.conversations} selected={itemId} />}
-            <Drafts key={'drafts-' + data.watches.generation} quiet={replay || !!data.conversations.accounts.length} conversations={data.conversations}
-              action={!replay && data.watches.generation !== undefined ? runId => <ProposeComment runId={runId} generation={data.watches.generation!} /> : undefined} />
-          </> : cards.length > 0 ? cards.map(item => 'comm' in item ?
-            <ConversationLink key={item.id} row={item.comm} data={data.watches} live={data.conversations.live}/> : 'comment' in item ?
-            <CommentReview key={item.id + '-' + item.version} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'toolRequest' in item ?
+          tab === 'drafts' ? <Drafts {...data.drafts} /> :
+            cards.length > 0 ? cards.map(item => 'toolRequest' in item ?
             <ToolApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'browserRequest' in item ?
             <BrowserApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'computerRequest' in item ?
             <ComputerApproval key={item.id} card={item} generation={data.watches.generation!} onResult={setMessage} /> : 'push' in item ?
@@ -346,9 +336,9 @@ export function Inbox({ tab, data, replay, itemId }: {
             'fileRevision' in item ?
             <MemoryReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
             'proposal' in item ?
-            <ObservationProposal rows={data.conversations.rows} key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
+            <ObservationProposal key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
             'hit' in item ?
-            <ObservationCard conversation={data.conversations.rows.find(row=>row.id===item.hit.target)} watches={data.watches} key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
+            <ObservationCard key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
             'location' in item ?
             <TeamReview key={'team-' + item.server + '-' + item.id + '-' + item.version} item={item} onResult={setMessage} /> :
             'runId' in item ?
@@ -362,10 +352,9 @@ export function Inbox({ tab, data, replay, itemId }: {
               {active && tab === 'pending' && <a href={runLink(active.id)}>Смотреть прогон</a>}
             </div>}
     </Card>
-    {tab !== 'messages' && <aside className="inbox-aside">
-      {(data.runs.length > 0 || replay) && <Pulse runs={data.runs} pending={data.pending.length} />}
+    {tab !== 'drafts' && (data.runs.length > 0 || replay) && <aside className="inbox-aside">
+      <Pulse runs={data.runs} pending={data.pending.length} />
       {replay && <Sample />}
-      <ConfigPanel summary />
     </aside>}
   </div>
 }

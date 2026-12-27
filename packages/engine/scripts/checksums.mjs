@@ -10,7 +10,7 @@ export async function componentChecksums(folder, platform) {
   const seen = new Set();
   const lines = [];
   for (const file of archives) {
-    const [, component, target] = /^(n8n|tdlib)-\d+\.\d+\.\d+-([a-z0-9-]+)\.tar\.gz$/.exec(file.name) ?? [];
+    const [, component, target] = /^(n8n)-\d+\.\d+\.\d+-([a-z0-9-]+)\.tar\.gz$/.exec(file.name) ?? [];
     if (!file.isFile() || !component || seen.has(component) || target !== platform) {
       throw new Error('Unexpected component file');
     }

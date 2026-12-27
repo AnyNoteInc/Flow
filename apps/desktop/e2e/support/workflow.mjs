@@ -46,3 +46,16 @@ export async function prepareSummary(page, update = {}) {
     return target;
   }, update);
 }
+
+/** Checks the draft and publishes it the way the page and the Inbox do. Answers its version. */
+export const publishDraft = (page, id) => page.evaluate(async id => {
+  const { workflows, inbox } = window.flow;
+  const { draft: { revision, digest } } = await workflows.get(id), target = { id, version: { revision, digest } };
+  const checked = await workflows.test({ ...target, testId: crypto.randomUUID() });
+  if (!checked.ok) throw new Error('The check failed: ' + JSON.stringify(checked));
+  const request = (await workflows.requestPublication({ ...target, action: 'publish' })).id;
+  const card = (await inbox.publications()).find(item => item.id === request);
+  const decided = await inbox.decidePublication({ id: card.id, version: card.version, digest: card.digest, decision: 'approve' });
+  if (decided.status !== 'approved') throw new Error('Not approved');
+  return target.version;
+}, id);

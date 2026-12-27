@@ -34,7 +34,7 @@ async function loadView(api: NonNullable<Window['flow']>, id: string, runId: str
 }
 
 /** The page of a process: its editor, one of its runs, or a built-in process to read. `block`: what is open beside the canvas at first. */
-export function WorkflowPage({ id, run, scope, live = false, block = '' }: { id: string; run: string | null; scope: string; live?: boolean; block?: string }) {
+export function WorkflowPage({ id, run, scope, live = false, block = '' }: { id: string; run: string | null; scope?: number; live?: boolean; block?: string }) {
   const [view, setView] = useState<View>()
   const [failed, setFailed] = useState(false)
   const [attempt, retry] = useState(0)
@@ -56,13 +56,13 @@ export function WorkflowPage({ id, run, scope, live = false, block = '' }: { id:
   if (!view) return <WorkflowFrame title={<h1>Процесс</h1>}>{failed ?
     <Empty action={<Button onClick={() => retry(value => value + 1)}>Повторить</Button>}>Не удалось открыть процесс.</Empty> : <Empty>Открываем процесс…</Empty>}</WorkflowFrame>
   if ('template' in view) return <TemplateView {...view} scope={scope} />
-  if ('version' in view) return <RunView {...view} />
+  if ('version' in view) return <RunView {...view} live={live} />
   const { record } = view, shown = record.draft ?? record.published
   return shown ? <WorkflowEditor key={[record.person, record.damagedDraft].join()} {...{ record, shown, scope, live }} start={block === 'start' ? startTile : block} /> : <DamagedView record={record} />
 }
 
 /** A run on the canvas: what every block answered, as it happens. */
-function RunView({ version, run }: { version: VersionedWorkflow; run: RunDetail }) {
+function RunView({ version, run, live }: { version: VersionedWorkflow; run: RunDetail; live: boolean }) {
   const { graph } = version
   const [selected, pick] = useState('')
   const states = useMemo(() => runStates(run), [run])
@@ -70,9 +70,9 @@ function RunView({ version, run }: { version: VersionedWorkflow; run: RunDetail 
   const close = () => pick('')
   return <WorkflowFrame back={workflowLink(graph.id)} title={<h1>{graph.name}</h1>} status={'Прогон ' + runTitle(run)}
     actions={<RunActions run={run} />}>
-    <WorkflowCanvas {...{ graph, selected, pick, states }} />
-    {selected === startTile ? <StartPanel trigger={graph.trigger} close={close} /> :
-      step && <StepPanel key={step.id} {...{ step, graph, run, close }} here locked={'Так блок был настроен в версии ' + version.revision + '.'} />}
+    <WorkflowCanvas {...{ graph, live, selected, pick, states }} />
+    {selected === startTile ? <StartPanel trigger={graph.trigger} live={live} close={close} /> :
+      step && <StepPanel key={step.id} {...{ step, graph, live, run, close }} here locked={'Так блок был настроен в версии ' + version.revision + '.'} />}
   </WorkflowFrame>
 }
 export function RunActions({ run }: { run: RunDetail }) {
@@ -89,7 +89,7 @@ export function RunActions({ run }: { run: RunDetail }) {
     <Button disabled={busy} onClick={() => void stop()}><Square size={18} />Остановить</Button></>
 }
 
-function TemplateView({ template, run, scope }: { template: TemplateTopology; run?: RunDetail; scope: string }) {
+function TemplateView({ template, run, scope }: { template: TemplateTopology; run?: RunDetail; scope?: number }) {
   const [tab, setTab] = useState<'graph' | 'runs'>('graph')
   const [selected, pick] = useState('')
   const states = useMemo(() => run && new Map<string, BlockState>(template.flatMap(({ id }) => { const step = recordedStep(run.steps, id, false); return step ? [[id, step.status]] : [] })), [run, template])

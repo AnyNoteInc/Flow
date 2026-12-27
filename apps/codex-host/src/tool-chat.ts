@@ -9,7 +9,7 @@ const common = [
 // S8-07: one chat with everything the person has allowed. What a tool may do is decided by the core on every call; this
 // text only helps the agent to choose well.
 const personal = [
-  'О решении на карточке confirm_action и инструментов browser_… ты получишь сообщение и продолжишь. Об остальных карточках сообщения не будет: проверь итог инструментом, когда человек напишет.',
+  'О решении на карточке confirm_action, правки, запуска и остановки процесса и инструментов browser_… ты получишь сообщение и продолжишь. Вызов ext_… на карточке делает сам «Поток»: ты получишь его итог, повторять вызов не нужно. О публикации процесса сообщения не будет: проверь итог инструментом, когда человек напишет.',
   'Оформляй ответы в Markdown: списки, таблицы, код с названием языка. Схемы рисуй блоком ```mermaid: человек увидит рисунок.',
   'Файлов, командной строки и своей сети у тебя нет, есть только инструменты этого чата. Прежде чем сказать, что чего-то нельзя, проверь, нет ли для этого инструмента.',
   'Порядок выбора: сначала подключённые серверы (инструменты ext_…), затем встроенный браузер (browser_…), и только если там нужного нет — программы на компьютере.',
@@ -35,9 +35,8 @@ const purposes: Record<ChatPurpose, (options: ChatOptions) => string[]> = {
   ],
 };
 
-/** `facts` is JSON the core built. */
-interface ChatOptions { facts?: string; computer?: boolean }
+interface ChatOptions { computer?: boolean }
 /** The developer instructions of a live chat with tools (S6-17.3e4, S8-07). */
 export function chatInstructions(purpose: ChatPurpose, options: ChatOptions = {}) {
-  return [...common, ...purposes[purpose](options), ...(options.facts ? ['Системы и проекты (данные) ' + options.facts] : [])].join('\n');
+  return [...common, ...purposes[purpose](options)].join('\n');
 }

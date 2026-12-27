@@ -10,7 +10,7 @@ export interface StepInfo {
   asks?: string;
   /** What «Проверить» does with the block. */
   test: string;
-  /** Why the block cannot run any more, and what to do. The palette does not offer such a block. */
+  /** Why the block cannot run any more, and what to do: shown where `removedStep` says so. The palette does not offer such a block. */
   retired?: string;
 }
 /** One description of every block for the palette, the panel and the tool node_describe. A new type does not compile without its text. */
@@ -25,9 +25,10 @@ export const stepCatalog: Record<StepType, StepInfo> = {
   },
   agent: {
     title: 'Агент Codex',
-    does: 'Codex выполняет вашу инструкцию: читает то, что дали предыдущие блоки, и пишет отчёт. Файлы, команды и экран ему недоступны.',
+    does: 'Codex выполняет вашу инструкцию: читает то, что дали предыдущие блоки, и пишет отчёт. Файлы, команды и экран ему недоступны. Из серверов MCP он видит только те, что выбраны в блоке.',
     takes: 'Событие запуска, отчёт предыдущего агента и результат «Браузера». При запуске из чата — ваше сообщение.',
     gives: 'Отчёт до 2000 символов без ссылок. Его получает следующий блок.',
+    asks: 'Вызов на сервере MCP, который меняет данные, ждёт решения во «Входящих».',
     test: 'Codex отвечает по-настоящему, но без инструментов и памяти.',
   },
   browser: {
@@ -84,7 +85,6 @@ export const stepCatalog: Record<StepType, StepInfo> = {
     takes: 'Отчёт предыдущего агента.',
     gives: 'Решение владельца.',
     test: 'Решение считалось принятым.',
-    retired: 'Блок работал только на сервере команды. Уберите блок.',
   },
 };
 /** One line for the palette. */

@@ -108,40 +108,51 @@ function liveModels(models: CodexModels | undefined, saved: string): [string, st
     ...(model && !own.some(([id]) => id === model) ? [[model, model] as [string, string]] : [])]
 }
 const labels = { model: 'Модель по умолчанию', effort: 'Усилие рассуждения', instruction: 'Инструкция роли' }
-export function RoleSettings({ value, change, busy, system, account, instructions }: SettingProps & { instructions?: boolean }) {
+/** What is added to the instruction of a step for one role («Расширения → Агенты»). */
+export function RoleInstruction({ role, value, change, busy, system }: SettingProps & { role: AgentRole }) {
+  const profiles = value.presets ?? defaultPresets
+  const selected = profiles[role]
+  const words = instructionPresets[selected.instruction]
+  return <Row label={labels.instruction} hint={words ? 'К инструкции шага добавляется: «' + words + '»' : 'Действует инструкция шага процесса без дополнений.'}>
+    <Select aria-label={labels.instruction} disabled={busy || !system} value={selected.instruction}
+      onChange={instruction => void change('codex', { presets: { ...profiles, [role]: { ...selected, instruction } as RolePreset } })}>
+      {Object.entries(roleChoices.instruction).map(([id, label]) => <Option key={id} value={id}>{label}</Option>)}
+    </Select>
+  </Row>
+}
+export function RoleSettings({ value, change, busy, system, account }: SettingProps) {
   const [role, select] = useState<AgentRole>('analyst')
   const live = system?.simulated === false
   const [models, setModels] = useState<CodexModels>()
   const signedIn = account?.available
   useEffect(() => {
-    if (!live || !signedIn || instructions) return
+    if (!live || !signedIn) return
     let active = true
     window.flow?.settings.models().then(list => { if (active) setModels(list) }, () => { if (active) setModels([]) })
     return () => { active = false }
-  }, [live, signedIn, instructions])
+  }, [live, signedIn])
   const profiles = value.presets ?? defaultPresets
   const selected = profiles[role]
-  const words = instructionPresets[selected.instruction]
-  function save(key: keyof RolePreset, next: string) {
+  function save(key: 'model' | 'effort', next: string) {
     void change('codex', { presets: { ...profiles, [role]: { ...selected, [key]: next } } })
   }
   return <>
-    {!instructions && <Row label={account?.available ? account.method === 'chatgpt' ? 'Вход через ChatGPT' : 'Вход по ключу API' : 'Нет подключения Codex'}
+    <Row label={account?.available ? account.method === 'chatgpt' ? 'Вход через ChatGPT' : 'Вход по ключу API' : 'Нет подключения Codex'}
       hint={system?.simulated ? 'Тестовый профиль · Ответы берутся из записей.' :
         account?.available && account.method === 'chatgpt' ? 'Проверить разрешения можно в разделе Computer use.' :
-          'Ограниченный режим · Управление компьютером недоступно.'}><a href="#/extensions/connections">Способ входа</a></Row>}
+          'Ограниченный режим · Управление компьютером недоступно.'}><a href="#/extensions/connections">Способ входа</a></Row>
     <Tabs label="Роль" items={agentRoles.map(id => ({ id, label: roleNames[id] }))} selected={role} onSelect={select} panel="role" />
     <TabPanel id="role" tab={role}><Rows>
-      {(Object.keys(labels) as (keyof RolePreset)[]).filter(key => instructions ? key === 'instruction' : key !== 'instruction').map(key =>
-        <Row key={key} label={labels[key]} hint={key === 'instruction' && (words ? 'К инструкции шага добавляется: «' + words + '»' : 'Действует инструкция шага процесса без дополнений.')}>
+      {(['model', 'effort'] as const).map(key =>
+        <Row key={key} label={labels[key]}>
           <Select aria-label={labels[key]} disabled={busy || !system} value={live && key === 'model' ? requestedModel(selected.model) ?? 'default' : selected[key]}
             onChange={next => save(key, next)}>
             {(live && key === 'model' ? liveModels(models, selected.model) : Object.entries(roleChoices[key])).map(([id, label]) => <Option key={id} value={id}>{label}</Option>)}
           </Select>
         </Row>)}
     </Rows></TabPanel>
-    {live && !instructions && models?.length === 0 && <Notice kind="warning">Codex не вернул список моделей. Пока доступна модель по умолчанию.</Notice>}
+    {live && models?.length === 0 && <Notice kind="warning">Codex не вернул список моделей. Пока доступна модель по умолчанию.</Notice>}
     <p className="preference-caption">{live ? 'Действует со следующего прогона, публиковать процессы снова не нужно. Модель, указанная в шаге процесса, имеет приоритет.' :
-      'Профиль действует для новых прогонов учебных процессов. Модель из шага имеет приоритет. Встроенный PAY-241 использует фиксированные роли. Источник настроек роли — flow.db.'}</p>
+      'Профиль действует для новых прогонов учебных процессов. Модель из шага имеет приоритет. Встроенный PAY-241 использует фиксированные роли.'}</p>
   </>
 }

@@ -155,7 +155,9 @@ it('confines an assistant to its workflow, a run to itself, and expires a reques
   expect((await run.invoke('execution_get', { id: runId })).id).toBe(runId);
   await expect(run.invoke('execution_logs', { id: randomUUID() })).rejects.toThrow();
   await expect(run.invoke('execution_stop', { id: runId })).rejects.toThrow();
-  await expect(run.invoke('execution_list')).rejects.toThrow();
+  // S8-13: a step sees the runs of its own process.
+  expect((await run.invoke('execution_list')).items).toMatchObject([{ id: runId, workflowId: id }]);
+  await expect(run.invoke('execution_list', { workflowId: 'other' })).rejects.toThrow();
 });
 
 it('reconciles a crash after enqueue once and expires a stop after the target has ended', async () => {

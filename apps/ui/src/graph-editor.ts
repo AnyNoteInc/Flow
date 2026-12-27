@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useState } from 'react'
-import { graphIssues, sameRevision, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
+import { graphIssues, sameRevision, usesRemovedSteps, type WorkflowDocument, type WorkflowRecord } from '@flow/shared'
 import { draftSaver, type SaveState } from './draft-saver'
 
 export interface History { past: WorkflowDocument[]; now: WorkflowDocument; future: WorkflowDocument[]; mark?: string }
@@ -20,7 +20,7 @@ export function history(state: History, action: HistoryAction): History {
 }
 
 /** The draft on the screen: its history, its reasons not to be saved, and the saver. `draft` is null until the first edit of a published process. */
-export function useDraft({ id, draft, person, unfinished }: WorkflowRecord, shown: WorkflowDocument) {
+export function useDraft({ id, draft, person, unfinished }: WorkflowRecord, shown: WorkflowDocument, live: boolean) {
   // Edits the core kept for this person go on top of the version they were made on: if it changed meanwhile, saving them says so.
   const [first] = useState(() => {
     const on = unfinished ? unfinished.base : draft
@@ -31,6 +31,7 @@ export function useDraft({ id, draft, person, unfinished }: WorkflowRecord, show
   const [saver] = useState(() => draftSaver({
     show, save: (graph, expected) => window.flow!.workflows.saveDraft({ graph, expected, autosave: true }),
     read: async () => (await window.flow!.workflows.get(id)).draft,
+    removed: graph => usesRemovedSteps(graph, live),
     replaced: next => change({ kind: 'load', graph: next.graph }),
     // The window may close at any moment and the application goes on: the core has every edit before it is saved.
     keep: edits => { if (person) window.flow?.workflows.keepEdits({ id, person, edits: edits && { base: edits.base, text: JSON.stringify(edits.graph) } }).catch(() => {}) },
@@ -49,6 +50,6 @@ export function useDraft({ id, draft, person, unfinished }: WorkflowRecord, show
     }
   }, [id, first, saver])
   useEffect(() => { saver.edit(state.now) }, [state.now, saver])
-  const issues = useMemo(() => graphIssues(state.now), [state.now])
+  const issues = useMemo(() => graphIssues(state.now, live), [state.now, live])
   return { graph: state.now, change, saving, issues, saver, canUndo: state.past.length > 0, canRedo: state.future.length > 0 }
 }

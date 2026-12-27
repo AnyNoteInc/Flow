@@ -2,7 +2,7 @@ import { graphDigest, graphFiles } from '@flow/config';
 import type { Storage } from '@flow/db';
 import type { Redactor } from '@flow/logging';
 import {
-  copyGraph, editableWorkflowId, Refusal, sameRevision, saveDraftInput, templateCatalog, templateGraph, workflowRecord, type CreateProcess, type GraphRevision,
+  copyGraph, editableWorkflowId, Refusal, sameRevision, saveDraftInput, templateCatalog, templateGraph, usesRemovedSteps, withoutRemovedSteps, workflowRecord, type CreateProcess, type GraphRevision,
   type ProcessTemplate, type RemoveDraft, type RemoveResult,
   type VersionedWorkflow, type WorkflowActor, type WorkflowDocument, type WorkflowSummary,
 } from '@flow/shared';
@@ -12,6 +12,8 @@ const templateIds: Record<ProcessTemplate, string> = { blank: 'process', day: 'd
 export function workflowCatalog(home: string, history: Storage['graphs'], redactor: Redactor) {
   const files = graphFiles(home);
   const mailTemplate = !files.ids().includes('mail-digest') && !history.ids().includes('mail-digest');
+  const live = history.mode !== 'replay';
+  const removed = (graph: WorkflowDocument) => usesRemovedSteps(graph, live);
   function safe(graph: WorkflowDocument) {
     if (redactor.containsSecret(JSON.stringify(graph))) throw new Error('Sensitive workflow');
     return graph;
@@ -57,6 +59,7 @@ export function workflowCatalog(home: string, history: Storage['graphs'], redact
   function save(raw: { graph: WorkflowDocument; expected: GraphRevision | null; autosave?: true },
     actor: WorkflowActor = { by: 'user', tool: raw.autosave ? 'autosave' : 'edit' }, damaged?: string) {
     const { graph, expected } = saveDraftInput.parse(raw);
+    if (removed(graph)) throw new Error('Removed steps');
     if (mailTemplate && graph.id === 'mail-digest') throw new Error('Reserved template');
     safe(graph);
     const { record, hash } = read(graph.id);
@@ -80,7 +83,7 @@ export function workflowCatalog(home: string, history: Storage['graphs'], redact
       if (!taken(value)) return value;
     }
   }
-  /** S8-11: a new draft from a template, or a copy of a draft, of a published process or of one version. */
+  /** S8-11: a new draft from a template, or a copy of a draft, of a published process or of one version, without the steps «Поток» no longer has. */
   function create(input: CreateProcess): VersionedWorkflow {
     const source = input.kind === 'copy' ? input.revision ? version(input.id, input.revision) : (({ draft, published }) => draft ?? published)(get(input.id)) : null;
     if (input.kind === 'copy' && !source) throw new Error('Nothing to copy');
@@ -88,7 +91,7 @@ export function workflowCatalog(home: string, history: Storage['graphs'], redact
     const id = free(input.kind === 'copy' ? input.id.slice(0, 30).replace(/-+$/, '') + '-copy' : templateIds[input.template],
       value => ids.has(value) || history.known(value), '-');
     const name = free(input.kind === 'copy' ? source!.graph.name.slice(0, 85).trim() + ' · копия' : templateCatalog[input.template].title, value => names.has(value), ' ');
-    return save({ graph: input.kind === 'copy' ? copyGraph(source!.graph, id, name) : { ...templateGraph(input.template, id), name }, expected: null },
+    return save({ graph: input.kind === 'copy' ? copyGraph(withoutRemovedSteps(source!.graph, live), id, name) : { ...templateGraph(input.template, id), name }, expected: null },
       { by: 'user', tool: input.kind });
   }
   /** Deletes a draft for good. A process whose file is gone or cannot be read goes the same way. */
@@ -109,6 +112,8 @@ export function workflowCatalog(home: string, history: Storage['graphs'], redact
   }
   return {
     files, get, version, save, summary, mailTemplate, list, create, remove,
+    /** Built on something this «Поток» no longer has (S8-03, S8-04). */
+    removed,
     restore({ id, revision, expected, damagedDraft }: { id: string; revision: number; expected: GraphRevision | null; damagedDraft?: string },
       actor: WorkflowActor = { by: 'user', tool: 'restore' }) {
       const source = version(id, revision);

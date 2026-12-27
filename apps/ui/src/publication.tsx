@@ -4,7 +4,6 @@ import { dailyMailId, readsMailbox, type PublicationCard, type WorkflowActor } f
 import { Check } from './icons'
 import { workflowLink } from './routes'
 import { profileText, stepNames, TestReport } from './workflow-test'
-import { channelNames } from './comm-data'
 import { roleNames } from './setting-groups'
 import { triggerText } from './trigger-text'
 
@@ -57,10 +56,11 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
     ['Проект', content.project], ['Запуск', triggerText(trigger)],
     ['Читает почту', mailbox && mailboxes[mailbox]],
     ['Сайт', browser?.url], ['Задача на сайте', browser?.task], ['Вход на сайт', browser && signins[browser.signin]],
+    ['Серверы MCP', [...new Set(content.agents.flatMap(node => node.parameters.servers ?? []))].join(', ')],
     ['Подключения', mailbox ? undefined : content.connections.join(', ')],
     ['Репозитории', content.repositories.join(', ')],
     ['Память Codex', content.memory === undefined ? undefined : content.memory ? 'Агенты помнят прошлые прогоны' : 'Не используется'],
-    ['Каналы', content.channels.map(value => trigger.kind === 'message' && value === trigger.source ? channelNames[trigger.source] : '#' + value).join(', ')],
+    ['Каналы', content.channels.map(value => '#' + value).join(', ')],
   ]
   return <article className="decision-card publication" data-current={pending} aria-label={titles[content.action] + ' · ' + content.name}>
     <header className="decision-source">

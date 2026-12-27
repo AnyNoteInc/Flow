@@ -13,12 +13,10 @@ import type { WorkflowTests } from './workflow-tests';
  * so a step that reaches a connection cannot be shown in one and missed in the other.
  */
 export function graphReferences(graph: WorkflowDocument) {
-  const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
-  const delivery = graph.nodes.find(node => node.type === 'communicate')?.parameters;
   return {
     roles: graph.nodes.flatMap(node => node.type === 'agent' ? [node.parameters.role] : []),
-    connections: [...mailSource(graph) === 'okno' ? ['okno'] : [], ...message ? [message.connection] : [], ...delivery?.target === 'notice' ? [delivery.connection] : [],
-      ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] : node.type === 'wait' ? [node.parameters.source] : [])],
+    connections: [...mailSource(graph) === 'okno' ? ['okno'] : [], ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] :
+      node.type === 'wait' ? [node.parameters.source] : [])],
   };
 }
 
@@ -30,7 +28,7 @@ export function mailboxOwner(workflow: string, owner: string | undefined, source
 }
 
 export function publicationService(catalog: WorkflowCatalog, tests: Pick<WorkflowTests, 'checked' | 'validate' | 'profiles'>,
-  db: Storage, changed: (card: PublicationCard) => void, grant?: (graph:WorkflowDocument)=>string, owner?: () => string | undefined,
+  db: Storage, changed: (card: PublicationCard) => void, owner?: () => string | undefined,
   exchangeSource?: () => string | undefined) {
   const store = db.publications;
   function describe(input: PublishInput, requester: WorkflowActor) {
@@ -50,10 +48,9 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     // To stop a process its draft and its check do not matter: an edit in the chat leaves that card alone.
     const checked = action === 'publish' ? tests.checked(input) : null;
     const report = checked ?? (again && !mail && sameRevision(previous?.card.content.version, version) ? previous!.card.content.report : null);
-    const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
     const exchange = mailbox === 'okno';
     const source = exchange ? exchangeSource?.() : 'com.apple.mail';
-    const commGrant = mail ? source && mailboxOwner(id, owner?.(), source) : message && action === 'publish' ? grant?.(graph) : undefined;
+    const commGrant = mail ? source && mailboxOwner(id, owner?.(), source) : undefined;
     if (exchange && (!commGrant || db.runs.mode !== 'live')) throw new Error('Exchange unavailable');
     if (mail && !exchange && (!commGrant || db.runs.mode !== 'live' || !db.access.application()))
       throw new Error('Apple Mail access unavailable');
@@ -96,15 +93,6 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     );
     if (action === 'publish' && graph.nodes.some(node => node.type === 'draft' && node.parameters.channel === 'memory'))
       changes.push('Итог прогона станет предложением заметки. Для сохранения в памяти процесса нужно отдельное решение во «Входящих».');
-    if (message && action === 'publish') changes.push('Запуск по новому сообщению · ' + message.source + ' · ' +
-      message.connection + ' · ' + message.scope + '. Каждый ответ требует отдельного одобрения.');
-    const delivery = graph.nodes.find(n=>n.type==='communicate')?.parameters;
-    if (delivery && action==='publish') changes.push(delivery.target==='notice' ?
-      'Бот Mattermost · уведомление в #' + delivery.room + ' после одобрения. Текст беседы в канал не копируется.' :
-      'Один фрагмент сообщения получит аналитик без инструментов и памяти. Ответ в исходной беседе после одобрения.');
-    const reply = graph.nodes.find(node=>node.type==='awaitReply');
-    if (reply && action==='publish') changes.push('В исходной беседе ждём ответ до ' + reply.parameters.timeoutSeconds +
-      ' с. Если ответа нет, подготовим черновик напоминания. Для отправки потребуется новое решение.');
     // A team copy, or the withdrawal of one, is approved for the server enrolled now and no other (S5-14).
     const team = graph.deployment === 'team' || (!!applied && catalog.version(id, applied.revision).graph.deployment === 'team');
     const settings = db.team.get();
@@ -124,8 +112,7 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
           'приоритет ' + rule.priority, rule.inbox === 'ask' ? 'через «Входящие»' : 'в очередь'].filter(Boolean).join(' · ')),
       rights: store.rights(id, version.revision), agents: graph.nodes.filter(node => node.type === 'agent'),
       connections: graphReferences(graph).connections,
-      channels: graph.nodes.flatMap(node => node.type === 'communicate' && message ?
-        [node.parameters.target==='origin'?message.source:node.parameters.room] : node.type === 'draft' && !delivery && !resultPlace.safeParse(node.parameters.channel).success ? [node.parameters.channel] : []),
+      channels: graph.nodes.flatMap(node => node.type === 'draft' && !resultPlace.safeParse(node.parameters.channel).success ? [node.parameters.channel] : []),
       // No network, repository or Code node is representable in the current allowlist.
       addresses: [], codeNodes: [],
       // The agents of a process that reads letters reach no code.

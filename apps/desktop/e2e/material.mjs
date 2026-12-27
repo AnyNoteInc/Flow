@@ -86,10 +86,10 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
     await page.getByRole('button', { name: 'Общие', exact: true }).click();
     const destinations = {
       'Настройки': '.preferences-groups', 'Чат': '.chat-shell', 'Входящие': '.inbox',
-      'Процессы': '.engine-panel', 'Процессы/Прогоны': '.queue-stats', 'Процессы/Расписание': '.schedule-page',
-      'Расширения/Codex': '.connection-grid', 'Расширения/MCP-серверы': '.settings-policies', 'Расширения/Скиллы': '.extension-layout',
+      'Процессы': '.engine-panel', 'Процессы/Прогоны': '.queue-board', 'Процессы/Расписание': '.schedule-page',
+      'Расширения/Codex': '.connection-grid', 'Расширения/MCP-серверы': '.mcp-servers', 'Расширения/Скиллы': '.extension-layout',
       'Наблюдения': '.watch-toolbar', 'Активность': '.activity-days', 'Репозитории': '.flow-empty',
-      'Расширения': '[role=tablist]', 'Память': '.memory-bar', 'Журналы': '.log-book',
+      'Расширения': '.extension-layout', 'Память': '.memory-bar', 'Журналы': '.log-book',
     };
     for (const [width, height, theme] of [[1440, 960, 'Светлая'], [860, 600, 'Тёмная']]) {
       await page.setViewportSize({ width, height });
@@ -113,7 +113,7 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
           await page.getByRole('button', { name: theme, exact: true }).click();
           await page.locator('html[data-theme=' + (theme === 'Светлая' ? 'light' : 'dark') + ']').waitFor();
         }
-        if (place === 'Расширения') await page.getByRole('link', { name: 'Выбрать роль в схеме процесса' }).waitFor();
+        if (place === 'Расширения') await page.getByRole('combobox', { name: 'Инструкция роли' }).waitFor();
         assert.equal(await link.getAttribute('aria-current'), 'page');
         assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), place + ' at ' + width);
       }

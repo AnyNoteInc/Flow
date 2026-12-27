@@ -37,8 +37,6 @@ function journalOptions(entries: LogSource[], selected: string) {
 }
 
 function EventRow({ line, inThread }: { line: LogLine; inThread: boolean }) {
-  const fact=line.data?.fact
-  const message=fact && typeof fact==='object' && 'audience' in fact && 'itemId' in fact && typeof fact.itemId==='string' ? fact.itemId : undefined
   const step = line.data?.stepId
   const card = line.data?.itemId ?? line.data?.cardId
   const validStep = typeof step === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(step)
@@ -48,16 +46,14 @@ function EventRow({ line, inThread }: { line: LogLine; inThread: boolean }) {
     <span className="log-level" data-level={line.level}>{levels[line.level]}</span>
     <div className="log-summary">
       {link ? <a href={link} className="log-event">{line.msg}<ArrowRight size={16} /></a> : <strong>{line.msg}</strong>}
-      <code>{line.source} · {line.event}</code>
       {line.run && line.seq && <Remember origin={{ kind: 'log', run: line.run, seq: line.seq, session: line.session }} text={line.msg} />}
       {typeof card === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(card) &&
         <a className="thread-link" href={'#/inbox?item=' + card}>Решение во «Входящих»</a>}
-      {message && <a className="thread-link" href={'#/inbox/messages?item='+encodeURIComponent(message)}>Открыть решение в беседе</a>}
       {line.thread && !inThread && <a className="thread-link" href={'#/logs?thread=' + line.thread}>
         Тред Codex · {line.thread.slice(0, 8)}
       </a>}
     </div>
-    {line.data && <details><summary>Подробности</summary><pre>{JSON.stringify(line.data, null, 2)}</pre></details>}
+    <details><summary>Подробности</summary><code>{line.source} · {line.event}</code>{line.data && <pre>{JSON.stringify(line.data, null, 2)}</pre>}</details>
   </li>
 }
 
@@ -167,7 +163,6 @@ export function Logs({ run, thread, finished, session, sequence }: {
         {!run && <Select aria-label="Процесс" value={workflowId} onChange={next => { setWorkflow(next); setLimit(300) }}>
           <Option value="">Все процессы</Option>
           {workflows.map(item => <Option value={item.id} key={item.id}>{item.name} · {item.id}</Option>)}
-          {!workflows.some(item => item.id === 'sentry-fix') && <Option value="sentry-fix">Разбор ошибок</Option>}
           <Option value="engine-check">Проверка движка</Option>
         </Select>}
         <Field aria-label="Репозиторий" placeholder="Репозиторий" value={repo} maxLength={256}

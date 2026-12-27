@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Field, Option, SearchSelect, Select, Switch } from '@flow/design-system'
-import { scheduleTrigger, triggerCatalog, type RunDetail, type ScheduleTrigger, type WorkflowTrigger } from '@flow/shared'
+import { removedTrigger, scheduleTrigger, triggerCatalog, type RunDetail, type ScheduleTrigger, type WorkflowTrigger } from '@flow/shared'
 import { runTitle } from './last-run'
 import { workflowLink } from './routes'
 import { SidePanel } from './side-panel'
@@ -62,15 +62,15 @@ function ScheduleFields({ trigger, update, seal }: { trigger: ScheduleTrigger; u
 }
 
 /** The start of the process: the first tile of the canvas. */
-export function StartPanel({ trigger, update, seal, issue, run, close }: {
-  trigger: WorkflowTrigger; update?: Update; seal?: () => void; issue?: string
+export function StartPanel({ trigger, live, update, seal, issue, run, close }: {
+  trigger: WorkflowTrigger; live: boolean; update?: Update; seal?: () => void; issue?: string
   run?: RunDetail | null; close: () => void
 }) {
   const info = triggerCatalog[trigger.kind], Icon = triggerIcons[trigger.kind]
   return <SidePanel title="Запуск" icon={<span className="workflow-tile-icon"><Icon size={20} /></span>} close={close}>
     <div className="step-panel">
       <p>{info.does}</p>
-      {info.retired && <p role="alert">{info.retired}</p>}
+      {!issue && removedTrigger(trigger, live) && <p role="alert">{info.retired}</p>}
       <section className="step-settings" aria-label="Настройки запуска">
         <Setting label="Как запускать" issue={issue}>
           <Select className="flow-field" value={trigger.kind} disabled={!update} onChange={kind => {

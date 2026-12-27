@@ -25,18 +25,17 @@ it('preserves live settings when an older IPC read resolves last', async () => {
   expect(stop).toHaveBeenCalledOnce()
 })
 
-it('matches all groups and finds options across titles, sources and descriptions', async () => {
+it('matches all groups and finds options across titles and descriptions', async () => {
   const { groupsFor } = await import('./setting-groups')
-  expect(groupsFor('')).toHaveLength(11)
+  expect(groupsFor('')).toHaveLength(8)
   expect(groupsFor('срок')[0]?.id).toBe('data')
-  expect(groupsFor('СЕРВЕРЫ mcp').map(group => group.id)).toEqual(['mcp'])
   expect(groupsFor('ГОРЯЧИЕ КЛАВИШИ').map(group => group.id)).toEqual(['general'])
   expect(groupsFor('отзыв доступа').map(group => group.id)).toEqual(['permissions'])
 })
 
-it('has no section for connections, repositories, team packages and the deployment mode, and opens none by their old ids', async () => {
+it('has no section for what has a screen of its own or is gone, and opens none by their old ids', async () => {
   const { groupsFor, sectionId } = await import('./setting-groups')
-  for (const words of ['подключения', 'репозитории', 'наборы команды', 'режим развёртывания', 'код приглашения']) expect(groupsFor(words)).toEqual([])
-  for (const id of ['connectors', 'repos', 'packages', 'deployment']) expect(sectionId(id)).toBeUndefined()
+  for (const words of ['подключения', 'репозитории', 'наборы команды', 'режим развёртывания', 'код приглашения', 'серверы mcp', 'скиллы', 'workflows']) expect(groupsFor(words)).toEqual([])
+  for (const id of ['connectors', 'repos', 'packages', 'deployment', 'agents', 'mcp', 'workflows']) expect(sectionId(id)).toBeUndefined()
   expect(sectionId('permissions')).toBe('permissions')
 })

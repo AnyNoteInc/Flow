@@ -491,7 +491,7 @@ label.flow-row:has(> :disabled) { cursor: default; }
 .flow-list-detail { container-type: inline-size; min-width: 0; }
 .flow-list-detail > div { display: grid; grid-template-columns: 264px minmax(0, 1fr); border-radius: var(--radius-card); background: var(--surface); }
 .flow-list { min-width: 0; max-height: 72vh; padding: 8px; overflow-y: auto; scrollbar-width: thin; }
-.flow-list > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 44px; padding-left: 12px; }
+.flow-list > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 44px; margin-bottom: 4px; padding-left: 12px; }
 .flow-list > header h3 { flex: 1; min-width: max-content; }
 .flow-list > header .flow-field { flex: 1 1 100%; margin: 0 0 4px -12px; }
 .flow-list > ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }

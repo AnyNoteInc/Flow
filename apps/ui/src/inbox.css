@@ -1,5 +1,6 @@
 .inbox-aside, .decision-card, .sample-start, .pulse { display: grid; min-width: 0; gap: 16px; }
 .inbox-aside { gap: 20px; }
+.inbox.inbox-drafts { grid-template-columns: minmax(0, 1fr); }
 .inbox-queue > nav a { gap: 8px; }
 .inbox-queue > nav .flow-badge { color: var(--md-sys-color-on-primary); background: var(--primary); }
 .inbox-notice { padding: 14px 22px; background: var(--fill); font: var(--body-medium); color: var(--secondary); }

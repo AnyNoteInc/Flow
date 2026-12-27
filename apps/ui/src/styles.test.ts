@@ -4,8 +4,8 @@ import design from '@flow/design-system/styles.css?raw'
 // S8-14: sizes and colours come from the tokens of the design system. What is left of the old ones is counted here:
 // the numbers only go down, and a file without any leaves the list.
 const rawSizes = {
-  'chat.css': 18, 'comm-screen.css': 2, 'connections.css': 1, 'inbox.css': 4, 'logs.css': 4, 'markdown.css': 3,
-  'overview.css': 2, 'profile-editor.css': 2, 'settings.css': 2, 'watches.css': 1,
+  'chat.css': 18, 'connections.css': 1, 'inbox.css': 4, 'logs.css': 4, 'markdown.css': 3,
+  'overview.css': 1, 'profile-editor.css': 2, 'settings.css': 2, 'watches.css': 1,
 }
 // A page of the built-in browser lies on white, as in any browser.
 const rawColours = { 'chat.css': 1 }

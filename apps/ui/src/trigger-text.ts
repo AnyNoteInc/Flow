@@ -1,5 +1,7 @@
 import type { ScheduleTrigger, WorkflowTrigger } from '@flow/shared'
-import { channelNames } from './comm-data'
+
+// Channels «Поток» no longer has (S8-03): an old process still names one in its trigger.
+const channelNames = { mattermost: 'Mattermost', mail: 'Почта', telegram: 'Telegram' }
 
 export type SchedulePlan = 'weekdays' | 'daily' | 'hourly' | 'custom'
 const two = (value: string) => value.padStart(2, '0')

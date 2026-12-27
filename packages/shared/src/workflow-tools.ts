@@ -100,6 +100,8 @@ export const commandAction = z.discriminatedUnion('kind', [
 export const commandContent = z.strictObject({
   action: commandAction, requester: z.uuid(), role: toolRole.or(z.literal('rule')), tool: internalTool, workflowId: workflowKey,
   current: appliedVersion.nullable(), rights: digest, changes: z.array(z.string().max(240)).max(100),
+  /** The session of the chat that asked: it hears the decision (S8-06). */
+  conversation: z.uuid().optional(),
 }).refine(value => (value.role === 'rule') === (value.action.kind === 'route') &&
   (value.action.kind !== 'route' || (value.tool === 'workflow_run' && value.action.rule.workflowId === value.workflowId &&
     value.requester === value.action.eventId && value.action.rule.inbox === 'ask')));

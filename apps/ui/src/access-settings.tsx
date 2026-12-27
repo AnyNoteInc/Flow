@@ -1,45 +1,39 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button, Field, Notice, Option, Select, Switch } from '@flow/design-system'
-import {
-  toolRole, type AccessEdit, type AccessSettings, type ToolPolicy, type ToolRole,
-} from '@flow/shared'
+import { Button, Notice, Option, Row, Select, Switch } from '@flow/design-system'
+import { toolRole, type AccessEdit, type AccessSettings, type ToolPolicy, type ToolRole } from '@flow/shared'
 import { Programs, useComputer } from './computer-use'
-import { ExternalPolicies } from './external-policies'
-import { McpServers, ServersTab } from './mcp-servers'
-import { roleNames, type SettingsSection } from './setting-groups'
+import { policyNames } from './server-tools'
+import { byArea, toolName } from './tool-names'
+import { callerNames, type SettingsSection } from './setting-groups'
 import type { SettingProps } from './profile-settings'
 
 const sources = { sentry: 'Sentry', gitlab: 'GitLab', jira: 'Jira' }
-const roles = { ...roleNames, chat: 'Чат', assistant: 'Помощник процесса' }
-const policies = { allow: 'Разрешить', ask: 'Спросить', deny: 'Запретить' }
 
 type Props = { busy: boolean; live: boolean; state: AccessSettings; save: (edit: AccessEdit) => void }
-function Policies({ busy, state, save }: Omit<Props, 'live'>) {
+/** Only what can be chosen, by area; a limit of the role is not a control (S8-13). */
+export function Policies({ busy, state, save }: Omit<Props, 'live'>) {
   const [role, select] = useState<ToolRole>('chat')
-  const [filter, search] = useState('')
-  const rows = state.tools.filter(item => item.role === role &&
-    (item.name + ' ' + item.description).toLowerCase().includes(filter.trim().toLowerCase()))
-  return <>
-    <h3>Доступ к инструментам</h3>
-    <div className="preference-actions">
+  const areas = byArea(state.tools.filter(item => item.role === role && item.choices.length > 1))
+  return <div className="access-rights">
+    <Row label="Чьи права">
       <Select aria-label="Чьи права" value={role} onChange={next => select(next as ToolRole)}>
-        {toolRole.options.map(role => <Option key={role} value={role}>{roles[role]}</Option>)}
+        {toolRole.options.map(role => <Option key={role} value={role}>{callerNames[role]}</Option>)}
       </Select>
-      <Field type="search" aria-label="Поиск инструмента" placeholder="Найти инструмент" value={filter}
-        onChange={e => search(e.target.value)} />
-    </div>
-    <p className="preference-caption">Изменения отзывают текущие разрешения. Следующий вызов проходит новую проверку.
-      Недоступные для роли действия заблокированы.</p>
-    {rows.length ? <div className="settings-policies">
-      {rows.map(item => <label key={item.name} className="preference-row">
-        <span>{item.description}<small><code>{item.name}</code>{item.choices.length === 1 && ' · Ограничение роли'}</small></span>
-        <Select disabled={busy || item.choices.length === 1} value={item.effective} aria-label={item.name}
-          onChange={next => save({ kind: 'tool', epoch: state.epoch, role, name: item.name, policy: next as ToolPolicy })}>
-          {item.choices.map(policy => <Option key={policy} value={policy}>{policies[policy]}</Option>)}
-        </Select>
-      </label>)}
-    </div> : <p>Нет подходящих инструментов.</p>}
-  </>
+    </Row>
+    {areas.map(({ title, rows }) => {
+      const values = new Set(rows.map(row => row.effective))
+      return <details key={title}>
+        <summary><strong>{title}</strong><span>{values.size === 1 ? policyNames[[...values][0]!] : 'По-разному'}</span></summary>
+        {rows.map(({ name, effective, choices }) => <Row key={name} label={toolName(name)}>
+          <Select aria-label={toolName(name)} disabled={busy} value={effective}
+            onChange={next => save({ kind: 'tool', epoch: state.epoch, role, name, policy: next as ToolPolicy })}>
+            {choices.map(policy => <Option key={policy} value={policy}>{policyNames[policy]}</Option>)}
+          </Select>
+        </Row>)}
+      </details>
+    })}
+    <Row label="MCP-серверы"><a href="#/extensions/mcp">Права на странице сервера</a></Row>
+  </div>
 }
 
 function Computer({ state, busy, save, live }: Props) {
@@ -55,57 +49,51 @@ function Computer({ state, busy, save, live }: Props) {
   </>
 }
 
-export const accessGroups: SettingsSection[] = ['mcp', 'permissions', 'computerUse']
-/** `standalone`: the group is a tab of «Расширения», with the list and details of S7-12. */
-export function AccessPanel({ api, group, system, standalone }: SettingProps & { group: SettingsSection; standalone?: boolean }) {
+export const accessGroups: SettingsSection[] = ['permissions', 'computerUse']
+export function AccessPanel({ api, group, system }: SettingProps & { group: SettingsSection }) {
   const [access, show] = useState<AccessSettings>()
-  const [failed, fail] = useState(false)
+  const [failed, fail] = useState<'read' | 'edit'>()
   const [busy, wait] = useState(false)
   const [attempt, retry] = useState(0)
   const serial = useRef(0)
   useEffect(() => {
-    if (!system) return
     function load() {
       const request = ++serial.current
       api.settings.access().then(value => {
-        if (request === serial.current) { show(value); fail(false) }
-      }, () => { if (request === serial.current) fail(true) })
+        if (request === serial.current) { show(value); fail(undefined) }
+      }, () => { if (request === serial.current) fail('read') })
     }
     const stop = api.on('settings.accessChanged', load)
     load()
     return () => { ++serial.current; stop() }
-  }, [api, system, attempt])
+  }, [api, attempt])
   async function save(edit: AccessEdit) {
     if (busy) return
     wait(true)
-    fail(false)
+    fail(undefined)
     const request = ++serial.current
     try {
       const result = await api.settings.editAccess(edit)
       if (request === serial.current) show(result)
-    } catch { if (request === serial.current) fail(true) }
-    finally { wait(false) }
+    } catch {
+      // Something else has changed the rights meanwhile: show what holds now and say that this choice did not.
+      await api.settings.access().then(value => { show(value); fail('edit') }, () => fail('read'))
+    } finally { wait(false) }
   }
-  if (failed) return <div role="alert">Не удалось применить права. Обновите сведения.
-    <Button onClick={() => retry(attempt + 1)}>Повторить</Button></div>
-  if (!access) return <p>Загружаем права…</p>
+  if (failed === 'read') return <Notice kind="error" action={<Button variant="text" onClick={() => retry(attempt + 1)}>Повторить</Button>}>Не удалось прочитать права.</Notice>
+  if (!access) return <p role="status">Загружаем права…</p>
   const live = system?.simulated === false
   const props = { busy, live, state: access, save }
-  switch (group) {
-    case 'computerUse': return <Computer {...props} />
-    case 'mcp': return <>{standalone ? <ServersTab live={live} /> : <McpServers live={live} />}<Policies {...props} /></>
-    case 'permissions': return <>
-      {/* The sources are the recorded ones: nothing is polled outside the training profile (S8-04). */}
-      {!live && <>
-        <ExternalPolicies />
-        <h3>Разрешённые источники</h3>
-        <p className="preference-caption">Домены обозначают локальные источники. Доступ к внешней сети закрыт.</p>
-        {access.connections.map(({ source, permitted }) => <Switch key={source} disabled={busy} label={source + '.invalid'}
-          hint={sources[source] + ' · чтение, наблюдения и связанные шаги'} checked={permitted}
-          onChange={enabled => void save({ kind: 'domain', epoch: access.epoch, enabled, source })} />)}
-      </>}
-      <Policies {...props} />
-    </>
-    default: return null
-  }
+  const refused = failed && <Notice kind="error">Право не изменилось. Проверьте его и повторите.</Notice>
+  if (group === 'computerUse') return <>{refused}<Computer {...props} /></>
+  return <>
+    {refused}
+    <Policies {...props} />
+    {/* The sources are the recorded ones: nothing is polled outside the training profile (S8-04). */}
+    {system?.simulated && <>
+      <h3>Учебные источники</h3>
+      {access.connections.map(({ source, permitted }) => <Switch key={source} disabled={busy} label={sources[source]}
+        checked={permitted} onChange={enabled => void save({ kind: 'domain', epoch: access.epoch, enabled, source })} />)}
+    </>}
+  </>
 }

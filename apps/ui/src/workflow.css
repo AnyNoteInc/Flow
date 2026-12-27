@@ -122,6 +122,7 @@
 .step-setting label { display: grid; gap: 8px; font: var(--label-large); }
 .step-setting .flow-field { width: 100%; }
 .step-setting small { color: var(--secondary); font: var(--body-small); overflow-wrap: anywhere; }
+.step-servers { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font: var(--body-medium); overflow-wrap: anywhere; }
 .step-locked { color: var(--secondary); font: var(--body-medium); }
 .step-tools summary { color: var(--primary); font: var(--label-large); cursor: pointer; }
 .step-tools ul, .step-result ul { margin: 8px 0; padding-left: 20px; font: var(--body-small); }
@@ -167,14 +168,3 @@
 .event-rules label { display: grid; gap: 6px; font: var(--label-large); min-width: 0; }
 .event-rules .flow-field { width: 100%; min-width: 0; }
 .event-rules footer { grid-column: 1 / -1; justify-content: flex-end; }
-
-.message-example { background: var(--fill); padding: 14px 20px; border-radius: var(--radius-card); font: var(--body-medium); }
-.message-example summary { cursor: pointer; color: var(--accent-text); font: var(--title-medium); }
-.message-example p { margin: 10px 0; color: var(--secondary); }
-.message-example .workflow-actions { gap:16px; }
-.message-example label { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
-.message-example .flow-select { width:auto; }
-
-.message-example a { color:var(--accent-text); text-decoration:underline; text-underline-offset:3px; }
-.message-example input[type=number] { width:112px; }
-.message-example input[type=checkbox] { inline-size:18px; block-size:18px; accent-color:var(--accent-text); }

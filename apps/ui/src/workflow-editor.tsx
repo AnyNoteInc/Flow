@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button, Dialog, Field, Menu, Notice, Switch, type MenuAction } from '@flow/design-system'
-import { dailyMailGraph, duplicateStep, graphIssues, insertStep, isDailyMail, isExchangeMail, moveStep, newStep, orderIssue, removeStep, replaceStep, sameRevision, triggerIssue, whyNot,
+import { dailyMailGraph, duplicateStep, graphIssues, insertStep, isDailyMail, isExchangeMail, moveStep, newStep, orderIssue, removeStep, replaceStep, removedTrigger, sameRevision, triggerIssue, usesRemovedSteps, whyNot, withoutRemovedSteps,
   type GraphIssue, type OfferedStep, type PublicationCard, type PublishInput, type RemoveResult, type VersionedWorkflow, type WorkflowDocument, type WorkflowRecord, type WorkflowTrigger } from '@flow/shared'
 import { Add, Archive, Copy, MoreVertical, Play, Redo, Science, Sparkle, Square, Trash2, Tune, Undo } from './icons'
 import { useDraft } from './graph-editor'
@@ -46,10 +46,10 @@ function usePending(id: string) {
 }
 
 export function WorkflowEditor({ record, shown, start, scope, live }: {
-  record: WorkflowRecord; shown: VersionedWorkflow; start: string; scope: string; live: boolean
+  record: WorkflowRecord; shown: VersionedWorkflow; start: string; scope?: number; live: boolean
 }) {
   const { id, draft, published, applied, deployment } = record
-  const { graph, change, saving, issues, saver, canUndo, canRedo } = useDraft(record, shown.graph)
+  const { graph, change, saving, issues, saver, canUndo, canRedo } = useDraft(record, shown.graph, live)
   const { check, report } = useCheck(id, draft)
   const pending = usePending(id), run = useLastRun(id)
   const [tab, setTab] = useState<ProcessTab>('graph')
@@ -78,7 +78,7 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
       apply(next)
       pick(step.id)
       // An unfinished block takes the keyboard into its empty field.
-      if (!graphIssues(next).some(issue => issue.node === step.id)) focusTile(step.id)
+      if (!graphIssues(next, live).some(issue => issue.node === step.id)) focusTile(step.id)
     }
     const moved = (step: string, by: -1 | 1) => {
       const at = graph.nodes.findIndex(node => node.id === step) + by
@@ -116,10 +116,10 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
       shift: canvas.shift, duplicate: canvas.duplicate, remove: canvas.remove, blocked }
     const trigger = (next: WorkflowTrigger, mark?: string) => {
       const refused = triggerIssue(graph.nodes, next)
-      if (refused) tell(refused); else apply({ ...graph, trigger: next, schemaVersion: next.kind === 'message' ? 2 : 1 }, mark)
+      if (refused) tell(refused); else apply({ ...graph, trigger: next, schemaVersion: 1 }, mark)
     }
     return { insert, canvas, panel, trigger, apply }
-  }, [graph, change, pick, open])
+  }, [graph, live, change, pick, open])
 
   // Undo works everywhere on the page except in a field, which has its own.
   useEffect(() => {
@@ -139,7 +139,7 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
     const found = new Map<string, string>()
     for (const { node, field, text } of issues) {
       const at = node ?? (startFields.includes(field) ? startTile : '')
-      if (!found.has(at)) found.set(at, text)
+      if (!found.has(at)) found.set(at, field === 'type' ? 'Больше не работает' : text)
     }
     return found
   }, [issues])
@@ -175,7 +175,7 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
     const version = action === 'publish' && !again ? await settled() : published
     if (!version) return
     // A version of an earlier release may hold text that is no longer allowed: only a corrected draft can be published.
-    const issue = again && graphIssues(published!.graph)[0]
+    const issue = again && graphIssues(published!.graph, live)[0]
     if (issue) return tell(explain(issue, published!.graph))
     const card = await window.flow!.workflows.requestPublication({ id, action, version: { revision: version.revision, digest: version.digest } })
     window.location.hash = '#/inbox?item=' + card.id
@@ -199,7 +199,7 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
   }, 'Не удалось удалить черновик.')
   const restore = (revision: number) => act(async () => {
     if (editable) await saver.flush()
-    const { graph: old } = await window.flow!.workflows.version({ id, revision }), issue = graphIssues(old)[0]
+    const { graph: old } = await window.flow!.workflows.version({ id, revision }), issue = graphIssues(old, live)[0]
     if (issue) return tell('Эту версию нельзя вернуть. ' + explain(issue, old))
     const base = editable ? saver.base() : draft
     await window.flow!.workflows.restore({ id, revision, expected: base && { revision: base.revision, digest: base.digest }, damagedDraft: record.damagedDraft })
@@ -210,8 +210,9 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
   }, 'Не удалось сменить почту.')
 
   const stage = archived ? 'В архиве' : deployment === 'applying' ? 'Публикуем…' : !applied ? 'Черновик' : !active ? 'Снят с публикации' :
+    published && usesRemovedSteps(published.graph, live) ? 'Не запускается' :
     changed ? 'Опубликован, есть новые правки' : 'Опубликован'
-  const runnable = active && deployment === 'ready' && !!published && published.graph.trigger.kind !== 'message'
+  const runnable = active && deployment === 'ready' && !!published && !usesRemovedSteps(published.graph, live)
   const idle = busy || asking || deployment === 'applying'
   const main = archived || record.damagedDraft ? null :
     checking ? <Button onClick={() => stopCheck(id)}><Square size={18} />Остановить проверку</Button> :
@@ -248,18 +249,19 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
       notices={<Notices {...{ record, saving, saver, pending, busy: idle }} scheduled={graph.trigger.kind === 'schedule'}
         checked={!!report && saving === 'saved' && changed && !checking && !pending} failed={check && !check.running && check.failed ? check.failed : undefined}
         block={nameOf([...check?.blocks ?? []].find(([, item]) => item.status === 'failed')?.[0])} close={() => forgetCheck(id)}
+        retired={!archived && usesRemovedSteps(graph, live) ? { live, manual: removedTrigger(graph.trigger, live), clear: editing ? () => actions.apply(withoutRemovedSteps(graph, live)) : undefined } : undefined}
         notice={notice || (!step && !side ? problems.get('') : '') || ''} dismiss={() => tell('')}
         renew={() => void request('publish', true)} retry={() => void act(async () => { await window.flow!.workflows.retryDeployment(id) }, 'Не удалось повторить публикацию.')}
         versions={() => setTab('history')} />}>
       {tab === 'runs' ? <WorkflowRuns key={scope} id={id} /> :
         tab === 'history' ? <Versions record={record} restore={revision => void restore(revision)} disabled={archived || checking || idle} /> : <>
-          <WorkflowCanvas graph={graph} selected={selected} pick={pick} problems={problems} states={states} edit={editing ? actions.canvas : undefined} />
+          <WorkflowCanvas graph={graph} live={live} selected={selected} pick={pick} problems={problems} states={states} edit={editing ? actions.canvas : undefined} />
           {side?.kind === 'palette' && editing ? <StepPalette graph={graph} after={side.after} insert={actions.insert} close={closeSide} /> :
             side?.kind === 'settings' ? <ProcessSettings {...{ graph, problems }} issues={issues} apply={editing ? actions.apply : undefined} seal={() => change({ kind: 'seal' })} close={closeSide} /> :
             side?.kind === 'codex' && draft && !checking ? <WorkflowAssistant {...{ live, asking, setAsking }} flush={async () => (await saver.flush()).version} graph={graph}
               canRun={runnable && !changed} close={closeSide} /> :
-            selected === startTile ? <StartPanel trigger={graph.trigger} update={editing ? actions.trigger : undefined} seal={() => change({ kind: 'seal' })} issue={problems.get(startTile)} run={run} close={closeSide} /> :
-            step && <StepPanel key={step.id} {...{ step, graph, issues, run }} edit={editing ? actions.panel : undefined} check={check?.blocks.get(step.id)} close={closeSide} info={mail ? mailInfo(graph) : undefined}
+            selected === startTile ? <StartPanel trigger={graph.trigger} live={live} update={editing ? actions.trigger : undefined} seal={() => change({ kind: 'seal' })} issue={problems.get(startTile)} run={run} close={closeSide} /> :
+            step && <StepPanel key={step.id} {...{ step, graph, live, issues, run }} edit={editing ? actions.panel : undefined} check={check?.blocks.get(step.id)} close={closeSide} info={mail ? mailInfo(graph) : undefined}
               locked={mail ? undefined : checking ? 'Пока идёт проверка, настройки менять нельзя.' : archived ? 'Процесс в архиве. Чтобы изменить его, сделайте копию.' : undefined}>
               {mail ? <MailBlock graph={graph} busy={idle || checking} copy={() => void copy()} change={live && !archived && !record.conflict ? () => void switchMail() : undefined} /> : undefined}
             </StepPanel>}
@@ -272,9 +274,11 @@ export function WorkflowEditor({ record, shown, start, scope, live }: {
 }
 
 /** One line about what needs the person now; the most pressing one, not all of them. */
-function Notices({ record, saving, saver, scheduled, pending, checked, failed, block, notice, busy, dismiss, close, renew, retry, versions }: {
+function Notices({ record, saving, saver, scheduled, pending, checked, failed, block, retired, notice, busy, dismiss, close, renew, retry, versions }: {
   record: WorkflowRecord; saving: keyof typeof saveStates; saver: ReturnType<typeof useDraft>['saver']; scheduled: boolean; pending?: PublicationCard; checked: boolean
-  failed?: keyof typeof checkFailures; block?: string; notice: string; busy: boolean
+  failed?: keyof typeof checkFailures; block?: string; notice: string
+  /** The process is built on what «Поток» no longer has. `manual`: its start goes too. */
+  retired?: { live: boolean; manual: boolean; clear?: () => void }; busy: boolean
   dismiss: () => void; close: () => void; renew: () => void; retry: () => void; versions: () => void
 }) {
   const { blocked, deployment } = record
@@ -285,6 +289,8 @@ function Notices({ record, saving, saver, scheduled, pending, checked, failed, b
   if (saving === 'failed') return <Notice kind="error" action={<Button variant="text" onClick={() => void saver.push()}>Повторить</Button>}>
     {scheduled ? 'Черновик не сохранён. Возможно, у расписания нет ни одной подходящей даты.' : 'Черновик не сохранён.'}</Notice>
   if (notice) return <Notice kind="warning" action={<Button variant="text" onClick={dismiss}>Понятно</Button>}>{notice}</Notice>
+  if (retired) return <Notice kind="warning" action={retired.clear && <Button variant="tonal" onClick={retired.clear}>Убрать эти шаги</Button>}>
+    Этот процесс работал с {retired.live ? 'каналами связи или с подключениями к Sentry, Jira и GitLab' : 'каналами связи'}. Их в «Потоке» больше нет, поэтому он не запускается. {retired.manual && 'Без них его можно будет запускать вручную. '}Другой путь — архив.</Notice>
   if (failed) return <Notice kind={failed === 'cancelled' ? 'info' : 'error'} action={<Button variant="text" onClick={close}>Закрыть</Button>}>{block && 'Блок «' + block + '». '}{checkFailures[failed]}</Notice>
   if (deployment === 'failed') return <Notice kind="error" action={<Button variant="text" disabled={busy} onClick={retry}>Повторить</Button>}>Публикация не завершилась. Дождитесь конца прогонов и повторите.</Notice>
   if (record.conflict) return <Notice kind="error">Файл опубликованного процесса изменили не в «Потоке». Новые запуски остановлены: проверьте схему и опубликуйте её снова.</Notice>

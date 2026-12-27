@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
-import { graphIssues, insertStep, newStep, stepBriefs, templateGraph, type PublicationCard, type WorkflowTestReport } from '@flow/shared'
+import { graphIssues, insertStep, newStep, replaceStep, stepBriefs, templateGraph, type GraphNode, type PublicationCard, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared'
 import { Publication } from './publication'
 import { StartPanel } from './start-panel'
 import { insertPlace, StepPalette } from './step-palette'
@@ -14,19 +14,29 @@ const edit: StepEdit = { update: nothing, seal: nothing, shift: nothing, duplica
 it('says what a block does, takes and gives, and what is missing in its fields', () => {
   const blank = templateGraph('blank', 'plan'), step = newStep(blank, 'browser')
   const graph = insertStep(blank, step, blank.nodes[0]!.id)
-  const html = renderToStaticMarkup(<StepPanel step={step} graph={graph} issues={graphIssues(graph)} edit={edit} run={null} close={nothing} />)
+  const html = renderToStaticMarkup(<StepPanel step={step} graph={graph} live issues={graphIssues(graph, true)} edit={edit} run={null} close={nothing} />)
   for (const text of ['Браузер', 'Получает', 'Отдаёт', 'Спросит вас', 'Нужен адрес целиком', 'Удалить блок', 'Блок ещё не работал']) expect(html).toContain(text)
   expect(html).not.toContain('Сайт не открывается')
-  const checked = renderToStaticMarkup(<StepPanel step={step} graph={graph} edit={edit} check={{ status: 'completed', summary: 'Три числа' }} close={nothing} />)
+  const checked = renderToStaticMarkup(<StepPanel step={step} graph={graph} live edit={edit} check={{ status: 'completed', summary: 'Три числа' }} close={nothing} />)
   for (const text of ['Ответ в проверке', 'Три числа', 'Сайт не открывается']) expect(checked).toContain(text)
-  const locked = renderToStaticMarkup(<StepPanel step={step} graph={graph} locked="Процесс в архиве." close={nothing} />)
+  const locked = renderToStaticMarkup(<StepPanel step={step} graph={graph} live locked="Процесс в архиве." close={nothing} />)
   expect(locked).toContain('Процесс в архиве.')
   expect(locked).not.toContain('Удалить блок')
 })
 it('closes the agent of a process with letters and explains it', () => {
   const graph = templateGraph('letters', 'mail')
-  const html = renderToStaticMarkup(<StepPanel step={graph.nodes[1]!} graph={graph} edit={edit} close={nothing} />)
+  const html = renderToStaticMarkup(<StepPanel step={graph.nodes[1]!} graph={graph} live edit={edit} close={nothing} />)
   expect(html).toContain('агент закрыт')
+})
+it('shows the servers of an agent and takes them away where they cannot work', () => {
+  const agent = (graph: WorkflowDocument) => { const node = graph.nodes.find(item => item.type === 'agent')!; return { ...node, parameters: { ...node.parameters, servers: ['docs'] } } as GraphNode }
+  const show = (graph: WorkflowDocument) => renderToStaticMarkup(<StepPanel step={agent(graph)} graph={replaceStep(graph, agent(graph))} live edit={edit} close={nothing} />)
+  const plain = show(templateGraph('blank', 'plan'))
+  expect(plain).toMatch(/<input[^>]*checked=""[^>]*>/)
+  expect(plain).toContain('href="#/extensions/mcp"')
+  const letters = show(templateGraph('letters', 'mail'))
+  expect(letters).toContain('Убрать')
+  expect(letters).not.toContain('Права инструментов')
 })
 it('offers every block with one line and names the place a block really takes', () => {
   const graph = templateGraph('letters', 'mail')
@@ -38,7 +48,7 @@ it('offers every block with one line and names the place a block really takes', 
   expect(insertPlace(templateGraph('blank', 'plan'), 'letters', 'agent')).toBeNull()
 })
 it('shows a schedule as fields and an unusual one as its expression', () => {
-  const panel = (cron: string) => renderToStaticMarkup(<StartPanel trigger={{ kind: 'schedule', cron, timeZone: 'Europe/Moscow', catchUp: true }} update={nothing} close={nothing} />)
+  const panel = (cron: string) => renderToStaticMarkup(<StartPanel live trigger={{ kind: 'schedule', cron, timeZone: 'Europe/Moscow', catchUp: true }} update={nothing} close={nothing} />)
   expect(panel('30 8 * * 1-5')).toContain('value="08:30"')
   expect(panel('*/7 * * * *')).toContain('Выражение cron')
 })
@@ -62,6 +72,9 @@ it('shows the site, the task and the sign-in of a browser block and nothing empt
   expect(mail).toContain('Apple Mail')
   expect([html, mail].map(text => text.includes('<details open=""><summary>Что изменилось'))).toEqual([false, true])
   expect(mail).not.toContain('Сайт')
+  const served = card.content.agents.map((node, at) => ({ ...node, parameters: { ...node.parameters, servers: at ? ['docs'] : ['docs', 'tasks'] } }))
+  expect(renderToStaticMarkup(<Publication item={{ ...card, content: { ...card.content, agents: served } }} onResult={nothing} />)).toContain('<dt>Серверы MCP</dt><dd>docs, tasks')
+  expect(html).not.toContain('Серверы MCP')
   // A renewed approval: today's model beside each agent, and the old check said to be old.
   const profile = { id: graph.nodes[0]!.id, model: 'fast', effort: 'low', instruction: 'standard' } as const
   const renewed = renderToStaticMarkup(<Publication item={{ ...card, content: { ...card.content, memory: true, repositories: ['billing', 'web'], profiles: [profile], earlier: true } }} onResult={nothing} />)

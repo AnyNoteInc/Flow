@@ -57,8 +57,9 @@ export function publicationStore(db: Database.Database, mode: ExecutionMode) {
       'SELECT document FROM runtime.workflow_changes WHERE mode=? AND workflow_id=? AND revision=?').pluck().get(mode, workflow, revision);
     const graph = document === undefined ? undefined : workflowDocument.parse(JSON.parse(document));
     const roles = graph ? graphRoles(graph) : toolRole.options;
-    const uses = (scope: string) => roles.some(role => scope === role || (scope.startsWith('peer:') && scope.endsWith(':' + role))) ||
-      (roles.length > 0 && scope.startsWith('peer:') && scope.endsWith(':domain'));
+    // S8-06: only a step that names servers reaches any. In the training build the profile of a role may bring one of its own.
+    const served = graph && mode !== 'replay' ? roles.filter(role => graph.nodes.some(node => node.type === 'agent' && node.parameters.role === role && node.parameters.servers)) : roles;
+    const uses = (scope: string) => scope.startsWith('peer:') ? served.length > 0 && scope.endsWith(':domain') || served.some(role => scope.endsWith(':' + role)) : roles.some(role => scope === role);
     return {
       mode, policies: db.prepare<[], AccessSettings['policies'][number]>('SELECT scope,target,policy FROM permissions ORDER BY scope,target').all()
         .filter(row => uses(row.scope)),

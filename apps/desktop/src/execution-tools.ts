@@ -50,9 +50,9 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
       source: row.event.source, title: clean(row.event.title, 120), project: clean(row.event.project, 64) };
   }
   add('execution_list', 'Последние прогоны с фильтром по процессу и состоянию', (input, ctx) => {
-    if (ctx.subject.runId || (ctx.subject.workflowId && input.workflowId && input.workflowId !== ctx.subject.workflowId))
+    if (ctx.subject.workflowId && input.workflowId && input.workflowId !== ctx.subject.workflowId)
       throw new Error('Outside thread scope');
-    return { items: db.runs.recent({ ...input, workflowId: ctx.subject.workflowId ?? input.workflowId },[]).map(preview) };
+    return { items: db.runs.recent({ ...input, workflowId: ctx.subject.workflowId ?? input.workflowId }).map(preview) };
   });
   add('execution_get', 'Состояние и краткие результаты последних шагов прогона', ({ id }, ctx) => {
     const run = scoped(id, ctx);
@@ -125,6 +125,7 @@ export function executionTools({ db, deploy, queue, catalog, commands, builtinRe
       requester: ctx.subject.threadId, role: ctx.subject.role, tool: tool[action.operation], workflowId: id,
       action, current: action.version ? db.graphs.applied(id) : null,
       changes: [consequence[action.operation]], rights: db.publications.rights(id),
+      ...(ctx.subject.conversation && { conversation: ctx.subject.conversation }),
     });
     ctx.check();
     if (ctx.decision === 'ask') return commands.request(command, ctx);

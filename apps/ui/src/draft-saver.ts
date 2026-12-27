@@ -10,12 +10,14 @@ interface Options {
   replaced: (draft: VersionedWorkflow) => void
   /** What is not saved now and the version it goes on top of; null once everything is. */
   keep: (edits: { base: GraphRevision | null; graph: WorkflowDocument } | null) => void
+  /** Built on something «Поток» no longer has: it stays on the screen, and the core would refuse it. */
+  removed?: (graph: WorkflowDocument) => boolean
   delay?: number
 }
 const revisionOf = ({ revision, digest }: GraphRevision): GraphRevision => ({ revision, digest })
 
 /** Saves the draft while a person edits it: one request at a time, always on top of the last version the core confirmed. */
-export function draftSaver({ save, read, show, replaced, keep, delay = 900 }: Options) {
+export function draftSaver({ save, read, show, replaced, keep, removed, delay = 900 }: Options) {
   let base: GraphRevision | null = null
   let now: WorkflowDocument | undefined
   /** What the core has, or shows when there is no draft: a graph equal to it needs no saving. */
@@ -25,7 +27,7 @@ export function draftSaver({ save, read, show, replaced, keep, delay = 900 }: Op
   let blocked = false
   let holding = true
   /** Undefined while a field is unfinished. The parsed copy: a block built on the screen has its keys in another order. */
-  const ready = () => now && savedWorkflow.safeParse(cleanGraph(now)).data
+  const ready = () => now && !removed?.(now) ? savedWorkflow.safeParse(cleanGraph(now)).data : undefined
   const same = (graph?: WorkflowDocument) => !!graph && JSON.stringify(graph) === JSON.stringify(kept)
   /** By the rules of reading: what an earlier release saved is saved, even if it could not be saved again. */
   const clean = () => !now || same(workflowDocument.safeParse(cleanGraph(now)).data)

@@ -1,9 +1,0 @@
-.comm-connection, .comm-state { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.comm-state { justify-content: space-between; }
-.comm-control { padding: 12px; background: var(--surface); border-radius: var(--radius-medium); overflow-wrap: anywhere; min-width: 0; }
-.comm-control .comm-state { font: var(--title-medium); }
-.comm-control .comm-state small { font: var(--label-medium); color: var(--muted); }
-.comm-control .comm-state small[data-ready=true] { color: var(--success); }
-.comm-connection { margin-top: 8px; }
-.comm-meta { color: var(--secondary); font: var(--label-medium); margin-top: 6px; }
-.comm-connection [role=alert] { color: var(--error); font: var(--body-medium); }

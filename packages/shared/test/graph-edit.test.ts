@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cleanGraph, copyGraph, dailyMailGraph, duplicateStep, graphIssues, insertStep, mailSource, moveStep, newStep, offeredSteps, orderIssue, patchGraph, placeAt, places,
-  processTemplate, relink, removeStep, replaceStep, stepCatalog, summaryGraph, templateGraph, saveDraftInput, triggerCatalog, triggerIssue, usesMemory, describeGraphChanges, whyNot, workflowDocument, workflowTrigger,
+  cleanGraph, copyGraph, dailyMailGraph, duplicateStep, graphIssues as everyIssue, insertStep, mailSource, moveStep, newStep, offeredSteps, orderIssue, patchGraph, placeAt, places,
+  processTemplate, relink, removeStep, replaceStep, stepCatalog, summaryGraph, templateGraph, saveDraftInput, triggerCatalog, triggerIssue, usesMemory, describeGraphChanges, whyNot, withoutRemovedSteps, workflowDocument, workflowTrigger,
   type GraphNode, type StepType, type WorkflowDocument,
 } from '../src/index.js';
 
+const graphIssues = (graph: WorkflowDocument, live = true) => everyIssue(graph, live);
 const parameters: Record<StepType, object> = {
   letters: { source: 'apple', since: 'run' }, agent: { role: 'analyst', model: 'default', prompt: 'Задача' }, draft: { channel: 'run' },
   browser: { url: 'https://portal.example.ru/', task: 'Прочитай страницу', signin: 'saved' }, collect: { source: 'sentry', connection: 'sentry' },
@@ -136,6 +137,29 @@ describe('graphIssues', () => {
     expect(graphIssues(graph)).toEqual([]);
     expect(workflowDocument.parse(cleanGraph(graph))).toEqual(templateGraph('review', 'process'));
   });
+  it('names what the released app no longer has, and one press leaves a process that can be saved', () => {
+    const old = graphOf(['collect', 'agent', 'wait', 'draft'], { trigger: { kind: 'event', source: 'sentry', event: 'issue.created' } });
+    expect(graphIssues(old).map(({ node, field }) => [node, field])).toEqual([[undefined, 'trigger'], ['collect-0', 'type'], ['wait-2', 'type']]);
+    // The training profile keeps its recorded events, but no profile has the channels.
+    expect(graphIssues(old, false)).toEqual([]);
+    expect(graphIssues(graphOf(['agent', 'communicate']), false).map(({ field }) => field)).toContain('type');
+    for (const length of [1, 2, 3, 4]) for (const sequence of sequences(length)) {
+      const message = sequence.includes('communicate') || sequence.includes('awaitReply');
+      const graph = graphOf(sequence, message ? { schemaVersion: 2, trigger: { kind: 'message', source: 'mattermost', connection: 'team', scope: 'room' } } : {});
+      if (!workflowDocument.safeParse(graph).success) continue;
+      const kept = sequence.filter(type => !['collect', 'wait', 'communicate', 'awaitReply'].includes(type));
+      if (!kept.includes('agent')) { expect(kept).toEqual([]); continue; }
+      expect(graphIssues(withoutRemovedSteps(graph, true))).toEqual([]);
+    }
+  });
+  it('gives the agent of a process with letters no servers', () => {
+    const served = (type: StepType[]) => {
+      const graph = graphOf(type), agent = graph.nodes.find(node => node.type === 'agent')!;
+      return replaceStep(graph, { ...agent, parameters: { ...parameters.agent, servers: ['docs'] } } as GraphNode);
+    };
+    expect(graphIssues(served(['agent']))).toEqual([]);
+    expect(graphIssues(served(['letters', 'agent']))).toEqual([{ node: 'agent-1', field: 'servers', text: 'В процессе с «Письмами» агент работает без серверов MCP.' }]);
+  });
   it('allows a whole https link in an instruction and explains the rest', () => {
     const issue = (prompt: string) => {
       const graph = templateGraph('blank', 'process'), node = graph.nodes[0]!;
@@ -160,7 +184,8 @@ describe('graphIssues', () => {
 
 it('describes every block and start, and offers only what still works', () => {
   expect(Object.keys(stepCatalog).toSorted()).toEqual(types.toSorted());
-  for (const type of types) expect(!stepCatalog[type].retired).toBe((offeredSteps as readonly StepType[]).includes(type));
+  // «Ваше решение» works only on the team stand, so it is neither offered nor gone.
+  for (const type of types) expect(!stepCatalog[type].retired).toBe(type === 'approval' || (offeredSteps as readonly StepType[]).includes(type));
   for (const option of workflowTrigger.options) expect(triggerCatalog[option.shape.kind.value].title).toBeTruthy();
 });
 

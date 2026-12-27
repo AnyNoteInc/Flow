@@ -44,7 +44,6 @@ export function WorkflowAssistant({ graph, flush, asking, setAsking, canRun, liv
   graph: WorkflowDocument; flush: () => Promise<GraphRevision | undefined>; asking: boolean; setAsking: (value: boolean) => void
   canRun: boolean; live: boolean; close: () => void
 }) {
-  const conversation = graph.nodes.some(node => node.type === 'communicate')
   const [text, setText] = useState(live ? '' : 'Добавь проверку сводки')
   const [reply, setReply] = useState<AssistantReply>()
   const [error, setError] = useState('')
@@ -68,11 +67,11 @@ export function WorkflowAssistant({ graph, flush, asking, setAsking, canRun, liv
   }
   return <SidePanel title="Изменить с Codex" icon={<span className="workflow-tile-icon"><Sparkle size={20} /></span>} close={close}
     note="Codex поправит черновик этого процесса. Опубликовать правки сможете только вы.">
-    <form className="step-panel workflow-help" onSubmit={event => { event.preventDefault(); void request(conversation ? 'Проверь схему ответа на сообщение' : text) }}>
+    <form className="step-panel workflow-help" onSubmit={event => { event.preventDefault(); void request() }}>
       {generation === undefined ? <p>Для этого нужен вход в ChatGPT. <a href="#/extensions/connections">Войти</a></p> : <>
-        {!conversation && <Textarea aria-label="Что изменить" placeholder="Например: добавь агента, который проверит план" rows={4} value={text} maxLength={2000} readOnly={asking} autoFocus
-          onChange={event => setText(event.target.value)} />}
-        <div className="workflow-actions"><Button type="submit" variant="primary" disabled={asking || (!conversation && !text.trim())}>{conversation ? 'Проверить черновик с Codex' : 'Изменить'}</Button>
+        <Textarea aria-label="Что изменить" placeholder="Например: добавь агента, который проверит план" rows={4} value={text} maxLength={2000} readOnly={asking} autoFocus
+          onChange={event => setText(event.target.value)} />
+        <div className="workflow-actions"><Button type="submit" variant="primary" disabled={asking || !text.trim()}>Изменить</Button>
           {canRun && !live && <Button disabled={asking} onClick={() => void request('Запусти утверждённую сводку')}>Запросить запуск через Codex</Button>}</div>
       </>}
       {asking && <p role="status">Codex работает над процессом…</p>}

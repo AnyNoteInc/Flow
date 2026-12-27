@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Field, Option, Select, Textarea } from '@flow/design-system'
-import { closedAgentText, mailSource, resultPlace, stepCatalog, type GraphIssue, type GraphNode, type RunDetail, type StepInfo, type ToolAccess, type WorkflowDocument } from '@flow/shared'
+import { Button, Field, Option, Rows, Select, Switch, Textarea } from '@flow/design-system'
+import { closedAgentText, mailSource, removedStep, resultPlace, stepCatalog, type GraphIssue, type GraphNode, type RunDetail, type ServerCard, type StepInfo, type ToolAccess, type WorkflowDocument } from '@flow/shared'
 import { useModels } from './chat-context'
 import { ArrowBack, ArrowForward, Copy, Trash2 } from './icons'
 import { StepResult } from './last-run'
 import { blockStates, type BlockState } from './run-labels'
+import { useOwnerGeneration } from './owner'
 import { roleNames } from './setting-groups'
 import { SidePanel } from './side-panel'
 import { stepIcon } from './workflow-canvas'
@@ -28,6 +29,8 @@ function AgentFields({ step, graph, issue, update, seal }: FieldsProps & { step:
   const models = useModels(true) ?? []
   const { role, model, prompt } = step.parameters
   const set = (parameters: Partial<typeof step.parameters>, mark?: string) => update?.({ ...step, parameters: { ...step.parameters, ...parameters } }, mark)
+  /** The schema knows no empty list: an agent without servers has none in its settings (S8-06). */
+  const choose = (next: string[]) => { const { servers, ...rest } = step.parameters; void servers; update?.({ ...step, parameters: next.length ? { ...rest, servers: next } : rest }) }
   const known = model === 'default' || models.some(item => item.id === model)
   return <>
     <Setting label="Инструкция" issue={issue('prompt')}>
@@ -46,8 +49,42 @@ function AgentFields({ step, graph, issue, update, seal }: FieldsProps & { step:
         {!known && <Option value={model}>{model}</Option>}
       </Select>
     </Setting>
+    {mailSource(graph) || graph.deployment === 'team' ? step.parameters.servers && <Setting label="Серверы MCP" issue={issue('servers')} hint="На сервере команды агент работает без них.">
+      <div className="step-servers"><span>{step.parameters.servers.join(', ')}</span>{update && <Button variant="text" onClick={() => choose([])}>Убрать</Button>}</div>
+    </Setting> : <Servers {...{ step, graph }} issue={issue('servers')} choose={update && choose} />}
     {mailSource(graph) ? <p>{closedAgentText}</p> : <Tools role={role} />}
   </>
+}
+const maxServers = 8
+/** The servers of the person this agent works with. The rights of their tools stay on the pages of the servers. */
+function Servers({ step, graph, issue, choose }: Pick<FieldsProps, 'graph'> & { step: Extract<GraphNode, { type: 'agent' }>; issue?: string; choose?: (names: string[]) => void }) {
+  const generation = useOwnerGeneration()
+  const [cards, setCards] = useState<ServerCard[]>()
+  useEffect(() => {
+    const api = window.flow
+    if (!api || generation === undefined) return setCards(undefined)
+    let active = true
+    const read = () => { api.mcp.list({ generation }).then(({ items }) => { if (active) setCards(items) }, () => { if (active) setCards(undefined) }) }
+    const stop = api.on('mcp.changed', read)
+    read()
+    return () => { active = false; stop() }
+  }, [generation])
+  const { role, servers = [] } = step.parameters
+  const fits = ({ roles, projects, workflows, origin }: ServerCard) => roles.includes(role) && (!projects.length || projects.includes(graph.project)) &&
+    (!workflows.length || workflows.includes(graph.id)) && (origin.kind !== 'repo' || origin.key === graph.project)
+  // A server of the repository of this project comes before one of the same name for every project.
+  const found = new Map(cards?.filter(fits).sort((a, b) => Number(a.origin.kind === 'repo') - Number(b.origin.kind === 'repo')).map(card => [card.name, card]))
+  const names = [...new Set([...servers, ...found.keys()])].sort()
+  if (cards && !names.length) return <p>Чтобы агент работал с другими системами, <a href="#/extensions/mcp">добавьте сервер MCP</a>.</p>
+  if (!names.length) return null
+  return <div className="step-setting"><Rows title="Серверы MCP">{names.map(name => {
+    const card = found.get(name), on = servers.includes(name)
+    return <Switch key={name} label={card?.title ?? name} checked={on} disabled={!choose || !on && servers.length >= maxServers}
+      hint={!cards ? undefined : !card ? 'Этому агенту он недоступен. Проверьте его в «Расширениях».' : card.status !== 'on' ? 'Сейчас не работает.' : undefined}
+      onChange={next => choose?.(next ? [...servers, name] : servers.filter(item => item !== name))} />
+  })}</Rows>
+    {issue ? <small role="alert">{issue}</small> : <small>{servers.length >= maxServers ? 'Больше восьми серверов выбрать нельзя. ' : ''}<a href="#/extensions/mcp">Права инструментов</a></small>}
+  </div>
 }
 /** What the agent may call without asking, or with a question, by the rights of its role. */
 function Tools({ role }: { role: keyof typeof roleNames }) {
@@ -134,8 +171,8 @@ export interface StepEdit {
 }
 
 /** One block: what it does, takes and gives, its settings, and how it ended last time. */
-export function StepPanel({ step, graph, issues = [], edit, locked, check, run, here, close, info = stepCatalog[step.type], children }: {
-  step: GraphNode; graph: WorkflowDocument; issues?: GraphIssue[]; edit?: StepEdit
+export function StepPanel({ step, graph, live, issues = [], edit, locked, check, run, here, close, info = stepCatalog[step.type], children }: {
+  step: GraphNode; graph: WorkflowDocument; live: boolean; issues?: GraphIssue[]; edit?: StepEdit
   /** Why nothing here can be changed. */
   locked?: ReactNode
   /** What the block answered in the check of this draft. */
@@ -172,7 +209,7 @@ export function StepPanel({ step, graph, issues = [], edit, locked, check, run, 
   </>}>
     <div className="step-panel" ref={body}>
       <p>{info.does}</p>
-      {info.retired && <p role="alert">{info.retired}</p>}
+      {removedStep(step, live) && <p role="alert">{info.retired}</p>}
       <dl>
         <div><dt>Получает</dt><dd>{info.takes}</dd></div>
         <div><dt>Отдаёт</dt><dd>{info.gives}</dd></div>

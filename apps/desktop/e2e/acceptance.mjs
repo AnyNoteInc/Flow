@@ -51,11 +51,11 @@ async function prepareAccount(page, migrated) {
   if (!migrated) await press('Светлая');
   await page.locator('html[data-theme=' + (migrated ? 'dark' : 'light') + ']').waitFor();
   const groups = page.getByRole('navigation', { name: 'Группы настроек' }).getByRole('button');
-  assert.equal(await groups.count(), 11);
+  assert.equal(await groups.count(), 8);
   for (const group of await groups.all()) {
     await group.click();
     assert.equal(await group.getAttribute('aria-current'), 'true');
-    assert.ok((await page.locator('.preferences-form header small').textContent()).trim());
+    assert.equal(await page.locator('.preferences-form header h2').textContent(), (await group.textContent()).trim());
     assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1), await group.innerText());
   }
   await press('Codex и модели');
@@ -179,7 +179,7 @@ for (const migrated of [false, true]) test('local acceptance on ' + (migrated ? 
     await page.getByText(/Новый способ запуска · По будням в 09:00 · Europe\/Moscow/).waitFor();
     assert.deepEqual(await plans(), []);
     await button('Принять правку').click();
-    await page.getByText('Предложение принято.').waitFor();
+    await page.getByText('Принято.', { exact: true }).waitFor();
     await link('К процессу').click();
     await tile(page, 'Запуск').getByText('По будням в 09:00').waitFor();
     await page.getByRole('heading', { name: 'Утренняя сводка', level: 1 }).waitFor();

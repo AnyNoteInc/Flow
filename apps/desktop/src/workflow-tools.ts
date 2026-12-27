@@ -33,6 +33,8 @@ export function workflowTools(options: Options): ToolCatalog {
   }
   function save(tool: WorkflowTool, ctx: ToolContext, graph: WorkflowDocument, expected: GraphRevision | null) {
     ctx.check();
+    // Before a card is made: a person must not be asked to approve what cannot be saved.
+    if (catalog.removed(graph)) throw new Error('Removed steps');
     firstDate(graph.trigger);
     if (ctx.decision === 'ask') return options.commands.draft(tool, graph, expected, ctx);
     const value = catalog.save({ graph, expected }, author(tool, ctx));
