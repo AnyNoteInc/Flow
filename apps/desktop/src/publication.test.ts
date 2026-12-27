@@ -8,7 +8,7 @@ import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
 import { sampleArea } from '@flow/integrations';
 import { messageGrant } from './message-routing';
-import { communicationGraph,connectSteps, dailyMailGraph, isExchangeMail, summaryGraph, type GraphRevision, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared';
+import { communicationGraph,connectSteps, dailyMailGraph, isExchangeMail, stepSource, summaryGraph, type GraphRevision, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { workflowDeployments } from './deployments';
 import { graphReferences, publicationService, revisionOf, type PublicationService } from './publication';
@@ -621,7 +621,7 @@ it('names the same roles and connections as the publication card did before S7-1
     const message = graph.trigger.kind === 'message' ? graph.trigger : undefined;
     const delivery = graph.nodes.find(n => n.type === 'communicate')?.parameters;
     return [...isExchangeMail(graph) ? ['okno'] : [], ...message ? [message.connection] : [], ...delivery?.target === 'notice' ? [delivery.connection] : [],
-      ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] : node.type === 'wait' ? [node.parameters.source] : [])];
+      ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] : stepSource(node) ?? [])];
   }
   const { trigger } = sampleArea('mattermost');
   const waiting = structuredClone(graph);

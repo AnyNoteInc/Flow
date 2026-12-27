@@ -12,7 +12,7 @@ const graph = { id: 'journal', name: 'Журнал', nodes: [
 const run = { id: 'run', workflowId: 'journal', version } as never;
 const step = (kind: string, nodeId: string | null, status = 'completed') => ({ kind, nodeId, status, summary: kind === 'agent' ? 'Отчёт' : null });
 const runs = () => graphRuns({ version: () => ({ graph, ...version }) } as never, (() => {}) as never, () => undefined, () => {}, () => undefined,
-  () => true, undefined, undefined, { recent: () => [], connection: () => undefined, comment: () => undefined, area: {} as never, note: () => '' });
+  () => true, undefined, undefined, { recent: () => [], connection: () => undefined, comment: () => undefined, found: () => undefined, area: {} as never, note: () => '' });
 
 it('completes a process that ends with the browser step after a restart', () => {
   expect(runs().validateCompletion(run, [step('dispatch', null), step('agent', 'analyst'), step('browser', 'site')] as never)).toBe(true);
@@ -36,7 +36,7 @@ it('gives the whole report of the browser step to the agent after it, and tells 
   const agent = answering('Вывод.');
   const full = vi.fn((_: string, id: string) => id === 'b' ? 'Полный отчёт с сайта. '.repeat(40) : undefined);
   const plans = graphRuns({ version: () => ({ graph: { ...graph, nodes }, revision: 1, digest: 'c'.repeat(64) }) } as never, agent, () => undefined, () => {},
-    () => undefined, () => true, undefined, undefined, { recent: () => [], connection: () => undefined, comment: () => undefined, area: {} as never, note: () => '' }, undefined, full);
+    () => undefined, () => true, undefined, undefined, { recent: () => [], connection: () => undefined, comment: () => undefined, found: () => undefined, area: {} as never, note: () => '' }, undefined, full);
   const first = [done('dispatch', 'd', null)];
   await plans.execute(context(nodes, 0, first));
   expect(agent.mock.calls[0]![2]).not.toHaveProperty('external');
@@ -46,12 +46,30 @@ it('gives the whole report of the browser step to the agent after it, and tells 
   expect(agent.mock.calls[1]![2]).toMatchObject({ external: true, workflowId: 'journal' });
 });
 
+it('tells the agent after a wait what was found, and the core that the answer rests on it (S8-10)', async () => {
+  const graph = templateGraph('blank', 'blank'), wait = { id: 'build', name: 'Сборка', type: 'wait', position: [0, 0], parameters: {
+    subject: { kind: 'page', url: 'https://example.invalid/build', login: false }, rule: { kind: 'changed' }, everyMinutes: 60, timeoutMinutes: 600 } } as GraphNode;
+  const nodes = [wait, ...graph.nodes], agent = answering('Вывод.');
+  const after = (response: string, found?: object) => {
+    const plans = graphRuns({ version: () => ({ graph: { ...graph, nodes }, revision: 1, digest: 'c'.repeat(64) }) } as never, agent, () => undefined, () => {},
+      () => undefined, () => true, undefined, undefined, { recent: () => [], connection: () => undefined, comment: () => undefined, found: () => found as never, area: {} as never, note: () => '' });
+    const first = [done('dispatch', 'd', null)], next = context(nodes, 1, [...first, done('wait', 'w', 'build')]) as { request: object };
+    return plans.execute(context(nodes, 0, first)).then(() => plans.execute({ ...next, request: { ...next.request, response } } as never));
+  };
+  await after('reply', { title: 'Сборка магазина', facts: { state: 'готово' } });
+  expect(agent.mock.calls[0]![0].input).toContain('условие выполнено (данные): {"title":"Сборка магазина","facts":{"state":"готово"}}');
+  expect(agent.mock.calls[0]![2]).toMatchObject({ external: true });
+  await after('timeout');
+  expect(agent.mock.calls[1]![0].input).toContain('срок истёк, условие не выполнено');
+  expect(agent.mock.calls[1]![2]).not.toHaveProperty('external');
+});
+
 it('runs the agents of a process with letters without the job of the run (S8-11)', async () => {
   const graph = copyGraph(dailyMailGraph(), 'mail-copy', 'Письма');
   const agent = answering('Две задачи.');
   const letters = { owner: 'a'.repeat(64), read: vi.fn().mockResolvedValue({ summary: 'Прочитанных писем — 1.', text: 'Вера · Сверка' }), check: vi.fn() };
   const start = (mail?: object) => graphRuns({ version: () => ({ graph, revision: 1, digest: 'c'.repeat(64) }) } as never, agent, () => undefined, () => {},
-    () => undefined, () => true, undefined, undefined, { recent: () => [], connection: () => undefined, comment: () => undefined, area: {} as never, note: () => '', ...mail });
+    () => undefined, () => true, undefined, undefined, { recent: () => [], connection: () => undefined, comment: () => undefined, found: () => undefined, area: {} as never, note: () => '', ...mail });
   const first = [done('dispatch', 'd', null)];
   await expect(start().execute(context(graph.nodes, 0, first))).rejects.toThrow('Mail unavailable');
   const plans = start({ mail: { letters: () => letters } });

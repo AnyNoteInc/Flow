@@ -243,7 +243,7 @@ it.each(['reply','timeout','cancel','revoked'])('binds a reply received before r
   const engine=createWatcher({store:db.watches,now:()=>instant,current:account.owner,
     limits:()=>({maximum:6,semantic:true,days:14}),permitted:()=>true,
     failed:vi.fn(),check:vi.fn(),sensitive:()=>false,notify(user,hit){if (user && hit) waits.received(user,hit);}});
-  const waits=replyWaits(db.runs,{resumeWait,cancel},engine,account.owner,vi.fn(),db);
+  const waits=replyWaits(db.runs,{resumeWait,cancel,fail:vi.fn()},engine,account.owner,vi.fn(),db);
   try {
     waits.changed(db.runs.get(run.id));
     const inbound=sampleReply(sent)!;

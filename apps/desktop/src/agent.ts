@@ -1,7 +1,7 @@
 import { chatRoutes, type BranchChat, type ChatServices } from './conversations';
 import { noteReceipt, type ToolAuthority, type ToolTurn } from '@flow/mcp';
 import type { AgentJob } from './summary';
-import type { WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply, ComputerMailTask } from '@flow/shared';
+import type { ObservationCheck, WatchCheck, WorkflowTestTarget, ToolSubject, AssistantRequest, AssistantReply, ComputerMailTask } from '@flow/shared';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -880,7 +880,7 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       throw new Error('Сеанс изменился.');
     return result.lines.filter(line => !redactor.containsSecret(line));
   }
-  async function checkWatch(user: string, input: WatchCheck, signal: AbortSignal) {
+  async function checkWatch(user: string, input: WatchCheck | ObservationCheck, signal: AbortSignal) {
     const session = hostSession;
     if (owner() !== user || !session || changingAuth || redactor.containsSecret(JSON.stringify(input))) throw new Error('Watch disabled');
     const threadId = randomUUID();
@@ -963,6 +963,27 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
       return reply.answer;
     } finally { signal.removeEventListener('abort', abort); }
   }
+  /** S8-10: how the window of a program looks now. The caller has checked the program and holds the screen; no model sees it. */
+  async function computerView(app: string, signal: AbortSignal) {
+    const user = owner(), session = hostSession, threadId = randomUUID();
+    if (mode !== 'live' || process.platform !== 'darwin' || !user || !session || account.method !== 'chatgpt') throw new Error('View unavailable');
+    const bundle = await computer.usable();
+    if (!bundle || user !== owner() || session !== hostSession) throw new Error('View unavailable');
+    signal.throwIfAborted();
+    const abort = () => { void invoke({ method: 'cancel', threadId }, 4000).catch(() => {}); };
+    signal.addEventListener('abort', abort, { once: true });
+    try {
+      const reply = await invoke({ method: 'computerView', session, threadId, app, computer: bundle }, 150_000);
+      signal.throwIfAborted();
+      if (user !== owner() || session !== hostSession || reply.type !== 'computerView') { abort(); throw new Error('View failed'); }
+      return reply.text;
+    } finally { signal.removeEventListener('abort', abort); }
+  }
+  /** What the person typed in the open conversation, for what only their own words may allow. The core's words and the agent's do not count. */
+  function wrote(user: string, conversation: string) {
+    if (user !== owner() || chat.session !== conversation) return [];
+    return chat.messages.flatMap(message => message.role === 'user' && !message.decision && !message.notice ? [message.text] : []);
+  }
   async function graphAgent(task: GraphAgentTask, signal: AbortSignal, job?: AgentJob & { area?: 'browser' }) {
     // Live graph threads run in the employee's Codex; codex-host seals any
     // thread whose scope does not name one repository without the perimeter flag.
@@ -1012,5 +1033,5 @@ export function startAgent({ home, vault, logs, redactor, publish: deliver, conf
   };
   // Text removed before the last exit goes now, without waiting for a sign-in.
   routes.sweep();
-  return { handlers, owner, decided, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
+  return { handlers, owner, decided, communicationQuestion, accessChanged, personalNotes, sessionId: () => hostSession, checkWatch, status, openReplay, computerStatus: computer.status, interfaceCheck, computerMail, computerView, wrote, close, rebuild, saveMemory: memory.save, gatewayLost, workflow, graphAgent, activeSubject, assist, acceptedDraft };
 }

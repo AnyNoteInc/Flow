@@ -6,6 +6,7 @@ import { actionLabels, watchCreators, watchDate, watchLabels, watchSources, type
 import {commHref,type CommData} from './comm-data'
 import { conditionLabel, useWatchConnections } from './company-watch-fields'
 import { WatchForm, scenarioFor } from './watch-form'
+import { ObservedRow } from './observation-cards'
 import './watches.css'
 
 const labels = {mail:MessagesSquare,mattermost:MessagesSquare,telegram:MessagesSquare,jira: CheckCircle2, gitlab: GitBranch, sentry: Activity }
@@ -26,7 +27,7 @@ export function Watches({ data, selected, conversations, live = false }: { live?
   const visible = items.filter(item => (!source || item.source === source) && (!creator || item.creator === creator) &&
     (!activeOnly || item.status === 'waiting'))
   const count = items.filter(item => item.status === 'waiting').length
-  async function act(item: WatchView, example?: SourceExample) {
+  async function act(item: Pick<WatchView, 'id' | 'revision'>, example?: SourceExample) {
     if (busy || !window.flow || generation === undefined) return
     fail(false)
     show('')
@@ -72,7 +73,7 @@ export function Watches({ data, selected, conversations, live = false }: { live?
     }} />}
     {failed && <p role="alert">Источник или версия наблюдения недоступны. Проверьте состояние подключения.</p>}
     {result && <p role="status">{result}</p>}
-    {!visible.length && <Card className="watch-blank">
+    {!visible.length && !data.observations.length && <Card className="watch-blank">
       <div><Eye size={32} /></div>
       <h2>{items.length ? 'Ничего не найдено' : 'Не пропустите ответ'}</h2>
       <p>{items.length ? 'Попробуйте изменить фильтры.' : 'Узнайте, когда закроют задачу, ответят в обсуждении или повторится ошибка. Результат появится во «Входящих».'}</p>
@@ -80,6 +81,8 @@ export function Watches({ data, selected, conversations, live = false }: { live?
         <Button variant="tonal" disabled={!connected} onClick={() => edit('new')}>{live ? 'Новое наблюдение' : 'Следить за PAY-241'}</Button>}
     </Card>}
     <div className="watch-list">
+      {data.observations.filter(item => !activeOnly || item.status === 'waiting').map(item =>
+        <ObservedRow key={item.id} item={item} busy={busy} onCancel={() => void act(item)} />)}
       {visible.map(item => {
         const Icon = labels[item.source]
         const active = item.status === 'waiting'

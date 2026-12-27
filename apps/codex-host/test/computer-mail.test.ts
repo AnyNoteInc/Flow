@@ -238,8 +238,37 @@ async function setup(options: Options = {}) {
       ...(options.verified ?? !options.exchange ? { computer } : {}), task: options.exchange ? { ...task, exchange } : task });
     return posted.findLast(item => 'id' in item && item.id === 'read');
   };
-  return { root, host, sent, live, posted, run };
+  const view = async (app = 'com.apple.iCal', session = account.session) => {
+    await host.handle({ id: 'view', method: 'computerView', session, threadId: task.threadId, app, computer });
+    return posted.findLast(item => 'id' in item && item.id === 'view');
+  };
+  return { root, host, sent, live, posted, run, view };
 }
+
+it('shows the core the window of one app: no turn of a model, nothing of a picture, no session left (S8-10)', async () => {
+  const { root, sent, live, posted, view } = await setup({ text: 'Встреча в 15:00' });
+  expect(await view()).toEqual({ id: 'view', type: 'computerView', text: 'Встреча в 15:00' });
+  expect(live.mock.calls).toEqual([[false, undefined, computer]]);
+  expect(sent.filter(call => call.method === 'mcpServer/tool/call')).toMatchObject([
+    { params: { ...selection, arguments: { code: 'await cua.getApp("com.apple.iCal")' } } }, { params: { tool: 'turn_ended' } }]);
+  expect(sent.some(call => call.method === 'turn/start')).toBe(false);
+  expect(JSON.stringify(posted)).not.toContain('private-image');
+  expect(existsSync(join(root, 'workspace', 'sealed', task.threadId))).toBe(false);
+});
+
+it.each([{ otherAccount: true }, { replay: true }, { runtime: { ...server, runtimeStatus: 'failed' } }, { extraReader: server }])(
+  'does not look at an app without the runtime and the account of the chat (%#)', async options => {
+    const { sent, view } = await setup(options);
+    expect(await view()).toMatchObject({ type: 'fault' });
+    expect(sent.some(call => call.method === 'mcpServer/tool/call')).toBe(false);
+  });
+
+it('does not look at an app for an earlier session or by a name that is no app', async () => {
+  const { sent, view } = await setup();
+  expect(await view('com.apple.iCal', randomUUID())).toMatchObject({ type: 'fault' });
+  await view('com.apple.iCal"); await cua.click(1); ("').catch(() => {});
+  expect(sent.some(call => call.method === 'mcpServer/tool/call')).toBe(false);
+});
 
 it.each([true, false])('pins the reader after the initial account announcement (Exchange %s)', async exchange => {
   const { sent, live, run, posted } = await setup({ exchange, update: 'startup' });
@@ -367,7 +396,7 @@ it('does not allow caller text, tool grants or any script except the literal get
   expect(computerMailTask.safeParse({ ...task, prompt: 'read another mailbox' }).success).toBe(false);
   expect(hostRequest.safeParse({ method: 'computerMail', task, id: '1', session: randomUUID(), tools: true }).success).toBe(false);
   const rpc = protocol['mcpServer/tool/call'].input;
-  for (const code of ['await cua.getApp("Other")', 'await cua.getState()', selection.arguments.code + '; await mail.click({})'])
+  for (const code of ['await cua.getApp("com.apple.mail"); await cua.click(1)', 'await cua.getApp("com.apple.mail\\")")', 'await cua.getApp("")', 'await cua.getState()', selection.arguments.code + '; await mail.click({})'])
     expect(rpc.safeParse({ ...selection, threadId: 't', arguments: { code } }).success).toBe(false);
 });
 

@@ -25,8 +25,8 @@ const version = { revision: 1, digest: 'a'.repeat(64) };
 const input = { id: graph.id, version, testId: randomUUID() };
 const agent = vi.fn(async ({ model }: GraphAgentTask) => ({ model, threadId: randomUUID(), report: 'Три тестовые ошибки' }));
 const withNodes = (nodes: GraphNode[]) => workflowDocument.parse({ ...graph, nodes, connections: connectSteps(nodes) });
-const wait = (source: 'gitlab' | 'jira' | 'sentry', target: string): GraphNode =>
-  ({ id: 'wait', name: 'Ожидание', type: 'wait', position: [400, 0], parameters: { source, target, timeoutMinutes: 60 } });
+const waiting = (parameters: Extract<GraphNode, { type: 'wait' }>['parameters']): GraphNode => ({ id: 'wait', name: 'Ожидание', type: 'wait', position: [400, 0], parameters });
+const observed = waiting({ subject: { kind: 'page', url: 'https://status.example/', login: false }, rule: { kind: 'changed' }, everyMinutes: 15, timeoutMinutes: 60 });
 
 it('checks a process against saved company connections, not the recorded fixture', () => {
   const { validate, fixture } = substituteValidation(company.connection);
@@ -35,9 +35,9 @@ it('checks a process against saved company connections, not the recorded fixture
   expect(substituteValidation(() => undefined).validate(graph)).toEqual({ ok: false, reason: 'missingFixture' });
   expect(substituteValidation(() => gitlab).validate(graph)).toEqual({ ok: false, reason: 'missingFixture' });
   const [source, analyst, message] = graph.nodes as [GraphNode, GraphNode, GraphNode];
-  expect(validate(withNodes([source, analyst, wait('gitlab', 'mr-42'), message]))).toMatchObject({ ok: true });
-  expect(validate(withNodes([source, analyst, wait('jira', 'SHOP-7'), message]))).toMatchObject({ ok: true });
-  expect(validate(withNodes([source, analyst, wait('sentry', 'CHECKOUT-1'), message]))).toEqual({ ok: false, reason: 'forbidden' });
+  expect(validate(withNodes([source, analyst, observed, message]))).toMatchObject({ ok: true });
+  // S8-10: a step written by an older version opens, but it waited for a connection that is gone.
+  expect(validate(withNodes([source, analyst, waiting({ source: 'gitlab', target: 'mr-42', timeoutMinutes: 60 }), message]))).toEqual({ ok: false, reason: 'removed' });
   expect(validate({ ...graph, nodes: [{ ...source, type: 'code' } as never] })).toEqual({ ok: false, reason: 'forbidden' });
 });
 

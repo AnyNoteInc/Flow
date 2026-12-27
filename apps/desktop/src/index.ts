@@ -41,6 +41,8 @@ import { ownBundleIds } from './own-bundle';
 import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { testEncryption, testVault } from './test-vault';
 import { localFolderHandlers } from './local-folders';
+import { localPaths, localRepositories, repositoryPerimeter } from './watch-local';
+import { appReader, maskLines, observationReader, toolReader } from './watch-read';
 import { localBranchHandlers } from './local-branches';
 import { authorizedBrowserStep } from './agent-scope';
 import { companyConnections } from './company-connections';
@@ -161,7 +163,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     status: () => {
       try {
         const update = updates?.available();
-        return { running: storage?.runs.overview().totals.running ?? 0, pending: (storage?.inbox.list({ status: 'pending' }, { owner: agent?.owner() }).length ?? 0) + (programs?.waiting() ?? 0) + (browserAgent?.waiting() ?? 0), ...(update && { update }) };
+        return { running: storage?.runs.overview().totals.running ?? 0, pending: (storage?.inbox.list({ status: 'pending' }, { owner: agent?.owner() }).length ?? 0) + (programs?.waiting() ?? 0) + (browserAgent?.waiting() ?? 0) + (processes?.watchesWaiting() ?? 0), ...(update && { update }) };
       } catch { return { running: 0, pending: 0 }; }
     },
   });
@@ -173,8 +175,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
   }
   // S8-08: the agent waits, and the person may be in another program. The words never name what is on the card.
   const shownNotices = new Set<Notification>();
-  function attention(text: string, address: string) {
-    if (!system.notify('inbox') || isolated || mainWindow?.isFocused() || !Notification.isSupported()) return;
+  function attention(text: string, address: string) { if (system.notify('inbox')) outside(text, address); }
+  function outside(text: string, address: string) {
+    if (!system.notifies() || isolated || mainWindow?.isFocused() || !Notification.isSupported()) return;
     const notice = new Notification({ title: 'Поток', body: text });
     shownNotices.add(notice);
     const forget = () => shownNotices.delete(notice);
@@ -203,7 +206,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     log: (event, data) => logs.log('warn', 'browser.' + event, browserLogs[event], data && { data }),
   });
   function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
-    if (['runs.changed', 'inbox.changed', 'inbox.new', 'inbox.publication', 'inbox.command', 'updates.changed', 'computer.reviews', 'browser.reviews'].includes(channel)) refreshBar();
+    if (['runs.changed', 'inbox.changed', 'inbox.new', 'inbox.publication', 'inbox.command', 'updates.changed', 'computer.reviews', 'browser.reviews', 'watches.changed'].includes(channel)) refreshBar();
     if (channel === 'settings.accessChanged') agent?.accessChanged();
     if (channel === 'agent.screen') activity?.screen(payload as FlowEvents['agent.screen']);
     if (['runs.changed', 'run.step', 'runs.capacity', 'settings.changed', 'settings.accessChanged', 'schedules.changed',
@@ -660,6 +663,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     powerMonitor.on('suspend', polled.suspend);
     powerMonitor.on('suspend', observed.stop);
     powerMonitor.on('resume', polled.resume);
+    const serverTools = toolReader(subject => external?.operations(subject) ?? imports?.operations(subject) ?? [], db.permissions.audit);
     processes = await createProcesses(db, logs, publish, redactor, home,
       (task, signal) => {
         // S6-17.3d2: outside the test profile the core already scoped the task to the company repository.
@@ -681,7 +685,14 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       { tools: browserAgent, vault: stepVault,
         agent: (task, signal, job) => agent!.graphAgent({ ...task, ...(!replay && { scope: { code: false as const, reason: 'none' as const } }) }, signal, job),
         restoreTokens: tokens => engine ? engine.restoreTokens(tokens) : Promise.reject(new Error('No engine')),
-        log: (level, event, message, run) => logs.log(level, event, message, { source: 'engine', run }) });
+        log: (level, event, message, run) => logs.log(level, event, message, { source: 'engine', run }) },
+      // S8-10: observations read with the core's own hands; the only words of a hit outside the window are the person's title.
+      { home, window: () => mainWindow, dialog: () => dialog, looks: bundle => programs!.looks(bundle), readable: serverTools.readable,
+        reader: observationReader({ browser: browser.read, tool: serverTools.read, path: localPaths(home),
+          repository: localRepositories({ db, home, folders }), perimeter: subject => repositoryPerimeter({ db, home, folders }, subject),
+          app: appReader({ looks: bundle => programs!.looks(bundle), withScreen, view: agent.computerView }),
+          mask: text => maskLines(text, redactor.containsSecret, redactor.text) }),
+        attention: ({ id, title }) => outside('Наблюдение «' + title + '»', '#/inbox?item=' + id) });
     const steps = browserAgent;
     browser.agent.onResume((tab, run) => steps.resumed(tab, run));
     if (shutdown.exiting()) return;

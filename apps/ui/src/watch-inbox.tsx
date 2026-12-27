@@ -1,7 +1,7 @@
 import {commHref} from './comm-data'
 import { useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import { issueStatusWatch,type CommRow, type WatchCard, type WatchProposalCard, type WatchDecision } from '@flow/shared'
+import { issueStatusWatch,type CommRow, type EventCard, type EventOperation, type WatchProposalCard, type WatchDecision } from '@flow/shared'
 import { Eye } from './icons'
 import { actionLabels, watchDate, watchSources, type WatchData } from './watch-data'
 import { workflowLink } from './routes'
@@ -31,7 +31,7 @@ const status = { pending: 'Новая карточка', read: 'Прочитан
   expired: 'Запрос устарел', applying: 'Ожидает запуска' }
 export function ObservationCard({ item, generation, onResult,conversation,watches }: {
   conversation?:CommRow;watches:WatchData;
-  item: WatchCard; generation: number; onResult: (text: string) => void
+  item: EventCard; generation: number; onResult: (text: string) => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, fail] = useState(false)
@@ -102,13 +102,13 @@ export function ObservationCard({ item, generation, onResult,conversation,watche
   </article>
 }
 
-export function ObservationProposal({ generation, item, onResult,rows }: {
+export function ObservationProposal({ generation, item, operation, onResult,rows }: {
   rows:CommRow[];
-  generation: number; item: WatchProposalCard; onResult: (text: string) => void
+  generation: number; item: WatchProposalCard; operation: EventOperation; onResult: (text: string) => void
 }) {
   const [busy, wait] = useState(false)
   const [error, fail] = useState(false)
-  const { proposal: { operation }, id, version, digest } = item
+  const { id, version, digest } = item
   const title = { create: 'Создать наблюдение', update: 'Изменить наблюдение', cancel: 'Снять наблюдение' }[operation.op]
   const input = operation.op === 'create' ? operation.input : operation.op === 'cancel' ? operation.previous :
     { ...operation.previous, ...operation.patch }

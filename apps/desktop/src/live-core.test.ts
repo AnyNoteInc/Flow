@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,10 +9,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createConfigService } from '@flow/config';
 import { openStorage, type Storage } from '@flow/db';
 import type { N8nApi } from '@flow/engine';
-import { normalizeChange, normalizeIssue, readObservability, recordedObservability } from '@flow/integrations';
+import { normalizeIssue, readObservability, recordedObservability } from '@flow/integrations';
 import { createRedactor, createSessionLogger } from '@flow/logging';
-import { companySummaryGraph, defaultObservabilityLimits, reviewPayload, type AccessSettings, type CompanyCommit, type CompanyMergeRequest, type RoutedEvent, type ServiceConnection, type SourceKind, type StepKind, type WorkflowTask } from '@flow/shared';
+import { companySummaryGraph, defaultObservabilityLimits, issueStatusWatch, reviewPayload, type AccessSettings, type CompanyCommit, type CompanyMergeRequest, type RoutedEvent, type ServiceConnection, type StepKind, type WorkflowTask } from '@flow/shared';
+import type { ToolCatalog } from '@flow/mcp';
 import { localProject } from './access';
+import type { Decision } from './computer-access';
+import { localPaths } from './watch-local';
+import { observationReader } from './watch-read';
 import { authorizedStep } from './agent-scope';
 import { authorizeCompanyDelivery } from './company-delivery';
 import type * as CompanyFixModule from './company-fix';
@@ -44,12 +50,15 @@ const user = 'a'.repeat(64);
 const quiet = async (): Promise<never> => { throw new Error('Not expected'); };
 
 let home: string, folder: string, db: Storage, core: Awaited<ReturnType<typeof createProcesses>>;
-let accept: (event: RoutedEvent) => string, online: (source: SourceKind, ready: boolean) => void, signedIn: string | undefined, config: ReturnType<typeof createConfigService>;
+let accept: (event: RoutedEvent) => string, signedIn: string | undefined, config: ReturnType<typeof createConfigService>;
 let logs: ReturnType<typeof createSessionLogger>, memories: ReturnType<typeof processMemories>;
 const executions = new Map<string, { workflowId: string; status: string }>();
 const develop = vi.fn();
 const mergeRequest = vi.fn(), post = vi.fn();
 let tamper = false;
+// S8-10: what an observation reads, what the person typed in the chat and what they are told.
+const site = { url: '', body: '', status: 200, server: undefined as Server | undefined };
+const attention = vi.fn(), decided = vi.fn<(conversation: string, decision: Decision) => void>(), picked = vi.fn(), said: string[] = [];
 /** What GitLab's Commits API does with an approved change: one commit on a new branch from `start`. */
 async function commit(input: CompanyCommit) {
   const copy = join(folder, 'gitlab-' + randomUUID());
@@ -103,6 +112,13 @@ beforeEach(async () => {
   post.mockReset().mockResolvedValue('9001');
   mergeRequest.mockReset().mockImplementation(async (input: CompanyMergeRequest) =>
     ({ iid: 18, title: input.title, url: 'https://git.corp.test/shop/checkout/-/merge_requests/18' }));
+  for (const spy of [attention, decided, picked]) spy.mockReset();
+  Object.assign(site, { body: '<title>Сборка 12</title><p>Идёт</p>', status: 200, server: createServer((_request, response) => {
+    response.writeHead(site.status, { 'content-type': 'text/html; charset=utf-8' }).end(site.body);
+  }) });
+  said.length = 0;
+  await new Promise<void>(done => site.server!.listen(0, '127.0.0.1', done));
+  site.url = 'http://127.0.0.1:' + (site.server!.address() as AddressInfo).port + '/build';
   signedIn = user;
   home = realpathSync(mkdtempSync(join(tmpdir(), 'flow-live-core-')));
   folder = realpathSync(mkdtempSync(join(tmpdir(), 'flow-live-git-')));
@@ -122,9 +138,10 @@ beforeEach(async () => {
     projects: ['checkout'], token: '${secret:company.sentry.token}' }, null);
   const redactor = createRedactor();
   logs = createSessionLogger(home, { redactor });
-  const account = { owner: () => signedIn, sessionId: () => signedIn && 'session', checkWatch: quiet, communicationQuestion: quiet };
+  const account = { owner: () => signedIn, sessionId: () => signedIn && 'session', checkWatch: quiet, communicationQuestion: quiet,
+    wrote: () => said, decided };
   memories = processMemories(home, db, account, redactor, logs, vi.fn());
-  const company = { start: (next: typeof accept, _validate: unknown, status: typeof online) => { accept = next; online = status; }, gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x', commit, mergeRequest }),
+  const company = { start: (next: typeof accept) => { accept = next; }, gitlab: () => ({ connection: gitlab, authorization: async () => 'Basic x', commit, mergeRequest }),
     jira: () => db.companyConnections.get('jira') && { connection: jira, comment: post },
     polled: () => ['sentry'], enable: vi.fn(), disable: vi.fn(), interval: vi.fn() } as unknown as CompanySources;
   const agent = async (task: WorkflowTask) => {
@@ -139,11 +156,15 @@ beforeEach(async () => {
   core = await createProcesses(db, logs, vi.fn(), redactor, home, agent, quiet, quiet as never, quiet, () => undefined, vi.fn(), quiet, vi.fn(),
     account as never, vi.fn(), memories, undefined, undefined, company, undefined,
     { connections: () => db.companyConnections.list().flatMap(({ connection }) => connection.kind === 'jaeger' ? [connection] : []),
-      read: async (connection, tool, input) => readObservability(connection, recordedObservability().transport, tool, input) });
+      read: async (connection, tool, input) => readObservability(connection, recordedObservability().transport, tool, input) }, undefined, undefined,
+    { home, looks: () => false, readable: () => [{ name: 'ext_jira__get_issue', server: 'jira', tool: 'get_issue' }], attention, window: () => ({}) as never, dialog: () => ({ showOpenDialog: picked }),
+      reader: observationReader({ browser: { proxied: async () => false, page: quiet, api: () => quiet }, tool: quiet, path: localPaths(home), repository: quiet, app: quiet,
+        perimeter: async () => true, mask: text => text }) });
   await core.engine.onReady(api as unknown as N8nApi);
 });
 afterEach(async () => {
   await core.close();
+  await new Promise(done => site.server!.close(done));
   await config.close();
   await logs.close();
   db.close();
@@ -298,57 +319,114 @@ it('gives a process step its notes when the event project shares its name with a
   expect(work).toHaveBeenCalledWith();
 });
 
-// S6-17.3e3: watches over the objects of the saved connections.
 const jira = { kind: 'jira', name: 'jira', origin: 'https://jira.corp.test/', projects: ['PAY'],
   auth: { scheme: 'bearer', token: '${secret:company.jira.token}' } } as Extract<ServiceConnection, { kind: 'jira' }>;
-const input = (patch: object = {}) => ({ generation: 1, input: { source: 'jira', project: 'pay', target: 'PAY-12', repeat: false,
-  condition: { event: 'issue.status', value: 'Gotovo' }, action: { kind: 'notify' }, onExpiry: 'notify', ...patch } }) as never;
-const moved = (revision: number, status: string) => normalizeChange('jira', { project: 'pay', object: 'PAY-12', actor: 'petrova', revision,
-  at: new Date(Date.parse('2026-12-20T09:00:00Z') + revision).toISOString(), payload: { kind: 'issue.status', status } });
-function watching() {
-  db.companyConnections.save(jira, null);
-  db.cursor('jira').save(null, 'at:1797757200000');
-  online('jira', true);
-}
-const notices = () => core.handlers['inbox.watches']!({ generation: 1 }) as { hit: { target: string; summary: string } }[];
 
-it('tells the person in the Inbox when a watched company issue reaches a status', () => {
-  watching();
-  core.handlers['watches.create']!(input());
-  accept(moved(1, 'V-rabote'));
-  expect(notices()).toEqual([]);
-  accept(moved(2, 'Gotovo'));
-  expect(notices().map(card => card.hit)).toEqual([expect.objectContaining({ target: 'PAY-12', summary: 'Статус задачи · Gotovo' })]);
+// S8-10: observations outside the test profile. Everything is real but the network, which is this computer, and Codex.
+type Item = { id: string; revision: number; status: string; error: string | null; last: { title: string } | null };
+type Found = { id: string; version: number; digest: string; status: string; hit: { title: string; summary: string; kind: string; trouble?: string } };
+const ask = <T>(channel: string, input: object = {}) => core.handlers[channel as 'watches.list']!({ generation: 1, ...input } as never) as T;
+const found = () => ask<Found[]>('inbox.watches').map(card => card.hit);
+const observe = (patch: object = {}) => ask<Promise<{ ok: boolean; reason?: string; item?: Item }>>('watches.observe', { input: { version: 2, title: 'Сборка',
+  subject: { kind: 'page', url: site.url, login: false }, rule: { kind: 'contains', text: 'Готово' }, everyMinutes: 5, repeat: false, action: { kind: 'notify' }, ...patch } });
+
+it('refuses the observations of the former connections', () => {
+  const old = issueStatusWatch('pay', 'PAY-12', 'Gotovo');
+  expect(() => ask('watches.create', { input: old })).toThrow('Unavailable object');
+  expect(ask('watches.list')).toEqual([]);
+});
+
+it('reads a pasted address, waits for its change and tells the person once', async () => {
+  site.body = '<title>Сборка 12</title><p>Идёт</p>';
+  const probe = await ask<Promise<object>>('watches.probe', { subject: { kind: 'page', url: site.url, login: false }, rule: { kind: 'contains', text: 'Готово' } });
+  expect(probe).toMatchObject({ ok: true, title: 'Сборка 12', start: expect.stringContaining('Идёт'), holds: false, restless: false });
+  const { item } = await observe() as { item: Item };
+  await vi.waitFor(() => expect(ask<Item[]>('watches.list')[0]!.last).toMatchObject({ title: 'Сборка 12' }));
+  await ask('watches.check', { id: item.id });
+  expect(found()).toEqual([]);
+  site.body = '<title>Сборка 12</title><p>Готово</p>';
+  expect(await ask('watches.check', { id: item.id })).toMatchObject({ ok: true, item: { status: 'triggered' } });
+  expect(found()).toEqual([expect.objectContaining({ title: 'Сборка', kind: 'page' })]);
+  // One card, counted once at the icon in the menu bar, and gone from there when it is read.
+  expect(core.watchesWaiting()).toBe(1);
+  const [card] = ask<Found[]>('inbox.watches');
+  expect(attention).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: card!.id, title: 'Сборка' }));
+  await ask('inbox.decideWatch', { input: { id: card!.id, version: card!.version, digest: card!.digest, decision: 'read' } });
+  expect(core.watchesWaiting()).toBe(0);
   signedIn = 'b'.repeat(64);
-  expect(notices()).toEqual([]);
+  expect(ask('watches.list')).toEqual([]);
 });
 
-it.each([
-  ['a project outside the connection', { project: 'hr', target: 'HR-1' }],
-  ['a system without a connection for watches', { source: 'sentry', project: 'checkout', target: '7', condition: { event: 'issue.regression' } }],
-  ['a query result nobody reads', { target: 'pay-open', condition: { event: 'jql.added' } }],
-])('refuses to wait for %s', (_name, patch) => {
-  watching();
-  expect(() => core.handlers['watches.create']!(input(patch))).toThrow('Unavailable object');
-  expect(core.handlers['watches.list']!({ generation: 1 })).toEqual([]);
+it('says why an address cannot be read, and refuses what may not be observed', async () => {
+  site.status = 401;
+  expect(await ask('watches.probe', { subject: { kind: 'page', url: site.url, login: false } })).toEqual({ ok: false, reason: 'signin' });
+  expect(await observe({ subject: { kind: 'app', bundle: 'com.apple.Notes', name: 'Заметки' }, everyMinutes: 60 })).toEqual({ ok: false, reason: 'protected' });
+  expect(await observe({ subject: { kind: 'path', pick: randomUUID(), shown: '~/a.txt', type: 'file' } })).toEqual({ ok: false, reason: 'pick' });
+  expect(await observe({ subject: { kind: 'repository', folder: randomUUID(), node: 'a'.repeat(32), name: 'pay' }, rule: { kind: 'words', text: 'готов к выпуску' } }))
+    .toEqual({ ok: false, reason: 'perimeter' });
+  expect(await observe({ action: { kind: 'run', id: 'nothing', version: { revision: 1, digest: 'a'.repeat(64) } } })).toEqual({ ok: false, reason: 'stale' });
+  expect(await observe({ expiresAt: new Date(Date.now() - 1000).toISOString() })).toEqual({ ok: false, reason: 'late' });
+  expect(ask('watches.list')).toEqual([]);
 });
 
-it('stops a watch when its connection is gone and resumes it with the connection', () => {
-  watching();
-  core.handlers['watches.create']!(input());
-  const saved = db.companyConnections.get('jira')!;
-  db.companyConnections.remove('jira', saved.revision);
-  core.configureSources();
-  const state = () => (core.handlers['watches.list']!({ generation: 1 }) as { error: string | null }[])[0]!.error;
-  expect(state()).toBe('denied');
-  accept(moved(2, 'Gotovo'));
-  expect(notices()).toEqual([]);
-  db.companyConnections.save(jira, null);
-  core.configureSources();
-  expect(state()).toBeNull();
-  accept(moved(3, 'V-rabote'));
-  accept(moved(4, 'Gotovo'));
-  expect(notices()).toHaveLength(1);
+it('follows a file the person chose, and never one of its own folder', async () => {
+  const file = join(folder, 'report.txt');
+  writeFileSync(file, 'черновик');
+  picked.mockResolvedValueOnce({ canceled: false, filePaths: [join(home, 'flow.db')] }).mockResolvedValueOnce({ canceled: false, filePaths: [file] });
+  expect(await ask('watches.pick', { type: 'file' })).toEqual({ refused: 'flow' });
+  const pick = await ask<Promise<{ pick: string; shown: string; type: 'file' }>>('watches.pick', { type: 'file' });
+  expect(pick).toMatchObject({ type: 'file', shown: expect.stringContaining('report.txt') });
+  const { item } = await observe({ subject: { kind: 'path', ...pick }, rule: { kind: 'changed' } }) as { item: Item };
+  await vi.waitFor(() => expect(ask<Item[]>('watches.list')[0]!.last).toMatchObject({ title: 'report.txt' }));
+  writeFileSync(file, 'готово');
+  await ask('watches.check', { id: item.id });
+  expect(found()).toEqual([expect.objectContaining({ kind: 'path' })]);
+});
+
+const conversation = randomUUID();
+async function tool(name: 'watch_create' | 'watch_update' | 'watch_cancel' | 'watch_list' | 'watch_get', args: object) {
+  const operation = (core.tools as ToolCatalog)[name]!;
+  const subject = { role: 'chat' as const, area: 'personal' as const, account: user, session: randomUUID(), threadId: randomUUID(), conversation };
+  return await operation.run(operation.parse(args as never), { subject, signal: new AbortController().signal, decision: 'allow', check() {} }) as Record<string, unknown>;
+}
+const requests = () => ask<{ id: string; version: number; digest: string; status: string; proposal: { own?: true } }[]>('inbox.watchRequests').filter(card => card.status === 'pending');
+const answer = (decision: 'approve' | 'reject') => { const { id, version, digest } = requests()[0]!; return ask<{ status: string }>('inbox.decideWatchRequest', { input: { id, version, digest, decision } }); };
+
+it('lets the chat propose an observation; the card starts it and the conversation goes on', async () => {
+  const proposal = { title: 'Сборка 12', link: site.url, rule: { kind: 'contains', text: 'Готово' } };
+  // An address of this computer is the person's to name. The agent is told so, and nothing is asked.
+  expect(await tool('watch_create', proposal)).toEqual({ refused: expect.stringContaining('сам') });
+  said.push('Следи за ' + site.url + ', пожалуйста');
+  const { cardId } = await tool('watch_create', proposal);
+  expect(await tool('watch_create', proposal)).toEqual({ cardId, status: 'waiting' });
+  expect(core.watchesWaiting()).toBe(1);
+  expect(ask('watches.list')).toEqual([]);
+  expect(answer('approve').status).toBe('approved');
+  expect(decided).toHaveBeenCalledExactlyOnceWith(conversation, expect.objectContaining({ go: true, text: expect.stringContaining(String(cardId)) }));
+  await vi.waitFor(() => expect(ask<Item[]>('watches.list')[0]).toMatchObject({ id: cardId, last: { title: 'Сборка 12' } }));
+  expect(await tool('watch_list', {})).toMatchObject({ count: 1, items: [{ id: cardId, link: site.url, condition: 'появится текст «Готово»' }] });
+
+  await tool('watch_update', { id: cardId, patch: { revision: 1, rule: { kind: 'changed' } } });
+  expect(answer('reject').status).toBe('rejected');
+  expect(decided.mock.lastCall).toEqual([conversation, expect.not.objectContaining({ go: true })]);
+  await tool('watch_cancel', { id: cardId, revision: 1 });
+  expect(answer('approve').status).toBe('approved');
+  expect(ask<Item[]>('watches.list')[0]).toMatchObject({ status: 'cancelled' });
+  // Nothing of what the agent wrote is spoken to it as if it were the person's.
+  for (const [, { text }] of decided.mock.calls) expect(text).not.toContain('Сборка 12');
+});
+
+it('explains to the agent what it may not observe', async () => {
+  const rule = { kind: 'changed' };
+  for (const [args, words] of [
+    [{ link: 'https://site.example/?token=abcdef', rule }, 'ключ'], [{ link: 'ftp://site.example/', rule }, 'полный адрес'],
+    [{ link: 'https://10.0.0.5/wiki', rule }, 'сам'], [{ link: 'https://grafana.example/d/abc?orgId=1', rule }, 'один график'],
+    [{ link: 'https://site.example/', rule: { kind: 'status', fact: 'state', is: 'open' } }, 'только у запросов'],
+    [{ link: 'https://github.com/o/r/pull/1', rule: { kind: 'status', fact: 'status', is: 'open' } }, 'state, review'], [{ link: 'https://site.example/', rule, everyMinutes: 1 }, 'не чаще'],
+    [{ tool: { name: 'ext_jira__create_issue', arguments: {} }, rule }, 'только читать'],
+    [{ link: 'https://site.example/', rule, action: { kind: 'run', id: 'nothing', version: { revision: 1, digest: 'a'.repeat(64) } } }, 'опубликованную'],
+  ] as const) expect(await tool('watch_create', { title: 'Проверка', ...args })).toEqual({ refused: expect.stringContaining(words) });
+  expect(requests()).toEqual([]);
 });
 
 // S6-17.4b: the merge request in a comment of a Jira issue, after a decision of its own.
@@ -416,14 +494,11 @@ it('offers the process, run, note and observation tools outside the test profile
   expect(access.tools.find(item => item.role === 'chat' && item.name === 'workflow_create')).toMatchObject({ effective: 'allow' });
 });
 
-it('lets an agent watch only what a saved connection reads', async () => {
-  watching();
-  const watch = { source: 'jira', project: 'pay', target: 'PAY-12', repeat: false, condition: { event: 'issue.status', value: 'Gotovo' }, action: { kind: 'notify' }, onExpiry: 'notify' };
-  const observer = { role: 'chat', area: 'watch' };
-  await expect(call('watch_create', { ...watch, project: 'hr', target: 'HR-1' }, observer)).rejects.toThrow('Unavailable object');
-  expect(await call('watch_create', watch, observer)).toMatchObject({ target: 'PAY-12', status: 'waiting', creator: 'agent' });
-  accept(moved(3, 'Gotovo'));
-  expect(notices().map(card => card.hit.target)).toEqual(['PAY-12']);
+it('keeps observations to the chat of the person', async () => {
+  await expect(call('watch_list', {}, chatting)).rejects.toThrow();
+  await expect(call('watch_list', {}, { role: 'analyst', runId: randomUUID(), conversation })).rejects.toThrow();
+  await expect(call('watch_list', {}, { ...chatting, area: 'personal', conversation, account: 'b'.repeat(64) })).rejects.toThrow();
+  expect(await call('watch_list', {}, { ...chatting, area: 'personal', conversation })).toEqual({ items: [], count: 0 });
 });
 
 it('lets a chat read a company trace, and tells it the services of the connection', async () => {

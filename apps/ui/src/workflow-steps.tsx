@@ -1,5 +1,5 @@
 import { Button, Card, Chip, Field, Option, Select } from '@flow/design-system'
-import { closedAgentText, connectSteps, jiraChannel, mailSource, resultPlace, stepCatalog, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
+import { closedAgentText, connectSteps, jiraChannel, mailSource, observedWait, resultPlace, ruleText, stepCatalog, subjectText, type GraphNode, type RunDetail, type TemplateTopology, type WorkflowDocument } from '@flow/shared'
 import { ArrowUp, Bot, Clock, Compass, ShieldCheck, Trash2 } from './icons'
 import { roleNames } from './setting-groups'
 import { channelNames } from './comm-data'
@@ -188,7 +188,8 @@ export function WorkflowSteps({ graph, template, run, selected, pick, edit }: Pr
           }}><Trash2 size={18} />Удалить одобрение</Button>}
         </>}
         {step.type === 'wait' && <>
-          <p>GitLab · {step.parameters.target} · Новый комментарий другого участника</p>
+          {observedWait(step.parameters) ? <p>{subjectText(step.parameters.subject)} · {ruleText(step.parameters.rule)}</p> :
+            <p>GitLab · {step.parameters.target} · Новый комментарий другого участника</p>}
           <label>Срок в минутах<Field type="number" min={1} max={525600} readOnly={!edit} value={step.parameters.timeoutMinutes || ''}
             onChange={event => update({ ...step, parameters: { ...step.parameters, timeoutMinutes: Number(event.target.value) } })} /></label>
           <p>Если ответ придёт, добавим отметку в сводку. Если срок истечёт, подготовим напоминание. При тестировании ответ поступает сразу.</p>

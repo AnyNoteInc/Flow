@@ -1,9 +1,9 @@
 import type { ToolCatalog } from '@flow/mcp';
 import { localDispatch } from '@flow/integrations';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
-import { withTrigger, commChannel, companyArea, deploymentView, pollableConnection, sourceKind, type ChannelConnection, type ServiceConnection, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
+import { withTrigger, commChannel, companyArea, deploymentView, sourceKind, type ChannelConnection, type ServiceConnection, type SourceKind, type ImportGroup, type RoutedEvent } from '@flow/shared';
 import { sessionRuns } from './session-runs';
-import { watchService, type WatchAccount } from './watch-service';
+import { watchService, type Observing, type WatchAccount } from './watch-service';
 import { workflowEditor } from './editor';
 import { firstDate, nextDates, scheduleRunner } from './schedules';
 import { communicationRuns } from './comm-workflow';
@@ -82,7 +82,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   /** S7-08: the built-in browser's tools, so that the access settings show them with the rest. */
   browser?: ToolCatalog,
   /** S7-09: what the browser step of a process needs besides the runs. */
-  browserStep?: Omit<BrowserStepOptions, 'db' | 'queue' | 'redactor'>) {
+  browserStep?: Omit<BrowserStepOptions, 'db' | 'queue' | 'redactor'>,
+  /** S8-10: how observations of anything read, and how the person hears of a hit. */
+  observing?: Omit<Observing, 'closing'>) {
   const replay = db.runs.mode === 'replay';
   // S6-17.3a: outside the test profile, events come from the company connectors process.
   const live = replay ? undefined : company;
@@ -221,6 +223,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   }, id => profiles.get(id), db.access.enabled, bindings,communication,
   live && { mail: digest, recent: db.routing.recent, connection: name => db.companyConnections.get(name)?.connection,
     comment: (run, body) => comments ? comments.propose(run, body) : undefined, area: area!,
+    found: run => watches?.waits.found(run),
     note: (run, plan, report) => proposeResult(db, memories, run, plan, report) }, () => steps, (run, step) => db.runs.output(run, step, account.owner()));
   const mail = replay && catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
@@ -499,11 +502,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   comms ??= sources && commService(db, account, sources.openStream, redactor, () => publish('comms.changed', null),
     { agent: graphAgent, reserve: () => shuttingDown ? undefined : queue.reserveMaintenance() }, localDispatch(home), telegramRecording(home,redactor),
     () => publish('comms.status',null), () => schedules?.tick(),routing?.messages, () => { checkMessageRuns(); watches?.engine.permissions(); reviews?.refresh(); },communication);
-  watches = (replay || live) && catalog && deploy ? watchService(db,account,publish,logs,redactor,catalog,deploy,sessions.start,queue,
-    channel=>!shuttingDown && !!comms?.connected(channel), live && (() => db.companyConnections.list().flatMap(({ connection }) => {
-      const item = pollableConnection.safeParse(connection);
-      return item.success ? [item.data] : [];
-    }))) : undefined;
+  watches = (replay || live) && catalog && deploy && observing ? watchService(db,account,publish,logs,redactor,catalog,deploy,sessions.start,queue,
+    channel=>!shuttingDown && !!comms?.connected(channel), { ...observing, closing: () => shuttingDown }) : undefined;
   if (comms) {
     commMaintenance = comms.tick;
     powerMonitor.on('suspend', comms.suspend);
@@ -526,6 +526,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }
     }
     watches?.engine.permissions();
+    watches?.limits();
   }
   configureSources();
   commands?.recover();
@@ -922,6 +923,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         queue.disconnect();
       },
     },
+    watchesWaiting: () => watches?.waiting() ?? 0,
     async close() {
       shuttingDown = true;
       steps?.close();

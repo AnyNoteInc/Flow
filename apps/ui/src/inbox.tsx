@@ -9,11 +9,12 @@ import './repos.css'
 import { MailReview, useMailCards } from './mail-review'
 import { MemoryReview, useMemoryCards } from './memory-review'
 import { useWatches, type WatchData } from './watch-data'
+import { ObservedHitCard, ObservedProposalCard } from './observation-cards'
 import { FollowIssue, ObservationCard, ObservationProposal } from './watch-inbox'
 import { CommandReview } from './command-review'
 import { Publication } from './publication'
 import { TeamReview, useTeamCards } from './team-review'
-import { binaryFiles, changedFiles, visible, testOutcome, type CommandCard, type PublicationCard, type InboxDecision, type InboxItem, type RunSummary, type Verification } from '@flow/shared'
+import { binaryFiles, changedFiles, visible, testOutcome, eventCard, eventOperation, observedCard, observedOperation, type CommandCard, type PublicationCard, type InboxDecision, type InboxItem, type RunSummary, type Verification } from '@flow/shared'
 import { Activity, ArrowRight, Check, CheckCircle2, CircleAlert, Clock, GitBranch, Inbox as InboxIcon, Logs,
   Monitor, SquarePen } from './icons'
 import { ConfigPanel } from './config'
@@ -344,8 +345,14 @@ export function Inbox({ tab, data, replay, itemId }: {
             'fileRevision' in item ?
             <MemoryReview key={item.id + '-' + item.version} generation={data.watches.generation!} card={item} onResult={setMessage} /> :
             'proposal' in item ?
-            <ObservationProposal rows={data.conversations.rows} key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
+            observedOperation(item.proposal.operation) ?
+            <ObservedProposalCard key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} operation={item.proposal.operation} onResult={setMessage} /> :
+            eventOperation(item.proposal.operation) &&
+            <ObservationProposal rows={data.conversations.rows} key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} operation={item.proposal.operation} onResult={setMessage} /> :
             'hit' in item ?
+            observedCard(item) ?
+            <ObservedHitCard key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
+            eventCard(item) &&
             <ObservationCard conversation={data.conversations.rows.find(row=>row.id===item.hit.target)} watches={data.watches} key={item.id + '-' + item.version} generation={data.watches.generation!} item={item} onResult={setMessage} /> :
             'location' in item ?
             <TeamReview key={'team-' + item.server + '-' + item.id + '-' + item.version} item={item} onResult={setMessage} /> :

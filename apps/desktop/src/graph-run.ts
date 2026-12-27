@@ -2,7 +2,7 @@ import { communicationPlan,type CommunicationRuns } from './comm-workflow';
 import type { ReplyWaits } from './reply-wait';
 import type { StepReport } from '@flow/db';
 import type { RunOptions, StepContext } from '@flow/engine';
-import { dailyMailId, graphOperation, isDailyMail, mailSource, type GraphNode, type Presets, type ReplyOutcome, type RoutedEvent, type RunStep, type ServiceConnection, type SourceKind, type RunSummary, type VersionedWorkflow } from '@flow/shared';
+import { dailyMailId, graphOperation, isDailyMail, mailSource, stepSource, type GraphNode, type ObservedFacts, type Presets, type ReplyOutcome, type RoutedEvent, type RunStep, type ServiceConnection, type SourceKind, type RunSummary, type VersionedWorkflow } from '@flow/shared';
 import type { dailyMail } from './daily-mail';
 import type { RoleBindings } from './role-bindings';
 import type { WorkflowCatalog } from './workflow-catalog';
@@ -16,6 +16,8 @@ export interface CompanyData {
   recent: (source: SourceKind, project: string, since: number) => RoutedEvent[];
   connection: (name: string) => ServiceConnection | undefined;
   comment: (run: RunSummary, body: string) => string | undefined;
+  /** What the observation of a wait step found, for the steps after it (S8-10). */
+  found: (run: string) => { title: string; facts?: ObservedFacts } | undefined;
   /** Where messages may start a process (S6-17.5c). */
   area: MessageAreas;
   mail?: ReturnType<typeof dailyMail>;
@@ -54,10 +56,10 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
     const atStart = bindings && (() => bindings.configuration(plan.graph, preset).presets);
     const delivery = plan.graph.nodes.some(n=>n.type==='communicate') ? communicationPlan(plan.graph,agent,atStart?.() ?? preset,communication?.redactor,company?.area) : undefined;
     const step: GraphAgent = (task, signal) =>
-      target(task, signal, { runId: run.id, workflowId: run.workflowId, memory: plan.graph.memory !== false, ...(context.browsed && { external: true }) });
+      target(task, signal, { runId: run.id, workflowId: run.workflowId, memory: plan.graph.memory !== false, ...((context.browsed || company?.found(run.id)) && { external: true }) });
     const context: Context = { plan,delivery, summary: company
       ? companySummary({ agent: step, run, recent: company.recent, connection: company.connection, comment: body => company.comment(run, body),
-        note: report => company.note(run, plan, report), ...(preset && { presets: preset }), ...(atStart && { atStart }), ...(message && { message }) })
+        found: () => company.found(run.id), note: report => company.note(run, plan, report), ...(preset && { presets: preset }), ...(atStart && { atStart }), ...(message && { message }) })
       : localSummary(step, message, preset, atStart) };
     return context;
   }
@@ -76,7 +78,8 @@ export function graphRuns(catalog: WorkflowCatalog | undefined, agent: GraphAgen
     // step are done; what the next steps need of them is what the run kept.
     if (!jobs.has(run.id) && previous.length !== 1) restore(job, previous);
     const node = expectedNode(job.plan, run.version, previous.length - 1, request);
-    if ((node.type === 'collect' || node.type === 'wait') && !available(node.parameters.source)) throw new Error('Access revoked');
+    const source = stepSource(node);
+    if (source && !available(source)) throw new Error('Access revoked');
     return { job, node };
   }
   return {

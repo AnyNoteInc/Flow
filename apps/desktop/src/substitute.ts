@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
 import {
-  isDailyMail, mailSource, workflowDocument, type ProcessEvent, type RoutedEvent, type ServiceConnection, type SourceKind, type WorkflowDocument, type WorkflowValidation,
+  isDailyMail, mailSource, observedWait, workflowDocument, type ProcessEvent, type RoutedEvent, type ServiceConnection, type SourceKind, type WorkflowDocument, type WorkflowValidation,
 } from '@flow/shared';
 import type { Letters } from './company-summary';
 import type { MessageAreas } from './message-routing';
-import { companyWait } from './reply-wait';
 import { firstDate } from './schedules';
 
 /**
@@ -61,7 +60,7 @@ export function substituteData(graph: WorkflowDocument, now: () => number = Date
 
 /**
  * Which processes a test run outside the test profile can check. Every collect step names a saved
- * company connection of its own system; a wait names a GitLab MR or a Jira issue. A process started
+ * company connection of its own system; a wait names anything an observation can follow. A process started
  * by a message answers in the same conversation (S6-17.5c): there is no channel for notices.
  */
 export function substituteValidation(connection: (name: string) => ServiceConnection | undefined, area?: MessageAreas) {
@@ -79,7 +78,8 @@ export function substituteValidation(connection: (name: string) => ServiceConnec
     for (const node of nodes) {
       if (node.type === 'collect' && connection(node.parameters.connection)?.kind !== node.parameters.source)
         return { ok: false, reason: 'missingFixture' };
-      if (node.type === 'wait' && !companyWait(node.parameters)) return { ok: false, reason: 'forbidden' };
+      // S8-10: the old form of a wait names an object of a company connection, and nothing reads those any more.
+      if (node.type === 'wait' && !observedWait(node.parameters)) return { ok: false, reason: 'removed' };
     }
     return { ok: true, fixture: substituteFixture };
   }

@@ -112,3 +112,21 @@ it('closes every agent of a process with letters and keeps the texts out of the 
   expect(agent).toHaveBeenCalledTimes(1);
   await expect(setup().summary.apply(mailbox, signal)).rejects.toMatchObject({ reason: 'missingFixture' });
 });
+
+it('tells the agent after a wait what was found, or that the time ran out (S8-10)', async () => {
+  const pause = { id: 'wait', name: 'Ожидание', type: 'wait', parameters: { subject: { kind: 'page', url: 'https://ci.company.test/build', login: false },
+    rule: { kind: 'contains', text: 'Готово' }, everyMinutes: 60, timeoutMinutes: 600 } } as GraphNode;
+  for (const [response, found, expected] of [
+    ['reply', { title: 'Сборка', facts: { state: 'open' } }, 'условие выполнено (данные): {"title":"Сборка","facts":{"state":"open"}}'],
+    ['timeout', undefined, 'срок истёк, условие не выполнено.'],
+  ] as const) {
+    const inputs: string[] = [];
+    const agent: GraphAgent = async task => { inputs.push(task.input); return { threadId: randomUUID(), model: defaultPresets.analyst.model, report: 'Отчёт.' }; };
+    const summary = companySummary({ agent, run, recent: () => [], connection: () => undefined, found: () => found });
+    expect(await summary.apply(pause, signal)).toEqual({ summary: 'Ожидание · появится текст «Готово»' });
+    await summary.apply(analyst, signal, response);
+    await summary.apply(analyst, signal);
+    expect(inputs).toHaveLength(2);
+    for (const input of inputs) expect(input).toContain('Ожидание закончи' + (response === 'reply' ? 'лось, ' : 'лось: ') + expected);
+  }
+});

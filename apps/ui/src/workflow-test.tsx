@@ -16,6 +16,7 @@ const reasons: Record<WorkflowTestFailure, string> = {
   engine: 'Не удалось выполнить проверку в n8n.',
   agent: 'Codex не ответил на шаг процесса.',
   busy: 'Другая проверка ещё выполняется.',
+  removed: 'В процессе есть шаги, которых больше нет. Замените их в редакторе.',
 }
 
 export function TestReport({ value, fromMessage }: { value: WorkflowTestReport; fromMessage?: boolean }) {

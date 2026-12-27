@@ -10,6 +10,7 @@ import { pageScript, pageWorld } from './browser-page';
 import {
   cookieSite, externalScheme, frameAllowed, localOrigin, navigationAllowed, originOf, plainUserAgent, readAddress, requestAllowed, type Asker,
 } from './browser-policy';
+import { browserReader } from './browser-reader';
 
 // S7-07: the browser built into the window (architecture, «Computer use и браузер»).
 // Tabs live in the core and outlast the window: a process may use them while the window is closed (S7-09).
@@ -34,6 +35,8 @@ type Tab = {
    * only: the application on this computer the person approved starting. It opens no other tab.
    */
   check?: { origin: string; profile: Session };
+  /** S8-10: a page an observation reads. Nobody sees it, it is in no list of tabs, and it stays on this host. */
+  only?: string;
   /** Something was typed in the page the tab shows now; `early`: before the core's page script could watch it. */
   keyed?: true;
   early?: true;
@@ -78,7 +81,7 @@ export function createBrowser(options: BrowserOptions) {
   /** Whether the agent may take a page to this address; the browser tools set it (S7-08). */
   let siteGuard: (url: string) => boolean = () => false;
   let resumed: ((tab: string, run: string) => void) | undefined;
-  const strayed = (tab: Tab, url: string) => tab.check ? originOf(url) !== tab.check.origin : !!tab.agent && !siteGuard(url);
+  const strayed = (tab: Tab, url: string) => tab.only !== undefined ? URL.parse(url)?.host !== tab.only : tab.check ? originOf(url) !== tab.check.origin : !!tab.agent && !siteGuard(url);
 
   // A persistent partition: Electron 45 keeps the cookies of a session from `session.fromPath` in memory only.
   // It lives in the folder Electron keeps its sessions in, `state/electron` of the Flow folder.
@@ -114,7 +117,7 @@ export function createBrowser(options: BrowserOptions) {
       }
       const tab = webContents && byContents.get(webContents.id);
       // A service worker has no tab: it reaches only its own origin, if the person typed it somewhere.
-      const opened = tab ? tab.opened : new Set([...tabs.flatMap(item => [...item.opened])]);
+      const opened = tab ? tab.opened : new Set([...tabs.flatMap(item => [...item.opened]), ...reader.origins()]);
       const allowed = requestAllowed(url, asker(opened, initiatorOrigin, first));
       reply({ cancel: !allowed });
       if (!allowed && resourceType === 'mainFrame' && webContents) notice(webContents, 'blocked');
@@ -225,7 +228,7 @@ export function createBrowser(options: BrowserOptions) {
     // A guarded address opens only from a page of its own origin, and only when the frame that asks is that page too.
     contents.setWindowOpenHandler(({ url, referrer }) => {
       // A check's tab keeps to its own profile: a window of its page would open in the person's.
-      if (tab.check) {
+      if (tab.check || tab.only !== undefined) {
         notice(contents, 'popups');
         return { action: 'deny' };
       }
@@ -320,8 +323,10 @@ export function createBrowser(options: BrowserOptions) {
   }
 
   /** S7-13: a profile for one interface check, in memory: no cookies of the person, no permissions, only `origin`. */
-  function checkProfile(origin: string) {
-    const profile = session.fromPartition('flow-check-' + randomUUID(), { cache: false });
+  const checkProfile = (origin: string) => emptyProfile('flow-check-', url => originOf(url) === origin || url.startsWith('data:') || url.startsWith('blob:' + origin + '/'));
+  /** A profile in memory without anybody's sign-in, for an interface check (S7-13) or a reading (S8-10). */
+  function emptyProfile(name: string, permit: (url: string, profile: Session) => boolean | Promise<boolean>) {
+    const profile = session.fromPartition(name + randomUUID(), { cache: false });
     profile.setPermissionCheckHandler(() => false);
     profile.setPermissionRequestHandler((_contents, _permission, reply) => reply(false));
     profile.setDevicePermissionHandler(() => false);
@@ -333,12 +338,47 @@ export function createBrowser(options: BrowserOptions) {
       notice(contents, 'download');
     });
     profile.webRequest.onBeforeRequest(({ url, resourceType, webContents }, reply) => {
-      const allowed = originOf(url) === origin || url.startsWith('data:') || url.startsWith('blob:' + origin + '/');
-      reply({ cancel: !allowed });
-      if (!allowed && resourceType === 'mainFrame' && webContents) notice(webContents, 'blocked');
+      const answer = (allowed: boolean) => {
+        reply({ cancel: !allowed });
+        if (!allowed && resourceType === 'mainFrame' && webContents) notice(webContents, 'blocked');
+      };
+      const allowed = permit(url, profile);
+      if (typeof allowed === 'boolean') answer(allowed);
+      else void allowed.then(answer, () => answer(false));
     });
     return profile;
   }
+  /** A page of the outside world: no Node, no bridge, no plugins. */
+  function guest(profile: Session, extra: Electron.WebPreferences = {}) {
+    const view = new WebContentsView({
+      webPreferences: {
+        session: profile, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
+        nodeIntegrationInWorker: false, webviewTag: false, devTools: false, webSecurity: true, allowRunningInsecureContent: false,
+        experimentalFeatures: false, plugins: false, spellcheck: false, disableDialogs: true, navigateOnDragDrop: false,
+        safeDialogs: true, autoplayPolicy: 'document-user-activation-required', ...extra,
+      },
+    });
+    view.setBackgroundColor('#FFFFFF');
+    view.webContents.setWebRTCIPHandlingPolicy('default_public_interface_only');
+    return view;
+  }
+
+  /** S8-10: pages and interfaces an observation reads, with the person's sign-in only where they allowed it. */
+  const reader = browserReader({
+    isolated: options.isolated, person: ready, emptyProfile,
+    hidden(profile, opened, host) {
+      // A page nobody looks at must still draw itself, or half of today's sites stay empty.
+      const view = guest(profile, { backgroundThrottling: false });
+      const tab: Tab = { id: randomUUID(), view, opened, starts: new Map(), only: host };
+      view.webContents.setAudioMuted(true);
+      view.setBounds({ x: 0, y: 0, width: 1280, height: 1600 });
+      watch(tab);
+      return { contents: view.webContents, strayed: () => tab.notice === 'site' || tab.notice === 'blocked', close() {
+        for (const [key, value] of byContents) if (value === tab) byContents.delete(key);
+        if (!view.webContents.isDestroyed()) view.webContents.close({ waitForBeforeUnload: false });
+      } };
+    },
+  });
 
   async function open(url?: string, opened: Set<string> = new Set(), opener?: string, agent = false,
     run?: Tab['run'], check?: string): Promise<{ refused: BrowserRefusal } | { id: string }> {
@@ -347,16 +387,7 @@ export function createBrowser(options: BrowserOptions) {
     const own = check ? checkProfile(check) : undefined;
     const profile = own ?? await ready();
     if (tabs.length >= maxBrowserTabs) return { refused: 'full' };
-    const view = new WebContentsView({
-      webPreferences: {
-        session: profile, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
-        nodeIntegrationInWorker: false, webviewTag: false, devTools: false, webSecurity: true, allowRunningInsecureContent: false,
-        experimentalFeatures: false, plugins: false, spellcheck: false, disableDialogs: true, navigateOnDragDrop: false,
-        safeDialogs: true, autoplayPolicy: 'document-user-activation-required',
-      },
-    });
-    view.setBackgroundColor('#FFFFFF');
-    view.webContents.setWebRTCIPHandlingPolicy('default_public_interface_only');
+    const view = guest(profile);
     // A window the page of an agent's tab opens is the agent's too: its sites stay as limited.
     const parent = tabs.find(item => item.id === opener);
     const driven = agent || !!parent?.agent;
@@ -506,6 +537,7 @@ export function createBrowser(options: BrowserOptions) {
   return {
     state,
     agent,
+    read: reader.read,
     /** The hosts the system gives the Kerberos ticket to, as the core configured them. */
     setTickets(hosts: readonly string[]) {
       tickets = new Set(hosts.map(name => name.trim().toLowerCase().replace(/\.$/, '')).filter(Boolean));
@@ -590,6 +622,7 @@ export function createBrowser(options: BrowserOptions) {
     async close() {
       closed = true;
       if (pending) clearTimeout(pending);
+      await reader.close();
       for (const tab of [...tabs]) forget(tab);
       const current = await profile?.catch(() => undefined);
       if (!current) return;

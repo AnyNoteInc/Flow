@@ -266,6 +266,8 @@ export function computerAccess({ store, owner, own, enabled, redact, withScreen,
   }
   /** How many cards wait for the person who is signed in. */
   const waiting = () => { const who = owner(); return [...pending.values()].filter(item => item.owner === who).length; };
-  return { begin, tools, handlers, reset, forget, waiting };
+  /** S8-10: an observation may look at a program only where the person asks for no question about it. */
+  const looks = (app: string) => enabled() && !closed(app) && store.policy(app) === 'look';
+  return { begin, tools, handlers, reset, forget, waiting, looks };
 }
 export type ComputerAccess = ReturnType<typeof computerAccess>;

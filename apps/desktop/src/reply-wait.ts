@@ -1,26 +1,30 @@
 import type { Storage } from '@flow/db';
 import type { RunQueue, StepContext } from '@flow/engine';
-import { commChannel, jiraProjectOf, messageWatch, sameRevision, type GraphNode, type ReplyOutcome, type RunSummary, type WatchHit, type WatchView } from '@flow/shared';
+import { commChannel, messageWatch, observedWait, sameRevision, type GraphNode, type ObservationHit, type ObservationView, type ObservedWait, type ReplyOutcome, type RunSummary, type WatchHit, type WatchView } from '@flow/shared';
 import { exactReply, type Watcher } from '@flow/watch';
-
-/** Outside the test profile a wait follows a comment on a named GitLab MR or Jira issue (S6-17.3b). */
-export function companyWait({ source, target }: { source: string; target: string }) {
-  return source === 'gitlab' ? /^mr-[1-9][0-9]{0,9}$/.test(target) : source === 'jira' && !!jiraProjectOf(target);
-}
 
 type Active = {
   owner: string;
   ref: Parameters<RunQueue['resumeWait']>[0];
+  /** `failed`: what the run waits for cannot be read, and no reading later will help (S8-10). */
+  outcome?: ReplyOutcome | 'failed';
   watch: WatchView;
-  outcome?: ReplyOutcome;
   hit?:WatchHit;
   operation?:string;
   consumed?: boolean;
+} | {
+  owner: string; ref: Parameters<RunQueue['resumeWait']>[0]; outcome?: ReplyOutcome | 'failed'; consumed?: boolean;
+  observation: ObservationView; found?: ObservationHit;
 };
+/** A run waits for an observation of anything (S8-10). */
+export interface ObservedWaits {
+  start: (owner: string, run: RunSummary, name: string, parameters: ObservedWait) => ObservationView;
+  cancelRun: (owner: string, id: string, run: string) => void;
+}
 
-export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resumeWait' | 'cancel'>,
+export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resumeWait' | 'cancel' | 'fail'>,
   watches: Pick<Watcher, 'create' | 'cancelRun' | 'message'>, current: () => string | undefined, failed: () => void,
-  database?:Pick<Storage,'comms'>, live = false) {
+  database?:Pick<Storage,'comms'>, observed?: ObservedWaits) {
   const owners = new Map<string, string | undefined>();
   const pending = new Map<string, Active>();
   // A receipt may precede n8n's waiting status. Consume it once, only after
@@ -30,7 +34,10 @@ export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resume
     if (!item.outcome || item.consumed || pending.get(runId) !== item || store.get(runId).status !== 'waiting') return;
     item.consumed = true;
     if (owners.get(runId) !== item.owner || item.owner !== current()) return queue.cancel(runId);
-    try { queue.resumeWait(item.ref, item.outcome); }
+    if (item.outcome === 'failed') return queue.fail(runId);
+    const summary = 'observation' in item ? item.outcome === 'timeout' ? 'Срок истёк, условие не выполнилось' :
+      ('Условие выполнено. ' + (item.found?.summary ?? '')).slice(0, 500) : undefined;
+    try { queue.resumeWait(item.ref, item.outcome, ...summary === undefined ? [] : [summary]); }
     catch { queue.cancel(runId); }
   }
   function register({ run, request, signal, previous }: StepContext, node: Extract<GraphNode, { type: 'wait'|'awaitReply' }>) {
@@ -61,16 +68,17 @@ export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resume
       for (const id of messages.events.notices(binding.cursor,binding.id)) watches.message(owner,id);
       return;
     }
-    // The test profile waits for its recorded MR. Outside it (S6-17.3b) a wait follows a comment on the
-    // named merge request of the run's project or on the named issue.
-    const events = { gitlab: 'mr.comment', jira: 'issue.comment' } as const;
+    if (observedWait(node.parameters)) {
+      if (!observed) throw new Error('Inactive wait');
+      pending.set(run.id, { owner, ref, observation: observed.start(owner, run, node.name, node.parameters) });
+      return;
+    }
+    // Only the training profile still waits for its recorded MR: the company connections of this form are gone (S8-10).
     const { source, target } = node.parameters;
-    if (live ? !companyWait(node.parameters) : source !== 'gitlab' || target !== 'mr-17')
-      throw new Error('Inactive wait');
+    if (store.mode !== 'replay' || source !== 'gitlab' || target !== 'mr-17') throw new Error('Inactive wait');
     const watch = watches.create(owner, {
-      // An issue key names its own project; a merge request is one of the run's project.
-      source, target, project: live ? (source === 'jira' && jiraProjectOf(target)) || run.event.project : 'billing', repeat: false, onExpiry: 'notify',
-      condition: { event: events[source as keyof typeof events] }, action: { kind: 'notify' },
+      source, target, project: 'billing', repeat: false, onExpiry: 'notify',
+      condition: { event: 'mr.comment' }, action: { kind: 'notify' },
       expiresAt: new Date(Date.now() + node.parameters.timeoutMinutes * 60_000).toISOString(),
     }, { creator: 'process', runId: run.id });
     pending.set(run.id, { owner, watch, ref });
@@ -81,7 +89,7 @@ export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resume
     const item=pending.get(run.id), step=previous.at(-1);
     const owner=current();
     const messages=owner && database?.comms(owner);
-    if (!messages || !item?.consumed || !item.operation || !item.hit || item.owner!==owner ||
+    if (!messages || !item?.consumed || 'observation' in item || item.outcome === 'failed' || !item.operation || !item.hit || item.owner!==owner ||
         item.outcome!==request.response || !item.outcome || request.runId!==run.id || request.kind!=='compose' ||
         request.executionId!==item.ref.executionId || !sameRevision(item.ref.version,run.version) ||
         step?.id!==item.ref.stepId || step.nodeId!==item.ref.nodeId || step.status!=='completed')
@@ -111,7 +119,10 @@ export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resume
         pending.delete(run.id);
         // A lost execution leaves an ordinary notification for its owner.
         if (item && (run.status === 'cancelled' || run.status === 'failed')) {
-          try { watches.cancelRun(item.owner, item.watch.id, run.id); }
+          try {
+            if ('observation' in item) observed?.cancelRun(item.owner, item.observation.id, run.id);
+            else watches.cancelRun(item.owner, item.watch.id, run.id);
+          }
           catch { failed(); }
         }
       } else if (item && run.status === 'waiting') queueMicrotask(() => settle(item));
@@ -121,15 +132,31 @@ export function replyWaits(store: Storage['runs'], queue: Pick<RunQueue, 'resume
     },
     received(owner: string, hit: WatchHit) {
       const item = hit.runId && pending.get(hit.runId);
-      if (!item || item.owner !== owner || item.outcome || hit.creator !== 'process' ||
+      if (!item || 'observation' in item || item.owner !== owner || item.outcome || hit.creator !== 'process' ||
           hit.watchId !== item.watch.id || hit.revision !== item.watch.revision || hit.target!==item.watch.target ||
           hit.source!==item.watch.source || hit.expired===!!hit.eventId) return;
       item.hit=hit;
       item.outcome = hit.expired ? 'timeout' : 'reply';
       settle(item);
     },
-    cancelled(watch: WatchView) {
-      if (watch.runId && pending.get(watch.runId)?.watch.id === watch.id) queue.cancel(watch.runId);
+    /** The same for an observation of anything: a server that does not answer now may answer later, a closed door will not. */
+    observed(owner: string, hit: ObservationHit) {
+      const item = hit.runId && pending.get(hit.runId);
+      if (!item || !('observation' in item) || item.owner !== owner || item.outcome || hit.creator !== 'process' ||
+          hit.watchId !== item.observation.id || hit.revision !== item.observation.revision) return;
+      if (hit.trouble && !['signin', 'access', 'gone', 'unsupported'].includes(hit.trouble)) return;
+      item.found = hit;
+      item.outcome = hit.trouble ? 'failed' : hit.expired ? 'timeout' : 'reply';
+      settle(item);
+    },
+    /** What a run waited for, for its next steps: the title and the facts, not the text that was read. */
+    found(run: string) {
+      const item = pending.get(run);
+      return item && 'observation' in item && item.outcome === 'reply' ? item.found : undefined;
+    },
+    cancelled(watch: { id: string; runId?: string }) {
+      const item = watch.runId && pending.get(watch.runId);
+      if (item && ('observation' in item ? item.observation : item.watch).id === watch.id) queue.cancel(watch.runId!);
     },
     revoke() {
       for (const id of owners.keys()) owners.set(id, undefined);
