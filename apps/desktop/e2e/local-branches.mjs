@@ -1,24 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { execSync } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { launch } from './support/launch.mjs';
+import { git, snapshot } from './support/person-repository.mjs';
 import { until } from './support/workflow.mjs';
-
-const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Тест', GIT_AUTHOR_EMAIL: 't@t.invalid',
-  GIT_COMMITTER_NAME: 'Тест', GIT_COMMITTER_EMAIL: 't@t.invalid' };
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
-/** Everything in a folder, by name, size and time: the person's repository must stay as it was. */
-async function snapshot(path) {
-  const rows = [];
-  for (const name of await readdir(path, { recursive: true })) {
-    const info = await stat(join(path, name));
-    rows.push(`${name} ${info.isFile() ? info.size : 'dir'} ${info.isFile() ? info.mtimeMs : ''}`);
-  }
-  return rows.sort();
-}
 
 // S7-11: Flow's branch of the person's own repository. It lives in Flow's clone: edits, a conflict with a change on disk,
 // a commit, a push through «Входящие» and a chat session in the branch leave the person's folder as it was.
@@ -39,7 +27,7 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
   git(pay, 'remote', 'add', 'origin', 'file://' + remote);
   git(pay, 'config', 'user.name', 'Виктор');
   git(pay, 'config', 'user.email', 'v@example.invalid');
-  const before = await snapshot(pay);
+  let before = await snapshot(pay);
   let app;
   try {
     app = await launch(home);
@@ -58,17 +46,23 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
     await tree.getByRole('treeitem', { name: 'pay-api', exact: true }).click();
     const detail = page.getByRole('region', { name: 'Сведения' });
 
-    // A branch from a base found by search in a long list.
-    await detail.getByRole('tab', { name: 'Ветки' }).click();
-    await detail.getByText('Веток «Потока» у этого репозитория пока нет.').waitFor();
-    await detail.getByRole('textbox', { name: 'Новая ветка' }).fill('fix/refund');
-    await detail.getByRole('combobox', { name: 'Основа' }).click();
+    // A branch from a base found by search in a long list. A name Git refuses gets the reason, and the window stays.
+    await detail.getByRole('button', { name: 'Работать в ветке', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Работать в ветке' });
+    await dialog.getByRole('combobox', { name: 'От какой ветки' }).click();
     await page.getByRole('combobox', { name: 'Найти ветку' }).fill('task-17');
     assert.deepEqual(await page.getByRole('option').allInnerTexts(), ['feature/task-17']);
     await page.getByRole('combobox', { name: 'Найти ветку' }).fill('main');
     await page.getByRole('option', { name: 'main', exact: true }).click();
-    await detail.getByRole('button', { name: 'Создать ветку' }).click();
-    await detail.getByText('Ветка создана.', { exact: false }).waitFor();
+    await dialog.getByRole('textbox', { name: 'Имя новой ветки' }).fill('fix..refund');
+    await dialog.getByRole('button', { name: 'Начать' }).click();
+    await dialog.getByRole('alert').filter({ hasText: 'Git не примет такое имя' }).waitFor();
+    await dialog.getByRole('textbox', { name: 'Имя новой ветки' }).fill('fix/refund');
+    await dialog.getByRole('button', { name: 'Начать' }).click();
+    // The copy opens on the branch it came from.
+    const row = detail.getByRole('region', { name: 'Копия fix/refund' });
+    await row.getByRole('button', { name: 'Терминал' }).waitFor();
+    assert.equal(await detail.locator('.branch-list > li', { has: page.getByRole('region', { name: 'Копия fix/refund' }) }).locator('.branch-row code').innerText(), 'main');
     const { generation } = await page.evaluate(() => window.flow.chat.state('main'));
     const folders = await page.evaluate(generation => window.flow.repos.folders({ generation }), generation);
     const folder = folders.folders[0];
@@ -78,53 +72,44 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
     const copy = join(home, 'workspace', 'worktrees', branch.id);
 
     // The file in the editor; a change on disk meanwhile does not take the person's text away.
-    await detail.getByRole('tab', { name: 'Файлы' }).click();
-    await detail.getByRole('button', { name: 'src' }).click();
-    await detail.getByRole('button', { name: 'Refund.java' }).click();
+    await row.getByRole('button', { name: 'Код', exact: true }).click();
+    const files = detail.getByRole('tree', { name: 'Файлы ветки' });
+    await files.getByRole('treeitem', { name: 'src', exact: true }).click();
+    await files.getByRole('treeitem', { name: 'Refund.java', exact: true }).click();
     const editor = detail.getByRole('textbox', { name: 'Текст файла src/Refund.java' });
     await editor.click();
     await page.keyboard.press('Meta+End');
     await page.keyboard.type('// моя правка\n');
     await writeFile(join(copy, 'src', 'Refund.java'), 'class Refund { long amount; }\n');
     await detail.getByRole('button', { name: 'Сохранить', exact: true }).click();
-    await detail.getByRole('alert').filter({ hasText: 'Файл изменился на диске' }).waitFor();
+    await detail.getByRole('status').filter({ hasText: 'Файл изменился на диске' }).waitFor();
     assert.match(await editor.innerText(), /моя правка/);
     await detail.getByRole('textbox', { name: 'Версия на диске src/Refund.java' }).getByText('long amount').waitFor();
     assert.equal(await readFile(join(copy, 'src', 'Refund.java'), 'utf8'), 'class Refund { long amount; }\n');
     await detail.getByRole('button', { name: 'Сохранить мою поверх' }).click();
-    await detail.getByText('Сохранено в рабочей копии ветки.').waitFor();
+    await detail.getByText('Сохранено в копии ветки.').waitFor();
     assert.equal(await readFile(join(copy, 'src', 'Refund.java'), 'utf8'), 'class Refund {}\n// моя правка\n');
 
     // A file of Windows keeps its line ends and byte order mark: only what the person typed changes (S8-12).
-    await detail.getByRole('button', { name: 'Windows.txt' }).click();
+    await detail.getByRole('treeitem', { name: 'Windows.txt', exact: true }).click();
     await detail.getByRole('textbox', { name: 'Текст файла src/Windows.txt' }).click();
     await page.keyboard.press('Meta+End');
     await page.keyboard.type('три\n');
     await detail.getByRole('button', { name: 'Сохранить', exact: true }).click();
-    await detail.getByText('Сохранено в рабочей копии ветки.').waitFor();
+    await detail.getByText('Сохранено в копии ветки.').waitFor();
     assert.equal(await readFile(join(copy, 'src', 'Windows.txt'), 'utf8'), '\ufeffодин\r\nдва\r\nтри\r\n');
-
-    // S8-12: the core's views of the person's folder, and a saved command in a terminal of the branch that no chat owns.
-    const log = await page.evaluate(ref => window.flow.repos.log({ ...ref, skip: 0 }), ref);
-    assert.equal(log.ok, true);
-    assert.deepEqual(log.value.commits.map(commit => commit.subject), ['Начало']);
-    const saved = await page.evaluate(ref => window.flow.repos.commands({ ...ref, setup: null, build: 'pwd && echo $((6 * 7))-собрано', test: null }), ref);
-    assert.equal(saved.commands.build, 'pwd && echo $((6 * 7))-собрано');
-    const shell = await page.evaluate(input => window.flow.repos.openTerminal(input), { ...ref, branch: branch.id, size: { cols: 200, rows: 24 }, run: 'build' });
-    assert.equal(shell.ok, true);
-    await until(page, async ({ generation, id }) => (await window.flow.repos.terminals({ generation })).some(item => item.id === id && item.ended?.code === 0), { generation, id: shell.terminal.id });
-    const printed = await page.evaluate(input => window.flow.repos.attachTerminal(input), { generation, id: shell.terminal.id });
-    assert.ok(printed.data.includes(copy) && printed.data.includes('42-собрано'), printed.data);
 
     // A commit with the author of the repository, then a push that waits in «Входящие».
     await detail.getByRole('tab', { name: 'Ветки' }).click();
-    await detail.getByRole('button', { name: 'Действия' }).click();
-    assert.equal(await detail.getByRole('textbox', { name: 'Автор' }).inputValue(), 'Виктор');
-    await detail.getByRole('textbox', { name: 'Сообщение коммита' }).fill('Учесть сумму возврата');
-    await detail.getByRole('button', { name: 'Сделать коммит' }).click();
-    await detail.getByText('Коммит сделан в ветке fix/refund.').waitFor();
-    await detail.getByRole('button', { name: 'Отправить' }).click();
-    await detail.getByText('Запрос на отправку ждёт вашего решения во «Входящих».').waitFor();
+    await row.getByRole('button', { name: /^src\/Refund\.java · Изменён/ }).click();
+    await row.locator('[data-kind=added]', { hasText: 'моя правка' }).waitFor();
+    await row.getByText('Автор: Виктор').waitFor();
+    await row.getByRole('textbox', { name: 'Сообщение коммита' }).fill('Учесть сумму возврата');
+    await row.getByRole('button', { name: 'Сделать коммит' }).click();
+    await row.getByText('Коммит сделан в копии ветки fix/refund.').waitFor();
+    const fetching = await row.locator('.copy-command').innerText();
+    await row.getByRole('button', { name: 'Отправить' }).click();
+    await row.getByRole('status').filter({ hasText: 'Запрос на отправку ждёт вашего решения во «Входящих».' }).waitFor();
     assert.throws(() => git(remote, 'rev-parse', '--verify', '-q', 'refs/heads/fix/refund'));
     await page.getByRole('link', { name: /^Входящие/ }).first().click();
     const card = page.getByRole('article', { name: 'Отправка ветки' });
@@ -137,15 +122,22 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
     await page.getByRole('status').filter({ hasText: 'Ветка отправлена.' }).waitFor();
     assert.equal(git(remote, 'log', '-1', '--format=%s %an', 'refs/heads/fix/refund').trim(), 'Учесть сумму возврата Виктор');
 
-    // A chat session in the branch: only once its code may reach Codex; it works in the branch's copy.
+    // The base went on in the person's folder: the copy takes the new commit, under the name the person signs with.
+    git(pay, 'commit', '-q', '--allow-empty', '-m', 'Дальше в main');
+    before = await snapshot(pay);
     await page.getByRole('link', { name: 'Репозитории', exact: true }).click();
-    await tree.getByRole('treeitem', { name: 'pay-api', exact: true }).click();
-    await detail.getByRole('tab', { name: 'Ветки' }).click();
-    await detail.getByRole('button', { name: 'Действия' }).click();
-    assert.equal(await detail.getByRole('button', { name: 'Начать сессию' }).isDisabled(), true);
-    await detail.getByRole('tab', { name: 'Параметры' }).click();
+    await detail.getByRole('button', { name: 'Обновить сведения' }).click();
+    await row.getByRole('button', { name: 'Забрать' }).click();
+    await row.getByText('Новые коммиты ветки main теперь в копии.').waitFor();
+    assert.deepEqual(git(copy, 'log', '--format=%s', '--no-merges').trim().split('\n').sort(), ['Дальше в main', 'Начало', 'Учесть сумму возврата'].sort());
+
+    // A chat session in the branch: only once its code may reach Codex; it works in the branch's copy.
+    // The repository, its tab and the open copy are where the person left them. Next to the actions it says why there is no session.
+    await row.getByText('Codex не видит код этого репозитория').waitFor();
+    assert.equal(await row.getByRole('button', { name: 'Сессия с Codex' }).count(), 0);
+    await row.getByRole('button', { name: 'Изменить в «Параметрах»' }).click();
     // The box follows the core's answer: it changes once the core has saved the flag.
-    await detail.getByRole('checkbox', { name: 'Код не покидает периметр' }).click();
+    await detail.getByRole('switch', { name: 'Код не покидает периметр' }).click();
     await detail.getByText('В сессии чата в ветке Codex читает и меняет файлы').waitFor();
     await writeFile(join(copy, 'Заметка.md'), 'Проверить возврат\n');
     // A repository of its own in the copy, as an agent could leave it: shown, never committed.
@@ -153,8 +145,7 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
     git(join(copy, 'vendor-x'), 'init', '-q');
     git(join(copy, 'vendor-x'), 'commit', '-q', '--allow-empty', '-m', 'x');
     await detail.getByRole('tab', { name: 'Ветки' }).click();
-    await detail.getByRole('button', { name: 'Действия' }).click();
-    await detail.getByRole('button', { name: 'Начать сессию' }).click();
+    await row.getByRole('button', { name: 'Сессия с Codex' }).click();
     await until(page, async () => (await window.flow.chat.state('main')).route?.kind === 'branch');
     assert.deepEqual((await page.evaluate(() => window.flow.chat.state('main'))).route,
       { kind: 'branch', branch: branch.id, name: 'fix/refund', repository: 'pay-api' });
@@ -180,6 +171,10 @@ test('a branch of the person\'s repository is edited, committed and pushed in Fl
     assert.deepEqual(await snapshot(pay), before);
     assert.deepEqual(await page.evaluate(() => window.cspViolations ?? []), []);
     assert.deepEqual(violations, []);
+
+    // The command the screen offers brings the branch into the person's folder without a server; they run it themselves.
+    execSync(fetching, { cwd: pay, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' }, stdio: 'pipe' });
+    assert.equal(git(pay, 'rev-parse', 'fix/refund'), git(copy, 'rev-parse', 'HEAD'));
 
     // The person's folder is gone while Flow still has a branch of it: it leaves the list only together with the branch.
     await rename(code, code + '-away');

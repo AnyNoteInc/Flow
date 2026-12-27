@@ -1,24 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { companyPackage } from './support/company-package.mjs';
 import { launchCompany } from './support/launch.mjs';
+import { editInCopy, fitsNarrow, git, openRepository, personRepository, readRepository, runInCopy, snapshot } from './support/person-repository.mjs';
 import { until } from './support/workflow.mjs';
-
-const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Анна', GIT_AUTHOR_EMAIL: 'a@example.invalid',
-  GIT_COMMITTER_NAME: 'Анна', GIT_COMMITTER_EMAIL: 'a@example.invalid' };
-const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
-async function snapshot(path) {
-  const rows = [];
-  for (const name of await readdir(path, { recursive: true })) {
-    const info = await stat(join(path, name));
-    rows.push(`${name} ${info.isFile() ? info.size + ' ' + info.mtimeMs : 'dir'}`);
-  }
-  return rows.sort();
-}
 
 // S8-12: the core of the released application answers for the person's own repository: its history and code, a branch in
 // Flow's copy brought up to date with its base, a terminal and a saved command there. The person's folder stays as it was.
@@ -89,6 +77,39 @@ test('outside the training profile the core shows the person\'s repository and w
     assert.deepEqual((await ask('removeBranch', { ...ref, branch })).branches, []);
     assert.deepEqual(await ask('terminals', { generation }), []);
     await assert.rejects(stat(copy), { code: 'ENOENT' });
+  } finally {
+    await desktop?.close();
+    await rm(home, { recursive: true, force: true, maxRetries: 4 });
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+// The same screen as in repository-screen.mjs, in the wiring a person gets.
+test('outside the training profile the whole workplace of a repository opens', { timeout: 180_000 }, async () => {
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-livescreen-'));
+  const base = await mkdtemp(join(await realpath(tmpdir()), 'flow-livecode-'));
+  const { code, shop } = await personRepository(base);
+  const before = await snapshot(shop);
+  let desktop;
+  try {
+    desktop = await launchCompany(home, await companyPackage());
+    const page = await desktop.firstWindow();
+    page.setDefaultTimeout(15_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const errors = [];
+    page.on('pageerror', error => errors.push(String(error)));
+    page.on('console', message => { if (/Content Security Policy/i.test(message.text())) errors.push(message.text()); });
+    await until(page, async () => !!(await window.flow.chat.state('main')).generation);
+    await openRepository(desktop, page, code, 'shop');
+    await readRepository(page);
+    await editInCopy(page, 'fix/half');
+    const { generation } = await page.evaluate(() => window.flow.chat.state('main'));
+    const [folder] = (await page.evaluate(generation => window.flow.repos.folders({ generation }), generation)).folders;
+    const [branch] = (await page.evaluate(ref => window.flow.repos.branches(ref), { generation, folder: folder.id, node: folder.nodes.find(node => node.name === 'shop').id })).branches;
+    await runInCopy(page, join(home, 'workspace', 'worktrees', branch.id));
+    await fitsNarrow(page, 'shop');
+    assert.deepEqual(await snapshot(shop), before);
+    assert.deepEqual(errors, []);
   } finally {
     await desktop?.close();
     await rm(home, { recursive: true, force: true, maxRetries: 4 });
