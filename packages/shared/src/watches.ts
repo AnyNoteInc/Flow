@@ -1,6 +1,9 @@
 import { toolRole } from './tools.ts';
 import { z } from 'zod';
 import { visibleField } from './execution.ts';
+import {
+  observationDefinition, observationHit, observationInput, observationPatch, type ObservationDefinition, type ObservationHit, type ObservationInput, type ObservationPatch,
+} from './observation-records.ts';
 import { commChannel, digest, editableWorkflowId, graphRevision, plainInstruction, projectName, referenceName, sourceKind } from './workflows.ts';
 
 const time = z.iso.datetime({ offset: true });
@@ -82,7 +85,7 @@ export const watchTools = {
 };
 
 export const watchSnapshot = z.strictObject({
-  id: z.uuid(), version: revision, createdAt: time, hit: watchHit,
+  id: z.uuid(), version: revision, createdAt: time, hit: z.union([observationHit, watchHit]),
   status: z.enum(['pending', 'read', 'rejected', 'applying', 'approved', 'expired']),
   launch: z.strictObject({ runId: z.uuid(), rights: digest }).optional(),
 }).refine(item => item.hit.id === item.id && item.createdAt === item.hit.at &&
@@ -93,6 +96,11 @@ export const watchDecision = z.strictObject({
 });
 export type WatchCard = z.infer<typeof watchCard>;
 export type WatchDecision = z.infer<typeof watchDecision>;
+/** A card of an observation of anything (S8-10), and one of the training profile's events. */
+export type ObservedCard = WatchCard & { hit: ObservationHit };
+export type EventCard = WatchCard & { hit: WatchHit };
+export const observedCard = (card: WatchCard): card is ObservedCard => 'version' in card.hit;
+export const eventCard = (card: WatchCard): card is EventCard => !('version' in card.hit);
 
 export function issueStatusWatch(project: string, target: string, value: string) {
   return watchInput.parse({
@@ -102,12 +110,14 @@ export function issueStatusWatch(project: string, target: string, value: string)
 }
 
 export const watchOperation = z.discriminatedUnion('op', [
-  z.strictObject({ op: z.literal('create'), input: watchInput }),
-  z.strictObject({ op: z.literal('update'), previous: watchDefinition, patch: watchPatch }),
-  z.strictObject({ op: z.literal('cancel'), previous: watchDefinition }),
+  z.strictObject({ op: z.literal('create'), input: z.union([observationInput, watchInput]) }),
+  z.strictObject({ op: z.literal('update'), previous: z.union([observationDefinition, watchDefinition]), patch: z.union([watchPatch, observationPatch]) }),
+  z.strictObject({ op: z.literal('cancel'), previous: z.union([observationDefinition, watchDefinition]) }),
 ]);
 export const watchProposal = z.strictObject({
   operation: watchOperation, role: toolRole, threadId: z.uuid(), runId: z.uuid().optional(), rights: digest,
+  /** The chat that hears what became of the card, and whether the person had typed the address there (S8-10). */
+  conversation: z.uuid().optional(), own: z.boolean().optional(),
 });
 export const watchProposalSnapshot = z.strictObject({
   id: z.uuid(), version: revision, createdAt: time, proposal: watchProposal,
@@ -116,4 +126,11 @@ export const watchProposalSnapshot = z.strictObject({
 export const watchProposalCard = watchProposalSnapshot.extend({ digest });
 export type WatchOperation = z.infer<typeof watchOperation>;
 export type WatchProposal = z.infer<typeof watchProposal>;
+export type ObservedOperation = { op: 'create'; input: ObservationInput } | { op: 'update'; previous: ObservationDefinition; patch: ObservationPatch } |
+  { op: 'cancel'; previous: ObservationDefinition };
+export type EventOperation = { op: 'create'; input: WatchInput } | { op: 'update'; previous: WatchDefinition; patch: WatchPatch } |
+  { op: 'cancel'; previous: WatchDefinition };
+export const observedOperation = (operation: WatchOperation): operation is WatchOperation & ObservedOperation =>
+  'subject' in (operation.op === 'create' ? operation.input : operation.previous);
+export const eventOperation = (operation: WatchOperation): operation is WatchOperation & EventOperation => !observedOperation(operation);
 export type WatchProposalCard = z.infer<typeof watchProposalCard>;

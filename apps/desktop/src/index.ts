@@ -41,6 +41,8 @@ import { ownBundleIds } from './own-bundle';
 import { createSystemVault, memoryVault, type Vault } from './secrets';
 import { testEncryption, testVault } from './test-vault';
 import { localFolderHandlers } from './local-folders';
+import { localPaths, localRepositories, repositoryPerimeter } from './watch-local';
+import { appReader, maskLines, observationReader, toolReader } from './watch-read';
 import { localBranchHandlers } from './local-branches';
 import { localHistoryHandlers } from './local-history';
 import { authorizedBrowserStep } from './agent-scope';
@@ -57,6 +59,7 @@ import { acquireProfile, finalize, protectQuit } from './lifecycle';
 import { isolateSession, isolateWindow } from './renderer-security';
 import { createBrowser } from './browser';
 import { browserTools } from './browser-tools';
+import { outsideNotices } from './outside-notices';
 import { extensionUsageOf, loadedSkillNames } from './extension-usage';
 
 declare const APP_BUILD: string;
@@ -155,7 +158,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     status: () => {
       try {
         const update = updates?.available();
-        return { running: storage?.runs.overview().totals.running ?? 0, pending: (storage?.inbox.list({ status: 'pending' }, { owner: agent?.owner() }).length ?? 0) + (programs?.waiting() ?? 0) + (browserAgent?.waiting() ?? 0), ...(update && { update }) };
+        return { running: storage?.runs.overview().totals.running ?? 0, pending: (storage?.inbox.list({ status: 'pending' }, { owner: agent?.owner() }).length ?? 0) + (programs?.waiting() ?? 0) + (browserAgent?.waiting() ?? 0) + (processes?.watchesWaiting() ?? 0), ...(update && { update }) };
       } catch { return { running: 0, pending: 0 }; }
     },
   });
@@ -166,16 +169,9 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     if (address) void mainWindow.loadURL(uiUrl + address).catch(() => {});
   }
   // S8-08: the agent waits, and the person may be in another program. The words never name what is on the card.
-  const shownNotices = new Set<Notification>();
-  function attention(text: string, address: string) {
-    if (!system.notify('inbox') || isolated || mainWindow?.isFocused() || !Notification.isSupported()) return;
-    const notice = new Notification({ title: 'Поток', body: text });
-    shownNotices.add(notice);
-    const forget = () => shownNotices.delete(notice);
-    notice.on('click', () => { forget(); showWindow(address); }).on('close', forget).on('failed', forget);
-    if (shownNotices.size > 20) shownNotices.delete(shownNotices.values().next().value!);
-    notice.show();
-  }
+  const outside = outsideNotices({ wanted: () => system.notifies() && !isolated && !mainWindow?.isFocused() && Notification.isSupported(),
+    create: text => new Notification({ title: 'Поток', body: text }), open: showWindow });
+  function attention(text: string, address: string) { if (system.notify('inbox')) outside(text, address); }
   let barRefresh: NodeJS.Timeout | undefined;
   const refreshBar = () => {
     barRefresh ??= setTimeout(() => { barRefresh = undefined; bar.refresh(); }, 300);
@@ -197,7 +193,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     log: (event, data) => logs.log('warn', 'browser.' + event, browserLogs[event], data && { data }),
   });
   function publish<E extends EventChannel>(channel: E, payload: FlowEvents[E]) {
-    if (['runs.changed', 'inbox.changed', 'inbox.new', 'inbox.publication', 'inbox.command', 'updates.changed', 'computer.reviews', 'browser.reviews'].includes(channel)) refreshBar();
+    if (['runs.changed', 'inbox.changed', 'inbox.new', 'inbox.publication', 'inbox.command', 'updates.changed', 'computer.reviews', 'browser.reviews', 'watches.changed'].includes(channel)) refreshBar();
     if (channel === 'settings.accessChanged') agent?.accessChanged();
     if (channel === 'agent.screen') activity?.screen(payload as FlowEvents['agent.screen']);
     if (['runs.changed', 'run.step', 'runs.capacity', 'settings.changed', 'settings.accessChanged', 'schedules.changed',
@@ -211,7 +207,7 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       if ((channel === 'inbox.new' || channel === 'inbox.command' || channel === 'inbox.publication') &&
           update.data && typeof update.data === 'object' && 'status' in update.data && update.data.status === 'pending')
         system.notify('inbox');
-      if (channel === 'watch.hit' && storage?.getSettings('watches').watchLimits?.location === 'both') system.notify('watch');
+      if (channel === 'watch.hit') system.notify('watch');
     }
     catch { /* The window can close during dispatch. State is refreshed on mount. */ }
   }
@@ -586,11 +582,12 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
       publish('config.changed', configReport());
     });
     if (profiles) bindingsForRoles = roleBindings(home, db, profiles, servers, redactor);
+    const reachable = () => !!gateway?.available() && !shutdown.exiting();
     external = externalTools({
       permits: bindingsForRoles?.permits,
       home, db, servers, owner: agent.owner, redactor,
-      current: subject => !!agent?.activeSubject(subject) && !!gateway?.available() && !shutdown.exiting(),
-      ready: () => !!gateway?.available() && !shutdown.exiting(),
+      current: subject => !!agent?.activeSubject(subject) && reachable(),
+      ready: reachable,
       reviewed(status, { id, threadId, runId, role, reason }) {
         if (status === 'pending') attention('Агент ждёт решения о вызове на сервере.', '#/inbox');
         logs.log(status === 'failed' || status === 'unknown' ? 'warn' : 'info', 'mcp.review.' + status, {
@@ -637,6 +634,8 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
     // Chromium's NTLM and Kerberos allowlist. An empty list is no list to it: on Windows it then sends the person's
     // domain credentials to every host of the Local intranet zone. A name that never resolves stands for none.
     session.defaultSession.allowNTLMCredentialsForDomains('flow.invalid');
+    const serverTools = toolReader({ operations: external.scheduled, ready: reachable,
+      known: (owner, name) => external!.declarations(owner).some(tool => tool.name === name && tool.role === 'chat') }, db.permissions.audit);
     processes = await createProcesses(db, logs, publish, redactor, home,
       (task, signal) => {
         if (!bindingsForRoles) throw new Error('Local roles unavailable');
@@ -657,7 +656,15 @@ function startDesktop(vault: Vault, redactor: ReturnType<typeof createRedactor>,
         agent: (task, signal, job) => agent!.graphAgent({ ...task, ...(!replay && { scope: { code: false as const, reason: 'none' as const } }) }, signal, job),
         restoreTokens: tokens => engine ? engine.restoreTokens(tokens) : Promise.reject(new Error('No engine')),
         log: (level, event, message, run) => logs.log(level, event, message, { source: 'engine', run }) },
-      { waiting: external.waiting, drop: external.endRun });
+      { waiting: external.waiting, drop: external.endRun },
+      // S8-10: observations read with the core's own hands; the only words of a hit outside the window are the person's title.
+      { home, window: () => mainWindow, dialog: () => dialog, looks: bundle => programs!.looks(bundle), readable: serverTools.readable, choices: serverTools.readable,
+        program: (bundle, name) => programs!.choose(bundle, name),
+        reader: observationReader({ browser: browser.read, tool: serverTools.read, path: localPaths(home),
+          repository: localRepositories({ db, home, folders }), perimeter: subject => repositoryPerimeter({ db, home, folders }, subject),
+          app: appReader({ looks: bundle => programs!.looks(bundle), withScreen, view: agent.computerView }),
+          mask: text => maskLines(text, redactor.containsSecret, redactor.text) }),
+        attention: ({ id, title }) => outside('Наблюдение «' + title + '»', '#/inbox?item=' + id) });
     const steps = browserAgent;
     browser.agent.onResume((tab, run) => steps.resumed(tab, run));
     if (shutdown.exiting()) return;

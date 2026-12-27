@@ -239,13 +239,13 @@ it('reads one window of Apple Mail and lets that thread into no other app', asyn
   sessions.push(session);
   await session.initialize();
   const guard = vi.fn(async () => { expect(await codex.ask(question({ turnId: null }, { tool_name: 'get_app_state' }))).toMatchObject({ result: { action: 'decline' } }); });
-  await session.appleMailView(profile, guard);
+  await session.appView(profile, 'com.apple.mail', guard);
   expect(guard).toHaveBeenCalledOnce();
   expect(codex.sent('turn/start')).toEqual([]);
   expect(codex.sent('mcpServer/tool/call').map(call => call.params.tool)).toEqual(['js', 'turn_ended']);
 });
 
-it('answers only the fixed look at Apple Mail while Flow reads it', async () => {
+it.each(['com.apple.mail', 'com.apple.iCal'])('answers only the fixed look at %s while Flow reads it', async app => {
   const codex = server();
   const send = codex.transport.send;
   const replies: unknown[] = [];
@@ -253,7 +253,7 @@ it('answers only the fixed look at Apple Mail while Flow reads it', async () => 
     const { method, params, id } = raw as Request;
     if (method !== 'mcpServer/tool/call' || params.tool !== 'js') { send(raw); return; }
     void (async () => {
-      for (const [change, meta] of [[{}, { tool_name: 'get_app_state' }], [{}, {}], [{}, { tool_name: 'get_app_state', tool_params: { app: 'com.apple.finder' } }]] as const)
+      for (const [change, meta] of [[{}, { tool_name: 'get_app_state', tool_params: { app } }], [{}, { tool_params: { app } }], [{}, { tool_name: 'get_app_state', tool_params: { app: 'com.apple.finder' } }]] as const)
         replies.push((await codex.ask(question({ turnId: null, ...change }, meta))).result);
       codex.raw({ id, result: { content: [{ type: 'text', text: 'window' }] } });
     })();
@@ -261,7 +261,8 @@ it('answers only the fixed look at Apple Mail while Flow reads it', async () => 
   const session = new CodexSession(codex.transport, { cwd, home: cwd, version: 'test' });
   sessions.push(session);
   await session.initialize();
-  expect(await session.appleMailView(profile, async () => {})).toEqual({ threadId: 'thread', text: ['window'] });
+  expect(await session.appView(profile, app, async () => {})).toEqual({ threadId: 'thread', text: ['window'] });
+  expect(codex.sent('mcpServer/tool/call').find(call => call.params.tool === 'js')).toBeUndefined();
   expect(replies).toMatchObject([{ action: 'accept' }, { action: 'decline' }, { action: 'decline' }]);
 });
 

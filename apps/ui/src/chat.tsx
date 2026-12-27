@@ -9,12 +9,13 @@ import { Progress } from './chat-progress'
 import { ComputerApproval } from './computer-cards'
 import { useComputer } from './computer-use'
 import { BrowserApproval } from './browser-review'
+import { ObservedProposalCard } from './observation-cards'
 import { CommandReview } from './command-review'
 import { ToolApproval } from './tool-review'
 import type { InboxData } from './inbox'
 import { ArrowUp, Bot, MessageSquare, PanelOpen, RightPanel, Square, SquarePen } from './icons'
 import { Button, Card, Chip } from '@flow/design-system'
-import { sampleQuestion, type ChatRoute, smokePrompt, type ChatState, type Conversation, type SessionModel } from '@flow/shared'
+import { observedOperation, sampleQuestion, type ChatRoute, smokePrompt, type ChatState, type Conversation, type SessionModel, type WatchProposalCard } from '@flow/shared'
 import type { AccountControl } from './account'
 import './chat.css'
 
@@ -32,12 +33,15 @@ const errors = {
 const mailExample = 'Открой Почту и расскажи, что там важного'
 const liveExamples = ['Что ты умеешь?', mailExample, 'Какие у меня есть процессы и что они делают?', 'Что ты помнишь о моих делах?']
 
+const observationRequest = (card: InboxData['pending'][number]): card is WatchProposalCard =>
+  'proposal' in card && 'operation' in card.proposal && observedOperation(card.proposal.operation)
 /** The cards the agent of this session waits with. They are in the Inbox as well. */
 function sessionCards(cards: InboxData['pending'], session?: string) {
   return !session ? [] : cards.filter(card => 'computerRequest' in card ? card.computerRequest.conversation === session :
     'toolRequest' in card ? card.toolRequest.conversation === session :
     'command' in card ? card.command.conversation === session :
-    'browserRequest' in card ? card.browserRequest.session === session : 'items' in card && card.source.session === session).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    'browserRequest' in card ? card.browserRequest.session === session : 'items' in card ? card.source.session === session :
+    observationRequest(card) && card.proposal.conversation === session).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
 // The list stands beside the chat in a wide window and over it in a narrow one.
@@ -324,8 +328,10 @@ export function Chat({ account, cards = none, open, browser = false, browserShow
           <ComputerApproval key={card.id} card={card} generation={state.generation} onResult={tell} /> : 'toolRequest' in card ?
           <ToolApproval key={card.id} card={card} generation={state.generation} onResult={tell} /> : 'command' in card ?
           <CommandReview key={card.id + '-' + card.version} item={card} onResult={tell} /> : 'browserRequest' in card ?
-          <BrowserApproval key={card.id} card={card} generation={state.generation} onResult={tell} /> : 'items' in card &&
-          <MemoryBatchReview here key={card.id + card.version} card={card} generation={state.generation} onResult={tell} />)}
+          <BrowserApproval key={card.id} card={card} generation={state.generation} onResult={tell} /> : 'items' in card ?
+          <MemoryBatchReview here key={card.id + card.version} card={card} generation={state.generation} onResult={tell} /> :
+          observationRequest(card) && observedOperation(card.proposal.operation) &&
+          <ObservedProposalCard key={card.id} item={card} operation={card.proposal.operation} generation={state.generation} onResult={tell} />)}
         {outcome && <p className="waiting" role="status">{outcome}</p>}
         {state?.error && <p role="alert">{replay && state.error === 'failed' ?
           'Не удалось завершить записанный запрос. Проверьте доступ к инструментам и состояние черновика.' : errors[state.error]}</p>}

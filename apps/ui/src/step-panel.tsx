@@ -8,6 +8,7 @@ import { blockStates, type BlockState } from './run-labels'
 import { useOwnerGeneration } from './owner'
 import { roleNames } from './setting-groups'
 import { SidePanel } from './side-panel'
+import { WaitFields } from './wait-fields'
 import { stepIcon } from './workflow-canvas'
 
 /** A field with its name and, under it, why the value does not fit. */
@@ -106,6 +107,9 @@ function Tools({ role }: { role: keyof typeof roleNames }) {
   </details>
 }
 
+/** Where graphIssues may stand inside «Ожидание». */
+const waitIssues = ['url', 'panel', 'parameters', 'text', 'after', 'value', 'is', 'subject', 'rule', 'arguments', 'everyMinutes', 'timeoutMinutes']
+
 function Fields({ step, graph, issue, update, seal }: FieldsProps) {
   switch (step.type) {
     case 'agent': return <AgentFields {...{ step, graph, issue, update, seal }} />
@@ -154,7 +158,9 @@ function Fields({ step, graph, issue, update, seal }: FieldsProps) {
       </Setting>
     }
     case 'collect': return <p>{step.parameters.source} · {step.parameters.connection} · {graph.project}</p>
-    case 'wait': return <p>{step.parameters.source} · {step.parameters.target} · до {step.parameters.timeoutMinutes} мин</p>
+    case 'wait': if ('subject' in step.parameters) return <WaitFields value={step.parameters} issue={waitIssues.map(issue).find(Boolean)}
+      update={update && (parameters => update({ ...step, parameters }))} />
+      return <p>{step.parameters.source} · {step.parameters.target} · до {step.parameters.timeoutMinutes} мин</p>
     default: return null
   }
 }

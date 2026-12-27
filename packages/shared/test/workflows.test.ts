@@ -207,4 +207,11 @@ it('takes the steps and the trigger of company systems out in the released app o
   }
   const daily = withTrigger(withoutRemovedSteps(summary, true), { kind: 'schedule', cron: '0 9 * * *', timeZone: 'Europe/Moscow', catchUp: true });
   expect(withoutRemovedSteps(daily, true)).toEqual(daily);
+  // S8-10: a wait for anything that names its own address is an ordinary step everywhere.
+  const observed = { ...wait, parameters: { subject: { kind: 'page' as const, url: 'https://status.example/', login: false }, rule: { kind: 'changed' as const }, everyMinutes: 15, timeoutMinutes: 60 } };
+  const following = [analyst!, observed, draft!], current = workflowDocument.parse({ ...summary, nodes: following, connections: connectSteps(following) });
+  for (const live of [false, true]) {
+    expect(usesRemovedSteps(current, live)).toBe(false);
+    expect(withoutRemovedSteps(current, live)).toEqual(current);
+  }
 });

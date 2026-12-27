@@ -9,7 +9,7 @@ import Database from 'better-sqlite3';
 import { dailyMailGraph } from '@flow/shared';
 import { companyPackage } from './support/company-package.mjs';
 import { launchCompany } from './support/launch.mjs';
-import { leaveChannels, leaveCompany, meetOldProcess, oldConnections, writeOnce } from './support/old-profile.mjs';
+import { leaveChannels, leaveCompany, meetOldProcess, meetOldWatch, oldConnections, writeOnce } from './support/old-profile.mjs';
 import { publishDraft, saved, tile, until } from './support/workflow.mjs';
 
 // S8-03, S8-04: a profile of the released app of before. The rehearsal build runs the live handlers and keeps its secrets in
@@ -71,7 +71,10 @@ test('a profile of the released app opens without its connections: their secrets
     const inbox = page.getByRole('navigation', { name: 'Входящие' });
     assert.equal(await inbox.getByRole('link', { name: 'Черновики' }).count(), 0);
     assert.equal(await page.getByRole('button', { name: 'Принять', exact: true }).count(), 0);
-    assert.equal(await page.getByText(/PAY-1[23]/).count(), 0);
+    // The proposal and the comment are gone. What was followed is named once, on the card that says it ended (S8-10).
+    await page.getByRole('article', { name: 'Наблюдение · Старые наблюдения закрыты' }).getByText('Jira · PAY-12, GitLab · mr-58, Sentry · 7').waitFor();
+    assert.equal(await page.getByText(/PAY-13|Исправлено/).count(), 0);
+    assert.equal(await page.getByRole('article').filter({ hasText: 'PAY-12' }).count(), 1);
     await inbox.getByRole('link', { name: 'История' }).click();
     const card = page.getByRole('article', { name: 'TypeError: total is undefined' });
     await card.getByText('Прогон прерван', { exact: true }).waitFor();
@@ -121,12 +124,7 @@ test('a profile of the released app opens without its connections: their secrets
     }, left.waiting) === 'approved', false);
 
     await menu('Наблюдения');
-    for (const [name, source] of [['Jira · PAY-12', 'Jira'], ['GitLab · mr-58', 'GitLab'], ['Sentry · 7', 'Sentry']]) {
-      const watch = page.getByRole('article', { name, exact: true });
-      await watch.getByText('Подключения к ' + source + ' в «Потоке» больше нет, поэтому наблюдение снято.').waitFor();
-      await watch.getByText('Снято', { exact: true }).waitFor();
-      assert.equal(await watch.getByRole('button').count(), 0);
-    }
+    for (const name of ['Jira · PAY-12', 'GitLab · mr-58', 'Sentry · 7']) await meetOldWatch(page, name);
 
     await menu('Активность');
     await page.getByRole('region', { name: 'Разбивка за год' }).or(page.locator('.activity-breakdown')).first().waitFor();
@@ -140,7 +138,7 @@ test('a profile of the released app opens without its connections: their secrets
     await page.getByRole('link', { name: 'Открыть схему «' + mail.name + '»' }).click();
     await page.getByRole('status').filter({ hasText: /^Опубликован/ }).waitFor({ timeout: 60_000 });
     assert.equal((await page.evaluate(() => window.flow.schedules.list())).find(item => item.workflowId === mail.id).available, true);
-    await meetOldProcess(home, page, question);
+    await meetOldProcess(home, page, question, true);
     assert.deepEqual(errors, []);
   } finally {
     await desktop?.close();

@@ -1,5 +1,5 @@
 import type { Storage } from '@flow/db';
-import { commChannel, watchDefinition, type WatchInput, watchTools, type WatchOperation, type WatchProposal, type WatchView } from '@flow/shared';
+import { commChannel, eventOperation, watchDefinition, type WatchInput, watchTools, type WatchOperation, type WatchProposal, type WatchView } from '@flow/shared';
 import type { Watcher } from '@flow/watch';
 import type { ToolContext } from '@flow/mcp';
 import { toolCatalog } from './tool-catalog';
@@ -11,12 +11,9 @@ function snapshot(item: WatchView) {
   return watchDefinition.parse(value);
 }
 
-export function observationTools(engine: Watcher, current: () => string | undefined, db: Storage, changed: () => void,
-  available:(owner:string,item:WatchInput)=>boolean=()=>false,
-  // Outside the test profile a watch on an object no connection reads would wait in vain, so it is refused.
-  connected = false) {
+/** The tools of the training profile, for its recorded events. The person's chat has observation-tools.ts (S8-10). */
+export function eventTools(engine: Watcher, current: () => string | undefined, db: Storage, changed: () => void) {
   const removed = (item: WatchInput) => commChannel.safeParse(item.source).success;
-  const reachable = (owner: string, item: WatchInput) => !removed(item) && (!connected || available(owner, item));
   const { tools, add } = toolCatalog(watchTools);
   function context(ctx: ToolContext) {
     ctx.check();
@@ -51,7 +48,7 @@ export function observationTools(engine: Watcher, current: () => string | undefi
   add('watch_get', 'Текущее условие, срок и состояние наблюдения', ({ id }, ctx) => project(context(ctx).get(id)));
   add('watch_create', 'Поставить наблюдение. Запуск процесса требует решения человека', (args, ctx) => {
     const { owner, threadId, runId, propose } = context(ctx);
-    if (!reachable(owner,args)) throw new Error('Unavailable object');
+    if (removed(args)) throw new Error('Unavailable object');
     if (ctx.decision === 'ask' || args.action.kind !== 'notify' || args.onExpiry !== 'notify')
       return propose({ op: 'create', input: args });
     return project(engine.create(owner, args, { creator: 'agent', threadId, runId }));
@@ -75,9 +72,8 @@ export function observationTools(engine: Watcher, current: () => string | undefi
   function apply(owner: string, { operation, role, threadId, runId }: WatchProposal, requestId: string) {
     if (current() !== owner || db.permissions.policy(role, ('watch_' + operation.op) as keyof typeof watchTools) === 'deny') return false;
     if (runId && db.runs.find(runId)?.status !== 'running') return false;
-    if (removed(operation.op === 'create' ? operation.input : operation.previous)) return false;
+    if (!eventOperation(operation) || removed(operation.op === 'create' ? operation.input : operation.previous)) return false;
     if (operation.op === 'create') {
-      if (!reachable(owner,operation.input)) return false;
       if (operation.input.expiresAt && Date.parse(operation.input.expiresAt) <= Date.now()) return false;
       engine.create(owner, operation.input, { creator: 'agent', threadId, runId }, requestId);
     } else {

@@ -2,12 +2,12 @@ import { firstDate } from './schedules';
 import type { StepReport } from '@flow/db';
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  defaultPresets, type Presets, digest, graphAgentAnswer, graphOperation, sameRevision, workflowDocument, type ReplyOutcome, type GraphAgentAnswer, type GraphAgentTask,
+  defaultPresets, type Presets, digest, graphAgentAnswer, graphOperation, observedWait, sameRevision, workflowDocument, type ReplyOutcome, type GraphAgentAnswer, type GraphAgentTask,
   type GraphNode, type GraphRevision, type NodeRequest, type RunStep, type VersionedWorkflow, type WorkflowDocument,
   type WorkflowTestFailure, type WorkflowValidation,
 } from '@flow/shared';
 
-/** `memory` is the process's switch (S6-14); `external` marks a run that has read a site (S8-11). */
+/** `memory` is the process's switch (S6-14); `external` marks a run that has read a site (S8-11) or waited for one (S8-10). */
 export interface AgentJob { workflowId: string; runId: string; memory?: boolean; external?: boolean }
 // Test runs and closed agents pass no job: no memory and no tools.
 export type GraphAgent = (task: GraphAgentTask, signal: AbortSignal, job?: AgentJob) => Promise<GraphAgentAnswer>;
@@ -35,8 +35,8 @@ export function summaryFixture(transcript: string) {
     const message = nodes.at(-1);
     if (project !== recorded.event.project || source?.type !== 'collect' || source.parameters.source !== recorded.event.source ||
       source.parameters.connection !== 'sentry' || message?.type !== 'draft' || message.parameters.channel !== recorded.channel ||
-      nodes.some((node, i) => node.type === 'wait' && (i !== nodes.length - 2 || node.parameters.source !== 'gitlab' ||
-        node.parameters.target !== 'mr-17')) || (trigger.kind === 'event' &&
+      nodes.some((node, i) => node.type === 'wait' && (i !== nodes.length - 2 ||
+        !observedWait(node.parameters) && (node.parameters.source !== 'gitlab' || node.parameters.target !== 'mr-17'))) || (trigger.kind === 'event' &&
         (trigger.source !== recorded.event.source || trigger.event !== recorded.event.type)))
       return { ok: false, reason: 'missingFixture' };
     return { ok: true, fixture };

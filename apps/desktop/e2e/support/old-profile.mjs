@@ -140,8 +140,19 @@ export async function writeOnce(page) {
   await until(page, async () => !(await window.flow.chat.state('main')).busy);
 }
 
+/** An observation of a removed connection in the released app: it is closed and points to the new kind (S8-10). */
+export async function meetOldWatch(page, name) {
+  await page.getByRole('button', { name: /^Показать завершённые/ }).or(page.getByRole('button', { name: 'Скрыть завершённые' })).waitFor();
+  const ended = page.getByRole('button', { name: /^Показать завершённые/ });
+  if (await ended.count()) await ended.click();
+  await page.getByRole('option', { name: new RegExp('^' + name) }).click();
+  const watch = page.getByRole('article', { name, exact: true });
+  await watch.getByText(/^Это наблюдение работало через подключение, которого больше нет, и закрыто/).waitFor();
+  assert.deepEqual(await watch.getByRole('button').allTextContents(), ['Новое наблюдение']);
+}
+
 /** Opens the old profile, checks what became of the channels and lets the person repair their process and archive it. */
-export async function meetOldProcess(home, page, run) {
+export async function meetOldProcess(home, page, run, live = false) {
   const runtime = new Database(join(home, 'state/runtime.db'), { fileMustExist: true, readonly: true });
   try { assert.equal(runtime.prepare('SELECT status FROM runs WHERE id=?').pluck().get(run), 'interrupted'); } finally { runtime.close(); }
   assert.deepEqual(await page.evaluate(async id => (await window.flow.runs.list()).filter(item => item.id === id), run), []);
@@ -173,9 +184,12 @@ export async function meetOldProcess(home, page, run) {
   assert.deepEqual([repaired.draft.revision, repaired.draft.graph.nodes.map(node => node.type), repaired.applied.revision], [2, ['agent', 'draft'], 1]);
 
   await page.getByRole('link', { name: 'Наблюдения', exact: true }).click();
-  const watch = page.getByRole('article', { name: /Беседа$/ });
-  await watch.getByText('Каналов связи в «Потоке» больше нет, поэтому наблюдение снято.').waitFor();
-  assert.equal(await watch.getByRole('button').count(), 0);
+  if (live) await meetOldWatch(page, 'Почта · Беседа');
+  else {
+    const watch = page.getByRole('article', { name: /Беседа$/ });
+    await watch.getByText('Каналов связи в «Потоке» больше нет, поэтому наблюдение снято.').waitFor();
+    assert.equal(await watch.getByRole('button').count(), 0);
+  }
 
   await open();
   await more(page, 'Убрать в архив');

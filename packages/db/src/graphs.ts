@@ -98,6 +98,19 @@ export function graphHistory(db: Database.Database, mode: ExecutionMode) {
       if (!row) throw new Error('Missing author');
       return workflowActor.parse(JSON.parse(row.author));
     },
+    /**
+     * Who first wrote what this version still has: an address the person typed stays theirs after an agent changes another
+     * step, and one an agent wrote stays the agent's after the person renames the process (S8-10). A copy and a restored version write
+     * nothing themselves: the author is whoever wrote it there. Undefined when that is not known any more.
+     */
+    writer(id: string, revision: number, has: (graph: VersionedWorkflow['graph']) => boolean): WorkflowActor | undefined {
+      let first: WorkflowActor | undefined, restored = false;
+      for (const row of db.prepare<[string, string, number], Row>(rows + ' AND revision<=? ORDER BY revision DESC').all(mode, id, revision)) {
+        if (has(parse(row).graph)) { first = workflowActor.parse(JSON.parse(row.author)); restored = ['restore', 'workflow_restore'].includes(first.tool); } else if (!restored) break;
+      }
+      if (first?.tool === 'copy') return first.source && this.writer(first.source.id, first.source.revision, has);
+      return restored ? undefined : first;
+    },
     tested(id: string, version: GraphRevision) {
       const saved = db.prepare('SELECT report FROM runtime.workflow_tests WHERE mode=? AND workflow_id=? AND revision=?')
         .pluck().get(mode, id, version.revision);

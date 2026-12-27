@@ -7,6 +7,7 @@ import {
   type ToolPolicy, type ToolRole, type ToolSubject,
 } from '@flow/shared';
 import type { Handlers } from './gateway';
+import type { ScheduledOperation } from './watch-read';
 import type { McpServers } from './mcp-servers';
 import { readArguments } from './mcp-reads';
 import { toolSchema, type StoredTool } from './server-tools';
@@ -153,12 +154,12 @@ export function externalTools(options: Options) {
    * What an observation may call by the clock (S8-10), while no turn runs: only a tool whose server says that it reads, and only
    * with the right «Разрешить». A tool that says nothing may change something every time it is called, even when the person allowed it.
    */
-  function scheduled(subject: ToolSubject): ExternalOperation[] {
+  function scheduled(subject: ToolSubject): ScheduledOperation[] {
     const actor = subject.account;
     if (!actor || actor !== owner() || subject.role !== 'chat' || subject.runId || subject.workflowId || subject.profileSlot || !options.ready()) return [];
     return selected(servers.active(actor)).flatMap(({ card, tools }) => tools.flatMap(tool => {
       const allowed = () => options.ready() && tool.access === 'read' && access(subject, card, tool) === 'allow' ? 'allow' : 'deny';
-      return tool.unusable || allowed() === 'deny' ? [] : [operation(subject, card, tool, allowed).bound];
+      return tool.unusable || allowed() === 'deny' ? [] : [{ ...operation(subject, card, tool, allowed).bound, label: card.title + ' · ' + tool.name }];
     }));
   }
   const handlers: Handlers = {

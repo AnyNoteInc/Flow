@@ -92,6 +92,16 @@ describe('programs of this Mac in one answer (S8-08)', () => {
     expect(access.handlers['computerUse.apps']!()).toEqual([{ app: 'com.apple.mail', name: 'Mail', policy: 'ask' }]);
     now.end();
   });
+  it('puts a program the person chose for an observation on the list and allows nothing by that', () => {
+    const { access } = fixture();
+    expect(access.choose('com.apple.mail', 'Почта')).toBe('ask');
+    expect(access.looks('com.apple.mail')).toBe(false);
+    access.handlers['computerUse.setApp']!({ app: 'com.apple.mail', policy: 'look' });
+    expect(access.choose('com.apple.mail', 'Почта')).toBe('look');
+    expect(access.looks('com.apple.mail')).toBe(true);
+    expect(access.choose('com.apple.keychainaccess', 'Связка ключей')).toBe('protected');
+    expect(access.handlers['computerUse.apps']!()).toEqual([{ app: 'com.apple.mail', name: 'Почта', policy: 'look' }]);
+  });
   it('follows the lasting rules: looks without a card, asks before acting, and never enters a closed program', async () => {
     const { turn, cards, answer, access } = fixture();
     db.computer.met('com.apple.mail', 'Mail');

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { IExecuteFunctions, INodeExecutionData, INodeTypeDescription } from 'n8n-workflow';
-import { graphStep, nodeRequest, nodeResult, runId, stepSilenceMs, type NodeRequest, type NodeResult } from '@flow/shared';
+import { afterWait, graphStep, nodeRequest, nodeResult, runId, stepSilenceMs, type NodeRequest, type NodeResult } from '@flow/shared';
 
 interface Bridge {
   port: number;
@@ -50,7 +50,7 @@ export async function step(ctx: IExecuteFunctions, allowed: NodeRequest['kind'][
   const kind = allowed.length === 1 ? allowed[0] : ctx.getNodeParameter('operation', 0);
   if (!allowed.some(item => item === kind)) throw new Error('Invalid node operation');
   const nodeId = graphStep.safeParse(kind).success ? ctx.getNode().id : undefined;
-  const response = kind === 'compose' ? ctx.getInputData()[0]?.json.response : undefined;
+  const response = (afterWait as readonly unknown[]).includes(kind) ? ctx.getInputData()[0]?.json.response : undefined;
   const request = nodeRequest.parse({ nodeId, runId: inputId(ctx), kind, executionId: ctx.getExecutionId(), resumeUrl, preview, response });
   // Counted in ticks, not elapsed time: after the computer sleeps, one late tick is not silence.
   const silence = new AbortController();

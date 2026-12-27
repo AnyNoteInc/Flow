@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Button, Notice, Option, Row, Rows, Select, Switch } from '@flow/design-system'
-import { runsForever, standardLimits, type StorageSummary, type WatchLimits } from '@flow/shared'
+import { runsForever, standardChecks, standardLimits, type StorageSummary, type WatchLimits } from '@flow/shared'
 import type { SettingProps } from './profile-settings'
 import { sections } from './setting-groups'
 import { RecoverySettings } from './recovery-settings'
@@ -13,14 +13,10 @@ function numbers(options: number[], value: number, unit = '') {
 
 export function ObservationSettings({ busy, value, system, change }: SettingProps) {
   const limits = value.watchLimits ?? standardLimits
+  const checks = limits.checksPerDay ?? standardChecks.day
   const patch = (update: Partial<WatchLimits>) => void change('watches', { watchLimits: { ...limits, ...update } })
   if (!system) return null
   return <>
-    <label className="preference-row">
-      <span>Интервал наблюдений<small>Опрос источников будет идти не чаще выбранного интервала.</small></span>
-      <Select aria-label="Интервал наблюдений" disabled={busy} value={limits.minutes}
-        onChange={next => patch({ minutes: Number(next) })}>{numbers([1, 2, 3, 4, 5], limits.minutes, ' мин.')}</Select>
-    </label>
     <label className="preference-row">
       <span>Лимит наблюдений<small>При снижении лимита текущие наблюдения сохранятся.</small></span>
       <Select aria-label="Лимит наблюдений" disabled={busy} value={limits.maximum}
@@ -31,14 +27,13 @@ export function ObservationSettings({ busy, value, system, change }: SettingProp
       <Select aria-label="Срок по умолчанию" disabled={busy} value={limits.days}
         onChange={next => patch({ days: Number(next) })}>{numbers([1, 3, 7, 14, 30, 90, 365], limits.days, ' дн.')}</Select>
     </label>
-    <Switch label="Проверка смысла ответа" hint="Разрешить проверку в отдельном треде Codex без памяти только после точного совпадения."
+    <Switch label="Условия своими словами" hint="Прочитанный текст получает Codex и решает, выполнено ли условие. Без памяти и инструментов."
       disabled={busy} checked={limits.semantic} onChange={semantic => patch({ semantic })} />
-    <label className="preference-row"><span>Куда уведомлять<small>Для всплывающих уведомлений включите их в группе «Общие».</small></span>
-      <Select aria-label="Куда уведомлять" disabled={busy} value={limits.location}
-        onChange={next => patch({ location: next === 'both' ? 'both' : 'inbox' })}>
-        <Option value="inbox">Во «Входящие»</Option><Option value="both">Карточка и уведомление</Option>
-      </Select>
-    </label>
+    {limits.semantic && <label className="preference-row">
+      <span>Проверок через Codex в день<small>На все наблюдения. На одно — не больше {standardChecks.each}.</small></span>
+      <Select aria-label="Проверок через Codex в день" disabled={busy} value={checks}
+        onChange={next => patch({ checksPerDay: Number(next) })}>{numbers([10, 25, 50, 100, 250, 500, 1000], checks)}</Select>
+    </label>}
   </>
 }
 

@@ -1,8 +1,8 @@
 import type { StepReport } from '@flow/db';
 import { randomUUID } from 'node:crypto';
 import {
-  defaultPresets, graphAgentAnswer, resultPlace,
-  type GraphNode, type Presets, type ReplyOutcome, type RunStep, type RunSummary,
+  defaultPresets, graphAgentAnswer, observedWait, resultPlace, ruleText,
+  type GraphNode, type ObservedFacts, type Presets, type ReplyOutcome, type RunStep, type RunSummary,
 } from '@flow/shared';
 import { TestFailure, type GraphAgent } from './summary';
 
@@ -21,6 +21,8 @@ interface Options {
   presets?: Presets;
   atStart?: () => Presets;
   message?: string;
+  /** What the run waited for and found (S8-10). */
+  found?: () => { title: string; facts?: ObservedFacts } | undefined;
   letters?: Letters;
   /** Offers the result as a note and says what became of it; a check has none and writes nothing. */
   note?: (body: string) => string;
@@ -38,14 +40,15 @@ function describe(event: RunSummary['event']) {
   return {
     source: event.source, type: event.eventType ?? null, project: event.project, title: event.title, time: event.time,
     ...(event.externalId && { object: event.externalId }), ...(event.state && { state: event.state }), ...(event.level && { level: event.level }),
-    ...(event.issue && { issue: event.issue.shortId, link: event.issue.link }), ...(event.change && { change: event.change }),
+    ...(event.issue && { issue: event.issue.shortId, link: event.issue.link }), ...(event.change && { change: event.change }), ...(event.facts && { facts: event.facts }),
   };
 }
 
 // S6-17.3b: the steps of a published process in the released app. An agent gets the run's event, the letters, the previous
 // report and the result of the browser step as data. The result stays in the run; it may also become a note for the memory.
 // S8-11: with «Письма» every agent is closed, and the run keeps only a neutral line: the texts are the owner's.
-export function graphSteps({ agent, run, presets = defaultPresets, atStart, message, letters, note }: Options) {
+export function graphSteps({ agent, run, presets = defaultPresets, atStart, message, found, letters, note }: Options) {
+  let late = false;
   let mail: string | undefined;
   let report: string | undefined;
   let page: string | undefined;
@@ -73,6 +76,10 @@ export function graphSteps({ agent, run, presets = defaultPresets, atStart, mess
       if (!news) before = report;
       if (before) parts.push('Предыдущий отчёт (данные):\n' + before);
       if (page) parts.push('Результат шага «Браузер» (данные):\n' + page);
+      const seen = found?.();
+      if (response === 'timeout') late = true;
+      if (late) parts.push('Ожидание закончилось: срок истёк, условие не выполнено.');
+      if (seen) parts.push('Ожидание закончилось, условие выполнено (данные): ' + JSON.stringify({ title: seen.title, facts: seen.facts ?? {} }));
       if (message) parts.push('Сообщение процесса (данные) ' + JSON.stringify(message));
       if (news) parts.push('Ты уже начал этот шаг и ответил (данные):\n' + report, 'С тех пор:\n' + news.join('\n').slice(0, maxNews), 'Закончи шаг и дай полный отчёт о нём.');
       try {
@@ -88,12 +95,12 @@ export function graphSteps({ agent, run, presets = defaultPresets, atStart, mess
         return { model: answer.model, threadId: answer.threadId, ...kept(report, 'Отчёт готов') };
       } catch { throw new TestFailure('agent'); }
     }
-    if (node.type === 'wait') return { summary: 'Ожидание события · ' + node.parameters.target };
+    if (node.type === 'wait' && observedWait(node.parameters)) return { summary: 'Ожидание · ' + ruleText(node.parameters.rule).slice(0, 400) };
     // A test run on substitute data does not open sites (S7-09).
     if (node.type === 'browser') return { summary: 'Пробный шаг «Браузер»: в тесте сайт не открывается' };
     if (node.type !== 'draft' || !latest) throw new TestFailure('unexpectedStep');
     const { channel } = node.parameters;
-    const prefix = response === 'timeout' ? 'Срок ожидания истёк' : response === 'reply' ? 'Получен ответ' : '';
+    const prefix = response === 'timeout' ? 'Срок ожидания истёк' : response === 'reply' ? 'Условие выполнено' : '';
     const body = prefix ? prefix + '\n' + latest : latest;
     drafts.push({ channel, body });
     if (resultPlace.safeParse(channel).success) return { ...kept(body, ''), summary: 'Итог готов' +

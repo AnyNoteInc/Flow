@@ -19,7 +19,7 @@ const sections = [
   // Both buttons wait for an address.
   { name: 'Computer use', ready: page => page.getByText('Сохранённых входов нет.'), off: ['Разрешить сайт', 'Сохранить'] },
   { name: 'Память', ready: page => page.getByRole('combobox', { name: 'Время уборки' }) },
-  { name: 'Наблюдения', ready: page => page.getByRole('combobox', { name: 'Куда уведомлять' }) },
+  { name: 'Наблюдения', ready: page => page.getByRole('combobox', { name: 'Проверок через Codex в день' }) },
   // Only what can be chosen is here, so nothing is off.
   { name: 'Права и безопасность', ready: page => page.getByText('Программы на Mac', { exact: true }) },
   { name: 'Данные и журналы', ready: page => page.getByRole('button', { name: 'Создать копию' }) },

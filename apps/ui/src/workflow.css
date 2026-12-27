@@ -121,6 +121,7 @@
 .step-setting { display: grid; gap: 4px; min-width: 0; }
 .step-setting label:not(.flow-row) { display: grid; gap: 8px; font: var(--label-large); }
 .step-setting .flow-field { width: 100%; }
+.step-setting > strong { font: var(--label-large); }
 .step-setting small { color: var(--secondary); font: var(--body-small); overflow-wrap: anywhere; }
 .step-servers { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font: var(--body-medium); overflow-wrap: anywhere; }
 .step-locked { color: var(--secondary); font: var(--body-medium); }

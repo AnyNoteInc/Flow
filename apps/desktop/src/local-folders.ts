@@ -133,9 +133,12 @@ export function localFolderHandlers(options: Options) {
   /** S7-11: the repository a node of a tree names, while its folder is still the one the person picked. */
   async function locate(input: NodeRef) {
     session(input);
-    const { row, walk } = await current(input.folder);
-    const place = walk?.places.get(input.node);
-    const node = walk?.nodes.find(item => item.id === input.node);
+    return find(input.folder, input.node);
+  }
+  async function find(folder: string, id: string) {
+    const { row, walk } = await current(folder);
+    const place = walk?.places.get(id);
+    const node = walk?.nodes.find(item => item.id === id);
     if (!walk || place === undefined || node?.kind !== 'repository') return undefined;
     const path = place ? join(row.path, place) : row.path;
     return { folder: row.id, root: row.path, place, name: node.name, shown: shown(path), flow: await flowHome(), user: await personal() };
@@ -207,7 +210,7 @@ export function localFolderHandlers(options: Options) {
       },
       'repos.local': repository,
     },
-    locate, inspection, long, look, asks, session,
+    locate, find, inspection, long, look, asks, session,
     /** The repository at a place of a folder, from Flow's own record of it: when the folder is still the one picked. */
     async at(folder: string, place: string) {
       const { row, walk } = await current(folder).catch(() => ({ row: undefined, walk: undefined }));
@@ -216,3 +219,4 @@ export function localFolderHandlers(options: Options) {
     },
   };
 }
+export type LocalFolderHandlers = ReturnType<typeof localFolderHandlers>;

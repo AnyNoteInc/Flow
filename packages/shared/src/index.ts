@@ -30,6 +30,8 @@ export * from './conversations.js';
 export * from './terminal.js';
 export * from './browser.js';
 
+export * from './observations.js';
+export * from './observation-records.js';
 export * from './watches.js';
 
 export * from './preferences.js';

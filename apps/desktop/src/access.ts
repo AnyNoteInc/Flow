@@ -2,7 +2,7 @@ import { recordedIssueMatches } from '@flow/integrations';
 import { defaultPolicy, effectivePolicy, type ToolCatalog } from '@flow/mcp';
 import type { Storage } from '@flow/db';
 import {
-  internalTool, sourceKind, standardLimits, toolPolicy, toolRole,
+  internalTool, sourceKind, standardLimits, stepSource, toolPolicy, toolRole,
   type RunSummary, type AccessEdit, type AccessSettings, type InternalTool, type SourceKind, type ToolAccess, type ToolRole,
 } from '@flow/shared';
 
@@ -60,7 +60,7 @@ export function runPermitted(db: Storage, run: RunSummary) {
   if (db.runs.mode === 'replay' && !recordedIssueMatches(run.event, run.workflowId)) return false;
   if (run.version) {
     const graph = db.graphs.get(run.workflowId, run.version.revision).graph;
-    return graph.nodes.every(node => node.type !== 'collect' && node.type !== 'wait' || db.access.enabled(node.parameters.source));
+    return graph.nodes.every(node => { const source = stepSource(node); return !source || db.access.enabled(source); });
   }
   if (run.workflowId !== 'sentry-fix') return true;
   // The released app has no «Разбор ошибок» (S8-04).

@@ -7,7 +7,7 @@ import { openStorage, type Storage } from '@flow/db';
 import { createWatcher, type Watcher } from '@flow/watch';
 import { defaultPolicy, toolAuthority } from '@flow/mcp';
 import { issueStatusWatch, type ToolSubject } from '@flow/shared';
-import { observationTools } from './watch-tools';
+import { eventTools } from './watch-tools';
 import { sessionRuns } from './session-runs';
 
 const watchExample = issueStatusWatch('billing', 'PAY-241', 'Done');
@@ -33,7 +33,7 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 function connection(custom: Partial<ToolSubject> = {}) {
-  const { tools, apply } = observationTools(engine, () => owner, db, vi.fn());
+  const { tools, apply } = eventTools(engine, () => owner, db, vi.fn());
   const authority = toolAuthority({ operations: () => tools, sensitive: () => false,
     current: ctx => ctx.account === owner, audit: vi.fn(), policy: (role, name) => db.permissions.policy(role, name) ?? defaultPolicy(name) });
   const { lease } = authority.issue({ port: 9000, token: 'f'.repeat(64) }, {

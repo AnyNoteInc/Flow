@@ -4,9 +4,11 @@ import { Background, BaseEdge, Controls, EdgeLabelRenderer, getSmoothStepPath, H
 import { moveStep, offeredSteps, orderIssue, places, removedStep, stepCatalog, type GraphNode, type OfferedStep, type StepType, type TemplateTopology,
   type WorkflowDocument, type WorkflowTrigger } from '@flow/shared'
 import { Add, Bot, CheckCircle2, CircleAlert, Clock, Compass, Flag, Inbox, Mail, MessageSquare, Play, ShieldCheck, Spline, type MaterialIcon } from './icons'
+import { observedKinds } from './observation-text'
 import { blockStates, type BlockState } from './run-labels'
 import { roleNames } from './setting-groups'
 import { scheduleText } from './trigger-text'
+import { waitsForNothing } from './wait-fields'
 import '@xyflow/react/dist/style.css'
 
 /** The start is drawn as the first tile but is not a block of the graph. «@» keeps the id outside workflowKey. */
@@ -27,6 +29,7 @@ function stepNote(step: GraphNode, live: boolean) {
     case 'letters': return step.parameters.source === 'apple' ? 'Apple Mail' : 'Exchange через okno'
     case 'browser': return URL.parse(step.parameters.url)?.host || 'Сайт не указан'
     case 'draft': return { run: 'В прогоне', memory: 'В прогоне и в памяти' }[step.parameters.channel] ?? 'Черновик · ' + step.parameters.channel
+    case 'wait': return !('subject' in step.parameters) ? stepCatalog.wait.title : waitsForNothing(step.parameters) ? 'Не выбрано, чего ждать' : observedKinds[step.parameters.subject.kind]
     default: return stepCatalog[step.type].title
   }
 }

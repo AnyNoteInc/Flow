@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { EngineTimeout, confirmLabStep, draftSeconds, executeDraft, withLab, type N8nApi, type PerformStep, type Runtime } from '@flow/engine';
 import type { Storage } from '@flow/db';
 import {
-  dailyMailId, isDailyMail, mailSource, type Presets, type SourceKind, sameRevision, unseenTexts, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
+  dailyMailId, isDailyMail, mailSource, type Presets, type SourceKind, sameRevision, stepSource, unseenTexts, workflowTestReport, type WorkflowTestInput, type WorkflowTestResult,
   type WorkflowTestStep, type WorkflowTestTarget, type VersionedWorkflow, type WorkflowDocument, type WorkflowValidation,
 } from '@flow/shared';
 import { testedProfiles, expectedNode, localSummary, summaryFixture, TestFailure, type GraphAgent } from './summary';
@@ -115,8 +115,7 @@ export function workflowTests(options: Options) {
   let closed = false;
   function validate(graph: WorkflowDocument): WorkflowValidation {
     if (catalog.removed(graph)) return { ok: false, reason: 'removed' };
-    if (closed || graph.nodes.some(node => (node.type === 'collect' || node.type === 'wait') &&
-        options.available?.(node.parameters.source) === false)) return { ok: false, reason: 'unavailable' };
+    if (closed || graph.nodes.some(node => { const source = stepSource(node); return !!source && options.available?.(source) === false; })) return { ok: false, reason: 'unavailable' };
     return fixtures.validate(graph);
   }
   function configuration(graph: WorkflowDocument) {

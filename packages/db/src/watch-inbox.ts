@@ -1,13 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import {
-  commChannel,runId, watchCard, watchDecision, watchHit, watchOwner, watchSnapshot, type ExecutionMode,
-  type WatchDecision, type WatchHit,
+  commChannel,runId, watchCard, watchDecision, watchOwner, watchSnapshot, type ExecutionMode,
+  type ObservationHit, type WatchDecision, type WatchHit,
 } from '@flow/shared';
 
 type Row = { id: string; version: number; created: number; status: string; content: string; receipt: string };
-/** Notices of the removed channels quote private conversations (S8-03): no list shows them or counts them. */
-const readable = `w.source NOT IN ('${commChannel.options.join("','")}')`;
+/**
+ * Notices of the removed channels quote private conversations (S8-03): no list shows them or counts them. The one card that
+ * says those observations are closed (S8-10) quotes nothing.
+ */
+const readable = `(w.source NOT IN ('${commChannel.options.join("','")}') OR json_extract(h.receipt,'$.version')=2)`;
 const select = `SELECT i.id,i.version,i.status,i.created_at AS created,i.content,h.receipt
   FROM runtime.inbox_items i JOIN runtime.watch_hits h ON i.id=h.id JOIN watches w ON w.id=h.watch_id
   WHERE i.mode=? AND w.mode=i.mode AND w.owner=? AND json_extract(i.content,'$.kind')='watch' AND ${readable}`;
@@ -21,10 +24,11 @@ function parse(row: Row) {
 }
 
 export function watchInbox(db: Database.Database, mode: ExecutionMode, rights: (workflow: string, revision?: number) => string) {
-  function insert(hit: WatchHit) {
+  function insert(hit: WatchHit | ObservationHit) {
+    const title = 'version' in hit ? hit.title : hit.target;
     const launch = hit.action.kind === 'run' ? { runId: randomUUID(), rights: rights(hit.action.id, hit.action.version.revision) } : undefined;
     db.prepare(`INSERT INTO runtime.inbox_items(id,mode,title,status,created_at,content) VALUES(?,?,?,'pending',?,?)`)
-      .run(hit.id, mode, hit.target, Date.parse(hit.at), JSON.stringify({ kind: 'watch', hit, launch }));
+      .run(hit.id, mode, title, Date.parse(hit.at), JSON.stringify({ kind: 'watch', hit, launch }));
   }
   function get(owner: string, id: string) {
     const row = db.prepare<[string, string, string], Row>(select + ' AND i.id=?').get(mode, watchOwner.parse(owner), runId.parse(id));
@@ -37,9 +41,12 @@ export function watchInbox(db: Database.Database, mode: ExecutionMode, rights: (
     const missing = db.prepare(`SELECT h.receipt FROM runtime.watch_hits h JOIN watches w ON w.id=h.watch_id
       WHERE w.owner=? AND w.mode=? AND h.receipt IS NOT NULL AND ${readable} AND NOT EXISTS
         (SELECT 1 FROM runtime.inbox_items i WHERE i.id=h.id) ORDER BY h.rowid DESC LIMIT 100`).pluck().all(owner, mode);
-    for (const value of missing) insert(watchHit.parse(JSON.parse(String(value))));
+    for (const value of missing) {
+      const hit = watchSnapshot.shape.hit.safeParse(JSON.parse(String(value))).data;
+      if (hit) insert(hit);
+    }
     return db.prepare<[string, string], Row>(select + ` ORDER BY (i.status IN ('pending','applying')) DESC,i.rowid DESC LIMIT 150`)
-      .all(mode, owner).map(parse);
+      .all(mode, owner).flatMap(row => { try { return [parse(row)]; } catch { return []; } });
   }
   function update(id: string, version: number, status: string, actor: 'user' | 'system') {
     const row = db.prepare('UPDATE runtime.inbox_items SET status=?,version=version+1 WHERE id=? AND mode=? AND version=?')

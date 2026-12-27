@@ -22,18 +22,14 @@ function sequences(length: number): StepType[][] {
 }
 
 describe('orderIssue', () => {
-  it('agrees with the schema for every short order, and is stricter only after a wait', () => {
-    let refused = 0;
+  it('agrees with the schema for every short order', () => {
     for (const deployment of [undefined, 'team'] as const) for (const length of [1, 2, 3, 4]) for (const sequence of sequences(length)) {
       const message = sequence.includes('communicate') || sequence.includes('awaitReply');
       const graph = graphOf(sequence, { ...(deployment && { deployment }), ...(message && {
         schemaVersion: 2, trigger: { kind: 'message', source: 'mattermost', connection: 'team', scope: 'room' } }) });
       if (message) graph.nodes = graph.nodes.map(node => node.type === 'draft' ? { ...node, parameters: { channel: 'mattermost' } } : node);
-      const saved = workflowDocument.safeParse(graph).success, issue = orderIssue(graph, graph.nodes);
-      if (saved && issue) { refused++; expect(issue).toBe('После ожидания может идти только «Результат».'); }
-      else expect([sequence.join(), !issue]).toEqual([sequence.join(), saved]);
+      expect([sequence.join(), !orderIssue(graph, graph.nodes)]).toEqual([sequence.join(), workflowDocument.safeParse(graph).success]);
     }
-    expect(refused).toBeGreaterThan(0);
   });
   it('closes a process with letters to sites, other starts and the team', () => {
     expect(orderIssue({}, [{ type: 'letters' }, { type: 'agent' }, { type: 'browser' }])).toContain('«Браузер» не работают в одном процессе');
@@ -130,6 +126,20 @@ describe('graphIssues', () => {
     expect(graphIssues({ ...templateGraph('blank', 'process'), project: 'Мой проект', trigger: { kind: 'schedule', cron: '70 9 * * *', timeZone: 'Europe/Moscow', catchUp: false } }))
       .toEqual([{ field: 'cron', text: 'Проверьте пять полей cron.' }, { field: 'project', text: 'Строчные латинские буквы, цифры, дефис и подчёркивание.' }]);
   });
+  it('puts the mark of a wait at the field that is wrong (S8-10)', () => {
+    const found = (parameters: object) => {
+      const base = graphOf(['wait', 'agent']);
+      const graph = replaceStep(base, { ...base.nodes[0]!, parameters: { subject: { kind: 'page', url: 'https://portal.example.ru/build', login: false }, rule: { kind: 'changed' },
+        everyMinutes: 15, timeoutMinutes: 60, ...parameters } } as GraphNode);
+      expect(workflowDocument.safeParse(cleanGraph(graph)).success).toBe(!graphIssues(graph).length);
+      return graphIssues(graph).map(({ node, field }) => [node, field]);
+    };
+    expect(found({})).toEqual([]);
+    expect(found({ timeoutMinutes: 0 })).toEqual([['wait-0', 'timeoutMinutes']]);
+    expect(found({ subject: { kind: 'page', url: '', login: false } })).toEqual([['wait-0', 'url']]);
+    expect(found({ rule: { kind: 'contains', text: '' } })).toEqual([['wait-0', 'text']]);
+    expect(found({ rule: { kind: 'changed', fact: 'checks' } })).toEqual([['wait-0', 'parameters']]);
+  });
   it('says exactly nothing for a graph that can be saved, spaces aside', () => {
     const graph = templateGraph('review', 'process');
     graph.nodes[0]!.name = ' Автор ';
@@ -182,7 +192,7 @@ describe('graphIssues', () => {
   });
 });
 
-it('describes every block and start, and offers only what still works', () => {
+it('describes every block and start, and offers nothing that no longer works', () => {
   expect(Object.keys(stepCatalog).toSorted()).toEqual(types.toSorted());
   // «Ваше решение» works only on the team stand, so it is neither offered nor gone.
   for (const type of types) expect(!stepCatalog[type].retired).toBe(type === 'approval' || (offeredSteps as readonly StepType[]).includes(type));
@@ -218,6 +228,22 @@ it('duplicates a block right after itself under a free name, and refuses what ma
   expect(duplicateStep(renamed, 'agent-2')).toMatchObject({ graph: { nodes: [{ name: 'Автор' }, { name: 'Автор 2' }, {}, {}] } });
   expect(newStep(renamed, 'agent')).toMatchObject({ id: 'agent', name: 'Агент' });
   expect(duplicateStep(templateGraph('letters', 'mail'), 'letters')).toHaveProperty('refused');
+});
+
+it('adds a wait that names what is still missing, one field at a time', () => {
+  let graph = templateGraph('review', 'process');
+  const added = newStep(graph, 'wait');
+  graph = insertStep(graph, added, 'author');
+  const says = (patch: object) => graphIssues(replaceStep(graph, { ...added, parameters: { ...added.parameters, ...patch } } as GraphNode));
+  expect(graphIssues(graph)).toEqual([{ node: 'wait', field: 'url', text: 'Нужен адрес целиком, например https://portal.example.ru/.' }]);
+  const page = { kind: 'page', url: 'https://portal.example.ru/', login: false };
+  expect(says({ subject: page })).toEqual([]);
+  expect(says({ subject: page, rule: { kind: 'contains', text: '' } })).toEqual([{ node: 'wait', field: 'text', text: 'Допишите условие.' }]);
+  const board = { kind: 'grafana', origin: 'https://grafana.example.ru', dashboard: 'shop', variables: {}, login: false };
+  expect(says({ subject: board })).toEqual([{ node: 'wait', field: 'parameters', text: 'Выберите график на доске.' }]);
+  expect(says({ subject: { ...board, panel: 2 } })).toEqual([]);
+  expect(says({ subject: page, rule: { kind: 'status', fact: 'state', is: 'merged' } })[0]!.text).toBe('Условие не подходит тому, за чем следит блок.');
+  expect(whyNot(graph, 'wait')).toBe('В процессе может быть одно «Ожидание».');
 });
 
 describe('text nobody can see', () => {

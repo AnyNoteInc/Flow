@@ -32,11 +32,13 @@ import { conversationStore } from './conversations.js';
 import { watchProposals } from './watch-proposals.js';
 import { watchInbox } from './watch-inbox.js';
 import { watchStore } from './watches.js';
+import { observationStore } from './observations.js';
 import { scheduleStore } from './schedules.js';
 import { routingStore } from './routing.js';
 import { activityStore } from './activity.js';
 import { logIndex } from './log-index.js';
 import { createRunStore } from './runs.js';
+export type { FoundHit, ObservationStore, ObservationWork } from './observations.js';
 export { type BrowserStepStore } from './browser-steps.js';
 export { type LocalFolderRow, type LocalFolderStore } from './local-folders.js';
 export { type LocalBranchRow, type LocalBranchStore, type LocalRepositoryRow } from './local-branches.js';
@@ -188,7 +190,7 @@ export async function openStorage(home: string, options: DatabaseOptions & {
       confirmations: (owner: string, kind: Parameters<typeof confirmations>[3], context?: string) => confirmations(flow, mode, owner, kind, context),
       mail: mailReviews(flow, runs), memory: processMemoryStore(flow, mode), chats: conversationStore(flow, mode),
       watchRequests: watchProposals(flow, mode, () => publications.rights('watch')),
-      notices, watches: watchStore(flow, mode, notices.insert),
+      notices, watches: watchStore(flow, mode, notices.insert), observations: observationStore(flow, mode, notices.insert),
       schedules: scheduleStore(flow, mode),
       routing: routingStore(flow, mode, publications.rights),
       runs, inbox, deliveries, permissions, repos: repositoryStore(flow), access: accessStore(flow, permissions), publications, commands: commandStore(flow, mode, publications.rights), graphs: graphHistory(flow, mode),

@@ -53,7 +53,7 @@ beforeEach(async () => {
       }, task) };
     } finally { release(); }
   }, () => undefined, vi.fn(), () => undefined, () => true, undefined,
-  { note: () => '' }, undefined, undefined, waits);
+  { found: () => undefined, note: () => '' }, undefined, undefined, waits);
   queue = createRunQueue({ store: db.runs, slots: 1, interval: 20, ...runs });
   queue.connect({ port: 4200, request: vi.fn(async (_method: string, path: string) => path.endsWith('/stop') ? {} : { id: execution, workflowId: 'daily-copy', status: engine }) as never,
     webhook: vi.fn(async () => ({ executionId: execution })) as never, resume: resumed as never },

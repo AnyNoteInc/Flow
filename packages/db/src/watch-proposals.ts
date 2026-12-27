@@ -20,12 +20,12 @@ export function watchProposals(db: Database.Database, mode: ExecutionMode, right
   }
   function list(owner: string) {
     return db.prepare<[string, string], Row>(select + " ORDER BY (status='pending') DESC,rowid DESC LIMIT 150")
-      .all(mode, watchOwner.parse(owner)).map(parse);
+      .all(mode, watchOwner.parse(owner)).flatMap(row => { try { return [parse(row)]; } catch { return []; } });
   }
   // A request about a removed channel is only read: nothing can approve it (S8-03).
   function grant({ operation }: Omit<WatchProposal, 'rights'>) {
-    const { source } = operation.op === 'create' ? operation.input : operation.previous;
-    return commChannel.safeParse(source).success ? undefined : rights();
+    const item = operation.op === 'create' ? operation.input : operation.previous;
+    return 'source' in item && commChannel.safeParse(item.source).success ? undefined : rights();
   }
   function request(owner: string, raw: Omit<WatchProposal, 'rights'>) {
     const proposal = watchProposal.parse({ ...raw, rights: grant(raw) });

@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { constants } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { dailyMailGraph } from '@flow/shared';
 import { companyPackage } from './support/company-package.mjs';
 import { launchCompany } from './support/launch.mjs';
+import { choose } from './support/select.mjs';
 import { saved, tile, until } from './support/workflow.mjs';
 
 // S8-11 in the rehearsal build: live wiring, the real n8n, company-codex.mjs in place of Codex.
@@ -384,6 +387,81 @@ test('S8-11: a window closed right after typing gives the text back, also a text
       assert.equal(await page.evaluate(async id => (await window.flow.workflows.get(id)).unfinished, graph.id), undefined);
     } finally {
       await desktop?.close();
+      await rm(home, { recursive: true, force: true, maxRetries: 3 });
+    }
+  });
+
+test('S8-10, S8-11: «Ожидание» is put into a process, asks for what is missing, and the run waits for the page it names',
+  { timeout: 300_000, skip: process.platform !== 'darwin' && 'The pilot platform is macOS' }, async () => {
+    const home = await mkdtemp(join(await realpath(tmpdir()), 'flow-wait-')), errors = [];
+    let build = 'Сборка идёт', desktop, page;
+    const site = createServer((_, response) => {
+      response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      response.end('<!doctype html><title>Сборка магазина</title><h1>' + build + '</h1>');
+    }).listen(0, '127.0.0.1');
+    await once(site, 'listening');
+    const url = 'http://127.0.0.1:' + site.address().port + '/build';
+    try {
+      ({ desktop, page } = await open(home));
+      page.on('pageerror', error => errors.push(error.message));
+      const { graph } = await page.evaluate(async () => {
+        const { graph, revision, digest } = await window.flow.workflows.create({ kind: 'template', template: 'day' });
+        return window.flow.workflows.saveDraft({ graph: { ...graph, trigger: { kind: 'manual' } }, expected: { revision, digest } });
+      });
+      const parameters = () => page.evaluate(async id => (await window.flow.workflows.get(id)).draft.graph.nodes.find(node => node.type === 'wait')?.parameters, graph.id);
+      const list = name => page.getByRole('combobox', { name, exact: true });
+      await page.evaluate(id => { window.location.hash = '#/processes?workflow=' + id; }, graph.id);
+      await page.getByRole('button', { name: 'Добавить блок', exact: true }).click();
+      await page.locator('[data-step=wait]').click();
+      // It takes its place by itself, and nothing of it is saved until it says what to wait for.
+      await page.locator('.workflow-tile[data-problem]').getByText('Нужен адрес целиком').waitFor();
+      assert.equal(await parameters(), undefined);
+
+      const link = page.getByRole('textbox', { name: 'Ссылка' });
+      await link.fill(url);
+      await page.keyboard.press('Enter');
+      await page.getByText('Сборка магазина', { exact: true }).waitFor();
+      await choose(list('Когда продолжить'), { label: 'Появится текст' });
+      await page.locator('.workflow-tile[data-problem]').getByText('Допишите условие.').waitFor();
+      await page.getByRole('textbox', { name: 'Текст', exact: true }).fill('Готово');
+      await choose(list('Как часто проверять'), { label: 'Раз в 5 минут' });
+      await choose(list('Сколько ждать'), { label: '4 часа' });
+      await saved(page);
+      const expected = { subject: { kind: 'page', url, login: false }, rule: { kind: 'contains', text: 'Готово' }, everyMinutes: 5, timeoutMinutes: 240 };
+      assert.deepEqual(await parameters(), expected);
+      if (process.env.FLOW_E2E_SHOTS) for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        await page.screenshot({ path: join(process.env.FLOW_E2E_SHOTS, 'wait-' + colorScheme + '.png') });
+      }
+      // An undo shows in the fields too, and the same settings are there after the window is opened again.
+      await page.getByRole('button', { name: 'Отменить', exact: true }).click();
+      await until(page, () => document.querySelector('[aria-label="Сколько ждать"]')?.textContent.includes('1 день'));
+      await page.getByRole('button', { name: 'Вернуть', exact: true }).click();
+      await saved(page);
+      await page.reload();
+      await tile(page, 'Ожидание').click();
+      await page.getByRole('textbox', { name: 'Текст', exact: true }).waitFor();
+      assert.equal(await page.getByRole('textbox', { name: 'Текст', exact: true }).inputValue(), 'Готово');
+      assert.equal(await link.inputValue(), url);
+      assert.deepEqual(await parameters(), expected);
+
+      const { content, version } = await publish(page, graph.id);
+      assert.match(content.changes.join('\n'), new RegExp('Ожидание следит: ' + url.replaceAll('.', '\\.')));
+      await until(page, async id => (await window.flow.workflows.get(id)).deployment === 'ready', graph.id, 60_000);
+      const { runId } = await page.evaluate(input => window.flow.runs.start(input), { workflowId: graph.id, version });
+      const waits = await until(page, async () => {
+        const { generation } = await window.flow.chat.state('main');
+        const item = (await window.flow.watches.list({ generation })).find(({ creator }) => creator === 'process');
+        return item?.checkedAt && { generation, id: item.id };
+      }, undefined, 60_000);
+      assert.equal((await page.evaluate(id => window.flow.runs.get(id), runId)).finishedAt ?? null, null);
+      build = 'Готово';
+      assert.equal((await page.evaluate(input => window.flow.watches.check(input), waits)).ok, true);
+      await until(page, async id => (await window.flow.runs.get(id)).status === 'completed', runId, 90_000);
+      assert.deepEqual(errors, []);
+    } finally {
+      await desktop?.close();
+      site.close();
       await rm(home, { recursive: true, force: true, maxRetries: 3 });
     }
   });

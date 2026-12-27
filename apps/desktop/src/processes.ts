@@ -2,7 +2,7 @@ import type { ToolCatalog } from '@flow/mcp';
 import { controls, localProject, sourceIntervals, runPermitted } from './access';
 import { commChannel, deploymentView, sourceKind, type SourceKind, type ImportGroup } from '@flow/shared';
 import { sessionRuns } from './session-runs';
-import { watchService, type WatchAccount } from './watch-service';
+import { watchService, type Observing, type WatchAccount } from './watch-service';
 import { firstDate, nextDates, scheduleRunner } from './schedules';
 import { eventRouting } from './routing';
 import { executionTools } from './execution-tools';
@@ -69,7 +69,9 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
   /** S7-09: what the browser step of a process needs besides the runs. */
   browserStep?: Omit<BrowserStepOptions, 'db' | 'queue' | 'redactor'>,
   /** S8-06: the calls on servers that agents of runs asked for. */
-  serverCalls?: CallStepOptions['calls']) {
+  serverCalls?: CallStepOptions['calls'],
+  /** S8-10: how observations of anything read, and how the person hears of a hit. */
+  observing?: Omit<Observing, 'closing'>) {
   const replay = db.runs.mode === 'replay';
   // The released app: no recorded events, no «Разбор ошибок», no rules for events (S8-04).
   const live = !replay;
@@ -166,7 +168,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     if (!watches) throw new Error('Watch unavailable');
     watches.waits.register(ctx, node);
   }, id => profiles.get(id), db.access.enabled, bindings,
-  live ? { mail: digest,
+  live ? { mail: digest, found: run => watches?.waits.found(run),
     note: (run, plan, report) => proposeResult(db, memories, run, plan, report) } : undefined, () => steps, (run, step) => db.runs.output(run, step, account.owner()), waits);
   const mail = replay && catalog?.mailTemplate && QA_MAIL ? mailWorkflow(home, db, QA_MAIL, redactor, memories, graphAgent, () => queue,
     account.owner, account.sessionId, () => { publish('mail.changed', null); publish('memory.changed', null); }) : undefined;
@@ -409,7 +411,8 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
     powerMonitor.on('resume', relay.resume);
     relay.start();
   }
-  watches = catalog && deploy ? watchService(db,account,publish,logs,redactor,catalog,deploy,sessions.start,queue) : undefined;
+  watches = catalog && deploy && observing ? watchService(db,account,publish,logs,redactor,catalog,deploy,sessions.start,queue,
+    { ...observing, closing: () => shuttingDown }) : undefined;
   routing?.recover();
   function configureSources() {
     if (!sources || shuttingDown) return;
@@ -424,6 +427,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
       }
     }
     watches?.engine.permissions();
+    watches?.limits();
   }
   configureSources();
   commands?.recover();
@@ -795,6 +799,7 @@ export async function createProcesses(db: Storage, logs: SessionLogger, publish:
         queue.disconnect();
       },
     },
+    watchesWaiting: () => watches?.waiting() ?? 0,
     async close() {
       shuttingDown = true;
       steps?.close();

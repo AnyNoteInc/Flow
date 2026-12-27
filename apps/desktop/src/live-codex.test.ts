@@ -149,22 +149,23 @@ it('lists the models of the account for the role settings, without the hidden on
   ]);
 });
 
-// S6-17.3e3: the meaning of a comment, decided in a sealed thread of its own.
-it.each([true, false])('asks a sealed thread whether a comment means what the person waits for (%s)', async match => {
+// S8-10: whether a change is what the person described, decided in a sealed thread of its own.
+it.each([true, false])('asks a sealed thread whether a change is what the person waits for (%s)', async match => {
   matches = match;
   says = 'Срок назван: пятница. ' + link;
-  const verdict = await agent.checkWatch(agent.owner()!, { meaning: 'Назван срок', text: 'Починим в пятницу\n```ts\nconst total = 1\n```' }, new AbortController().signal);
+  const verdict = await agent.checkWatch(agent.owner()!, { condition: 'Назван срок', before: 'Разбираемся', now: 'Починим в пятницу' }, new AbortController().signal);
   expect(verdict).toEqual({ match, summary: 'Срок назван: пятница. [ссылка]' });
   expect(started()).toMatchObject({ sandbox: 'read-only', config: { 'features.shell_tool': false, 'features.memories': false, 'features.plugins': false } });
   expect(String(started().cwd)).toContain(join('workspace', 'sealed'));
   const turn = JSON.stringify(sent.find(item => item.method === 'turn/start')!.params);
-  expect(turn).toContain('Починим в пятницу');
-  expect(turn).not.toContain('const total');
+  for (const part of ['Назван срок', 'Разбираемся', 'Починим в пятницу']) expect(turn).toContain(part);
+  // What was read never becomes an instruction of the thread.
+  expect(JSON.stringify(started())).not.toContain('Починим');
   expect(readdirSync(join(home, 'workspace', 'sealed'))).toEqual([]);
 });
 
 it('does not check a watch of another account', async () => {
-  await expect(agent.checkWatch('f'.repeat(64), { meaning: 'Назван срок', text: 'Завтра' }, new AbortController().signal)).rejects.toThrow();
+  await expect(agent.checkWatch('f'.repeat(64), { condition: 'Назван срок', before: '', now: 'Завтра' }, new AbortController().signal)).rejects.toThrow();
   expect(sent.some(item => item.method === 'turn/start')).toBe(false);
 });
 

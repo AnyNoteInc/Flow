@@ -2,6 +2,7 @@ import { rolePreset } from './preferences.ts';
 import { z } from 'zod';
 import { credentialLiteral, decodeEscapes, sensitiveKey } from './sensitive.ts';
 import { browserAddress } from './browser.ts';
+import { everyMinutes, observationFits, observationRule, observationSubject } from './observations.ts';
 import { externalServerName } from './server-name.ts';
 
 export const workflowKey = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)
@@ -106,6 +107,18 @@ export const letterPeriod = z.enum(['run', 'day']);
 export const resultPlace = z.enum(['run', 'memory']);
 const common = { id: workflowKey, name: label, position: z.tuple([coordinate, coordinate]) };
 export const watchTarget = z.string().regex(/^[A-Za-z0-9][\w./!#-]{0,120}$/).refine(s => !s.includes('..') && !credentialLiteral(s));
+const waitMinutes = z.int().positive().max(525600);
+/**
+ * What a run waits for. The first form names an object of a removed company connection: it stays readable, and only the
+ * training profile still runs it. The second is an observation (S8-10) and names its own address.
+ */
+export const waitParameters = z.union([
+  z.strictObject({ source: sourceKind, target: watchTarget, timeoutMinutes: waitMinutes }),
+  z.strictObject({ subject: observationSubject, rule: observationRule, everyMinutes, timeoutMinutes: waitMinutes }).refine(observationFits),
+]);
+export type WaitParameters = z.infer<typeof waitParameters>;
+export type ObservedWait = Extract<WaitParameters, { subject: unknown }>;
+export const observedWait = (parameters: WaitParameters): parameters is ObservedWait => 'subject' in parameters;
 export const communicationTarget = z.discriminatedUnion('target',[
   z.strictObject({ target:z.literal('origin') }),
   z.strictObject({ target:z.literal('notice'),connection:referenceName,room:referenceName }),
@@ -119,9 +132,7 @@ export const graphNode = z.discriminatedUnion('type', [
     servers: z.array(externalServerName).min(1).max(8).refine(items => new Set(items).size === items.length).optional(),
   }) }),
   z.strictObject({ ...common, type: z.literal('draft'), parameters: z.strictObject({ channel: referenceName }) }),
-  z.strictObject({ ...common, type: z.literal('wait'), parameters: z.strictObject({
-    source: sourceKind, target: watchTarget, timeoutMinutes: z.int().positive().max(525600),
-  }) }),
+  z.strictObject({ ...common, type: z.literal('wait'), parameters: waitParameters }),
   z.strictObject({...common,type:z.literal('communicate'),parameters:communicationTarget}),
   z.strictObject({...common,type:z.literal('awaitReply'),parameters:z.strictObject({
     timeoutSeconds:z.int().positive().max(31_536_000),
@@ -268,6 +279,10 @@ export const publishInput = z.strictObject({ id: editableWorkflowId, version: gr
 export type VersionedWorkflow = z.infer<typeof versionedWorkflow>;
 export const graphStepLabels = { communicate:'Связь', collect: 'Сбор событий', agent: 'Агент Codex', compose: 'Черновик', wait: 'Ожидание ответа', browser: 'Браузер' };
 export const graphStep = z.enum(['collect', 'agent', 'compose', 'wait','communicate', 'browser']);
+/** The kind of company connection a step reads (S8-10): a wait for anything else names its own address instead. */
+export function stepSource(node: GraphNode): z.infer<typeof sourceKind> | undefined {
+  return node.type === 'collect' ? node.parameters.source : node.type === 'wait' && !observedWait(node.parameters) ? node.parameters.source : undefined;
+}
 export function graphOperation(node: GraphNode) {
   return node.type === 'draft' ? 'compose' : node.type === 'awaitReply' ? 'wait' : node.type === 'letters' ? 'collect' : node.type;
 }
@@ -275,7 +290,7 @@ export function graphOperation(node: GraphNode) {
 // S8-04: `live` is the released app. It reads no Sentry, GitLab or Jira of its own, so the block that collected their events,
 // the wait for an answer there and the start by an event are gone from it. The training profile keeps its recorded events.
 export const removedStep = (node: GraphNode, live: boolean) => node.type === 'communicate' || node.type === 'awaitReply' ||
-  live && (node.type === 'collect' || node.type === 'wait' && 'source' in node.parameters);
+  live && (node.type === 'collect' || node.type === 'wait' && !observedWait(node.parameters));
 export const removedTrigger = ({ kind }: WorkflowTrigger, live: boolean) => kind === 'message' || live && kind === 'event';
 /** A process built on something «Поток» no longer has (S8-03): it opens and explains itself, but nothing saves, tests, publishes or starts it. */
 export const usesRemovedSteps = (graph: WorkflowDocument, live: boolean) =>
@@ -300,6 +315,8 @@ export function summaryGraph(id: string, project: string, channel: string): Work
 
 export const workflowActor = z.strictObject({
   by: z.enum(['user', 'thread', 'file', 'system']), tool: referenceName, origin: z.uuid().optional(),
+  /** What a copy was made of: its steps keep their author (S8-10). */
+  source: z.strictObject({ id: editableWorkflowId, revision: z.int().positive() }).optional(),
 });
 export type WorkflowActor = z.infer<typeof workflowActor>;
 export const lifecycleState = z.enum(['active', 'inactive', 'archived']);
@@ -420,7 +437,7 @@ export const publicationContent = z.strictObject({
   /** Binds a message subscription, the mail summary or a process with «Письма» to its approved account. */
   commGrant: digest.optional(), bindings: digest.optional(), routes: z.array(z.string().max(420)).max(100).optional(),
   author: workflowActor, requester: workflowActor, report: workflowTestReport.nullable(),
-  changes: z.array(z.string().max(240)).max(100),
+  changes: z.array(z.string().max(5000)).max(100),
   channels: z.array(referenceName).max(24), repositories: z.array(projectName).max(100),
   addresses: z.array(referenceName).max(24), connections: z.array(referenceName).max(24),
   codeNodes: z.array(label).max(24), agents: z.array(graphNode.options[1]).max(24),

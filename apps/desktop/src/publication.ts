@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Storage } from '@flow/db';
 import {
-  describeGraphChanges, isDailyMail, mailSource, publicationContent, readsMailbox, resultPlace, publishInput, Refusal, sameRevision, unseenTexts, usesMemory, type GraphRevision, type PublicationCard,
+  describeGraphChanges, isDailyMail, mailSource, observedWait, publicationContent, readsMailbox, resultPlace, publishInput, Refusal, ruleText, sameRevision, stepSource, subjectText, unseenTexts, usesLogin, usesMemory, type GraphRevision, type PublicationCard,
   type PublicationDecision, type PublishInput, type WorkflowDocument, type WorkflowActor,
 } from '@flow/shared';
 import { rightChanges } from './right-changes';
@@ -16,7 +16,7 @@ export function graphReferences(graph: WorkflowDocument) {
   return {
     roles: graph.nodes.flatMap(node => node.type === 'agent' ? [node.parameters.role] : []),
     connections: [...mailSource(graph) === 'okno' ? ['okno'] : [], ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] :
-      node.type === 'wait' ? [node.parameters.source] : [])],
+      node.type === 'wait' && observedWait(node.parameters) ? node.parameters.subject.kind === 'tool' ? [node.parameters.subject.server] : [] : stepSource(node) ?? [])],
   };
 }
 
@@ -100,8 +100,11 @@ export function publicationService(catalog: WorkflowCatalog, tests: Pick<Workflo
     if (team) changes.push('Сервер команды · ' + settings.server);
     const wait = graph.nodes.find(node => node.type === 'wait');
     if (wait) {
-      const { source, target, timeoutMinutes } = wait.parameters;
-      changes.push('Ожидание ответа · ' + source + ' · ' + target + ' · до ' + timeoutMinutes + ' мин.');
+      const { parameters } = wait;
+      // S8-10: the whole address or tool and the rule, since the person allows reading it on a schedule.
+      if (observedWait(parameters)) changes.push('Ожидание следит: ' + subjectText(parameters.subject) + (usesLogin(parameters.subject) ? ' · с вашим входом' : ''),
+        'Условие: ' + ruleText(parameters.rule) + ' · проверка раз в ' + parameters.everyMinutes + ' мин. · до ' + parameters.timeoutMinutes + ' мин.');
+      else changes.push('Ожидание ответа · ' + parameters.source + ' · ' + parameters.target + ' · до ' + parameters.timeoutMinutes + ' мин.');
     }
     const site = graph.nodes.find(node => node.type === 'browser')?.parameters;
     return publicationContent.parse({

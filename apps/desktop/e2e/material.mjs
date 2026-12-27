@@ -88,7 +88,7 @@ test('Material surfaces use local assets, keep keyboard access and fit desktop b
       'Настройки': '.preferences-groups', 'Чат': '.chat-shell', 'Входящие': '.inbox',
       'Процессы': '.engine-panel', 'Процессы/Прогоны': '.queue-board', 'Процессы/Расписание': '.schedule-page',
       'Расширения/Codex': '.connection-grid', 'Расширения/MCP-серверы': '.mcp-servers', 'Расширения/Скиллы': '.extension-layout',
-      'Наблюдения': '.watch-toolbar', 'Активность': '.activity-days', 'Репозитории': '.flow-empty',
+      'Наблюдения': '.observe-form', 'Активность': '.activity-days', 'Репозитории': '.flow-empty',
       'Расширения': '.extension-layout', 'Память': '.memory-bar', 'Журналы': '.log-book',
     };
     for (const [width, height, theme] of [[1440, 960, 'Светлая'], [860, 600, 'Тёмная']]) {

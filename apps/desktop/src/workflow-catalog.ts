@@ -92,7 +92,7 @@ export function workflowCatalog(home: string, history: Storage['graphs'], redact
       value => ids.has(value) || history.known(value), '-');
     const name = free(input.kind === 'copy' ? source!.graph.name.slice(0, 85).trim() + ' · копия' : templateCatalog[input.template].title, value => names.has(value), ' ');
     return save({ graph: input.kind === 'copy' ? copyGraph(withoutRemovedSteps(source!.graph, live), id, name) : { ...templateGraph(input.template, id), name }, expected: null },
-      { by: 'user', tool: input.kind });
+      { by: 'user', tool: input.kind, ...(source && input.kind === 'copy' && { source: { id: input.id, revision: source.revision } }) });
   }
   /** Deletes a draft for good. A process whose file is gone or cannot be read goes the same way. */
   function remove({ id, expected, damagedDraft }: RemoveDraft): RemoveResult {

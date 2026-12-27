@@ -60,10 +60,12 @@ beforeEach(async () => {
   db = await openStorage(home, { mode: 'live', migrationsFolder: join(import.meta.dirname, '../../../packages/db/migrations') });
   const redactor = createRedactor();
   logs = createSessionLogger(home, { redactor });
-  const account = { owner: () => user, sessionId: () => 'session', checkWatch: quiet };
+  const account = { owner: () => user, sessionId: () => 'session', checkWatch: quiet, wrote: () => [], decided: vi.fn() };
   memories = processMemories(home, db, account, redactor, logs, vi.fn());
   core = await createProcesses(db, logs, vi.fn(), redactor, home, quiet, quiet, quiet as never, answer as never, () => undefined, vi.fn(), quiet, vi.fn(),
-    account as never, vi.fn(), memories);
+    account as never, vi.fn(), memories, undefined, undefined, undefined, undefined, undefined,
+    { home, looks: () => false, program: () => 'ask', choices: () => [], readable: () => [], attention: vi.fn(), window: () => undefined, dialog: quiet as never,
+      reader: { read: quiet, panels: quiet, perimeter: quiet } });
 });
 afterEach(async () => {
   await core.close();
@@ -99,9 +101,10 @@ it.each([
 ])('does not watch the recorded object $target of the training', async watch => {
   const input = { ...watch, project: 'billing', repeat: false, action: { kind: 'notify' }, onExpiry: 'notify' };
   expect(() => core.handlers['watches.create']!({ generation: 1, input } as never)).toThrow('Unavailable object');
+  // The chat names an address or a tool (S8-10): the old form has no way in.
   const tool = core.tools.watch_create!;
   await expect((async () => tool.run(tool.parse(input), { decision: 'allow', signal: new AbortController().signal, check: () => {},
-    subject: { session: 'session', account: user, threadId: randomUUID(), role: 'chat', area: 'watch' } } as never))()).rejects.toThrow('Unavailable object');
+    subject: { session: 'session', account: user, threadId: randomUUID(), role: 'chat', area: 'personal' } } as never))()).rejects.toThrow();
   expect(core.handlers['watches.list']!({ generation: 1 })).toEqual([]);
 });
 

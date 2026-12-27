@@ -59,6 +59,15 @@ export function companyChat({ home, args, send, record }) {
     [/^Человек разрешил карточку .*Удалить 2 письма/, async ({ step }) => await step('Удаляю письма из перечня', 'press_key') ?
       '## Готово\n\n| Письмо | Итог |\n| --- | --- |\n| Счёт за ноябрь | удалено |\n| Скидки недели | удалено |\n\n```mermaid\ngraph LR\n  A[Входящие] --> B[Корзина]\n```' :
       'Доступ к Почте отозван, письма на месте.'],
+    // S8-10: an observation the person asked for in words. The answer to the card continues the conversation.
+    [/^Следи за (\S+)( с моим входом)?/, async ({ tool }, _, [, link, login]) => {
+      const found = await tool('watch_create', { title: 'Сборка магазина', link, ...(login && { login: true }), rule: { kind: 'contains', text: 'Готово' } });
+      return found.status === 'waiting' ? 'Наблюдение ждёт вашего решения.' : 'Не вышло: ' + found.refused;
+    }],
+    [/^Человек разрешил карточку \S+ Наблюдение (\S+) поставлено/, async ({ tool }, _, [, id]) => {
+      const { condition, everyMinutes } = await tool('watch_get', { id });
+      return 'Слежу раз в ' + everyMinutes + ' мин.: ' + condition + '.';
+    }],
     // S8-06: a server of the person, switched on in this very session. Its tools are named by the alias in the catalog.
     // A refusal comes in front of the next message.
     [/(?:^|\n)Найди PAY-241/, async ({ tool, names }) => {
@@ -105,9 +114,9 @@ export function companyChat({ home, args, send, record }) {
       record({ chat: text, computer });
       if (lease) await names();
       const stopped = new Promise(resolve => stops.set(threadId, () => resolve('interrupted')));
-      const play = plays.find(([start]) => start.test(text))?.[1] ?? (async () => 'Готово.');
+      const [start, play] = plays.find(([start]) => start.test(text)) ?? [/^/, async () => 'Готово.'];
       let status = 'completed';
-      const answer = await Promise.race([stopped.then(() => { status = 'interrupted'; }), play(agent(threadId, turnId), text).catch(error => { record({ failed: String(error) }); status = 'failed'; })]);
+      const answer = await Promise.race([stopped.then(() => { status = 'interrupted'; }), play(agent(threadId, turnId), text, start.exec(text)).catch(error => { record({ failed: String(error) }); status = 'failed'; })]);
       if (answer) send({ method: 'item/completed', params: { threadId, turnId, item: { type: 'agentMessage', phase: 'final_answer', text: answer } } });
       send({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status } } });
     },

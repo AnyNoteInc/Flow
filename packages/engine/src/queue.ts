@@ -115,7 +115,7 @@ export function createRunQueue(options: RunOptions) {
   function changed(run: RunSummary) {
     events.emit('changed', run);
     const reply = run.status === 'waiting' && store.activeStep(run.id)?.kind === 'wait';
-    events.emit('log', { run: run.id, event: 'run.' + run.status, message: reply ? 'Ожидаем ответа в MR' : outcomes[run.status] });
+    events.emit('log', { run: run.id, event: 'run.' + run.status, message: reply ? 'Ожидаем события' : outcomes[run.status] });
   }
   function emitStep(step: RunStep) {
     events.emit('step', step);
@@ -481,7 +481,7 @@ export function createRunQueue(options: RunOptions) {
       }
       return record;
     },
-    resumeWait(ref: { runId: string; executionId: string; stepId: string; nodeId: string; version: GraphRevision }, outcome: ReplyOutcome) {
+    resumeWait(ref: { runId: string; executionId: string; stepId: string; nodeId: string; version: GraphRevision }, outcome: ReplyOutcome, summary?: string) {
       const { runId: id, executionId, stepId, nodeId, version } = ref;
       const lease = leases.get(id);
       const binding = store.binding(id);
@@ -489,7 +489,7 @@ export function createRunQueue(options: RunOptions) {
           lease.workflow.id !== binding.workflow || executionId !== binding.executionId ||
           !sameRevision(lease.workflow.version, version) || !sameRevision(store.get(id).version, version) ||
           store.activeStep(id)?.nodeId !== nodeId) throw new Error('Inactive reply');
-      const step = store.resolveWait(id, stepId, outcome);
+      const step = store.resolveWait(id, stepId, outcome, summary);
       lease.response = outcome;
       emitStep(step);
       changed(store.get(id));

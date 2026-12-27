@@ -11,7 +11,7 @@ const names: Record<InternalTool, string> = {
   workflow_run: 'Запускать процесс', execution_stop: 'Останавливать прогон', execution_retry: 'Повторять прогон',
   memory_search: 'Искать в заметках', memory_list: 'Смотреть список заметок', memory_get: 'Читать заметку', memory_save: 'Сохранять заметки', memory_propose: 'Предлагать заметку',
   watch_list: 'Смотреть наблюдения', watch_get: 'Читать одно наблюдение', watch_create: 'Создавать наблюдения',
-  watch_update: 'Менять наблюдения', watch_cancel: 'Прекращать наблюдения',
+  watch_check: 'Проверять наблюдение сразу', watch_update: 'Менять наблюдения', watch_cancel: 'Прекращать наблюдения',
   browser_tabs: 'Смотреть открытые вкладки', browser_open: 'Открывать страницы', browser_read: 'Читать страницу', browser_screenshot: 'Делать снимок страницы',
   browser_wait: 'Ждать загрузки', browser_click: 'Нажимать на странице', browser_type: 'Вводить текст', browser_select: 'Выбирать из списка',
   browser_submit: 'Отправлять форму', browser_signin: 'Просить вас войти на сайт', browser_login: 'Входить сохранённым паролем',

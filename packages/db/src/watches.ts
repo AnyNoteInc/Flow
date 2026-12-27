@@ -17,9 +17,11 @@ type Decision = 'ignore' | 'match' | 'check' | 'denied';
 type Filter = (owner: string, item: WatchDefinition, event: RoutedEvent, previous: string | null) => Decision;
 const select = `SELECT w.owner,w.definition,s.initialized,s.position,s.revision,s.fingerprint,s.updated_at,s.error
   FROM watches w LEFT JOIN runtime.watch_state s ON w.id=s.watch_id
-  WHERE w.mode=? AND w.definition IS NOT NULL`;
+  WHERE w.mode=? AND w.definition IS NOT NULL AND json_extract(w.definition,'$.version') IS NULL`;
 const waiting = ` AND json_extract(w.definition,'$.status')='waiting'`;
 const definition = (row: Row) => watchDefinition.parse(JSON.parse(row.definition));
+/** A row that cannot be read any more never stops the others or the start of the application. */
+const legible = (row: Row) => watchDefinition.safeParse(JSON.parse(row.definition)).success;
 function view(row: Row) {
   return watchView.parse({ ...definition(row), error: row.error, checkedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null });
 }
@@ -37,11 +39,11 @@ export function watchStore(db: Database.Database, mode: ExecutionMode, notify: (
   function get(owner: string, id: string) { return view(lookup(owner, id)); }
   function list(owner: string) {
     return db.prepare<[string, string], Row>(select + ' AND w.owner=? ORDER BY w.rowid DESC')
-      .all(mode, watchOwner.parse(owner)).map(view);
+      .all(mode, watchOwner.parse(owner)).filter(legible).map(view);
   }
   function active() {
     return db.prepare<[string], Row>(select + waiting + ' ORDER BY w.expires_at')
-      .all(mode).map(row => ({ owner: row.owner, item: definition(row) }));
+      .all(mode).filter(legible).map(row => ({ owner: row.owner, item: definition(row) }));
   }
   function audit(item: WatchDefinition, event: string, now: number) {
     db.prepare('INSERT INTO runtime.audit_log(ts,actor,action,target,fields) VALUES(?,?,?,?,?)')
@@ -115,7 +117,7 @@ export function watchStore(db: Database.Database, mode: ExecutionMode, notify: (
   }
   function expire(now: number) {
     return db.transaction(() => {
-      const items = db.prepare<[string, number], Row>(select + waiting + ' AND w.expires_at<=?').all(mode, now);
+      const items = db.prepare<[string, number], Row>(select + waiting + ' AND w.expires_at<=?').all(mode, now).filter(legible);
       return items.flatMap(row => {
         const hit = finish(definition(row), now);
         return hit ? [{ owner: row.owner, hit }] : [];
@@ -198,18 +200,19 @@ export function watchStore(db: Database.Database, mode: ExecutionMode, notify: (
   }
   function hits(owner: string) {
     return db.prepare(`SELECT h.receipt FROM runtime.watch_hits h JOIN watches w ON h.watch_id=w.id
-      WHERE w.owner=? AND w.mode=? AND h.receipt IS NOT NULL AND w.source NOT IN ('${commChannel.options.join("','")}') ORDER BY h.ts DESC,h.rowid DESC LIMIT 100`)
-      .pluck().all(watchOwner.parse(owner), mode).map(raw => watchHit.parse(JSON.parse(String(raw))));
+      WHERE w.owner=? AND w.mode=? AND h.receipt IS NOT NULL AND w.source NOT IN ('${commChannel.options.join("','")}')
+      AND json_extract(h.receipt,'$.version') IS NULL ORDER BY h.ts DESC,h.rowid DESC LIMIT 100`)
+      .pluck().all(watchOwner.parse(owner), mode).flatMap(raw => watchHit.safeParse(JSON.parse(String(raw))).data ?? []);
   }
   function restore(now: number, permitted: (owner: string, item: WatchDefinition) => boolean) {
     db.transaction(() => {
       // Separate WAL files may reach disk in different orders. The receipt
       // takes precedence over an older waiting definition after a crash.
       const latest = db.prepare('SELECT receipt FROM runtime.watch_hits WHERE watch_id=? AND receipt IS NOT NULL ORDER BY rowid DESC LIMIT 1').pluck();
-      for (const row of db.prepare<[string], Row>(select + waiting).all(mode)) {
+      for (const row of db.prepare<[string], Row>(select + waiting).all(mode).filter(legible)) {
         const item = definition(row);
         const saved = latest.get(item.id);
-        const hit = saved ? watchHit.parse(JSON.parse(String(saved))) : undefined;
+        const hit = saved ? watchHit.safeParse(JSON.parse(String(saved))).data : undefined;
         if (hit && hit.watchId === item.id && (hit.expired || (!item.repeat && hit.revision >= item.revision))) {
           write({ ...item, status: hit.expired ? 'expired' : 'triggered', revision: Math.max(hit.revision, item.revision) + 1 });
           audit(item, 'recovered', now);

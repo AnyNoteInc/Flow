@@ -26,8 +26,7 @@ export const programFile = (name, ...args) =>
 export const answerDialogs = (app, response) => app.evaluate(({ dialog }, response) => {
   dialog.showMessageBox = async (_window, options) => { (globalThis.questions ??= []).push(options.message + '\n' + options.detail); return { response }; };
 }, response);
-export function answer({ method, params = {} }, { collection = 'billing', notes, tools: offered = tools } = {}) {
-  const record = records[collection];
+export function answer({ method, params = {} }, { collection = 'billing', record = records[collection], notes, tools: offered = tools } = {}) {
   if (method === 'initialize') return { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'flow-test', version: '1' } };
   if (method === 'tools/list') return { tools: offered };
   if (method !== 'tools/call') return {};
@@ -65,7 +64,7 @@ function provider(origin, tokens, secrets, refresh) {
     if (pathname === '/token' && codes.get(form.get('code')) === createHash('sha256').update(form.get('code_verifier') ?? '').digest('base64url')) return give(true);
   };
 }
-/** `requests` collects what came, so that a test can see what a server was told and what it was not. `lost`: the tool whose answer never arrives. */
+/** `requests` collects what came, so that a test can see what a server was told and what it was not. `lost`: the tool whose answer never arrives. `record`: what it answers with. */
 export async function httpServer({ key, signIn = false, refresh = false, lost, port = 0, requests = [], ...options } = {}) {
   const tokens = new Set(), secrets = new Set();
   let origin = '', pages;

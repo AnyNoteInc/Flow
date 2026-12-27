@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -227,10 +228,29 @@ it('creates drafts from templates and copies under a free id and name (S8-11)', 
   catalog.save({ graph: { ...graph, name: 'Другая сводка' }, expected: { revision: first.revision, digest: first.digest } });
   expect(catalog.create({ kind: 'copy', id }).graph).toEqual({ ...graph, id: id + '-copy', name: 'Другая сводка · копия' });
   expect(catalog.create({ kind: 'copy', id, revision: 1 }).graph).toMatchObject({ id: id + '-copy-2', name: 'Утренняя сводка · копия' });
-  expect(catalog.get(id + '-copy').changes[0]?.actor).toEqual({ by: 'user', tool: 'copy' });
+  expect(catalog.get(id + '-copy').changes[0]?.actor).toEqual({ by: 'user', tool: 'copy', source: { id, revision: 2 } });
   catalog.save({ graph: dailyMailGraph('okno'), expected: null });
   expect(catalog.create({ kind: 'copy', id: 'daily-mail' }).graph).toMatchObject({ id: 'daily-mail-copy', nodes: [{ type: 'letters', parameters: { source: 'okno' } }, { type: 'agent' }, { type: 'draft' }] });
   expect(() => catalog.create({ kind: 'copy', id: 'missing' })).toThrow();
+});
+
+it('knows who first wrote a step through a copy and a restored version (S8-10)', () => {
+  const agent = { by: 'thread' as const, tool: 'workflow_update', origin: randomUUID() };
+  const has = (prompt: string) => (item: typeof graph) => item.nodes.some(node => node.type === 'agent' && node.parameters.prompt === prompt);
+  const named = (prompt: string) => ({ ...graph, nodes: graph.nodes.map(node => node.type === 'agent' ? { ...node, parameters: { ...node.parameters, prompt } } : node) });
+  const ref = ({ revision, digest }: { revision: number; digest: string }) => ({ revision, digest });
+  const by = (key: string, revision: number, name: string) => db.graphs.writer(key, revision, has(name))?.by;
+  const first = catalog.save({ graph: named('Агент'), expected: null }, agent);
+  const second = catalog.save({ graph: named('Человек'), expected: ref(first) });
+  expect([by(id, 1, 'Агент'), by(id, 2, 'Человек'), by(id, 2, 'Агент')]).toEqual(['thread', 'user', undefined]);
+  // The person brings the agent's step back, and copies it, also twice.
+  const third = catalog.restore({ id, revision: 1, expected: ref(second) });
+  expect(by(id, third.revision, 'Агент')).toBe('thread');
+  const copy = catalog.create({ kind: 'copy', id }), again = catalog.create({ kind: 'copy', id: copy.graph.id }), own = catalog.create({ kind: 'copy', id, revision: 2 });
+  expect([by(copy.graph.id, 1, 'Агент'), by(again.graph.id, 1, 'Агент'), by(own.graph.id, 1, 'Человек')]).toEqual(['thread', 'thread', 'user']);
+  // Whose it was is not known any more: then it is nobody's word.
+  expect(catalog.remove({ id: copy.graph.id, expected: ref(copy) })).toEqual({ ok: true });
+  expect(by(again.graph.id, 1, 'Агент')).toBeUndefined();
 });
 
 it('deletes a draft with its history, also a damaged one and one without a file, and never a process that ran or was published (S8-11)', () => {

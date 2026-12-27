@@ -1,10 +1,11 @@
+import type { z } from 'zod';
 import { scheduleTrigger } from './schedules.ts';
 import { stepCatalog, triggerCatalog } from './step-catalog.ts';
 import { connectSteps, instructionIssue, mailSource, removedStep, removedTrigger, unseenTexts, workflowDocument, type GraphNode, type WorkflowDocument } from './workflows.ts';
 
 export type StepType = GraphNode['type'];
 /** What the palette offers. The other types stay readable in old processes and are never added again. */
-export const offeredSteps = ['letters', 'agent', 'browser', 'draft'] as const satisfies readonly StepType[];
+export const offeredSteps = ['letters', 'agent', 'browser', 'wait', 'draft'] as const satisfies readonly StepType[];
 export type OfferedStep = typeof offeredSteps[number];
 /** A reason the graph cannot be saved. Without `node` it is about the whole process: its order, name, project or start. */
 export interface GraphIssue { node?: string; field: string; text: string }
@@ -27,7 +28,7 @@ export function triggerIssue(nodes: Pick<GraphNode, 'type'>[], trigger: Pick<Wor
   if (trigger.kind !== 'message' && nodes.some(node => node.type === 'communicate' || node.type === 'awaitReply'))
     return talking;
 }
-/** Why this order is refused, in the editor's words. It repeats workflowDocument and adds what the engine requires after a wait. */
+/** Why this order is refused, in the editor's words. It repeats workflowDocument. */
 export function orderIssue(graph: Pick<Setting, 'deployment'>, nodes: Pick<GraphNode, 'type'>[]): string | undefined {
   const count = (type: StepType) => nodes.filter(node => node.type === type).length;
   if (nodes.length > 24) return 'В процессе может быть не больше 24 блоков.';
@@ -52,7 +53,6 @@ export function orderIssue(graph: Pick<Setting, 'deployment'>, nodes: Pick<Graph
     const next = nodes[i + 1]?.type;
     if (type === 'collect' && i) return '«Сбор событий» может быть только первым.';
     if (type === 'draft' && next) return '«Результат» может быть только последним.';
-    if (type === 'wait' && next && next !== 'draft') return 'После ожидания может идти только «Результат».';
     if (type === 'approval' && graph.deployment !== 'team') return '«Одобрение» есть только у процессов сервера команды.';
     if (type === 'approval' && nodes[i - 1]?.type !== 'agent') return '«Одобрение» ставится сразу после агента.';
   }
@@ -118,12 +118,13 @@ function free(graph: WorkflowDocument, key: 'id' | 'name', word: string) {
 }
 /** A new block may be unfinished: empty fields are for the person to fill, and graphIssues names them. */
 export function newStep(graph: WorkflowDocument, type: OfferedStep): GraphNode {
-  const title = { letters: 'Письма', agent: 'Агент', browser: 'Браузер', draft: 'Результат' }[type];
+  const title = { letters: 'Письма', agent: 'Агент', browser: 'Браузер', wait: 'Ожидание', draft: 'Результат' }[type];
   const common = { id: free(graph, 'id', type), name: free(graph, 'name', title), position: [0, 0] as GraphNode['position'] };
   switch (type) {
     case 'letters': return { ...common, type, parameters: { source: 'apple', since: 'run' } };
     case 'agent': return { ...common, type, parameters: { role: 'analyst', model: 'default', prompt: '' } };
     case 'browser': return { ...common, type, parameters: { url: '', task: '', signin: 'saved' } };
+    case 'wait': return { ...common, type, parameters: { subject: { kind: 'page', url: '', login: false }, rule: { kind: 'changed' }, everyMinutes: 15, timeoutMinutes: 1440 } };
     case 'draft': return { ...common, type, parameters: { channel: 'run' } };
   }
 }
@@ -152,12 +153,20 @@ const fieldTexts: Record<string, string> = {
   project: 'Строчные латинские буквы, цифры, дефис и подчёркивание.',
   cron: 'Проверьте пять полей cron.', timeZone: 'Выберите часовой пояс.',
   servers: 'Выберите от одного до восьми серверов.',
-  timeoutMinutes: 'Введите срок от 1 до 525 600 минут.',
+  timeoutMinutes: 'Введите срок от 1 до 525 600 минут.', parameters: 'Условие не подходит тому, за чем следит блок.',
+  text: 'Допишите условие.', panel: 'Выберите график на доске.',
 };
 function fieldText(field: string, value: unknown) {
   const free = typeof value === 'string' && ['name', 'prompt', 'task'].includes(field) &&
     instructionIssue(value, field === 'name' ? 100 : 2000, field !== 'name');
+  const board = field === 'parameters' && (value as { subject?: { kind?: string; panel?: number } } | undefined)?.subject;
+  if (board && board.kind === 'grafana' && !board.panel) return fieldTexts.panel!;
   return free || fieldTexts[field] || 'Проверьте это поле.';
+}
+/** A value of several forms («Ожидание») is judged by the form it is closest to, so that the mark stands at the field. */
+function nearest(issue: z.core.$ZodIssue): { path: PropertyKey[] } {
+  const inner = issue.code === 'invalid_union' ? issue.errors.toSorted((a, b) => a.length - b.length)[0]?.[0] : undefined;
+  return inner ? { path: [...issue.path, ...nearest(inner).path] } : issue;
 }
 /** Every reason the graph cannot be saved, tied to a block and a field, for the marks on the canvas and in the panel. `live`: the released app. */
 export function graphIssues(draft: WorkflowDocument, live: boolean): GraphIssue[] {
@@ -182,7 +191,7 @@ export function graphIssues(draft: WorkflowDocument, live: boolean): GraphIssue[
   // Before the schema: it also reads what an earlier release saved.
   unseenTexts(graph).forEach(add);
   const parsed = workflowDocument.safeParse(graph);
-  if (!parsed.success) for (const { path } of parsed.error.issues) {
+  if (!parsed.success) for (const { path } of parsed.error.issues.map(nearest)) {
     if (!path.length || path[0] === 'connections') continue; // the order and the names are named above
     const node = path[0] === 'nodes' && typeof path[1] === 'number' ? graph.nodes[path[1]] : undefined;
     const field = String(path.at(-1));

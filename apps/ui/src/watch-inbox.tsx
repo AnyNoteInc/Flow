@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Button, Chip } from '@flow/design-system'
-import { issueStatusWatch, type WatchCard, type WatchProposalCard, type WatchDecision } from '@flow/shared'
+import { issueStatusWatch, type EventCard, type EventOperation, type WatchProposalCard, type WatchDecision } from '@flow/shared'
 import { Eye } from './icons'
 import { actionLabels, watchDate, watchSources, type WatchData } from './watch-data'
 import { workflowLink } from './routes'
@@ -29,7 +29,7 @@ export function FollowIssue({ project, issue, runId, data }: { project: string; 
 const status = { pending: 'Новая карточка', read: 'Прочитано', approved: 'Запуск принят', rejected: 'Запуск отклонён',
   expired: 'Запрос устарел', applying: 'Ожидает запуска' }
 export function ObservationCard({ item, generation, onResult }: {
-  item: WatchCard; generation: number; onResult: (text: string) => void
+  item: EventCard; generation: number; onResult: (text: string) => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, fail] = useState(false)
@@ -75,12 +75,12 @@ export function ObservationCard({ item, generation, onResult }: {
   </article>
 }
 
-export function ObservationProposal({ generation, item, onResult }: {
-  generation: number; item: WatchProposalCard; onResult: (text: string) => void
+export function ObservationProposal({ generation, item, operation, onResult }: {
+  generation: number; item: WatchProposalCard; operation: EventOperation; onResult: (text: string) => void
 }) {
   const [busy, wait] = useState(false)
   const [error, fail] = useState(false)
-  const { proposal: { operation }, id, version, digest } = item
+  const { id, version, digest } = item
   const title = { create: 'Создать наблюдение', update: 'Изменить наблюдение', cancel: 'Снять наблюдение' }[operation.op]
   const input = operation.op === 'create' ? operation.input : operation.op === 'cancel' ? operation.previous :
     { ...operation.previous, ...operation.patch }

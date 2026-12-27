@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { graphDigest } from '@flow/config';
 import { openStorage, type Storage } from '@flow/db';
 import { createRedactor } from '@flow/logging';
-import { connectSteps, dailyMailGraph, defaultPresets, isExchangeMail, summaryGraph, type GraphRevision, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared';
+import { connectSteps, dailyMailGraph, defaultPresets, isExchangeMail, stepSource, summaryGraph, type GraphRevision, type WorkflowDocument, type WorkflowTestReport } from '@flow/shared';
 import { workflowCatalog, type WorkflowCatalog } from './workflow-catalog';
 import { workflowDeployments } from './deployments';
 import { graphReferences, publicationService, revisionOf, type PublicationService } from './publication';
@@ -743,7 +743,7 @@ it('names the same roles and connections as the publication card did before S7-1
   // The expression describe() used inline before graphReferences took its place.
   function before(graph: WorkflowDocument) {
     return [...isExchangeMail(graph) ? ['okno'] : [],
-      ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] : node.type === 'wait' ? [node.parameters.source] : [])];
+      ...graph.nodes.flatMap(node => node.type === 'collect' ? [node.parameters.connection] : stepSource(node) ?? [])];
   }
   const waiting = structuredClone(graph);
   waiting.nodes.splice(2, 0, { id: 'response', name: 'Проверка', type: 'wait', position: [450, 0],
