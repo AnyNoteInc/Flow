@@ -304,6 +304,8 @@ export function companySummaryGraph(id: string, connection: string, project: str
 
 export const workflowActor = z.strictObject({
   by: z.enum(['user', 'thread', 'file', 'system']), tool: referenceName, origin: z.uuid().optional(),
+  /** What a copy was made of: its steps keep their author (S8-10). */
+  source: z.strictObject({ id: editableWorkflowId, revision: z.int().positive() }).optional(),
 });
 export type WorkflowActor = z.infer<typeof workflowActor>;
 export const lifecycleState = z.enum(['active', 'inactive', 'archived']);
