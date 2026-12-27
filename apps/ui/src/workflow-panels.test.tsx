@@ -1,0 +1,71 @@
+import { renderToStaticMarkup } from 'react-dom/server'
+import { expect, it } from 'vitest'
+import { graphIssues, insertStep, newStep, stepBriefs, templateGraph, type PublicationCard, type WorkflowTestReport } from '@flow/shared'
+import { Publication } from './publication'
+import { StartPanel } from './start-panel'
+import { insertPlace, StepPalette } from './step-palette'
+import { StepPanel, type StepEdit } from './step-panel'
+import { summaryState } from './workflow-shelf'
+import { stepNames, TestReport } from './workflow-test'
+
+const nothing = () => {}
+const edit: StepEdit = { update: nothing, seal: nothing, shift: nothing, duplicate: nothing, remove: nothing, blocked: () => undefined }
+
+it('says what a block does, takes and gives, and what is missing in its fields', () => {
+  const blank = templateGraph('blank', 'plan'), step = newStep(blank, 'browser')
+  const graph = insertStep(blank, step, blank.nodes[0]!.id)
+  const html = renderToStaticMarkup(<StepPanel step={step} graph={graph} issues={graphIssues(graph)} edit={edit} run={null} close={nothing} />)
+  for (const text of ['Браузер', 'Получает', 'Отдаёт', 'Спросит вас', 'Нужен адрес целиком', 'Удалить блок', 'Блок ещё не работал']) expect(html).toContain(text)
+  expect(html).not.toContain('Сайт не открывается')
+  const checked = renderToStaticMarkup(<StepPanel step={step} graph={graph} edit={edit} check={{ status: 'completed', summary: 'Три числа' }} close={nothing} />)
+  for (const text of ['Ответ в проверке', 'Три числа', 'Сайт не открывается']) expect(checked).toContain(text)
+  const locked = renderToStaticMarkup(<StepPanel step={step} graph={graph} locked="Процесс в архиве." close={nothing} />)
+  expect(locked).toContain('Процесс в архиве.')
+  expect(locked).not.toContain('Удалить блок')
+})
+it('closes the agent of a process with letters and explains it', () => {
+  const graph = templateGraph('letters', 'mail')
+  const html = renderToStaticMarkup(<StepPanel step={graph.nodes[1]!} graph={graph} edit={edit} close={nothing} />)
+  expect(html).toContain('агент закрыт')
+})
+it('offers every block with one line and names the place a block really takes', () => {
+  const graph = templateGraph('letters', 'mail')
+  const html = renderToStaticMarkup(<StepPalette graph={graph} after={graph.nodes[1]!.id} insert={nothing} close={nothing} />)
+  expect(html).toContain('Встанет после «Сводка».')
+  expect(html).toContain(stepBriefs.agent)
+  // Letters are read once, at the beginning.
+  expect(html).toMatch(/aria-disabled="true"[^>]*data-step="letters"|data-step="letters"[^>]*aria-disabled="true"/)
+  expect(insertPlace(templateGraph('blank', 'plan'), 'letters', 'agent')).toBeNull()
+})
+it('shows a schedule as fields and an unusual one as its expression', () => {
+  const panel = (cron: string) => renderToStaticMarkup(<StartPanel trigger={{ kind: 'schedule', cron, timeZone: 'Europe/Moscow', catchUp: true }} update={nothing} close={nothing} />)
+  expect(panel('30 8 * * 1-5')).toContain('value="08:30"')
+  expect(panel('*/7 * * * *')).toContain('Выражение cron')
+})
+
+const graph = templateGraph('review', 'review')
+const at = '2026-12-20T10:00:00.000Z', version = { revision: 3, digest: 'a'.repeat(64) }
+const report = { ok: true, testId: 'x', id: 'review', version, finishedAt: at, summary: 'Два отчёта готовы.', steps: ['author', 'reviewer', 'gone'] } as unknown as WorkflowTestReport
+it('names the blocks of a report as the person did', () => {
+  const html = renderToStaticMarkup(<TestReport value={report} names={stepNames(graph)} />)
+  expect(html).toContain('Автор → Проверка → gone')
+})
+it('shows the site, the task and the sign-in of a browser block and nothing empty before publishing', () => {
+  const card = { id: 'c', version: 1, digest: 'd', createdAt: at, status: 'pending', content: {
+    kind: 'publication', action: 'publish', workflowId: 'review', name: graph.name, project: 'personal', trigger: { kind: 'chat' }, version, previous: null, draft: version,
+    author: { by: 'user', tool: 'editor' }, requester: { by: 'user', tool: 'editor' }, report, changes: ['Новый процесс'], channels: [], repositories: [], addresses: [], connections: [], codeNodes: [],
+    agents: graph.nodes.filter(node => node.type === 'agent'), browser: { url: 'https://portal.example.ru/', task: 'Выпиши числа', signin: 'saved' } } } as unknown as PublicationCard
+  const html = renderToStaticMarkup(<Publication item={card} onResult={nothing} />)
+  for (const text of ['https://portal.example.ru/', 'Выпиши числа', 'Вход, сохранённый во встроенном браузере', 'Из чата', 'Автор · Аналитик', 'Опубликовать']) expect(html).toContain(text)
+  expect(html).not.toMatch(/Нет<|учебн|вымышленн|Каналы|Репозитории/i)
+  const mail = renderToStaticMarkup(<Publication item={{ ...card, content: { ...card.content, browser: undefined, mailbox: 'apple' } }} onResult={nothing} />)
+  expect(mail).toContain('Apple Mail')
+  expect([html, mail].map(text => text.includes('<details open=""><summary>Что изменилось'))).toEqual([false, true])
+  expect(mail).not.toContain('Сайт')
+})
+it('says the state of a process in the list in plain words', () => {
+  const item = { id: 'a', name: 'А', draft: true, state: 'active' } as const
+  expect(summaryState(item).text).toBe('Опубликован, есть новые правки')
+  expect(summaryState({ ...item, state: 'offline' }).text).toBe('Черновик')
+  expect(summaryState({ ...item, state: 'unavailable', blocked: 'rights' })).toEqual({ text: 'Нужно подтвердить', tone: 'waiting' })
+})

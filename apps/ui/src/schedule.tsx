@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Button, Card, Chip, Option, Select } from '@flow/design-system'
-import { dailyMailId, isExchangeMail, sameRevision, type ComputerUseStatus, type ScheduleView, type VersionedWorkflow, type WorkflowSummary } from '@flow/shared'
-import { CalendarDays, Clock } from './icons'
-import { defaultSchedule, showTime, TriggerForm } from './schedule-form'
+import { Button, Card, Chip, Empty } from '@flow/design-system'
+import { dailyMailId, isExchangeMail, sameRevision, type ComputerUseStatus, type ScheduleView } from '@flow/shared'
+import { Clock } from './icons'
+import { showTime } from './start-panel'
 import { workflowLink } from './routes'
-import { schedulePresets, triggerText } from './trigger-text'
+import { scheduleText, triggerText } from './trigger-text'
 import { blockTexts } from './workflow-status'
 import './schedule.css'
 
@@ -36,10 +36,7 @@ export function Schedule() {
   const [plans, setPlans] = useState<ScheduleView[]>([])
   const [mailSource, setMailSource] = useState<'okno' | 'apple'>()
   const [computer, setComputer] = useState<ComputerUseStatus>()
-  const [items, setItems] = useState<WorkflowSummary[]>([])
   const [selected, choose] = useState('')
-  const [target, pick] = useState('')
-  const [editing, setEditing] = useState<VersionedWorkflow>()
   const [now, clock] = useState(() => new Date())
   const [busy, wait] = useState(false)
   const [failed, fail] = useState(false)
@@ -51,7 +48,6 @@ export function Schedule() {
   const apple = mail && mailSource === 'apple'
   const waiting = mail && current.enabled && current.available && current.nextAt !== null && current.nextAt <= now.getTime()
   const unavailable = apple && computer && (computer.reason !== 'ready' || computer.simulated)
-  const id = items.find(w => w.id === target)?.id ?? items[0]?.id ?? ''
   useEffect(() => {
     if (!apple || !api) return
     let initial = true
@@ -65,14 +61,13 @@ export function Schedule() {
     let serial = 0
     const update = () => {
       const ticket = ++serial
-      Promise.all([api.schedules.list(), api.workflows.list()]).then(async ([schedules, summaries]) => {
+      api.schedules.list().then(async schedules => {
         // An unpublished draft may target a different mailbox connector.
         const plan = schedules.find(row => row.workflowId === dailyMailId)
         const version = plan && await api.workflows.version({ id: dailyMailId, revision: plan.version.revision }).catch(() => undefined)
         if (ticket !== serial) return
         setMailSource(version && sameRevision(plan?.version, version) ? isExchangeMail(version.graph) ? 'okno' : 'apple' : undefined)
         setPlans(schedules)
-        setItems(summaries.filter(item => item.id !== 'sentry-fix' && item.id !== dailyMailId && item.state !== 'invalid'))
         fail(false)
         clock(new Date())
       }, () => { if (ticket === serial) fail(true) })
@@ -83,24 +78,18 @@ export function Schedule() {
     update()
     return () => { serial++; clearInterval(timer); stop.forEach(fn => fn()) }
   }, [api, refresh])
-  async function change(what: 'draft' | 'pause' | 'start', workflow = id) {
-    if (busy || !api) return
+  async function change(what: 'pause' | 'start') {
+    if (busy || !api || !current) return
     wait(true)
     alert('')
     try {
-      if (what === 'draft') {
-        const { draft } = await api.workflows.get(workflow)
-        if (!draft) throw new Error('Unavailable')
-        setEditing(draft)
-      } else if (current) {
-        const { workflowId, activation, control, enabled, version } = current
-        if (what === 'pause') await api.schedules.control({ workflowId, activation, control, enabled: !enabled })
-        else {
-          const { runId } = await api.runs.start({ workflowId, version })
-          window.location.hash = workflowLink(workflowId, runId)
-        }
+      const { workflowId, activation, control, enabled, version } = current
+      if (what === 'pause') await api.schedules.control({ workflowId, activation, control, enabled: !enabled })
+      else {
+        const { runId } = await api.runs.start({ workflowId, version })
+        window.location.hash = workflowLink(workflowId, runId)
       }
-    } catch { alert('Действие недоступно. Проверьте состояние процесса и версию расписания.') }
+    } catch { alert('Действие недоступно. Проверьте состояние процесса.') }
     finally { wait(false) }
   }
   return <section className="schedule-page">
@@ -110,25 +99,12 @@ export function Schedule() {
     </header>
     {failed && <p role="alert">Не удалось открыть расписание. <Button onClick={() => load(n => n + 1)}>Повторить</Button></p>}
     {error && <p role="alert">{error}</p>}
-    <Card className="schedule-create">
-      <header><CalendarDays size={24} /><h2>Способ запуска</h2>
-        {items.length === 0 ? <a href="#/processes">Создать процесс</a> : !editing && <>
-          <Select className="flow-field" aria-label="Процесс для расписания" value={id} onChange={next => pick(next)}>
-            {items.map(w => <Option key={w.id} value={w.id}>{w.name} · {w.id}</Option>)}
-          </Select>
-          <Button variant="primary" disabled={busy} onClick={() => void change('draft')}>Настроить расписание</Button>
-        </>}
-      </header>
-      {editing && <><h3>{editing.graph.name} · Версия {editing.revision}</h3>
-        <TriggerForm draft={editing} initial={editing.graph.trigger.kind === 'schedule' ? editing.graph.trigger : defaultSchedule}
-          saved={saved => { window.location.hash = workflowLink(saved.graph.id) }} cancel={() => setEditing(undefined)} /></>}
-    </Card>
     {current ? <div className="schedule-view">
       <Card className="timeline">
         <div className="timeline-axis"><span>Процесс</span><div>{labels[week ? 'week' : 'today'].map(v => <span key={v}>{v}</span>)}</div></div>
         {plans.map(plan => <button key={plan.workflowId} type="button" aria-pressed={plan.workflowId === current.workflowId}
           onClick={() => choose(plan.workflowId)}><span><strong>{plan.name}</strong>
-            <small>{!plan.enabled ? 'На паузе' : !plan.available ? plan.blocked === 'rights' ? 'Нужно подтвердить' : 'Недоступно' : schedulePresets.get(plan.trigger.cron) ?? plan.trigger.cron}</small></span>
+            <small>{!plan.enabled ? 'На паузе' : !plan.available ? plan.blocked === 'rights' ? 'Нужно подтвердить' : 'Недоступно' : scheduleText(plan.trigger)}</small></span>
           <Timeline plan={plan} now={now} week={week} />
         </button>)}
         <footer><span>Выполнено</span><span>Ошибка</span><span>Запланировано</span>
@@ -159,10 +135,10 @@ export function Schedule() {
           <Button disabled={busy || !current.enabled && !current.available} onClick={() => void change('pause')}>
             {current.enabled ? 'Пауза' : 'Возобновить'}</Button>
           {current.workflowId !== dailyMailId &&
-            <Button variant="text" disabled={busy} onClick={() => void change('draft', current.workflowId)}>Изменить время</Button>}
+            <a className="flow-button" data-variant="text" href={workflowLink(current.workflowId) + '&block=start'}>Изменить время</a>}
         </footer>
       </Card>
-    </div> : !failed && <Card className="schedule-empty"><CalendarDays size={36} />
-      <h2>Расписаний пока нет</h2><p>Выберите процесс, задайте время и согласуйте новую версию. Здесь появятся ближайшие запуски и история.</p></Card>}
+    </div> : !failed && <Empty action={<a className="flow-button" data-variant="tonal" href="#/processes">Открыть процессы</a>}>
+      Расписаний пока нет. Откройте процесс, нажмите на блок «Запуск» и выберите «По расписанию».</Empty>}
   </section>
 }

@@ -1,112 +1,71 @@
 import { useEffect, useState } from 'react'
-import { Button, Card, Chip, Field, Option, Select } from '@flow/design-system'
-import { communicationGraph, dailyMailGraph, dailyMailId, isExchangeMail, type MessageArea, type MessageTrigger,summaryGraph, type WorkflowSummary } from '@flow/shared'
-import { ArrowRight, Science, Spline } from './icons'
+import { Button, Empty, Notice } from '@flow/design-system'
+import { dailyMailId, isExchangeMail, type WorkflowSummary } from '@flow/shared'
+import { Add, ArrowRight } from './icons'
 import { MailTemplate } from './mail-review'
-import { Rules } from './rules'
-import { channelNames } from './comm-data'
+import { MessageProcess } from './message-process'
+import { CreateProcess } from './process-create'
 import { workflowLink } from './routes'
+import { Rules } from './rules'
 import './workflow.css'
 
+/** The state in one word, and whether the person has to look into it. */
+export function summaryState({ state, draft, blocked }: WorkflowSummary): { text: string; tone?: 'completed' | 'waiting' | 'failed' } {
+  switch (state) {
+    case 'invalid': return { text: 'Файл повреждён', tone: 'failed' }
+    case 'unavailable': return { text: blocked === 'rights' ? 'Нужно подтвердить' : 'Не запускается', tone: 'waiting' }
+    case 'loading': return { text: 'Загружаем…' }
+    case 'active': return { text: draft ? 'Опубликован, есть новые правки' : 'Опубликован', tone: 'completed' }
+    default: return { text: draft ? 'Черновик' : 'Остановлен' }
+  }
+}
+
 export function WorkflowShelf({ live = false }: { live?: boolean }) {
-  const [waiting,setWaiting]=useState(true)
-  const [seconds,setSeconds]=useState(live ? 86400 : 120)
-  const [areas,setAreas] = useState<MessageArea[]>([])
-  const [channel,choose] = useState(0)
-  const [items, setItems] = useState<WorkflowSummary[]>([])
-  const [mailSource, setMailSource] = useState('')
-  const [attempt, setAttempt] = useState(0)
+  const [items, setItems] = useState<WorkflowSummary[]>()
+  const [mail, setMail] = useState('')
+  const [attempt, retry] = useState(0)
   const [failed, setFailed] = useState(false)
-  const [rules, toggleRules] = useState(() => window.location.hash.includes('rules=1'))
-  const [creating, setCreating] = useState(false)
+  const [rules, showRules] = useState(() => window.location.hash.includes('rules=1'))
+  const [creating, create] = useState(false)
   useEffect(() => {
     const api = window.flow
     if (!api) return
-    let sequence = 0
-    void api.comms.areas().then(setAreas,()=>setAreas([]))
+    let ticket = 0
     const update = () => {
-      const ticket = ++sequence
-      api.workflows.list().then(async value => {
-        const mail = value.some(item => item.id === dailyMailId) ? await api.workflows.get(dailyMailId).catch(() => undefined) : undefined
-        if (ticket !== sequence) return
-        const source = mail?.applied?.status === 'active' ? mail.published : mail?.draft ?? mail?.published
-        setMailSource(source ? isExchangeMail(source.graph) ? 'Exchange через okno' : 'Apple Mail' : 'Exchange')
-        setItems(value)
+      const mine = ++ticket
+      api.workflows.list().then(async list => {
+        const record = list.some(item => item.id === dailyMailId) ? await api.workflows.get(dailyMailId).catch(() => undefined) : undefined
+        if (mine !== ticket) return
+        const source = record?.applied?.status === 'active' ? record.published : record?.draft ?? record?.published
+        setMail(source ? (isExchangeMail(source.graph) ? 'Exchange через okno' : 'Apple Mail') + ' · каждый день в 09:00 МСК' : '')
+        setItems(list)
         setFailed(false)
-      }, () => { if (ticket === sequence) setFailed(true) })
+      }, () => { if (mine === ticket) setFailed(true) })
     }
     const stop = api.on('workflows.changed', update)
     update()
-    return () => { ++sequence; stop() }
+    return () => { ticket++; stop() }
   }, [attempt])
 
-  async function create(area?: MessageTrigger | 'apple-mail') {
-    if (!window.flow) return
-    setCreating(true)
-    try {
-      const ids = new Set((await window.flow.workflows.list()).map(row => row.id))
-      if (area === 'apple-mail') {
-        if (!ids.has(dailyMailId)) await window.flow.workflows.saveDraft({ graph: dailyMailGraph(), expected: null })
-        window.location.hash = workflowLink(dailyMailId)
-        return
-      }
-      const base = area ? 'request-date-'+area.source : 'morning-digest'
-      let id = base
-      for (let index = 2; ids.has(id); index++) id = base + '-' + index
-      const graph=area ? communicationGraph(id,live ? 'messages' : 'billing-api',area,undefined,waiting?seconds:undefined) :
-        summaryGraph(id,'billing-api','billing')
-      await window.flow.workflows.saveDraft({graph,expected:null})
-      window.location.hash = workflowLink(id)
-    } catch { setFailed(true) } finally { setCreating(false) }
-  }
+  const twins = (item: WorkflowSummary) => !!items?.some(other => other.id !== item.id && other.name === item.name)
+  const note = (item: WorkflowSummary) => item.id === dailyMailId ? mail : item.id === 'sentry-fix' ? live ? 'Встроенный процесс' : 'PAY-241 · Шаблон' : twins(item) ? item.id : ''
   return <section className="flow-shelf" aria-label="Каталог процессов">
-    <div className="workflow-toolbar">
-      <div><h2>Мои процессы</h2><p>Настройте шаги и проверьте результат перед запуском.</p></div>
-      <div className="workflow-actions">
-        <Button aria-expanded={rules} onClick={() => toggleRules(!rules)}>Правила событий</Button>
-        {live && navigator.platform.startsWith('Mac') && !items.some(item => item.id === dailyMailId) &&
-          <Button variant="tonal" disabled={creating} onClick={() => void create('apple-mail')}>Добавить сводку почты</Button>}
-        {!live && <Button variant="primary" onClick={() => void create()} disabled={creating}>
-          <Science size={20} />{creating ? 'Создаём…' : 'Создать сводку'}</Button>}
-      </div>
-    </div>
-    {!!areas.length && <details className="message-example">
-      <summary>Уточнить срок · {live ? 'процесс от сообщения' : 'учебный процесс'}</summary>
-      {live ? <p>Каждое новое сообщение из выбранного источника запускает процесс: Codex готовит вопрос, а вы решаете во
-        «Входящих», отправить ли его. Сначала включите канал с ответами в <a href="#/inbox/messages">«Сообщениях»</a>.
-        Задание для Codex меняется в редакторе процесса. Уже загруженные сообщения процесс пропустит.</p> : <p>Для первого запуска откройте <a href="#/inbox/messages">«Сообщения»</a> и выберите «Подключить без загрузки».
-        Проверьте и опубликуйте процесс, затем обновите канал там же.
-        Уже загруженные сообщения процесс пропустит.</p>}
-      <div className="workflow-actions">
-        <label>Источник<Select className="flow-field" value={channel} onChange={next => choose(Number(next))}>
-          {areas.map(({trigger:area,title},i)=><Option key={i} value={i}>{channelNames[area.source]} · {title ?? (area.scope==='stand'?'Стенд':area.scope==='meeting'?'Встреча':area.scope)}</Option>)}
-        </Select></label>
-        <label><input type="checkbox" checked={waiting} onChange={e=>setWaiting(e.target.checked)}/> Ждать ответа</label>
-        {waiting && (live ? <label>Срок в часах<Field type="number" min={1} max={8760} value={seconds/3600||''}
-          onChange={e=>setSeconds(Number(e.target.value)*3600)}/></label> :
-          <label>Срок в секундах<Field type="number" min={1} max={31536000} value={seconds||''}
-            onChange={e=>setSeconds(Number(e.target.value))}/></label>)}
-        <Button variant="tonal" disabled={creating || waiting && (!Number.isInteger(seconds) || seconds<1 || seconds>31536000)}
-          onClick={()=>create(areas[channel]?.trigger)}>Создать «Уточнить срок»</Button>
-      </div>
-      {waiting && <p>После доставки ждём ответа в исходной беседе. Если срок истечёт, предложим напоминание. Оно останется черновиком до вашего решения.</p>}
-    </details>}
-    {rules && <Rules workflows={items.filter(item => item.id !== dailyMailId)} live={live} />}
-    {failed && <p role="alert">Не удалось обновить каталог. <Button onClick={() => setAttempt(a => a + 1)}>Повторить</Button></p>}
-    <div className="workflow-cards">
-      {items.map(item => <Card key={item.id}>
-        <a href={workflowLink(item.id)} aria-label={'Открыть схему «' + item.name + '»' +
-          (items.some(other => other.id !== item.id && other.name === item.name) ? ' · ' + item.id : '')}>
-          <span className="workflow-symbol"><Spline size={24} /></span>
-          <span><strong>{item.name}</strong><small>{item.id === dailyMailId ? mailSource + ' · 09:00 МСК' :
-            item.id === 'sentry-fix' ? live ? 'Встроенный процесс' : 'PAY-241 · Шаблон' : item.id}</small></span>
-          <Chip>{item.state === 'invalid' ? 'Проверить файл' :
-            item.state === 'unavailable' ? item.blocked === 'rights' ? 'Нужно подтвердить' : 'Недоступен' : item.state === 'loading' ? 'Загрузка…' :
-            item.draft ? item.state === 'active' ? 'Активен · Правки' : 'Черновик' :
-            item.state === 'active' ? 'Активен' : 'Остановлен'}</Chip><ArrowRight size={18} />
-        </a>
-      </Card>)}
+    <header>
+      <Button variant="primary" disabled={!items} onClick={() => create(true)}><Add size={20} />Создать процесс</Button>
+      <Button variant="text" aria-expanded={rules} onClick={() => showRules(!rules)}>Правила событий</Button>
+    </header>
+    {rules && <Rules workflows={items?.filter(item => item.id !== dailyMailId) ?? []} live={live} />}
+    {failed && <Notice kind="error" action={<Button variant="text" onClick={() => retry(value => value + 1)}>Повторить</Button>}>Не удалось обновить список процессов.</Notice>}
+    {items && !items.length && <Empty>Процесс — это цепочка блоков: Codex делает по ней одну и ту же работу по кнопке, по расписанию или из чата.</Empty>}
+    <ul className="process-rows" aria-label="Процессы">
+      {items?.map(item => {
+        const { text, tone } = summaryState(item), about = note(item)
+        return <li key={item.id}><a href={workflowLink(item.id)} aria-label={'Открыть схему «' + item.name + '»' + (twins(item) ? ' · ' + item.id : '')}>
+          <span><strong>{item.name}</strong>{about && <small>{about}</small>}</span><span data-run={tone}>{text}</span><ArrowRight size={18} /></a></li>
+      })}
       <MailTemplate />
-    </div>
+    </ul>
+    <MessageProcess live={live} />
+    {creating && <CreateProcess items={items ?? []} live={live} close={() => create(false)} />}
   </section>
 }

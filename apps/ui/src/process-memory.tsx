@@ -200,7 +200,7 @@ export function Memory({ children, target, processes }: { children: ReactNode; t
       <a href="#/memory?tab=processes" aria-current={processes ? 'page' : undefined}>Процессы</a>
     </nav>
     {processes ? generation !== undefined ? <Library key={generation + (target ?? '')} generation={generation} target={target} /> :
-      <Card className="note-personal">Для памяти процессов нужен доступ к учебному профилю.</Card> :
+      <Card className="note-personal">Чтобы открыть память процессов, войдите в ChatGPT.</Card> :
       <>{children}{generation !== undefined && <PersonalNotes key={generation} generation={generation} />}</>}
   </>
 }

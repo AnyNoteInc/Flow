@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { scopeName, type MailCard, type MailState } from '@flow/shared'
-import { Button, Card, Chip } from '@flow/design-system'
-import { ArrowRight, MessageSquare } from './icons'
+import { Button, Chip } from '@flow/design-system'
+import { ArrowRight } from './icons'
 import { useOwnerGeneration } from './owner'
 
 function useMail<T>(generation: number | undefined, read: (generation: number) => Promise<T>) {
@@ -36,12 +36,10 @@ export function useMailbox() {
 export function MailTemplate() {
   const { state } = useMailbox()
   if (!state) return null
-  return <Card><a href="#/processes?workflow=mail-digest&template=1" aria-label="Открыть схему «Разбор почты»">
-    <span className="workflow-symbol"><MessageSquare size={24} /></span>
+  return <li><a href="#/processes?workflow=mail-digest&template=1" aria-label="Открыть схему «Разбор почты»">
     <span><strong>Разбор почты</strong><small>Учебные письма · Сводка в Markdown</small></span>
-    <Chip>{state.busy ? 'В работе' : state.ready ? 'Шаблон' : 'Остановлен'}</Chip>
-    <ArrowRight size={20} />
-  </a></Card>
+    <span>{state.busy ? 'В работе' : state.ready ? 'Шаблон' : 'Остановлен'}</span><ArrowRight size={18} />
+  </a></li>
 }
 
 export function MailReview({ card, generation, onResult }: {

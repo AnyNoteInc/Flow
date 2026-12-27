@@ -9,7 +9,8 @@ import { useEngine } from './engine-status'
 import { WorkflowShelf } from './workflow-shelf'
 import { workflowLink } from './routes'
 import { Sample } from './sample'
-import { mailSource, type RunDetail, type RunSummary, type StepKind, type WorkflowDocument } from '@flow/shared'
+import { mailSource, type RunDetail, type RunStep, type RunSummary, type StepKind, type WorkflowDocument } from '@flow/shared'
+import { useOutput } from './last-run'
 import { Logs } from './logs'
 import { DeliveryResult } from './delivery'
 import { AgentScreen } from './agent-screen'
@@ -32,22 +33,16 @@ const issues = {
   boot: 'Не удалось запустить локальный процесс. Подробности доступны в журнале сеанса.',
 }
 
-export function EnginePanel({ status, failed }: ReturnType<typeof useEngine>) {
-  return (
-    <Card className="config engine-panel">
-      <header>
-        <h2><Spline />Движок процессов</h2>
-        <Chip role="status" data-state={status?.state}>{status ? labels[status.state] :
-          !window.flow ? 'Предпросмотр' : failed ? 'Нет связи' : 'Проверяем…'}</Chip>
-      </header>
-      {status ? <>
-        <p>n8n {status.version} · Слотов для одновременного запуска — {status.slots}</p>
-        {status.state === 'recovering' ? <p>Восстанавливаем локальное соединение.</p> :
-          status.reason && <p>{issues[status.reason]}</p>}
-      </> : <p>{failed ? 'Не удалось прочитать состояние движка.' :
-        window.flow ? 'Проверяем подключение…' : 'Запуск доступен в настольном приложении.'}</p>}
-    </Card>
-  )
+/** One quiet line under the processes; the reason and what to do appear when the engine does not work. */
+function EnginePanel({ status, failed, check }: ReturnType<typeof useEngine> & { check?: () => void }) {
+  return <footer className="engine-panel">
+    <span title={status ? 'n8n ' + status.version + ' · одновременно до ' + status.slots + ' прогонов' : undefined}>Движок процессов</span>
+    <span role="status" data-state={status?.state}>{status ? labels[status.state] :
+      !window.flow ? 'Предпросмотр' : failed ? 'Нет связи' : 'Проверяем…'}</span>
+    {check && <Button variant="text" onClick={check} disabled={status?.state !== 'ready'}>Запустить проверку</Button>}
+    {status && status.state !== 'recovering' && status.reason && <p>{issues[status.reason]}</p>}
+    {failed && !status && <p>Не удалось прочитать состояние движка.</p>}
+  </footer>
 }
 
 const time = (value: string) => new Date(value).toLocaleTimeString('ru-RU')
@@ -157,19 +152,8 @@ export function Processes({ conversations,replay, live = false, selected, log, s
     </div> : !history && <>
       {(replay || live) && <WorkflowShelf live={live} />}
       {replay && <Sample full />}
-      <div className="process-overview">
-      <Card className="process-start">
-        <div>
-          <h2>Проверка движка</h2>
-          <p>{replay || live ? 'Тестовый процесс проверит очередь и связь с n8n. Внешние сервисы не используются.' :
-            'Проверка запуска доступна в тестовом режиме.'}</p>
-        </div>
-        {(replay || live) && <Button variant="tonal" onClick={() => void change()} disabled={pending || engine.status?.state !== 'ready'}>
-          Запустить проверку <ArrowRight size={18} />
-        </Button>}
-      </Card>
-      <EnginePanel {...engine} />
-    </div></>}
+      <EnginePanel {...engine} check={(replay || live) && !pending ? () => void change() : undefined} />
+    </>}
     {(focused || history) && (listFailed || detailFailed) && <div className="process-error" role="alert">
       {listFailed && <p>Не удалось прочитать историю прогонов.</p>}
       {detailFailed && <p>Не удалось загрузить выбранный прогон.</p>}
@@ -213,7 +197,7 @@ export function Processes({ conversations,replay, live = false, selected, log, s
             <div><strong>{detail.workflowId === 'mail-digest' && step.nodeId === 'save' ? 'Запись в память' :
               detail.workflowId === 'mail-digest' && step.nodeId === 'move' ? 'Перенос в корзину' : graph?.nodes.find(node => node.id === step.nodeId)?.name ?? names[step.kind]}</strong>
               {step.summary && <p>{step.summary}</p>}
-              {step.status === 'completed' && step.summary && <FullResult run={detail.id} step={step.id} summary={step.summary} />}
+              {step.status === 'completed' && step.summary && <FullResult step={step} />}
               {(replay || live) && !letters && step.status === 'completed' && step.summary && <Remember origin={{ kind: 'step', step: step.id, run: detail.id }} text={step.summary} />}
             </div>
             <time dateTime={step.startedAt}>{time(step.startedAt)}</time>
@@ -232,18 +216,10 @@ export function Processes({ conversations,replay, live = false, selected, log, s
 }
 
 
-/** S8-11: the run keeps the first 500 characters of an answer, and the core hands out the whole on request. */
-function FullResult({ run, step, summary }: { run: string; step: string; summary: string }) {
-  const [text, setText] = useState<string | null>()
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    let active = true
-    setFailed(false)
-    window.flow?.runs.output({ runId: run, stepId: step }).then(value => { if (active) setText(value) }, () => { if (active) setFailed(true) })
-    return () => { active = false }
-  }, [run, step])
-  if (failed) return <p role="alert">Не удалось прочитать результат целиком.</p>
-  return text && text !== summary ? <details><summary>Результат целиком</summary><p className="step-output">{text}</p></details> : null
+function FullResult({ step }: { step: RunStep }) {
+  const output = useOutput(step)
+  if (output?.failed) return <p role="alert">Не удалось прочитать результат целиком.</p>
+  return output?.text && output.text !== step.summary ? <details><summary>Результат целиком</summary><p className="step-output">{output.text}</p></details> : null
 }
 
 const stages: { label: string; group: StepKind[] }[] = [

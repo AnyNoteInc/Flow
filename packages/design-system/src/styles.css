@@ -137,6 +137,7 @@ code { font-family: var(--font-code); }
 kbd { font: var(--code); color: var(--secondary); }
 .flow-button, .flow-field { min-height: 44px; }
 .flow-button {
+  text-decoration: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;

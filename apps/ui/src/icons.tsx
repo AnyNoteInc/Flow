@@ -81,6 +81,11 @@ import TerminalAddSvg from '@material-symbols/svg-400/rounded/terminal_add.svg?r
 import ArrowBackSvg from '@material-symbols/svg-400/rounded/arrow_back.svg?raw'
 import ArrowForwardSvg from '@material-symbols/svg-400/rounded/arrow_forward.svg?raw'
 import AddSvg from '@material-symbols/svg-400/rounded/add.svg?raw'
+import UndoSvg from '@material-symbols/svg-400/rounded/undo.svg?raw'
+import RedoSvg from '@material-symbols/svg-400/rounded/redo.svg?raw'
+import PlaySvg from '@material-symbols/svg-400/rounded/play_arrow.svg?raw'
+import MailSvg from '@material-symbols/svg-400/rounded/mail.svg?raw'
+import FlagSvg from '@material-symbols/svg-400/rounded/flag.svg?raw'
 import PanelOpenSvg from '@material-symbols/svg-400/rounded/left_panel_open.svg?raw'
 
 type SymbolProps = ComponentProps<'svg'> & { size?: number; filled?: boolean }
@@ -171,4 +176,9 @@ export const TerminalAdd = symbol(TerminalAddSvg)
 export const ArrowBack = symbol(ArrowBackSvg)
 export const ArrowForward = symbol(ArrowForwardSvg)
 export const Add = symbol(AddSvg)
+export const Undo = symbol(UndoSvg)
+export const Redo = symbol(RedoSvg)
+export const Play = symbol(PlaySvg)
+export const Mail = symbol(MailSvg)
+export const Flag = symbol(FlagSvg)
 export { CheckCircle2 as CircleCheck, CircleAlert as AlertCircle }
