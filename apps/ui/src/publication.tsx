@@ -84,7 +84,7 @@ export function Publication({ item, onResult }: { item: PublicationCard; onResul
         <ul>{content.routes.map((route, index) => <li key={index}>{route}</li>)}</ul></details>}
       {/* What a process may do with the mailbox is said there, and the person agrees to it here. */}
       <details open={content.action === 'publish' && !!(content.previous || mailbox)}><summary>Что изменилось</summary>
-        <p>{content.previous && content.action === 'publish' && 'Было · Версия ' + content.previous.revision + ' → '}Версия {content.version.revision}</p>
+        <p>{content.previous && content.previous.revision !== content.version.revision && content.action === 'publish' && 'Было · Версия ' + content.previous.revision + ' → '}Версия {content.version.revision}</p>
         {content.changes.length ? <ul>{content.changes.map((line, i) => <li key={i}>{line}</li>)}</ul> : <p>Изменений нет, версия включается снова.</p>}
         <p>Автор: {actor(content.author)}. Запросил: {actor(content.requester)}.</p></details>
     </div>

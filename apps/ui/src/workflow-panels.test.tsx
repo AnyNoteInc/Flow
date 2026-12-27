@@ -68,6 +68,9 @@ it('shows the site, the task and the sign-in of a browser block and nothing empt
   for (const text of ['<dt>Проект</dt><dd>personal', '<dt>Репозитории</dt><dd>billing, web', 'Агенты помнят прошлые прогоны', 'Аналитик · fast · усилие низкое', 'Проверка при прошлой публикации'])
     expect(renewed).toContain(text)
   expect(renewed).not.toContain('Проверка пройдена')
+  const same = renderToStaticMarkup(<Publication item={{ ...card, content: { ...card.content, previous: { ...version, status: 'active' }, profiles: [{ ...profile, model: 'default' }] } }} onResult={nothing} />)
+  expect(same).toContain('Аналитик · модель по умолчанию')
+  expect(same).not.toContain('Было')
 })
 it('says the state of a process in the list in plain words', () => {
   const item = { id: 'a', name: 'А', draft: true, state: 'active' } as const

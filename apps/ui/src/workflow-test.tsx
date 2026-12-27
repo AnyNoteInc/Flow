@@ -5,7 +5,7 @@ import './workflow.css'
 const efforts = { low: 'низкое', medium: 'среднее', high: 'высокое' }
 export const stepNames = ({ nodes }: { nodes: readonly Pick<GraphNode, 'id' | 'name'>[] }): ReadonlyMap<string, string> => new Map(nodes.map(node => [node.id, node.name]))
 export const profileText = ({ model, effort, instruction }: NonNullable<WorkflowTestReport['profiles']>[number]) =>
-  model + ' · усилие ' + efforts[effort] + (instruction !== 'standard' ? ' · ' + instructionPresets[instruction] : '')
+  (model === 'default' ? 'модель по умолчанию' : model) + ' · усилие ' + efforts[effort] + (instruction !== 'standard' ? ' · ' + instructionPresets[instruction] : '')
 /** What the check of a version showed. `names`: its blocks as the person named them. `earlier`: it was done for a former publication. */
 export function TestReport({ value, names, earlier }: { value: WorkflowTestReport; names: ReadonlyMap<string, string>; earlier?: boolean }) {
   return <section className="workflow-report" aria-label="Отчёт о проверке">
